@@ -3082,6 +3082,7 @@ void engine_unload_document(uint32_t doc)
     for (i = 0; i < n; i++) {
         Flow *f = flow_at(i);
 
+        if (f->restore) cold_restore_install(g_sess_ctx, f);   /* resident without running anything */
         if (flow_cold(f)) {
             DFAIL("a Document was replaced while a member of its agent is cold-resident — the unload is a task the "
                   "host causes, so no replay of the stub's recipe queues it. Build: the act recorded on the stub at "
@@ -9548,6 +9549,7 @@ void engine_request_dump(const char *program) {
            "a dump was asked of a document whose every timeline has finished — there is no flow to run the program");
     for (i = 0; i < n; i++) {
         Flow *f = flow_at(i);
+        if (f->restore) cold_restore_install(g_sess_ctx, f);   /* resident without running anything */
         if (flow_cold(f)) {
             DFAIL("a dump was asked while a member is cold-resident — its document is not materialized, and the "
                   "program is the host's act, which no replay of the stub's recipe queues. Build: the row recorded "
@@ -13421,8 +13423,10 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
 static void engine_sale_restore(JSContext *ctx, Flow *f);
 static void engine_sale_rebuild(JSContext *ctx, Flow *f);
 static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply its delta + solver state */
-    /* A stub's pick: a written one's bulk first, read back in place; an unwritten one rebuilt from its recipe. */
-    if (flow_cold(f) && f->sold) engine_sale_restore(ctx, f);
+    /* A stub's pick: a restoring one's kept records installed, a written one's bulk read back in place, an unwritten
+       one rebuilt from its recipe. */
+    if (flow_cold(f) && f->restore) cold_restore_install(ctx, f);
+    else if (flow_cold(f) && f->sold) engine_sale_restore(ctx, f);
     else if (flow_cold(f)) engine_sale_rebuild(ctx, f);
     JS_PutParkedFlows(JS_GetRuntime(ctx), f->parked);
     f->parked = NULL;
@@ -13801,6 +13805,9 @@ static void engine_shed_cuts(JSContext *ctx, int all);
 static void engine_park_frontier(JSContext *ctx, Flow *cur)
 {
     if (cur) flow_switch_out(ctx, cur);
+    /* A restoring stub never picked parks restorable again: its kept records are installed, which runs nothing. */
+    for (int i = 0; flow_at(i) != NULL; i++)
+        if (flow_at(i)->restore) cold_restore_install(ctx, flow_at(i));
     /* A snapshot has no recipe of its own (its path replayed is its parent's history), so it is shed, not written. */
     engine_shed_cuts(ctx, 1);
     /* The questions this instance was asked and did not start are handed back first; they are not this instance's
@@ -16051,11 +16058,12 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     DCHECK(!(solve_refires_owed() && recipes && *recipes),
            "a session was handed both a parked residue and recipes to re-fire — they are alternative seedings");
     /* A replaying member of a residue enters as an unwritten stub (flow_resume_stub), seeded when a pick reaches
-       it. Named residual. Not covered: a restoring member's records are read and installed whole here, inside
-       qjs_begin, so their reading neither yields at the work quantum nor waits for the value order. Next diff
-       builds: each restoring member entering the frontier as a written stub of its record, read back when a pick
-       reaches it as a sold member is (engine_sale_restore), after one pass over the records members share.
-       Absence shows as: a resumed session's first step returning long after its qjs_begin on a large residue. */
+       it, and a restoring one as a stub holding its read records (flow_restore_stub), installed when a pick
+       reaches it. Named residual. Not covered: a restoring member's records are read here, inside qjs_begin, so
+       their reading neither yields at the work quantum nor waits for the value order, and the stub holds them in
+       memory, where no sale can shed it to its recipe. Next diff builds: the tables members share kept for the
+       session after one pass over their records, and each restoring stub's own records parsed at its pick. Absence
+       shows as: a resumed session's first step returning long after its qjs_begin on a large residue. */
     /* The pre-boot callbacks become the session's before any timeline is minted, so every seed hands one list
        (engine_seed_root_flow) and none depends on which flow happened to run first. */
     (void)JS_AdoptBaselineCalls(JS_GetRuntime(ctx));
@@ -16223,6 +16231,7 @@ void engine_join_document(JSContext *cctx, uint32_t doc, char **bodies, char **s
     for (i = 0; i < flows; i++) {
         Flow *f = flow_at(i);
 
+        if (f->restore) cold_restore_install(g_sess_ctx, f);   /* resident without running anything */
         if (flow_cold(f)) {
             DFAIL("a document joined an agent while a member is cold-resident — a resident path parks the rows' "
                   "requests at the join, taking the path's next slots, and a body replayed from the baseline would "
@@ -16269,6 +16278,7 @@ void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst pars
     for (int i = 0; i < flows; i++) {
         Flow *f = flow_at(i);
 
+        if (f->restore) cold_restore_install(g_sess_ctx, f);   /* resident without running anything */
         if (flow_cold(f)) {
             DFAIL("a document joined an agent while a member is cold-resident — a body replayed from the baseline "
                   "would take the parse at its seed rather than where the path took it. Build: the join recorded "
@@ -17670,12 +17680,15 @@ void engine_frontier_census(EngineFrontierCensus *out)
        rebuilt: a sale is no departure. A member sold again after its return is counted once per sale, as each
        return is. */
     DCHECKF((long)flow_cold_count() + (long)flow_cold_departed() + out->restored + flow_rebuilt_count() +
-                    flow_resume_stub_rebuilt_count() == out->sold + flow_resume_stub_count(),
-            "the stubs standing (%d), departed (%lld), restored (%ld), rebuilt (%ld) and resumed stubs rebuilt (%ld) "
-            "do not account for the members sold (%ld) and the resumed stubs entered (%ld) — a stub left the "
-            "registry without flow_remove, or a member went cold outside engine_sale_release and flow_resume_stub",
+                    flow_resume_stub_rebuilt_count() + flow_restore_stub_installed_count() ==
+                out->sold + flow_resume_stub_count() + flow_restore_stub_count(),
+            "the stubs standing (%d), departed (%lld), restored (%ld), rebuilt (%ld), resumed stubs rebuilt (%ld) "
+            "and restoring stubs installed (%ld) do not account for the members sold (%ld) and the resumed (%ld) and "
+            "restoring (%ld) stubs entered — a stub left the registry without flow_remove, or a member went cold "
+            "outside engine_sale_release, flow_resume_stub and flow_restore_stub",
             flow_cold_count(), (long long)flow_cold_departed(), out->restored, flow_rebuilt_count(),
-            flow_resume_stub_rebuilt_count(), out->sold, flow_resume_stub_count());
+            flow_resume_stub_rebuilt_count(), flow_restore_stub_installed_count(), out->sold,
+            flow_resume_stub_count(), flow_restore_stub_count());
     /* And the two totals partition the frontier's departures, one level up: without this, the frontier's departure
        count and this file's retirement totals are three numbers in two censuses with no identity between them, and
        "this engine retires nothing" is a subtraction across them. Exact by construction: solver/flow.c's

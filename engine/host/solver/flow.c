@@ -3799,6 +3799,46 @@ void flow_resume_stub(Flow *f) {
 long flow_resume_stub_count(void) { return g_resume_stubs; }
 long flow_resume_stub_rebuilt_count(void) { return g_resume_stubs_rebuilt; }
 
+static long g_restore_stubs, g_restore_stubs_installed;
+
+void flow_restore_stub(Flow *f) {
+    DCHECK(f != NULL && f->ix_in && !f->cold && !f->bulk_released && f->started && f->dec_blob != NULL &&
+               f->restore != NULL && f->pin_blob == NULL && f->delta == NULL && f->dyn_n == 0 && !f->owed &&
+               !f->resume_armed && !f->resume_stub && f != g_running,
+           "a restoring member entered as a stub that is indexed nowhere, already cold, owed, seeded or armed, "
+           "running, or holds no recorded chain or kept records");
+    flow_ix_remove(f);
+    f->cold = 1;
+    f->bulk_released = 1;
+    g_cold_n++;
+    g_restore_stubs++;
+    flow_ix_insert(f);
+    frontier_rank_changed();
+}
+
+void flow_restore_stub_begin(Flow *f) {
+    DCHECK(f != NULL && f->cold && f->restore != NULL && f->sold == NULL && f->bulk_released && !f->held &&
+               f->ix_in == !f->owed && f != g_running && g_sale_of == NULL && g_restore_of == NULL,
+           "an install began on a member that is not a restoring stub, or one whose index state disagrees with its "
+           "host-owed mark, or inside a sale or a restore");
+    if (f->ix_in) flow_ix_remove(f);
+    f->cold = 0;
+    f->bulk_released = 0;
+    g_cold_n--;
+}
+
+void flow_restore_stub_end(Flow *f) {
+    DCHECK(f != NULL && !f->cold && f->restore == NULL && !f->ix_in && f->resume_armed && f->resume_restored &&
+               f != g_running,
+           "an install ended on a member its begin did not make resident, or with no restore armed");
+    g_restore_stubs_installed++;
+    if (!f->owed) flow_ix_insert(f);
+    frontier_rank_changed();
+}
+
+long flow_restore_stub_count(void) { return g_restore_stubs; }
+long flow_restore_stub_installed_count(void) { return g_restore_stubs_installed; }
+
 void flow_rebuild_end(Flow *f) {
     DCHECK(f != NULL && !f->cold && !f->ix_in && f->resume_armed && f->started == (f->dec_blob != NULL) &&
                f != g_running,
@@ -4032,8 +4072,11 @@ void flow_release(JSContext *ctx, Flow *f) {
            "a stub was released without being written to the park document — its work items went with its "
            "bulk and nothing replays them");
     DCHECK(f != g_sale_of, "a member was released inside its own sale");
-    /* A stub's register holds its stand-ins; the drop of a pair's last naming withdraws the request. */
+    /* A stub's register holds its stand-ins, or a restoring stub's its own; the drop of a pair's last naming
+       withdraws the request. */
     if (f->cold) pending_free(ctx, &f->pending);
+    /* A restoring stub never installed: the records it kept. */
+    if (f->restore) cold_restore_release(ctx, f);
     /* A written stub never picked: its bytes, and what it kept for its restore. */
     if (f->cold && f->sold) flow_stub_release(ctx, f);
     if (!f->bulk_released) {
@@ -6989,13 +7032,14 @@ static Flow *flow_ix_tail(const Flow *exclude, int64_t *entries, int64_t *weighe
     return NULL;
 }
 
-/* The lowest-weight member but `exclude`, indexed and host-owed alike, with the work it took. */
+/* The lowest-weight resident member but `exclude`, indexed and host-owed alike, with the work it took. A restoring
+   stub on the host-owed list is no sale's. */
 static Flow *flow_tail_of(const Flow *exclude, int64_t *entries, int64_t *weighed) {
     Flow *tail = flow_ix_tail(exclude, entries, weighed);
     double tw = tail ? flow_weight(tail) : 0.0;
     for (Flow *o = g_owed_head; o; o = o->owed_next) {
         double w;
-        if (o == exclude) continue;
+        if (o == exclude || o->cold) continue;
         w = flow_weight(o); (*weighed)++;
         if (!tail || w < tw) { tail = o; tw = w; }
     }
@@ -7084,9 +7128,9 @@ void flow_set_host_owed(Flow *f) {
 void flow_clear_host_owed(Flow *f) {
     DCHECK(f != NULL, "a host event cleared the mark of no flow at all");
     /* A clear reaches marked and unmarked members alike (the host answers whoever it reaches), and only a marked one
-       comes back into the order's index. A stub is on neither list: a written one's clear makes it pickable, in
-       its stub class. */
-    int was_owed = flow_host_owed(f) && !f->cold;
+       comes back into the order's index. A written stub is on neither list: its clear makes it pickable, in its
+       stub class. A restoring stub rests on the host-owed list as a resident member does. */
+    int was_owed = flow_host_owed(f) && (!f->cold || f->restore != NULL);
     int stub_owed = flow_host_owed(f) && f->cold && f->sold != NULL && f != g_sale_of;
     if (was_owed) flow_owed_unlink(f);
     if (stub_owed && f->holds) flow_holds_drop(f);
@@ -7645,11 +7689,12 @@ static void flow_ix_check(void) {
             continue;
         }
         if (m->cold) {
-            DCHECK(m->ix_in == flow_in_order(m) && (m->sold || !flow_host_owed(m)) && m->bulk_released &&
-                       (m->sold != NULL) == (m->rest_prev != NULL || g_rest_head == m),
+            DCHECK(m->ix_in == flow_in_order(m) && (m->sold || m->restore || !flow_host_owed(m)) &&
+                       m->bulk_released && (m->sold != NULL) == (m->rest_prev != NULL || g_rest_head == m),
                    "a stub stands in the order's index other than exactly while it is not host-owed, is marked "
-                   "host-owed without being written, holds its bulk, or stands on the written list exactly when it "
-                   "is not written");
+                   "host-owed without being written or restoring, holds its bulk, or stands on the written list "
+                   "exactly when it is not written");
+            if (m->restore && flow_host_owed(m)) owed++;   /* on the host-owed list, as a resident member is */
             if (!m->ix_in) continue;
         } else if (flow_host_owed(m)) {
             DCHECK(!m->ix_in, "a host-owed member stands in the order's index — the runnable ask would offer it");

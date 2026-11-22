@@ -1089,6 +1089,11 @@ typedef struct {
     long scripts, scripts_compiled, scripts_refused, scripts_skipped, bodies;
 } ColdResumed;
 void cold_resumed(ColdResumed *out);
+/* A restoring member's stub (Flow::restore) made resident: the records cold_resume read and kept for it installed
+   on its flow, counted `restored`. Called at its pick, and wherever a host act or the park needs the member
+   resident; it reads no heap and runs nothing. cold_restore_release gives the kept records back unread. */
+void cold_restore_install(JSContext *ctx, Flow *f);
+void cold_restore_release(JSContext *ctx, Flow *f);
 /* …and why its `deltas_unread` were, as a JSON object of kind to count, `{}` for none; the caller frees it. */
 char *cold_resumed_unread_json(void);
 /* The build verdict of `recipes` (an admitted park document) against this session's build and the host's

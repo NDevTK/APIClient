@@ -977,6 +977,10 @@ typedef struct Flow {
     /* Whether this member entered the frontier as a resumed residue's unwritten stub (flow_resume_stub) and no pick
        has rebuilt it yet. Never inherited. */
     unsigned char resume_stub;
+    /* A restoring member a resumed residue named, while it stands as its stub (flow_restore_stub): the records
+       cold_resume read for it, installed when a pick reaches it (cold.c's cold_restore_install). Owned by cold.c;
+       NULL otherwise. Never inherited. */
+    struct ColdRestore *restore;
     /* Its links in two populations the index re-keys or re-admits as a whole: its family's away list (members
        whose own silence is non-zero in the current window, the ones an emission re-keys) and the host-owed list
        (members out of the index, re-admitted by flow_wake_owed_holding). NULL-linked, owned by flow.c. */
@@ -2435,6 +2439,16 @@ void  flow_resume_stub(Flow *f);
 /* Members flow_resume_stub entered, and those of them a pick has rebuilt. Lifetime. */
 long  flow_resume_stub_count(void);
 long  flow_resume_stub_rebuilt_count(void);
+/* A restoring member a resumed residue named, entered as a stub holding its kept records (`restore`), its register
+   and its parked decision state: cold-resident in a stub class, host-owed when its record says so.
+   begin and end bracket cold.c's install of those records: begin makes it resident with its index state kept
+   apart, end puts it back in the index unless it is host-owed. */
+void  flow_restore_stub(Flow *f);
+void  flow_restore_stub_begin(Flow *f);
+void  flow_restore_stub_end(Flow *f);
+/* Members flow_restore_stub entered, and those of them an install made resident. Lifetime. */
+long  flow_restore_stub_count(void);
+long  flow_restore_stub_installed_count(void);
 /* The paid credits made by members a restore read back (Flow::restored), and their value in `*value`. Lifetime. */
 int64_t flow_credit_restored(double *value);
 /* The paid credits made by members a rebuild returned (Flow::rebuilt), and their value in `*value`. Lifetime. */

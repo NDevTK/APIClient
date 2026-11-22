@@ -39938,14 +39938,14 @@ static int fixture_whole_hook(void) {
     return 0;
 }
 
-/* --cold-resume's hook: at its first consultation, before any step, every restored member is tagged. */
+/* --cold-resume's hook: at its first consultation, before any step, every restoring member's stub is tagged. */
 static int fixture_resume_hook(void) {
     Flow *f;
 
     if (g_resume_tagged >= 0) return 0;
     g_resume_tagged = 0;
     for (int i = 0; (f = flow_at(i)) != NULL; i++)
-        if (f->resume_restored) {
+        if (f->restore) {
             DCHECK(f->picks == 0, "a restored member was picked before the first consultation of its session");
             lineage_tag(f);
             g_resume_tagged++;

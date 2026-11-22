@@ -3775,9 +3775,12 @@ static bool park_vals_same(JSContext *ctx, const ParkVals *pv, const JSValue *ro
    installed on a member park_member_restores restores at its gap set, released for one that replays. Owned; empty
    for a part the member's records do not hold. `unread` counts the parts its records hold that this resume did not rebuild as
    written (a refused read, a delta or register that read back otherwise). */
-typedef struct {
+typedef struct ColdRestore {
     Flow *f;
     bool restores;   /* park_member_restores' answer at the member's gap set */
+    /* Whether this member is kept on its stub (Flow::restore), so it holds its own references on the bodies, the
+       cuts and the delta head's pin its records borrowed from the rebuild's tables (park_member_keep). */
+    bool kept;
     FlowPathCounters pc;
     int64_t scalars[PARK_SCALAR_N];
     void *dec_blob, *pin_blob;
@@ -3814,6 +3817,11 @@ static void park_strs_free(char **v, int n)
 /* Gives back what `m` holds and empties it for the next member. */
 static void park_member_free(JSContext *ctx, ParkMember *m)
 {
+    if (m->kept) {
+        for (int i = 0; m->row_body && i < m->rows.n; i++) dyn_body_unref(m->row_body[i]);
+        for (int i = 0; i < m->src_nc; i++) source_cut_drop(m->src_cut[i]);
+        if (m->head) cow_delta_pin(m->head, -1);
+    }
     if (m->dec_blob) decide_blob_free(m->dec_blob);
     if (m->pin_blob) concolic_pins_blob_free(m->pin_blob);
     if (m->head) cow_delta_release(ctx, m->head);
@@ -4786,35 +4794,39 @@ static bool park_gaps_take(int *gaps, const ColdResumed *c)
     return restores;
 }
 
-/* A member park_member_restores restores: each part its records rebuilt installed on its flow, which then stands
-   where its parked path stood with its parked counters, armed as restored (flow_resume_arm). A part its records
-   hold that did not read back as written is refused, since its gap set says the park wrote it whole; a part no
-   record holds is asserted absent, so the member holds nothing its records did not state. A park a register shares
-   with another member's is renamed into this session's reply records once (`renamed`). A record outstanding at
-   the park is tracked again: asked of the zone when the zone was never shown it (standing 1 or 2), and awaited
-   from the zone's send when it was in flight (3), so a request sent before the park is never sent again. */
-static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies *pr, ParkPtrMap *renamed,
-                                ColdResumed *c)
+/* A 'u' record's scalars, as park_rec_scalars wrote them, assigned to `f`. */
+static void park_scalars_put(Flow *f, const int64_t *v)
+{
+    int i = 0;
+
+#define PARK_SCALAR_PUT(type, name, lo, hi) f->name = (type)v[i++];
+    FLOW_RECORD_SCALARS(PARK_SCALAR_PUT)
+#undef PARK_SCALAR_PUT
+}
+
+/* A member park_member_restores restores, at its record's end: its register installed now, renamed into this
+   session's reply records once (`renamed`: a park a register shares with another member's), and every other part
+   kept on its stub (Flow::restore), installed when a pick reaches it (cold_restore_install). A record outstanding
+   at the park is tracked again here, not at the pick, so the zone's answer to it lands whenever it comes: asked of
+   the zone when the zone was never shown it (standing 1 or 2), and awaited from the zone's send when it was in
+   flight (3), so a request sent before the park is never sent again. The work sequence moves past every stamp
+   the records hold before any flow of this session mints one. Its decision state and what the order ranks it by
+   are installed now too, so the stub stands where its path did; a member host-owed at its park rests so here. */
+static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *pr, ParkPtrMap *renamed,
+                             ColdResumed *c)
 {
     Flow *f = m->f;
+    ParkMember *keep;
     uint64_t stamp = 0;
-    int i = 0, owed, paint;
+    bool owed;
+    int paint;
 
     CHECK(m->unread == 0, "cold: a member with no gap holds a record this resume did not rebuild as it was written");
     CHECK(m->dec_blob != NULL, "cold: a started member's records hold no decision state");
     DCHECK(f->started && f->dyn_n == 0 && JS_IsUndefined(f->pending) && f->delta == NULL && flow_paid_n(f) == 0 &&
-               JS_IsUndefined(f->fn) && !f->orphan && f->cand_src == NULL && f->n_agents == 1 && !f->resume_armed,
+               f->pin_blob == NULL && JS_IsUndefined(f->fn) && !f->orphan && f->cand_src == NULL &&
+               f->n_agents == 1 && !f->resume_armed && f->restore == NULL,
            "a member was restored that its seed, a drive, a candidate or another arm already wrote");
-    decide_blob_free(f->dec_blob);
-    f->dec_blob = m->dec_blob;
-    m->dec_blob = NULL;
-    if (m->pin_blob) {
-        concolic_pins_blob_free(f->pin_blob);
-        f->pin_blob = m->pin_blob;
-        m->pin_blob = NULL;
-    }
-    if (m->head) flow_delta_attach(f, m->head);   /* a live member's chain is pinned, as every attach pins it */
-    m->head = NULL;
     if (!JS_IsUndefined(m->reg)) {
         for (int k = 0, n = pending_count(m->reg); k < n; k++) {
             JSValue e = pending_entry(m->reg, k);
@@ -4833,28 +4845,67 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
         for (int k = 0; k < m->standing_n; k++) {
             JSValue e = pending_entry(f->pending, k);
 
-            const bool owed = m->standing[k] && !pending_get_int(e, PEND_HAVE_VALUE) && !pending_entry_declined(e);
+            const bool tracked = m->standing[k] && !pending_get_int(e, PEND_HAVE_VALUE) && !pending_entry_declined(e);
 
-            c->restored_tracked += owed && m->standing[k] < 3;
-            c->restored_awaited += owed && m->standing[k] == 3;
+            c->restored_tracked += tracked && m->standing[k] < 3;
+            c->restored_awaited += tracked && m->standing[k] == 3;
             JS_FreeValue(ctx, e);
         }
     }
+    /* What the order ranks it by is installed now, so the pick reads the member's own rank: its scalars (the
+       forced-path marks the observed class reads among them) and its priced decisions. */
     paint = f->paint_owed;
-#define PARK_SCALAR_PUT(type, name, lo, hi) f->name = (type)m->scalars[i++];
-    FLOW_RECORD_SCALARS(PARK_SCALAR_PUT)
-#undef PARK_SCALAR_PUT
+    park_scalars_put(f, m->scalars);
     CHECK(f->cur_agent < f->n_agents, "cold: a 'u' record selects an agent its member does not run");
-    /* The forced-path mark is one of them, and the class the family's observed list files the member under reads
-       it. */
-    flow_observed_class_moved(f);
-    owed = f->owed;
+    owed = f->owed != 0;
     f->owed = 0;
-    if (owed) flow_set_host_owed(f);
     if (paint) f->paint_owed = 1;   /* the newborn's mark flow_new laid when the host asks every world */
     if (f->unit_seq > stamp) stamp = f->unit_seq;
     if (m->nr + m->ns + m->ne)
         flow_priced_restore(f, m->nr, m->rn, m->ra, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
+    flow_observed_class_moved(f);
+    for (int k = 0; m->row_body && k < m->rows.n; k++) {
+        if (m->rows.row[k].id > stamp) stamp = m->rows.row[k].id;
+        if (m->rows.row[k].run > stamp) stamp = m->rows.row[k].run;
+        dyn_body_ref(m->row_body[k]);
+    }
+    flow_work_seq_past(stamp);
+    /* Its stub stands on its parked decision state, as a written stub does, rather than on its chain's start. */
+    decide_blob_free(f->dec_blob);
+    f->dec_blob = m->dec_blob;
+    m->dec_blob = NULL;
+    for (int k = 0; k < m->src_nc; k++) source_cut_hold(m->src_cut[k]);
+    if (m->head) cow_delta_pin(m->head, 1);   /* held in memory, so no chain spill moves what it stands on */
+    m->kept = true;
+    keep = malloc(sizeof *keep);
+    CHECK(keep != NULL, "cold: OOM keeping a restoring member's records on its stub");
+    *keep = *m;
+    memset(m, 0, sizeof *m);
+    m->reg = JS_UNDEFINED;
+    f->restore = keep;
+    flow_restore_stub(f);
+    if (owed) flow_set_host_owed(f);
+}
+
+/* A restoring member's kept records installed on its flow, which then stands where its parked path stood with its
+   parked counters, armed as restored (flow_resume_arm). A part no record holds is asserted absent, so the member
+   holds nothing its records did not state. Its register, scalars and priced decisions are the ones
+   park_member_keep installed. */
+static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
+{
+    Flow *f = m->f;
+
+    DCHECK(f->started && f->dyn_n == 0 && f->delta == NULL && f->pin_blob == NULL && flow_paid_n(f) == 0 &&
+               JS_IsUndefined(f->fn) && !f->orphan && f->cand_src == NULL && f->n_agents == 1 && !f->resume_armed &&
+               JS_IsUndefined(m->reg) && m->dec_blob == NULL,
+           "a restoring member was installed that its seed, a drive, a candidate or another arm already wrote");
+    f->pin_blob = m->pin_blob ? m->pin_blob : concolic_pins_blob_empty();
+    m->pin_blob = NULL;
+    if (m->head) {
+        cow_delta_pin(m->head, -1);
+        flow_delta_attach(f, m->head);   /* a live member's chain is pinned, as every attach pins it */
+    }
+    m->head = NULL;
     if (m->row_body) {
         const int n = m->rows.n;
 
@@ -4886,8 +4937,6 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
             f->dyn_id[k] = r->id;
             f->dyn_run[k] = r->run;
             f->dyn_token[k] = NULL;
-            if (r->id > stamp) stamp = r->id;
-            if (r->run > stamp) stamp = r->run;
         }
         f->dyn_n = f->dyn_cap = n;
         f->script_i = m->rows.script_i;
@@ -4906,7 +4955,6 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
                            m->src_nl, m->hold_on, m->hold_end, (const char *const *)m->src_text + m->src_nl,
                            (const char *const *)m->src_org + m->src_nl, m->src_at + m->src_nl,
                            m->src_occ + m->src_nl, m->src_nh);
-    flow_work_seq_past(stamp);
     flow_resume_arm(f, &m->pc, true);
     f->pc = m->pc;
     engine_rows_restored(f);
@@ -4915,25 +4963,46 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
     park_member_free(ctx, m);
 }
 
-/* A member's flow record has made its flow, `started` on its recorded chain. A restoring member's records install
-   its state at the member's end (park_member_install); a replaying member is an unwritten stub (flow_resume_stub)
-   until a pick rebuilds and seeds it, so the value order decides when its replay starts and its seed reads only
-   what every seed reads. */
+void cold_restore_install(JSContext *ctx, Flow *f)
+{
+    ParkMember *m = f->restore;
+
+    DCHECK(m != NULL && m->f == f && m->kept && m->restores, "a member with no kept records was installed");
+    flow_restore_stub_begin(f);
+    f->restore = NULL;
+    park_member_install(ctx, m, &g_resumed);
+    flow_restore_stub_end(f);
+    free(m);
+}
+
+void cold_restore_release(JSContext *ctx, Flow *f)
+{
+    ParkMember *m = f->restore;
+
+    DCHECK(m != NULL && m->f == f && m->kept, "a member's kept records were released that it does not hold");
+    f->restore = NULL;
+    park_member_free(ctx, m);
+    free(m);
+}
+
+/* A member's flow record has made its flow, `started` on its recorded chain. A restoring member becomes its stub at
+   the member's end (park_member_keep); a replaying member is an unwritten stub (flow_resume_stub) until a pick
+   rebuilds and seeds it, so the value order decides when its replay starts and its seed reads only what every seed
+   reads. */
 static void park_member_enter(Flow *fl, bool restores)
 {
     DCHECK(fl != NULL && fl->started && fl->dec_blob != NULL && fl->pin_blob == NULL,
            "a member entered the frontier without its recorded chain, or already holding a path constraint");
-    if (restores) fl->pin_blob = concolic_pins_blob_empty();
-    else flow_resume_stub(fl);
+    if (!restores) flow_resume_stub(fl);
 }
 
 /* The end of a member's records, at the next member's flow record or the document's end: a member that restores is
-   installed, and what a replaying member's records rebuilt is released. */
+   kept on its stub, and what a replaying member's records rebuilt is released. */
 static void park_member_end(JSContext *ctx, ParkMember *m, const ParkReplies *pr, ParkPtrMap *renamed,
                             ColdResumed *c)
 {
     if (!m->f) return;
-    if (m->restores) park_member_install(ctx, m, pr, renamed, c);
+    if (m->restores) park_member_keep(ctx, m, pr, renamed, c);
     else {
         /* A replaying member re-derives its read sources and cuts by running, but not the messages a peer sent it:
            its history's delivery log and hold go onto the stub, whose rebuild queues them again
