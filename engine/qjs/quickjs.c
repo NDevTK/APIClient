@@ -57014,11 +57014,15 @@ static int json_parse_error(JSParseState *s, const uint8_t *curp, const char *ms
                           msg, position, line, (int)(p - line_start) + 1);
 }
 
-/* The JSON tokenizer's charge for the bytes up to `to`, past what it has counted. */
+/* The JSON tokenizer's charge for the bytes up to `to`, past what it has counted. Inside an analysis span
+   (JS_FlowAnalysisBegin) the parse is the solver reading a record it describes a request or a reply with
+   (JS_ParseJSONRecord), and it retires nothing, as a birth there does not. */
 static void json_count_bytes_to(JSParseState *s, const uint8_t *to)
 {
     uint64_t units = js_parse_count_bytes_to(s, to);
 
+    if (g_flow_analysis_depth != 0)
+        return;
     g_flow_work_retired += units;
     g_work_json_tokenize += units;
     js_flow_frameless_charge(s->ctx->rt, units);
