@@ -9262,6 +9262,24 @@ static int32_t tf_step_diff_run(JSContext *ctx, const char *src, const char *nam
     return got;
 }
 
+/* A program a fixture runs outside every flow creates baseline nodes, and a baseline node is freed by the tree it
+   is in (dom_cow_note_created), so one left detached outlives the last document's destroy, which node_heap.c
+   asserts. TF_HOME(node) ends such a node's life in a tree: it appends the node to an inert document of its own
+   (DOM §4.5.1 createHTMLDocument), which the realm owns and destroys, so the analysed document is not written.
+   tf_home_detached does it for `self.__tfHome` after a program whose charge is measured. */
+#define TF_HOME(node) "document.implementation.createHTMLDocument('').body.appendChild(" node ");"
+static const char *TF_HOME_SRC =
+    "(function(){ var n = self.__tfHome; delete self.__tfHome; " TF_HOME("n")
+    " return n.parentNode !== null ? 1 : -1; })()";
+
+static void tf_home_detached(JSContext *ctx)
+{
+    int susp, mach;
+
+    CHECK(tf_step_diff_run(ctx, TF_HOME_SRC, "home-detached", &TF_DIFF_DECLINE, &susp, &mach) == 1,
+          "a fixture's detached subtree could not be appended to an inert document's tree");
+}
+
 TF_UNIT void sort_merge_selftest(JSContext *ctx)
 {
     int susp_off = 0, mach_off = 0, susp_on = 0, mach_on = 0;
@@ -10820,7 +10838,7 @@ static const char *TF_ADOPT_WALK_SRC[2] = {
     "(function(){ var w = self.__tfAdoptWalk; w[2].adoptNode(w[0]);"
     " return w[0].lastChild.ownerDocument === w[2] ? 1 : -1; })()",
     "(function(){ var w = self.__tfAdoptWalk; delete self.__tfAdoptWalk; w[2].body.appendChild(w[1]);"
-    " return w[1].lastChild.ownerDocument === w[2] ? 1 : -1; })()",
+    " self.__tfHome = w[0]; return w[1].lastChild.ownerDocument === w[2] ? 1 : -1; })()",
 };
 
 TF_UNIT void adopt_walk_selftest(JSContext *ctx)
@@ -10845,6 +10863,7 @@ TF_UNIT void adopt_walk_selftest(JSContext *ctx)
                    k ? "forced" : "declined");
             charged[m][k] = now.charged_input[THREAD_WORK_DOM_WALK] - before.charged_input[THREAD_WORK_DOM_WALK];
         }
+        tf_home_detached(ctx);
     }
     JS_SetFlowControlHooks(&TF_DIFF_NONE);
     for (int m = 0; m < 2; m++)
@@ -11029,7 +11048,7 @@ static const char *TF_COLL_WALK_SRC =
     " if (t[150].id !== 'k226' || t.item(149).id !== 'k224' || t.item(200) !== null) ok = 0;"
     " if (t.namedItem('k299') !== c[299] || t.k299 !== c[299] || t.namedItem('k3') !== null) ok = 0;"
     " if (!(150 in t) || (200 in t) || c[300] !== undefined) ok = 0;"
-    " return ok ? t.length + c.length : -1; })()";
+    " self.__tfHome = d; return ok ? t.length + c.length : -1; })()";
 
 TF_UNIT void collection_walk_selftest(JSContext *ctx)
 {
@@ -11044,6 +11063,7 @@ TF_UNIT void collection_walk_selftest(JSContext *ctx)
         thread_work_census(&before);
         got = tf_step_diff_run(ctx, TF_COLL_WALK_SRC, "collection-walk", SCHED[k], &susp[k], &mach[k]);
         thread_work_census(&now);
+        tf_home_detached(ctx);
         charged[k] = now.charged_input[THREAD_WORK_DOM_WALK] - before.charged_input[THREAD_WORK_DOM_WALK];
         CHECKF(got == 500, "the live collections over 300 detached elements answered %d (schedule %s), not 500",
                (int)got, k ? "forced" : "declined");
@@ -44229,12 +44249,12 @@ TF_UNIT void union_arm_selftest(JSContext *ctx)
                      "p.addEventListener('u', function(){ g += 'P'; }, %s);"
                      "c.addEventListener('u', function(){ g += 'C'; });"
                      "c.dispatchEvent(new Event('u', { bubbles: true }));"
-                     "return g;",
+                     TF_HOME("p") "return g;",
                      LISTENER[i].value, LISTENER[i].want, LISTENER[i].why);
 
     for (i = 0; i < sizeof CREATE_EL / sizeof CREATE_EL[0]; i++)
         tf_union_row(ctx, "(DOMString or ElementCreationOptions)",
-                     "return String(document.createElement('div', %s).tagName);",
+                     "var el = document.createElement('div', %s);" TF_HOME("el") "return String(el.tagName);",
                      CREATE_EL[i].value, CREATE_EL[i].want, CREATE_EL[i].why);
 
     /* THE DICTIONARY ARM'S OWN SIDE OF `(DOMString or ElementCreationOptions)`, which the rows above cannot
@@ -44244,7 +44264,7 @@ TF_UNIT void union_arm_selftest(JSContext *ctx)
     tf_union_row(ctx, "(DOMString or ElementCreationOptions)",
                  "var ran = 0;"
                  "var el = document.createElement('div', { get is(){ ran = 1; return %s; } });"
-                 "return String(ran) + el.tagName;",
+                 TF_HOME("el") "return String(ran) + el.tagName;",
                  "'a-b'", "1DIV",
                  "step 11 puts an Object on the dictionary arm, and §3.2.17 Dictionary types' walk does a "
                  "[[Get]] of `is` — so the accessor RAN. The string arm would answer \"0DIV\": §3.2.10 "
@@ -44274,7 +44294,7 @@ TF_UNIT void union_arm_selftest(JSContext *ctx)
             "g += t(function(){ return el.togglePopover(null); });"
             "g += t(function(){ return el.togglePopover(); });"
             "document.body.removeChild(el);"
-            "return g;");
+            TF_HOME("el") "return g;");
 
         CHECKF(!strcmp(got, "TFFTFTF"),
                "Web IDL §3.2.25 Union types over `(TogglePopoverOptions or boolean)`: HTML §6.12 The popover "
@@ -44304,9 +44324,9 @@ TF_UNIT void union_arm_selftest(JSContext *ctx)
  * WHAT IT COSTS THE FIXTURE, ENUMERATED RATHER THAN ASSERTED. It adds NO element to any document this
  * fixture parses, so `document.styleSheets`' length, every derived index over the element
  * lists and every elimination chain are byte-identical across this commit; it adds NO probe row, so `asked`
- * does not move and answered/asked stays comparable across it. Its canvas is created DETACHED and never
- * appended, so no selector, no walk and no paint reaches it. It queues NO task — `getContext`, `putImageData`,
- * `getImageData` and `reset` enqueue nothing — so unlike the §6.12 family above it leaves NO member on the
+ * does not move and answered/asked stays comparable across it. Its canvas is created detached and appended only
+ * to an inert document of its own (TF_HOME), so no selector, no walk and no paint reaches it. It queues NO
+ * task — `getContext`, `putImageData`, `getImageData` and `reset` enqueue nothing — so unlike the §6.12 family above it leaves NO member on the
  * frontier the fixture's document is then explored over. Its heap is one 4x4 bitmap (64 bytes), one 2x2
  * bitmap (16) and three 2x2 ImageData (16 each).
  *
@@ -44493,7 +44513,7 @@ TF_UNIT void canvas_pixel_selftest(JSContext *ctx)
         "catch(e){g+='|'+(e.name==='IndexSizeError'?'I':'!'+e.name);}"
         "x.reset();x.putImageData(s,0,0);"
         "g+='|'+D(x.getImageData(2,2,-2,-2));"
-        "return g;");
+        TF_HOME("c") "return g;");
     CHECKF(!strcmp(got, WANT_PIXEL),
            "HTML §4.12.5.1.16 \"Pixel manipulation\" over a 4x4 canvas answered\n  %s\nwhere its own steps "
            "answer\n  %s\nRead it by FIELD — the eleven are separated by `|` and each is derived at this "
@@ -44525,7 +44545,7 @@ TF_UNIT void canvas_pixel_selftest(JSContext *ctx)
         "y.reset();"
         "g+='|'+D(y.getImageData(0,0,2,2));"
         "g+='|'+D(y.getImageData(4,4,2,2));"
-        "return g;");
+        TF_HOME("c") "return g;");
     CHECKF(!strcmp(got, WANT_OPAQUE),
            "HTML §4.12.5.1.2 \"The canvas settings\"' alpha-false arm over a 2x2 canvas answered\n  %s\nwhere "
            "§4.12.5.1.2 and §4.12.5.1.16 answer\n  %s\nThe five fields are derived at this function's banner. "
@@ -44602,7 +44622,7 @@ TF_UNIT void canvas_pixel_selftest(JSContext *ctx)
         "x.restore();g+='|'+x.fillStyle;"
         "x.fillStyle='color(display-p3 1 0 0)';g+='|'+x.fillStyle;"
         "x.reset();g+='|'+x.fillStyle;"
-        "return g;");
+        TF_HOME("c") "return g;");
     CHECKF(!strcmp(got, WANT_FILL_STYLE),
            "HTML §4.12.5.1.10 \"Fill and stroke styles\" over a 2x2 canvas answered\n  %s\nwhere its own steps "
            "and CSS Color 4 §16.2 \"Serializing sRGB values\" answer\n  %s\nRead it by FIELD — the eleven are "
@@ -44680,7 +44700,7 @@ TF_UNIT void canvas_pixel_selftest(JSContext *ctx)
         "x.save();x.shadowBlur=9;x.shadowColor='#00ff00';g+='|'+x.shadowBlur+','+x.shadowColor;"
         "x.restore();g+='|'+x.shadowBlur+','+x.shadowColor;"
         "x.reset();g+='|'+x.shadowOffsetX+','+x.shadowOffsetY+','+x.shadowBlur+','+x.shadowColor;"
-        "return g;");
+        TF_HOME("c") "return g;");
     CHECKF(!strcmp(got, WANT_SHADOW),
            "HTML §4.12.5.1.19 \"Shadows\" over a 2x2 canvas answered\n  %s\nwhere its own four attributes "
            "answer\n  %s\nRead it by FIELD — the fourteen are separated by `|` and each is derived at this "
@@ -44787,7 +44807,7 @@ TF_UNIT void canvas_pixel_selftest(JSContext *ctx)
         "var p=0;try{x.beginPath();x.moveTo(1,0);x.lineTo(2,0);"
         "x.ellipse(2,1,1,1,0,-Math.PI/2,0);x.closePath();p=1;}catch(e){p='!'+e.name;}"
         "g+='|'+p;"
-        "return g;");
+        TF_HOME("c") "return g;");
     CHECKF(!strcmp(got, WANT_PATH),
            "HTML §4.12.5.1.6 \"Building paths\" on a 2D context answered\n  %s\nwhere its own nine members and "
            "§4.12.5.1.13's beginPath answer\n  %s\nRead it by FIELD — the sixteen are separated by `|` and each "
@@ -47947,7 +47967,8 @@ TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *d
     layout_job_leave(job);
     layout_job_free(job);
     JS_FreeValue(ctx, tf_graph_program(ctx,
-        "(function () { graphCanvas.remove(); delete globalThis.graphCanvas; return 0; })()"));
+        "(function () { var c = graphCanvas; c.remove(); delete globalThis.graphCanvas; " TF_HOME("c")
+        " return 0; })()"));
     JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
     painted_frame_publish(ctx, frame);
     JS_SetFlowGen(0);
