@@ -35497,7 +35497,7 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
     const int tsf_t = param_undriven_count(js, "/api/tsfetched", "v", "TimeoutError");
     fold_row(&tsfetch_tt, &tsfetch_why,
              tsf_r > 0 && tsf_t > 0 && tsf_r + tsf_t == param_undriven_count(js, "/api/tsfetched", "v", NULL),
-             "NOT REACHED or wrong: a fetch() with a 20 ms timeout signal did not both answer (`reply`) and reject "
+             "NOT REACHED or wrong: a fetch() with a 50 ms timeout signal did not both answer (`reply`) and reject "
              "with the signal's TimeoutError in the arm whose deadline came first, or an arm answered otherwise");
     /* A signal the page aborts after its response arrived: both requests stay recorded, a body read before
        the abort keeps its bytes and one read after it rejects with the signal's reason, as in Chrome 155. */
