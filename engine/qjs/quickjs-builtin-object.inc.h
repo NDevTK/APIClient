@@ -1208,7 +1208,7 @@ static int js_prop_walk_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             if (mode == PROPWALK_KEYS) {
                 /* 7.3.23 with kind = key: the KEY is the element, and there is no Get at all. The element is
                    the page's, so the name is delivered as a VALUE — see js_enum_key_value. */
-                JSValue kv = js_enum_key_value(ctx, s->atoms[s->i].atom);
+                JSValue kv = js_enum_key_value(ctx, s->obj, s->atoms[s->i].atom);
                 if (JS_IsException(kv)) return -1;
                 if (JS_CreateDataPropertyUint32(ctx, s->result, s->j++, kv, 0) < 0) return -1;
                 s->i++; s->hdr.stage = PW_KEYHEAD;
@@ -1271,7 +1271,7 @@ static int js_prop_walk_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 if (JS_IsException(pair)) { JS_FreeValue(ctx, item); return -1; }
                 /* the pair's first element is the page's, so the name is delivered as a VALUE — see
                    js_enum_key_value. */
-                key = js_enum_key_value(ctx, s->atoms[s->i].atom);
+                key = js_enum_key_value(ctx, s->obj, s->atoms[s->i].atom);
                 if (JS_IsException(key)) { JS_FreeValue(ctx, pair); JS_FreeValue(ctx, item); return -1; }
                 if (JS_CreateDataPropertyUint32(ctx, pair, 0, key, JS_PROP_THROW) < 0) {
                     JS_FreeValue(ctx, pair); JS_FreeValue(ctx, item); return -1;

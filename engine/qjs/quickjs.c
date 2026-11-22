@@ -19219,11 +19219,24 @@ static JSValue js_build_mapped_arguments(JSContext *ctx, int argc,
    the restored unknown asks .key_name again and lands back in the same slot.
    An exception, an integer-index atom and an ordinary name all pass through unchanged: the host answers
    JS_UNINITIALIZED for every string it did not mint for an unknown key. */
-static JSValue js_enum_key_value(JSContext *ctx, JSAtom atom)
+static JSValue js_unknown_key_slot_key(JSContext *ctx, JSValueConst obj, JSAtom name);
+static JSValue js_enum_key_value(JSContext *ctx, JSValueConst obj, JSAtom atom)
 {
     JSValue name = JS_AtomToValue(ctx, atom);
     if (JS_IsString(name)) {
         JSValue k = g_concolic.key_value(ctx, name);
+        /* …or the own slot `obj` holds there, filled by a write through an environment unknown: its key is that
+           unknown in every world, a String by §7.1.21 ToPropertyKey. */
+        if (JS_IsUninitialized(k)) {
+            JSValue sk = js_unknown_key_slot_key(ctx, obj, atom);
+
+            if (JS_IsException(sk)) { JS_FreeValue(ctx, name); return sk; }
+            if (!JS_IsUninitialized(sk)) {
+                k = g_concolic.to_str(ctx, sk);
+                JS_FreeValue(ctx, sk);
+                if (JS_IsException(k)) { JS_FreeValue(ctx, name); return k; }
+            }
+        }
         if (!JS_IsUninitialized(k)) {
             JS_FreeValue(ctx, name);
             name = k;
@@ -19232,20 +19245,25 @@ static JSValue js_enum_key_value(JSContext *ctx, JSAtom atom)
     return name;
 }
 
-/* The same speller for a host enumeration that hands a property name to an algorithm as a value. */
+/* The same speller for a host enumeration that hands a property name to an algorithm as a value; a host object's
+   name holds no slot a page's write through an unknown key filled. */
 JSValue JS_EnumKeyValue(JSContext *ctx, JSAtom atom)
 {
-    return js_enum_key_value(ctx, atom);
+    return js_enum_key_value(ctx, JS_UNDEFINED, atom);
 }
 
 /* Write 14.7.5.10.2.1's answer into the two slots OP_for_in_next grows the stack by. Both the "yielded a key" and
    the "exhausted" endings go through here so the shape cannot drift between them. */
-static void js_for_in_deliver(JSContext *ctx, JSValue *sp, JSAtom prop)
+static void js_for_in_deliver(JSContext *ctx, JSValue *sp, JSValueConst obj, JSAtom prop)
 {
     if (prop == JS_ATOM_NULL) { sp[0] = JS_UNDEFINED; sp[1] = JS_TRUE; return; }
     /* §14.7.5.10.2.1 %ForInIteratorPrototype%.next ( ) binds this to the loop variable, so it is a VALUE the
-       page computes with and not an atom the engine looks up — see js_enum_key_value. */
-    sp[0] = js_enum_key_value(ctx, prop);
+       page computes with and not an atom the engine looks up — see js_enum_key_value. `obj` is the object being
+       enumerated, whose own slot a write through an unknown key may have filled.
+       Named residual. Not covered: an inherited member a write through an environment unknown filled on a
+       prototype. Next diff builds: the iterator naming the link each candidate came from. Absence shows as: a
+       for-in over an object whose prototype was written through Math.random() yielding the example's name. */
+    sp[0] = js_enum_key_value(ctx, obj, prop);
     sp[1] = JS_FALSE;
 }
 
@@ -27934,12 +27952,13 @@ static JSValueConst js_unknown_key_slot_holder(JSContext *ctx, JSValueConst obj,
 }
 
 /* A write through the unknown `key` whose key_name is its example's (key_owner answers a String) records on the
-   slot's holder, under a private name the page cannot list, `name -> [owner, value]`: in every world where the
-   key is no other member the write filled the key's own slot, so a read through the same key answers `val`.
-   The record is ordinary heap state, so the per-flow delta captures it as any slot. -1 on an exception. */
+   slot's holder, under a private name the page cannot list, `name -> [owner, value, key]`: in every world where
+   the key is no other member the write filled the key's own slot, so a read through the same key answers `val`
+   and the slot's key is `key` itself. The record is ordinary heap state, so the per-flow delta captures it as
+   any slot. -1 on an exception. */
 static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val)
 {
-    JSValue owner, rec, pair, tab[2];
+    JSValue owner, rec, pair, tab[3];
     JSShapeProperty *prs;
     JSProperty *pr;
     JSObject *p;
@@ -27973,17 +27992,17 @@ static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueCon
     }
     tab[0] = owner;
     tab[1] = val;
-    pair = js_create_array(ctx, 2, tab);
+    tab[2] = key;
+    pair = js_create_array(ctx, 3, tab);
     JS_FreeValue(ctx, owner);
     ret = JS_IsException(pair) ? -1 : JS_DefinePropertyValue(ctx, rec, name, pair, JS_PROP_C_W_E);
     JS_FreeAtom(ctx, name);
     return ret < 0 ? -1 : 0;
 }
 
-/* Whether the own data slot `name` of `obj`, holding `stored`, is the one a write through the key `owner` names
-   filled (js_unknown_key_slot_note) and still holds what that write left. */
-static bool js_unknown_key_slot_owned(JSContext *ctx, JSValueConst obj, JSAtom name, JSValueConst owner,
-                                      JSValueConst stored)
+/* The [owner, value, key] entry js_unknown_key_slot_note wrote for the own data slot `name` of `obj`, where the
+   slot still holds `stored`, what that write left; NULL otherwise. Borrowed. */
+static JSObject *js_unknown_key_slot_entry(JSContext *ctx, JSValueConst obj, JSAtom name, JSValueConst stored)
 {
     JSShapeProperty *rprs, *eprs;
     JSProperty *rpr, *epr;
@@ -27991,17 +28010,52 @@ static bool js_unknown_key_slot_owned(JSContext *ctx, JSValueConst obj, JSAtom n
 
     obj = js_unknown_key_slot_holder(ctx, obj, name);
     rprs = find_own_property(&rpr, JS_VALUE_GET_OBJ(obj), JS_ATOM_Private_unknown_key_slots);
-    if (!rprs) return false;
+    if (!rprs) return NULL;
     DCHECK(!(rprs->flags & JS_PROP_TMASK) && JS_VALUE_GET_TAG(rpr->u.value) == JS_TAG_OBJECT,
            "an object's unknown-key slot record is not the data slot holding the object this file hung there");
     eprs = find_own_property(&epr, JS_VALUE_GET_OBJ(rpr->u.value), name);
-    if (!eprs) return false;
+    if (!eprs) return NULL;
     DCHECK(!(eprs->flags & JS_PROP_TMASK) && JS_VALUE_GET_TAG(epr->u.value) == JS_TAG_OBJECT,
-           "an unknown-key slot record's entry is not the pair js_unknown_key_slot_note wrote");
+           "an unknown-key slot record's entry is not the triple js_unknown_key_slot_note wrote");
     a = JS_VALUE_GET_OBJ(epr->u.value);
-    DCHECK(a->class_id == JS_CLASS_ARRAY && a->fast_array && a->u.array.count == 2,
-           "an unknown-key slot record's entry is not the [owner, value] pair js_unknown_key_slot_note wrote");
-    return js_same_value(ctx, a->u.array.u.values[0], owner) && js_same_value(ctx, a->u.array.u.values[1], stored);
+    DCHECK(a->class_id == JS_CLASS_ARRAY && a->fast_array && a->u.array.count == 3 &&
+               js_value_is_concolic(a->u.array.u.values[2]),
+           "an unknown-key slot record's entry is not the [owner, value, key] triple js_unknown_key_slot_note wrote");
+    return js_same_value(ctx, a->u.array.u.values[1], stored) ? a : NULL;
+}
+
+/* Whether the own data slot `name` of `obj`, holding `stored`, is the one a write through the key `owner` names
+   filled (js_unknown_key_slot_note) and still holds what that write left. */
+static bool js_unknown_key_slot_owned(JSContext *ctx, JSValueConst obj, JSAtom name, JSValueConst owner,
+                                      JSValueConst stored)
+{
+    JSObject *a = js_unknown_key_slot_entry(ctx, obj, name, stored);
+
+    return a && js_same_value(ctx, a->u.array.u.values[0], owner);
+}
+
+/* The unknown key whose write filled the own slot `name` of `obj` and which still holds what that write left, or
+   JS_UNINITIALIZED: the slot was named by the key's example, so in every world its key is the key itself. Asks
+   no trap: a Proxy or an accessor stores nothing a write left. A new reference; JS_EXCEPTION on failure. */
+static JSValue js_unknown_key_slot_key(JSContext *ctx, JSValueConst obj, JSAtom name)
+{
+    JSPropertyDescriptor own;
+    JSObject *a = NULL;
+    int r;
+
+    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_PROXY)
+        return JS_UNINITIALIZED;
+    r = JS_GetOwnSlotDesc(ctx, &own, obj, name);
+    if (r < 0) return JS_EXCEPTION;
+    if (r == 0) return JS_UNINITIALIZED;
+    if (own.flags & JS_PROP_GETSET) {
+        JS_FreeValue(ctx, own.getter);
+        JS_FreeValue(ctx, own.setter);
+        return JS_UNINITIALIZED;
+    }
+    a = js_unknown_key_slot_entry(ctx, obj, name, own.value);
+    JS_FreeValue(ctx, own.value);
+    return a ? js_dup(a->u.array.u.values[2]) : JS_UNINITIALIZED;
 }
 
 /* An operation at the unknown key `*keyp` over the Object `base` whose chain is ordinary (§10.1.8.1 OrdinaryGet,
@@ -28023,6 +28077,7 @@ static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bo
                             JSAsyncFunctionState *gen_state)
 {
     JSAtom *keys = NULL;
+    JSObject **holders = NULL;   /* the link each key was found on, its first */
     uint32_t n = 0, cap = 0;
     bool domain = g_concolic.key_domain_stated(ctx, *keyp);
     JSValue skey;
@@ -28046,6 +28101,10 @@ static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bo
 
                 if (JS_IsException(name)) { js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
                 minted = g_concolic.key_value(ctx, name);
+                if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, JS_MKPTR(JS_TAG_OBJECT, p), a);
+                if (JS_IsException(minted)) {
+                    JS_FreeValue(ctx, name); js_free_prop_enum(ctx, tab, len); ret = -1; goto done;
+                }
                 if (JS_IsUninitialized(minted) && domain) {
                     size_t blen;
                     const char *b = JS_ToCStringLen(ctx, &blen, name);
@@ -28061,11 +28120,14 @@ static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bo
             if (n == cap) {
                 uint32_t nc = cap ? cap * 2 : 16;
                 JSAtom *g = js_realloc(ctx, keys, sizeof *keys * nc);
+                JSObject **h = g ? js_realloc(ctx, holders, sizeof *holders * nc) : NULL;
 
-                if (!g) { js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
-                keys = g;
+                if (g) keys = g;
+                if (!h) { js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
+                holders = h;
                 cap = nc;
             }
+            holders[n] = p;
             keys[n++] = JS_DupAtom(ctx, a);
         }
         js_free_prop_enum(ctx, tab, len);
@@ -28080,11 +28142,14 @@ static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bo
         pair[0] = js_dup(skey);
         pair[1] = JS_AtomToString(ctx, keys[k]);
         if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); JS_FreeValue(ctx, skey); ret = -1; goto done; }
-        /* A name minted for another unknown key is compared as that unknown's String form.
-           Named residual. Not covered: a member a write through another environment unknown filled at its
-           example's name, compared as that name. Next diff builds: the slot record's owner re-minted as the
-           unknown. Absence shows as: two Math.random() keys of one object never read as equal. */
+        /* A name minted for another unknown key, or spent on its example by a write through it (the slot's
+           record), is compared as that unknown's String form. */
         minted = g_concolic.key_value(ctx, pair[1]);
+        if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, JS_MKPTR(JS_TAG_OBJECT, holders[k]),
+                                                                         keys[k]);
+        if (JS_IsException(minted)) {
+            JS_FreeValue(ctx, pair[1]); JS_FreeValue(ctx, pair[0]); JS_FreeValue(ctx, skey); ret = -1; goto done;
+        }
         if (!JS_IsUninitialized(minted)) {
             JS_FreeValue(ctx, pair[1]);
             pair[1] = g_concolic.to_str(ctx, minted);
@@ -28111,6 +28176,7 @@ static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bo
 done:
     for (uint32_t k = 0; k < n; k++) JS_FreeAtom(ctx, keys[k]);
     js_free(ctx, keys);
+    js_free(ctx, holders);
     return ret;
 }
 
@@ -33352,20 +33418,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSAtom fprop;
                 if (JS_VALUE_GET_TAG(sp[-1]) != JS_TAG_OBJECT
                     || JS_VALUE_GET_OBJ(sp[-1])->class_id != JS_CLASS_FOR_IN_ITERATOR) {
-                    js_for_in_deliver(ctx, sp, JS_ATOM_NULL);   /* fail safe: not an iterator, so it is spent */
+                    /* fail safe: not an iterator, so it is spent */
+                    js_for_in_deliver(ctx, sp, JS_UNDEFINED, JS_ATOM_NULL);
                     sp += 2;
                     BREAK;
                 }
                 fip = JS_VALUE_GET_OBJ(sp[-1]);
                 fit = for_in_reach(ctx, fip);
                 fprop = js_for_in_candidate(fip, fit);
-                if (fprop == JS_ATOM_NULL) { js_for_in_deliver(ctx, sp, JS_ATOM_NULL); sp += 2; BREAK; }
+                if (fprop == JS_ATOM_NULL) {
+                    js_for_in_deliver(ctx, sp, JS_UNDEFINED, JS_ATOM_NULL);
+                    sp += 2;
+                    BREAK;
+                }
                 /* a PROXY receiver is not re-checked: its key list came from the `ownKeys` trap and the
                    descriptor the `getOwnPropertyDescriptor` trap returned, and asking `has` on top of that
                    would run a third trap the spec does not call for here. */
                 if (JS_VALUE_GET_TAG(fit->obj) == JS_TAG_OBJECT
                     && JS_VALUE_GET_OBJ(fit->obj)->class_id == JS_CLASS_PROXY) {
-                    js_for_in_deliver(ctx, sp, fprop);
+                    js_for_in_deliver(ctx, sp, fit->obj, fprop);
                     sp += 2;
                     BREAK;
                 }
@@ -33413,7 +33484,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 fhas = JS_ToBoolFree(ctx, ret_val);
                 ret_val = JS_UNDEFINED;
                 if (fhas < 0) { JS_FreeAtom(ctx, fprop); goto exception; }
-                if (fhas) { js_for_in_deliver(ctx, sp, fprop); JS_FreeAtom(ctx, fprop); sp += 2; BREAK; }
+                if (fhas) {
+                    js_for_in_deliver(ctx, sp, fit->obj, fprop);
+                    JS_FreeAtom(ctx, fprop);
+                    sp += 2;
+                    BREAK;
+                }
                 JS_FreeAtom(ctx, fprop);        /* deleted since the snapshot: skip it */
                 goto do_for_in_next_loop;
             }

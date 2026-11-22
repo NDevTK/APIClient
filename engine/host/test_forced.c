@@ -23103,6 +23103,12 @@ TF_UNIT void probes_keydomain(const char *js, Probe *tab, int *n) {
              "`kd0.5` and the one where it is none (kd-b19 to kd-b24)");
     fold_row(&miss_tt, &miss_why, !strstr(js, "\"/api/kd-a25\""),
              "a /api/kd-a25 record exists: a write through the unknown key overwrote `zz`, outside its domain");
+    fold_row(&keep_tt, &keep_why,
+             emitted_record_has(js, "/api/kd-b26", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b27", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b28", "\"door\":\"fetch\""),
+             "the member a write through the unknown key filled enumerated as its example's name, so a test of it "
+             "against `kd0.5` did not keep both arms (kd-b26, kd-b27 for Object.keys, kd-b28 for for-in)");
     const Probe rows[] = {
         { "keydomain-miss", miss_tt, "kdKey", SESS_EXPLORE, miss_why },
         { "keydomain-kept", keep_tt, "kdKey", SESS_EXPLORE, keep_why },
