@@ -346,12 +346,11 @@ void engine_pick_fresh(long out[5][2]);
    report it; a host may still ask (the fixture's park hook does). */
 int engine_host_owes(void);
 
-/* Whether every frontier member is parked on a request the trusted zone refused: outstanding to its own flow
-   (so the timeline is not torn down) and owed by nobody, because the joins skip a refused entry so it is not
-   re-asked. engine_host_owes answers 0 for such a frontier; this says that 0 is final. The two cannot both
-   hold, since one billable member falsifies this. A settled frontier ranks last (`-inf`), and
-   engine_sched_slice's close writes its residue down before the session ends. */
-int engine_frontier_settled(void);
+/* The first frontier member that is neither held, cold, nor parked on a request the trusted zone refused (outstanding
+   to its own flow, so the timeline is not torn down, and owed by nobody, because the joins skip a refused entry so it
+   is not re-asked), or NULL. engine_host_owes answers 0 for a refused park; a NULL here says that 0 is final, a
+   frontier that ranks last (`-inf`) and whose residue engine_sched_slice's close writes down. */
+struct Flow *engine_frontier_unrested(void);
 
 /* Mark this instance's document as one another instance holds a reference into (a WindowProxy), so its
    timelines may not run out: a peer can ask it something at any time, and a fresh flow seeded from the

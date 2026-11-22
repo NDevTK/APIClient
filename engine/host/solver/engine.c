@@ -4589,18 +4589,17 @@ int engine_host_owes(void) {
     return 0;
 }
 
-/* Is every member parked on something no host event can clear? The frontier-arity counterpart of the bill above
- * and the other answer a `-inf` can carry. They are asked in that order and never both hold: a refused member
- * is invisible to both joins, so it is never what a bill names, and one billable member answers the first.
- * Every member rather than any, because one runnable or billable member falsifies the claim.
- * `pending_declined_outstanding` (pending.h) is asked directly rather than composed as
- * `outstanding && !host_outstanding`, which differs on a mixed register. An empty frontier answers 0: exhaustion
- * is a different fact with its own exit, and a vacuous 1 would satisfy the -inf assert through that state. */
-int engine_frontier_settled(void) {
-    if (flow_count() == 0) return 0;
-    for (int i = 0; i < flow_count(); i++)
-        if (!pending_declined_outstanding(flow_at(i)->pending)) return 0;
-    return 1;
+/* The first member that is out of the pick and rests on nothing the session holds: neither held, cold, nor parked
+ * on a request the trusted zone refused (`pending_declined_outstanding`, asked directly rather than composed as
+ * `outstanding && !host_outstanding`, which differs on a mixed register). NULL when every member rests on one of
+ * those. Asked once the pick and the bill are empty, so a member it names holds a mark no host event can clear. */
+Flow *engine_frontier_unrested(void) {
+    for (int i = 0; i < flow_count(); i++) {
+        Flow *f = flow_at(i);
+
+        if (!f->held && !f->cold && !pending_declined_outstanding(f->pending)) return f;
+    }
+    return NULL;
 }
 
 /* See engine.h. */
@@ -15965,18 +15964,25 @@ int engine_runnable(void) {
        asserts that per flow when a mark is made, and this asserts it of the frontier when the mark becomes an
        answer the host ranks on. (`flow_host_owed_count() == flow_count()` would be a tautology, since the pick's
        only filter is the mark.) */
-    /* A third thing a -inf can rest on, which is no claim on the host: a frontier every member of which is parked
-       on a request the trusted zone refused, a park this engine has recorded and will write to the cold tier. It
-       is invisible to the bill by design (the joins skip a refused entry so it is not re-asked and re-refused), so
-       `engine_host_owes` answers 0, and the -inf reads "rank me last and let me write my residue down". Asked
-       second, not folded into the bill, which would put a refused entry back on a bill the host cannot pay. A
-       frontier whose marks rest on answered entries satisfies neither, because `pend_owed` is false for an
-       answered entry. */
-    DCHECK(b != NULL || flow_count() == flow_held_count() + flow_cold_count() || engine_host_owes() ||
-               engine_frontier_settled() || g_referenced,
-           "this engine reported that nobody can take the thread while the host owes it nothing, no peer "
-           "references it and no member is parked on a refusal — every member's mark rests on an answered register "
-           "entry, which no host event can clear");
+    /* What else a -inf can rest on, per member, which is no claim on the host: a member held or cold, or parked on
+       a request the trusted zone refused, a park this engine has recorded and will write to the cold tier. A
+       refused entry is invisible to the bill by design (the joins skip it so it is not re-asked and re-refused),
+       so `engine_host_owes` answers 0, and the -inf reads "rank me last and let me write my residue down". A
+       frontier may mix the three, so each member is asked for its own. A mark resting on answered entries
+       satisfies none, because `pend_owed` is false for an answered entry. */
+#if APICLIENT_DEV
+    if (b == NULL && !engine_host_owes() && !g_referenced) {
+        const Flow *u = engine_frontier_unrested();
+
+        DCHECKF(u == NULL,
+                "this engine reported that nobody can take the thread while the host owes it nothing and no peer "
+                "references it, and a member (owed %d, assembling %d, %d register entries, %d outstanding) is "
+                "neither held, cold nor parked on a refusal — its mark rests on answered register entries, which "
+                "no host event can clear",
+                u ? flow_host_owed(u) : -1, u ? (int)u->assembling : -1, u ? pending_count(u->pending) : -1,
+                u ? pending_outstanding(u->pending) : -1);
+    }
+#endif
     return b != NULL;
 }
 
