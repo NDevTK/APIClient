@@ -62,7 +62,7 @@ static JSClassID g_range_class;
    Named residual. Not covered: no two-arm fixture yet fails on a leak of a sibling's range into a mutation walk.
    Next diff builds: a document creating a Range in one arm and mutating its container in the other. Absence shows
    as: a range's offsets in one arm moving with a mutation only its sibling performed. */
-typedef struct { JSValueConst obj; WorldId creator; } RangeLiveRow;
+typedef struct { JSValueConst obj; FlowCreation creator; } RangeLiveRow;
 STATIC_REGISTRY static RangeLiveRow *g_live;
 STATIC_REGISTRY static int g_live_n, g_live_cap;
 static int g_live_closed;
@@ -83,7 +83,7 @@ static void range_register(JSValueConst obj)
         g_live = a;
         g_live_cap = want;
     }
-    g_live[g_live_n++] = (RangeLiveRow){ obj, flow_running_world() };
+    g_live[g_live_n++] = (RangeLiveRow){ obj, flow_running_creation() };
 }
 
 static void range_unregister(JSValueConst obj)

@@ -969,6 +969,11 @@ typedef struct Flow {
        an observation for the census (flow_credit_rebuilt) and for the orphan claims' round trip (engine.c's
        engine_orphan_route); no weight term reads it. Never inherited. */
     unsigned char rebuilt;
+    /* The history epoch this member's timeline begins at: 0 for a member whose history is its world's ancestry, and
+       a fresh epoch for one rebuilt from the baseline (flow_rebuild_begin), whose replay re-creates what its earlier
+       execution and its ancestors created, so their creations under those names are not its own
+       (flow_running_continues). An arm inherits its parent's. */
+    uint32_t history_floor;
     /* Whether this member entered the frontier as a resumed residue's unwritten stub (flow_resume_stub) and no pick
        has rebuilt it yet. Never inherited. */
     unsigned char resume_stub;
@@ -2111,12 +2116,19 @@ uint64_t flow_running_switches(void);
 /* The running flow (scheduler-set). Detectors credit emitted value to it; the scheduler ages it. */
 void  flow_set_running(Flow *f);
 Flow *flow_running(void);
-/* The running flow's world, or WORLD_NONE outside every flow: the timeline a creation made now belongs to. */
+/* The running flow's world, or WORLD_NONE outside every flow. */
 WorldId flow_running_world(void);
-/* Whether something created in timeline `creator` exists in the asking one: made outside every flow, asked
-   outside every flow, or made by a timeline the running flow continues (itself or an ancestor). A sibling's
-   creation is absent here although it is in the runtime, since objects a flow creates are not captured. */
-bool    flow_running_continues(WorldId creator);
+/* Which timeline a creation made now belongs to: the running flow's world, and the history epoch it was made at
+   (flow_running_creation), which tells the creations a rebuilt member's replay makes from those its earlier
+   execution and its ancestors made under the same names. */
+typedef struct { WorldId world; uint32_t epoch; } FlowCreation;
+FlowCreation flow_running_creation(void);
+/* Whether something created as `c` exists in the asking timeline: made outside every flow, asked outside every
+   flow, or made by a timeline the running flow continues (itself or an ancestor) at or after the epoch its
+   history begins (Flow::history_floor). A sibling's creation is absent here although it is in the runtime, since
+   objects a flow creates are not captured; so is one a rebuilt member's earlier execution or its ancestors made,
+   since its replay re-creates every one from the baseline. */
+bool    flow_running_continues(FlowCreation c);
 /* The running flow's cascade input generation (`cascade_writes`): raised by a write to one, read with the flow
    it belongs to. With no flow running (host time: a parse before the first flow, a paint) the write raises
    nothing and the read answers NULL and 0, since no step's record spans host time. */

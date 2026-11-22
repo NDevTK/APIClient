@@ -279,12 +279,11 @@ typedef struct {
        disagree would answer a cross-document read with this document's Window, the failure the same-origin check
        exists to prevent. */
     uint32_t doc;
-    /* Which timeline created this navigable: the creating flow's world, or WORLD_NONE for one made outside any
-       flow. A document's name is shared by every timeline whose history created it (solver/world.c's
-       world_mint_doc), and two of them create two navigables for it, so a lookup by document answers only the
-       rows whose creator the asking timeline descends from (proxy_of_this_timeline). A creation fact, never
-       written again. */
-    WorldId creator;
+    /* Which timeline created this navigable (flow_running_creation), WORLD_NONE for one made outside any flow. A
+       document's name is shared by every timeline whose history created it (solver/world.c's world_mint_doc), and
+       two of them create two navigables for it, so a lookup by document answers only the rows the asking timeline
+       continues (proxy_of_this_timeline). A creation fact, never written again. */
+    FlowCreation creator;
 } ProxyData;
 
 /* The two recorded flags of §7.2.2.1's `closed` ("true if this's navigable is null or its is closing is true"),
@@ -417,14 +416,14 @@ static bool proxy_name_doc(JSContext *ctx, const void *rec, const void *field, J
 }
 static bool proxy_name_creator(JSContext *ctx, const void *rec, const void *field, JSValue *out)
 {
-    WorldId w;
+    FlowCreation c;
     char *name;
 
     (void)rec;
-    memcpy(&w, field, sizeof w);
+    memcpy(&c, field, sizeof c);
     if (!out) return true;
-    if (world_is_none(w)) { *out = JS_NULL; return true; }
-    name = world_name(w);
+    if (world_is_none(c.world)) { *out = JS_NULL; return true; }
+    name = world_name(c.world);
     *out = JS_NewString(ctx, name);
     free(name);
     return true;
@@ -539,9 +538,12 @@ static void proxy_unname_doc(JSContext *ctx, void *rec, void *field, JSValueCons
     JS_FreeCString(ctx, s);
     memcpy(field, &doc, sizeof doc);
 }
-/* A world's head, `<doc>:<generation>:<serial>` (world.h's world_name), with a nonzero serial and no ancestry. */
+/* A world's head, `<doc>:<generation>:<serial>` (world.h's world_name), with a nonzero serial and no ancestry. The
+   epoch is this session's current one: a history epoch is a fact about this process's creations, and the record
+   read now is one of them. */
 static void proxy_unname_creator(JSContext *ctx, void *rec, void *field, JSValueConst name)
 {
+    FlowCreation c = flow_running_creation();
     WorldId w = WORLD_NONE;
     const WorldId *anc;
     const char *s, *serial;
@@ -561,7 +563,8 @@ static void proxy_unname_creator(JSContext *ctx, void *rec, void *field, JSValue
               "window proxy: a cross-session record's creator names a world with an ancestry");
         JS_FreeCString(ctx, s);
     }
-    memcpy(field, &w, sizeof w);
+    c.world = w;
+    memcpy(field, &c, sizeof c);
 }
 /* `doc` and `creator` first, so the origins' inverses read the document they are stated for. */
 #define WP_NAME(f, fn, un) { WP_OFF(f), (uint16_t)sizeof(((ProxyData *)0)->f), fn, un }
@@ -843,7 +846,8 @@ static void proxy_index_owner(JSValueConst owner, bool present)
 
             DCHECK(JS_VALUE_GET_PTR(g_live_navs[i]) != JS_VALUE_GET_PTR(owner),
                    "a rebuilt WindowProxy is already a row of the live-navigable table — a read builds a fresh object");
-            DCHECK(nav_row_gone(g_live_navs[i]) || q == NULL || q->doc != p->doc || !world_eq(q->creator, p->creator),
+            DCHECK(nav_row_gone(g_live_navs[i]) || q == NULL || q->doc != p->doc ||
+                       !world_eq(q->creator.world, p->creator.world) || q->creator.epoch != p->creator.epoch,
                    "a rebuilt WindowProxy names a document a live navigable of its creating timeline already names — "
                    "the sale gave the original back, so two navigables would answer one document");
         }
@@ -1273,7 +1277,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
        creates one from a target name with no element to be presented by. */
     p->container = JS_NULL;
     p->doc = doc;
-    p->creator = flow_running_world();
+    p->creator = flow_running_creation();
     JS_SetOpaque(obj, p);
     /* After JS_SetOpaque, because live_nav_of_document reads the record off every row and asserts every row has
        one. */
@@ -1419,7 +1423,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
     p->opened_by_page = p->is_auxiliary;
     p->container = JS_NULL;   /* §7.3.1.3's link is written by the create, exactly as it is for a local one */
     p->doc = doc;
-    p->creator = flow_running_world();
+    p->creator = flow_running_creation();
     JS_SetOpaque(obj, p);
     /* The live-navigable table answers a peer document's navigable as it answers a hosted one's, per timeline
        (window_proxy_of_document), which is what makes `w[0] === w[0]` and `event.source === w` one object; a
@@ -4189,13 +4193,13 @@ static bool proxy_graph_doc(const void *rec, const void *field, char **out)
 }
 static bool proxy_graph_creator(const void *rec, const void *field, char **out)
 {
-    WorldId w;
+    FlowCreation c;
     char *name;
 
     (void)rec;
-    memcpy(&w, field, sizeof w);
-    if (world_is_none(w)) { *out = NULL; return true; }
-    name = world_name(w);
+    memcpy(&c, field, sizeof c);
+    if (world_is_none(c.world)) { *out = NULL; return true; }
+    name = world_name(c.world);
     proxy_graph_text(name, out);
     free(name);
     return true;

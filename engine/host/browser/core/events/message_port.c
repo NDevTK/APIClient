@@ -38,7 +38,7 @@
 #include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
-#include "solver/flow.h"   /* flow_running_world, flow_running_continues: whose timeline a port is */
+#include "solver/flow.h"   /* flow_running_creation, flow_running_continues: whose timeline a port is */
 #include "solver/static_guard.h"   /* STATIC_REGISTRY */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -71,10 +71,10 @@ typedef struct {
        delivered every message as an event belonging to the parent.
        BORROWED: the agent owns its realms and releases them with itself, exactly as a WindowProxy's is. */
     JSContext *realm;
-    /* The timeline that created this port: the creating flow's world, or WORLD_NONE outside every flow. The live
-       ports are one agent-wide table, so a count of them answers only the rows the asking timeline descends from
+    /* The timeline that created this port (flow_running_creation), WORLD_NONE outside every flow. The live ports
+       are one agent-wide table, so a count of them answers only the rows the asking timeline continues
        (message_port_count_in_realm). A creation fact, never written again. */
-    WorldId creator;
+    FlowCreation creator;
     /* §9.4.4's message event target: where the delivery fires `message`, JS_UNDEFINED for the port itself. A
        Worker's outside port fires at the Worker and its inside port at the worker global scope (HTML §10.2.4
        Processing model, run a worker). Owned. */
@@ -931,7 +931,7 @@ static JSValue port_new(JSContext *ctx)
     d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     d->entangled = d->queue = d->target = JS_UNDEFINED;
     d->realm = ctx;   /* §9.4.4's relevant realm, taken where the port is created */
-    d->creator = flow_running_world();
+    d->creator = flow_running_creation();
     port_track(d);
     JS_SetOpaque(obj, d);
     return obj;

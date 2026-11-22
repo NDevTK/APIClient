@@ -84,8 +84,8 @@ static JSClassID g_global_names_slot;
 /* HR-TIME §4's TIME ORIGIN OF THIS REALM'S ENVIRONMENT, stated by its creator for the URL's reason: a field of
    the environment, settled at the build and read by an intrinsic (hr_time's) while the list is installing. */
 static JSClassID g_time_origin_slot;
-/* THE TIMELINE THAT BUILT THIS REALM, as [doc, session, serial] of its WorldId: the running flow's world at the
-   build, or WORLD_NONE's zeros outside every flow. A realm a flow builds is a creation of that flow, which its
+/* THE TIMELINE THAT BUILT THIS REALM, as [doc, session, serial, epoch] of its FlowCreation: the running flow's
+   creation at the build, or WORLD_NONE's zeros outside every flow. A realm a flow builds is a creation of that flow, which its
    delta does not capture, so the runtime holds it for every flow while it exists only in the builder's lineage. */
 static JSClassID g_building_world_slot;
 
@@ -746,13 +746,14 @@ void realm_install_intrinsics(JSContext *ctx, JSAgentRecord *agent, const char *
     if (g_building_world_slot == JS_INVALID_CLASS_ID)
         g_building_world_slot = realm_value_declare(ctx, "the timeline (WorldId) that built the realm");
     {
-        WorldId w = flow_running_world();
+        FlowCreation c = flow_running_creation();
         JSValue rec = JS_NewArray(ctx);
 
         CHECK(!JS_IsException(rec), "realm: the building timeline's record could not be allocated");
-        JS_SetPropertyUint32(ctx, rec, 0, JS_NewUint32(ctx, w.doc));
-        JS_SetPropertyUint32(ctx, rec, 1, JS_NewUint32(ctx, w.session));
-        JS_SetPropertyUint32(ctx, rec, 2, JS_NewUint32(ctx, w.serial));
+        JS_SetPropertyUint32(ctx, rec, 0, JS_NewUint32(ctx, c.world.doc));
+        JS_SetPropertyUint32(ctx, rec, 1, JS_NewUint32(ctx, c.world.session));
+        JS_SetPropertyUint32(ctx, rec, 2, JS_NewUint32(ctx, c.world.serial));
+        JS_SetPropertyUint32(ctx, rec, 3, JS_NewUint32(ctx, c.epoch));
         realm_value_set(ctx, g_building_world_slot, rec);
     }
     if (JS_IsUndefined(time_origin)) {
@@ -905,13 +906,13 @@ bool realm_owner_is_secure_context(JSContext *ctx)
     return r;
 }
 
-WorldId realm_building_world(JSContext *ctx)
+static FlowCreation realm_building(JSContext *ctx)
 {
     JSValue rec = realm_value_get(ctx, g_building_world_slot);   /* asserts THIS realm ran the install */
-    uint32_t f[3];
+    uint32_t f[4];
     int i;
 
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < 4; i++) {
         JSValue v = JS_GetPropertyUint32(ctx, rec, (uint32_t)i);
 
         DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_INT || JS_VALUE_GET_TAG(v) == JS_TAG_FLOAT64,
@@ -920,12 +921,14 @@ WorldId realm_building_world(JSContext *ctx)
         JS_FreeValue(ctx, v);
     }
     JS_FreeValue(ctx, rec);
-    return (WorldId){ .doc = f[0], .session = f[1], .serial = f[2] };
+    return (FlowCreation){ .world = { .doc = f[0], .serial = f[2], .session = f[1] }, .epoch = f[3] };
 }
+
+WorldId realm_building_world(JSContext *ctx) { return realm_building(ctx).world; }
 
 bool realm_of_running_timeline(JSContext *ctx)
 {
-    return flow_running_continues(realm_building_world(ctx));
+    return flow_running_continues(realm_building(ctx));
 }
 
 JSContext *realm_next_environment(JSContext *ctx, JSContext *prev)

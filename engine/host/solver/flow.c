@@ -1606,9 +1606,21 @@ Flow *flow_running(void) { return g_running; }
 
 WorldId flow_running_world(void) { return g_running ? g_running->world : WORLD_NONE; }
 
-bool flow_running_continues(WorldId creator)
+/* The history epoch: raised at each rebuild from the baseline, so every creation before a rebuild carries an epoch
+   below the rebuilt member's floor and every one its replay makes carries one at or above it. */
+static uint32_t g_history_epoch;
+
+FlowCreation flow_running_creation(void)
 {
-    return world_is_none(creator) || g_running == NULL || world_descends_from(g_running->world, creator);
+    return (FlowCreation){ flow_running_world(), g_history_epoch };
+}
+
+bool flow_running_continues(FlowCreation c)
+{
+    DCHECK(c.epoch <= g_history_epoch, "a creation carries a history epoch not yet reached — it was stamped by "
+                                       "something other than flow_running_creation");
+    return world_is_none(c.world) || g_running == NULL ||
+           (world_descends_from(g_running->world, c.world) && c.epoch >= g_running->history_floor);
 }
 
 void flow_running_cascade_written(void)
@@ -3759,6 +3771,11 @@ void flow_rebuild_begin(Flow *f) {
        re-derived from the series' start. */
     flow_site_move(f, flow_site_for(f, 0, 0));
     flow_resume_arm(f, &reached, false);
+    /* Its replay re-creates from the baseline what its earlier execution and its ancestors created, so its history
+       begins now. */
+    CHECK(g_history_epoch < UINT32_MAX, "the history epoch wrapped — a rebuilt member would read creations its "
+                                        "replay did not make as its own");
+    f->history_floor = ++g_history_epoch;
     if (f->resume_stub) { f->resume_stub = 0; g_resume_stubs_rebuilt++; }
     else { f->rebuilt = 1; g_rebuilt++; }
 }
@@ -4522,6 +4539,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->replies_landed = 0;
     f->timers_at_step_end = -1;
     f->world = w;
+    f->history_floor = 0;
     /* The slot and the member are written as one statement, because they are one fact (flow.h's `reg_i`) and this
        is the one line the frontier gains a member on. Assigned here and not at the calloc: `reclaim_calloc` can
        page a flow out, and the pager departs through flow_remove's swap-remove, so `g_flows_n` may have fallen
@@ -4673,7 +4691,10 @@ Flow *flow_add_arm(JSContext *ctx, Flow *parent, WorldId fork_point) {
     FlowAcct *under = flow_acct_own(parent);
 
     DCHECK(parent->family != NULL, "a fork's arm was minted off a parent standing in no family");
-    return flow_new(ctx, parent->fn, world_mint_child(fork_point), under, parent->family);
+    Flow *arm = flow_new(ctx, parent->fn, world_mint_child(fork_point), under, parent->family);
+
+    arm->history_floor = parent->history_floor;   /* the arm continues its parent's history */
+    return arm;
 }
 
 Flow *flow_add_restored(JSContext *ctx, WorldId parked) {
