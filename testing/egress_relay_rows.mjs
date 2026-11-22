@@ -55,6 +55,12 @@ const ROWS = [
       return [['entries', Array.isArray(s) ? s.length : String(log), 2],
               ['the refusal', Array.isArray(s) && s[0].refusal, 'provenance=forced'],
               ['the hit\'s vector', Array.isArray(s) && s[1].vector, null]]; } },
+  { label: 'an admitted request a later floor declined is an entry too', run: () => {
+      const log = taken([['GET', { egress: [entry({ how: 'not-sent', refusal: 'awaited-unkept' })] }]]);
+      const s = log && log.sends;
+      return [['entries', Array.isArray(s) ? s.length : String(log), 1],
+              ['what admitted it', Array.isArray(s) && s[0].admittedBy.kind, 'default'],
+              ['the refusal', Array.isArray(s) && s[0].refusal, 'awaited-unkept']]; } },
   { label: 'a reply record that states no list is refused, never read as no sends', run: () =>
       [['no list', asked('egressRecordRefusal', {}) === null ? 'accepted' : String(taken([['GET', {}]])), 'aborted'],
        ['the refusal names the field', String(asked('egressRecordRefusal', {})).includes('`egress`'), true]] },

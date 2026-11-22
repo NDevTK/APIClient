@@ -1135,7 +1135,10 @@ function egressLog() {
 const EGRESS_HOWS = ["sent", "answered-locally", "not-sent"];
 const EGRESS_ADMITTED = ["default", "widened", "record"];
 /* Why one entry is not safeFetch's, or null. A hit of the HTTP cache has a null vector and nothing admitted it;
-   every other entry states its vector; an entry the wire or a record answered names what admitted it. */
+   every other entry states its vector; an entry the wire or a record answered names what admitted it. An
+   admitted entry may still be `not-sent`: `admittedBy` is the firing decision's and `how` whether the wire was
+   reached, and a floor after the decision (the destructive list, a WebSocket, an unkept awaited send, the
+   wire's own refusal) declines what the decision admitted. */
 function egressEntryRefusal(e) {
   if (!docIsRecord(e)) return "an entry is not a record";
   if (typeof e.url !== "string" || e.url === "") return "an entry states no address";
@@ -1152,9 +1155,8 @@ function egressEntryRefusal(e) {
     return "an entry's parts are not {address, headers, body}";
   if (e.vector === null) return e.admittedBy === null && e.how === "answered-locally" ? null
     : "an entry with no vector is not a cache hit";
-  if ((e.admittedBy === null) !== (e.how === "not-sent")) return "an entry is " + e.how + " and " +
-    (e.admittedBy === null ? "nothing admitted it" : "something admitted it (" + e.admittedBy.kind + ")") +
-    ", refusal " + JSON.stringify(e.refusal) + ", " + e.url.slice(0, 200);
+  if (e.admittedBy === null && e.how !== "not-sent")
+    return "an entry is " + e.how + " and nothing admitted it, " + e.url.slice(0, 200);
   return null;
 }
 /* Why a reply record's fired-send list is not safeFetch's, or null. An absent list is refused: read as empty
