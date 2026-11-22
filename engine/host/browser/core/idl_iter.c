@@ -299,6 +299,7 @@ int record_cursor_run(JSContext *ctx, JSStepHdr *h, RecordCursor *c, JSValueCons
 #include "core/idl_args.h"
 #include "core/idl_name_chain.h"
 #include "core/realm.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
 
 enum { PAIR_KEYS = 0, PAIR_VALUES, PAIR_ENTRIES };
@@ -393,7 +394,7 @@ static void idl_pair_iter_finalizer(JSRuntime *rt, JSValue val)
     JSClassID cid;
     IdlPairIter *it = JS_GetAnyOpaque(val, &cid);
 
-    if (it) { JS_FreeValueRT(rt, it->target); js_free_rt(rt, it); }
+    if (it) { JS_FreeValueRT(rt, it->target); c_free_record(it); }
 }
 
 /* THE OTHER READING OF THE SAME OWNERSHIP, AND THE ONE WHOSE ABSENCE IS SILENT. `target` is a COUNTED
@@ -566,8 +567,7 @@ static JSValue js_idl_pair_make(JSContext *ctx, JSValueConst this_val, int argc,
     }
     if (JS_IsException(obj))
         return obj;
-    it = js_mallocz(ctx, sizeof(*it));
-    if (!it) { JS_FreeValue(ctx, obj); return JS_EXCEPTION; }
+    it = c_alloc_record(sizeof *it);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     it->target = JS_DupValue(ctx, this_val);
     it->kind = kind;
     it->iface = iface;
