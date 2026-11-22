@@ -1760,6 +1760,8 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
                               const char *reach, JSValueConst value) {
     JSValue q = JS_NULL, bv = JS_NULL, rb;
     char *method, *mode, *policy, *referrer, *url, *cred;
+    const char *b64 = NULL;
+    size_t b64_n = 0;
     ReplyRecordKey k = { 0 };
     uint64_t id;
 
@@ -1767,25 +1769,30 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
            "a send's answer is recorded on an entry with no park slot, or one already recorded — engine_host_request "
            "counts the slot and a send is answered once");
     if (!strncmp(op, "document.fetch\t", 15)) {
-        /* HTML §7.4.5's request, named by the fields the load job's op states: a GET in `navigate` mode with
-           credentials `include` and no body, its referrer `client`, the op's referrer policy (the fifth field)
-           and its address (the remainder past the sixth tab after the verb, navigable.c's grammar). */
-        const char *f = op + 15, *pol = NULL, *pol_end = NULL;
+        /* HTML §7.4.5's request, named by the fields the load job's op states: `navigate` mode with credentials
+           `include`, its referrer `client`, the op's referrer policy (the fifth field), its method (the seventh),
+           its body (the ninth: `-` for null, else base64) and its address (the remainder past the ninth tab after
+           the verb, navigable.c's grammar). */
+        const char *f = op + 15, *at[9];
 
-        for (int t = 0; t < 6; t++) {
-            if (t == 4) pol = f;
+        for (int t = 0; t < 9; t++) {
+            at[t] = f;
             f = strchr(f, '\t');
-            CHECKF(f != NULL, "a document.fetch op carries fewer than eight fields: `%.80s`", op);
-            if (t == 4) pol_end = f;
+            CHECKF(f != NULL, "a document.fetch op carries fewer than eleven fields: `%.80s`", op);
             f++;
         }
         DCHECK(*f != '\0', "a document.fetch op names no address");
-        method = reclaim_strdup("GET"); mode = reclaim_strdup("navigate"); referrer = reclaim_strdup("client");
+        method = reclaim_malloc((size_t)(at[7] - at[6]));
+        policy = reclaim_malloc((size_t)(at[5] - at[4]));
+        mode = reclaim_strdup("navigate"); referrer = reclaim_strdup("client");
         cred = reclaim_strdup("include"); url = reclaim_strdup(f);
-        policy = reclaim_malloc((size_t)(pol_end - pol) + 1);
         CHECK(method && mode && referrer && cred && url && policy, "engine: OOM naming a document load's request");
-        memcpy(policy, pol, (size_t)(pol_end - pol));
-        policy[pol_end - pol] = '\0';
+        memcpy(method, at[6], (size_t)(at[7] - at[6]) - 1);
+        method[at[7] - at[6] - 1] = '\0';
+        memcpy(policy, at[4], (size_t)(at[5] - at[4]) - 1);
+        policy[at[5] - at[4] - 1] = '\0';
+        b64_n = (size_t)(f - at[8]) - 1;
+        if (!(b64_n == 1 && at[8][0] == '-')) b64 = at[8];
     } else {
         const char *rec = op + 9;
 
@@ -1798,18 +1805,21 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
     }
     k = (ReplyRecordKey){ method, mode, policy, referrer, url, cred, 0, { 0 } };
     if (!JS_IsNull(bv)) {
-        const char *b64 = JS_ToCString(ctx, bv);
-        size_t bl = b64 ? strlen(b64) : 0, n;
-        uint8_t *bytes = reclaim_malloc(JS_Base64DecodedMax(bl) + 1);
+        DCHECK(JS_IsString(bv), "an xhr.send record's body is neither null nor base64 text");
+        b64 = JS_ToCStringLen(ctx, &b64_n, bv);
+        CHECK(b64 != NULL, "engine: OOM reading a send record's body");
+    }
+    if (b64) {
+        size_t n;
+        uint8_t *bytes = reclaim_malloc(JS_Base64DecodedMax(b64_n) + 1);
         int err = 0;
 
-        DCHECK(JS_IsString(bv), "an xhr.send record's body is neither null nor base64 text");
-        CHECK(b64 != NULL && bytes != NULL, "engine: OOM reading a send record's body");
-        n = JS_Base64Decode(bytes, JS_Base64DecodedMax(bl) + 1, b64, bl, &err);
-        DCHECK(!err, "an xhr.send record's body is not RFC 4648 §4 base64 — xhr_request_op encodes it");
+        CHECK(bytes != NULL, "engine: OOM reading a send record's body");
+        n = JS_Base64Decode(bytes, JS_Base64DecodedMax(b64_n) + 1, b64, b64_n, &err);
+        DCHECK(!err, "a send record's body is not RFC 4648 §4 base64 — xhr_request_op and the load job encode it");
         reply_record_key_body(&k, bytes, n);
         free(bytes);
-        JS_FreeCString(ctx, b64);
+        if (!JS_IsNull(bv)) JS_FreeCString(ctx, b64);
     }
     JS_FreeValue(ctx, bv);
     rb = JS_IsObject(value) ? JS_GetPropertyStr(ctx, value, "body") : JS_NULL;

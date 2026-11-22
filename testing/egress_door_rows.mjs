@@ -2,7 +2,7 @@
 // native `--abi` binary loads a page from a loopback server that records every request, in two sessions. The
 // first page's unforced run asks through each door of one instance once: a stylesheet, an image and a script in
 // its markup, a parser-inserted iframe (whose load event fetches, then navigates the page), fetch(),
-// XMLHttpRequest, a form submitted into a named child and window.open. The second page posts to a cross-origin
+// XMLHttpRequest, a form submitted into a named child, a form posted into another and window.open. The second page posts to a cross-origin
 // window it opened, whose handler fetches. Each is the page's own act on its unforced run, so each arrives at the
 // server. On an arm that takes an absent global as present each page asks through the same doors at other
 // addresses: each is recorded and nothing arrives. The control is the seed load: the server served the first
@@ -30,11 +30,14 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>doors</title>
 <iframe id="fr" src="/d/frame.html"></iframe>
 <iframe name="ff"></iframe>
 <form id="fm" action="/d/form" target="ff"><input name="q" value="1"></form>
+<iframe name="fp"></iframe>
+<form id="pf" method="post" action="/d/post" target="fp"><input name="q" value="a b&amp;c"><input name="r" value="&#xE9;"></form>
 <script>
 fr.onload = function () { fetch('/d/onload'); location.href = '/d/nav'; };
 fetch('/d/fetch');
 var x = new XMLHttpRequest(); x.open('GET', '/d/xhr'); x.send();
 fm.submit();
+pf.submit();
 window.open('/d/open');
 if (window.__FLAGS) {
   var fs = document.createElement('script'); fs.src = '/f/script.js'; document.head.appendChild(fs);
@@ -45,6 +48,8 @@ if (window.__FLAGS) {
   var fx = new XMLHttpRequest(); fx.open('GET', '/f/xhr'); fx.send();
   var ffm = document.createElement('form'); ffm.action = '/f/form'; ffm.target = 'ff';
   document.body.appendChild(ffm); ffm.submit();
+  var fpf = document.createElement('form'); fpf.method = 'post'; fpf.action = '/f/post'; fpf.target = 'fp';
+  document.body.appendChild(fpf); fpf.submit();
   window.open('/f/open');
   location.href = '/f/nav';
 }
@@ -70,13 +75,16 @@ const BODIES = {
   '/d/peer.html': ['text/html; charset=utf-8', PEER],
 };
 
-/* Every request that arrived, as {host, method, path, query}. */
+/* Every request that arrived, as {host, method, path, query, type, body}: `type` is its Content-Type and `body`
+   its bytes as latin1 text. */
 const arrived = [];
 let ORIGIN, PEER_ORIGIN;
 const server = createServer(async (req, res) => {
-  for await (const _ of req) { /* drained */ }
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
   const u = new URL(req.url, 'http://x');
-  arrived.push({ host: req.headers.host, method: req.method, path: u.pathname, query: u.search });
+  arrived.push({ host: req.headers.host, method: req.method, path: u.pathname, query: u.search,
+                 type: req.headers['content-type'] || '', body: Buffer.concat(chunks).toString('latin1') });
   if (u.pathname === '/' || u.pathname === '/opener.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(u.pathname === '/' ? PAGE : OPENER(PEER_ORIGIN));
@@ -115,6 +123,9 @@ server.close();
 
 const got = (s, path, query) => s.arrived.filter((a) => a.method === 'GET' && a.path === path &&
                                                         (query === undefined || a.query === query)).length;
+/* Each distinct POST of `path` that arrived, as "<Content-Type> <body>"; `none` where none did. */
+const posted = (s, path) => [...new Set(s.arrived.filter((a) => a.method === 'POST' && a.path === path)
+  .map((a) => a.type + ' ' + a.body))].sort().join(' | ') || 'none';
 const sends = (s, path) => s.egress.filter((e) => new URL(e.url).pathname === path);
 /* Each distinct answer as "how/admitting kind", then what refused it. Distinct, because every world standing when
    an arm is reached asks again, and how many there are is a fact about the schedule. */
@@ -148,11 +159,18 @@ const ROWS = [
   ['CONTROL: the seed load reached the server', [['GET /', got(doors, '/'), 1]]],
   ...UNFORCED.map(([what, path]) => [`the page's own ${what} on its unforced run is sent by the default`,
     [[`GET ${path}`, got(doors, path) >= 1, true], ['a default arm admitted a send', sentByDefault(doors, path), true]]]),
+  /* HTML §4.10.22.3's Submit as entity body: URL §5.2's urlencoded serializer over the UTF-8 entries. */
+  ['the page\'s own form POST on its unforced run is sent with its entity body by the default',
+   [['POST /d/post', posted(doors, '/d/post'), 'application/x-www-form-urlencoded q=a+b%26c&r=%C3%A9'],
+    ['a default arm admitted a send', sentByDefault(doors, '/d/post'), true]]],
   ['the iframe\'s document runs its own script, and its fetch is sent', [['GET /d/inner', got(doors, '/d/inner') >= 1, true]]],
   ['the iframe\'s load event runs the handler the page\'s script set, and its fetch is sent',
    [['GET /d/onload', got(doors, '/d/onload') >= 1, true]]],
   ...FORCED.map(([what, path]) => [`${what} on a forced path is recorded and not sent`,
     [[`GET ${path}`, got(doors, path), 0], ['its record', recorded(doors, path).startsWith('no-entry ; none'), false]]]),
+  ['a form POST on a forced path is recorded and not sent',
+   [['POST /f/post', posted(doors, '/f/post'), 'none'],
+    ['its record', recorded(doors, '/f/post').startsWith('no-entry ; none'), false]]],
   ['the page\'s own window.open of another origin on its unforced run is sent by the default',
    [['GET /d/peer.html', got(posts, '/d/peer.html') >= 1, true],
     ['a default arm admitted a send', sentByDefault(posts, '/d/peer.html'), true]]],
@@ -169,7 +187,7 @@ for (const [label, notes] of ROWS) {
   console.log(`  ${ok ? 'ok  ' : 'BAD '} ${label}\n       ` +
               notes.map(([what, have, want]) => `${what}: ${have} (want ${want})`).join('; '));
 }
-for (const [, path] of UNFORCED.concat(FORCED)) console.log(`  record ${path}: ${recorded(doors, path)}`);
+for (const [, path] of UNFORCED.concat(FORCED, [[, '/d/post'], [, '/f/post']])) console.log(`  record ${path}: ${recorded(doors, path)}`);
 for (const [name, s] of [['doors', doors], ['posts', posts]]) {
   console.log(`  the ${name} session ended: ${s.ending}; ${s.egress.length} @EGRESS line(s); ${s.arrived.length} ` +
               'request(s) arrived');

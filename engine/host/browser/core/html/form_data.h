@@ -90,4 +90,11 @@ JSValue form_data_clone(JSContext *ctx, JSValueConst src);
 #define FORM_DATA_BOUNDARY_MAX 64
 char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, char *boundary, size_t *out_n);
 
+/* Whether an entry's name or value is an unknown, which has a display shape and no bytes. */
+bool form_data_holds_unknown(JSValueConst fd);
+/* HTML §4.10.22.6 "Converting an entry list to a list of name-value pairs": each entry's name and value (a
+   File's name for a File) with every lone CR and lone LF made a CRLF, appended to `out`. `fd` holds no unknown
+   (asserted). */
+void form_data_name_value_pairs(JSContext *ctx, JSValueConst fd, UrlEncodedList *out);
+
 #endif

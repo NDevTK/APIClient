@@ -3168,15 +3168,16 @@ async function navigationIdentity(speaker, absUrl, request) {
                      policy);
 }
 
-/* A document load's own request facts, {destination, referrerPolicy}, for a composer that states neither: Fetch
-   §2.2.5's `document`, and no referrer policy, so the speaker's client policy applies. A speaker whose client
-   knows the request (seedSpeaker's `request`) states it in place of this.
+/* A document load's own request facts, {destination, referrerPolicy, post}, for a composer that states none:
+   Fetch §2.2.5's `document`, no referrer policy, so the speaker's client policy applies, and no POST resource.
+   `post` is HTML §7.4.5 step 6's POST resource, {contentType, body: Uint8Array}, or null for a GET. A speaker
+   whose client knows the request (seedSpeaker's `request`) states its destination and policy in place of this.
    Named residual. Not covered: a peer-provisioning notice's destination and request referrer policy, and a
    seed's where seedSpeaker states none. The `navigable.create` and `navigable.swap` notices do not carry the
    facts the `document.fetch` record does. The next diff writes the two fields onto those notices from the same
    create. Their absence shows as Sec-Fetch-Dest `document` where the browser's own load of that frame sent the
    container's kind. */
-const DOCUMENT_REQUEST_UNSTATED = Object.freeze({ destination: "document", referrerPolicy: null });
+const DOCUMENT_REQUEST_UNSTATED = Object.freeze({ destination: "document", referrerPolicy: null, post: null });
 
 /* Fetch §2.2.5 Requests' navigation request destinations, the values a document load's request may state. */
 const NAVIGATION_DESTINATIONS = Object.freeze(["document", "embed", "frame", "iframe", "object"]);
@@ -3219,10 +3220,15 @@ async function navigationLoad(u, base, principalOrigin, provenance, fromDoc,
                               actor, driven, pinned, address, request, speakerOf, readerOpaque, onBodyRead) {
   DCHECK(!!request && NAVIGATION_DESTINATIONS.indexOf(request.destination) >= 0 &&
          (request.referrerPolicy === null || request.referrerPolicy === "" ||
-          REFERRER_POLICIES.indexOf(request.referrerPolicy) >= 0),
+          REFERRER_POLICIES.indexOf(request.referrerPolicy) >= 0) &&
+         (request.post === null || (typeof request.post.contentType === "string" &&
+                                    request.post.body instanceof Uint8Array)),
          "a §7.4 navigation was loaded with request facts " + JSON.stringify(request) + " — a navigation " +
-         "request's destination is one of Fetch §2.2.5's navigation destinations and its referrer policy is a " +
-         "Referrer Policy §3 policy or null for none stated");
+         "request's destination is one of Fetch §2.2.5's navigation destinations, its referrer policy is a " +
+         "Referrer Policy §3 policy or null for none stated, and its POST resource is null or a content-type " +
+         "and body");
+  /* HTML §7.4.5 step 6: a POST resource makes the request a POST with its body and its Content-Type. */
+  const post = request.post;
   /* `actor` is whose act this navigation is, stated by each caller: a child navigable is the page's, a declared
      route's load and an ambient seed are the tool's (safe-fetch.js's `_actorOf`: a request this tool composed
      at a person's direction is still `tool`). It is the signal the egress registry grades
@@ -3292,7 +3298,10 @@ async function navigationLoad(u, base, principalOrigin, provenance, fromDoc,
     return { url: abs, headers: d.headers, bytes: d.body, unavailable: null, declined: null, setCookies: [],
              egress: [], credentialed: false, reply: navigationReplyRecord(d), how: "answered-locally" };
   }
-  const speaker = navigationCredentialed(abs, principalOrigin, readerOpaque) ? await speakerOf() : null;
+  /* A POST navigation loads uncredentialed: a credentialed request is a GET and states no header list
+     (safe-fetch.js's `_credentialedOf`), where a browser's form POST carries the cookies its SameSite allows. */
+  const speaker = post === null && navigationCredentialed(abs, principalOrigin, readerOpaque) ? await speakerOf()
+    : null;
   const credentialed = speaker !== null;
   /* The request as the speaker's client composed it, where the speaker knows it (a sub-frame seed). */
   DCHECK(speaker === null || speaker.request === null ||
@@ -3322,8 +3331,12 @@ async function navigationLoad(u, base, principalOrigin, provenance, fromDoc,
        observed one. */
     /* `mode: "navigate"`: HTML §7.4.5's fetch is the navigate algorithm's, whose reader is the instance the
        document becomes, not the page that named it. */
-    /* A navigation this zone loads is a GET (HTML §7.4.2.2's documentResource is null here). */
-    const r = await self.safeFetch(abs, { pageOrigin: principalOrigin, method: "GET", body: null,
+    /* A GET, or HTML §7.4.5 step 6's POST: its body is the engine's encoding of the page's entry list. */
+    const r = await self.safeFetch(abs, { pageOrigin: principalOrigin, method: post === null ? "GET" : "POST",
+                                          body: post === null ? null : post.body,
+                                          bodyClass: post === null ? "none" : "concrete",
+                                          headers: post === null ? null : [["Content-Type", post.contentType,
+                                                                            "concrete"]],
                                           destination: request.destination, mode: "navigate",
                                           provenance: provenance,
                                           doc: fromDoc, actor: actor, driven: driven,
@@ -4273,7 +4286,7 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
            "the ANSWER path and the engine would park on a rendezvous nothing would ever refuse");
     DCHECK(r.egress === null || Array.isArray(r.egress),
            "a §7.4 navigation's result states no fired-send list — navigationLoad writes one on every arm");
-    if (r.egress !== null) egressTake(eng._egress, "GET", r);
+    if (r.egress !== null) egressTake(eng._egress, request.post === null ? "GET" : "POST", r);
     return { url: r.url, headers: r.headers, bytes: r.bytes, declined: r.declined, setCookies: r.setCookies,
              reply: r.reply, how: r.how };
   };
@@ -5331,8 +5344,8 @@ async function refireXhrAnswer(eng, rec) {
 }
 /* A re-fire instance's document load of `u` under the request facts `request` (fetchedDocument's), answered from
    the recipe as refireAnswer answers a fetch, by the identity engine.c's host_reply_record names a
-   `document.fetch` with: GET, `navigate`, the request's referrer policy, `client`, the address, `include`, no
-   body. A recorded network error is the record with no body at the requested address; an unrecorded load is
+   `document.fetch` with: GET or a POST resource's POST, `navigate`, the request's referrer policy, `client`, the
+   address, `include`, and the POST resource's body or none. A recorded network error is the record with no body at the requested address; an unrecorded load is
    declined, and a provision record's load (no referrer policy stated) is one no rendezvous recorded.
    Named residual. Not covered: the Set-Cookie fields the recorded load handed the flow's jar, and the URL a failed
    load's Document was created at after a redirect, neither of which an `R` entry states. Next diff builds: the
@@ -5340,7 +5353,8 @@ async function refireXhrAnswer(eng, rec) {
    document reads `document.cookie` or its own address diverging. */
 async function refireDocumentAnswer(eng, u, request) {
   const a = request.referrerPolicy === null ? { refusal: { kind: "decline", reason: "refire-unrecorded" } }
-    : await refireAnswer(eng, "GET", "navigate", request.referrerPolicy, "client", u, "include", { body: null });
+    : await refireAnswer(eng, request.post === null ? "GET" : "POST", "navigate", request.referrerPolicy, "client",
+                         u, "include", { body: request.post === null ? null : request.post.body });
   const none = { url: u, headers: {}, bytes: null, setCookies: [], reply: null, how: "answered-locally" };
   if (a !== null && "refusal" in a) return { ...none, declined: a.refusal.reason };
   if (a === null) return { ...none, declined: null };
@@ -5353,6 +5367,8 @@ async function refireDocumentAnswer(eng, u, request) {
    nothing is read. The record is the instance's statement and so input: answers the content, or the reason
    it is refused. */
 const _PENDING_BODY_CLASSES = ["none", "concrete", "example", "unknown"];
+/* RFC 4648 §4 base64, padded, the encoding every engine record's body crosses in. */
+const _BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /* A request record's body as the engine states it (`body`: RFC 4648 §4 base64 or null, `bodyClass`: one of the
    four words, `none` exactly for a null body), the encoding a fetch()'s content read and an xhr.send record
    share: answers `{body: Uint8Array | null, bodyClass}`, or the clause that refuses it. */
@@ -5360,7 +5376,7 @@ function requestBodyOf(q) {
   if (_PENDING_BODY_CLASSES.indexOf(q.bodyClass) < 0) return "the body class `" + String(q.bodyClass) + "`";
   if ((q.body === null) !== (q.bodyClass === "none")) return "a body its own class contradicts";
   if (q.body === null) return { body: null, bodyClass: "none" };
-  if (typeof q.body !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(q.body))
+  if (typeof q.body !== "string" || !_BASE64.test(q.body))
     return "a body that is not base64";
   const bin = atob(q.body), bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -6460,14 +6476,10 @@ async function engineServiceHostRequests(eng) {
     }
     if (!op.startsWith("document.fetch\t")) continue;
     /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB>
-       <initiator><TAB><url>`, split at the first seven tabs after the verb so the address is the remainder. A URL
-       cannot contain a tab (URL Standard §4.4 URL parsing strips them), the first four tokens are lowercase words,
-       the referrer policy is a Referrer Policy §3 policy or "" (core/frame/navigable.c's HTML §7.4.5 request after
-       Fetch §4.1 Main fetch), and the initiator is HTML §7.4.2.2's sourceDocument by its engine name. Indexed
-       rather than split on every tab, which would silently take the tail of a malformed record. */
+       <initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>`, read by documentFetchOf. */
     const df = documentFetchOf(op.slice("document.fetch\t".length));
     if (typeof df === "string") { engineRefuse(eng, df); return; }
-    const fetchRequest = { destination: df.destination, referrerPolicy: df.referrerPolicy };
+    const fetchRequest = { destination: df.destination, referrerPolicy: df.referrerPolicy, post: df.post };
     /* Issued, not awaited, for the XHR seam's reason (a page states a document load with `location.href` or an
        `iframe src`, and its body may never end), keyed on the request id. The asking navigable stays parked on
        its load; every other flow keeps running. */
@@ -6501,23 +6513,29 @@ function hostRequestOf(line) {
   return { id, asker: line.slice(tab + 1, atab), op: line.slice(atab + 1) };
 }
 /* A document.fetch request's fields after the verb: `<provenance><TAB><driven><TAB><pinned><TAB><destination>
-   <TAB><referrer policy><TAB><initiator><TAB><url>`, which core/frame/navigable.c writes on every path, the policy
-   possibly empty. It is split at the first six tabs so the address is the remainder: a URL cannot contain a tab
-   (URL Standard §4.4 URL parsing strips them), the first three tokens are solver/engine.h's words, the
-   destination is a Fetch §2.2.5 navigation destination, the policy a Referrer Policy §3 policy or "" (HTML §7.4.5's
-   request after Fetch §4.1 Main fetch), and the initiator HTML §7.4.2.2's sourceDocument by its engine name.
-   Answers the fields, or the reason the record is refused. */
+   <TAB><referrer policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>`, which
+   core/frame/navigable.c writes on every path, the policy possibly empty. It is split at the first nine tabs so
+   the address is the remainder: a URL cannot contain a tab (URL Standard §4.4 URL parsing strips them), the
+   first three tokens are solver/engine.h's words, the destination is a Fetch §2.2.5 navigation destination, the
+   policy a Referrer Policy §3 policy or "" (HTML §7.4.5's request after Fetch §4.1 Main fetch), the initiator
+   HTML §7.4.2.2's sourceDocument by its engine name, and the method, content-type and body HTML §7.4.5 step 6's
+   (`GET`, "" and `-`, or `POST`, its request content-type and its request body as base64). Answers the fields,
+   or the reason the record is refused. */
 function documentFetchOf(args) {
   const f = [];
   let at = 0;
-  for (let k = 0; k < 6; k++) {
+  for (let k = 0; k < 9; k++) {
     const t = args.indexOf("\t", at);
-    if (t < 0) return "a document.fetch request carries fewer than seven fields: `" + args + "`";
+    if (t < 0) return "a document.fetch request carries fewer than ten fields: `" + args + "`";
     f.push(args.slice(at, t));
     at = t + 1;
   }
   f.push(args.slice(at));
-  const [provenance, driven, pinned, destination, referrerPolicy, initiator, url] = f;
+  const [provenance, driven, pinned, destination, referrerPolicy, initiator, method, contentType, body, url] = f;
+  const post = method === "GET" && contentType === "" && body === "-" ? null
+    : method === "POST" && contentType !== "" && body !== "-" && _BASE64.test(body)
+      ? { contentType, body: Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) }
+      : undefined;
   const why = (provenance !== PROVENANCE_OBSERVED && provenance !== PROVENANCE_DERIVED && provenance !== PROVENANCE_FORCED)
       ? "provenance `" + provenance + "`"
     : (driven !== DRIVEN_YES && driven !== DRIVEN_NO) ? "drive mark `" + driven + "`"
@@ -6525,9 +6543,10 @@ function documentFetchOf(args) {
     : NAVIGATION_DESTINATIONS.indexOf(destination) < 0 ? "destination `" + destination + "`"
     : _REFERRER_POLICIES.indexOf(referrerPolicy) < 0 ? "referrer policy `" + referrerPolicy + "`"
     : initiator === "" ? "empty initiator"
+    : post === undefined ? "method, content-type and body of no POST resource"
     : url === "" ? "empty address" : null;
   if (why !== null) return "a document.fetch request carries the " + why + " this zone does not speak: `" + args + "`";
-  return { provenance, driven, pinned, destination, referrerPolicy, initiator, url };
+  return { provenance, driven, pinned, destination, referrerPolicy, initiator, post, url };
 }
 /* The document load's delivery, named so the answer is handed over against the id it was fetched under. */
 let _nextHeld = 0;

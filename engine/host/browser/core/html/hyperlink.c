@@ -565,7 +565,8 @@ static int link_run_activation(JSContext *ctx, JSValueConst el, JSValueConst ev,
     if (!at_destination && window_proxy_is(r) && href != NULL) {
         /* NO §7.4.2.2 `documentResource`: §4.6.5's follow the hyperlink states none, and the string arm of
            that argument is §4.8.5's `srcdoc` alone. */
-        JSValue nav = navigable_navigate(ctx, r, href, /*documentResource*/ NULL, referrer_policy);
+        JSValue nav = navigable_navigate(ctx, r, href, /*documentResource*/ NULL, /*post*/ NULL,
+                                         referrer_policy);
         JS_FreeValue(ctx, r);
         r = nav;
     }

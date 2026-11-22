@@ -300,6 +300,15 @@ fetch skips the browser's own CORS, so `safeFetch` runs Fetch §4.1 "Main fetch"
   nothing: it is neither the person's browser nor a clean client, and its findings would not reproduce for the
   person. A seeded document whose response lands at another origin is not seated
   (`cross-origin-redirect:` in `bridge.js`), which covers the uncredentialed case the credentialed SOP cannot.
+- A document load the engine asks (`document.fetch`, `core/frame/navigable.c`) states HTML §7.4.5 step 6's
+  method, content-type and body beside its address: `GET` with none, or a form's POST resource (HTML §4.10.22.3
+  "Form submission algorithm"'s Submit as entity body) as `POST`, its request content-type and its body in
+  base64. The zones read it as input (`documentFetchOf` in `bridge.js`, `documentRequestOf` in
+  `engine/trusted.mjs`): a GET stating a content-type or body, or a POST missing either, is refused. A POST
+  navigation is judged by the signal table as a `fetch()` POST is, with its Content-Type a header list entry
+  and its body class `concrete`, and it loads uncredentialed, since a credentialed request is a GET with no
+  header list; a browser's form POST carries the cookies its SameSite rules allow. The engine keys the reply
+  by method and body as well as address (`host_reply_record`), so a re-fire answers a POST from its own record.
 - Every document the person visits is seeded by `content.js`, so the extension repeats each same-origin page
   load with the person's cookies. That is a second GET of a page the person already loaded (a single-use URL
   cannot be loaded twice); the deny list does not apply to it because its provenance is `observed`.

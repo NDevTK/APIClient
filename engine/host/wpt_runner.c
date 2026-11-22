@@ -2129,25 +2129,32 @@ static bool wpt_answer_host_requests(JSContext *ctx)
                arm), where the response's header list and bytes arrive together. */
             if (!wpt_request_asked_id(id)) {
                 /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer
-                   policy><TAB><initiator><TAB><url>`: the address is the remainder past the seventh tab. The provenance, marks and
-                   referrer policy are read nowhere here, for the router's reason (a corpus fetch at wptserve
-                   spends no session, so no firing decision and no Referer), but must be skipped. The destination
-                   is the request's. */
+                   policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>`: the address is the
+                   remainder past the tenth tab. The provenance, marks and referrer policy are read nowhere here,
+                   for the router's reason (a corpus fetch at wptserve spends no session, so no firing decision and
+                   no Referer), but must be skipped. The destination, method, content-type and body (`-` for null,
+                   else base64) are the request's. */
                 char *prov_at = strchr(op, '\t');
                 char *drv_at = prov_at ? strchr(prov_at + 1, '\t') : NULL;
                 char *pin_at = drv_at ? strchr(drv_at + 1, '\t') : NULL;
                 char *dest_at = pin_at ? strchr(pin_at + 1, '\t') : NULL;
                 char *rp_at = dest_at ? strchr(dest_at + 1, '\t') : NULL;
                 char *init_at = rp_at ? strchr(rp_at + 1, '\t') : NULL;
-                char *url_at = init_at ? strchr(init_at + 1, '\t') : NULL;
+                char *meth_at = init_at ? strchr(init_at + 1, '\t') : NULL;
+                char *ct_at = meth_at ? strchr(meth_at + 1, '\t') : NULL;
+                char *body_at = ct_at ? strchr(ct_at + 1, '\t') : NULL;
+                char *url_at = body_at ? strchr(body_at + 1, '\t') : NULL;
+                HeaderList *ctl = &none;
 
                 DCHECK(url_at != NULL && url_at[1],
                        "a document.fetch request carried no ADDRESS after its provenance, two marks, destination, "
-                       "referrer policy and initiator — the load job writes `document.fetch<TAB><provenance><TAB><driven>"
-                       "<TAB><pinned><TAB><destination><TAB><referrer policy><TAB><initiator><TAB><url>` "
+                       "referrer policy, initiator, method, content-type and body — the load job writes "
+                       "`document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer "
+                       "policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>` "
                        "(core/frame/navigable.c), "
                        "so a missing tab means this host and that job no longer share a grammar");
-                req.method = "GET";
+                *ct_at = *body_at = *url_at = '\0';
+                req.method = meth_at + 1;
                 req.url = url_at + 1;
                 /* §7.4.5's navigation request's destination, as the job stated it: `document`, or the
                    navigable's container's local name. Terminated in this host's own copy of the record. */
@@ -2156,10 +2163,26 @@ static bool wpt_answer_host_requests(JSContext *ctx)
                 /* A navigation's mode is `navigate`: Fetch §2.2.5 "Requests" enumerates it and HTML §7.4.5's
                    create navigation params by fetching creates its request with that mode. */
                 req.mode = FETCH_MODE_NAVIGATE;
-                req.headers = &none;
                 req.body = NULL;
                 req.body_len = 0;
+                /* HTML §7.4.5 step 6's POST resource: its content-type in the header list and its body. */
+                if (strcmp(body_at + 1, "-") != 0) {
+                    size_t bl = strlen(body_at + 1);
+                    uint8_t *bytes = malloc(JS_Base64DecodedMax(bl) + 1);
+                    int err = 0;
+
+                    CHECK(bytes != NULL, "wpt: OOM decoding a document load's POST body");
+                    req.body_len = JS_Base64Decode(bytes, JS_Base64DecodedMax(bl) + 1, body_at + 1, bl, &err);
+                    DCHECK(!err, "a document load's POST body is not the base64 the load job writes");
+                    req.body = (const char *)bytes;
+                    ctl = calloc(1, sizeof *ctl);
+                    CHECK(ctl != NULL, "wpt: OOM naming a document load's Content-Type");
+                    header_list_append(ctl, "Content-Type", ct_at + 1);
+                }
+                req.headers = ctl;
+                req.body_class = req.body ? FETCH_BODY_CONCRETE : FETCH_BODY_NONE;
                 wpt_request_begin(&req, WPT_DELIVER_DOCUMENT, id, NULL, NULL);
+                if (ctl != &none) { header_list_free(ctl); free(ctl); free((void *)req.body); }
                 answered = true;
             }
         }

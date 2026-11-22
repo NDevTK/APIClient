@@ -540,31 +540,30 @@ async function service(e) {
     /* §7.4 step 14's answer is Fetch §2.2.6's response record with the document as BYTES beside it. This driver
        serves one literal document to every address and follows no redirect, so the URL list is the address
        asked for. `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer
-       policy><TAB><initiator><TAB><url>` — address last, past the seventh tab after the verb; this driver reads
-       the fields before it nowhere, and must not take the line's tail for a URL. */
+       policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>` — address last, past the
+       tenth tab after the verb; this driver reads the fields before it nowhere, and must not take the line's
+       tail for a URL. */
     const fetchArgs = op.slice('document.fetch\t'.length);
-    const fetchTab = fetchArgs.indexOf('\t');
-    const drivenTab = fetchTab > 0 ? fetchArgs.indexOf('\t', fetchTab + 1) : -1;
-    const pinnedTab = drivenTab > 0 ? fetchArgs.indexOf('\t', drivenTab + 1) : -1;
-    const destTab = pinnedTab > 0 ? fetchArgs.indexOf('\t', pinnedTab + 1) : -1;
-    const policyTab = destTab > 0 ? fetchArgs.indexOf('\t', destTab + 1) : -1;
-    const initTab = policyTab > 0 ? fetchArgs.indexOf('\t', policyTab + 1) : -1;
-    if (fetchTab <= 0 || drivenTab <= fetchTab + 1 || pinnedTab <= drivenTab + 1 || destTab <= pinnedTab + 1 ||
-        policyTab <= destTab || initTab <= policyTab + 1 || initTab >= fetchArgs.length - 1)
+    let fetchAt = 0;
+    for (let k = 0; k < 9 && fetchAt >= 0; k++) {
+      const t = fetchArgs.indexOf('\t', fetchAt);
+      fetchAt = t < 0 ? -1 : t + 1;
+    }
+    if (fetchAt <= 0 || fetchAt >= fetchArgs.length)
       fail('a document.fetch request is not ' +
            `\`document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy>` +
-           `<TAB><initiator><TAB><url>\`: ${op} — core/frame/navigable.c writes all eight fields on every ` +
-           'path, the policy possibly empty');
+           `<TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>\`: ${op} — ` +
+           'core/frame/navigable.c writes all eleven fields on every path, the policy possibly empty');
     /* A response of another origin never reaches the asking instance: the asker is answered the destination's
        origin (`peer`), as extension/bridge.js and engine/trusted.mjs answer it. This driver provisions no
        navigated-to document, so it holds no response for one (`held` is `-`). */
-    const fetchUrl = new URL(fetchArgs.slice(initTab + 1), e.docUrl);
+    const fetchUrl = new URL(fetchArgs.slice(fetchAt), e.docUrl);
     if (fetchUrl.origin !== e.origin) {
       e.answer(id, { peer: fetchUrl.origin, held: '-' }, new Uint8Array(0));
       continue;
     }
     /* Fetch §2.2.6's response record, through the reply seam that records it: status 200, no headers, one URL. */
-    e.reply(id, { status: 200, statusText: 'OK', headers: [], urlList: [fetchArgs.slice(initTab + 1)],
+    e.reply(id, { status: 200, statusText: 'OK', headers: [], urlList: [fetchArgs.slice(fetchAt)],
                   computedType: 'text/html', type: 'basic', setCookies: [], held: '-' }, HTML_B);
   }
   return { step: r };

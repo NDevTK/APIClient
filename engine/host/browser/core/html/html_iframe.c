@@ -604,7 +604,7 @@ void iframe_process_attributes(JSContext *ctx, JSValueConst wrap, bool initial_i
                                          "HTML §4.8.5 \"The `iframe` element\"'s process the iframe attributes "
                                          "step 1, \"navigate to the srcdoc resource\"");
         nav = iframe_navigable(ctx, wrap);
-        JS_FreeValue(ctx, navigable_navigate(ctx, nav, "about:srcdoc", resource,
+        JS_FreeValue(ctx, navigable_navigate(ctx, nav, "about:srcdoc", resource, /*post*/ NULL,
                                              iframe_element_referrer_policy(wrap)));
         JS_FreeValue(ctx, nav);
         free(resource);
@@ -631,7 +631,7 @@ void iframe_process_attributes(JSContext *ctx, JSValueConst wrap, bool initial_i
         /* NO DOCUMENT RESOURCE ON THIS ARM: §4.8.5's step 1 above owns the one navigation that has one, and
            this is its `Otherwise` — the frame has no `srcdoc` specified at all, which the branch above just
            established. */
-        JS_FreeValue(ctx, navigable_navigate(ctx, nav, url, /*documentResource*/ NULL,
+        JS_FreeValue(ctx, navigable_navigate(ctx, nav, url, /*documentResource*/ NULL, /*post*/ NULL,
                                              iframe_element_referrer_policy(wrap)));
         JS_FreeValue(ctx, nav);
     }

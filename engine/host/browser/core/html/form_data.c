@@ -592,6 +592,43 @@ char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, char *bound
     return out;
 }
 
+/* Whether any entry's name or value is an unknown: the entry list has no bytes to serialize where one is. */
+bool form_data_holds_unknown(JSValueConst fd)
+{
+    FormDataObj *d = JS_GetOpaque(fd, g_fd_class);
+    int i;
+
+    DCHECK(d != NULL, "an entry list was asked for unknowns on something that is not a FormData");
+    for (i = 0; i < d->list.n; i++)
+        if (!JS_IsUndefined(d->list.e[i].uname) || concolic_is(d->list.e[i].value)) return true;
+    return false;
+}
+
+void form_data_name_value_pairs(JSContext *ctx, JSValueConst fd, UrlEncodedList *out)
+{
+    FormDataObj *d = JS_GetOpaque(fd, g_fd_class);
+    int i;
+
+    DCHECK(d != NULL, "an entry list was converted to pairs on something that is not a FormData");
+    DCHECK(!form_data_holds_unknown(fd), "§4.10.22.6 was asked to convert an entry list that holds an unknown, "
+                                         "whose bytes the pairs would carry as its display shape");
+    for (i = 0; i < d->list.n; i++) {
+        const char *cstr = NULL, *fname = NULL, *bytes;
+        size_t vlen = 0, nn = 0, vn = 0;
+        char *name, *value;
+
+        bytes = fd_entry_bytes(ctx, &d->list.e[i], &vlen, &fname, &cstr);
+        CHECK(bytes != NULL, "formdata: OOM reading an entry for §4.10.22.6");
+        if (fname) { bytes = fname; vlen = strlen(fname); }                  /* step 2.2: a File's name */
+        name = fd_normalize_newlines(d->list.e[i].name, d->list.e[i].nlen, &nn);   /* step 2.1 */
+        value = fd_normalize_newlines(bytes, vlen, &vn);                      /* step 2.3 */
+        url_encoded_list_append(out, name, nn, 0, value, vn, 0);              /* step 2.4 */
+        free(name);
+        free(value);
+        JS_FreeCString(ctx, cstr);
+    }
+}
+
 /* ---- XHR §4's members ---------------------------------------------------------------------------------------- */
 
 enum { FD_APPEND = 0, FD_DELETE, FD_GET, FD_GETALL, FD_HAS, FD_SET, FD_MEMBER_N };

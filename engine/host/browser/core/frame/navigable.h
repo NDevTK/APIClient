@@ -288,9 +288,19 @@ JSValue navigable_tree_order(JSContext *ctx);
  * one is the SAME four words. `about:srcdoc` names the constructor and the resource is the document; a scheme
  * that carried its own bytes would make every reader of a destination — the fetch, §7.1.7's determine step,
  * §7.3.2.1's determine-the-origin, §2.4.3's base URL — parse a document out of a URL to answer a question
- * about a URL. */
+ * about a URL.
+ *
+ * `post` is the documentResource's POST RESOURCE arm (HTML §7.4.1.2 "Document state": a request body and a request
+ * content-type), which §4.10.22.3's plan to navigate passes for a form submitted as entity body; NULL otherwise.
+ * At most one of `document_resource` and `post` is non-NULL (asserted). Both are borrowed for the call. */
+typedef struct {
+    const uint8_t *body;        /* the request body's bytes */
+    size_t body_len;
+    const char *content_type;   /* `application/x-www-form-urlencoded`, `multipart/form-data; boundary=…` or
+                                   `text/plain` */
+} PostResource;
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
-                           const char *referrer_policy);
+                           const PostResource *post, const char *referrer_policy);
 
 /* HTML §7.4.3 "Reloading and traversing"'s RELOAD, over the navigable whose ACTIVE DOCUMENT is this realm's.
  *

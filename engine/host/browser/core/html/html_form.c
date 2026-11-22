@@ -1213,12 +1213,52 @@ static void form_firing_set(JSContext *ctx, JSValueConst form, bool on)
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 }
 
-/* §4.10.22.6 "converting an entry list to a list of name-value pairs" followed by §4.10.22.7's serializer, as
-   far as an @H record needs them: a CONCOLIC value contributes its shape rather than being percent-encoded into
-   an invention, which is the same rule endpoint_record already applies to a concolic URL. */
-static void fb_pairs(JSContext *ctx, FormBuf *b, JSValueConst entries)
+/* Whether a name or value of `l` holds a byte outside ASCII: the bytes an output encoding other than UTF-8
+   encodes differently. */
+static bool submit_pairs_hold_non_ascii(const UrlEncodedList *l)
+{
+    int i;
+    size_t k;
+
+    for (i = 0; i < l->n; i++) {
+        for (k = 0; k < l->e[i].nlen; k++) if ((unsigned char)l->e[i].name[k] >= 0x80) return true;
+        for (k = 0; k < l->e[i].vlen; k++) if ((unsigned char)l->e[i].value[k] >= 0x80) return true;
+    }
+    return false;
+}
+
+/* §4.10.22.6's pairs of `entries`, which hold no unknown, for a serializer given `encoding` (§4.10.22.5's name).
+   A pair outside ASCII under an encoding other than UTF-8 needs a legacy encoder: it DFAILs, and the release arm
+   keeps the pairs' UTF-8 bytes. */
+static void submit_name_value_pairs(JSContext *ctx, JSValueConst entries, const char *encoding, UrlEncodedList *out)
+{
+    form_data_name_value_pairs(ctx, entries, out);
+    if (strcmp(encoding, "UTF-8") != 0 && submit_pairs_hold_non_ascii(out))
+        DFAIL("a form submits in an encoding other than UTF-8 with an entry outside ASCII — §4.10.22.3 encodes "
+              "the entries with the form's encoding, and this engine has no encoder for a legacy encoding. Build "
+              "Encoding §6.1 \"Legacy hooks for standards\"' encode over the §9-§15 encoders");
+}
+
+/* §4.10.22.6 "converting an entry list to a list of name-value pairs" followed by URL §5.2's urlencoded
+   serializer. An entry list holding an unknown is a record's display: each concolic value contributes its
+   shape rather than being percent-encoded into an invention, the rule endpoint_record applies to a concolic URL. */
+static void fb_pairs(JSContext *ctx, FormBuf *b, JSValueConst entries, const char *encoding)
 {
     int i, n = form_data_entry_count(entries);
+
+    if (!form_data_holds_unknown(entries)) {
+        UrlEncodedList pairs = { 0 };
+        size_t qn = 0;
+        char *q;
+
+        submit_name_value_pairs(ctx, entries, encoding, &pairs);
+        q = url_encoded_serialize(&pairs, &qn);
+        CHECK(q != NULL, "form: OOM serializing a submission's entries");
+        fb_add(b, q, qn);
+        free(q);
+        url_encoded_list_free(&pairs);
+        return;
+    }
 
     for (i = 0; i < n; i++) {
         size_t nlen = 0;
@@ -1251,11 +1291,14 @@ static void fb_text_plain(JSContext *ctx, FormBuf *b, JSValueConst entries)
 }
 
 /* The request an http(s) submission's planned navigation would make, put on the @H surface where this run cannot
-   make it (submit_navigate_http names the two cases). The entries are in the URL's query: a concolic entry
-   contributes its shape (fb_value), so the record states where the value came from, which bytes could not. */
-static void submit_record_unnavigated(JSContext *ctx, UrlRecord *action, int method, int enctype)
+   make it (submit_navigate_http names the cases). An entry list holding an unknown is in the URL's query: a
+   concolic entry contributes its shape (fb_value), so the record states where the value came from, which bytes
+   could not. `body` is a POST's computed entity body of `body_n` bytes, or NULL. */
+static void submit_record_unnavigated(JSContext *ctx, UrlRecord *action, int method, int enctype, const char *body,
+                                      size_t body_n)
 {
     EndpointHeader ct;
+    EndpointBody eb = { form_enctype_mime(enctype), body, body_n, EPB_SENT, NULL, 0, NULL };
     char *serialized;
     JSValue url;
 
@@ -1267,7 +1310,8 @@ static void submit_record_unnavigated(JSContext *ctx, UrlRecord *action, int met
         ct.name = "Content-Type";
         ct.value = form_enctype_mime(enctype);
         ct.root = NULL;   /* the form's enctype, bytes this engine wrote */
-        endpoint_record(ctx, "POST", url, &ct, 1, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_FORM_SUBMIT, FETCH_CREDENTIALS_UNPLACED);
+        endpoint_record(ctx, "POST", url, &ct, 1, body ? &eb : NULL, engine_prov_of_running_path(),
+                        engine_driven_of_running_path(), EPD_FORM_SUBMIT, FETCH_CREDENTIALS_UNPLACED);
     } else {
         endpoint_record(ctx, "GET", url, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_FORM_SUBMIT, FETCH_CREDENTIALS_UNPLACED);
     }
@@ -1292,12 +1336,13 @@ static void form_planned_set(JSContext *ctx, JSValueConst form, JSValue v)
 
 /* The queued task's steps, plan to navigate step 4: "Set the form's planned navigation to null. Navigate
    targetNavigable to url using the form element's node document, with historyHandling …, referrerPolicy set to
-   referrerPolicy …". Arguments: the form, targetNavigable's WindowProxy, the serialized url, referrerPolicy.
-   Named residual. Not covered: step 4.2's historyHandling (steps 24-25), userInvolvement, sourceElement,
-   documentResource and formDataEntryList, which navigable_navigate does not take. Next diff builds: those
-   operands on HTML §7.4.2.2 "Beginning navigation"'s navigate, the POST resource first (submit_navigate_http).
-   Absence shows as: a submission made before its document completely loaded adding a session history entry
-   where it replaces one. */
+   referrerPolicy, documentResource set to postResource …". Arguments: the form, targetNavigable's WindowProxy,
+   the serialized url, referrerPolicy, and postResource as [ArrayBuffer body, content-type] or JS_NULL.
+   Named residual. Not covered: step 4.2's historyHandling (steps 24-25), userInvolvement, sourceElement and
+   formDataEntryList, which navigable_navigate has no step to read: its cross-document arm holds no session
+   history entry to push or replace, fires no navigate event (§7.4.2.2 step 22) and runs no CSP §4.2.4 check at
+   §7.4.5. Next diff builds: those steps on navigable_navigate's cross-document arm, each with its operand.
+   Absence shows as: a form's navigation firing no `navigate` event and a CSP `form-action` not blocking it. */
 #define PLAN_STAGES(X) \
     X(PLAN_NAVIGATE, "HTML §4.10.22.3 Form submission algorithm, plan to navigate step 4 (the queued element " \
                      "task: set the form's planned navigation to null and navigate targetNavigable to url)")
@@ -1317,14 +1362,31 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
 
     (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
-    DCHECK(window_proxy_is(target) && JS_IsString(step_arg(&s->hdr, 2)) && JS_IsString(step_arg(&s->hdr, 3)),
-           "a form's planned navigation was queued without targetNavigable, its url or its referrer policy — "
-           "submit_plan_navigation writes all four arguments");
+    DCHECK(window_proxy_is(target) && JS_IsString(step_arg(&s->hdr, 2)) && JS_IsString(step_arg(&s->hdr, 3)) &&
+           (JS_IsNull(step_arg(&s->hdr, 4)) || JS_IsArray(step_arg(&s->hdr, 4))),
+           "a form's planned navigation was queued without targetNavigable, its url, its referrer policy or its "
+           "postResource — submit_plan_navigation writes all five arguments");
     form_planned_set(ctx, form, JS_UNDEFINED);                                  /* step 4.1 */
     url = JS_ToCString(ctx, step_arg(&s->hdr, 2));
     refpol = JS_ToCString(ctx, step_arg(&s->hdr, 3));
     CHECK(url != NULL && refpol != NULL, "form: OOM reading a planned navigation's url");
-    r = navigable_navigate(ctx, target, url, /*documentResource*/ NULL, refpol);   /* step 4.2 */
+    if (JS_IsArray(step_arg(&s->hdr, 4))) {
+        JSValue pb = JS_GetPropertyUint32(ctx, step_arg(&s->hdr, 4), 0);
+        JSValue pt = JS_GetPropertyUint32(ctx, step_arg(&s->hdr, 4), 1);
+        const char *ctype = JS_ToCString(ctx, pt);
+        PostResource post = { NULL, 0, ctype };
+
+        post.body = JS_GetArrayBuffer(ctx, &post.body_len, pb);
+        DCHECK(JS_IsString(pt) && (post.body != NULL || post.body_len == 0),
+               "a planned navigation's postResource is not the [ArrayBuffer, content-type] pair it was queued with");
+        CHECK(ctype != NULL, "form: OOM reading a planned navigation's request content-type");
+        r = navigable_navigate(ctx, target, url, /*documentResource*/ NULL, &post, refpol);   /* step 4.2 */
+        JS_FreeCString(ctx, ctype);
+        JS_FreeValue(ctx, pt);
+        JS_FreeValue(ctx, pb);
+    } else {
+        r = navigable_navigate(ctx, target, url, /*documentResource*/ NULL, /*post*/ NULL, refpol);   /* step 4.2 */
+    }
     JS_FreeCString(ctx, refpol);
     JS_FreeCString(ctx, url);
     /* The url is the serialization of a parse, so HTML §7.4 "Navigation and session history"'s SyntaxError arm
@@ -1334,7 +1396,7 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
     return JS_STEP_DONE;
 }
 
-/* The task's state owns nothing: its four operands are the call's arguments, held by the driver. */
+/* The task's state owns nothing: its five operands are the call's arguments, held by the driver. */
 static void plan_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
     (void)ctx; (void)stp; (void)v;
@@ -1346,13 +1408,15 @@ static const JSTrampStepDef plan_def = {
     .steps = plan_steps
 };
 
-/* PLAN TO NAVIGATE, steps 1-5, for a url with no POST resource: the referrer policy, the replacement of a planned
-   navigation still queued, and the element task on the DOM manipulation task source. `form` is the form's
-   wrapper, `target` targetNavigable's WindowProxy (borrowed), `url` the serialized parsed action. */
-static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueConst target, const char *url)
+/* PLAN TO NAVIGATE, steps 1-5: the referrer policy, the replacement of a planned navigation still queued, and the
+   element task on the DOM manipulation task source. `form` is the form's wrapper, `target` targetNavigable's
+   WindowProxy (borrowed), `url` the serialized parsed action, and `body` of `body_n` bytes with `mime` the POST
+   resource's request body and content-type, or NULL for none (all borrowed). */
+static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueConst target, const char *url,
+                                   const char *body, size_t body_n, const char *mime)
 {
-    JSValueConst argv[4];
-    JSValue fn, planned, urlv, refv;
+    JSValueConst argv[5];
+    JSValue fn, planned, urlv, refv, postv = JS_NULL;
     JSTaskHandle handle;
     uint64_t h;
 
@@ -1371,16 +1435,29 @@ static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueCon
         JS_FreeValue(ctx, planned);
     }
     /* Step 4. The callee is minted in the form's realm, which is the element task's document. */
-    fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 4, JS_CFUNC_step, g_plan_stepid);
+    fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 5, JS_CFUNC_step, g_plan_stepid);
     urlv = JS_NewString(ctx, url);
     CHECK(!JS_IsException(fn) && !JS_IsException(urlv) && !JS_IsException(refv),
           "form: OOM queueing a planned navigation");
+    DCHECK((body == NULL) == (mime == NULL), "a planned navigation's POST resource names a body without a "
+                                             "content-type, or a content-type without a body");
+    if (body) {
+        JSValue pb = JS_NewArrayBufferCopy(ctx, (const uint8_t *)body, body_n), pt = JS_NewString(ctx, mime);
+
+        postv = JS_NewArray(ctx);
+        CHECK(!JS_IsException(pb) && !JS_IsException(pt) && !JS_IsException(postv),
+              "form: OOM queueing a planned navigation's POST resource");
+        JS_SetPropertyUint32(ctx, postv, 0, pb);
+        JS_SetPropertyUint32(ctx, postv, 1, pt);
+    }
     argv[0] = form;
     argv[1] = target;
     argv[2] = urlv;
     argv[3] = refv;
-    handle = JS_EnqueueCallTask(ctx, fn, 4, argv, TASK_SOURCE_DOM_MANIPULATION);
+    argv[4] = postv;
+    handle = JS_EnqueueCallTask(ctx, fn, 5, argv, TASK_SOURCE_DOM_MANIPULATION);
     form_planned_set(ctx, form, JS_NewBigUint64(ctx, (uint64_t)handle));        /* step 5 */
+    JS_FreeValue(ctx, postv);
     JS_FreeValue(ctx, refv);
     JS_FreeValue(ctx, urlv);
     JS_FreeValue(ctx, fn);
@@ -1639,20 +1716,20 @@ static void submit_run_cell(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed,
            urlencoded serializer with pairs and encoding; SET parsed action's query component to query." A
            REPLACEMENT and not an append — a form whose action already carries one (`/search?v=2`) submits to
            `/search?<the entries>`, and an append produces a URL with two `?` in it. */
-        fb_pairs(ctx, &b, s->entry_list);
+        fb_pairs(ctx, &b, s->entry_list, s->encoding);
         url_member_set(parsed, URL_SEARCH, b.s ? b.s : "", b.n);
         break;
     case CELL_ENTITY_BODY:
         DCHECK(method == FORM_METHOD_POST,
                "§4.10.22.3's Submit as entity body asserts the method is POST, and the table only reaches it "
                "from the POST column");
-        /* The cell leaves the URL alone and makes the entries the request's BODY. THEY GO IN THE URL ANYWAY,
-           and that is this engine's recording rather than a misreading of the cell: an @H record carries a
-           request's PARAMETERS and the method beside them, with no body field, because what a reviewer
-           reproduces from one is the parameters — and the recorded method plus the Content-Type header are
-           exactly what say whether they travel as a query or as a body. */
-        fb_pairs(ctx, &b, s->entry_list);
-        url_member_set(parsed, URL_SEARCH, b.s ? b.s : "", b.n);
+        /* The cell leaves the URL alone: the entries become the POST resource's body (submit_entity_body). An
+           entry list holding an unknown has no body to send, and its record (submit_record_unnavigated) states
+           the entries' shapes in the query, beside the method and the Content-Type that say where they travel. */
+        if (form_data_holds_unknown(s->entry_list)) {
+            fb_pairs(ctx, &b, s->entry_list, s->encoding);
+            url_member_set(parsed, URL_SEARCH, b.s ? b.s : "", b.n);
+        }
         break;
     case CELL_GET_ACTION_URL:
         break;   /* "Plan to navigate to parsed action. Entry list is discarded." */
@@ -1663,7 +1740,7 @@ static void submit_run_cell(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed,
            sign rather than the space the urlencoded form makes it. */
         size_t i;
 
-        fb_pairs(ctx, &b, s->entry_list);
+        fb_pairs(ctx, &b, s->entry_list, s->encoding);
         {
             FormBuf h = { 0 };
 
@@ -1695,7 +1772,7 @@ static void submit_run_cell(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed,
             body = encoded;
             body_n = strlen(encoded);
         } else {
-            fb_pairs(ctx, &b, s->entry_list);
+            fb_pairs(ctx, &b, s->entry_list, s->encoding);
             body = b.s ? b.s : "";
             body_n = b.n;
         }
@@ -1719,14 +1796,48 @@ static void submit_run_cell(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed,
     free(b.s);
 }
 
-/* Whether an entry list holds a value with no bytes: a concolic entry, which fb_value writes as its shape. */
-static bool submit_entries_hold_unknown(JSValueConst entries)
+/* §4.10.22.3's Submit as entity body, its switch on enctype over an entry list holding no unknown: the body
+   (owned, `*out_n` bytes) and its mimeType (owned, `*out_mime`). */
+static char *submit_entity_body(JSContext *ctx, JSSubmitState *s, int enctype, size_t *out_n, char **out_mime)
 {
-    int i, n = form_data_entry_count(entries);
+    UrlEncodedList pairs = { 0 };
+    FormBuf b = { 0 };
+    char boundary[FORM_DATA_BOUNDARY_MAX];
+    char *body;
 
-    for (i = 0; i < n; i++)
-        if (concolic_is(form_data_entry_value(entries, i))) return true;
-    return false;
+    if (enctype == FORM_ENCTYPE_MULTIPART) {
+        /* The multipart/form-data encoding algorithm encodes names, values and filenames with `encoding`, the
+           strings the pairs hold, so their test is its encoder's. */
+        submit_name_value_pairs(ctx, s->entry_list, s->encoding, &pairs);
+        url_encoded_list_free(&pairs);
+        body = form_data_serialize_multipart(ctx, s->entry_list, boundary, out_n);
+        CHECK(body != NULL, "form: OOM encoding a multipart/form-data body");
+        *out_mime = lexbor_malloc(strlen(boundary) + sizeof "multipart/form-data; boundary=");
+        CHECK(*out_mime != NULL, "form: OOM naming a multipart/form-data boundary");
+        sprintf(*out_mime, "multipart/form-data; boundary=%s", boundary);
+        return body;
+    }
+    submit_name_value_pairs(ctx, s->entry_list, s->encoding, &pairs);
+    if (enctype == FORM_ENCTYPE_TEXT) {
+        int i;
+
+        for (i = 0; i < pairs.n; i++) {                          /* §4.10.22.9 text/plain encoding algorithm */
+            fb_add(&b, pairs.e[i].name, pairs.e[i].nlen);
+            fb_str(&b, "=");
+            fb_add(&b, pairs.e[i].value, pairs.e[i].vlen);
+            fb_str(&b, "\r\n");
+        }
+        body = b.s ? b.s : lexbor_calloc(1, 1);
+        *out_n = b.n;
+    } else {
+        body = url_encoded_serialize(&pairs, out_n);   /* URL §5.2 application/x-www-form-urlencoded serializing */
+    }
+    CHECK(body != NULL, "form: OOM encoding an entity body");
+    url_encoded_list_free(&pairs);
+    *out_mime = lexbor_malloc(strlen(form_enctype_mime(enctype)) + 1);
+    CHECK(*out_mime != NULL, "form: OOM naming an entity body's MIME type");
+    strcpy(*out_mime, form_enctype_mime(enctype));
+    return body;
 }
 
 /* Steps 18-23 and plan to navigate for an http(s) action, after step 26's cell has written the entries into
@@ -1742,7 +1853,7 @@ static void submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *pa
     JSValueConst form = s->hdr.this_val;
     WindowFeatures feat = { false, false, false };
     WindowType window_type;
-    bool at_destination = false, unknown = submit_entries_hold_unknown(s->entry_list);
+    bool at_destination = false, unknown = form_data_holds_unknown(s->entry_list);
     size_t tlen = 0;
     const char *tv = form_element_target(ctx, s->submitter, node_of(form), &tlen);   /* steps 18-20 */
     char *target, *url;
@@ -1765,18 +1876,23 @@ static void submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *pa
         return;
     }
     if (unknown) {
-        submit_record_unnavigated(ctx, parsed, method, enctype);
+        submit_record_unnavigated(ctx, parsed, method, enctype, NULL, 0);
     } else if (method == FORM_METHOD_POST) {
-        DFAIL("a form submits as entity body — §4.10.22.3 plans to navigate given a POST resource whose request "
-              "body is the encoded entry list and whose request content-type is the enctype's MIME type, and "
-              "navigable_navigate carries only the string arm of HTML §7.4.2.2 \"Beginning navigation\"'s "
-              "documentResource. Build the POST "
-              "resource arm: on navigable_navigate, the document-load job and the `document.fetch` record (method, "
-              "Content-Type and body), in engine/trusted.mjs and extension/bridge.js, and in the reply record's "
-              "identity");
-        submit_record_unnavigated(ctx, parsed, method, enctype);
+        size_t body_n = 0;
+        char *mime = NULL, *body = submit_entity_body(ctx, s, enctype, &body_n, &mime);
+
+        if (at_destination) {
+            DFAIL("a form submits as entity body into a noopener traversable, which navigable_create makes at its "
+                  "destination with a GET. Build the POST resource on navigable_create's folded navigate and on "
+                  "its `navigable.create` notice");
+            submit_record_unnavigated(ctx, parsed, method, enctype, body, body_n);
+        } else {
+            submit_plan_navigation(ctx, form, nav, url, body, body_n, mime);
+        }
+        free(body);
+        free(mime);
     } else if (!at_destination) {
-        submit_plan_navigation(ctx, form, nav, url);
+        submit_plan_navigation(ctx, form, nav, url, NULL, 0, NULL);
     }
     JS_FreeValue(ctx, nav);
     free(url);

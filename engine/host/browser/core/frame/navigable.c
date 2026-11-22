@@ -454,7 +454,8 @@ static bool child_address(JSContext *ctx, const char *url, SandboxFlags sandbox_
    the page's own unforked code's is `derived`. `about:` destinations fetch nothing (js_nav_load_step asks the
    same scheme test) and are not addresses. The method is GET because no caller has a POST arm: a form's entity-body
    submission records its own request (core/html/html_form.c's submit_navigate_http) and never reaches §7.4.2.2. */
-static void navigable_record_destination(JSContext *ctx, const char *addr, int prov, int driven)
+static void navigable_record_destination(JSContext *ctx, const char *addr, const PostResource *post, int prov,
+                                         int driven)
 {
     JSValue v;
 
@@ -465,7 +466,15 @@ static void navigable_record_destination(JSContext *ctx, const char *addr, int p
     if (strncmp(addr, "about:", 6) == 0) return;
     v = JS_NewString(ctx, addr);
     CHECK(!JS_IsException(v), "navigable: OOM recording a navigation's destination on the @H surface");
-    endpoint_record(ctx, "GET", v, NULL, 0, NULL, prov, driven, EPD_NAVIGATION, FETCH_CREDENTIALS_UNPLACED);
+    if (post) {
+        /* §7.4.5 step 6's request: method `POST`, the resource's body, and its content-type in the header list. */
+        EndpointHeader ct = { "Content-Type", post->content_type, NULL };
+        EndpointBody body = { post->content_type, (const char *)post->body, post->body_len, EPB_SENT, NULL, 0, NULL };
+
+        endpoint_record(ctx, "POST", v, &ct, 1, &body, prov, driven, EPD_NAVIGATION, FETCH_CREDENTIALS_UNPLACED);
+    } else {
+        endpoint_record(ctx, "GET", v, NULL, 0, NULL, prov, driven, EPD_NAVIGATION, FETCH_CREDENTIALS_UNPLACED);
+    }
     JS_FreeValue(ctx, v);
 }
 
@@ -924,7 +933,8 @@ enum {
     NAV_LOAD_ARG_PINNED,                       /* …and whether its path chose a witness (PENDING_PINNED_*) */
     NAV_LOAD_ARG_INTEGRITY,                    /* SRI §3.8's item of that container */
     NAV_LOAD_ARG_REFERRER_POLICY,              /* …its referrer policy item, or JS_NULL for none stated */
-    NAV_LOAD_ARG_DOCUMENT_RESOURCE,            /* §7.4.2.2's documentResource: §4.8.5's srcdoc text, or JS_NULL */
+    NAV_LOAD_ARG_DOCUMENT_RESOURCE,            /* §7.4.2.2's documentResource: §4.8.5's srcdoc text, a POST
+                                                  resource as [ArrayBuffer body, content-type], or JS_NULL */
     NAV_LOAD_ARG_REQUEST_REFERRER_POLICY,      /* §7.4.2.2's referrerPolicy: the document state's request one */
     NAV_LOAD_ARG_INITIATOR_DOCUMENT,           /* §7.4.2.2's sourceDocument, by its world document name */
     NAV_LOAD_ARG_COUNT
@@ -1360,6 +1370,15 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         DCHECK(req_origin != NULL, "a document load's address does not parse — navigable_navigate serialized it "
                                    "from a parse, so the job and that parse disagree");
         if (!child_in_this_agent(req_origin)) {
+            /* The release arm loads nothing, so the navigable keeps its document as for §7.4.5's `return null`. */
+            if (JS_IsArray(step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
+                DFAIL("a POST resource's navigation (HTML §7.4.5 \"Populating a session history entry\" step 6) "
+                      "requests another origin, whose instance loads it from the `navigable.navigate` notice, and "
+                      "that notice carries no method, content-type or body. Build the POST resource on the notice "
+                      "and on the zones' provision load, as the `document.fetch` record carries it");
+                JS_FreeCString(ctx, addr);
+                return JS_STEP_DONE;
+            }
             nav_load_to_peer(ctx, s, proxy, addr, req_origin, window_proxy_creation_sandbox_flags(proxy), "-");
             JS_FreeCString(ctx, addr);
             return JS_STEP_DONE;
@@ -1367,27 +1386,50 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     }
     if (fetches && !s->req) {
         /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB>
-           <initiator><TAB><url>` — the address last, as on the pending line, so every fixed-vocabulary token
-           comes first and the URL is the remainder. The provenance says what the load is evidence of, the drive
-           mark whose act it is and the witness mark whether its path chose a value; the host decides from all
-           three. The destination and referrer policy are §7.4.5's request's, and the initiator is §7.4.2.2's
-           sourceDocument, which for a create's own load is the creator its `navigable.request` named. */
+           <initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>` — the address last, as on the pending
+           line, so every other token comes first and the URL is the remainder. The provenance says what the load
+           is evidence of, the drive mark whose act it is and the witness mark whether its path chose a value; the
+           host decides from all three. The destination and referrer policy are §7.4.5's request's, and the
+           initiator is §7.4.2.2's sourceDocument, which for a create's own load is the creator its
+           `navigable.request` named. The method, content-type and body are §7.4.5 step 6's: `GET`, the empty
+           string and `-` without a POST resource, else `POST`, its request content-type and its request body as
+           RFC 4648 §4 base64 (empty for no bytes). */
         const char *prov = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PROVENANCE));
         const char *drv = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_DRIVEN));
         const char *pin = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PINNED));
         char *dest = nav_request_destination(ctx, proxy);
         char *refpol = nav_request_referrer_policy(ctx, s);
         const char *init = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
+        JSValueConst res = step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
+        const char *ctype = NULL;
+        char *b64 = NULL;
         char *op;
 
         CHECK(prov != NULL && drv != NULL && pin != NULL && init != NULL,
               "navigable: OOM taking §7.4.5's provenance off the load job");
+        if (JS_IsArray(res)) {                                                         /* §7.4.5 step 6 */
+            JSValue pb = JS_GetPropertyUint32(ctx, res, 0), pt = JS_GetPropertyUint32(ctx, res, 1);
+            size_t blen = 0;
+            uint8_t *bytes = JS_GetArrayBuffer(ctx, &blen, pb);
+
+            DCHECK(bytes != NULL || blen == 0, "a POST resource's body is not the ArrayBuffer the enqueue wrote");
+            DCHECK(JS_IsString(pt), "a POST resource's content-type is not the string the enqueue wrote");
+            ctype = JS_ToCString(ctx, pt);
+            b64 = lexbor_malloc(JS_Base64EncodedSize(blen) + 1);
+            CHECK(ctype != NULL && b64 != NULL, "navigable: OOM taking §7.4.5's POST resource off the load job");
+            b64[JS_Base64Encode(b64, JS_Base64EncodedSize(blen) + 1, bytes, blen)] = '\0';
+            JS_FreeValue(ctx, pt);
+            JS_FreeValue(ctx, pb);
+        }
         op = lexbor_malloc(strlen(addr) + strlen(prov) + strlen(drv) + strlen(pin) + strlen(dest) + strlen(refpol) +
-                           strlen(init) + 24);
+                           strlen(init) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 40);
         CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
-        sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s", prov, drv, pin, dest, refpol, init, addr);
+        sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", prov, drv, pin, dest, refpol, init,
+                ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
         s->req = engine_host_request(ctx, op);
         free(op);
+        free(b64);
+        if (ctype) JS_FreeCString(ctx, ctype);
         free(refpol);
         free(dest);
         JS_FreeCString(ctx, init);
@@ -2226,8 +2268,9 @@ static int g_nav_load_stepid = -1;
    reason: the operation takes its inputs with it. NULL for every destination that has a response of its own. */
 static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const char *addr, const Origin *origin,
                                    SerializedPolicyContainer inherit_policy, const char *about_base,
-                                   const char *document_resource, const char *provenance, const char *driven,
-                                   const char *pinned, const char *request_referrer_policy)
+                                   const char *document_resource, const PostResource *post,
+                                   const char *provenance, const char *driven, const char *pinned,
+                                   const char *request_referrer_policy)
 {
     /* THE SIZE IS THE SLOT LIST'S LAST MEMBER AND EVERY ASSIGNMENT BELOW NAMES ITS SLOT — see the enum beside
        NAV_LOAD_STEPS for the incident that cost, and for why a hand-written extent standing beside a
@@ -2396,7 +2439,21 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
        this document's origin and base URL. An absent resource is the other constructor entirely. The step asks
        the SLOT (JS_IsString) and never the string, for the reason the about-base-URL slot beside it is asked
        that way — `JS_ToCString(JS_NULL)` answers "null", which is four bytes of document. */
-    res = document_resource ? JS_NewString(ctx, document_resource) : JS_NULL;
+    /* A POST resource rides as the pair [body, content-type], the body an ArrayBuffer copy of its bytes. */
+    DCHECK(document_resource == NULL || post == NULL,
+           "§7.4.2.2's documentResource is a string, a POST resource or null, and this load was given two arms");
+    if (post) {
+        JSValue pb = JS_NewArrayBufferCopy(ctx, post->body, post->body_len);
+        JSValue pt = JS_NewString(ctx, post->content_type);
+
+        res = JS_NewArray(ctx);
+        CHECK(!JS_IsException(pb) && !JS_IsException(pt) && !JS_IsException(res),
+              "the document-load job's POST resource could not be allocated");
+        JS_SetPropertyUint32(ctx, res, 0, pb);
+        JS_SetPropertyUint32(ctx, res, 1, pt);
+    } else {
+        res = document_resource ? JS_NewString(ctx, document_resource) : JS_NULL;
+    }
     CHECK(!JS_IsException(res), "the document-load job's document resource could not be allocated");
     /* §7.4.2.2's referrerPolicy, which becomes the entry's document state's request referrer policy: read off
        the operation (the container's `referrerpolicy`, a hyperlink's, `noreferrer`) when it is enqueued. */
@@ -2467,7 +2524,7 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
  * off the ELEMENT in the initiating flow's DOM delta, and by the time the job runs the only document this
  * function could ask is the one being replaced. */
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
-                           const char *referrer_policy)
+                           const PostResource *post, const char *referrer_policy)
 {
     char *addr = NULL;
     const Origin *origin = NULL;
@@ -2672,7 +2729,9 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
        unasked, which is a gap named at the one site that could close it rather than a silently different
        answer — core/frame/session_history.c's sh_entries is where the one-navigable-per-record assumption is
        already asserted, and giving the predicate a navigable is what lifts both. */
-    DCHECK(JS_VALUE_GET_PTR(proxy) != JS_VALUE_GET_PTR(document_window_proxy(ctx)) ||
+    /* Step 15's first conjunct is "documentResource is null", so a POST to this address with a fragment is a
+       cross-document navigation. */
+    DCHECK(JS_VALUE_GET_PTR(proxy) != JS_VALUE_GET_PTR(document_window_proxy(ctx)) || post != NULL ||
            !session_history_is_fragment_navigation(ctx, addr),
            "§7.4.2.2's navigate reached its cross-document arm with a destination its own step 15 says is a "
            "FRAGMENT NAVIGATION — the address equals this navigable's active session history entry's URL with "
@@ -2694,13 +2753,13 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
        its own concrete example contradicts. Read once, for the surface row and the load alike. */
     prov = engine_prov_of_running_path();
     driven = engine_driven_of_running_path();
-    navigable_record_destination(ctx, addr, prov, driven);
+    navigable_record_destination(ctx, addr, post, prov, driven);
     navigable_load_enqueue(ctx, proxy, addr, origin_agent(),
                            serialized_policy_container_of(document_policy(ctx)),
                            strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
                            /* §7.4.2.2's `documentResource`, straight from the caller — §4.8.5's srcdoc arm is
                               the only one that states it and every other navigation states null. */
-                           document_resource,
+                           document_resource, post,
                            engine_provenance_token(prov), engine_driven_token(driven),
                            engine_navigation_pinned_token(), referrer_policy);
     free(addr);
@@ -2907,7 +2966,7 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
         navigable_load_enqueue(ctx, proxy, addr, origin_agent(),
                                serialized_policy_container_of(document_policy(ctx)),
                                strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                               resource,
+                               resource, /*post*/ NULL,
                                engine_provenance_of_running_path(),
                                engine_driven_token(engine_driven_of_running_path()),
                                engine_navigation_pinned_token(), entry_policy);
@@ -2932,7 +2991,7 @@ void navigable_open_again_load(JSContext *ctx, const char *addr)
     DCHECK(window_proxy_is(proxy) && !window_proxy_is_remote(proxy) && addr && strncmp(addr, "about:", 6) != 0,
            "a fresh open of the page was enqueued for a realm with no local navigable, or for no fetchable address");
     navigable_load_enqueue(ctx, proxy, addr, origin_agent(), serialized_policy_container_of(document_policy(ctx)),
-                           NULL, NULL, engine_provenance_of_running_path(),
+                           NULL, NULL, /*post*/ NULL, engine_provenance_of_running_path(),
                            engine_driven_token(engine_driven_of_running_path()), engine_navigation_pinned_token(),
                            REFERRER_ATTACKER_POLICY);
 }
@@ -3551,7 +3610,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
            "the target's active document, which a navigable created this way does not have yet. Create it "
            "holding its initial about:blank and navigate it (navigable_navigate's scheme branch)");
     /* Before the agent split, so a same-origin and a cross-origin destination are one row kind. */
-    navigable_record_destination(ctx, addr, prov, drives);
+    navigable_record_destination(ctx, addr, /*post*/ NULL, prov, drives);
     /* MINTED FROM THE CREATOR, not from the instance root: this agent holds one realm per same-origin
        document, and naming every child "<root>.…" would collide the moment two realms both created one. */
     child = world_mint_doc(document_doc(ctx));
@@ -3731,7 +3790,8 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                than recomputed: one operation, one answer. */
             navigable_load_enqueue(ctx, proxy, addr, origin, creator_policy,
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                                   document_resource, provenance, driven, pinned, referrer_policy);
+                                   document_resource, /*post*/ NULL, provenance, driven, pinned,
+                                   referrer_policy);
     } else {
         /* AND A SRCDOC FRAME CAN REACH THIS ARM, WHICH IS A CAPABILITY AND NOT A CONTRADICTION. §7.3.2.1's
            determine the origin answers a srcdoc destination with the SOURCE origin — step 3, "if url is
@@ -4735,7 +4795,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        reading `about:blank` after `open("about:blank?x")`. */
     if (window_type != WINDOW_TYPE_EXISTING_OR_NONE && !at_destination && !url_is_null && !url_is_unknown &&
         !url_matches_about_blank(ctx, url)) {
-        JSValue r = navigable_navigate(ctx, s->result, url, /*documentResource*/ NULL,
+        JSValue r = navigable_navigate(ctx, s->result, url, /*documentResource*/ NULL, /*post*/ NULL,
                                        feat.noreferrer ? "no-referrer" : "");
         JS_FreeValue(ctx, s->result);
         s->result = r;
@@ -4761,7 +4821,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
            reachable ONLY through `window.open(tainted)` contributes no @H endpoints from exploration and is
            seen only when an @S candidate run substitutes real bytes at the source. */
         if (!url_is_null && !url_is_unknown) {
-            JSValue r = navigable_navigate(ctx, s->result, url, /*documentResource*/ NULL,
+            JSValue r = navigable_navigate(ctx, s->result, url, /*documentResource*/ NULL, /*post*/ NULL,
                                            feat.noreferrer ? "no-referrer" : "");
             JS_FreeValue(ctx, s->result);
             s->result = r;

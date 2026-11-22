@@ -269,6 +269,21 @@ const observedDoc = (url) => ZONE.docRecord('observed', 'undriven', 'unpinned', 
 /* The fired-send record of one request (safe-fetch.js's `egress` list), one stderr line per entry as the
    request settles, so a run a backstop cuts still has every send it made: the address judged, the signal vector,
    what admitted it and whether the wire was reached. `who` names the instance or the zone's own act. */
+/* A document load's request as HTML §7.4.5 step 6 states it: a GET with no body, or a POST resource's `POST`
+   with its request content-type in the header list and its request body. */
+const DOCUMENT_GET = Object.freeze({ method: 'GET', body: null, bodyClass: 'none', headers: null });
+/* The `<method>`, `<content-type>` and `<body>` fields of a document.fetch record (`GET`, "" and `-`, or
+   `POST`, a content-type and RFC 4648 §4 base64), as safeFetch's facts, or the clause that refuses them. The
+   body's bytes are the engine's computation over the page's entry list, so their class is `concrete`. */
+function documentRequestOf(method, contentType, body) {
+  if (method === 'GET') return contentType === '' && body === '-' ? DOCUMENT_GET : 'a GET with a content-type or body';
+  if (method !== 'POST' || contentType === '' || body === '-' ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(body))
+    return 'a method, content-type and body that are no POST resource';
+  return { method: 'POST', body: new Uint8Array(Buffer.from(body, 'base64')), bodyClass: 'concrete',
+           headers: [['Content-Type', contentType, 'concrete']] };
+}
+
 function sayEgress(who, method, r) {
   if (!r || !Array.isArray(r.egress))
     throw new Error(`safeFetch answered ${method} for ${who} with no egress list — it states one on every record`);
@@ -1196,7 +1211,8 @@ async function main() {
   async function provisionLoad(e, f, what, fromDoc) {
     const P = NAVIGABLE_NOTICE.provision;
     if (f[P.held] === '-')
-      return navigate(f[P.address], e.docUrl, what, f[P.provenance], f[P.driven], f[P.pinned], fromDoc);
+      return navigate(f[P.address], e.docUrl, what, f[P.provenance], f[P.driven], f[P.pinned], fromDoc,
+                      DOCUMENT_GET);
     const h = e.held.get(f[P.held]);
     if (!h || (h.address !== f[P.address] && h.loaded.url !== f[P.address]))
       return { declined: `${what} — it names the held response \`${f[P.held]}\`, which this zone holds for ` +
@@ -1204,7 +1220,7 @@ async function main() {
     e.held.delete(f[P.held]);
     return h.loaded;
   }
-  async function navigate(url, fromDocUrl, what, provenance, driven, pinned, fromDoc) {
+  async function navigate(url, fromDocUrl, what, provenance, driven, pinned, fromDoc, request) {
     const abs = new URL(url, fromDocUrl).href;
     /* Fetch §4.3 "Scheme fetch"'s "data" arm, as bridge.js's navigationLoad takes it: the bytes are in the URL
        and the load reaches no other party, so neither the egress question below nor safeFetch is asked. */
@@ -1259,7 +1275,8 @@ async function main() {
        fewer facts than the real request states is a question about a different request. */
     const refusal = ZONE.safeFetchFiringRefusal({ url: abs, destination: 'document', provenance,
                                                   pinned, doc: fromDoc, actor: 'page', address: 'unstated',
-                                                  bodyClass: 'none', method: 'GET', driven, credentialed: false, headers: null });
+                                                  bodyClass: request.bodyClass, method: request.method, driven,
+                                                  credentialed: false, headers: request.headers });
     if (refusal)
       return { declined: `${what} ${abs} — a DOCUMENT LOAD this origin's egress policy refuses on ` +
                          `\`${refusal}\`, which names the SIGNAL and the VALUE that held it rather than a ` +
@@ -1280,10 +1297,11 @@ async function main() {
        document that initiated it. The join names the document this load will PRODUCE, which is a different
        document and is stated where that one is provisioned. Stating the join here would answer a permission
        question about a document that does not exist yet. */
-    const raw = await ZONE.safeFetch(abs, { method: 'GET', body: null, destination: 'document', mode: 'navigate',
+    const raw = await ZONE.safeFetch(abs, { method: request.method, body: request.body, bodyClass: request.bodyClass,
+                                            headers: request.headers, destination: 'document', mode: 'navigate',
                                             provenance, pinned, doc: fromDoc, actor: 'page', driven,
                                             address: 'unstated', credentialed: false });
-    sayEgress(what, 'GET', raw);
+    sayEgress(what, request.method, raw);
     /* A decline after the policy above (the wire went silent, `wire-idle`) loads nothing either. */
     if (raw.refusal && raw.refusal.kind === 'decline') return { declined: `${what} ${abs} — ${raw.refusal.reason}` };
     const rec = replyRecord(raw, `${what} ${abs}`);
@@ -1778,7 +1796,7 @@ async function main() {
          mark whether its path chose one. The default fires the page's own `unpinned` child, as it fires the
          page's `fetch()`, and every other grade waits on `--explore`. */
       const loaded = await navigate(f[C.address], e.docUrl, `navigable.create ${f[C.child]}`, f[C.provenance],
-                                    f[C.driven], f[C.pinned], creatorDoc);
+                                    f[C.driven], f[C.pinned], creatorDoc, DOCUMENT_GET);
       if (loaded.declined) { refuseCreate(e, f[C.child], loaded.declined); return; }
       /* THE CHILD'S PRINCIPAL IS THE ORIGIN OF THE URL THIS ZONE FETCHED, derived here and never read off the
          notice even though the notice carries one: SECURITY.md draws the line at this exact record — a NAME
@@ -1980,7 +1998,7 @@ async function main() {
       if (seededRoutes.has(seedAbs)) return;
       seededRoutes.add(seedAbs);
       const loaded = await navigate(seedAbs, e.docUrl, `document.seed ${seedAbs}`, f[2], f[3], f[4],
-                                    seedFrom.issuerDoc);
+                                    seedFrom.issuerDoc, DOCUMENT_GET);
       if (loaded.declined) { e.ready.push(decline(loaded.declined)); return; }
       /* A TOP-LEVEL TRAVERSABLE WITH NO CREATOR — nothing embedded this document and nothing opened it, so
          §7.1.7 has no container to clone, §7.3.1.3 gives it no parent and no container element, and §3.1.3's
@@ -2491,7 +2509,7 @@ async function main() {
       if (op.startsWith('windowproxy.') || op.startsWith('object.')) {
         askOperation(e, id, op, doc, e);
       } else if (op.startsWith('document.fetch\t')) {
-        /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB><initiator><TAB><url>` —
+        /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>` —
            §7.4.5's load for a document THIS instance holds,
            answered here rather than routed, because routing a same-origin load to a peer would be answering
            it out of another agent.
@@ -2501,27 +2519,32 @@ async function main() {
            names the same word its cross-agent twin above carries, taken off the same load job, so the two
            callers reach one decision from one fact: the agent boundary decides WHERE a document is built and
            never WHETHER this zone may spend the network on it.
-           SPLIT AT THE FIRST SEVEN TABS AFTER THE VERB, ADDRESS LAST — a URL cannot contain a tab (URL Standard
+           SPLIT AT THE FIRST NINE TABS AFTER THE VERB, ADDRESS LAST — a URL cannot contain a tab (URL Standard
            §4.4 "URL parsing" strips every ASCII tab from its input), the four tokens in front of the policy are
-           ASCII lowercase words, and the policy is a Referrer Policy §3 policy or "". This host composes no
+           ASCII lowercase words, the policy is a Referrer Policy §3 policy or "", and the method, content-type
+           and body are HTML §7.4.5 step 6's (`GET`, "" and `-` with no POST resource). This host composes no
            Referer for a document load and reads the destination and policy nowhere. */
         const entry = owe(e, key);
         track(e, key, (async () => {
           const args = op.slice('document.fetch\t'.length);
-          const t = args.indexOf('\t');
-          const u = t > 0 ? args.indexOf('\t', t + 1) : -1;
-          const w = u > 0 ? args.indexOf('\t', u + 1) : -1;
-          const d = w > 0 ? args.indexOf('\t', w + 1) : -1;
-          const q = d > 0 ? args.indexOf('\t', d + 1) : -1;
-          const i = q > 0 ? args.indexOf('\t', q + 1) : -1;
-          if (t <= 0 || u <= t + 1 || w <= u + 1 || d <= w + 1 || q <= d || i <= q + 1 || i >= args.length - 1)
+          const f = [];
+          let at = 0;
+          for (let k = 0; k < 9; k++) {
+            const t = args.indexOf('\t', at);
+            if (t < 0) { f.length = 0; break; }
+            f.push(args.slice(at, t));
+            at = t + 1;
+          }
+          const request = f.length === 9 ? documentRequestOf(f[6], f[7], f[8]) : null;
+          if (f.length !== 9 || f[0] === '' || f[1] === '' || f[2] === '' || f[3] === '' || f[5] === '' ||
+              at >= args.length || typeof request === 'string')
             throw new Error('a document.fetch request is not ' +
                             '`document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB>' +
-                            `<referrer policy><TAB><initiator><TAB><url>\`: ${op} — core/frame/navigable.c writes all eight ` +
-                            'fields on every path, the policy possibly empty, so this zone and that job no ' +
-                            'longer share a grammar');
-          const loaded = await navigate(args.slice(i + 1), e.docUrl, 'document.fetch', args.slice(0, t),
-                                        args.slice(t + 1, u), args.slice(u + 1, w), doc);
+                            '<referrer policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB>' +
+                            `<url>\`: ${op}${typeof request === 'string' ? ' (' + request + ')' : ''} — ` +
+                            'core/frame/navigable.c writes all eleven fields on every path, the policy possibly ' +
+                            'empty, so this zone and that job no longer share a grammar');
+          const loaded = await navigate(args.slice(at), e.docUrl, 'document.fetch', f[0], f[1], f[2], doc, request);
           if (loaded.declined) { answerOwed(entry, declineAnswer(id, loaded.declined)); return; }
           /* A RESPONSE OF ANOTHER ORIGIN NEVER REACHES THE ASKING INSTANCE. Judged by this zone's own record of
              that instance's origin and the response URL it fetched: the asker learns only the destination's
@@ -2531,7 +2554,7 @@ async function main() {
           const destOrigin = new URL(loaded.url).origin;
           if (destOrigin !== e.origin) {
             const held = `h${++heldSerial}`;
-            e.held.set(held, { address: args.slice(i + 1), loaded });
+            e.held.set(held, { address: args.slice(at), loaded });
             answerOwed(entry, ['answer', String(id), b64(JSON.stringify({ peer: stampOrigin(destOrigin), held })),
                                '0', b64(new Uint8Array(0))].join('\t'));
             return;
@@ -2543,7 +2566,7 @@ async function main() {
              cookie jar (see the header). The response is held under `held` until the engine builds the Document
              here (`navigable.committed`) or names the token on a swap or peer record. */
           const held = `h${++heldSerial}`;
-          e.held.set(held, { address: args.slice(i + 1), loaded });
+          e.held.set(held, { address: args.slice(at), loaded });
           const meta = loaded.reply !== null ? loaded.reply
             : { status: 0, statusText: '', headers: [], urlList: [loaded.url] };
           answerOwed(entry, ['reply', String(id), loaded.how, doc.reach,
