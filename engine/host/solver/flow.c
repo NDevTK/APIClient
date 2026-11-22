@@ -3770,6 +3770,23 @@ static void flow_stub_release(JSContext *ctx, Flow *f) {
     flow_sold_drop(ctx, f);
 }
 
+/* A drive whose rebuild replays it, its stub unwritten or its snapshot shed, waits for its body again: its chain
+   names every member the replay calls, and each call is built when the body is handed over (engine.c's
+   engine_orphan_resume). Only a restore reads the built calls back, so only a written stub keeps its claim state. */
+static void flow_drive_waits_again(Flow *f)
+{
+    DCHECK(f->orphan && f->orphan_chain_n > 0 && JS_IsUndefined(f->fn) && JS_IsUndefined(f->orphan_claim_fn),
+           "a drive was made to wait for its body again with no member in its chain, or holding the function a "
+           "release gives back");
+    f->orphan_want = 1;
+    f->orphan_hash = 0;
+    f->orphan_claim_at = 0;
+    for (int k = 0; f->orphan_acts && k < f->orphan_chain_n; k++) {
+        free(f->orphan_acts[k]);
+        f->orphan_acts[k] = NULL;
+    }
+}
+
 static long g_snaps_shed;   /* written stubs whose snapshot flow_sold_shed gave back, lifetime */
 
 void flow_sold_shed(JSContext *ctx, Flow *f) {
@@ -3778,6 +3795,8 @@ void flow_sold_shed(JSContext *ctx, Flow *f) {
            "a snapshot was shed that is not a written stub in the pager's indexes, inside a sale, the stub a restore "
            "is reading, or one whose index state disagrees with its host-owed mark");
     flow_sold_drop(ctx, f);
+    /* Its rebuild replays it, so a drive waits for its body as an unwritten stub's does. */
+    if (f->orphan) flow_drive_waits_again(f);
     /* Its rebuild re-asks what a wake would answer, as an unwritten sale's stub does (flow_sale_end). */
     if (f->owed) {
         f->owed = 0;
@@ -4154,16 +4173,7 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
 #if APICLIENT_DEV
         f->bulk_reads.fn = JS_VALUE_GET_PTR(f->fn);
 #endif
-        if (f->orphan && !f->sold) {
-            DCHECK(f->orphan_chain_n > 0, "a sold drive names no member of its chain");
-            f->orphan_want = 1;
-            f->orphan_hash = 0;
-            f->orphan_claim_at = 0;
-            for (int k = 0; f->orphan_acts && k < f->orphan_chain_n; k++) {
-                free(f->orphan_acts[k]);
-                f->orphan_acts[k] = NULL;
-            }
-        }
+        if (f->orphan && !f->sold) flow_drive_waits_again(f);
     }
     f->bulk_released = 1;
 }
