@@ -1187,10 +1187,11 @@ static JSTaskHandle g_root_parse_handle;
    `body` and `url` are independent (HTML §8.1.4.1 Scripts: the base URL is "the URL from which the script was
    obtained, for external scripts, or the document base URL of the containing document, for inline scripts").
    `body` is NULL until a reply carries the source, which parks a flow on the row; `url` is NULL for a `<script>`
-   without `src`. Both set is an external script whose response the host already handed over; dropping its
-   address would compile it under the document's name, which for a module is the module map key. A `refused`
-   row (`src` failed to encoding-parse) holds the attribute text as its body. The strings are owned: built in
-   engine_sched_begin, freed in engine_session_close. */
+   without an address. Both set is an external script whose response the host already handed over; dropping its
+   address would compile it under the document's name, which for a module is the module map key. The rows are a
+   host's synthesized program list, which no `script` element produced (wpt_runner.c's script arm): a document's
+   own scripts run as its parse task reaches them. The strings are owned: built in engine_sched_begin, freed in
+   engine_session_close. */
 typedef struct RootScript {
     /* This row's source text, or NULL while the flow is still owed it. One buffer for the session, because the
        table is read by every base flow (engine_seed_root_flow is the seed hook: the boot flow, each cold-resumed
@@ -1198,18 +1199,6 @@ typedef struct RootScript {
     DynBody *body;
     char *url;           /* §4.12.1.1's encoding-parsed address, or NULL for a `<script>` with no `src` */
     ScriptType type;     /* which of §8.1.4.4 "Calling scripts"'s two algorithms evaluates it */
-    /* §4.12.1.1's schedule (core/loader/script_type.h): an external member of the as-soon-as-possible set
-       holds no position, so the seed parks on it instead of giving it a row. */
-    ScriptSchedule sched;
-    /* §4.12.1.1's "If url is failure": the element runs no script, and the page is owed an `error` event, which
-       the DYN_SCRIPT_FAILED row this seeds fires. */
-    int refused;
-    /* The `script` element the row is the program of: §4.12.1.1's "execute the script element" switches on el,
-       and its classic arm sets HTML §3.1.7 `currentScript` to it for the run. By the time the scheduler holds a
-       body the element is behind it, and this is the last table that knows it. Borrowed: the tree outlives the
-       session. It is never parked, because the cold tier stores a recipe and replays from the first script, so a
-       node address is never asked to mean anything outside the session that read it. */
-    lxb_dom_element_t *el;
 } RootScript;
 static RootScript *g_root_scripts;
 /* The documents joined to this agent during the session (engine_join_document_parse), each with its parse task and
@@ -1245,8 +1234,6 @@ static int g_root_n;
    because a delivery rewrites each flow's own table. There is no inequality between the two: forks copy rows,
    so the gauge stands above the constant on a forking frontier and below it once a member is sold. */
 static int g_root_n_held, g_root_n_awaited;
-/* …and the third arm: elements whose `src` did not encoding-parse, seeded as the row that fires `error`. */
-static int g_root_n_refused;
 static Flow *g_sess_cur;
 /* Whether the host has been handed the thread since the run queue last emptied with nothing owed
    (engine_sched_step's drain consultation); lowered whenever a member is stepped. */
@@ -8960,7 +8947,7 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
    after parsing, or the pending parsing-blocking script). A document reaches the engine fully parsed, so every
    markup `<script>` is prepared before the first executes, and engine_queue_into, the one site turning an element
    into a row, owes step 33 exactly once per element. §4.12.1.1's order is untouched: the row keeps its position,
-   flow_step stops at it until its own bytes arrive, and document_exec_scripts lays rows down in §13.2.7's order.
+   and flow_step stops at it until its own bytes arrive.
    The realm is the row's document's (step 32: "Let settings object be el's node document's relevant settings
    object"). There is nothing to deduplicate against: the row's name is minted just before this call and never
    reused (solver/flow.h's `dyn_id`).
@@ -9062,7 +9049,7 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
            "carry the token of the peer waiting on its completion, and no other kind may carry one, because "
            "only that kind's completion is ever read as an answer");
     /* The sequence holds programs and inline import maps: §4.12.1.1's null type and speculation rules take no
-       position, and document_exec_scripts and html_script_prepare drop them before here. */
+       position, and engine_sched_begin and html_script_prepare refuse them before here. */
     DCHECK(script_type_is_sequenced(stype),
            "a row was queued with a script type no sequence holds — §4.12.1.1's null type and speculation rules "
            "take no position");
@@ -9196,17 +9183,12 @@ static void engine_queue(uint32_t doc, const char *body, size_t body_n, DynKind 
     engine_queue_el(doc, body, body_n, kind, stype, url, src, NULL, /*parser_inserted*/0);
 }
 
-/* A document's script inventory appended as rows of one flow's sequence, at the root document's seeding
-   (flow_set_seed_hook). HTML §4.12.1.1's order is the sequence's order: a row whose source text is here is a program queued in place, one
-   still owed its bytes is a DYN_SCRIPT_SRC row in place holding its address and stopping the flow there. `urls`
-   are §4.12.1.1's encoding-parsed addresses, resolved once per element by the caller, whose document they belong
-   to. Which shape a row takes is asked of its body, not its address: HTML §8.1.4.1 Scripts gives a script source
-   text and a base URL independently, so a host that already holds an external script's response hands over both
-   and the row is a program at its own address. A refused row ("If url is failure, then queue an element task on
-   the DOM manipulation task source given el to fire an event named error at el, and return") becomes the
-   DYN_SCRIPT_FAILED row, whose step queues that task when the flow reaches the element. An external member of
-   §4.12.1.1's as-soon-as-possible set is parked on rather than given a row: the set has no order and §13.2.7
-   waits for it only before the load event, so its program joins the flow whenever its reply is delivered. */
+/* The root's program list appended as rows of one flow's sequence, at the root document's seeding
+   (flow_set_seed_hook), in the list's order: a row whose source text is here is a program queued in place, one
+   still owed its bytes is a DYN_SCRIPT_SRC row in place holding its address and stopping the flow there. Which
+   shape a row takes is asked of its body, not its address: HTML §8.1.4.1 Scripts gives a script source text and a
+   base URL independently, so a host that already holds a script's bytes hands over both and the row is a program
+   at its own address. */
 static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, int n) {
     int i, queued = 0, base;
 
@@ -9217,15 +9199,10 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
     for (i = 0; i < n; i++) {
         DCHECK(script_type_is_sequenced(rows[i].type),
                "a script table holds a row of a type no sequence holds — §4.12.1.1's null type and a set of "
-               "speculation rules are ignored or registered elsewhere, so document_exec_scripts drops both "
-               "before they become rows");
+               "speculation rules are ignored or registered elsewhere, so engine_sched_begin refuses both");
         DCHECK(rows[i].body != NULL || rows[i].url != NULL,
-               "a script table row holds neither source text nor an address — a refused row keeps its `src` "
-               "text as its body, so a row that is nothing would park the flow on nothing for the rest of the "
-               "session");
-        DCHECK(!rows[i].refused || (rows[i].url == NULL && rows[i].el != NULL),
-               "a refused script row carries an address or no element — §4.12.1.1's \"If url is failure\" leaves no "
-               "URL, and the `error` event is fired at el");
+               "a script table row holds neither source text nor an address, so it would park the flow on "
+               "nothing for the rest of the session");
         /* The position a row is queued at is the position it is addressed at: `queued` counts the rows this
            seed has given a slot, in §4.12.1.1's order, and the cursor indexes the same table. Asserted per
            row. */
@@ -9233,25 +9210,8 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
                "a document's scripts left the seed out of document order — the row about to be queued is not the "
                "one the sequence is at, so the flow's cursor would reach this element at some other element's "
                "position");
-        if (rows[i].refused) {
-            /* The task is queued by the row's step, in this flow's own world, at the place the parser would
-               have prepared the element. */
-            engine_queue_into(f, doc, rows[i].body, DYN_SCRIPT_FAILED, rows[i].type, NULL, NULL,
-                              TASK_SOURCE_NOT_A_TASK, rows[i].el, /*parser_inserted*/0);
-            queued++;
-            continue;
-        }
-        if (!rows[i].body && rows[i].sched == SCRIPT_SCHED_ASAP) {
-            /* The set's member parks on this flow; every element of a document's own inventory was placed by
-               its parser (core/loader/document_scripts.c asks script_block_schedule with parser_inserted). */
-            engine_pending_script_url_into(f, doc_realm(doc), rows[i].url, rows[i].type, rows[i].el,
-                                           /*parser_inserted*/1);
-            continue;
-        }
-        /* The element travels with the row at both positions: "execute the script element" switches on el, and
-           an external row is that element's program from the moment it takes its slot. NULL is a statement: a host
-           driving a synthesized program list (wpt_runner.c's harness prologue and epilogue) has rows no `<script>`
-           produced, and §3.1.7's answer while one runs is null.
+        /* No element travels with the row: no `<script>` produced it, so §3.1.7's `currentScript` while it runs
+           is null, that section's answer for a document not executing a script element.
            A program row with an address keeps it in the address column (§8.1.4.2: "creating a classic script given
            sourceText, settingsObject, response's URL, …"), so flow_dyn_url answers it at the compile and a module
            is keyed by its response URL. A row with only an address is the DYN_SCRIPT_SRC shape, whose body is its
@@ -9259,12 +9219,11 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
            address row makes a small body of its own, released here once engine_queue_into has its reference.
            No task source at either position: a document's own scripts are run by the parse that reached them
            (§8.1.7.1 Definitions: "The HTML parser tokenizing one or more bytes, and then processing any resulting
-           tokens, is typically a task"), in the order §4.12.1.1 fixed, which the sequence is. */
+           tokens, is typically a task"), in the list's order. */
         if (rows[i].body) {
             /* No fetch is owed: the row's source text is in the table. */
             engine_queue_into(f, doc, rows[i].body, DYN_PAGE_SCRIPT, rows[i].type, rows[i].url,
-                              NULL, TASK_SOURCE_NOT_A_TASK, rows[i].el,
-                              /*parser_inserted*/0);
+                              NULL, TASK_SOURCE_NOT_A_TASK, /*el*/NULL, /*parser_inserted*/0);
             queued++;
         } else {
             /* An address is the one body whose length is its `strlen`: script_src_absolute serializes a URL record
@@ -9274,17 +9233,9 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
                asserts it at the read that depends on it. */
             DynBody *addr = dyn_body_new(rows[i].url, strlen(rows[i].url));
             CHECK(addr, "engine: OOM seeding an external script's address as its row's body");
-            /* Whether a parser inserted the element, for the fetch it owes, read from whether the table holds an
-               element: every row came out of document_exec_scripts' walk of a parsed document, so an element here
-               was placed by that document's parser, and rows without one are the host's synthesized list.
-               Named residual. Not covered: a row whose element did not come from a parser's walk; none exists
-               (the one builder fills `el` from a script inventory), but the reading is an inference from the
-               table's contract. Next diff builds: a `parser_ins` column on RootScript, written by the builder
-               from what the host said. Absence shows as: a builder
-               accepting an element for a row no parser produced grades that row's program load `observed`. */
+            /* Not parser-inserted: no parser placed an element for it. */
             engine_queue_into(f, doc, addr, DYN_SCRIPT_SRC, rows[i].type, NULL, NULL,
-                              TASK_SOURCE_NOT_A_TASK, rows[i].el,
-                              /*parser_inserted*/rows[i].el != NULL);
+                              TASK_SOURCE_NOT_A_TASK, /*el*/NULL, /*parser_inserted*/0);
             dyn_body_unref(addr);
             queued++;
         }
@@ -9622,8 +9573,7 @@ int engine_document_dcl_scripts_held(uint32_t doc)
 
 /* §13.2.7's run rank of row k's element (core/loader/script_type.h's script_sched_run_rank), or -1 for a row no
    element the parser placed. A row's element is the parser's unless §4.12.1.1 recorded it as not
-   parser-inserted: an inventory element answers unstated, because the parse never ran preparation over it
-   (html_script.h's html_script_parser_inserted residual). Rows at or past the cursor are running or unstarted. */
+   parser-inserted. Rows at or past the cursor are running or unstarted. */
 static int flow_row_parse_rank(const Flow *f, int k)
 {
     lxb_dom_element_t *el = f->dyn_el[k];
@@ -14121,7 +14071,7 @@ static void engine_session_close(void) {
         g_root_scripts = NULL;
     }
     g_root_n = 0;
-    g_root_n_held = g_root_n_awaited = g_root_n_refused = 0;   /* the arms go back with the total they partition */
+    g_root_n_held = g_root_n_awaited = 0;   /* the arms go back with the total they partition */
     for (int j = 0; j < g_joins_n; j++) JS_FreeValue(g_sess_ctx, g_joins[j].parse);
     free(g_joins);
     g_joins = NULL;
@@ -16276,8 +16226,7 @@ void engine_set_root_parse_task(JSContext *ctx, JSValueConst fn) {
     g_root_parse_handle = JS_NewTaskHandle(JS_GetRuntime(ctx));
 }
 
-void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const ScriptType *types,
-                        const ScriptSchedule *sched, lxb_dom_element_t **els, int n, int forking,
+void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const ScriptType *types, int n, int forking,
                         const char *recipes) {
     DCHECK(!g_sess_live, "engine_sched_begin while a session is already running — one scheduler, one session");
     DCHECK(g_arrival.prov != -1,
@@ -16300,12 +16249,6 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        read the third off the end. Asserted where the borrow is taken, while its builder is still on the stack. */
     DCHECK(n == 0 || (bodies != NULL && srcs != NULL && types != NULL),
            "a session was opened over a script inventory missing one of its three columns (bodies, srcs, types)");
-    /* A list of `<script>` elements carries their §4.12.1.1 schedules (core/loader/document_scripts.h's
-       `sched`); only a host's synthesized program list, which names no element, has none and runs in its own
-       order. */
-    DCHECK(n == 0 || els == NULL || sched != NULL,
-           "a session was opened over `<script>` elements without their §4.12.1.1 schedules — document_exec_scripts "
-           "computes that column");
     /* The document this session is of: the instance's root document, whose script sequence the session runs.
        Asserted against the realm, because everything below compiles by asking the document for its realm, and a
        ctx of another document's realm would run this document's scripts somewhere else. */
@@ -16335,62 +16278,28 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     for (int i = 0; i < n; i++) {
         /* A row is something, asserted at the row. The two columns are independent facts about one script (see
            RootScript), so the impossible row is one that is neither, which would park the flow on nothing for the
-           rest of the session. Both is the ordinary shape of an external script whose response the host already
-           holds: document_scripts.h says of an external entry that `bodies[i]` is "NULL until the host supplies
-           it". */
+           rest of the session. Both is the shape of a script whose bytes the host already holds. */
         DCHECK(bodies[i] != NULL || srcs[i] != NULL,
-               "a row of the root document's script inventory holds neither source text nor an address — "
-               "§4.12.1.1's \"if url is failure … fire an event named error at el, and return\" means such an "
-               "element runs no script and takes no position, so a row that is nothing is a row the seed would "
-               "park a flow on and never fill");
+               "a row of the root document's program list holds neither source text nor an address, a row the "
+               "seed would park a flow on and never fill");
         DCHECK(script_type_is_sequenced(types[i]),
-               "a row of the root document's script inventory holds a type no sequence holds — a set of "
-               "speculation rules is registered rather than run and §4.12.1.1's null type runs nothing at all, "
-               "so document_exec_scripts drops both before they reach a session");
-        /* And the element the row is the program of: §4.12.1.1's "execute the script element" switches on el, and
-           its classic arm sets this document's §3.1.7 `currentScript` to it. Borrowed: it names a node of the tree
-           this session was opened over, which outlives the session. An absent column is a positive statement, "no
-           program in this sequence came from a `<script>`", which a host driving a synthesized list makes
-           (wpt_runner.c builds its own prologue and epilogue); §3.1.7's answer while such a program runs is null,
-           its own answer for a document not executing a script element. */
-        g_root_scripts[g_root_n].el = els ? els[i] : NULL;
+               "a row of the root document's program list holds a type no sequence holds — a set of speculation "
+               "rules is registered rather than run and §4.12.1.1's null type runs nothing at all");
         g_root_scripts[g_root_n].type = types[i];
-        g_root_scripts[g_root_n].sched = sched ? sched[i]
-                                         : (bodies[i] ? SCRIPT_SCHED_IMMEDIATE : SCRIPT_SCHED_PARSER_BLOCKING);
-        /* The address first, for every row that has one, including a row that also has its source text.
-           §4.12.1.1's next step for a `src` that does not encoding-parse is "If url is failure, then queue an
-           element task on the DOM manipulation task source given el to fire an event named error at el, and
-           return", so that element runs no script and takes no position, whatever bytes were handed over (a host
-           could hold them only by fetching the address this parse refuses). Resolved before the body is copied,
-           so the refusal costs nothing. A refused row keeps the attribute's text as its body and the seed makes
-           it the row that fires `error`. */
+        /* The address first, for every row that has one: HTML §4.12.1.1's "encoding-parsing a URL given src",
+           resolved before the body is copied. The host built the address, so a refusal is the host's. */
         if (srcs[i]) {
             g_root_scripts[g_root_n].url = script_src_absolute(ctx, srcs[i], strlen(srcs[i]));
-            if (!g_root_scripts[g_root_n].url) {
-                DCHECK(g_root_scripts[g_root_n].el != NULL,
-                       "a synthesized program list carries an address the URL parser refuses — the host built "
-                       "that address itself, and there is no element to fire §4.12.1.1's `error` at");
-                g_root_scripts[g_root_n].refused = 1;
-                g_root_scripts[g_root_n].body = dyn_body_new(srcs[i], strlen(srcs[i]));
-                CHECK(g_root_scripts[g_root_n].body,
-                      "engine: OOM copying a refused script's `src` into its seed row");
-                g_root_n_refused++;
-                g_root_n++;
-                continue;
-            }
+            DCHECK(g_root_scripts[g_root_n].url != NULL,
+                   "a synthesized program list carries an address the URL parser refuses — the host built that "
+                   "address itself, and no element stands behind the row to fire §4.12.1.1's `error` at");
         }
         if (bodies[i]) {
             /* Copied rather than borrowed: this table outlives the call and is read whenever a flow of this document
                is created, throughout the session, while the host's columns are freed by whoever built them. Once,
                not per flow: the copy is the shared body every timeline of this document references
                (solver/dyn_body.h), so the bundle is in this instance once however many flows the frontier grows.
-               Its length is its `strlen`, by the tokenizer's guarantee: this column is an inline `<script>`'s text
-               as document_exec_scripts scanned it out of a parsed tree, and HTML §13.2.5.4 "Script data state"'s
-               U+0000 NULL row reads "This is an unexpected-null-character parse error. Emit a U+FFFD REPLACEMENT
-               CHARACTER character token", with `&#0;` the same answer one state later (§13.2.5.84 "Numeric
-               character reference end state": "If the number is 0x00 … Set the character reference code to
-               0xFFFD"). An inline script cannot carry a NUL, which is why this seam crosses as `char **` while
-               every seam that can carry one crosses as a pair. */
+               Its length is its `strlen`: the seam crosses as `char **`, so a host hands over C strings. */
             g_root_scripts[g_root_n].body = dyn_body_new(bodies[i], strlen(bodies[i]));
             CHECK(g_root_scripts[g_root_n].body,
                   "engine: OOM copying a program of the root document into its seed table");
@@ -17869,7 +17778,6 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->root_programs     = g_root_n;
     out->root_programs_held_at_seed    = g_root_n_held;
     out->root_programs_awaited_at_seed = g_root_n_awaited;
-    out->root_programs_refused_at_seed = g_root_n_refused;
     out->prog_starts       = g_prog_starts;
     out->net_prog_queued       = g_net_prog_queued;
     out->net_prog_fetch_asks   = g_net_prog_fetch_asks;
@@ -18014,17 +17922,15 @@ void engine_frontier_census(EngineFrontierCensus *out)
             out->finished, out->answer_standbys_retired, out->cands_contradicted, out->cands_measured, out->cuts_shed,
             (long long)flow_departures_teardown(), (long long)flow_departures());
     /* And the seed table's partition, about a table built once per session: `held` is a row whose source text this
-       instance has, `awaited` one whose bytes the reply door still owes, `refused` one whose `src` did not
-       encoding-parse. An unlabelled row would lower the bundle's share of the reply door that `replyAsked` is read
-       against, making a run that learned nothing read as one that reached a request. */
-    DCHECKF(out->root_programs_held_at_seed + out->root_programs_awaited_at_seed +
-                out->root_programs_refused_at_seed == out->root_programs,
-            "the root document's seed rows do not partition its own count (%d held + %d awaited + %d refused "
-            "against %d rows) — the arms are written beside the total, on the columns engine_seed_scripts "
-            "branches on, so a difference is a second path into that table and `replyAsked` is about to be read "
-            "against a bundle share that is not the bundle's",
-            out->root_programs_held_at_seed, out->root_programs_awaited_at_seed,
-            out->root_programs_refused_at_seed, out->root_programs);
+       instance has, `awaited` one whose bytes the reply door still owes. An unlabelled row would lower the bundle's
+       share of the reply door that `replyAsked` is read against, making a run that learned nothing read as one
+       that reached a request. */
+    DCHECKF(out->root_programs_held_at_seed + out->root_programs_awaited_at_seed == out->root_programs,
+            "the root document's seed rows do not partition its own count (%d held + %d awaited against %d rows) "
+            "— the arms are written beside the total, on the columns engine_seed_scripts branches on, so a "
+            "difference is a second path into that table and `replyAsked` is about to be read against a bundle "
+            "share that is not the bundle's",
+            out->root_programs_held_at_seed, out->root_programs_awaited_at_seed, out->root_programs);
     /* And the two reply doors' own pairs, asserted where all five rows are read together: each door's queue is a
        subset of the replies it examined (both raises happen in one straight-line block for one reply, with no fork
        between), so a queued count above its ask count is a door that raised its queued arm and not its ask. */
@@ -18296,7 +18202,7 @@ static void run_scheduler(JSContext *ctx, const char *recipes) {
     /* The residue this host was handed, or NULL. Seeding from a residue is engine_sched_begin's own alternative to
        seeding a boot flow, and a host with a file is as much a store as one with an object store; the store is the
        caller's business and the choice the scheduler's, made in one place. */
-    engine_sched_begin(ctx, NULL, NULL, NULL, NULL, NULL, 0, /*forking*/1, recipes);
+    engine_sched_begin(ctx, NULL, NULL, NULL, 0, /*forking*/1, recipes);
     for (;;) {
         /* Does this host want the residue? Level-1 eviction is the host's decision (only it sees the other
            documents' engines and the summed working set), so it is a seam, as the stall payment is: the scheduler

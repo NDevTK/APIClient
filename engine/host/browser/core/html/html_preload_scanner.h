@@ -8,8 +8,8 @@
  * a `<template>`'s contents are skipped (a separate tree) and foreign content switches nothing (§13.2.6.5).
  * Named residual. Not covered: the rest of the tree builder's rules ("the tree builder rules apply"), such as an
  * HTML integration point inside foreign content or a `<script>` the "in frameset" mode ignores. Next diff builds:
- * those rules where a page reaches them, against the dev comparison with document_bundle_id's tree walk while both
- * exist. How its absence shows: that comparison failing on a document. */
+ * those rules where a page reaches them. How its absence shows: two documents whose parses run the same scripts
+ * keying different frontiers, or one whose scan counts a script its parse never prepares. */
 #ifndef ENGINE_HOST_BROWSER_CORE_HTML_HTML_PRELOAD_SCANNER_H
 #define ENGINE_HOST_BROWSER_CORE_HTML_HTML_PRELOAD_SCANNER_H
 

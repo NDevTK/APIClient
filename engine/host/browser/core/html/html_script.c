@@ -837,14 +837,8 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
        bytes were sent by whichever server served the document, so nothing about them is an invariant this
        engine computed and there is nothing here for a DCHECK to stand on. §4.2.3's other half is the
        violation report, which this engine emits for no caller of this check; that is a gap the check itself
-       owns rather than this site.
-       Named residual. Not covered: the inline `<script>` elements of a document a test host parses before it has
-       a realm (test_forced.c, wpt_runner.c), whose rows core/loader/document_scripts.c's inventory runs instead.
-       A child navigable's markup and main.c's documents reach this line: each Document has its realm before its
-       parse. Next diff builds: those documents parsed
-       inside their timelines, after which this check governs their markup with nothing here to change. Absence
-       shows as: such a document under `script-src 'self'` runs its own inline `<script>` programs, while a
-       byte-identical program the page inserts is refused at this line. */
+       owns rather than this site. Every document whose markup runs scripts has its realm before its parse, so
+       its parser-inserted inline `<script>` elements reach this line as a page-inserted one does. */
     if (!has_src) {
         size_t csp_n = 0;
         char *csp_text = dom_child_text_content(n, &csp_n);

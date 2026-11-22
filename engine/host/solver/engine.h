@@ -415,19 +415,16 @@ void engine_set_provider_host_holds(int (*holds)(const char *record));
    `types[i]` is entry i's HTML §4.12.1.1 script type: a classic script runs in a preemptible program frame
    (JS_FlowNew) and completes with a value, a module is linked and evaluated (JS_FlowEvalModuleRecord) and completes
    with a promise, and the body cannot say which (top-level `await`).
-   `bodies[i]` and `srcs[i]` are core/loader/document_scripts.h's two independent items, source text and the
-   HTML §8.1.4.1 "Scripts" base URL; an already-fetched external entry passes both, and an entry with neither
-   is refused. `els[i]` is entry i's `script` element, which "execute the script element" switches on and whose
-   classic arm sets §3.1.7 `currentScript`; NULL for a synthesized program list, where `currentScript` stays
-   null. `sched[i]` is entry i's §4.12.1.1 schedule, required whenever `els` is given (asserted) and NULL for a
-   synthesized list, which runs in its own order. The arrays are borrowed for the life of the session. One
-   session at a time (asserted). */
+   `bodies[i]` and `srcs[i]` are two independent items, source text and the HTML §8.1.4.1 "Scripts" base URL; an
+   already-fetched external entry passes both, and an entry with neither is refused. The rows are a host's
+   synthesized program list, run in its own order with §3.1.7's `currentScript` null: a document's own scripts
+   run as its parse task reaches them (engine_set_root_parse_task), and a session has rows or a parse task, not
+   both. The arrays are borrowed for the life of the session. One session at a time (asserted). */
 /* The root document's parse (core/loader/document_parse_task.h): a call task, queued at creation into every
    timeline engine_sched_begin's seed mints from the baseline, in place of a script inventory. Stated before the
    session; the session's end releases it. */
 void engine_set_root_parse_task(JSContext *ctx, JSValueConst fn);
-void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const ScriptType *types,
-                        const ScriptSchedule *sched, lxb_dom_element_t **els, int n, int forking,
+void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const ScriptType *types, int n, int forking,
                         const char *recipes);
 int  engine_sched_step(void);
 
@@ -1411,15 +1408,13 @@ typedef struct {
      * appended, so `deepest` may exceed or fall short of `root_programs - 1` and no assert relates them. It
      * reads 0 outside a live session (engine_session_close gives the seed table back) and for a document with
      * no executable script. Nor is `progStarts` a script count: it counts starts across timelines.
-     * The three at-seed rows partition it (asserted) and are written at one line, when the rows are seeded:
+     * The two at-seed rows partition it (asserted) and are written at one line, when the rows are seeded:
      * `replyAsked == rootProgramsAwaitedAtSeed` means the run asked for its own bundle and nothing else. */
     int  root_programs;     /* rows the root document's own <script> elements seeded into every flow of it */
     int  root_programs_held_at_seed;    /* …whose source text this instance had when the rows were seeded:
                                    inline, or external and already fetched; both are DYN_PAGE_SCRIPT rows */
     int  root_programs_awaited_at_seed; /* …and whose bytes the reply door owed then: DYN_SCRIPT_SRC rows
                                    that park their flow, the bundle's own share of `replyAsked` */
-    int  root_programs_refused_at_seed; /* …and whose `src` did not encoding-parse: DYN_SCRIPT_FAILED rows
-                                   that fire §4.12.1.1's `error` and owe the reply door nothing */
     /* Counts the two maxima cannot carry. `prog_starts` counts program starts, a fork's copy of an unstarted
      * row starting once in each timeline.
      *   The host rows count rendezvous: minted, settled once (`answered <= asked`, asserted), extra answers on an

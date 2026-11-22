@@ -55,12 +55,9 @@ void html_base_element_insertion_steps(lxb_dom_node_t *n);
 void html_base_element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local);
 
 /* The same freeze for a whole tree a parser built while its Document had no realm, which the insertion steps
-   (core/dom/node_insert.h's node_parser_insertion_steps) therefore skipped: a DOMParser or XHR document, and a
-   document a test host parses before it builds the realm (test_forced.c, wpt_runner.c). `root` is the Document node, because §4.2.3 says "in its Document" and a `<base>`
-   the parser put outside `<head>` is still in it.
-   Named residual. Not covered: those hosts' documents freeze after their parse rather than at insertion. Next diff
-   builds: each parsed inside its realm, as main.c's documents are, deleting its call. How its absence shows: such
-   a document's script that runs during its parse resolves against the address after a `<base href>`. */
+   (core/dom/node_insert.h's node_parser_insertion_steps) therefore skipped: a DOMParser or XHR document, and
+   wpt_runner.c's document with no response, none of which runs a script during its parse. `root` is the Document
+   node, because §4.2.3 says "in its Document" and a `<base>` the parser put outside `<head>` is still in it. */
 void html_base_element_parsed(JSContext *ctx, lxb_dom_node_t *root);
 
 /* HTML §4.2.3 "The base element" — GET AN ELEMENT'S TARGET, given an `a`, `area` or `form` `element` and an

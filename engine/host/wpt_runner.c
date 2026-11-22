@@ -11,8 +11,10 @@
  * delivery to every live timeline, and engine_perform makes a peer's operation a program of each. Preemption is
  * therefore the scheduler's policy (the value yield and the cooperative quantum), as in the extension.
  *
- * The programs load in order: resources/testharness.js, this runner's report (WPT_REPORT), the test, and for the
- * script arm an epilogue (WPT_EPILOGUE). Results come out as one @WPT line per subtest, which the driver reads. */
+ * A document test runs its own scripts in its parse's order, with this runner's report (WPT_REPORT) served as
+ * `/resources/testharnessreport.js`, as wptrunner serves its vendor hook. The script arm's programs load in order:
+ * resources/testharness.js, the report, the test and an epilogue (WPT_EPILOGUE). Results come out as one @WPT line
+ * per subtest, which the driver reads. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,7 +95,7 @@
 #include "core/geometry/dom_rect.h"
 #include "core/geometry/dom_rect_list.h"
 #include "core/dom/document.h"
-#include "core/loader/document_scripts.h"
+#include "core/loader/document_parse_task.h"   /* §7.5.2: the document's parse, a task of every timeline */
 #include "core/frame/history.h"
 #include "core/frame/session_history.h"
 #include "core/frame/location.h"
@@ -201,7 +203,8 @@ static const char WPT_PROLOGUE[] =
 /* The report, installed as WPT's vendor hook at WPT's position.
  *
  * Every testharness document loads `/resources/testharnessreport.js` right after `/resources/testharness.js`, for
- * "vendors to implement code needed to integrate testharness.js tests with their own test systems". Registered
+ * "vendors to implement code needed to integrate testharness.js tests with their own test systems" (WPT's lint
+ * refuses a test without it, MISSING-TESTHARNESSREPORT, or with it first, EARLY-TESTHARNESSREPORT). Registered
  * there, these callbacks are first in every list, which matters because notify_complete is a bare
  * `forEach(this.all_done_callbacks, callback)`: the first callback that throws skips every later one, and phase
  * is already COMPLETE. A corpus helper's completion callback can throw (IndexedDB/resources/support.js calls
@@ -1337,6 +1340,8 @@ static char *wpt_http(const FetchRequest *req, size_t *plen, int *pstatus, Heade
  * injected <script src>, a dynamic `import()`). Its method is on the line like every other, so nothing here needs
  * to know which kind of park a line came from; the missing record means only that there are no headers and no
  * body to re-send. */
+static bool wpt_serve_report(const PendRequestKey *key);
+
 static int wpt_issue_pending(void)
 {
     char *list, *p;
@@ -1386,6 +1391,7 @@ static int wpt_issue_pending(void)
             PendRequestKey key = { method, mode, referrer_policy, referrer, headers_key, body_key, url };
 
             if (wpt_request_asked(&key)) { p = end + 1; continue; }
+            if (wpt_serve_report(&key)) { issued++; p = end + 1; continue; }
         }
         for (i = 0; i < g_owed_n; i++)
             if (!strcmp(g_owed[i].url, url) && !strcmp(g_owed[i].method, method)) { rec = i; break; }
@@ -2268,6 +2274,41 @@ static char   g_test_url[512];  /* its address, server-relative: what to GET and
    everything else derives from: what to GET, and what `location` answers. */
 static char   g_variant[256];   /* "" or the "?…"/"#…" this run is */
 
+/* wptrunner's `/resources/testharnessreport.js` route (tools/wptrunner/wptrunner/environment.py's get_routes): a
+   document test's own `<script src>` for the vendor hook is answered with WPT_REPORT, typed
+   `text/javascript;charset=utf8` as that route serves it, so the hook runs at the position the document gives it.
+   Only the test document's process serves it, because the hook prints its lines to stdout, which in a child
+   document's process is its channel to this one. Answers whether `key` was that request, which it then answered. */
+static bool wpt_serve_report(const PendRequestKey *key)
+{
+    static const char ROUTE[] = "/resources/testharnessreport.js";
+    UrlRecord u;
+    char *path = NULL;
+    bool route;
+
+    if (!g_html_mode) return false;
+    url_record_init(&u);
+    if (url_parse(&u, key->url, strlen(key->url), NULL)) path = url_serialize_path(&u);
+    route = path != NULL && !strcmp(path, ROUTE) && !strcmp(key->method, "GET");
+    free(path);
+    url_record_free(&u);
+    if (route) {
+        HeaderList h = { 0 };
+        const char *url = key->url;
+        JSValue reply;
+        int filled;
+
+        header_list_append(&h, "Content-Type", "text/javascript;charset=utf8");
+        reply = fetch_reply_new(g_wpt_ctx, 200, "OK", &h, WPT_REPORT, sizeof WPT_REPORT - 1, &url, 1,
+                                "text/javascript", "basic");
+        filled = engine_provide(g_wpt_ctx, key, REPLY_HOW_TOKEN_SENT, PENDING_PROVENANCE_OBSERVED, reply);
+        DCHECK(filled > 0, "the vendor hook's reply reached no flow parked on the request the pending list named");
+        JS_FreeValue(g_wpt_ctx, reply);
+        header_list_free(&h);
+    }
+    return route;
+}
+
 /* A page error as it happens: an uncaught throw from one of the programs the scheduler runs (solver/result.h).
    It is a report, never a verdict: a script that throws does not stop the document, so the flow runs on to the
    next program as it would in Chrome, and testharness's subtest results decide the file. The throw site is its
@@ -2292,12 +2333,12 @@ static void wpt_page_error(const char *msg, const char *filename, ResultPageErro
     }
 }
 
-/* This document's program sequence, what a session is opened over (engine.h). Each entry is its own program body
-   and its own JS_FlowNew: classic scripts do not share a top-level scope, and concatenating them would leak
+/* The script arm's program sequence, what its session is opened over (engine.h). Each entry is its own program
+   body and its own JS_FlowNew: classic scripts do not share a top-level scope, and concatenating them would leak
    per-<script> let/const bindings between files. The scheduler borrows the arrays for the life of the session,
    so they are freed with the run. `body` is taken, `name` is copied, and `type` is HTML §4.12.1.1's script type,
-   which selects §8.1.4.4's algorithm. A document test takes it from its <script> element; every program this
-   runner supplies (prologue, report, epilogue, the driver's META scripts, a `.any.js` test) is classic.
+   which selects §8.1.4.4's algorithm; every program this runner supplies (prologue, report, epilogue, the
+   driver's META scripts, a `.any.js` test) is classic.
    `name` is what this host calls a program (wpt_insert_report finds the harness by it). `address` is HTML §8.1.4.1
    "Scripts"' base URL, "the URL from which the script was obtained, for external scripts, or the document base
    URL of the containing document, for inline scripts", which the engine hands to §8.1.4.4 as the script's base
@@ -2335,12 +2376,11 @@ static void wpt_program(char *body, const char *name, const char *address, Scrip
     g_prog_n++;
 }
 
-/* The report's position, asked of the program sequence rather than of the mode: immediately after
-   `/resources/testharness.js`, the slot WPT's testharnessreport.js occupies. That is one rule for a document
-   (whose <script src> the corpus wrote) and a `.any.js` (whose harness the driver passes as argv[1]). A sequence
-   with no harness is reported, not crashed: it is a document whose `<script src>` 404'd (already printed, and
-   the driver's ABORT) or a file that is not a testharness test, neither a missing capability. Running it without
-   the hook would make it look like a file with no subtests. */
+/* The script arm's report position, asked of its program sequence: immediately after `/resources/testharness.js`
+   (the harness the driver passes as argv[1]), the slot WPT's testharnessreport.js occupies in the document WPT's
+   server wraps a script test in. A sequence with no harness is reported, not crashed: it is a file that is not a
+   testharness test, not a missing capability, and running it without the hook would make it look like a file with
+   no subtests. A document test's hook is served at that address instead (wpt_serve_report). */
 static void wpt_insert_report(void)
 {
     static const char TAIL[] = "/resources/testharness.js";
@@ -2488,6 +2528,9 @@ static void wpt_derive_addresses(int argc, char **argv)
 }
 
 static lxb_html_document_t *g_wpt_dom;   /* the runner's parsed document */
+/* The decode of its response, which every timeline's parse of it reads (core/loader/document_parse_task.h), kept
+   until document_parse_task_free_all; NULL for a document with no response. */
+static char *g_wpt_decoded;
 
 /* What a document is, built by one function for every kind. A test document and a child document (the navigable
  * an <iframe> or a popup created) differ in three things: the name the world registry knows them by, their
@@ -2765,27 +2808,18 @@ static JSContext *wpt_build_document(const char *doc_name, const char *origin, c
     g_wpt_dom = dom_document_create();
     CHECK(g_wpt_dom != NULL, "the runner's document allocation failed");
     /* Shared, for main.c's reason: this is the runner's active document and every flow reads its tree. The two
-       calls are §7.4.5's load a document and §7.4's initial about:blank, the split child_document makes. The
-       parser for a response is whichever one §7.4.5's arm names, and the assert keeping the HTML parser from a
-       type it does not serve is at that loader (core/loader/html_document.c). The response arm parses the decode
-       and the no-response arm parses the bytes it was handed, this build's constant or a WPT wrapper. §13.2.4.5
-       is enabled: this runner executes the test document's scripts, so its parser takes a browser's arm. */
-    CHECK((computed_defined
-             ? document_load(g_wpt_dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED, &computed, root_encoding,
-                             (const lxb_char_t *)decoded, decoded_n)
-             : html_parse_document(g_wpt_dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED,
-                                   (const lxb_char_t *)src, html_n)) == LXB_STATUS_OK,
-          "the runner's document did not parse");
-    /* §7.5.1's type and content type for this document, off the computed type the parse dispatched on, read before
-       the record is freed and never restated at the install. The no-response arm is §7.3.2.1 "Creating browsing
-       contexts"' constant, the split the two parse calls make. */
+       arms are §7.4.5's load a document and §7.4's initial about:blank, the split child_document makes. A
+       response is loaded by its timelines after the realm exists (below); the no-response arm parses the bytes
+       it was handed, this build's constant or a WPT wrapper, here. §13.2.4.5 is enabled: this runner executes the
+       document's scripts, so its parser takes a browser's arm. */
+    if (!computed_defined)
+        CHECK(html_parse_document(g_wpt_dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED,
+                                  (const lxb_char_t *)src, html_n) == LXB_STATUS_OK,
+              "the runner's document did not parse");
+    /* §7.5.1's type and content type for this document, off the computed type its load dispatches on. The
+       no-response arm is §7.3.2.1 "Creating browsing contexts"' constant, the split the two arms make. */
     root_kind = computed_defined ? document_load_kind(&computed) : document_kind_initial_about_blank();
-    if (computed_defined)
-        mime_type_free(&computed);
     free(fetched);
-    /* The decode is borrowed for the life of the load (core/loader/document_load.h), and the load above has
-       completed, so the bytes are this frame's to release. */
-    free(decoded);
 
     /* The root navigable is the host's, so its §7.2.3 proxy is minted here, as a child's creator mints its
        proxy: whoever owns a navigable makes its one proxy. */
@@ -2874,10 +2908,28 @@ static JSContext *wpt_build_document(const char *doc_name, const char *origin, c
             document_set_encoding(ctx, root_encoding);
         /* …and HTML §7.7's input from the same response. */
         document_state_x_frame_options(ctx, np.x_frame_options, np.n_x_frame_options);
-        /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
-        html_base_element_parsed(ctx, lxb_dom_interface_node(g_wpt_dom));
-        /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
-        document_parsed_unstepped(ctx, g_wpt_dom);
+        if (computed_defined) {
+            /* HTML §7.5's parser over the Document that now has its realm, encoding and navigable, as main.c
+               opens a root's: the open is the baseline's and the parse is the networking task every timeline
+               takes, so each script runs at its end tag and each insert runs its insertion steps. §7.4.5's arm is
+               the loader's (core/loader/document_load.h); the decode is borrowed for the life of the agent. */
+            DocumentLoad *load = document_load_begin(g_wpt_dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED,
+                                                     &computed, root_encoding, (const lxb_char_t *)decoded,
+                                                     decoded_n);
+            JSValue parse;
+
+            CHECK(load != NULL, "the runner's document load did not open");
+            parse = document_parse_task_new(ctx, g_wpt_dom, load);
+            engine_set_root_parse_task(ctx, parse);
+            JS_FreeValue(ctx, parse);
+            mime_type_free(&computed);
+            g_wpt_decoded = decoded;
+        } else {
+            /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
+            html_base_element_parsed(ctx, lxb_dom_interface_node(g_wpt_dom));
+            /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
+            document_parsed_unstepped(ctx, g_wpt_dom);
+        }
         JS_FreeValue(ctx, root_proxy);
     }
     navigation_params_free(&np);   /* document_install built its container from it and keeps no pointer */
@@ -3052,9 +3104,6 @@ static int wpt_child_main(int argc, char **argv)
        `?pipe=header(...)` is how `html/browsers` delivers them to a child. */
     HeaderList html_headers;
     char line[65536];   /* a routed message rides this channel base64'd; see the post arm below */
-    /* The session's program sequence, which outlives every statement in this function: the scheduler borrows
-       these arrays for the life of the session (engine_sched_begin). */
-    DocScripts ds;
 
     /* The answer pipe is stdout here, so nothing else may write to it; see report_out. */
     g_report = stderr;
@@ -3147,16 +3196,12 @@ static int wpt_child_main(int argc, char **argv)
        them, at this realm's install, before this document's scripts run, so a page cannot replace them on
        `Reflect`. There is nothing for this host to do. */
 
-    /* This document's scripts are the session's program sequence, handed to the one scheduler. An external script
-       stays an external row, `(bodies[i] NULL, srcs[i] its address)`, as core/loader/document_scripts.h declares:
-       the flow parks on it, wpt_issue_pending asks for it with the rest of the pending list (method, destination,
-       initiator, provenance, credentials mode and URL), and wpt_request_finish delivers a reply carrying the
-       status. So the document's scripts go through §8.1.4.2 "Fetching scripts" as the shipped host's do. A
-       `<script src>` the server answers 404 is then §4.12.1.1 "Processing model"'s step 4 ("If el's result is
-       null, then fire an event named error at el, and return"), never an empty program that reaches step 8's
-       `load`. */
-    ds = document_exec_scripts(g_wpt_dom);
-    engine_sched_begin(ctx, ds.bodies, ds.srcs, ds.types, ds.sched, ds.els, ds.n, /*forking*/0, NULL);
+    /* The one scheduler, with no program rows: a document with a response runs its scripts as its timelines' parse
+       reaches them (wpt_build_document stated the parse task), and an external one parks its flow on §8.1.4.2
+       "Fetching scripts", which wpt_issue_pending asks for and wpt_request_finish answers with the status, so a
+       `<script src>` answered 404 is §4.12.1.1 "Processing model"'s step 4 ("If el's result is null, then fire an
+       event named error at el, and return"). §7.4's initial about:blank has none. */
+    engine_sched_begin(ctx, NULL, NULL, NULL, 0, /*forking*/0, NULL);
     /* The document runs before the first question arrives, which makes a child a participant rather than an empty
        frame: message-opener.html's whole body is one script that posts to its opener, and that post must be on
        this channel before the parent asks anything. */
@@ -3289,88 +3334,42 @@ int main(int argc, char **argv)
     g_wpt_ctx = ctx;
     rt = g_rt;
 
-    /* The programs this run is, built before the session because a session is opened over them. */
-    {
-        if (g_html_mode) {
-            /* The document's own scripts in document order, from the component the engine loads a real page with,
-               so `<script src=/resources/testharness.js>` loads as the page asked. No prologue: `GLOBAL` is the
-               shim WPT's server writes around a `.any.js`. An external script is fetched into its own slot, in
-               position, because classic scripts run in document order.
-               Named residual. Not covered: this path pre-fetches instead of using the engine's docscript park (the
-               flow waits, wpt_issue_pending asks, and the reply carries the status §8.1.4.2's "fetch a classic
-               script" step 5.2 refuses on), so a `<script src>` answered with a non-ok status is dropped from the
-               sequence rather than run through §4.12.1.1 "Processing model"'s step 4 ("If el's result is null, then
-               fire an event named error at el, and return"). Dropping fires nothing, so an `onerror` assertion fails
-               rather than passing. Next diff builds: this loop deleted as the child path's was, which first needs
-               the report hook's position derived from the document's script inventory, because wpt_insert_report
-               searches `g_prog_names` for the harness and a parked row contributes no name. Absence shows as: a
-               test that loads a script under `?pipe=status(404)` and asserts an `error` event reports it never
-               firing, in html mode only, while the same assertion passes in a child document. */
-            DocScripts ds = document_exec_scripts(g_wpt_dom);
-            for (i = 0; i < ds.n; i++) {
-                /* An inline `<script>` has no address. §4.12.1.1: "If el does not have a src content attribute:
-                   Let base URL be el's node document's document base URL." The engine reads a NULL address as
-                   exactly that. */
-                if (ds.bodies[i]) {
-                    wpt_program(strdup(ds.bodies[i]), g_test_url, /*address*/NULL, ds.types[i]);
-                    continue;
-                }
-                if (!ds.srcs[i]) continue;
-                {
-                    size_t len = 0;
-                    char *body = wpt_get(ds.srcs[i], &len);
-                    /* A <script src> the server does not have is a real 404; a browser fires an error event and
-                       carries on. Reporting it names the file, because a test whose harness failed to load
-                       otherwise reports nothing. */
-                    if (!body) {
-                        fprintf(report_out(), "@WPTERR %s: <script src> did not load: %s\n",
-                                g_test_url, ds.srcs[i]);
-                        continue;
-                    }
-                    /* An external script's address is its own: §8.1.4.2 "Fetching scripts" creates the script with
-                       "response's URL" as its base, and for a module that address is also the module map key, so
-                       two `<script type=module src>` are two modules. The raw `src` attribute crosses as-is:
-                       §4.12.1.1's encoding-parse is relative to el's node document, whose realm the engine holds. */
-                    wpt_program(body, ds.srcs[i], ds.srcs[i], ds.types[i]);
-                }
-            }
-            doc_scripts_free(&ds);
-        } else {
-            wpt_program(strdup(WPT_PROLOGUE), "<wpt-prologue>", /*address*/NULL, SCRIPT_TYPE_CLASSIC);
-            /* The harness and the META scripts are program inputs the driver resolved, so they come from the paths
-               it named (it fetched and substituted any `.sub.js` first). The test is the run's address, so it
-               comes from the server. */
-            for (i = 1; i < argc - 1 && !failed; i++) {
-                size_t len = 0;
-                char *src = read_file(argv[i], &len);
-                if (!src) { fprintf(report_out(), "@WPTERR %s: cannot read\n", argv[i]); failed = 1; break; }
-                /* No address: these bytes were read from a path on disk, not obtained from a URL, so §8.1.4.1's
-                   base URL ("the URL from which the script was obtained") falls back to the document's address,
-                   which a generated `.any.html` gives a same-directory helper anyway. */
-                wpt_program(src, argv[i], /*address*/NULL, SCRIPT_TYPE_CLASSIC);
-            }
-            /* The test itself is fetched, as a document test is: a `.sub.` file is a template, and wptserve
-               substitutes `{{host}}` and `{{ports[https][0]}}` when it serves one. Off disk,
-               `dom/events/EventListener-addEventListener.sub.window.js` would open an iframe at a string that is
-               not a URL. */
-            if (!failed) {
-                size_t len = 0;
-                char *src = wpt_get(g_test_url, &len);
-                if (!src) wpt_unserved_test_file();
-                /* This one has an address: the bytes came off the corpus server at g_test_url, which is §8.1.4.1's
-                   "URL from which the script was obtained" and what a relative `import('./helper.js')` in the test
-                   resolves against. */
-                wpt_program(src, g_test_url, g_test_url, SCRIPT_TYPE_CLASSIC);
-            }
+    /* The script arm's programs, built before the session because a session is opened over them. A document test
+       has none: its scripts run as its timelines' parse reaches them (wpt_build_document), including the vendor
+       hook, which wpt_serve_report answers at `/resources/testharnessreport.js`. */
+    if (!g_html_mode) {
+        wpt_program(strdup(WPT_PROLOGUE), "<wpt-prologue>", /*address*/NULL, SCRIPT_TYPE_CLASSIC);
+        /* The harness and the META scripts are program inputs the driver resolved, so they come from the paths
+           it named (it fetched and substituted any `.sub.js` first). The test is the run's address, so it
+           comes from the server. */
+        for (i = 1; i < argc - 1 && !failed; i++) {
+            size_t len = 0;
+            char *src = read_file(argv[i], &len);
+            if (!src) { fprintf(report_out(), "@WPTERR %s: cannot read\n", argv[i]); failed = 1; break; }
+            /* No address: these bytes were read from a path on disk, not obtained from a URL, so §8.1.4.1's
+               base URL ("the URL from which the script was obtained") falls back to the document's address,
+               which a generated `.any.html` gives a same-directory helper anyway. */
+            wpt_program(src, argv[i], /*address*/NULL, SCRIPT_TYPE_CLASSIC);
+        }
+        /* The test itself is fetched, as a document test is: a `.sub.` file is a template, and wptserve
+           substitutes `{{host}}` and `{{ports[https][0]}}` when it serves one. Off disk,
+           `dom/events/EventListener-addEventListener.sub.window.js` would open an iframe at a string that is
+           not a URL. */
+        if (!failed) {
+            size_t len = 0;
+            char *src = wpt_get(g_test_url, &len);
+            if (!src) wpt_unserved_test_file();
+            /* This one has an address: the bytes came off the corpus server at g_test_url, which is §8.1.4.1's
+               "URL from which the script was obtained" and what a relative `import('./helper.js')` in the test
+               resolves against. */
+            wpt_program(src, g_test_url, g_test_url, SCRIPT_TYPE_CLASSIC);
         }
         /* The report and the epilogue are programs of this document like the rest. The report registers where
            WPT's vendor hook goes, immediately after testharness.js, so no helper the test loads is ahead of it.
-           The epilogue is the script arm's alone (see WPT_EPILOGUE): `.any.worker.js` carries `done()` and
-           `.any.html` does not, and the arm above already declared which this run is. */
+           The epilogue is the script arm's alone (see WPT_EPILOGUE): `.any.worker.js` carries `done()`. */
         if (!failed) {
             wpt_insert_report();
-            if (!g_html_mode)
-                wpt_program(strdup(WPT_EPILOGUE), "<wpt-epilogue>", /*address*/NULL, SCRIPT_TYPE_CLASSIC);
+            wpt_program(strdup(WPT_EPILOGUE), "<wpt-epilogue>", /*address*/NULL, SCRIPT_TYPE_CLASSIC);
         }
     }
 
@@ -3379,13 +3378,12 @@ int main(int argc, char **argv)
        opportunity and due timer are asked through the hooks their components registered, so this host keeps no
        pump or event-loop order of its own. Forking is off: this gate measures the browser half against a spec
        oracle, so a concolic branch must not explore both arms, as in the child half.
-       No element column: these programs are flattened by wpt_program rather than collected as `<script>`
+       The script arm's rows carry no element, since wpt_program flattens them rather than collecting `<script>`
        elements, so §3.1.7's `currentScript` is null while each runs, that section's answer for a document not
-       executing a script element. wpt_child_main passes document_exec_scripts's column. */
+       executing a script element. A document test passes no rows. */
     /* The test document is the one this runner was named, as a person names a seed. */
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
-    engine_sched_begin(ctx, g_prog_bodies, g_prog_srcs, g_prog_types, /*sched*/NULL, /*els*/NULL, g_prog_n,
-                       /*forking*/0, NULL);
+    engine_sched_begin(ctx, g_prog_bodies, g_prog_srcs, g_prog_types, g_prog_n, /*forking*/0, NULL);
     for (;;) {
         long long gc_slices0 = engine_gc_slices();
         int r = engine_sched_step();
@@ -3497,6 +3495,8 @@ int main(int argc, char **argv)
        state and no release. */
     platform_agent_free();
     navigable_free(ctx);
+    document_parse_task_free_all(ctx);
+    free(g_wpt_decoded);
     /* Nothing switches the running flow out here: a session ends by closing (engine_session_close performs that
        switch-out, which makes the frontier a set of snapshots), and a flow still switched in now is a session
        that never closed, which flow_release reports. The solver's own list is one call, in solver/engine.h, for

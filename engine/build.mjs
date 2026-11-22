@@ -170,7 +170,7 @@ function coldPartition(c, total, parts, where) {
    reached beyond it. `replyAsked` below the bundle's share is its own arm: the run did not finish asking for
    its own scripts. A reading, never a threshold: nothing branches on it. */
 function bundleShareReading(b) {
-  coldPartition(b, "rootPrograms", ["rootProgramsHeldAtSeed", "rootProgramsAwaitedAtSeed", "rootProgramsRefusedAtSeed"],
+  coldPartition(b, "rootPrograms", ["rootProgramsHeldAtSeed", "rootProgramsAwaitedAtSeed"],
                 "engine_frontier_census");
   const owed = Number(b.rootProgramsAwaitedAtSeed), asked = Number(b.replyAsked);
   const beyond = asked - owed;

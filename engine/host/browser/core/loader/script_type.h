@@ -7,12 +7,7 @@
  * vs "run a module script" (Evaluate(), which produces a PROMISE, which is why a top-level `await` is
  * observable at all).
  *
- * IT EXISTS BECAUSE THE PRODUCER USED TO DROP IT. `script_is_exec(el, &is_mod)` COMPUTED the module bit and
- * returned a bare 1, and both of its callers passed a local they never read; `DocScripts` had nowhere to keep
- * it and no other caller existed. So a `<script type=module>` arrived at the compiler indistinguishable from a
- * classic one, was compiled with JS_EVAL_TYPE_GLOBAL, and its top-level `await` came back a SyntaxError from a
- * parser that is perfectly fine. A computed fact with no consumer is the defect; the fact is now the value the
- * producer RETURNS, and it rides the document's script sequence to the one place that compiles a program.
+ * The fact is the value its producer returns, and it rides a program to the one place that compiles it.
  *
  * IT IS ITS OWN HEADER BECAUSE BOTH HALVES READ IT. The browser half computes it from the DOM; the SOLVER's
  * scheduler consumes it at the compile. document_scripts.h pulls in Lexbor, and the solver may not depend on

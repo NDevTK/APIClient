@@ -307,15 +307,9 @@ HtmlScriptParserMetadata html_script_parser_metadata(const lxb_dom_element_t *el
  * a scripting-disabled document and RUN when it is moved into a live one, the launder that §4.12.1.1's own
  * ordering forbids. §13.2.6.4.8 'The "text" insertion mode' states this door's step with no scripting
  * condition on it at all ("If the active speculative HTML parser is null, then prepare the script element
- * script"), so the door prepares and `html_script_prepare` reaches step 18 in its place.
- *
- * Named residual. Not covered: the WPT runner's top-level document and test_forced.c's page fixtures are parsed
- * before they are given their realm, so this door returns at its realm test for that markup's `<script>`
- * elements, which leave the parse with `already started` false, and core/loader/document_scripts.c's inventory
- * runs them; every other Document has its realm before its parse, and its load runs what this door reports
- * (core/loader/document_parse_task.h). Next diff builds: those two hosts' parses in flows, as main.c's. Absence
- * shows as: such a document's markup `<script>` reached a second time (moved, or re-inserted before a reference
- * child) runs again. */
+ * script"), so the door prepares and `html_script_prepare` reaches step 18 in its place. A Document whose markup
+ * runs scripts has its realm before its parse, and its load runs what this door reports
+ * (core/loader/document_parse_task.h). */
 void html_script_parser_inserted(lxb_dom_node_t *script);
 /* The same door's preparation, reporting into `imm` (empty on entry) the immediate execution it owes rather than
    pausing an HTML tokenizer: HTML §14.2 "Parsing XML documents"' step at a `script` end tag, whose XML load hands
