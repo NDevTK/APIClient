@@ -8939,13 +8939,12 @@ static const char *keyname_atom(JSContext *ctx, JSValueConst key, const char *sh
 /* §7.1.21 ToPropertyKey ( arg ) of the example an environment unknown holds, or JS_UNINITIALIZED for any other
    key. No party sets a key every root member of which is an environment unknown (concolic_member_environment),
    so the running world is its example's until this flow takes an arm against it, and an element access through
-   it is the real access at that key. Owned.
-   Named residual. Not covered: the worlds where the key is another member's. Next diff builds: the access as a
-   fork over the base's own keys, each arm against the example priced as a departure from it. Absence shows as:
-   a page that indexes by Math.random() reporting only the example's member's requests.
-   Named residual. Not covered: a member the example's key reaches through the prototype chain or an accessor,
-   which the read's own-slot arm does not see. Next diff builds: the read substituting the key and taking the
-   ordinary [[Get]]. Absence shows as: a method looked up by such a key being called as an unknown. */
+   it is the real access at that key. A read is the fork over the base's keys (quickjs.c js_key_partition_read),
+   whose arm at the example's key is the observed one. Owned.
+   Named residual. Not covered: the worlds where a write, `in`, `delete` or a key-taking builtin names another
+   member than the example's. Next diff builds: those operations as the read's partition over the base's keys.
+   Absence shows as: a page that writes through a Math.random() index reading back, at a literal index, only the
+   example's member's change. */
 static JSValue key_of_example(JSContext *ctx, JSValueConst key)
 {
     JSValue name;
@@ -9259,7 +9258,7 @@ void concolic_key_domain_missed(JSContext *ctx, JSValueConst key)
 #endif
 }
 
-static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValue example);
+static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst key);
 
 JSValue concolic_key_read_hook(JSContext *ctx, JSValueConst obj, JSValueConst key) {
     if (!concolic_is(key)) return JS_UNINITIALIZED;
@@ -9272,24 +9271,30 @@ JSValue concolic_key_read_hook(JSContext *ctx, JSValueConst obj, JSValueConst ke
             primitive_chain_misses_prefix(ctx, obj, kc->shape, (size_t)kc->hole_span[0]))
             return JS_UNDEFINED;
     }
-    return key_read_derived(ctx, obj, key, JS_UNDEFINED);
+    return key_read_derived(ctx, obj, key);
 }
 
-/* JSConcolicHooks.key_stored (quickjs.h states the contract). */
-JSValue concolic_key_stored_hook(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValue stored)
+/* JSConcolicHooks.key_owner (quickjs.h states the contract): the name keyname_atom gives the key's identity,
+   which key_name would spend were the example not this flow's world. Not recorded in the keyname table, since no
+   slot is named by it. */
+JSValue concolic_key_owner_hook(JSContext *ctx, JSValueConst key)
 {
+    const char *sh, *ident;
+    Concolic *kc;
     JSValue ek;
 
-    DCHECK(concolic_is(key), "a stored value was read back through a key that is not an unknown");
-    if (JS_IsObject(stored) || JS_IsUndefined(stored)) return stored;
+    DCHECK(concolic_is(key), "a slot's owner was asked of a key that is not an unknown");
     ek = key_of_example(ctx, key);
-    if (JS_IsUninitialized(ek)) return stored;
+    if (JS_IsUninitialized(ek)) return JS_UNINITIALIZED;
     JS_FreeValue(ctx, ek);
-    return key_read_derived(ctx, obj, key, stored);
+    kc = JS_GetOpaque(key, g_concolic_class);
+    sh = kc && kc->str_of ? kc->str_of_shape : concolic_shape_c(key);
+    ident = kc && kc->str_of ? kc->str_of : concolic_ident_c(key);
+    return JS_NewString(ctx, keyname_atom(ctx, key, sh ? sh : "{}", ident));
 }
 
-/* The unknown a read of `obj` at unknown `key` answers, carrying `example` (consumed; JS_UNDEFINED for none). */
-static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValue example)
+/* The unknown a read of `obj` at unknown `key` answers, example-free. */
+static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst key)
 {
     const char *src, *root, *f[2];
     char *shape, *ident, *io, *ik;
@@ -9311,7 +9316,7 @@ static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst k
     ident = concolic_ident_compose("[]", f, 2);
     free(io); free(ik);
     r = concolic_derived(ctx, shape, src ? src : shape, root ? root : shape,
-                         root_whose_or_unstated(root_whose_of(key)), ident, example);
+                         root_whose_or_unstated(root_whose_of(key)), ident, JS_UNDEFINED);
     free(shape);
     return r;
 }
@@ -11771,7 +11776,7 @@ static JSConcolicHooks g_hooks = {
     .arith = concolic_arith_hook, .to_str = concolic_tostr_hook,
     .to_bool = concolic_tobool_hook,
     .key_read = concolic_key_read_hook,
-    .key_stored = concolic_key_stored_hook,
+    .key_owner = concolic_key_owner_hook,
     .key_domain_stated = concolic_key_domain_stated,
     .key_domain_holds = concolic_key_domain_holds,
     .key_domain_missed = concolic_key_domain_missed,

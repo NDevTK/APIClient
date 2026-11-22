@@ -267,7 +267,7 @@ static int JS_InitAtoms(JSRuntime *rt)
 
     p = js_atom_init;
     for(i = 1; i < JS_ATOM_END; i++) {
-        if (i == JS_ATOM_Private_brand)
+        if (i >= JS_ATOM_Private_brand && i < JS_ATOM_Symbol_toPrimitive)
             atom_type = JS_ATOM_TYPE_PRIVATE;
         else if (i >= JS_ATOM_Symbol_toPrimitive)
             atom_type = JS_ATOM_TYPE_SYMBOL;

@@ -3320,11 +3320,11 @@ typedef struct JSConcolicHooks {
        the read yields a concolic derived from the base and the key's source, or `undefined` where the key's
        known prefix misses a primitive's whole chain. JS_UNINITIALIZED = not concolic. */
     JSValue (*key_read)(JSContext *ctx, JSValueConst obj, JSValueConst key);
-    /* What that read answers where `obj`'s own data slot under `key`'s name (key_name) holds `stored` (consumed).
-       A slot a write through the same source filled answers the stored value. A slot named by the key's example
-       is the read in the example's world: an Object answers itself, so it keeps its identity, and a primitive
-       is the example of an unknown derived from the base and the key, so a test over it still forks. */
-    JSValue (*key_stored)(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValue stored);
+    /* Where key_name answers the example's key, the String naming the key's identity, which a write through
+       the key records on the slot it filled so a read through the same key answers what was written in every
+       world (quickjs.c js_unknown_key_slot_note). JS_UNINITIALIZED where key_name already names that identity's
+       own slot. */
+    JSValue (*key_owner)(JSContext *ctx, JSValueConst key);
     /* Whether the unknown `key` states a String key domain (its leading bytes before the first hole and a length
        bound), which lets an Object base's [[Get]] be decided over its chain's keys (GP_KEYDOMAIN). */
     bool (*key_domain_stated)(JSContext *ctx, JSValueConst key);
@@ -3548,7 +3548,7 @@ typedef struct JSConcolicHooks {
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
     X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
-    X(builtin) X(predicate) X(match_literal) X(lead) X(own_key_mint) X(get_value_base) X(key_stored)
+    X(builtin) X(predicate) X(match_literal) X(lead) X(own_key_mint) X(get_value_base) X(key_owner)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
 JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);
