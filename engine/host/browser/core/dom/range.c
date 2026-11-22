@@ -186,7 +186,7 @@ static bool range_is(JSValueConst v)
     return JS_GetOpaque(v, g_range_class) != NULL;
 }
 
-/* THE RECORD FOR A RECEIVER Web IDL §3.7 "Interfaces" HAS ALREADY ADMITTED — every §5.6 OPERATION, whose
+/* The record for a receiver Web IDL §3.7 "Interfaces" has already admitted — every §5.6 operation, whose
    declaration states the interface above. Reaching a body means idl_implementation_check ran and passed, so the
    only condition left for this to fire on is a member installed WITHOUT its brand, which is this engine's own
    routing being wrong and not a fact about page input. */
@@ -904,7 +904,7 @@ static void range_delete_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offset
     JS_FreeValue(ctx, r);
 }
 
-/* §5.6 extract steps 12-14 / deleteContents steps 5-7 — WHERE THE RANGE LANDS. Written once because the two
+/* §5.6 extract steps 12-14 / deleteContents steps 5-7 — where the range lands. Written once because the two
    algorithms state it identically, down to the note explaining why referenceNode's parent cannot be null. */
 static void range_collapse_point(lxb_dom_node_t *sn, lxb_dom_node_t *en, uint32_t so,
                                  lxb_dom_node_t **new_node, uint32_t *new_off)

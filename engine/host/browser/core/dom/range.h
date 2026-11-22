@@ -20,7 +20,7 @@ void range_free(JSRuntime *rt);
    wrapper and is BORROWED. */
 JSValue range_new_at(JSContext *ctx, JSValueConst node);
 
-/* §5.6's "a new range" AT TWO GIVEN BOUNDARY POINTS — a LIVE one, registered with the live-range set below so
+/* §5.6's "a new range" at two given boundary points — a live one, registered with the live-range set below so
    that §4.2.3's insert and remove and §4.10's character-data splices move it. Selection API §2's "Each
    selection can be associated with a single range" is associated with one of THESE, and that is the whole of
    why Selection API §5 "Responding to DOM Mutations" needs no second mechanism: it says the selection's range
@@ -57,7 +57,7 @@ void range_normalize_absorb_steps(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_
    `offset` is the split point in code units. */
 void range_split_text_steps(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t *new_node, uint32_t offset);
 
-/* ---- §5.6's TWO MACHINES, AS MACHINES ANOTHER INTERFACE'S MEMBER MAY DECLARE ------------------------------
+/* ---- §5.6's two machines, as machines another interface's member may declare ------------------------------
  *
  * Selection API §3 states its stringifier and its `deleteFromDocument()` as §5.6's OWN algorithms performed on
  * a different receiver — "the concatenation of the rendered text" of the selection's range, and "must invoke

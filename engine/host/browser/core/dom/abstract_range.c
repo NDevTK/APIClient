@@ -223,7 +223,7 @@ JSValue static_range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSVa
 
 /* THE OFFSET A `StaticRangeInit` CARRIES, REFUSED WHERE IT IS UNKNOWN — a MACRO so the abort stamps the
    member's own line, for the reason IDL_DCHECK_MEMBER is one.
-   DOM §5.5 Interface StaticRange BRANCHES ON NEITHER OFFSET. Its constructor has two steps, and the second is
+   DOM §5.5 Interface StaticRange branches on neither offset. Its constructor has two steps, and the second is
    a pure set: "Set this’s start to (init["startContainer"], init["startOffset"]) and end to
    (init["endContainer"], init["endOffset"])". So an unknown `startOffset` is not a value this body needs a
    NUMBER for — it is a value this body should STORE, and a page that later reads `.startOffset` and branches
@@ -240,7 +240,7 @@ JSValue static_range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSVa
    floor and run past. Refusing here names the member and this file:line; testing the conversion's result is
    what stops a release build placing a zero nothing computed and returning a StaticRange with a live
    exception on the context.
-   WHAT THE NEXT DIFF BUILDS: RangeBounds holding `start_off`/`end_off` as JSValues, with §5.6's adjustment
+   What the next diff builds: RangeBounds holding `start_off`/`end_off` as JSValues, with §5.6's adjustment
    steps and §5.3's `collapsed` (which compares the two) asking for the number they need at their own sites.
    A StaticRange never joins the live-range list — range_register is range.c's own and only §5.6's
    constructor reaches it — so the arithmetic and the carry do not meet on one object.

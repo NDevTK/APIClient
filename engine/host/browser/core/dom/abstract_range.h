@@ -5,7 +5,7 @@
  * one of §5.6's own algorithms is phrased in terms of §5.2's "position of (nodeA, offsetA) relative to (nodeB,
  * offsetB)". Written twice, a Range and a StaticRange would answer `collapsed` by two rules.
  *
- * NOTHING IN §5.2, §5.3 OR §5.5 CAN RUN THE PAGE'S CODE once its Web IDL arguments are converted — the
+ * Nothing in §5.2, §5.3 or §5.5 can run the page's code once its Web IDL arguments are converted — the
  * comparison is a tree walk and the getters read one slot — so these are ordinary C. §5.6's members that walk a
  * subtree are §5.6's problem and live in range.c. */
 #ifndef ENGINE_HOST_BROWSER_CORE_DOM_ABSTRACT_RANGE_H
