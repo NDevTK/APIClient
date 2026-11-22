@@ -68,8 +68,6 @@
 #include "core/frame/window_message.h"   /* §9.3.3's two attacker sources, spelled once by their owner */
 #include "core/structured_clone.h"       /* §2.7's serialize — a peer's post crosses as the bytes IT produces */
 #include "core/frame/remote_object.h"
-#include "core/html/html_base_element.h"
-#include "core/html/html_preload_scanner.h"
 #include "core/html/html_iframe.h"
 #include "core/html/html_parse.h"   /* the ONE place a Document is parsed — that header owns the token bytes */
 #include "solver/reply_body.h"
@@ -81,7 +79,7 @@
 #include "solver/paged.h"   /* BUCKET_PAGE_BYTES: the block `salehead`'s row holds a delta to */
 #include "solver/realm_holders.h"   /* the heap census's realm holders, which `censusblock`'s act watches */
 #include "core/loader/cookie_jar.h"   /* the root document's own Set-Cookie, received at the baseline */
-#include "core/loader/document_scripts.h"
+#include "core/loader/document_parse_task.h"   /* §7.5.2: the root's parse, a task of every timeline */
 #include "core/paint/display_list.h"   /* CSS 2.1 §E.2 "Painting order"'s ink, whose ORDER is its whole
                                           statement — the half a fixture can hold to an answer with no
                                           document under it; see display_list_selftest */
@@ -47616,10 +47614,8 @@ static bool tf_pt_paint(JSContext *ctx, lxb_html_document_t *dom, const char *st
 
     CHECK(root != NULL && body != NULL,
           "the fixture's own active document has no root element or no `body` for CSS 2.1 §E.2 \"Painting "
-          "order\"'s step 7.2.1 to be asked about. Every document this host parses is HTML markup, and "
-          "HTML §13.2.6 \"Tree construction\" generates both elements for markup that names neither — so a "
-          "null here is the parse having built no tree rather than a document shape this walk cannot "
-          "handle");
+          "order\"'s step 7.2.1 to be asked about — main's tf_selftest_tree_build writes both before this row "
+          "runs, so a null here is a row before this one that did not restore the tree it borrowed");
     if (style != NULL) {
         lxb_dom_text_t *t;
 
@@ -48126,9 +48122,8 @@ TF_UNIT void box_paint_selftest(JSContext *ctx, lxb_html_document_t *dom)
     root = lxb_dom_document_element(lxb_dom_interface_document(dom));
     CHECK(root != NULL,
           "the fixture's own active document has no root element for CSS 2.1 §E.2 \"Painting order\" to be "
-          "asked about. Every document this host parses is HTML markup and HTML §13.2.6 \"Tree construction\" "
-          "generates an `html` element for markup that names none, so a null here is the parse having built no "
-          "tree rather than a document shape this walk cannot handle");
+          "asked about — main's tf_selftest_tree_build writes one before this row runs, so a null here is a row "
+          "before this one that did not restore the tree it borrowed");
 
     display_list_init(&dl);
     seed.kind = DISPLAY_MARK_FILL_RECT;
@@ -49005,9 +49000,8 @@ static lxb_dom_node_t *tf_ib_body(lxb_html_document_t *dom)
 
     CHECK(body != NULL,
           "the fixture's own active document has no `body` for CSS 2.1 §E.2 \"Painting order\"'s step 7.2.1 "
-          "to be asked about. Every document this host parses is HTML markup and HTML §13.2.6 \"Tree "
-          "construction\" generates a `body` for markup that names none, so a null here is the parse having "
-          "built no tree rather than a document shape this walk cannot handle");
+          "to be asked about — main's tf_selftest_tree_build writes one before this row runs, so a null here is a "
+          "row before this one that did not restore the tree it borrowed");
     return lxb_dom_interface_node(body);
 }
 
@@ -53333,6 +53327,43 @@ static void tf_spill_drop(uint64_t key, size_t len) {
 static const EngineSpillStore TF_SPILL = { tf_spill_write, tf_spill_read, tf_spill_drop };
 #endif
 
+/* The tree the paint, layout and union selftests borrow, written onto the root Document at the baseline before its
+   load opens: those rows need their realm's active Document, with a navigable presenting it (core/paint/box_paint.c
+   reads the canvas region through document_active_realm_of), and the root is parsed by its timelines, so at the
+   baseline it has no tree of its own. It is `<html style=…><head></head><body></body></html>`; the root declares
+   the canvas colour TF_CANVAS_INK declares, as a `style` attribute because a baseline write prepares no `<style>`
+   sheet (solver/dom_cow.h). tf_selftest_tree_remove discards it, so the load opens over an empty Document. */
+static lxb_dom_element_t *tf_selftest_tree_build(lxb_html_document_t *dom)
+{
+    static const char ROOT_STYLE[] = "background-color: #00ff00";
+    lxb_dom_document_t *d = lxb_dom_interface_document(dom);
+    lxb_dom_element_t *html, *head, *body;
+
+    DCHECK(lxb_dom_interface_node(d)->first_child == NULL,
+           "the selftest tree was written onto a root Document that already has children — its load opens after "
+           "the tree is removed, so a child here is a parse that ran before its timelines");
+    html = document_create_element_html(d, "html", 4);
+    head = document_create_element_html(d, "head", 4);
+    body = document_create_element_html(d, "body", 4);
+    CHECK(html != NULL && head != NULL && body != NULL, "OOM writing the selftest tree onto the root Document");
+    lxb_dom_element_set_attribute(html, (const lxb_char_t *)"style", 5, (const lxb_char_t *)ROOT_STYLE,
+                                  sizeof ROOT_STYLE - 1);
+    dom_cow_append_baseline(lxb_dom_interface_node(d), lxb_dom_interface_node(html));
+    dom_cow_append_baseline(lxb_dom_interface_node(html), lxb_dom_interface_node(head));
+    dom_cow_append_baseline(lxb_dom_interface_node(html), lxb_dom_interface_node(body));
+    return html;
+}
+
+static void tf_selftest_tree_remove(lxb_html_document_t *dom, lxb_dom_element_t *html)
+{
+    lxb_dom_node_t *d = lxb_dom_interface_node(dom);
+
+    DCHECK(d->first_child == lxb_dom_interface_node(html) && d->last_child == lxb_dom_interface_node(html),
+           "a selftest left the root Document with a child other than the selftest tree's root — every row that "
+           "borrows that tree restores it, and the root's load opens over the Document this leaves");
+    dom_cow_discard_baseline(lxb_dom_interface_node(html));
+}
+
 int main(int argc, char **argv) {
     concolic_install_required();
 #if !defined(__EMSCRIPTEN__)
@@ -53649,22 +53680,8 @@ int main(int argc, char **argv) {
     DCHECK(!refire_recipe_path || ((doc == HTML_REFIRE || doc == HTML_DETERMINISM) && !cold_doc),
            "`--refire-recipe` was given for a document with no re-fire rows, or beside the cold round trip");
     lxb_html_document_t *dom = dom_document_create();
-    /* SHARED: the fixture's ACTIVE document, whose tree every flow this run seeds reads.
-       §13.2.4.5 ENABLED: this fixture's whole purpose is to run that document's scripts, so its parser takes
-       the arm the production entry takes (core/html/html_parse.h). */
-    html_parse_document(dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED, (const lxb_char_t *)doc, strlen(doc));
-    {
-        /* HTML §13.2.8's scan of the same markup answers the bundle id the parsed tree's walk does, which main.c
-           asserts of a served root; every fixture's markup is a case of it. */
-        HtmlPreloadScan *scan = html_preload_scan_begin((const lxb_char_t *)doc, strlen(doc));
+    lxb_dom_element_t *selftest_tree;
 
-        while (!html_preload_scan_ended(scan)) html_preload_scan_step(scan);
-        DCHECK(html_preload_scan_bundle_id(scan) == document_bundle_id(dom),
-               "HTML §13.2.8's speculative scan of this fixture's markup saw a different set of script elements "
-               "than the parse put in its tree — build the tree builder rule it reached in "
-               "core/html/html_preload_scanner.c");
-        html_preload_scan_free(scan);
-    }
     g_root_dom = dom;   /* the DOM sink's document, whose body each call resolves in its flow's tree */
     {
         /* The navigable's name is NULL, unstated, as main.c roots a page the browser navigated to: each document
@@ -53741,12 +53758,9 @@ int main(int argc, char **argv) {
             char *xfo = (char *)tf_doc_xfo(doc_name);
             document_state_x_frame_options(ctx, xfo ? &xfo : NULL, xfo ? 1 : 0);
         }
-        /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
-        html_base_element_parsed(ctx, lxb_dom_interface_node(dom));
-        /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
-        document_parsed_unstepped(ctx, dom);
         JS_FreeValue(ctx, root_proxy);
     }
+    selftest_tree = tf_selftest_tree_build(dom);
 
     /* INDEXED DATABASE'S PUT/GET ROUND TRIP, at the BASELINE and before the time-travel hooks — the same
        position core/file/file_system.c's two roots are built at, and for the same reason: a record written
@@ -53868,6 +53882,7 @@ int main(int argc, char **argv) {
        which is the whole reason a vertical element may be appended at all, and it asserts both of them out of
        the tree again before it returns — see the function for the cells it must not ask and why. */
     css_logical_writing_mode_selftest(dom);
+    tf_selftest_tree_remove(dom, selftest_tree);
     /* AFTER the platform init above, because the two rows it checks are declared by window_message_init. */
     message_source_selftest();   /* §9.3.3's sources, and the unforgeable-origin rule that decides their findings */
     /* AT THE BASELINE, where no flow has narrowed anything — the pins it writes are cleared after each one,
@@ -53878,6 +53893,25 @@ int main(int argc, char **argv) {
     pin_subject_selftest(ctx);  /* …and it names the value compared, never a source it was derived from */
     looseeq_selftest();          /* …and that SET is a real narrowing, filed as the predicate that held */
     tree_construction_write_selftest();   /* §13.2.6's DOM writes, and the character merge's bytes */
+    /* HTML §7.5.2 "Loading HTML documents"' parser over the Document that now has its realm and navigable: the
+       open is the baseline's, and the parse is the networking task every timeline takes (main.c's install), so
+       each script runs at its end tag in its own timeline. The markup is a C string literal, so it is borrowed
+       for the life of the agent, and UTF-8, the Document's DOM §4.5 default encoding, which no response here
+       states otherwise. The lifecycle run hands the scheduler nothing to do. */
+    if (!lifecycle) {
+        MimeType html_type;
+        DocumentLoad *load;
+        JSValue parse;
+
+        CHECK(mime_type_parse(&html_type, "text/html", 9), "the fixture's document type did not parse");
+        load = document_load_begin(dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED, &html_type,
+                                   document_encoding(ctx), (const lxb_char_t *)doc, strlen(doc));
+        CHECK(load != NULL, "the fixture document's load did not open");
+        parse = document_parse_task_new(ctx, dom, load);
+        engine_set_root_parse_task(ctx, parse);
+        JS_FreeValue(ctx, parse);
+        mime_type_free(&html_type);
+    }
 
     /* The time-travel hook, AFTER the baseline setup above for the reason stated at it: the globals the
        selftests built must not land in a delta. Its twin — the concolic pair — is NOT here any more and is
@@ -53935,7 +53969,6 @@ int main(int argc, char **argv) {
         JS_FreeValue(ctx, root_pairs);
     }
 
-    DocScripts scripts = document_exec_scripts(dom);   /* each <script> its own program body — no concat */
     /* THE RESIDUE THIS SESSION IS CONTINUING, read off the shelf before the scheduler is seeded — because the
        choice between it and a boot flow is made once, inside engine_sched_begin, and a residue that arrived
        after that point would be a second seeding of the same document. */
@@ -53969,11 +54002,9 @@ int main(int argc, char **argv) {
         thread_work_census(&at_run);
         g_tf_walk_at_run = (long)at_run.charged_input[THREAD_WORK_DOM_WALK];
     }
-    engine_run(ctx, scripts.bodies, scripts.srcs, scripts.types, scripts.els, lifecycle ? 0 : scripts.n,
-               cold_residue);   /* @H + @S detection */
+    engine_run(ctx, cold_residue);   /* @H + @S detection */
     if (cold_whole_path) tf_whole_store(cold_whole_path);
     /* No verify call: the candidate re-fires are FLOWS on the same frontier, so engine_run already ran them. */
-    doc_scripts_free(&scripts);
     /* THE TREE IS NOT DESTROYED HERE ANY MORE — it goes at the END of this function, where main.c's own
        teardown already puts every document of its agent, and the move is a REPAIR rather than a tidy-up. It
        stood on this line, and the realm's `Document` record went on naming it for the whole teardown below:
@@ -54402,6 +54433,7 @@ int main(int argc, char **argv) {
        and no release is what platform_check_agent_state fires on — so §4's CLASS ID was carried past its own
        release, read by a finalizer and a gc_mark that run later still. See core/platform.c's entry. */
     navigable_free(ctx);
+    document_parse_task_free_all(ctx);
     /* navigator (and Permissions §6 + §3.2's store with it), storage_manager and screen are ROWS on
        core/platform.h's release column now, run by the platform_agent_free above. §3.2's store is two live
        Arrays reached only through navigator_free, and the host that had no such line — the WPT runner —

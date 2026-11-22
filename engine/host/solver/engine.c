@@ -18291,14 +18291,12 @@ int engine_census_emit(ResultCensus *keep)
     return 1;
 }
 
-static void run_scheduler(JSContext *ctx, char **bodies, char **srcs, const ScriptType *types,
-                          const ScriptSchedule *sched, lxb_dom_element_t **els, int n, int forking,
-                          const char *recipes) {
+static void run_scheduler(JSContext *ctx, const char *recipes) {
     int r;
     /* The residue this host was handed, or NULL. Seeding from a residue is engine_sched_begin's own alternative to
        seeding a boot flow, and a host with a file is as much a store as one with an object store; the store is the
        caller's business and the choice the scheduler's, made in one place. */
-    engine_sched_begin(ctx, bodies, srcs, types, sched, els, n, forking, recipes);
+    engine_sched_begin(ctx, NULL, NULL, NULL, NULL, NULL, 0, /*forking*/1, recipes);
     for (;;) {
         /* Does this host want the residue? Level-1 eviction is the host's decision (only it sees the other
            documents' engines and the summed working set), so it is a seam, as the stall payment is: the scheduler
@@ -18374,24 +18372,8 @@ static void run_scheduler(JSContext *ctx, char **bodies, char **srcs, const Scri
 }
 
 /* Explore: seed the boot flow or a parked residue, then drain the frontier, forking at every concolic branch. */
-void engine_run(JSContext *ctx, char **bodies, char **srcs, const ScriptType *types,
-                lxb_dom_element_t **els, int n, const char *recipes) {
-    /* Named residual. Not covered: this entry's caller (test_forced.c) passes no schedule column, so it is
-       re-derived here with document_exec_scripts' own call, every row being a parse product (parser-inserted,
-       force async false). Next diff builds: engine_run takes DocScripts.sched and this derivation is deleted.
-       Absence shows as: two derivations of one column, which agree only while every row is a parse product. */
-    ScriptSchedule *sched = NULL;
-
-    if (n > 0 && els) {
-        sched = (ScriptSchedule *)reclaim_calloc((size_t)n, sizeof *sched);
-        CHECK(sched != NULL, "engine: OOM deriving the schedule column for engine_run's inventory");
-        for (int i = 0; i < n; i++)
-            sched[i] = els[i] ? script_block_schedule(els[i], types[i], /*parser_inserted*/true,
-                                                      /*force_async*/false)
-                              : (bodies[i] ? SCRIPT_SCHED_IMMEDIATE : SCRIPT_SCHED_PARSER_BLOCKING);
-    }
-    run_scheduler(ctx, bodies, srcs, types, sched, els, n, 1, recipes);
-    free(sched);
+void engine_run(JSContext *ctx, const char *recipes) {
+    run_scheduler(ctx, recipes);
 }
 
 /* Whether the frontier has already gone down in this teardown. Not agent state: it is zero outside the window

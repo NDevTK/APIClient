@@ -257,12 +257,11 @@ int engine_session_forks(void);
    branch's fork hook assembles an arm next (engine_prepare_fork answered 1). No-op with no page frame standing. */
 void engine_stand_at_decision(JSContext *ctx, int forked);
 
-/* Run the scripts to frontier exhaustion in one call: seed the first flow, bracket each run with the decision
-   state and per-flow COW delta, and drain the frontier by WFQ order. It is a forking session stepped to the
-   end, so the arguments are engine_sched_begin's, including `recipes` (the parked residue, or NULL/"") and
-   `els`. */
-void engine_run(JSContext *ctx, char **bodies, char **srcs, const ScriptType *types,
-                lxb_dom_element_t **els, int n, const char *recipes);
+/* Run the root document to frontier exhaustion in one call: seed the first flow, bracket each run with the
+   decision state and per-flow COW delta, and drain the frontier by WFQ order. It is a forking session stepped
+   to the end with no program rows: the root's scripts run as its parse task (engine_set_root_parse_task)
+   reaches them, and `recipes` is engine_sched_begin's (the parked residue, or NULL/""). */
+void engine_run(JSContext *ctx, const char *recipes);
 
 /* Install the Level-1 eviction seam, asked at each step boundary of the one-call driver. The host decides
    whether this engine should leave memory (only it sees the other engines and the summed working set); the
