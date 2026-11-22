@@ -11,9 +11,8 @@
  * function as entered and each function inlined into it as possibly entered: an inlined body has no flag of
  * its own, and its container running is the most the program can say of it.
  *
- * Table file (<binary>.reach-table.json): { format, buildId, head, dirty, guards, functions: [[file, name]...],
- * own: [function index per flag], inlined: [[function index...] per flag] }, head and dirty from the
- * binary's build stamp. `node engine/reach_table.mjs <binary>` writes it again for a built binary. */
+ * Table file (<binary>.reach-table.json): { format, buildId, head, dirty (from the build stamp), guards,
+ * functions: [[file, name]...], own: [index per flag], inlined: [[index...] per flag] }. */
 
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
@@ -135,7 +134,8 @@ function identityOf(named, off) {
   }
 }
 
-/* Builds the table of the reach program `bin` and writes it beside it. */
+/* Builds the table of the reach program `bin` and writes it beside it; `node engine/reach_table.mjs <binary>`
+   writes it again for a built binary. */
 export async function writeReachTable(bin) {
   const entries = flagEntries(bin);
   const { named, concrete } = await dwarfSubprograms(bin);

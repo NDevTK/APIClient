@@ -1,28 +1,12 @@
-/* Picks the native fixture documents a commit range runs, by the reach the documents were observed to have.
- *
+/* Picks the native fixture documents a commit range runs, by the reach each document was observed to have.
  *   node engine/fixturepick.mjs fold --table <reach-table.json> --rows <dir> --out <map.json>
  *   node engine/fixturepick.mjs <from>..<to> --map <map.json> --sample <n> [--seed <s>] [--json]
- *
- * `fold` reads a sweep's row files (<doc>.reach, written by `node engine/build.mjs native reach`'s program run
- * as `APICLIENT_REACH_FILE=<dir>/<doc>.reach qjs-native-reach --doc <doc>`) into one map: per document, the
- * functions its process entered and the functions inlined into those (engine/reach_table.mjs).
- *
- * The pick prints every document of test_forced.c's TF_DOCS at <to> in one of three tiers:
- *   named   the range names it: a commit message says `--doc <name>` or "the <name> document", or a diff line
- *           lies in its source array (engine/host/fixture/*.h) or its TF_DOCS entry;
- *   reach   its mapped reach holds a function the range changed;
- *   sample  drawn from the rest with the seed (printed, and drawn when none is given).
- * A changed function is the definition enclosing a changed code line, on the side of the diff the line is on.
- * A changed `#define` or function declaration outside every function changes the functions that use its name
- * (closed over the macros that use it) in its file and, for a header, every file including it; any other
- * top-level line changes every function of those files. Changed functions the map's table does not hold are
- * listed as unobserved, and ones it holds that no mapped document entered as unreached: neither selects
- * anything, and both are shown.
- *
- * Named residual: a changed type or variable declaration selects every function of its file and its
- * includers. Not covered: narrowing to the functions that name the type or a variable declared with it; the
- * next diff closes the identifier set over declarations as it is closed over macros. Its absence shows as a
- * range that changes one struct and whose changed list holds its whole file.
+ * `fold` reads a sweep's row files (<dir>/<doc>.reach, written by `node engine/build.mjs native reach`'s program
+ * run under APICLIENT_REACH_FILE) into one map of what each document entered (engine/reach_table.mjs).
+ * The pick puts each TF_DOCS document at <to> in a tier: named (a message or a diff line names it), reach (its
+ * mapped reach holds a function the range changed), or sample (drawn from the rest with the printed seed, drawn
+ * when none is given). Changed functions the map's table lacks are listed unobserved, and ones no mapped
+ * document entered unreached; neither selects anything.
  * Named residual: engine/lexbor's own sources are compiled by its cmake build without the reach flags, so a
  * lexbor function outside a host header is unobserved. Not covered: instrumenting the lexbor archive; the next
  * diff passes the coverage flags through lexborNativeArchive. Its absence shows as lexbor definitions listed
@@ -402,6 +386,9 @@ function pick(range, opts) {
       if (path === DOC_TABLE && side === "new")
         for (const d of docsAt) if (live.includes(d.line)) nameDoc(d.name, `its TF_DOCS entry changed`);
       let top = live;
+      /* A fixture header holds documents' source arrays: a line inside one names that array's documents, and
+         a line outside them names every document of the header and is a top-level line as well, since its
+         macros also reach test_forced.c. */
       if (path.startsWith(FIXTURE_DIR)) {
         const arrays = docArrays(sc.text);
         top = live.filter((l) => {
@@ -416,8 +403,13 @@ function pick(range, opts) {
       for (const l of top) {
         const f = sc.fns.find((x) => l >= x.start && l <= x.end);
         if (f) { mark(path + "\0" + f.name, 0, `${side} line ${l}`); continue; }
-        /* A changed macro or function declaration reaches what uses its name; any other top-level line (a
-           type, a variable, an include) reaches every function of its file and of the files including it. */
+        /* A changed line inside a function changes it, on the line's side of the diff. A changed macro or
+           function declaration reaches what uses its name; any other top-level line (a type, a variable, an
+           include) reaches every function of its file and of the files including it.
+           Named residual: not covered is narrowing a type or variable change to the functions naming the type
+           or a variable declared with it; the next diff closes the identifier set over declarations as
+           `users` closes it over macros. Its absence shows as a range changing one struct whose changed list
+           holds its whole file. */
         const m = sc.macros.find((x) => l >= x.start && l <= x.end);
         const d = m ? null : sc.decls.find((x) => l >= x.start && l <= x.end);
         if (m) { users([m.name], scope, `uses ${m.name}, changed at ${path}:${l} (${side})`); continue; }
