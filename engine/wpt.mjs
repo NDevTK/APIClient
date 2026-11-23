@@ -1865,7 +1865,11 @@ const WPT_OWN_LEVEL = [
      A ROW HERE RATHER THAN `reporting` IN WPT_PATHS, although the two are the same 60 blobs today: a
      WPT_PATHS entry claims the SUBTREE, so it would absorb a directory upstream adds later without anyone
      deciding to measure it, and this list exists to say what is measured. */
-  "reporting"];
+  "reporting",
+  /* The 59 tests at css-view-transitions' own level, on disk because `navigation` is listed above. They assert
+     single-document view transitions (`document.startViewTransition`), which are unbuilt; its unlisted
+     subdirectories are nested/, parsing/, scoped/ and support/. */
+  "css/css-view-transitions"];
 
 if (!existsSync(join(WPT, "resources", "testharness.js"))) {
   /* NO --depth 1. The corpus is PINNED, and a depth-1 clone has only the tip — `git checkout bf4714d` in it
