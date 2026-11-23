@@ -5968,7 +5968,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'o') {
             /* THE FUNCTION A DRIVEN ORPHAN WAS DRIVING, put back on the flow it belonged to — which is the flow
                written immediately before it, the same binding an unmade delivery uses and for the same reason.
-               A REPLAYING MEMBER IS NOT DRIVING IT YET, and cannot be: its document's scripts have not run, so the
+               A replaying member is not driving it yet, and cannot be: its document's scripts have not run, so the
                closure does not exist in this heap at all. What is installed is the WAIT. The flow replays the
                document exactly as an 'f' does — which is what re-creates the closure and what consumes its
                recorded arms — and at the point its work runs out, which is the point the drive stood at in the
