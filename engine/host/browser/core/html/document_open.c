@@ -494,13 +494,19 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
        whether this flow is the one navigating) are both about the FLOW and the question is about the
        NAVIGABLE. */
     /* The two states in which another parser than this flow's takes the document's bytes, both reached with this
-       flow holding no record. Release takes step 5's return, so §8.4.3 step 10 sees no insertion point. */
+       flow holding no record. Release takes step 5's return, so §8.4.3 step 10 sees no insertion point.
+       The first is not step 8's: a document's own load leaves no ongoing navigation (the apply the history step
+       nulls it when the document becomes active), so it is step 16's new parser replacing the load's. Chrome
+       153.0.8010.12 detaches the load's parser there without aborting it: from a timer during the load, open,
+       write and close run, the load's pending parsing-blocking script and the markup after it never run, no
+       `readystatechange` fires before step 9 erases the listeners, and the write after open is not refused. */
     if (!document_insertion_point_defined(ctx, doc_obj) &&
         ((realm != NULL && document_load_parser_standing(realm)) || html_parse_stream_open(dom))) {
         if (realm != NULL && document_load_parser_standing(realm))
-            DFAIL("HTML §8.4.1 step 8: the document open steps ran while the document's load parser stands, from "
-                  "a task outside its scripts. Build stop loading for the load, with abort a parser over the "
-                  "parse task's record, before step 16 replaces the parser");
+            DFAIL("HTML §8.4.1 step 16: the document open steps ran while the document's load parser stands, from "
+                  "a task outside its scripts. Build the load parser's detach as step 16 replaces it: its parse "
+                  "task ends with its pending parsing-blocking script dropped and its remaining input discarded, "
+                  "with no readiness change and active parser was aborted left false, as Chrome does");
         else
             DFAIL("HTML §8.4.1 step 16: a sibling arm's script-created parser is open on this document and this "
                   "flow holds none. Build this flow's own closed parser state, restored before step 16");

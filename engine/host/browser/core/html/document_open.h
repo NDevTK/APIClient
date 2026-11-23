@@ -12,7 +12,8 @@
  * level, which the outer parser executes.
  *
  * §8.4.1 step 8's "stop loading" is unbuilt: core/frame/navigable.c exposes neither a navigable's ongoing
- * navigation nor a stop, so the open steps crash where a load parser still stands. */
+ * navigation nor a stop. Step 16's replacement of a load parser that still stands is unbuilt too, and the open
+ * steps crash there (document_open.c). */
 #ifndef ENGINE_HOST_BROWSER_CORE_HTML_DOCUMENT_OPEN_H
 #define ENGINE_HOST_BROWSER_CORE_HTML_DOCUMENT_OPEN_H
 
