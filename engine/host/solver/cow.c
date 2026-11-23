@@ -1678,11 +1678,11 @@ void cow_capture_host_state_at(JSContext *ctx, JSValueConst owner, void *p, size
    before either and the dedup below makes them one entry. The ordering that used to decide everything (write
    then resize, or resize then write) decides nothing now: whichever comes first takes the baseline, and the
    baseline it takes describes the whole storage either way. */
-void cow_capture_body_mark(JSContext *ctx, JSValueConst body, uint8_t *mark) {
+void cow_capture_body_mark(JSContext *ctx, JSValueConst body, JSBodyMark *mark) {
     COW_REFUSE_COMPILE_STINT("a body's entered mark");
     CowDelta *d = cow_state_ask(COW_STATE_BODY);
     if (!d) return;
-    DCHECK(JS_VALUE_GET_TAG(body) == JS_TAG_FUNCTION_BYTECODE && mark != NULL && *mark < JS_BODY_RAN,
+    DCHECK(JS_VALUE_GET_TAG(body) == JS_TAG_FUNCTION_BYTECODE && mark != NULL && mark->entered < JS_BODY_RAN,
            "a body mark was captured with no bytecode owner, or at its highest value — the entry would hold "
            "nothing alive under the byte, or the mark was raised past JS_BODY_RAN without the hook");
     /* An eval's body born after the fork is flow-private, as an object is; a compile stint's is every world's. */
@@ -1693,7 +1693,7 @@ void cow_capture_body_mark(JSContext *ctx, JSValueConst body, uint8_t *mark) {
     CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, body);
-    cow_state_entry_set(d, e, COW_STATE_BODY, mark); e->target = mark; e->a_len = 1;
+    cow_state_entry_set(d, e, COW_STATE_BODY, mark); e->target = mark; e->a_len = sizeof *mark;
     e->a_base = cow_state_save(ctx, e);   /* 0: the mark as this timeline found it */
     cow_capture_end();
 }
@@ -3408,7 +3408,16 @@ bool cow_state_kind_crosses(int kind) {
 }
 
 typedef struct { JSContext *ctx; void (*put)(JSValue v, void *arg); void *arg; int at; } CowStateWalk;
-static int cow_state_byte(const void *blob) { return blob ? *(const uint8_t *)blob : -1; }
+/* A body mark half (quickjs.h's JSBodyMark) as values: its `entered`, -1 for none, then its epoch's high and low
+   halves when present. */
+static void cow_state_body_mark_put(CowStateWalk *w, const void *blob) {
+    const JSBodyMark *m = blob;
+
+    w->put(JS_NewInt32(w->ctx, m ? m->entered : -1), w->arg);
+    if (!m) return;
+    w->put(JS_NewInt32(w->ctx, (int32_t)(uint32_t)((uint64_t)m->epoch >> 32)), w->arg);
+    w->put(JS_NewInt32(w->ctx, (int32_t)(uint32_t)(uint64_t)m->epoch), w->arg);
+}
 /* An async blob's bytes as values: each chunk JS_AsyncStateWrite puts is its length, then its bytes four at a
    time, so the values alone say how the reader's gets divide them. */
 static void cow_state_put_bytes(const void *p, size_t n, void *arg) {
@@ -3484,10 +3493,10 @@ static void cow_state_chunk(CowEntry *e, int n, void *arg) {
             }
             continue;
         }
-        DCHECK(e[i].a_len == 1 && JS_VALUE_GET_TAG(e[i].obj) == JS_TAG_FUNCTION_BYTECODE,
-               "a body mark entry holds no bytecode owner or more than its one byte (cow_capture_body_mark)");
-        w->put(JS_NewInt32(w->ctx, cow_state_byte(e[i].a_base)), w->arg);
-        w->put(JS_NewInt32(w->ctx, cow_state_byte(e[i].a_cur)), w->arg);
+        DCHECK(e[i].a_len == sizeof(JSBodyMark) && JS_VALUE_GET_TAG(e[i].obj) == JS_TAG_FUNCTION_BYTECODE,
+               "a body mark entry holds no bytecode owner or another size than its mark (cow_capture_body_mark)");
+        cow_state_body_mark_put(w, e[i].a_base);
+        cow_state_body_mark_put(w, e[i].a_cur);
     }
 }
 
@@ -3616,14 +3625,21 @@ static JSValue cow_in_value(void *arg) {
     CowCrossIn *in = arg;
     return JS_DupValue(in->ctx, cow_in_next(in));
 }
-static void *cow_in_byte(int32_t b) {
-    uint8_t *blob;
+/* One half cow_state_body_mark_put wrote, or NULL for none. */
+static void *cow_in_body_mark(CowCrossIn *in) {
+    int32_t b = cow_in_int(in);
+    JSBodyMark *blob;
+    uint32_t hi, lo;
 
-    CHECK(b >= -1 && b <= 255, "cow: a cross-session body mark holds no byte and is not -1");
+    CHECK(b >= -1 && b <= JS_BODY_RAN, "cow: a cross-session body mark holds no JS_BODY_* value and is not -1");
     if (b < 0) return NULL;
-    blob = reclaim_malloc(1);
+    hi = (uint32_t)cow_in_int(in);
+    lo = (uint32_t)cow_in_int(in);
+    blob = reclaim_malloc(sizeof *blob);
     CHECK(blob != NULL, "cow: OOM reading a body mark's cross-session form");
-    *blob = (uint8_t)b;
+    memset(blob, 0, sizeof *blob);
+    blob->entered = (uint8_t)b;
+    blob->epoch = (int64_t)(((uint64_t)hi << 32) | lo);
     return blob;
 }
 
@@ -3769,9 +3785,9 @@ static bool cow_cross_entry(CowCrossIn *in, CowEntry *e, int *index, const char 
         CHECK(JS_VALUE_GET_TAG(e->obj) == JS_TAG_FUNCTION_BYTECODE,
               "cow: a cross-session body mark names no bytecode");
         e->target = e->state_key = JS_BodyEnteredMark(e->obj);
-        e->a_len = 1;
-        e->a_base = cow_in_byte(cow_in_int(in));
-        e->a_cur = cow_in_byte(cow_in_int(in));
+        e->a_len = sizeof(JSBodyMark);
+        e->a_base = cow_in_body_mark(in);
+        e->a_cur = cow_in_body_mark(in);
         return true;
     }
     CHECK(JS_IsObject(e->obj), "cow: a cross-session async entry's owner is not an object");

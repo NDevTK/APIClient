@@ -229,10 +229,10 @@ void      cow_capture_async_state(JSContext *ctx, JSValueConst obj);
    why that diff is not a cow_capture_host_record over the module graph. */
 void      cow_capture_module_eval(JSContext *ctx, void *mod);
 
-/* Install as JSTimeTravelHooks.body_mark: capture a function body's one-byte `entered` mark before this flow first
-   raises it, holding `body` (the bytecode) for the life of the entry, so a body one timeline ran or took is still
-   unentered in every other. */
-void      cow_capture_body_mark(JSContext *ctx, JSValueConst body, uint8_t *mark);
+/* Install as JSTimeTravelHooks.body_mark: capture a function body's mark (quickjs.h's JSBodyMark) before this flow
+   first raises it, holding `body` (the bytecode) for the life of the entry, so a body one timeline ran or took is
+   still unentered in every other. */
+void      cow_capture_body_mark(JSContext *ctx, JSValueConst body, JSBodyMark *mark);
 
 /* Capture a BROWSER COMPONENT's own mutable C record (`n` bytes at `p`) before this flow changes it. A component
    that keeps state in its class opaque writes it where no property hook and no engine hook can see, so that write

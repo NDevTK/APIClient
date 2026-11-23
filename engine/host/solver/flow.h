@@ -203,8 +203,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 /* The scalars of a member's flow record that no other record carries, written whole by the cold tier (cold.c's 'u'
    record) as (type, field, least, greatest): its event loop's unit and step, its replies' and timers' readings,
    its compile, report and close-request state, its host-owed and paint marks, the provenance of its path, its
-   visits and address parks, its first agent's work, and its drive's claim, call and product count (its chain is
-   the 'o' records). A Flow scalar a same-build restore installs and no other record writes is a line here;
+   visits and address parks, its first agent's work, its drive's claim, call and product count (its chain is
+   the 'o' records) and its page epoch. A Flow scalar a same-build restore installs and no other record writes is a line here;
    the bounds are the values the field takes, so a record outside them is refused. */
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
@@ -219,7 +219,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(int, route_reads_hi, 0, INT32_MAX) X(int, route_slots_end, 0, INT32_MAX) \
     X(int, orphan_claim_at, 0, INT32_MAX) X(int, orphan_want, 0, 1) X(int, orphan_seated, 0, 1) \
     X(int, orphan_argc, 0, INT32_MAX) X(int, dispatch_due, 0, 1) X(int, call_pos, 0, INT32_MAX) \
-    X(int64_t, orphan_seen, 0, INT64_MAX)
+    X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads
@@ -593,6 +593,11 @@ typedef struct Flow {
        reaches is a function of the state that code writes. */
     char **acts_asked;
     int    acts_asked_n;
+    /* How many times this flow's page code has begun to run on its path (a job, or a program's resume), copied by
+       a fork: an orphan take marks the body it hands over at this epoch (quickjs.h's JS_OrphanWalkNew), so a body
+       is handed over once per task boundary, and again at a later one once that code has written state the body
+       may read, as an act is offered again (`acts_asked`). */
+    int64_t page_epoch;
 
     /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
        writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a

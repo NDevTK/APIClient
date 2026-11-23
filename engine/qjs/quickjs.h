@@ -2586,6 +2586,13 @@ typedef enum JSForkRecordKind {
 typedef void (*JSTimeTravelGenFork)(JSContext *ctx, JSValueConst genobj, JSForkRecordKind kind, void *base_gd,
                                     void *cur_gd);
 
+/* A body's mark in one timeline: `entered`, one of the JS_BODY_* values below, and for JS_BODY_TAKEN the page
+   epoch of the timeline that took it (JS_OrphanWalkNew), INT64_MAX for a claim's. It only rises, ordered by
+   `entered` then `epoch`. */
+typedef struct JSBodyMark {
+    int64_t epoch;
+    uint8_t entered;
+} JSBodyMark;
 typedef struct JSTimeTravelHooks {
     void (*prop_write)(JSContext *ctx, JSValueConst obj, JSAtom atom);  /* before writing a shared obj[atom] */
     void (*cell_write)(JSContext *ctx, void *cell);                     /* before writing a shared closure cell */
@@ -2729,17 +2736,17 @@ typedef struct JSTimeTravelHooks {
        many (0 outside a flow). The orphan take walks exactly these stamps' closures and the baseline's, and
        asserts each against `timeline_continues`. */
     uint32_t (*timeline_chain)(const uint32_t **chain);
-    /* Capture a function body's `entered` mark, the byte at `mark` inside the bytecode `body` names (a
-       JS_TAG_FUNCTION_BYTECODE value the entry may hold), before the running flow raises it, so a timeline
-       that never ran or took the body reads JS_BODY_UNENTERED. */
-    void (*body_mark)(JSContext *ctx, JSValueConst body, uint8_t *mark);
+    /* Capture a function body's mark (JSBodyMark) inside the bytecode `body` names (a JS_TAG_FUNCTION_BYTECODE
+       value the entry may hold), before the running flow raises it, so a timeline that never ran or took the
+       body reads JS_BODY_UNENTERED. */
+    void (*body_mark)(JSContext *ctx, JSValueConst body, JSBodyMark *mark);
 } JSTimeTravelHooks;
-/* The `entered` mark of the bytecode `body` names (a JS_TAG_FUNCTION_BYTECODE value), the byte `body_mark` above
-   is handed: a cross-session read names a mark by its body. */
-JS_EXTERN uint8_t *JS_BodyEnteredMark(JSValueConst body);
-/* The values of that mark in one timeline, which only rise: no frame of the body began and nothing scheduled it;
-   the host holds a closure of it born on the timeline's path (JSOrphanBornFn) and nothing scheduled it; an
-   orphan take or a claim scheduled it and no frame of it began; a frame of it began. */
+/* The mark of the bytecode `body` names (a JS_TAG_FUNCTION_BYTECODE value), the record `body_mark` above is
+   handed: a cross-session read names a mark by its body. */
+JS_EXTERN JSBodyMark *JS_BodyEnteredMark(JSValueConst body);
+/* The values of `entered`: no frame of the body began and nothing scheduled it; the host holds a closure of it
+   born on the timeline's path (JSOrphanBornFn) and nothing scheduled it; an orphan take or a claim scheduled it
+   and no frame of it began; a frame of it began. */
 #define JS_BODY_UNENTERED 0
 #define JS_BODY_HELD      1
 #define JS_BODY_TAKEN     2
@@ -3788,8 +3795,11 @@ JS_EXTERN JSValue JS_OrphanNestClosure(JSContext *ctx, JSValueConst enclosing, i
                                        void *opaque);
 typedef struct JSOrphanWalk JSOrphanWalk;
 typedef struct JSFlowMark JSFlowMark;
-JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach);
-JS_EXTERN void     JS_OrphanWalkRestart(JSContext *ctx, JSOrphanWalk *w, JSFlowMark *reach);
+/* `epoch` is the asking timeline's page epoch: how many times its page code has begun to run. A body a take of
+   this timeline marked at an earlier epoch is a candidate again, since what it reaches is a function of the state
+   that code wrote; one taken at this epoch is not, so one boundary hands each body over once. */
+JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int64_t epoch);
+JS_EXTERN void     JS_OrphanWalkRestart(JSContext *ctx, JSOrphanWalk *w, JSFlowMark *reach, int64_t epoch);
 JS_EXTERN int      JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
                                      JSOrphanVisitFn *visit, void *opaque);
 JS_EXTERN void     JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w);

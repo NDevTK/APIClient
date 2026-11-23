@@ -1546,14 +1546,15 @@ typedef struct JSFunctionBytecode {
        IT IS SET AT `restart:` AND NOWHERE ELSE. Every way of entering a bytecode body — the C entry, each of
        the trampoline's three pushes, the coroutine resume — converges on that one label before it executes an
        opcode, so a call shape added later cannot forget to mark, because there is no marking to remember.
-       It is also set by JS_OrphanWalkStep, which is what makes an orphan a work item taken once rather than a
-       question re-asked: see that function for why that is not a seen-set.
+       It is also set by JS_OrphanWalkStep, so one task boundary hands a body over once, and again at a later
+       boundary of a timeline whose page code ran since (JSBodyMark's epoch).
        IT IS PER TIMELINE: every set goes through js_body_mark_entered, which has the time-travel hooks capture
        this byte in the running flow's delta first, so a timeline that never ran or took the body reads 0 and
        both arms of a fork read the value their common prefix left. A whole byte, so the capture holds no other
        field. Its values are quickjs.h's JS_BODY_*: a hold raises it to HELD, a take or a claim to TAKEN and
-       `restart:` to RAN, which the take's descent into a body's constant pool reads. */
-    uint8_t entered;
+       `restart:` to RAN, which the take's descent into a body's constant pool reads. A take also records the
+       asking timeline's page epoch beside it (JSBodyMark), which the capture holds with the byte. */
+    JSBodyMark mark;
     /* THIS BODY'S SOURCE RESOLVED A NETWORK DOOR'S OWN ENTRY NAME AGAINST THE GLOBAL OBJECT — the one fact
        about a function that is knowable BEFORE it has ever run, and the reason `JS_OrphanWalkStep` can order its
        candidates at all. A body nothing ever called has no frame, no operand and no moment, so every other
@@ -9212,15 +9213,23 @@ static _Thread_local uint32_t g_flow_fork_gen = 0;
    since a compiled program is held for every later timeline that reaches its bytes (solver/dyn_body.h); an eval's
    body is stamped with the running world's generation, which is above JS_FLOW_GEN_COMPILE, as an object it creates
    is, and the hook skips it as flow-private exactly when it is (JS_BodyFlowGen). The mark only rises, to
-   `mark` (JS_BODY_HELD, JS_BODY_TAKEN or JS_BODY_RAN). */
-static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b, uint8_t mark)
+   `mark` (JS_BODY_HELD, JS_BODY_TAKEN or JS_BODY_RAN) at `epoch` (JSBodyMark; 0 for all but a take). */
+static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b, uint8_t mark, int64_t epoch)
 {
-    DCHECK(mark == JS_BODY_HELD || mark == JS_BODY_TAKEN || mark == JS_BODY_RAN,
-           "a body's entered mark was raised to no JS_BODY_* value");
-    if (b->entered >= mark) return;
+    DCHECK((mark == JS_BODY_HELD || mark == JS_BODY_TAKEN || mark == JS_BODY_RAN) &&
+               (mark == JS_BODY_TAKEN || epoch == 0),
+           "a body's entered mark was raised to no JS_BODY_* value, or to an epoch only a take records");
+    if (b->mark.entered > mark || (b->mark.entered == mark && b->mark.epoch >= epoch)) return;
     if (g_time_travel.body_mark)
-        g_time_travel.body_mark(ctx, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b), &b->entered);
-    b->entered = mark;
+        g_time_travel.body_mark(ctx, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b), &b->mark);
+    b->mark.entered = mark;
+    b->mark.epoch = epoch;
+}
+/* Whether a take at `epoch` may hand over `b`: its body never ran here, and no take of this epoch marked it. A
+   held body is a candidate through its held closure; a claim's take (epoch INT64_MAX) never is again. */
+static bool js_body_takeable(const JSFunctionBytecode *b, int64_t epoch)
+{
+    return b->mark.entered <= JS_BODY_HELD || (b->mark.entered == JS_BODY_TAKEN && b->mark.epoch < epoch);
 }
 uint32_t JS_BodyFlowGen(JSValueConst body)
 {
@@ -9228,11 +9237,11 @@ uint32_t JS_BodyFlowGen(JSValueConst body)
                                                                "names no bytecode");
     return ((const JSFunctionBytecode *)JS_VALUE_GET_PTR(body))->flow_gen;
 }
-uint8_t *JS_BodyEnteredMark(JSValueConst body)
+JSBodyMark *JS_BodyEnteredMark(JSValueConst body)
 {
     DCHECK(JS_VALUE_GET_TAG(body) == JS_TAG_FUNCTION_BYTECODE, "a body's entered mark was asked of a value that "
                                                                "names no bytecode");
-    return &((JSFunctionBytecode *)JS_VALUE_GET_PTR(body))->entered;
+    return &((JSFunctionBytecode *)JS_VALUE_GET_PTR(body))->mark;
 }
 void JS_SetFlowForkGen(uint32_t gen) { g_flow_fork_gen = gen; }
 int JS_IsFlowShared(JSValueConst obj) {
@@ -19845,7 +19854,7 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
                "the born hook answered a mark other than none, held or taken — a frame of the body begins only at "
                "`restart:`");
         if (mark != JS_BODY_UNENTERED)
-            js_body_mark_entered(ctx, b, (uint8_t)mark);
+            js_body_mark_entered(ctx, b, (uint8_t)mark, mark == JS_BODY_TAKEN ? INT64_MAX : 0);
     }
     return func_obj;
  fail:
@@ -29773,8 +29782,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     /* THIS BODY IS NOW RUNNING, so it is not a function nothing has called. Set HERE because this is the one
        label every entry into a bytecode body reaches before its first opcode — the C entry below, each of the
        trampoline's pushes (do_tramp_call, the construct push, the apply reshape), and the coroutine resume —
-       so the mark cannot be missed by a call shape nobody thought of. See JSFunctionBytecode.entered. */
-    js_body_mark_entered(ctx, b, JS_BODY_RAN);
+       so the mark cannot be missed by a call shape nobody thought of. See JSFunctionBytecode.mark. */
+    js_body_mark_entered(ctx, b, JS_BODY_RAN, 0);
     b->ran = 1;
     /* AND IT IS STANDING SOMEWHERE, from this instant. The frame is born with a NULL cur_pc — three separate
        birth sites write that NULL — and until the body reached an opcode that happened to store one, a stack
@@ -91461,8 +91470,8 @@ static bool orphan_visible(const JSGCObjectHeader *gp)
            g_time_travel.timeline_continues(p->u.func.timeline);
 }
 
-/* Whether a visible entry is a body the take may hand over. */
-static bool orphan_is_candidate(const JSGCObjectHeader *gp)
+/* Whether a visible entry is a body a take at `epoch` may hand over. */
+static bool orphan_is_candidate(const JSGCObjectHeader *gp, int64_t epoch)
 {
     const JSObject *p;
     const JSFunctionBytecode *b;
@@ -91471,7 +91480,7 @@ static bool orphan_is_candidate(const JSGCObjectHeader *gp)
     p = (const JSObject *)gp;
     if (!js_class_has_bytecode(p->class_id)) return false;
     b = p->u.func.function_bytecode;
-    if (!b || !b->byte_code_buf || b->entered > JS_BODY_HELD) return false;
+    if (!b || !b->byte_code_buf || !js_body_takeable(b, epoch)) return false;
     if (b->is_program) return false;
     /* `entered` above is this timeline's (js_body_mark_entered), so a body another timeline ran or took is still
        a candidate here. A held body is one: the closure the host holds for it is reached through the flow. */
@@ -91483,9 +91492,9 @@ static bool orphan_is_candidate(const JSGCObjectHeader *gp)
 }
 
 /* orphan_is_candidate, answering the candidate's object and body for a caller that takes it. */
-static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionBytecode **pb)
+static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionBytecode **pb, int64_t epoch)
 {
-    if (!orphan_is_candidate(gp)) return false;
+    if (!orphan_is_candidate(gp, epoch)) return false;
     *pp = (JSObject *)gp;
     *pb = (*pp)->u.func.function_bytecode;
     return true;
@@ -91538,6 +91547,7 @@ struct JSOrphanWalk {
     int nest_at[2];
     uint32_t nest_q[2];
     uint64_t candidates;
+    int64_t epoch;                  /* the asking timeline's page epoch (JS_OrphanWalkNew) */
     int early;                      /* a preferred candidate at no takes was found */
     int ended;                      /* a step answered 0 or 1 */
     JSFlowMark *reach;              /* the running flow's world, owned; the lists are read once it has ended */
@@ -91628,12 +91638,15 @@ static void orphan_walk_read_flow(JSRuntime *rt, JSOrphanWalk *w, JSFlowMark *re
     w->k = -1;
 }
 
-JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach)
+JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int64_t epoch)
 {
     JSRuntime *rt = ctx->rt;
     JSOrphanWalk *w = js_mallocz_rt(rt, sizeof *w);
 
     CHECK(w != NULL, "quickjs: OOM beginning an orphan take");
+    DCHECK(epoch >= 0 && epoch < INT64_MAX, "an orphan take was asked at an epoch no page epoch counts — INT64_MAX "
+                                            "is a claim's, which no take passes");
+    w->epoch = epoch;
     orphan_walk_read_flow(rt, w, reach);
     rt->orphan_walks++;
     rt->orphan_walks_open++;
@@ -91642,11 +91655,13 @@ JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach)
 
 static void orphan_walk_restart(JSRuntime *rt, JSOrphanWalk *w);
 
-void JS_OrphanWalkRestart(JSContext *ctx, JSOrphanWalk *w, JSFlowMark *reach)
+void JS_OrphanWalkRestart(JSContext *ctx, JSOrphanWalk *w, JSFlowMark *reach, int64_t epoch)
 {
     JSRuntime *rt = ctx->rt;
 
-    DCHECK(w != NULL && !w->ended, "an orphan take was restarted that had ended or never began");
+    DCHECK(w != NULL && !w->ended && epoch >= w->epoch && epoch < INT64_MAX,
+           "an orphan take was restarted that had ended or never began, or at an epoch below its own");
+    w->epoch = epoch;
     orphan_node_unpin(rt, w->at);
     w->at = NULL;
     orphan_walk_restart(rt, w);
@@ -91674,37 +91689,39 @@ void JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w)
 
 /* Whether a best kept across rests is still a candidate: its object alive and its body still never entered in the
    running timeline. */
-static bool orphan_walk_best_holds(const JSOrphanFnNode *n)
+static bool orphan_walk_best_holds(const JSOrphanFnNode *n, int64_t epoch)
 {
     JSObject *p;
     JSFunctionBytecode *b;
 
-    return !n || (n->p && orphan_candidate(&n->p->header, &p, &b));
+    return !n || (n->p && orphan_candidate(&n->p->header, &p, &b, epoch));
 }
 
 /* The body a reached enclosing closure holds at `at` of its bytecode's constant pool, or NULL when `p` is no such
    closure or the constant is no body the take may hand over: `p`'s body ran in this timeline (a frame of it began,
-   so the body at `at` is one its calls could close over) and the body at `at` never entered here and no closure of
-   it is held (JS_BODY_HELD: the path made one, which the take hands over with its real cells). */
-static JSFunctionBytecode *orphan_nest_body(const JSObject *p, int at)
+   so the body at `at` is one its calls could close over) and the body at `at` is takeable at `epoch`
+   (js_body_takeable) with no closure of it held (JS_BODY_HELD: the path made one, which the take hands over with
+   its real cells). */
+static JSFunctionBytecode *orphan_nest_body(const JSObject *p, int at, int64_t epoch)
 {
     const JSFunctionBytecode *pb;
     JSFunctionBytecode *b;
 
     if (!js_class_has_bytecode(p->class_id)) return NULL;
     pb = p->u.func.function_bytecode;
-    if (!pb || pb->entered != JS_BODY_RAN || at >= pb->cpool_count) return NULL;
+    if (!pb || pb->mark.entered != JS_BODY_RAN || at >= pb->cpool_count) return NULL;
     if (JS_VALUE_GET_TAG(pb->cpool[at]) != JS_TAG_FUNCTION_BYTECODE) return NULL;
     b = JS_VALUE_GET_PTR(pb->cpool[at]);
-    if (!b->byte_code_buf || b->entered || b->is_program) return NULL;
+    if (!b->byte_code_buf || b->mark.entered == JS_BODY_HELD || !js_body_takeable(b, epoch) || b->is_program)
+        return NULL;
     DCHECK(b->realm == pb->realm, "a nested body was compiled into another realm than its enclosing body");
     return b;
 }
 
 /* Whether a nest best kept across rests still holds: its enclosing closure alive and its body still a nest body. */
-static bool orphan_walk_nest_holds(const JSOrphanFnNode *n, int at)
+static bool orphan_walk_nest_holds(const JSOrphanFnNode *n, int at, int64_t epoch)
 {
-    return !n || (n->p && orphan_nest_body(n->p, at));
+    return !n || (n->p && orphan_nest_body(n->p, at, epoch));
 }
 
 /* The walk starts again from the baseline's list: a best stopped being a candidate during a rest, so the minimum
@@ -91737,7 +91754,7 @@ static uint64_t orphan_walk_nest(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode 
     const JSFunctionBytecode *pb = nd->p->u.func.function_bytecode;
 
     for (int at = 0; at < pb->cpool_count; at++) {
-        JSFunctionBytecode *b = orphan_nest_body(nd->p, at);
+        JSFunctionBytecode *b = orphan_nest_body(nd->p, at, w->epoch);
         uint32_t t;
 
         if (!b) continue;
@@ -91753,7 +91770,7 @@ static uint64_t orphan_walk_nest(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode 
     return (uint64_t)pb->cpool_count;
 }
 
-/* The order over the candidates (a body the running timeline can see and has never entered, orphan_candidate) is
+/* The order over the candidates (a body the running timeline can see and may take at this epoch, orphan_candidate) is
    an order, never a bound: every candidate is in the fallback set and the preferred set is the cut of those whose
    compile resolved a door's entry name (`spells_net_entry`), so every body the walk can hand over it still does and
    only when moves. Within a set the minimum is kept by (the script's take count on this path, creation number), the
@@ -91802,9 +91819,9 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
             if (w->k >= (int)w->chain_n) {
                 /* Every list read. A best that died or was entered during a rest restarts the walk, charged as
                    read again. */
-                if (!orphan_walk_best_holds(w->best[0]) || !orphan_walk_best_holds(w->best[1]) ||
-                    !orphan_walk_nest_holds(w->nest[0], w->nest_at[0]) ||
-                    !orphan_walk_nest_holds(w->nest[1], w->nest_at[1])) {
+                if (!orphan_walk_best_holds(w->best[0], w->epoch) || !orphan_walk_best_holds(w->best[1], w->epoch) ||
+                    !orphan_walk_nest_holds(w->nest[0], w->nest_at[0], w->epoch) ||
+                    !orphan_walk_nest_holds(w->nest[1], w->nest_at[1], w->epoch)) {
                     orphan_walk_restart(rt, w);
                     continue;
                 }
@@ -91836,8 +91853,8 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
                                                "not continue — the host's timeline chain and its continuation "
                                                "test disagree");
         rt->orphan_walk_visible++;
-        if (!orphan_candidate(&nd->p->header, &p, &b)) {
-            if (!w->best[0] && nd->p->u.func.function_bytecode->entered == JS_BODY_RAN &&
+        if (!orphan_candidate(&nd->p->header, &p, &b, w->epoch)) {
+            if (!w->best[0] && nd->p->u.func.function_bytecode->mark.entered == JS_BODY_RAN &&
                 nd->p->u.func.function_bytecode->cpool_count > 0 &&
                 JS_FlowMarkReached(w->reach, JS_MKPTR(JS_TAG_OBJECT, nd->p))) {
                 uint64_t k = orphan_walk_nest(rt, w, nd, &freed);
@@ -91894,13 +91911,13 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         JSFunctionBytecode *bb;
 
         if (!w->best[s]) continue;
-        DCHECK(orphan_is_candidate(&w->best[s]->p->header),
+        DCHECK(orphan_is_candidate(&w->best[s]->p->header, w->epoch),
                "an orphan take's best is not a candidate at the take — the end of the walk restarts it when one "
                "stopped being a candidate during a rest");
         bp = w->best[s]->p;
         bb = bp->u.func.function_bytecode;
         if (s) rt->orphan_preferred_takes++;
-        js_body_mark_entered(ctx, bb, JS_BODY_TAKEN);   /* a second closure of it here is no orphan */
+        js_body_mark_entered(ctx, bb, JS_BODY_TAKEN, w->epoch);   /* a second closure of it here is no orphan */
         visit(ctx, JS_MKPTR(JS_TAG_OBJECT, bp), -1, bb->arg_count, opaque);
         orphan_script_take_record(rt, js_timeline_handle(), bb->filename);
         took = 1;
@@ -91914,12 +91931,12 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
 
         if (!w->nest[s]) continue;
         ep = w->nest[s]->p;
-        nb = orphan_nest_body(ep, w->nest_at[s]);
+        nb = orphan_nest_body(ep, w->nest_at[s], w->epoch);
         DCHECK(nb != NULL, "an orphan take's nest best is not a nest body at the take — the end of the walk restarts "
                            "it when one stopped being one during a rest");
         if (s) rt->orphan_preferred_takes++;
         rt->orphan_nest_takes++;
-        js_body_mark_entered(ctx, nb, JS_BODY_TAKEN);
+        js_body_mark_entered(ctx, nb, JS_BODY_TAKEN, w->epoch);
         visit(ctx, JS_MKPTR(JS_TAG_OBJECT, ep), w->nest_at[s], nb->arg_count, opaque);
         orphan_script_take_record(rt, js_timeline_handle(), nb->filename);
         took = 1;
@@ -92006,7 +92023,7 @@ JSValue JS_OrphanNestClosure(JSContext *ctx, JSValueConst enclosing, int nest, J
     DCHECK(nest >= 0 && nest < pb->cpool_count && JS_VALUE_GET_TAG(pb->cpool[nest]) == JS_TAG_FUNCTION_BYTECODE,
            "a nest closure was asked of a constant that is no body of the enclosing closure's bytecode");
     b = JS_VALUE_GET_PTR(pb->cpool[nest]);
-    DCHECK(pb->entered == JS_BODY_RAN && b->entered == JS_BODY_TAKEN && !b->is_program,
+    DCHECK(pb->mark.entered == JS_BODY_RAN && b->mark.entered == JS_BODY_TAKEN && !b->is_program,
            "a nest closure was asked of a body no take handed over in this timeline — the take marks the body "
            "taken and hands over an enclosing closure that ran");
     env.cell = cell;
@@ -92022,7 +92039,7 @@ uint8_t JS_FunctionBodyMark(JSValueConst fn)
     DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT && js_class_has_bytecode(p->class_id) &&
                p->u.func.function_bytecode != NULL,
            "a body's entered mark was asked of a value that is not a function object with a bytecode body");
-    return p->u.func.function_bytecode->entered;
+    return p->u.func.function_bytecode->mark.entered;
 }
 uint32_t JS_FunctionTimeline(JSValueConst fn)
 {

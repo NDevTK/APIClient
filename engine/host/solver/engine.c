@@ -6856,6 +6856,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        close request was asked stands in that answer until page code runs. */
     sib->close_req = parent->close_req;
     sib->close_req_asked = parent->close_req_asked;
+    /* And its page epoch, which the bodies its parent's takes marked are read against (flow.h's `page_epoch`). */
+    sib->page_epoch = parent->page_epoch;
     sib->persist_wrote = parent->persist_wrote;
     /* The arm continues its parent's timeline, so its parks are witnessed under the parent's tag (lineage.h). */
     sib->lineage = parent->lineage;
@@ -7948,13 +7950,15 @@ long engine_orphan_scripts(void) {
     return (long)JS_OrphanScriptsDrawn(JS_GetRuntime(g_sess_ctx));
 }
 
-/* The generation at which this document last walked the heap empty, and the world that walked it. Creating a
-   function object is the only event that can add to the orphan set (JS_OrphanGen), so a walk at an unchanged
-   generation can only find what the previous one took; the take answers per timeline, so the memo holds for the
-   world that walked and no other, and a fork gives both arms new worlds. A walk is O(live objects). It is not a
+/* The generation at which this document last walked the heap empty, and the world that walked it at its page
+   epoch. Creating a function object is the only event that can add a closure to the orphan set (JS_OrphanGen),
+   and page code running is the only one that makes a taken body takeable again (JS_OrphanWalkNew's epoch), so a
+   walk at an unchanged generation and epoch can only find what the previous one took; the take answers per
+   timeline, so the memo holds for the world that walked and no other, and a fork gives both arms new worlds. A walk is O(live objects). It is not a
    memo about any orphan, and its only error (a 2^32 wrap) costs one redundant walk. */
 static uint32_t g_orphan_gen_seen;
 static WorldId  g_orphan_gen_world;
+static int64_t  g_orphan_gen_epoch;
 static int      g_orphan_gen_valid;
 /* What each ask did. engine_orphan_seed has exits past `g_orphan_asks++` beyond the four solver/step_unit.h names a
    take ends in (`seed-one-orphan-flow`, `hand-a-parked-drive-its-function`,
@@ -8091,7 +8095,11 @@ static int engine_orphan_born(JSContext *ctx, JSValueConst fn, int argc, void *o
    has not entered in this timeline and no closure of it is held: a nested declaration's closure is released with
    its enclosing call's frame, and the take, which hands over only what the flow's world reaches, would otherwise
    reach the body through the constant-pool descent alone, with unknowns for the cells this call computed. Held
-   in a forking session only, since only one takes. Answers whether it held. */
+   in a forking session only, since only one takes. Answers whether it held.
+   Named residual. Not covered: a closure born after a take already marked its body, which a later epoch takes
+   again through the descent. Next diff builds: a held bit beside the take's mark, so the first closure born
+   after a descended take is held. Absence shows as: `_orphanNestTakes` rising across epochs for a body whose
+   enclosing call the path ran again. */
 static int engine_orphan_hold(JSContext *ctx, JSValueConst fn) {
     Flow *f = flow_running();
     JSValue cell;
@@ -8107,9 +8115,9 @@ static int engine_orphan_hold(JSContext *ctx, JSValueConst fn) {
     return 1;
 }
 
-/* Rebuilds `f`'s held closures without those whose body has since been taken or entered in its timeline, once they
-   are at least half the list, so each rebuild is paid for by the drops it makes. Its order is not read: the take
-   orders candidates by the heap's creation numbers. */
+/* Rebuilds `f`'s held closures without those whose body has since entered in its timeline, once they are at least
+   half the list, so each rebuild is paid for by the drops it makes. A taken body's closure stays: a later epoch
+   takes it again (JS_OrphanWalkNew). Its order is not read: the take orders candidates by creation number. */
 static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
     JSValue at, kept = JS_UNDEFINED;
     long n = 0, dead = 0;
@@ -8123,7 +8131,7 @@ static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
                "a held cell holds no closure, or one whose body this timeline marks unheld — engine_orphan_hold "
                "raises the mark as it holds, and a fork copies the list with the marks");
         n++;
-        dead += JS_FunctionBodyMark(fn) > JS_BODY_HELD;
+        dead += JS_FunctionBodyMark(fn) == JS_BODY_RAN;
         JS_FreeValue(ctx, fn);
         JS_FreeValue(ctx, next);
         at = next;   /* borrowed: the cell holding it still holds it */
@@ -8132,7 +8140,7 @@ static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
     for (at = f->orphan_held; !JS_IsUndefined(at);) {
         JSValue fn = JS_GetPropertyUint32(ctx, at, 0), next = JS_GetPropertyUint32(ctx, at, 1);
 
-        if (JS_FunctionBodyMark(fn) == JS_BODY_HELD) {
+        if (JS_FunctionBodyMark(fn) != JS_BODY_RAN) {
             JSValue cell = JS_NewArray(ctx);
 
             CHECK(!JS_IsException(cell) && JS_DefinePropertyValueUint32(ctx, cell, 0, fn, JS_PROP_C_W_E) >= 0 &&
@@ -8718,7 +8726,8 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        consumer that can run under both regimes (the conformance host starts non-forking, the shipped host forking)
        must read `engine_session_forks()` before naming the schedule as the cause of a zero. */
     g_orphan_asks++;
-    if (g_orphan_gen_valid && gen == g_orphan_gen_seen && world_eq(f->world, g_orphan_gen_world)) {
+    if (g_orphan_gen_valid && gen == g_orphan_gen_seen && world_eq(f->world, g_orphan_gen_world) &&
+        f->page_epoch == g_orphan_gen_epoch) {
         g_orphan_asks_memo++;
         return 0;
     }
@@ -8736,7 +8745,7 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        would declare a heap of untaken orphans empty for the session. It records the generation the walk began at,
        so a closure built while the walk rested moves the next ask past it. */
     engine_orphan_held_prune(ctx, f);
-    f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f));
+    f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f), f->page_epoch);
     f->orphan_walk_gen = gen;
     f->orphan_walk_coord = engine_clock_coord();
     return engine_orphan_take(ctx, f);
@@ -8764,7 +8773,7 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
 
     DCHECK(flow_running() == f && f->orphan_walk != NULL, "an orphan take's stint ran outside its flow");
     if (engine_clock_coord() != f->orphan_walk_coord) {
-        JS_OrphanWalkRestart(ctx, f->orphan_walk, engine_world_reach(ctx, f));
+        JS_OrphanWalkRestart(ctx, f->orphan_walk, engine_world_reach(ctx, f), f->page_epoch);
         f->orphan_walk_gen = JS_OrphanGen(JS_GetRuntime(ctx));
         f->orphan_walk_coord = engine_clock_coord();
     }
@@ -8790,6 +8799,7 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
     f->orphan_walk = NULL;
     if (!took) {
         g_orphan_gen_seen = f->orphan_walk_gen; g_orphan_gen_world = f->world; g_orphan_gen_valid = 1;
+        g_orphan_gen_epoch = f->page_epoch;
         g_orphan_asks_empty++;
         DCHECK(JS_IsUndefined(t.fn), "an orphan take that reported nothing still left a function on the record");
         return 0;
@@ -11331,6 +11341,7 @@ static void flow_run_one_job(JSContext *ctx, Flow *f) {
     f->unit_seq = flow_work_seq_next();    /* a job is its own unit: an await's continuation is the next job */
     f->close_req_asked = 0;                /* page code runs: the close request is due again */
     flow_acts_asked_release(f);            /* …and every act another party performs */
+    f->page_epoch++;                       /* …and every body a take marked (flow.h's `page_epoch`) */
     g_jobs_run++;
     JSValue r = flow_job_run(ctx, job);    /* the reaction runs in this flow's timeline */
     engine_take_suspension(ctx, f);
@@ -13845,6 +13856,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                engine_close_request_fork). The request's own task releases it by its completion instead. */
             if (!f->close_req) f->close_req_asked = 0;
             flow_acts_asked_release(f);   /* and every act's question, for the same reason (flow.h's acts_asked) */
+            f->page_epoch++;              /* and every body a take marked (flow.h's `page_epoch`) */
             int r = JS_FlowResume(ctx, (JSValue *)flow_frame(f), &cv);
             engine_take_suspension(ctx, f);
             /* HTML §6.10.1 Close requests' step 9, taken where a task's completion value is in hand: "Alternative
@@ -19206,7 +19218,7 @@ void solver_agent_free(JSContext *ctx)
     /* And the ask's partition with it: the parts sum to `g_orphan_asks`, so a summand a second session kept would
        break the equality at its first census. */
     g_orphan_asks_memo = 0; g_orphan_asks_empty = 0; g_orphan_asks_took = 0;
-    g_orphan_gen_seen = 0; g_orphan_gen_world = WORLD_NONE; g_orphan_gen_valid = 0;
+    g_orphan_gen_seen = 0; g_orphan_gen_world = WORLD_NONE; g_orphan_gen_valid = 0; g_orphan_gen_epoch = 0;
     /* And the round trip's three numbers, for the same reason: what an inherited drive did with its recipe is a
        fact about one session's residue, and the latch about one frontier's members; kept, they would report the
        first session's round trip and skip the routing walk on a frontier just rebuilt with claims in it. */
