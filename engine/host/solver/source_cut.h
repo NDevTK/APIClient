@@ -56,7 +56,9 @@ void source_cut_hold_install(Flow *arm, const Flow *standby, const struct Source
    no log, which its replay writes again as it delivers. Answers NULL, and changes nothing, for a stub whose
    history delivered none; the caller owns and frees the log. */
 struct SourceCutLog *source_cut_rebuild_hold(Flow *f, int path_len);
-/* Whether the running flow `f` may deliver `record` from `origin`, the head of its delivery queue, now. */
+/* Whether the running flow `f` may deliver `record` from `origin`, the head of its delivery queue, now, as far as
+   its recorded path decides: an arm of a snapshot by its hold, any other flow where its record took the delivery
+   (decide_arrival_ahead), which a flow past its record's end takes at once. */
 int  source_cut_delivery_ready(const Flow *f, const char *record, const char *origin);
 
 /* A fork's half (engine_sibling_assemble): `sib` inherits `parent`'s read sources, and its references to the

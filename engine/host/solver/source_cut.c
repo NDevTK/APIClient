@@ -184,7 +184,11 @@ void source_cut_hold_install(Flow *arm, const Flow *standby, const struct Source
 int source_cut_delivery_ready(const Flow *f, const char *record, const char *origin) {
     DCHECK(f == flow_running(), "a delivery's readiness was asked of a flow that is not running — the record read "
                                 "is the running flow's");
-    if (!f->hold_on) return 1;
+    /* A flow replaying a record it holds no frozen log for (a drive's or a sibling's prefix) takes the delivery
+       where that record took it, and past the record's end once it holds none. */
+    if (!f->hold_on)
+        return !decide_arrival_ahead(ROUTED_TAKEN, routed_what(origin, record,
+                                                               log_occurrences(f->deliv_log, record, origin)));
     /* The earliest held delivery of this record from this origin, whose slot names it by its occurrence. */
     for (int i = 0; f->hold && i < f->hold->n; i++)
         if (!strcmp(f->hold->rec[i], record) && !strcmp(f->hold->org[i], origin)) {

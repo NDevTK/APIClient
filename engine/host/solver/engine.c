@@ -3743,15 +3743,16 @@ static void deliver_take_marks(Flow *f, EngineArrival m)
 }
 
 /* Whether the oldest routed record on `f` (switched in) may be delivered now: once the flow's reply clock has reached
-   its due point (engine_route), as a network answer lands; on an arm of a snapshot, once its replay has reached
-   where its frozen path delivered it (source_cut_delivery_ready), which that path did at or past the due point. */
+   its due point (engine_route), as a network answer lands, and a replaying flow's record has reached where it took
+   the delivery; on an arm of a snapshot, once its replay has reached where its frozen path delivered it, which that
+   path did at or past the due point. Both halves of the record's say are source_cut_delivery_ready's. */
 static int flow_deliver_head_ready(JSContext *ctx, const Flow *f)
 {
     JSValue entry, rv, ov;
     const char *record, *origin;
     int ready;
 
-    if (!f->hold_on) return flow_deliver_due(f, 0) <= engine_reply_clock(f);
+    if (!f->hold_on && flow_deliver_due(f, 0) > engine_reply_clock(f)) return 0;
     entry = flow_deliver_entry(f, 0);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
     ov = JS_GetPropertyUint32(ctx, entry, 1);
