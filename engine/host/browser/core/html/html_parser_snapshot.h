@@ -16,8 +16,10 @@
 
 #include "quickjs.h"
 
-/* The tree builder's insertion modes, its three stacks, its form pointer and flags, and the tokenizer's state
-   functions and options, as of now. OWNED by the caller. */
+/* The tree builder's insertion modes, its three stacks, its form pointer and flags and its pending table text,
+   and the tokenizer's whole state between two chunks: its states, the temporary buffer, the character reference
+   state and the token under construction with its attributes, so a write that ended mid-token resumes
+   byte-identically. OWNED by the caller. */
 JSValue html_parser_snapshot_take(JSContext *ctx, const lxb_html_parser_t *parser);
 
 /* Puts `snap` back into `parser`, replacing whatever another timeline left there. */
