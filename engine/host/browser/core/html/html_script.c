@@ -55,6 +55,7 @@ static int     g_id_set_async = -1;   /* the `async` setter's pool id — declar
 static int     g_id_text_get = -1, g_id_text_set = -1;   /* §4.12.1's `text` */
 /* §4.12.1.1's error arm, as a machine — registered per RUNTIME, like every other host step def. */
 static int     g_err_stepid = -1;
+static int     g_error_frame_stepid = -1;   /* script_error_frame_def's id in this agent's runtime */
 static int     g_load_stepid = -1;   /* script_load_def's id in this agent's runtime */
 
 /* CONFIGURABLE AND WRITABLE for the reason custom_elements.c's slots are: the flag is written more than once
@@ -97,7 +98,7 @@ static void script_children_changed(JSContext *ctx, lxb_dom_node_t *parent);
  * machine that is executing, never to a queued task. A task here that could fire `load` would be a task able
  * to report that a script ran. */
 #define SCRIPT_ERR_STAGES(X) \
-    X(SERR_FIRE, "HTML §4.12.1.1 Processing model — the queued element task's fire of `error` at the element")
+    X(SERR_FIRE, "HTML §4.12.1.1 Processing model — the fire of `error` at the element")
 enum { SCRIPT_ERR_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const script_err_steps[] = { SCRIPT_ERR_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -162,6 +163,16 @@ static const JSTrampStepDef script_err_def = {
     .algorithm = "HTML §4.12.1.1 Processing model — a queued element task on the DOM manipulation task source",
     .steps = script_err_steps,
     .host_steps = 1   /* minted only as a queued task's callee */
+};
+
+/* The same fire as "execute the script element" step 4, "If el's result is null, then fire an event named error
+   at el, and return": a step of the algorithm, so a sequence row's frame rather than a task. */
+static const JSTrampStepDef script_error_frame_def = {
+    sizeof(ScriptErrTask), script_err_step, NULL, 0,
+    .visit = script_err_visit,
+    .algorithm = "HTML §4.12.1.1 Processing model, execute the script element step 4",
+    .steps = script_err_steps,
+    .host_steps = 1   /* minted only as a sequence row's frame (html_script_error_flow) */
 };
 
 void html_script_queue_error(JSContext *ctx, lxb_dom_element_t *el)
@@ -243,6 +254,25 @@ static const JSTrampStepDef script_load_def = {
     .host_steps = 1   /* minted only as a sequence row's frame (html_script_load_flow) */
 };
 
+JSValue *html_script_error_flow(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue fn, elv;
+    JSValue *base;
+
+    DCHECK(el != NULL && g_error_frame_stepid >= 0,
+           "a script's error frame was asked for no element, or before html_script_init registered its machine");
+    /* Minted in the element's realm, for html_script_queue_error's reason. */
+    fn = JS_NewCFunction2(ctx, NULL, "scriptElementError", 1, JS_CFUNC_step, g_error_frame_stepid);
+    CHECK(!JS_IsException(fn), "HTML §4.12.1.1: a script's error frame callee could not be allocated");
+    elv = node_wrap(ctx, lxb_dom_interface_node(el));
+    CHECK(!JS_IsException(elv), "HTML §4.12.1.1: OOM wrapping the element its error event is fired at");
+    base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 1, (JSValueConst *)&elv, false);
+    JS_FreeValue(ctx, elv);
+    JS_FreeValue(ctx, fn);   /* JS_FlowNewCall dup'd the callee and the argument into the frame */
+    CHECK(base != NULL, "HTML §4.12.1.1: a script's error frame could not be allocated");
+    return base;
+}
+
 JSValue *html_script_load_flow(JSContext *ctx, lxb_dom_element_t *el)
 {
     JSValue fn, elv;
@@ -296,6 +326,8 @@ void html_script_init(JSContext *ctx)
     DCHECK(g_err_stepid < 0, "§4.12.1.1's error machine is already registered for this agent — a second id "
                              "would leave the first one's def reachable by an element task nobody re-queued");
     g_err_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &script_err_def);
+    DCHECK(g_error_frame_stepid < 0, "§4.12.1.1's step 4 machine is already registered for this agent");
+    g_error_frame_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &script_error_frame_def);
     DCHECK(g_load_stepid < 0, "§4.12.1.1's load machine is already registered for this agent");
     g_load_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &script_load_def);
 }
@@ -320,6 +352,7 @@ void html_script_free(JSRuntime *rt)
        a corpus host takes one down and brings another up per file — a stale id would have the next agent's
        first `<script src="">` queue a task against a def the previous runtime owned. */
     g_err_stepid = -1;
+    g_error_frame_stepid = -1;
     g_load_stepid = -1;
 }
 

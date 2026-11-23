@@ -171,8 +171,9 @@ typedef struct FlowAgent {
 } FlowAgent;
 
 /* Flow's `reporting`: 1 while its frame is the row's §8.1.4.4 step 8 report (or an import map's registration),
-   FLOW_REPORTING_LOAD while it is the row's §4.12.1.1 step 8 `load`, 0 otherwise. */
-enum { FLOW_REPORTING_LOAD = 2 };
+   FLOW_REPORTING_LOAD while it is the row's §4.12.1.1 step 8 `load`, FLOW_REPORTING_ERROR while it is step 4's
+   `error` at a row whose result is null (a row no compile saw), 0 otherwise. */
+enum { FLOW_REPORTING_LOAD = 2, FLOW_REPORTING_ERROR = 3 };
 /* Flow's `module_run`: where the row at the cursor stands in HTML §4.12.1.1 "execute the script element"'s module
    arm. RUNNING from the row's start until §8.1.4.4 run a module script has returned, RETURNED until step 8 runs
    (engine.c's NEXT_MODULE_LOAD), NONE otherwise. */
@@ -208,7 +209,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
     X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
-    X(int, reporting, 0, FLOW_REPORTING_LOAD) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
+    X(int, reporting, 0, FLOW_REPORTING_ERROR) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
     X(int, path_pinned, 0, 1) \
@@ -687,7 +688,8 @@ typedef struct Flow {
      * An inline `importmap` row's registration frame (core/loader/import_map.h's import_map_register_flow) is
      * the row's remaining work in the same way, and reports its own error to rethrow. FLOW_REPORTING_LOAD is
      * the frame after either: §4.12.1.1 "execute the script element" step 8's `load` at an element whose
-     * script came from an external file (core/html/html_script.h's html_script_load_flow).
+     * script came from an external file (core/html/html_script.h's html_script_load_flow); FLOW_REPORTING_ERROR is
+     * step 4's `error` at an element whose result is null (html_script_error_flow).
      * Carried by a fork; not cold-tier state (a replay throws and owes the report again). */
     int   reporting;
     /* The module arm of the row at `script_i` (FLOW_MODULE_RUN_*): its evaluation runs as this flow's jobs, so the

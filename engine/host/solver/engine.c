@@ -12850,27 +12850,23 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 }
                 /* HTML §4.12.1.1 Processing model, "execute the script element" step 4: "If el's result is null, then
                    fire an event named error at el, and return". This row is an element whose result is null
-                   (flow_deliver_one_reply's null arm), so the cursor advances, step 6's switch is never reached and
-                   nothing runs; the failed element keeps its place against the scripts around it.
-                   Named residual. Not covered: step 4 fires synchronously, but this queues an element task (the
-                   listener list is the page's, so the dispatch needs a flow base, core/html/html_script.h), so the
-                   order between this `error` and anything queued in the same turn differs. Next diff builds: the
-                   fire as the row's frame, as step 8's `load` is (html_script_load_flow). Absence shows as: a page with `setTimeout(f,0)` beside a failing
-                   `<script src>` observing `f` before `onerror`, where a browser runs `onerror` first. */
+                   (flow_deliver_one_reply's null arm), so step 6's switch is never reached and nothing runs; the
+                   failed element keeps its place against the scripts around it. The fire is the row's frame, so the
+                   cursor advances at its completion (the tail), before anything after the row. */
                 if (nu.arm == NEXT_SCRIPT_LOAD_FAILED) {
                     DCHECK(kind == DYN_SCRIPT_FAILED, "the failed-load rung was answered over a row of another kind");
                     DCHECK(f->dyn_el[f->script_i] != NULL,
                            "a failed-load row carries no element — both producers (flow_deliver_one_reply's null "
                            "arm, engine_seed_scripts for a refused `src`) assert it, and §4.12.1.1 fires `error` at "
                            "el");
-                    /* The element's own document's realm, never the flow's ambient one: the task's callee is a C
+                    /* The element's own document's realm, never the flow's ambient one: the frame's callee is a C
                        function running in the realm that defined it, and a child navigable's script element is an
                        ordinary row of this same sequence. */
-                    html_script_queue_error(doc_realm(f->dyn_doc[f->script_i]), f->dyn_el[f->script_i]);
+                    flow_install_base(f, doc_realm(f->dyn_doc[f->script_i]),
+                                      html_script_error_flow(doc_realm(f->dyn_doc[f->script_i]),
+                                                             f->dyn_el[f->script_i]));
+                    f->reporting = FLOW_REPORTING_ERROR;
                     g_step_unit = STEP_UNIT_SCRIPT_LOAD_FAILED;
-                    /* The one arm of the five that leaves a row no compile saw: step 4 ran the row's whole algorithm
-                       and started nothing, which is what `g_deepest_left` exists to record. */
-                    ENGINE_LEAVE_ROW(f);
                     return 0;
                 }
                 /* A row that reaches the compile holds a program, not an address: a DYN_SCRIPT_SRC row only sets
@@ -13750,14 +13746,17 @@ static int flow_step(JSContext *ctx, Flow *f) {
            stands on it"), so `last_compiled == script_i` is "inside a program of its sequence", from two fields
            the compile site maintains. `f->reporting` is the one call frame that is the row's remaining work
            (§8.1.4.4 step 8's report is inside step 8), so it sits on the frame side, and so does a module row's
-           run (`module_run`), during which any frame is inside that row. Two-sided, so a frame kind that stops
-           matching the cursor pair fires here rather than at whichever consumer is reached first. */
-        DCHECKF((is_program || f->reporting || f->module_run) == (f->last_compiled == f->script_i),
+           run (`module_run`), during which any frame is inside that row; step 4's `error` is at a row no compile
+           saw. Two-sided, so a frame kind that stops matching the cursor pair fires here rather than at whichever
+           consumer is reached first. */
+        const int in_row_program = is_program || (f->reporting && f->reporting != FLOW_REPORTING_ERROR) ||
+                                   f->module_run;
+        DCHECKF(in_row_program == (f->last_compiled == f->script_i),
                 "this flow's frame and cursor disagree about whether it is inside a program: the frame says %s and "
                 "the pair says %s (script_i=%d last_compiled=%d is_program=%d is_call=%d reporting=%d "
                 "module_run=%d) — during a program the cursor stands on the last started row, between programs one "
                 "past it, and only the compile site writes `last_compiled`",
-                (is_program || f->reporting || f->module_run) ? "inside one" : "between programs",
+                in_row_program ? "inside one" : "between programs",
                 (f->last_compiled == f->script_i) ? "inside one" : "between programs",
                 f->script_i, f->last_compiled, is_program, is_call, f->reporting, f->module_run);
         {
@@ -14054,8 +14053,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
            named load at el", once the classic arm's program and any report of it are over: the row's remaining
            work, so the cursor advances at its completion. A row has an address exactly when its bytes came from
            el's `src` (flow_dyn_url). A module row's step 8 is NEXT_MODULE_LOAD, after its run returned. */
-        if (f->reporting != FLOW_REPORTING_LOAD && (f->reporting || is_program) && flow_dyn_el(f) &&
-            flow_dyn_url(f) && flow_dyn_type(f) == SCRIPT_TYPE_CLASSIC) {
+        if ((f->reporting == 1 || is_program) && flow_dyn_el(f) && flow_dyn_url(f) &&
+            flow_dyn_type(f) == SCRIPT_TYPE_CLASSIC) {
             flow_frame(f) = html_script_load_flow(doc_realm(flow_dyn_doc(f)), flow_dyn_el(f));
             f->reporting = FLOW_REPORTING_LOAD;
             return 0;

@@ -400,26 +400,10 @@ char *script_src_absolute(JSContext *ctx, const char *src, size_t src_len);
  * branch (a `src` on an `importmap`/`speculationrules` element, a `src` that is the empty string, a `url` that
  * is failure).
  *
- * IT IS NOT THE FORM STEP 4 USES, AND THIS SENTENCE USED TO SAY IT WAS — a wrong claim about the standard,
- * sitting exactly where a reader would go to decide how a FAILED FETCH reports. "Execute the script element"
- * step 4 is a BARE fire: "If el's result is null, then fire an event named error at el, and return" — no task,
- * because `onComplete` already runs from the networking task that completed the fetch. The chain that reaches
- * it is real and is the only part that survives: §4.12.1.1's fetch `onComplete` is "Mark as ready el given
- * result", one of the five possibilities §4.12.1.1 lists for that `result` is "null (representing an error)",
- * and a load that did not happen marks it that.
- *
- * SO THIS IS STILL THE ARM A REFUSED OR FAILED LOAD OWES, and it is exported for that reason rather than kept
- * static — but it is this ENGINE's expression of step 4 and not a quotation of it, which is a difference the
- * caller states at its own site rather than one this file may hide. A bare fire is impossible from a C seam
- * here: the listener list is the PAGE's, so the dispatch runs the page's code and must have a flow base under
- * it, and a queued task is how a C seam gets one. The cost is one task hop of ORDER; solver/engine.c's
- * sequence arm carries the residual that names it and what would remove it.
- * The three sites above are `prepare`'s own and are called from this file; the fourth is a reply that never
- * came — a network error, or the trusted zone declining to make the request at all — and the party holding
- * that fact is the flow's pending register, not this file. What such a delivery must NOT do is settle the park
- * as if bytes had arrived: a `<script src>` and an injected script are owed a PROGRAM, and there is no value
- * that means "no program" which the compile path can be handed. It has an element (the park carries it) and it
- * has this.
+ * It is not the form "execute the script element" step 4 uses: "If el's result is null, then fire an event named
+ * error at el, and return" is a bare fire inside the algorithm, which html_script_error_flow below is. A load
+ * that failed (a network error, or the trusted zone declining the request) marks the element ready with a null
+ * result, and its sequence row runs step 4 as that frame.
  *
  * IT IS NOT THE ARM A DYNAMIC `import()` OWES, WHICH IS A DIFFERENT ALGORITHM AND MUST NOT BE ROUTED HERE.
  * `import()` has no element to fire at: HTML §8.1.6.7.3 "HostLoadImportedModule(referrer, moduleRequest,
@@ -440,5 +424,10 @@ void html_script_queue_error(JSContext *ctx, lxb_dom_element_t *el);
  * `load` at `el` synchronously. solver/engine.c installs it as the row's remaining work when the program (or its
  * §8.1.4.4 step 8 report) completes. `ctx` is el's node document's realm; the frame is owned by the caller. */
 JSValue *html_script_load_flow(JSContext *ctx, lxb_dom_element_t *el);
+
+/* HTML §4.12.1.1 "execute the script element" step 4 for a sequence row whose result is null: a call frame that
+ * fires `error` at `el` synchronously. solver/engine.c installs it as the row's remaining work. `ctx` is el's node
+ * document's realm; the frame is owned by the caller. */
+JSValue *html_script_error_flow(JSContext *ctx, lxb_dom_element_t *el);
 
 #endif
