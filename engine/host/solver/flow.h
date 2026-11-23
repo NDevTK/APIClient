@@ -251,7 +251,8 @@ typedef struct FlowSold {
 typedef enum {
     FLOW_OP_SETTLED = 0,   /* answered, or a replay's re-take, which owes nobody */
     FLOW_OP_OPEN,          /* its program's row holds the asker's token and owes the answer */
-    FLOW_OP_HANDED_BACK    /* a park handed its question back; the replay re-performs it, under a re-ask's token */
+    FLOW_OP_HANDED_BACK    /* a park handed its question back; a replay re-performs it and a restored run's row
+                              answers at completion, under a re-ask's token or to nobody */
 } FlowOpState;
 
 typedef struct Flow {
@@ -828,8 +829,8 @@ typedef struct Flow {
        cross-agent operation's answer is its program's completion, so the token belongs to the row. Per row
        because a second operation may arrive before the first answers, and two operations differing only in the
        asking world are otherwise indistinguishable. NULL for every other kind and again once the answer is
-       sent; a DYN_CROSS_AGENT_OP row without a token is a peer suspended forever, so the kind and the token are
-       written together at the one queue entry allowed to create that kind. */
+       sent or handed back (its take's FLOW_OP_HANDED_BACK then names whom it answers), so the kind and the token
+       are written together at the one queue entry allowed to create that kind. */
     char **dyn_token;
     /* What kind each program is (a DynKind, engine.h). A page script that does not compile asserts; the other
        kinds are ordinary when they do not. Most @S candidates do not compile in most sink contexts, which is a

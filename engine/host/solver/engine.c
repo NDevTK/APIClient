@@ -2718,8 +2718,8 @@ static void retract_seen_add(char ***seen, int *n, int *cap, const char *token)
  * value is read off the active document at the moment of the call (§7.2.2.2 Indexed access on the Window
  * object's length getter).
  *
- * A row keeps its kind and loses its token, the state flow_answer_perform leaves after an answer, so a row that
- * ran anyway aborts in flow_answer_perform naming the missing token.
+ * A row keeps its kind and loses its token, and its take is kept as handed back (perform_log_handed_back): a replay
+ * re-performs the take, and a member restored past it answers at the program's completion (flow_answer_perform).
  *
  * Strip, then decide: the last-holder question asked per holder would walk the frontier per flow (quadratic,
  * on frontiers of thousands); asked per distinct question it is one walk per outstanding peer operation, a
@@ -4066,8 +4066,9 @@ static void perform_log_handed_back(Flow *f, int n)
 }
 
 /* The zone re-asks `record` under `token` of a flow whose path took it and handed it back: the token attaches to the
-   oldest such entry no re-ask holds, and the replay's re-take answers under it. A fresh take would run the program
-   twice on one path and land a second arrival its recorded path does not hold. Answers whether one attached. */
+   oldest such entry no re-ask holds, and the replay's re-take, or a restored run's program completing, answers under
+   it. A fresh take would run the program twice on one path and land a second arrival its recorded path does not
+   hold. Answers whether one attached. */
 static int perform_log_attach(Flow *f, const char *record, const char *token)
 {
     for (int i = 0; i < f->op_log_n; i++)
@@ -4107,17 +4108,20 @@ static void perform_taken(Flow *f, const char *record)
 }
 
 /* See engine.h. The performed entries are a prefix of the log, since a run re-performs its owed ones in order. */
-void engine_perform_rebuilt(Flow *f, const char *record, int64_t at, bool performed)
+void engine_perform_rebuilt(Flow *f, const char *record, int64_t at, bool performed, bool handed_back)
 {
     DCHECK(f != NULL && record != NULL && *record, "an operation the cold tier read names no flow or no record");
     DCHECK(!performed || f->op_done == f->op_log_n,
            "a rebuilt member's log holds a performed operation after an owed one — a run re-performs its owed "
            "operations in take order");
+    DCHECK(performed || !handed_back, "a rebuilt member's owed operation was read as handed back — only a take "
+                                      "its parked run performed was answering anyone");
     DCHECKF(f->op_log_n == 0 || f->op_at[f->op_log_n - 1] <= at,
             "a rebuilt member's log takes an operation at reply clock %lld after one at %lld — takes are logged in "
             "path order and the clock only climbs", (long long)at, (long long)f->op_at[f->op_log_n - 1]);
     perform_log_push(f, record, at);
     if (performed) f->op_done = f->op_log_n;
+    if (handed_back) f->op_state[f->op_log_n - 1] = FLOW_OP_HANDED_BACK;
 }
 
 /* See engine.h. A snapshot cut from a flow replaying its prefix still owes that replay's takes past its cursor, so
@@ -10329,11 +10333,22 @@ static void flow_answer_perform(JSContext *ctx, Flow *f, JSValueConst cv)
     DCHECK(row >= 0 && row < f->dyn_n,
            "a cross-agent operation was answered from a cursor that is not on the queue — the kind that selected "
            "this call was read from the same row");
+    int take = 0;
+
     flow_rows_own(f);
+    /* Its take: rows run in take order, so it is the oldest taken entry still owing, open or handed back. */
+    while (take < f->op_done && f->op_state[take] == FLOW_OP_SETTLED) take++;
+    DCHECK(take < f->op_done, "a cross-agent operation's program completed with no take of its path owing it");
+    /* A row whose question a park handed back (a member restored past its take) answers under the token a re-ask
+       attached to the take (perform_log_attach), or nobody, as a replay's re-take does. */
     token = f->dyn_token[row];
-    DCHECK(token != NULL,
-           "a cross-agent operation's program completed with no rendezvous token on its row — the token is the only "
-           "thing naming the asking world's question");
+    DCHECK((token != NULL) == (f->op_state[take] == FLOW_OP_OPEN),
+           "a cross-agent operation's row holds a rendezvous token exactly while its take is open — the take is "
+           "opened with the token's move onto the row, and a hand-back strips both");
+    if (token == NULL) {
+        token = f->op_token[take];
+        f->op_token[take] = NULL;
+    }
     if (JS_IsException(cv)) {
         thrown = JS_GetException(ctx);
         completion = ENGINE_COMPLETION_THROW;
@@ -10341,21 +10356,14 @@ static void flow_answer_perform(JSContext *ctx, Flow *f, JSValueConst cv)
     }
     /* Encoded in the realm the program ran in, because the value is that realm's (Web IDL §3.7 Interfaces); the
        same realm it was compiled in, asked the same way. */
-    perform_answer_notify(ctx, doc_realm(flow_dyn_doc(f)), f, token, completion, cv);
+    if (token) perform_answer_notify(ctx, doc_realm(flow_dyn_doc(f)), f, token, completion, cv);
     JS_FreeValue(ctx, thrown);
     /* The row stops owing, not the flow: the flow's other rows are other questions with their own tokens. The kind
        stays DYN_CROSS_AGENT_OP (it is what the program is, and the cursor advances past it), so from here an
        answered row asserts that nothing asks it for a token again. */
     f->dyn_token[row] = NULL;
-    /* And its take stops owing: rows run in take order, so it is the oldest open entry. */
-    {
-        int i = 0;
-
-        while (i < f->op_log_n && f->op_state[i] != FLOW_OP_OPEN) i++;
-        DCHECK(i < f->op_log_n, "a cross-agent operation's program answered with no take of its path owing it");
-        if (i < f->op_log_n) f->op_state[i] = FLOW_OP_SETTLED;
-    }
-    perform_token_spent(ctx, token);
+    f->op_state[take] = FLOW_OP_SETTLED;
+    if (token) perform_token_spent(ctx, token);
     free(token);
 }
 

@@ -2565,12 +2565,6 @@ static void park_rec_rows(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
         if (f->dyn_realm[i] && !realm) { park_cross_kind(k, "record program rows realm gone"); gaps++; }
         else if (realm && !w->realm) { park_cross_kind(k, "record program rows realm unnamed"); gaps++; }
         if (f->dyn_el[i] && !w->el) { park_cross_kind(k, "record program rows element unnamed"); gaps++; }
-        /* A cross-agent operation not yet answered was handed back before the park (engine_retract_span), and its
-           program's partial writes are this member's delta, so a restore would answer a question no peer holds. */
-        if (f->dyn_cand[i] == DYN_CROSS_AGENT_OP && i >= f->script_i) {
-            park_cross_kind(k, "record program rows operation handed back");
-            gaps++;
-        }
     }
     if (!gaps) park_rows_render(park_put_buf, out, &r);
     free(r.row);
@@ -3380,10 +3374,10 @@ void cold_park_flow(Flow *f)
             JS_FreeValue(qctx, e);
         }
     }
-    /* And the operations its path took, in take order, as `M<0|1><take clock>,<record hex>`: whether this run had
-       performed it (a member parked mid-replay still owes the rest; a handed-back take's program did not complete, so
-       its replay re-performs it), and the reply clock its take stood at, where its replay re-performs it once the
-       arrival slot stands there too (flow.h's `op_log`, `op_at`). */
+    /* And the operations its path took, in take order, as `M<0|1|2><take clock>,<record hex>`: owed (0; a member
+       parked mid-replay still owes the rest), performed (1), or performed with its question handed back (2, its
+       program not yet answered: a replay re-performs it, a restore runs the program on), and the reply clock its take
+       stood at, where its replay re-performs it once the arrival slot stands there too (flow.h's `op_log`, `op_at`). */
     for (int k = 0; k < f->op_log_n; k++) {
         char at[24];
 
@@ -3391,7 +3385,7 @@ void cold_park_flow(Flow *f)
                "a parked path's log holds an operation still owing its peer an answer — the hand-back before every "
                "park turns each into a handed-back take and strips a re-ask's token (engine_retract_span)");
         park_open_rec();
-        park_str(k < f->op_done && f->op_state[k] != FLOW_OP_HANDED_BACK ? "M1" : "M0");
+        park_str(k >= f->op_done ? "M0" : f->op_state[k] == FLOW_OP_HANDED_BACK ? "M2" : "M1");
         snprintf(at, sizeof at, "%lld,", (long long)f->op_at[k]);
         park_str(at);
         park_hex(f->op_log[k]);
@@ -5741,19 +5735,20 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             c->delivers++;
         } else if (kind == 'M') {
             /* An operation the flow written before it took, which its replay re-performs, and a restore too unless
-               its parked run had performed it. */
+               its parked run had performed it; a restore keeps a handed-back take's program to run on. */
             char *record, *ep;
             long long at;
 
             DCHECK(last_flow != NULL && m.f == last_flow,
                    "a park document holds an operation taken before any flow — an 'M' record belongs to the flow "
                    "written immediately before it");
-            CHECK(q < end && (*q == '0' || *q == '1'), "cold: an 'M' record does not say whether it was performed");
+            CHECK(q < end && (*q == '0' || *q == '1' || *q == '2'),
+                  "cold: an 'M' record does not say whether it was performed");
             at = strtoll(q + 1, &ep, 10);
             CHECK(ep > q + 1 && ep < end && *ep == ',' && at >= 0,
                   "cold: an 'M' record does not state the reply clock its take stood at");
             record = park_unhex(ep + 1, end);
-            engine_perform_rebuilt(last_flow, record, (int64_t)at, m.restores && *q == '1');
+            engine_perform_rebuilt(last_flow, record, (int64_t)at, m.restores && *q != '0', m.restores && *q == '2');
             free(record);
             c->performed++;
         } else if (kind == 'J' || kind == 'Q') {
