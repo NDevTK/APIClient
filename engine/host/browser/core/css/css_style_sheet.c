@@ -114,8 +114,20 @@ static bool sheet_record_valid(const void *rec)
 
     return *d <= 1 && *c <= 1;
 }
+/* The record crosses a session as its owned values and its two flags, since it holds no pointer; it is its owner's
+   one record (cow.h's CowRecordCross). */
+static uint32_t sheet_place(JSValueConst owner, const void *p)
+{
+    return p == JS_GetOpaque(owner, g_sheet_class) ? 1 : 0;
+}
+static void *sheet_at(JSValueConst owner, uint32_t place)
+{
+    return place == 1 ? JS_GetOpaque(owner, g_sheet_class) : NULL;
+}
+static const CowRecordCross SHEET_CROSS = { "css style sheet", sheet_place, .at = sheet_at };
 static const CowRecord SHEET_REC = { .size = sizeof(CssStyleSheetData), .val_off = SHEET_VALS, .n_val = 8,
-                                     .valid = sheet_record_valid, .allocator = &c_record_allocator };
+                                     .valid = sheet_record_valid, .allocator = &c_record_allocator,
+                                     .host = &SHEET_CROSS };
 
 /* The read accessor: the flow's view of the record, captured by nothing. */
 static const CssStyleSheetData *sheet_of(JSValueConst v)
@@ -1161,6 +1173,7 @@ void css_style_sheet_init(JSContext *ctx)
     if (g_sheet_class) return;   /* one AGENT, one class and one set of pool entries */
     JS_NewClassID(JS_GetRuntime(ctx), &g_sheet_class);
     JS_NewClass(JS_GetRuntime(ctx), g_sheet_class, &d);
+    cow_record_cross_declare(&SHEET_REC);
     agent_state_class("element", &g_sheet_class,
                       "CSSOM §6.1.2 \"The CSSStyleSheet Interface\"'s class, and this component's latch");
     g_stylesheet_proto_slot = realm_proto_declare(ctx, "StyleSheet");

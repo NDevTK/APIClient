@@ -361,9 +361,21 @@ static bool rule_record_valid(const void *rec)
     return (t >= RULE_TYPE_STYLE && t <= RULE_TYPE_FONT_FEATURE_VALUES && t != 2 && t != 11 && t != 13) ||
            (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_VIEW_TRANSITION);
 }
+/* The record crosses a session as its owned values and its type, since it holds no pointer; it is its owner's one
+   record (cow.h's CowRecordCross). */
+static uint32_t rule_place(JSValueConst owner, const void *p)
+{
+    return p == JS_GetOpaque(owner, g_rule_class) ? 1 : 0;
+}
+static void *rule_at(JSValueConst owner, uint32_t place)
+{
+    return place == 1 ? JS_GetOpaque(owner, g_rule_class) : NULL;
+}
+static const CowRecordCross RULE_CROSS = { "css rule", rule_place, .at = rule_at };
 static const CowRecord RULE_REC = { .size = sizeof(CssRuleData), .val_off = RULE_VALS,
                                     .n_val = (int)(sizeof(RULE_VALS) / sizeof(RULE_VALS[0])),
-                                    .valid = rule_record_valid, .allocator = &c_record_allocator };
+                                    .valid = rule_record_valid, .allocator = &c_record_allocator,
+                                    .host = &RULE_CROSS };
 
 /* The read accessor: the flow's view of the record, captured by nothing. */
 static const CssRuleData *rule_of(JSValueConst v)
@@ -5348,6 +5360,7 @@ void css_rule_init(JSContext *ctx)
     if (g_rule_class) return;   /* one AGENT, one class and one set of pool entries */
     JS_NewClassID(JS_GetRuntime(ctx), &g_rule_class);
     JS_NewClass(JS_GetRuntime(ctx), g_rule_class, &d);
+    cow_record_cross_declare(&RULE_REC);
     agent_state_class("element", &g_rule_class,
                       "CSSOM §6.4.2 \"The CSSRule Interface\"'s class, and this component's latch");
     RULE_PROTO_SLOT(ctx, PROTO_RULE, "CSSOM §6.4.2 CSSRule.prototype");
