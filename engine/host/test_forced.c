@@ -1003,6 +1003,8 @@ static const TfServed TF_SERVED[] = {
     /* HTML_SCRIPTERR's scripts that load (fixture/scripterr.h); the two `semissing` ones are answered 404. */
     { "https://x.test/chunk/seok1.js", "text/javascript", "seo.push('K');" },
     { "https://x.test/chunk/seok2.js", "text/javascript", "sed.push('K');" },
+    /* HTML_DWSPIN's written parsing-blocking script (fixture/dwspin.h). */
+    { "https://x.test/chunk/dwspin.js", "text/javascript", "dso.push('W');" },
     { "https://x.test/img/p.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
@@ -2496,6 +2498,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/scripttext.h"
 #include "fixture/modload.h"
 #include "fixture/scripterr.h"
+#include "fixture/dwspin.h"
 #include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/mixinrest.h"
@@ -3429,6 +3432,7 @@ TF_DOCS[] = {
     { "scripttext", HTML_SCRIPTTEXT },
     { "modload", HTML_MODLOAD },
     { "scripterr", HTML_SCRIPTERR },
+    { "dwspin", HTML_DWSPIN },
     { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "mixinrest", HTML_MIXINREST },
@@ -21243,6 +21247,20 @@ TF_UNIT void probes_scripterr(const char *js, Probe *tab, int *n) {
     }
 }
 
+/* The row of the `dwspin` document (fixture/dwspin.h): the order its last script reported on the page's own run,
+   Chrome 153.0.8010.12's. */
+TF_UNIT void probes_dwspin(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+
+    fold_row(&tt, &why, !!strstr(js, "\"/api/dwspin\""), "NOT REACHED: the page's last script made no request");
+    fold_row(&tt, &why, param_value_only_undriven(js, "/api/dwspin", "seq", "w.M.W.n"),
+             "HTML §13.2.7's execute the pending parsing-blocking scripts: the outer parser did not spin the event "
+             "loop for a parsing-blocking script a write at nesting level 1 made (M after W), or the writing program "
+             "did not run on past the write (w)");
+    const Probe row[] = { { "dwspin-order", tt, "/api/dwspin", SESS_EXPLORE, why } };
+    probes_append(tab, n, row, 1);
+}
+
 /* The rows of the `parsecheckpoint` document (fixture/parsecheckpoint.h): what the second script of each page
    logged on the page's own run, every value Chrome 153.0.8010.12's. */
 TF_UNIT void probes_parsecheckpoint(const char *js, Probe *tab, int *n) {
@@ -38952,6 +38970,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_scripttext);
     PROBES_DOC(probes_modload);
     PROBES_DOC(probes_scripterr);
+    PROBES_DOC(probes_dwspin);
     PROBES_DOC(probes_callbackcheckpoint);
     PROBES_DOC(probes_fragrest);
     PROBES_DOC(probes_mixinrest);
