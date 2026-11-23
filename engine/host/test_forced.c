@@ -799,9 +799,10 @@ static int g_moment_tagged = -1, g_resume_tagged = -1;
 /* The stubs a re-parking session's frontier held at its park (--cold-repark), -1 before it: restoring, unwritten
    and written. */
 static int g_repark_restoring = -1, g_repark_unwritten = -1, g_repark_written = -1;
-/* The exploring members standing at the park moment on the arm of the document's memory.grow that went against its
-   example (the assumption), counted at the tag: the timelines a resume runs to that arm's read-back. */
-static int g_moment_grow_assumed;
+/* The exploring members on the arm of the document's memory.grow that went against its example (the assumption):
+   those standing at the park moment, counted at the tag, and the restoring stubs a resume tagged at its first
+   consultation, the timelines whose instance the in-flight reply's reaction reads again after the park. */
+static int g_moment_grow_assumed, g_resume_grow_assumed;
 static int fixture_whole_same(long *emitting, const char **why);
 static void fixture_route_peer_post(JSContext *ctx);
 /* The zone's sends of HTML_COLD's in-flight request, defined beside the session flag they read. */
@@ -3142,12 +3143,13 @@ static const char *HTML_COLD =
     "</script>"
     /* WebAssembly Core §4.7.2's instantiation as the JS API's machine: a module of one page whose start function
        stores memory.grow(1)'s answer at byte 0, so the grow's two outcomes are two flows, the success's memory
-       holding 1 and a second page, the assumption's 255 and none. */
+       holding 1 and a second page, the assumption's 255 and none. `wiv` is the read-back the in-flight reply's
+       reaction reads the instance's memory against again. */
     "<script>"
     "var wis = wasmStoreNew(); var wia = wasmInstantiator(wis)(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,"
     "3,2,1,0,5,3,1,0,1,8,1,0,10,13,1,11,0,65,0,65,1,64,0,58,0,0,11]));"
-    "var wim = wasmInstanceMemory(wis, wia, 0);"
-    "fetch('/api/winst/g?v=' + wasmMemoryLoad(wim, 0) + '.' + wasmMemoryLoad(wim, 65536));"
+    "var wim = wasmInstanceMemory(wis, wia, 0); var wiv = wasmMemoryLoad(wim, 0) + '.' + wasmMemoryLoad(wim, 65536);"
+    "fetch('/api/winst/g?v=' + wiv);"
     "</script>"
     /* JS API §5.10's error objects: a module of an unknown binary version is a CompileError, a start function's
        unreachable a RuntimeError, each an Error by its prototype chain. */
@@ -3198,9 +3200,13 @@ static const char *HTML_COLD =
     /* A request whose reply is in flight at the park: the zone holds it in the park session (tf_cold_late_hold),
        so a member of the arm that asks waits for it at its due point and parks with it outstanding, and its reply
        is what the next request waits on. One arm asks, so the other's members go on to the orphan drives the park
-       moment waits for. */
+       moment waits for. The reaction also reads the instance's memory again beside `wiv`, the read-back of its
+       own timeline at the instantiation: what a resumed member's instance answers after the resume
+       (winst-resume). */
     "<script>if (cfg.admin) { fetch('/api/cold/inflight')"
-    ".then(function () { fetch('/api/cold/landed'); }); }</script>"
+    ".then(function () { fetch('/api/cold/landed');"
+    " fetch('/api/winst/r?v=' + wasmMemoryLoad(wim, 0) + '.' + wasmMemoryLoad(wim, 65536) + '_' + wiv); }); }"
+    "</script>"
     /* `defer`, so the row is a member of the list of scripts that will execute when the document has finished
        parsing (HTML §4.12.1.1 step 35): a parser-blocking script is its parse's to wait on and takes no row. */
     "<script defer src=/api/cold/held.js></script>"
@@ -37650,31 +37656,47 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
                  == param_value_count(js, "/api/wstore/f", WSTORE[k].param),
                  WSTORE[k].what);
     }
-    /* The instantiation row: the start function's memory.grow forked, and each outcome's flow read back its own
+    /* The instantiation rows: the start function's memory.grow forked, and each outcome's flow read back its own
        memory, the success's 1 at byte 0 and a second page, the assumption's 255 and no second page. The
        assumption's arm is priced behind the observed world, so whether it is served before the park moment is
-       the schedule's: the park session asks that it reached the read-back or stands in the residue, and the
-       resume, which runs the residue on, that it reached it. */
-    const char *winst_why = NULL;
-    int winst_ok = 1;
+       the schedule's: the park session asks that it reached the read-back or stands in the residue. The resume
+       asks what a resumed instance answers: the in-flight reply lands only after the park, and its reaction
+       (`/api/winst/r`) reads the memory of a timeline on the assumption again, which must be what it read at the
+       instantiation, whether the member restored or replayed. */
+    const char *winst_why = NULL, *winst_res_why = NULL;
+    int winst_ok = 1, winst_res_ok = 1;
     fold_row(&winst_ok, &winst_why, param_value_count_of(js, "/api/winst/g", "v", "1.0") > 0,
              "the grow's success arm did not reach the read-back: no /api/winst/g value is 1.0, so the instantiation "
              "did not complete (core/wasm/wasm_js.c's machine) or its start function's grow did not succeed");
     fold_row(&winst_ok, &winst_why,
-             param_value_count_of(js, "/api/winst/g", "v", "255.-1") > 0 ||
-                 (g_sess == SESS_PARK && g_moment_grow_assumed > 0),
-             g_sess == SESS_PARK
-                 ? "the grow's assumption arm neither reached the read-back (no /api/winst/g value is 255.-1) nor "
-                   "stood in the residue (no exploring member at the park moment took the memory.grow against its "
-                   "example), so the machine's INST_CHOOSE did not fork the outcome through step_fork_run"
-                 : "the grow's assumption arm did not reach the read-back: no /api/winst/g value is 255.-1, so the "
-                   "machine's INST_CHOOSE did not fork the outcome through step_fork_run, or the resume did not run "
-                   "the residue's member standing on it");
-    fold_row(&winst_ok, &winst_why,
-             param_value_count_of(js, "/api/winst/g", "v", "1.0") + param_value_count_of(js, "/api/winst/g", "v",
-                                                                                          "255.-1")
-             == param_value_count(js, "/api/winst/g", "v"),
-             "an arm read a memory other than its outcome's: a /api/winst/g value is neither 1.0 nor 255.-1");
+             param_value_count_of(js, "/api/winst/g", "v", "255.-1") > 0 || g_moment_grow_assumed > 0,
+             "the grow's assumption arm neither reached the read-back (no /api/winst/g value is 255.-1) nor stood in "
+             "the residue (no exploring member at the park moment took the memory.grow against its example), so the "
+             "machine's INST_CHOOSE did not fork the outcome through step_fork_run");
+    fold_row(&winst_res_ok, &winst_res_why, param_value_count_of(js, "/api/winst/r", "v", "255.-1_255.-1") > 0,
+             g_resume_grow_assumed > 0
+                 ? "a restoring member stood on the grow's assumption at the first consultation and no /api/winst/r "
+                   "value is 255.-1_255.-1: no timeline on that arm ran the in-flight reply's reaction, or the memory "
+                   "it read there is not the one it held at the instantiation"
+                 : "no restoring member stood on the grow's assumption at the first consultation and no /api/winst/r "
+                   "value is 255.-1_255.-1: the residue held no such member, or none restored and no replay ran the "
+                   "in-flight reply's reaction");
+    for (int k = 0; k < 2; k++) {
+        int *ok = k ? &winst_res_ok : &winst_ok;
+        const char **why = k ? &winst_res_why : &winst_why;
+
+        fold_row(ok, why,
+                 param_value_count_of(js, "/api/winst/g", "v", "1.0")
+                         + param_value_count_of(js, "/api/winst/g", "v", "255.-1")
+                     == param_value_count(js, "/api/winst/g", "v"),
+                 "an arm read a memory other than its outcome's: a /api/winst/g value is neither 1.0 nor 255.-1");
+        fold_row(ok, why,
+                 param_value_count_of(js, "/api/winst/r", "v", "1.0_1.0")
+                         + param_value_count_of(js, "/api/winst/r", "v", "255.-1_255.-1")
+                     == param_value_count(js, "/api/winst/r", "v"),
+                 "an instance's memory at the in-flight reply's reaction is not the one its timeline read at the "
+                 "instantiation: a /api/winst/r value is neither 1.0_1.0 nor 255.-1_255.-1");
+    }
     /* The error objects row: each refusal reached JS as its own class, an Error and not a TypeError. */
     const char *werr_why = NULL;
     int werr_ok = 1;
@@ -37804,7 +37826,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { WSTORE[4].name, wstore_ok[4], "wasmStoreOp", SESS_PARK, wstore_why[4] },
         { WSTORE[5].name, wstore_ok[5], "wasmStoreOp", SESS_PARK, wstore_why[5] },
         { "winst-park", winst_ok, "wasmInstantiator", SESS_PARK, winst_why },
-        { "winst-resume", winst_ok, "wasmInstantiator", SESS_RESUME, winst_why },
+        { "winst-resume", winst_res_ok, "/api/winst/r", SESS_RESUME, winst_res_why },
         { "werr-park", werr_ok, "werr(", SESS_PARK, werr_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
@@ -40214,9 +40236,13 @@ static int fixture_resume_hook(void) {
     g_resume_tagged = 0;
     for (int i = 0; (f = flow_at(i)) != NULL; i++)
         if (f->restore) {
+            int grow = 0;
+
             DCHECK(f->picks == 0, "a restored member was picked before the first consultation of its session");
             lineage_tag(f);
             g_resume_tagged++;
+            flow_priced_each(f, tf_grow_env_arm, &grow);
+            if (grow && !f->cand_payload) g_resume_grow_assumed++;
         }
     return 0;
 }
