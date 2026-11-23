@@ -9677,6 +9677,18 @@ static void engine_queue_el_body(uint32_t doc, DynBody *body, DynKind kind, Scri
     engine_queue_into(f, doc, body, kind, stype, url, NULL, src, el, parser_inserted);
 }
 
+/* Whether `f`'s sequence holds `b`: a program's row leaves it only with its destroyed Document
+   (flow_programs_remove_for_document), so this is whether this world has already queued that program.
+   dyn_body_intern's `held`. */
+static int engine_flow_holds_body(const DynBody *b, void *arg)
+{
+    const Flow *f = arg;
+
+    for (int k = 0; k < f->dyn_n; k++)
+        if (f->dyn[k] == b) return 1;
+    return 0;
+}
+
 /* The row a caller holds as unshared bytes: a `javascript:` URL, an @S candidate, a cross-agent operation's
    program. The one copy they need is made and released here. It takes `(body, body_n)`, not a C string: a
    `javascript:` URL percent-decodes `%00` to a byte, a candidate is built from attacker input, and an injected
@@ -9689,7 +9701,15 @@ static void engine_queue_el(uint32_t doc, const char *body, size_t body_n, DynKi
 
     DCHECK(body != NULL, "a program was queued with no body — the caller has nothing to run and the queue "
                          "entry would be a slot the compile below dereferences");
-    b = dyn_body_new(body, body_n);
+    /* Stored under the realm the row compiles in (flow_step's doc_realm), so every world's row over these bytes
+       takes one body and one compile record. A Document with no realm in this timeline compiles nothing, so its
+       row has no key to share under. */
+    {
+        JSContext *realm = window_proxy_realm_of_document(doc);
+
+        b = realm ? dyn_body_intern(JS_GetContextSerial(realm), body, body_n, engine_flow_holds_body, flow_running())
+                  : dyn_body_new(body, body_n);
+    }
     CHECK(b, "engine: OOM dynamic-script body");
     engine_queue_el_body(doc, b, kind, stype, url, src, el, parser_inserted);
     dyn_body_unref(b);

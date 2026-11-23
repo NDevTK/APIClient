@@ -76,6 +76,14 @@ typedef struct DynBody DynBody;
    sentinel, but that terminator is a guard and never the length. NULL only if the allocation failed — the
    callers CHECK, because a program that cannot be stored is a program the sequence silently would not run. */
 DynBody *dyn_body_new(const char *text, size_t len);
+/* The stored body over `text[0 .. len)` for programs compiled in the realm whose serial is `scope`
+   (JS_GetContextSerial): a live body this entry made over equal bytes under `scope` for which `held(b, arg)`
+   answers 0, with one more reference, or else a new one, stored. The compile is a function of the bytes and its
+   (realm, name, flags) key, so every world's row over these bytes shares one compile record; `held` is the caller's
+   "this world already holds that body", which keeps one body per row within a world, since a module record
+   evaluates once per world. The store holds no reference: the last release takes a body out. NULL on OOM. */
+DynBody *dyn_body_intern(uint64_t scope, const char *text, size_t len, int (*held)(const DynBody *, void *),
+                         void *arg);
 /* dyn_body_new over the text a reply's ended decode wrote, with that decode's record (dyn_body_decode_done), so a
    flow that paid part of it pays the rest in the same pieces (solver/cold.c's 'y' record). */
 DynBody *dyn_body_new_decoded(const char *text, size_t len, uint64_t decode_read);
@@ -134,8 +142,8 @@ uint64_t dyn_body_digest(const DynBody *b);
    IT IS NOT A HASH OF THE SOURCE TEXT, which CLAUDE.md §ONE-global rules out by name because a minified bundle
    repeats one-line bodies dozens of times and a text hash therefore names a SET. It is the BODY — the one
    allocation those bytes arrived in — so two rows answer `already` for each other only when they are literally
-   holding the same program: the seed table's body, which every flow of a document references, and a fork's
-   inherited column, which references its parent's.
+   holding the same program: a stored body (dyn_body_intern), which every world's row over those bytes in one
+   realm references, and a fork's inherited column, which references its parent's.
    IT IS A FLOOR AND THE ROW BESIDE IT IS WHAT SAYS BY HOW MUCH. A reply is decoded PER DELIVERY, so two arms
    parked on one external row each make their own body over the same chunk and a repeat between them is
    invisible here; `dyn_body_is_own_decode` is that population, so a reader has a floor and a bound instead of
@@ -203,11 +211,10 @@ int dyn_body_is_own_decode(const DynBody *b);
    published so a host can assert the stronger statement at its teardown instead of waiting for that walk.
    IT IS NOT A CACHE WITH AN EVICTION POLICY AND MUST NOT GROW ONE. A held closure lives exactly as long as
    the body whose text it was compiled from, which is as long as some timeline holds that program — so the
-   set is bounded by the frontier's own membership and by nothing this file decides. There is no registry of
-   live bodies here and there must not be one (see `dyn_body_total_bytes`), so there is nothing to walk and
-   nothing to choose between. What a pager MAY do is drop one: a parse is RE-DERIVABLE from the text the body
-   is holding, which is CLAUDE.md §OOM's third category, so shedding it converts storage into recomputation
-   and truncates nothing — and that is the only shape a release here may ever take.
+   set is bounded by the frontier's own membership and by nothing this file decides. The store owns no body
+   (dyn_body_intern), so there is nothing to walk and nothing to choose between. What a pager MAY do is drop
+   one: a parse is RE-DERIVABLE from the text the body is holding, which is CLAUDE.md §OOM's third category, so
+   shedding it converts storage into recomputation and truncates nothing — and that is the only shape a release here may ever take.
    NOTHING HERE DECIDES ANY WORK (§NO BOUNDS). No source is refused for having been parsed, no arm is chosen
    on the answer, and no program is skipped: the two arms of `dyn_body_parse_ref` differ only in whether the
    caller spends the parse again. A FAILED parse holds nothing, because its result is an exception and an

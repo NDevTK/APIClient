@@ -61,11 +61,15 @@ struct DynBody {
     EncHook      raw_hook;       /* the hook and fallback encoding the run began with */
     int          raw_fallback;
     uint64_t     decode_read;   /* the bytes the ended decode read, its record's end */
+    /* Its place in the store (dyn_body_intern): the realm serial it is stored under, 0 for a body not stored, and
+       the next body of its bucket. */
+    uint64_t     scope;
+    DynBody     *store_next;
 };
 
 /* THE INSTANCE'S TOTAL, kept incrementally rather than walked, because the walk that would answer it is the
-   per-flow one this file exists to stop paying: there is no list of live bodies and there must not be one —
-   a registry would be a second owner of every program in the engine. */
+   per-flow one this file exists to stop paying: the store below owns no body and covers only stored ones, and
+   an owning registry would be a second owner of every program in the engine. */
 static long g_dyn_body_bytes;
 static long g_dyn_body_live;
 /* …AND HOW MANY OF THOSE BODIES ARE HOLDING A PARSE, WHICH IS A GAUGE AND NOT A TOTAL — see
@@ -74,6 +78,10 @@ static long g_dyn_body_live;
 static long g_dyn_body_parses;
 /* The last body id issued, so no two bodies of the process share one. */
 static uint64_t g_dyn_body_ids;
+/* The store (dyn_body_intern): stored bodies chained by digest into `g_store_cap` buckets, a power of two, kept at
+   no more bodies than buckets. It holds no reference; dyn_body_unref unlinks a body with its last release. */
+static DynBody **g_store;
+static size_t    g_store_cap, g_store_n;
 /* The body whose compile stint is running, which the stint's marks are recorded on (dyn_body_compile_mark). */
 static DynBody *g_mark_body;
 
@@ -124,6 +132,8 @@ static DynBody *dyn_body_wrap(char *text, size_t len, int own_decode)
     b->raw_hook = ENC_HOOK_DECODE;
     b->raw_fallback = 0;
     b->decode_read = 0;
+    b->scope = 0;
+    b->store_next = NULL;
     g_dyn_body_bytes += (long)len + 1;
     g_dyn_body_live++;
     return b;
@@ -147,6 +157,52 @@ DynBody *dyn_body_new(const char *text, size_t len)
        every flow of the document holds it, which is exactly the population dyn_body.h's `note_parsed` answer
        has its force over. */
     return dyn_body_wrap(copy, len, /*own_decode*/0);
+}
+
+/* Doubles the store's buckets and rechains every stored body. A plain allocation: reclaim_malloc may sell a flow,
+   whose releases unlink bodies from the chains this walks. */
+static void dyn_body_store_grow(void)
+{
+    size_t cap = g_store_cap ? g_store_cap * 2 : 64;
+    DynBody **next = calloc(cap, sizeof *next);
+
+    CHECK(next != NULL, "dyn_body: OOM growing the program store");
+    for (size_t i = 0; i < g_store_cap; i++) {
+        for (DynBody *b = g_store[i], *n; b != NULL; b = n) {
+            n = b->store_next;
+            b->store_next = next[b->digest & (cap - 1)];
+            next[b->digest & (cap - 1)] = b;
+        }
+    }
+    free(g_store);
+    g_store = next;
+    g_store_cap = cap;
+}
+
+DynBody *dyn_body_intern(uint64_t scope, const char *text, size_t len, int (*held)(const DynBody *, void *),
+                         void *arg)
+{
+    uint64_t digest;
+    DynBody *b;
+
+    DCHECK(scope != 0 && text != NULL && held != NULL,
+           "a program was stored under no realm, with no text, or with no question about the asking world");
+    digest = dyn_body_fold(text, len);
+    /* The digest picks the bucket and the bytes decide: FNV-1a is no defence against a page that chose two bodies
+       to collide, and a collision answered by digest alone would run one program's closure for another. */
+    for (b = g_store_cap ? g_store[digest & (g_store_cap - 1)] : NULL; b != NULL; b = b->store_next) {
+        if (b->scope == scope && b->digest == digest && b->len == len && memcmp(b->text, text, len) == 0 &&
+            !held(b, arg))
+            return dyn_body_ref(b);
+    }
+    b = dyn_body_new(text, len);
+    if (!b) return NULL;
+    if (g_store_n + 1 > g_store_cap) dyn_body_store_grow();
+    b->scope = scope;
+    b->store_next = g_store[digest & (g_store_cap - 1)];
+    g_store[digest & (g_store_cap - 1)] = b;
+    g_store_n++;
+    return b;
 }
 
 DynBody *dyn_body_new_decoded(const char *text, size_t len, uint64_t decode_read)
@@ -268,6 +324,16 @@ void dyn_body_unref(DynBody *b)
            "a program text was released more times than it was referenced — the row that holds it takes one "
            "reference and gives one back, so a second release here is a second owner of one buffer");
     if (--b->refs > 0) return;
+    if (b->scope != 0) {
+        DynBody **at = &g_store[b->digest & (g_store_cap - 1)];
+
+        while (*at != b) {
+            DCHECK(*at != NULL, "a stored program text is missing from its bucket — only this release unlinks one");
+            at = &(*at)->store_next;
+        }
+        *at = b->store_next;
+        g_store_n--;
+    }
     /* THE HELD PARSE GOES BACK FIRST, THROUGH THE REALM RECORDED BESIDE IT — dyn_body.h states why that
        pointer cannot dangle: the bytecode holds a counted reference on its realm, so the realm outlives every
        closure compiled in it and there is a valid context to free through for exactly as long as there is
