@@ -6,6 +6,7 @@
 #include "solver/reclaim.h"   /* the engine's own allocations ask for a flow back before they fail */
 #include "check.h"        /* CHECK — an OOM here corrupts DOM isolation, fatal in every build */
 #include "solver/dom_cow.h"
+#include "solver/cold.h"      /* a freed segment's park name is forgotten (cold_dom_seg_freed) */
 #include "core/dom/document.h"   /* document_record_release — a destroyed document hands back its record */
 #include "core/layout/layout_job.h"   /* a layout job's memo, which every write below may invalidate */
 #include "core/css/css_cascade_pass.h"   /* the running flow's cascade input generation, which every write raises */
@@ -2875,6 +2876,7 @@ static void dom_seg_unref(DomSeg *s) {
                "are live tree, its writes stay standing in the baseline, and the installed chain points into "
                "freed memory");
         g_dom_seg_live--; g_dom_seg_entries_live -= s->n;
+        cold_dom_seg_freed(s);
         dom_release_created_all(s->e, s->n);
         for (int i = 0; i < s->n; i++) { DomUndo *u = &s->e[i];
             free(u->ns); free(u->prefix); free(u->name); free(u->old); free(u->cur);

@@ -2,6 +2,7 @@
 #include "solver/cow.h"
 #include "solver/reclaim.h"   /* the engine's own allocations ask for a flow back before they fail */
 #include "solver/engine.h"    /* the disk tier a frozen segment's entries move to (engine_spill_*) */
+#include "solver/cold.h"      /* a freed segment's park name is forgotten (cold_heap_seg_freed) */
 #include "solver/c_alloc.h"   /* a head's own blocks, for the RAM floor's census */
 #include "check.h"
 #include "solver/paged.h"
@@ -2472,6 +2473,7 @@ static void cow_seg_unref(JSContext *ctx, CowSeg *s) {
                             "still holds it");
         if (!s->out) g_seg_loose--;
         DCHECK(g_seg_loose >= 0, "a segment's free took the loose count below zero — a constructor did not count it");
+        cold_heap_seg_freed(s);
         DCHECK(s->kid == NULL && s->waiters == NULL && s->wsub == 0,
                "a segment was freed that a segment is based on or a waiter is filed above — each holds a reference");
         if (s->sib_prev) s->sib_prev->sib_next = s->sib_next; else if (base) base->kid = s->sib_next;

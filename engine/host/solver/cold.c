@@ -1740,6 +1740,28 @@ static void park_map_put(ParkPtrMap *m, const void *k, uint32_t v)
         DCHECK(m->k[h] != k, "the cold tier named one pointer twice");
     m->k[h] = k; m->v[h] = v; m->n++;
 }
+/* Removes `k`, by backward shift, so no probe chain breaks; a key the map does not hold is left alone. */
+static void park_map_del(ParkPtrMap *m, const void *k)
+{
+    size_t h, j;
+
+    if (!m->cap) return;
+    for (h = ((uintptr_t)k * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1); m->k[h] && m->k[h] != k;
+         h = (h + 1) & (m->cap - 1)) {}
+    if (!m->k[h]) return;
+    m->k[h] = NULL;
+    m->n--;
+    for (j = (h + 1) & (m->cap - 1); m->k[j]; j = (j + 1) & (m->cap - 1)) {
+        size_t home = ((uintptr_t)m->k[j] * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1);
+
+        /* An entry stays when its home lies cyclically in (h, j]; otherwise it moves into the hole. */
+        if (h <= j ? (h < home && home <= j) : (h < home || home <= j)) continue;
+        m->k[h] = m->k[j];
+        m->v[h] = m->v[j];
+        m->k[j] = NULL;
+        h = j;
+    }
+}
 static void park_map_free(ParkPtrMap *m) { free(m->k); free(m->v); memset(m, 0, sizeof *m); }
 #define PARK_SERIAL_KEY(serial) ((const void *)(uintptr_t)(serial))
 
@@ -2073,6 +2095,13 @@ static uint8_t *park_slot_bytes(const ParkVals *pv, uint32_t floor, const char *
 static ParkPtrMap g_park_chain_fail;
 static ParkCrossKinds *g_park_chain_gaps;
 static uint32_t g_park_chain_gaps_n;
+/* See cold.h. A freed segment can be named by no later record, and its address can be a new segment's. */
+void cold_heap_seg_freed(const void *seg)
+{
+    DCHECK(!g_park_dry, "a heap segment was freed inside a dry walk of the park's writers, which runs no flow");
+    park_map_del(&g_park_heap_segs, seg);
+    park_map_del(&g_park_chain_fail, seg);
+}
 static void park_kinds_merge(ParkCrossKinds *into, const ParkCrossKinds *from)
 {
     for (int i = 0; i < from->n; i++) park_cross_kind(into, from->kinds[i]);
@@ -2199,6 +2228,13 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
 static ParkPtrMap g_park_dom_segs;   /* a frozen block's ordinal + 1 once written, PARK_SEG_UNWRITABLE when not */
 static ParkPtrMap g_park_dom_fail;   /* …and its chain's gaps, as g_park_chain_fail holds a heap segment's */
 static long g_park_dom_block_n;
+/* See cold.h. */
+void cold_dom_seg_freed(const void *seg)
+{
+    DCHECK(!g_park_dry, "a DOM segment was freed inside a dry walk of the park's writers, which runs no flow");
+    park_map_del(&g_park_dom_segs, seg);
+    park_map_del(&g_park_dom_fail, seg);
+}
 static uint32_t park_dom_name(const lxb_dom_node_t *n, void *opaque)
 {
     (void)opaque;

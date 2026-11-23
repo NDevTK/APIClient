@@ -964,6 +964,10 @@ long cold_park_born_count(bool (*is)(JSValueConst v));
 /* …its `gaps` as a JSON object, `{}` for none; the caller frees it. Composed between steps: NULL when the
    allocator refuses it. */
 char *cold_park_cross_gaps_json(void);
+/* A frozen heap segment (cow.c) or DOM segment (dom_cow.c) is being freed: the park document's names for it are
+   forgotten, since the park keys a written segment by its address and an allocation can reuse it. */
+void cold_heap_seg_freed(const void *seg);
+void cold_dom_seg_freed(const void *seg);
 
 /* A same-build resume restores each member park_member_restores decides to (ColdResumed's `restored`) from its
    records, and every other member replays its recipe.
