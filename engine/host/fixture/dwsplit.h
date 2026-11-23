@@ -1,4 +1,4 @@
-/* THE MID-TOKEN WRITE DOCUMENT: five HTML §8.4.1 document.open() streams, each left mid-token by its last write
+/* The mid-token write document: five HTML §8.4.1 document.open() streams, each left mid-token by its last write
    before a fork on absent app state (`state.flag`), so the arm that writes second resumes a tokenizer standing
    inside a token: a tag name (`<sp`), an attribute value after a completed attribute (`title="x`), a named
    character reference in data (`&am`, then `p;` or `acr;`), a hexadecimal one in an attribute value (`&#x4`),

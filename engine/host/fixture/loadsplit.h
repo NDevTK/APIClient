@@ -1,11 +1,12 @@
-/* THE MID-TOKEN LOAD DOCUMENT: an HTML §7.5.2 load whose inline script forks on absent app state (`state.flag`),
+/* The mid-token load document: an HTML §7.5.2 load whose inline script forks on absent app state (`state.flag`),
    followed by 5,000 spans of 41 bytes, each holding a named and a hexadecimal character reference in an attribute
    value and a named one in data. The load fills its parser one rest unit of input bytes at a time
    (solver/rest_unit.h), an odd unit length puts each fill's end at a different byte of a span, and the two arms
    take turns at the one parser, so an arm resumes a tokenizer its last fill left inside a tag name, an attribute
-   or a character reference. The arms differ in the tree: the true arm appends an `em` to the box first. The
-   closing script reports the arm, the spans, the spans whose title and text decoded, and the `em`s: Chrome
-   153.0.8010.12 (Playwright) reports `A-5000-5000-1` and `B-5000-5000-0`.
+   or a character reference. The box is `hidden`, so the spans make no boxes to lay out. The arms differ in the
+   tree: the true arm appends an `em` to the box first. The closing script reports the arm, the spans, the spans
+   whose title and text decoded, and the `em`s: Chrome 153.0.8010.12 (Playwright) reports `A-5000-5000-1` and
+   `B-5000-5000-0`.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_LOADSPLIT_H
@@ -23,7 +24,7 @@
                         LOADSPLIT_U100 LOADSPLIT_U100 LOADSPLIT_U100 LOADSPLIT_U100 LOADSPLIT_U100
 
 static const char HTML_LOADSPLIT[] =
-    "<!doctype html><html><body><div id=lsBox>"
+    "<!doctype html><html><body><div id=lsBox hidden>"
     "<script>"
     "var lsArm = state.flag ? 'A' : 'B';"
     "if (lsArm === 'A') document.getElementById('lsBox').appendChild(document.createElement('em'));"
