@@ -8215,6 +8215,11 @@ const LDFLAGS_COMMON = [
      the cold tier pages its tail out, so the ceiling is the address space WASM_ADDRESS_BYTES states. The
      sanitized target is not here: see `sanitize` above. */
   ...WASM_TARGET, ...WASM_SJLJ, "-sALLOW_MEMORY_GROWTH=1", "-sMAXIMUM_MEMORY=" + WASM_ADDRESS_BYTES,
+  /* A growth asks the platform for what sbrk asked, rounded up to the 64 KiB page. emscripten_resize_heap's
+     default overgrows to min(heap * 1.2, request + MEMORY_GROWTH_GEOMETRIC_CAP's 96 MiB) and its cut-down retries
+     keep the cap, so below 96 MiB of platform room every growth is refused however small the request, while the
+     engine's limit is that room (solver/ram_limit.h's platform-room source). */
+  "-sMEMORY_GROWTH_GEOMETRIC_STEP=0",
   "-sSTACK_SIZE=8388608",
   /* INITIAL_HEAP, stated, so the initial memory is static data + stack + this heap and tracks the binary. Left
      unstated, emscripten (tools/link.py set_initial_memory) drops INITIAL_HEAP whenever MAXIMUM_MEMORY is given
