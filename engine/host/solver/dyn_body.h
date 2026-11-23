@@ -76,6 +76,9 @@ typedef struct DynBody DynBody;
    sentinel, but that terminator is a guard and never the length. NULL only if the allocation failed — the
    callers CHECK, because a program that cannot be stored is a program the sequence silently would not run. */
 DynBody *dyn_body_new(const char *text, size_t len);
+/* dyn_body_new over the text a reply's ended decode wrote, with that decode's record (dyn_body_decode_done), so a
+   flow that paid part of it pays the rest in the same pieces (solver/cold.c's 'y' record). */
+DynBody *dyn_body_new_decoded(const char *text, size_t len, uint64_t decode_read);
 
 /* One body over a script reply's undecoded bytes, the storage of the immutable ArrayBuffer `held`, read in place
    and decoded by `hook` (core/encoding/encoding.h; `fallback_encoding` for ENC_HOOK_DECODE) in stints at the row
@@ -83,6 +86,10 @@ DynBody *dyn_body_new(const char *text, size_t len);
    `held` is, released through `rt` when the decode ends, with the body, or on failure (NULL answered). Until the
    decode ends the body has no text: text, length and digest assert it. */
 DynBody *dyn_body_read_reply(JSRuntime *rt, JSValue held, EncHook hook, int fallback_encoding);
+/* A body over dyn_body_read_reply whose decode has not ended: the reply's bytes (`*n` of them, borrowed from the
+   body), and the hook and fallback encoding its decode began with, which a body made again over those bytes and
+   driven to the same record holds as this one does (solver/cold.c's 'Y' record). */
+const char *dyn_body_reply(const DynBody *b, size_t *n, EncHook *hook, int *fallback_encoding);
 /* Whether the body has its text: every entry but dyn_body_read_reply makes one that has. */
 int dyn_body_decoded(const DynBody *b);
 /* The decode's record: the reply bytes read by the furthest stint any world ran (all of them once decoded).

@@ -58,6 +58,8 @@ struct DynBody {
     JSValue      raw_hold;
     JSRuntime   *raw_rt;
     EncHookRun  *run;
+    EncHook      raw_hook;       /* the hook and fallback encoding the run began with */
+    int          raw_fallback;
     uint64_t     decode_read;   /* the bytes the ended decode read, its record's end */
 };
 
@@ -119,6 +121,8 @@ static DynBody *dyn_body_wrap(char *text, size_t len, int own_decode)
     b->raw_hold = JS_UNDEFINED;
     b->raw_rt = NULL;
     b->run = NULL;
+    b->raw_hook = ENC_HOOK_DECODE;
+    b->raw_fallback = 0;
     b->decode_read = 0;
     g_dyn_body_bytes += (long)len + 1;
     g_dyn_body_live++;
@@ -143,6 +147,14 @@ DynBody *dyn_body_new(const char *text, size_t len)
        every flow of the document holds it, which is exactly the population dyn_body.h's `note_parsed` answer
        has its force over. */
     return dyn_body_wrap(copy, len, /*own_decode*/0);
+}
+
+DynBody *dyn_body_new_decoded(const char *text, size_t len, uint64_t decode_read)
+{
+    DynBody *b = dyn_body_new(text, len);
+
+    if (b) b->decode_read = decode_read;
+    return b;
 }
 
 /* Gives back the reply buffer an ended or abandoned decode read. */
@@ -173,8 +185,20 @@ DynBody *dyn_body_read_reply(JSRuntime *rt, JSValue held, EncHook hook, int fall
     b->raw_n = n;
     b->raw_hold = held;
     b->raw_rt = rt;
+    b->raw_hook = hook;
+    b->raw_fallback = fallback_encoding;
     b->run = encoding_hook_run_new(hook, fallback_encoding, b->raw, n);
     return b;
+}
+
+const char *dyn_body_reply(const DynBody *b, size_t *n, EncHook *hook, int *fallback_encoding)
+{
+    DCHECK(n != NULL && hook != NULL && fallback_encoding != NULL, "a body's reply was asked with nowhere to put it");
+    DCHECK(!dyn_body_decoded(b), "a body's reply bytes were asked after its decode ended and released them");
+    *n = b->raw_n;
+    *hook = b->raw_hook;
+    *fallback_encoding = b->raw_fallback;
+    return b->raw;
 }
 
 int dyn_body_decoded(const DynBody *b)

@@ -19,6 +19,9 @@
 #include "solver/dom_seal.h"   /* …and the node by the seal's name for it */
 #include "solver/source_cut.h" /* a member's read sources and cuts, the 'z' and 't' records */
 #include "solver/reply_record.h"   /* the reply records a member's register names, the 'R' records */
+#include "solver/reply_bytes.h"   /* …and the store a decoding body's reply is read from, the 'Y' record */
+#include "solver/rest_unit.h"   /* the stint a decoding body is driven in */
+#include "core/timing/thread_work.h"   /* …as residency work */
 #include "check.h"
 
 #include <errno.h>
@@ -2504,9 +2507,11 @@ static void park_pins(Flow *f)
 
 /* A member's program sequence (flow.h's `dyn` table and cursor) and its read sources (solver/source_cut.h), in the
    cross-session form. Each body and each cut is written once per document, before the first member's record that
-   names it, keyed by its serial (a freed one's address is a later one's): `y<digest>,<text hex>` and
-   `z<served>,<n>,<source hex>...`. A member's 'l' and 't' records follow its 'a' and name them by document
-   ordinal. Every name resolves in the resuming instance: a document by its name, a realm and an element by the
+   names it, keyed by its serial (a freed one's address is a later one's): `y<digest>,<decode record>,<text hex>`
+   (the record of the reply decode that wrote the text, 0 for none), or for a body whose reply is still decoding
+   (HTML §8.1.4.2's decode, dyn_body_read_reply) `Y<hook>,<fallback label hex|->,<record>,<reply hex>`, the two in
+   one ordinal sequence, and `z<served>,<n>,<source hex>...`. A member's 'l' and 't' records follow its 'a' and name
+   them by document ordinal. Every name resolves in the resuming instance: a document by its name, a realm and an element by the
    seal's names, a body by its digest. A row the form cannot name is a gap of the member and writes no 'l'. */
 static ParkPtrMap g_park_bodies, g_park_cuts;
 static uint32_t g_park_body_n, g_park_cut_n;
@@ -2608,21 +2613,45 @@ static JSContext *park_realm_of_serial(uint64_t serial)
     return NULL;
 }
 
-/* The bodies and cuts `f` names that this document does not hold yet, written before its record. A body whose
-   reply is still decoding has no text to write and is a gap. */
-static void park_rows_shared(const Flow *f, ParkCrossKinds *k)
+/* A body whose reply is still decoding, as its 'Y' record: the reply's bytes, the hook and fallback its decode
+   began with (the fallback by its label, read only by the legacy hook) and the decode's record, which a reader
+   drives a body over the same bytes to (park_body_reply_read). */
+static void park_body_reply_rec(const DynBody *b)
+{
+    size_t n;
+    EncHook hook;
+    int fallback;
+    const char *raw = dyn_body_reply(b, &n, &hook, &fallback);
+    char head[48];
+
+    snprintf(head, sizeof head, "Y%d", (int)hook);
+    park_str(head);
+    if (hook == ENC_HOOK_DECODE) park_put_hex(park_put_doc, NULL, encoding_name_ascii_lowercased(fallback));
+    else park_str(",-");
+    snprintf(head, sizeof head, ",%llu,", (unsigned long long)dyn_body_decode_done(b));
+    park_str(head);
+    park_hex_bytes((const uint8_t *)raw, n);
+}
+
+/* The bodies and cuts `f` names that this document does not hold yet, written before its record. */
+static void park_rows_shared(const Flow *f)
 {
     for (int i = 0; i < f->dyn_n; i++) {
         const DynBody *b = f->dyn[i];
-        char head[24];
 
-        if (!dyn_body_decoded(b)) { park_cross_kind(k, "record program rows body decoding"); continue; }
         if (park_map_get(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(b)))) continue;
         park_map_put(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(b)), ++g_park_body_n);
-        snprintf(head, sizeof head, "y%016llx,", (unsigned long long)dyn_body_digest(b));
         park_open_rec();
-        park_str(head);
-        park_hex_bytes((const uint8_t *)dyn_body_text(b), dyn_body_len(b));
+        if (dyn_body_decoded(b)) {
+            char head[48];
+
+            snprintf(head, sizeof head, "y%016llx,%llu,", (unsigned long long)dyn_body_digest(b),
+                     (unsigned long long)dyn_body_decode_done(b));
+            park_str(head);
+            park_hex_bytes((const uint8_t *)dyn_body_text(b), dyn_body_len(b));
+        } else {
+            park_body_reply_rec(b);
+        }
         g_parked_census.program_bodies++;
     }
     for (int i = 0; i < f->cuts_n; i++) {
@@ -2638,7 +2667,7 @@ static void park_rows_shared(const Flow *f, ParkCrossKinds *k)
     }
 }
 
-/* The member's 'l' record rendered into `out` (left empty), or its gaps: a row whose body, realm or element has no
+/* The member's 'l' record rendered into `out` (left empty), or its gaps: a row whose realm or element has no
    cross-session name. */
 static void park_rec_rows(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
 {
@@ -2651,9 +2680,8 @@ static void park_rec_rows(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
         ParkRow *w = &r.row[i];
         JSContext *realm = f->dyn_realm[i] ? park_realm_of_serial(f->dyn_realm[i]) : NULL;
 
-        w->body = dyn_body_decoded(f->dyn[i]) ? park_map_get(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(f->dyn[i])))
-                                              : 0;
-        DCHECK(w->body || !dyn_body_decoded(f->dyn[i]), "a member's decoded body was not written before its rows");
+        w->body = park_map_get(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(f->dyn[i])));
+        DCHECK(w->body != 0, "a member's body was not written before its rows");
         w->cand = f->dyn_cand[i];
         w->type = f->dyn_type[i];
         w->doc = f->dyn_doc[i] ? world_doc_name(f->dyn_doc[i]) : NULL;
@@ -2663,7 +2691,6 @@ static void park_rec_rows(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
         w->run = f->dyn_run[i];
         w->realm = realm ? JS_BaselineRealmName(realm) : 0;
         w->el = f->dyn_el[i] ? dom_seal_name(lxb_dom_interface_node(f->dyn_el[i])) : 0;
-        if (!w->body) gaps++;
         if (f->dyn_realm[i] && !realm) { park_cross_kind(k, "record program rows realm gone"); gaps++; }
         else if (realm && !w->realm) { park_cross_kind(k, "record program rows realm unnamed"); gaps++; }
         if (f->dyn_el[i] && !w->el) { park_cross_kind(k, "record program rows element unnamed"); gaps++; }
@@ -3044,7 +3071,7 @@ static void park_member_parts(Flow *f, ParkParts *p)
         p->slots = park_heap_slots(f, &p->kinds, &p->slot_head, &p->slot_head_len, &p->slot_chain, &p->slot_count);
     if (f->started) p->reg = park_register(f, &p->kinds, &p->reg_len, &p->standing, &p->standing_n);
     if (p->reg || f->trail) park_register_replies(f, &p->kinds);
-    park_rows_shared(f, &p->kinds);
+    park_rows_shared(f);
     if (f->dyn_n) park_rec_rows(f, &p->kinds, &p->rows_rec);
     if (flow_paid_n(f)) park_rec_paid(f, &p->kinds, &p->paid_rec);
     if (f->trail || f->trail_seen) park_rec_trail(f, &p->kinds, &p->trail_rec);
@@ -4655,7 +4682,7 @@ static char *park_next_text(const char **q, const char *end, bool dash)
 static void park_body_read(const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
 {
     const char *q = p + 1, *t = q;
-    uint64_t digest = 0;
+    uint64_t digest = 0, record;
     size_t len;
     char *text;
     DynBody *b;
@@ -4666,9 +4693,10 @@ static void park_body_read(const char *p, const char *end, ParkRowsIn *in, ColdR
         CHECK(h >= 0, "cold: a 'y' record's digest is not lower-case hex");
         digest = digest << 4 | (uint64_t)h;
     }
-    CHECK(t - q == 16 && t < end && *t == ',' && ((end - t - 1) & 1) == 0,
-          "cold: a 'y' record is not a sixteen-digit digest and whole bytes of text");
-    t++;
+    CHECK(t - q == 16, "cold: a 'y' record's digest is not sixteen digits");
+    record = park_next_u64(&t, end);
+    t = park_comma(t);
+    CHECK(((end - t) & 1) == 0, "cold: a 'y' record's text is not whole bytes of hex");
     len = (size_t)(end - t) / 2;
     text = malloc(len + 1);
     CHECK(text != NULL, "cold: OOM reading a program body");
@@ -4678,10 +4706,70 @@ static void park_body_read(const char *p, const char *end, ParkRowsIn *in, ColdR
         CHECK(hi >= 0 && lo >= 0, "cold: a 'y' record's text is not lower-case hex");
         text[i] = (char)(hi << 4 | lo);
     }
-    b = dyn_body_new(text, len);
+    b = dyn_body_new_decoded(text, len, record);
     free(text);
     CHECK(b != NULL, "cold: OOM rebuilding a program body");
     CHECK(dyn_body_digest(b) == digest, "cold: a 'y' record's text is not the bytes its digest names");
+    if (in->n == in->cap) {
+        in->cap = in->cap ? in->cap * 2 : 16;
+        in->b = realloc(in->b, sizeof *in->b * in->cap);
+        CHECK(in->b != NULL, "cold: OOM holding a resumed document's program bodies");
+    }
+    in->b[in->n++] = b;
+    c->program_bodies++;
+}
+/* Drives `b`'s decode to `record` bytes read, in the stints row_decode runs, when it stands below it: host work no
+   flow's path pays, so it runs in a residency span. The decode is a function of the bytes and the stint unit, so
+   the run reads as the writer's did at that record. */
+static void park_body_decode_to(DynBody *b, uint64_t record)
+{
+    if (dyn_body_decode_done(b) >= record) return;
+    CHECK(!dyn_body_decoded(b), "cold: a park record states more of a decode than its body's ended record");
+    thread_work_residency_begin();
+    while (!dyn_body_decoded(b) && dyn_body_decode_done(b) < record)
+        (void)dyn_body_decode_stint(b, rest_unit_items(REST_UNIT_DECODE_BYTES));
+    thread_work_residency_end();
+    CHECK(dyn_body_decode_done(b) == record, "cold: a park record states a decode record its reply's stints do not end at");
+}
+/* A 'Y' record (park_body_reply_rec), read with CHECK: a body over the reply's bytes, as the store holds them
+   (solver/reply_bytes.h), whose decode is driven to the record. */
+static void park_body_reply_read(JSContext *ctx, const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
+{
+    const char *q = p + 1, *t;
+    EncHook hook = (EncHook)park_field_i64(&q, end, ENC_HOOK_DECODE, ENC_HOOK_UTF8_DECODE_WITHOUT_BOM);
+    char *label = park_next_text(&q, end, true);
+    int fallback = 0;
+    uint64_t record;
+    size_t len;
+    uint8_t *raw;
+    JSValue held;
+    DynBody *b;
+
+    CHECK((hook == ENC_HOOK_DECODE) == (label != NULL), "cold: a 'Y' record's fallback is not its hook's");
+    if (label) {
+        fallback = encoding_lookup(label, strlen(label));
+        CHECK(fallback >= 0, "cold: a 'Y' record's fallback is no encoding's label");
+    }
+    free(label);
+    record = park_next_u64(&q, end);
+    t = park_comma(q);
+    CHECK(((end - t) & 1) == 0, "cold: a 'Y' record's reply is not whole bytes of hex");
+    len = (size_t)(end - t) / 2;
+    CHECK(record <= len, "cold: a 'Y' record's decode read past its reply");
+    raw = malloc(len + 1);
+    CHECK(raw != NULL, "cold: OOM reading a decoding program body's reply");
+    for (size_t i = 0; i < len; i++) {
+        int hi = park_hexval(t[2 * i]), lo = park_hexval(t[2 * i + 1]);
+
+        CHECK(hi >= 0 && lo >= 0, "cold: a 'Y' record's reply is not lower-case hex");
+        raw[i] = (uint8_t)(hi << 4 | lo);
+    }
+    held = reply_bytes_intern(ctx, raw, len);
+    free(raw);
+    CHECK(!JS_IsException(held), "cold: OOM storing a decoding program body's reply");
+    b = dyn_body_read_reply(JS_GetRuntime(ctx), held, hook, fallback);
+    CHECK(b != NULL, "cold: OOM rebuilding a decoding program body");
+    park_body_decode_to(b, record);
     if (in->n == in->cap) {
         in->cap = in->cap ? in->cap * 2 : 16;
         in->b = realloc(in->b, sizeof *in->b * in->cap);
@@ -4885,9 +4973,12 @@ static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in,
     }
     c->paid++;
     free(w.b);
-    /* A body's key is this session's name for the body its ordinal names. */
-    for (int i = 0; i < n; i++)
+    /* A body's key is this session's name for the body its ordinal names. A decode this member paid is one the
+       shared body had read, however far it stood when its record was written. */
+    for (int i = 0; i < n; i++) {
+        if (kind[i] == FLOW_PAID_DECODE_BYTES) park_body_decode_to(in->b[key[i] - 1], amount[i]);
         if (kind[i] != FLOW_PAID_SHEET_UNITS) key[i] = dyn_body_id(in->b[key[i] - 1]);
+    }
     m->paid_n = n; m->paid_kind = kind; m->paid_key = key; m->paid_len = len; m->paid_amount = amount;
 }
 
@@ -6005,6 +6096,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             gaps_next = park_gaps_read(p, end, c);
         } else if (kind == 'y') {
             park_body_read(p, end, &rows_in, c);
+        } else if (kind == 'Y') {
+            park_body_reply_read(ctx, p, end, &rows_in, c);
         } else if (kind == 'z') {
             park_cut_read(p, end, &rows_in, c);
         } else if (kind == 'l') {
