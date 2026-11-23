@@ -151,6 +151,10 @@ typedef enum {
        core/css/css_font_feature_values.h — because the answer is a `CSSFontFeatureValuesMap` and not a
        declaration block. */
     CSSOM_BLOCK_FEATURE_VALUES,
+    /* CSS View Transitions 2 §8.3.1's `@view-transition` body: its two descriptors and nothing else, each
+       value through its own grammar (core/css/css_view_transition_descriptors.h), so an invalid declaration
+       is dropped and an earlier valid one of the same name stands. */
+    CSSOM_BLOCK_VIEW_TRANSITION,
 } CssomBlockContext;
 
 /* CSSOM §6.6's SERIALIZE A CSS DECLARATION BLOCK over the text a backing keeps — the declarations that parsing

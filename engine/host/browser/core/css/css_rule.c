@@ -40,6 +40,7 @@
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_style_sheet.h"
 #include "core/css/css_supports.h"
+#include "core/css/css_view_transition_descriptors.h"
 #include "core/css/media_list.h"
 #include "core/css/media_query.h"
 #include "core/idl_args.h"
@@ -102,7 +103,10 @@ enum { RULE_TYPE_STYLE = 1, RULE_TYPE_IMPORT = 3, RULE_TYPE_MEDIA = 4, RULE_TYPE
           here that is READ rather than inferred from the freeze: CSS Transitions 2 declares no
           `partial interface CSSRule` anywhere in it and no `const unsigned short` at all, so it adds nothing to
           CSSOM §6.4.2's table and a `@starting-style` rule's `type` is that table's own "Otherwise: return 0". */
-       RULE_TYPE_STARTING_STYLE };
+       RULE_TYPE_STARTING_STYLE,
+       /* CSS View Transitions 2 §8.3.3's CSSViewTransitionRule, numberless: that standard adds no
+          `partial interface CSSRule`, so its `type` is 0. */
+       RULE_TYPE_VIEW_TRANSITION };
 
 /* WHERE A RULE MAY SIT IN A STYLE SHEET. A sheet's rules are a PROLOGUE followed by a body, and three standards
    write that prologue between them:
@@ -295,6 +299,14 @@ typedef struct CssRuleData {
        a lazy mint inside a getter would additionally create the baseline object inside whichever flow happened
        to touch it first. (OWNED) */
     JSValue feature_maps;
+    /* CSS View Transitions 2 §8.3.3's sources, each JS_NULL on a rule that is not an `@view-transition`.
+       `view_transition_navigation` is CSS View Transitions 2 §8.3.2's declared keyword, JS_NULL for none.
+       `view_transition_types` is the `[SameObject]` frozen Array `types` answers, minted with the rule and
+       empty for `none` and for no declaration; `view_transition_types_text` is the declared value as
+       serialized, JS_NULL for no declaration, which is what tells those two apart in `cssText`. (OWNED) */
+    JSValue view_transition_navigation;
+    JSValue view_transition_types;
+    JSValue view_transition_types_text;
     uint16_t type;
 } CssRuleData;
 
@@ -306,7 +318,7 @@ static JSClassID g_rule_class;
 enum { PROTO_RULE = 0, PROTO_GROUPING, PROTO_STYLE, PROTO_CONDITION, PROTO_MEDIA, PROTO_SUPPORTS,
        PROTO_CONTAINER, PROTO_IMPORT, PROTO_NAMESPACE, PROTO_FONT_FACE, PROTO_PAGE, PROTO_MARGIN,
        PROTO_KEYFRAMES, PROTO_KEYFRAME, PROTO_LAYER_BLOCK, PROTO_LAYER_STATEMENT, PROTO_PROPERTY,
-       PROTO_STARTING_STYLE, PROTO_FONT_FEATURE_VALUES, PROTO_N };
+       PROTO_STARTING_STYLE, PROTO_FONT_FEATURE_VALUES, PROTO_VIEW_TRANSITION, PROTO_N };
 static JSClassID g_proto_slot[PROTO_N];
 static int g_id_set_font_family = -1;
 static int g_id_set_selector = -1, g_id_set_page_selector = -1, g_id_set_key_text = -1,
@@ -337,6 +349,9 @@ static const uint16_t RULE_VALS[] = {
     (uint16_t)offsetof(CssRuleData, container_conditions),
     (uint16_t)offsetof(CssRuleData, font_family),
     (uint16_t)offsetof(CssRuleData, feature_maps),
+    (uint16_t)offsetof(CssRuleData, view_transition_navigation),
+    (uint16_t)offsetof(CssRuleData, view_transition_types),
+    (uint16_t)offsetof(CssRuleData, view_transition_types_text),
 };
 /* The type is the record's only plain field, so a rebuilt record is valid when it is one of the enum's rows. */
 static bool rule_record_valid(const void *rec)
@@ -344,7 +359,7 @@ static bool rule_record_valid(const void *rec)
     uint16_t t = ((const CssRuleData *)rec)->type;
 
     return (t >= RULE_TYPE_STYLE && t <= RULE_TYPE_FONT_FEATURE_VALUES && t != 2 && t != 11 && t != 13) ||
-           (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_STARTING_STYLE);
+           (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_VIEW_TRANSITION);
 }
 static const CowRecord RULE_REC = { .size = sizeof(CssRuleData), .val_off = RULE_VALS,
                                     .n_val = (int)(sizeof(RULE_VALS) / sizeof(RULE_VALS[0])),
@@ -745,6 +760,9 @@ static JSValue rule_new(JSContext *ctx, int proto_slot, uint16_t type, JSValueCo
        HAS the attributes and happens to have nothing in them, which is a different fact and is what the
        brand-checked getters exist to tell apart. */
     r->feature_maps = type == RULE_TYPE_FONT_FEATURE_VALUES ? feature_maps_array(ctx) : JS_NULL;
+    r->view_transition_navigation = JS_NULL;
+    r->view_transition_types = JS_NULL;
+    r->view_transition_types_text = JS_NULL;
     JS_SetOpaque(obj, r);
     return obj;
 }
@@ -1345,6 +1363,49 @@ static JSValue starting_style_rule_new(JSContext *ctx, JSValueConst parent_style
     return rule_new(ctx, PROTO_STARTING_STYLE, RULE_TYPE_STARTING_STYLE, parent_style_sheet, parent_rule);
 }
 
+/* CSS View Transitions 2 §8.3.3's `types` value: the declared types as a frozen Array, the value a Web IDL
+   `FrozenArray<CSSOMString>` is. */
+static JSValue view_transition_types_array(JSContext *ctx, const CssViewTransitionTypes *types)
+{
+    JSValue a = JS_NewArray(ctx);
+    unsigned i;
+
+    CHECK(!JS_IsException(a), "cssom: an `@view-transition` rule's types list could not be allocated");
+    for (i = 0; i < types->n; i++) rule_array_set(ctx, a, i, JS_NewString(ctx, types->v[i]));
+    CHECK(idl_freeze_array(ctx, a) == 0, "cssom: an `@view-transition` rule's types list could not be frozen");
+    return a;
+}
+
+/* A CSS View Transitions 2 §8.3.3 CSSViewTransitionRule over the `@view-transition` body, which the parse
+   serialized under CSSOM_BLOCK_VIEW_TRANSITION, so `block_text` holds only valid declarations of
+   CSS View Transitions 2 §8.3.1's two descriptors. The interface has no `style`, so, as for CSSPropertyRule,
+   each descriptor is read once into the field its attribute answers from, and nothing in the body can make
+   the rule invalid. */
+static JSValue view_transition_rule_new(JSContext *ctx, JSValueConst parent_style_sheet, JSValueConst parent_rule,
+                                        const char *block_text)
+{
+    CssViewTransitionTypes types = { NULL, 0 };
+    size_t bl = strlen(block_text);
+    char *navigation = cssom_declared_descriptor_value(block_text, bl, "navigation", CSSOM_BLOCK_VIEW_TRANSITION);
+    char *types_text = cssom_declared_descriptor_value(block_text, bl, "types", CSSOM_BLOCK_VIEW_TRANSITION);
+    JSValue obj;
+    bool parsed = true;
+
+    if (types_text) parsed = css_view_transition_types(types_text, strlen(types_text), &types);
+    DCHECK(parsed, "an `@view-transition` rule's stored `types` value is not its own grammar's serialization — the "
+                   "block collected it through that grammar, so the re-parse of what it wrote must match");
+    obj = rule_new(ctx, PROTO_VIEW_TRANSITION, RULE_TYPE_VIEW_TRANSITION, parent_style_sheet, parent_rule);
+    if (!JS_IsException(obj)) {
+        rule_set(ctx, obj, view_transition_navigation, navigation ? JS_NewString(ctx, navigation) : JS_NULL);
+        rule_set(ctx, obj, view_transition_types_text, types_text ? JS_NewString(ctx, types_text) : JS_NULL);
+        rule_set(ctx, obj, view_transition_types, view_transition_types_array(ctx, &types));
+    }
+    css_view_transition_types_free(&types);
+    free(navigation);
+    free(types_text);
+    return obj;
+}
+
 /* THE `<custom-property-name>`s AN `@property` AT-RULE DECLARES, as the Array the record holds. It is an Array
    for the reason every other collection on this record is one — it has to park to the IDB cold tier and fork per
    flow, which a malloc'd list of pointers cannot (css_rule.h). It is NOT frozen the way CSS Cascade 5 §8.2's
@@ -1827,6 +1888,17 @@ static JSValue rule_from_parse(RuleBuild *b, const CssomRule *pr, JSValueConst p
         return pr->has_block && !pr->prelude[0] ? starting_style_rule_new(b->ctx, b->sheet, parent_rule)
                                                 : JS_UNDEFINED;
     }
+    /* CSS View Transitions 2 §8.3.1's syntax is `@view-transition { <declaration-list> }`: a block and no
+       prelude, so `@view-transition foo { }` and `@view-transition;` fail its grammar and CSS Syntax 3 §8
+       drops them. Its note admits it inside a conditional group rule; inside a style rule it is no nested
+       group rule (CSS Nesting 1 §3.3 admits only at-rules whose bodies hold style rules) and is dropped. */
+    if (strcmp(at, "view-transition") == 0) {
+        DCHECK(pr->prelude != NULL && (!pr->has_block || pr->block != NULL),
+               "an `@view-transition` rule reached the builder without the prelude or the descriptor block the "
+               "parse reports for every at-rule with a body");
+        if (!pr->has_block || pr->prelude[0] || !JS_IsNull(rule_nesting_parent(parent_rule))) return JS_UNDEFINED;
+        return view_transition_rule_new(b->ctx, b->sheet, parent_rule, pr->block);
+    }
     /* CSS Cascade 5 §2 makes `@import` a STATEMENT at-rule terminated by a semicolon, so `@import url(x) {}` is
        an at-rule whose grammar failed and CSS Syntax DROPS it. It is dropped HERE and not asserted against,
        because the shape reaches this file from the PAGE: lexbor parses an at-rule it does not know as
@@ -2021,8 +2093,6 @@ static const struct {
     { "scope",              "CSSScopeRule",
       "CSS Cascade 6 §4.1 \"The CSSScopeRule interface\" — no CSSOM §6.4.2 type number at all (that table is frozen, "
       "so its `type` is 0, like the CSSLayer*, CSSProperty and CSSContainer rules already built)" },
-    { "view-transition",    "CSSViewTransitionRule",
-      "CSS View Transitions 2 §8.3.3 \"Accessing the @view-transition rule using CSSOM\"" },
 };
 
 /* The crash that names what to build: the at-rule the page shipped, its interface and the clause declaring it.
@@ -2042,7 +2112,9 @@ static void rule_unbuilt_fail(const char *name)
     "CSSFontFaceRule, CSS Animations 1 §6.2's CSSKeyframeRule and CSS Animations 1 §6.3's CSSKeyframesRule, "      \
     "CSS Cascade 5 §8.1's CSSLayerBlockRule and CSS Cascade 5 §8.2's CSSLayerStatementRule, " \
     "CSS Properties and Values API 1 §6.1's "    \
-    "CSSPropertyRule and CSS Fonts 4 §12.2's CSSFontFeatureValuesRule are built. The interface to build is %s — %s. %s"
+    "CSSPropertyRule, CSS Fonts 4 §12.2's CSSFontFeatureValuesRule, CSS Transitions 2 §3.3.1's "                  \
+    "CSSStartingStyleRule and CSS View Transitions 2 §8.3.3's CSSViewTransitionRule are built. The interface to " \
+    "build is %s — %s. %s"
 
     static const char ACT_BUILD[] =
         "Mint it in rule_from_parse and strike its row off RULE_UNBUILT in the SAME diff — the second of this "
@@ -3314,6 +3386,36 @@ static bool margin_rule_serialize(JSContext *ctx, const CssRuleData *r, RBuf *ou
     return ok;
 }
 
+/* CSS View Transitions 2 §8.3.3 states no serialization and CSSOM §6.4's list has no arm for this rule, so it
+   is derived from the shape CSS Properties and Values API 1 §6.1 states for its descriptor rule: the
+   at-keyword, `{ `, each declared descriptor as `name: value; ` in the order the specification defines
+   them (CSS View Transitions 2 §8.3.2's `navigation`, then CSS View Transitions 2 §9.4's `types`), and `}`.
+   css/css-view-transitions/navigation/at-rule-cssom.html pins `@view-transition { }` and
+   `@view-transition { navigation: auto; }` byte for byte. */
+static bool view_transition_rule_serialize(JSContext *ctx, const CssRuleData *r, RBuf *out)
+{
+    char *navigation = rule_opt_text(ctx, r->view_transition_navigation);
+    char *types = rule_opt_text(ctx, r->view_transition_types_text);
+
+    DCHECK(JS_IsArray(r->view_transition_types),
+           "an `@view-transition` rule carries no `types` list — its one creator mints one on every such rule");
+    rbuf_add(out, "@view-transition { ");
+    if (navigation) {
+        rbuf_add(out, "navigation: ");
+        rbuf_add(out, navigation);
+        rbuf_add(out, "; ");
+    }
+    if (types) {
+        rbuf_add(out, "types: ");
+        rbuf_add(out, types);
+        rbuf_add(out, "; ");
+    }
+    rbuf_add(out, "}");
+    free(navigation);
+    free(types);
+    return true;
+}
+
 static bool rule_serialize(JSContext *ctx, JSValueConst rule, RBuf *out)
 {
     const CssRuleData *r = rule_of(rule);
@@ -3336,6 +3438,7 @@ static bool rule_serialize(JSContext *ctx, JSValueConst rule, RBuf *out)
     case RULE_TYPE_PROPERTY:        return property_rule_serialize(ctx, r, out);
     case RULE_TYPE_STARTING_STYLE:  return starting_style_rule_serialize(ctx, rule, out);
     case RULE_TYPE_FONT_FEATURE_VALUES: return font_feature_values_rule_serialize(ctx, r, out);
+    case RULE_TYPE_VIEW_TRANSITION: return view_transition_rule_serialize(ctx, r, out);
     default:
         DCHECK(r->type == RULE_TYPE_STYLE, "CSSOM §6.4's serialize a CSS rule met a rule type it has no arm for");
         return style_rule_serialize(ctx, r, rule, out);
@@ -3355,6 +3458,7 @@ enum { CR_PARENT_RULE = 0, CR_PARENT_STYLE_SHEET, CR_TYPE, CR_CSS_TEXT, CR_SELEC
           only in WHICH index of the rule's map list they read, and that index is the attribute's own position
           in `FEATURE_MAPS`, so a magic apiece would be six identical bodies whose one difference a table
           already states. The index is carried as `magic - CR_FEATURE_MAP_0`. */
+       CR_VIEW_TRANSITION_NAVIGATION, CR_VIEW_TRANSITION_TYPES,
        CR_FONT_FAMILY, CR_FEATURE_MAP_0 };
 
 /* CSSOM §6.4.5's `[SameObject] cssRules` and CSS Animations §6.3.2's, which are one read of one Array. The
@@ -3684,6 +3788,19 @@ static JSValue js_rule_get(JSContext *ctx, JSValueConst this_val, int magic)
        fontFamily`, with no `readonly`), and `css/cssom/CSSFontFeatureValuesRule.html` round-trips it, so the
        setter below is a real one and not a specified no-effect. What is stored is the CANONICAL serialization
        CSS Fonts 4 §6.9.1's `<font-family-name>#` produced, which is what makes a read after a write re-parse. */
+    /* CSS View Transitions 2 §8.3.3: "The navigation getter step is to return the value of the corresponding
+       navigation descriptor if one exists, otherwise the empty string." */
+    case CR_VIEW_TRANSITION_NAVIGATION:
+        r = rule_here_typed(ctx, this_val, RULE_TYPE_VIEW_TRANSITION, "CSSViewTransitionRule");
+        if (!r) return JS_EXCEPTION;
+        return JS_IsNull(r->view_transition_navigation) ? JS_NewString(ctx, "")
+                                                        : JS_DupValue(ctx, r->view_transition_navigation);
+    /* CSS View Transitions 2 §8.3.3's `[SameObject] readonly attribute FrozenArray<CSSOMString> types`: "the
+       value of the corresponding types descriptor if one exists, otherwise an empty list" — the record's frozen
+       Array, which is empty for `none` too, since CSS View Transitions 2 §9.4's `none` sets no types. */
+    case CR_VIEW_TRANSITION_TYPES:
+        r = rule_here_typed(ctx, this_val, RULE_TYPE_VIEW_TRANSITION, "CSSViewTransitionRule");
+        return r ? JS_DupValue(ctx, r->view_transition_types) : JS_EXCEPTION;
     case CR_FONT_FAMILY:
         r = rule_here_typed(ctx, this_val, RULE_TYPE_FONT_FEATURE_VALUES, "CSSFontFeatureValuesRule");
         return r ? JS_DupValue(ctx, r->font_family) : JS_EXCEPTION;
@@ -4738,6 +4855,15 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        an element only through §6.8 "Alternates and swashes: the font-variant-alternates property", at font
        feature resolution, below the cascade. */
     if (r->type == RULE_TYPE_FONT_FEATURE_VALUES) return true;
+    /* An `@view-transition` has no selector and styles no element: CSS View Transitions 2 §8.3.1 makes it the
+       document's opt-in to cross-document view transitions.
+       Named residual: not covered is CSS View Transitions 2 §12.3 "Resolving the @view-transition rule" (the
+       last such rule in the document) and CSS View Transitions 2 §12.5.1.3 "Update the opt-in flag to reflect
+       the current state". The next diff
+       builds them with the ViewTransition interface whose cross-document setup reads them. Their absence shows
+       as a same-origin navigation from a document whose last rule says `navigation: auto` revealing the new
+       document with a null `PageRevealEvent.viewTransition`. */
+    if (r->type == RULE_TYPE_VIEW_TRANSITION) return true;
     /* A CSS Cascade 5 §6.4.4.2 `@layer` STATEMENT CONTRIBUTES ONLY TO THE ORDER, which is the whole of what the
        at-rule is for: CSS Cascade 5 §6.4.1 "Declaring Cascade Layers" lists it as "declaring a named layer
        without assigning any rules", so there is nothing inside it for a selector to match and nothing to emit.
@@ -5244,6 +5370,7 @@ void css_rule_init(JSContext *ctx)
     RULE_PROTO_SLOT(ctx, PROTO_STARTING_STYLE, "CSS Transitions 2 §3.3.1 CSSStartingStyleRule.prototype");
     RULE_PROTO_SLOT(ctx, PROTO_FONT_FEATURE_VALUES,
                     "CSS Fonts 4 §12.2 CSSFontFeatureValuesRule.prototype");
+    RULE_PROTO_SLOT(ctx, PROTO_VIEW_TRANSITION, "CSS View Transitions 2 §8.3.3 CSSViewTransitionRule.prototype");
     g_id_set_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_selector, 0);
     g_id_set_page_selector = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_page_selector, 0);
     g_id_set_key_text = idl_setter_id(ctx, IDL_DOMSTRING, false, js_rule_set_key_text, 0);
@@ -5282,7 +5409,7 @@ void css_rule_install_proto(JSContext *ctx)
     JSValue base, grouping, style, condition, media, supports, container, import_rule, ns, font_face, page,
             margin;
     JSValue keyframes, keyframe, layer_block, layer_statement, property_rule, starting_style;
-    JSValue font_feature_values;
+    JSValue font_feature_values, view_transition;
 
     DCHECK(g_rule_class != 0, "a realm asked for the rule prototypes before the interfaces existed");
 
@@ -5513,7 +5640,16 @@ void css_rule_install_proto(JSContext *ctx)
                                  CR_FEATURE_MAP_0 + (int)i, -1);
     }
 
+    /* CSS View Transitions 2 §8.3.3's CSSViewTransitionRule.prototype — `interface CSSViewTransitionRule :
+       CSSRule` with two readonly attributes and no `style`. */
+    view_transition = JS_NewObjectProto(ctx, base);
+    CHECK(!JS_IsException(view_transition), "CSSViewTransitionRule.prototype could not be allocated");
+    idl_interface_tag(ctx, view_transition, "CSSViewTransitionRule");
+    idl_install_accessor(ctx, view_transition, "navigation", js_rule_get, CR_VIEW_TRANSITION_NAVIGATION, -1);
+    idl_install_accessor(ctx, view_transition, "types", js_rule_get, CR_VIEW_TRANSITION_TYPES, -1);
+
     /* Each into the realm's own slot, which asserts on its own that this install ran once in this realm. */
+    realm_value_set(ctx, g_proto_slot[PROTO_VIEW_TRANSITION], view_transition);
     realm_value_set(ctx, g_proto_slot[PROTO_FONT_FEATURE_VALUES], font_feature_values);
     realm_value_set(ctx, g_proto_slot[PROTO_PROPERTY], property_rule);
     realm_value_set(ctx, g_proto_slot[PROTO_STARTING_STYLE], starting_style);
@@ -5587,6 +5723,8 @@ void css_rule_install(JSContext *ctx, JSValueConst global)
            reason — that one holds real child rules and declares its own accessors for them — and the pair is
            why `rule_type_has_child_rules` and `rule_type_is_grouping` are two predicates. */
         { "CSSFontFeatureValuesRule", PROTO_FONT_FEATURE_VALUES, 0 },
+        /* CSS View Transitions 2 §8.3.3 declares `interface CSSViewTransitionRule : CSSRule` — index 0. */
+        { "CSSViewTransitionRule",    PROTO_VIEW_TRANSITION,     0 },
     };
     JSValue iface[sizeof(IFACES) / sizeof(IFACES[0])];
     unsigned i, n = sizeof(IFACES) / sizeof(IFACES[0]);

@@ -131,6 +131,7 @@
 #include "core/css/css_background_shorthand.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_var.h"   /* css-variables-1 §3's var(), for the parse-time rule below */
+#include "core/css/css_view_transition_descriptors.h"
 #include "core/timing/thread_work.h"
 #include "core/css/css_color.h"
 #include "core/css/css_style_declaration.h"
@@ -895,6 +896,11 @@ static bool cssd_block_admits(CssomBlockContext context, const char *name, bool 
            definition a name that IS a descriptor takes, and answering both from one arm is the predicate
            CLAUDE.md warns is decided by the stricter of its two questions. */
         return true;
+    case CSSOM_BLOCK_VIEW_TRANSITION:
+        /* Only the rule's two descriptors, and never one carrying `!important`: CSS Syntax 3 §7.1 gives the
+           flag meaning only for property declarations, and css/css-view-transitions/navigation/
+           at-rule-cssom.html pins `navigation: none !important` as a declaration that fails to parse. */
+        return !important && css_view_transition_descriptor(name);
     default:
         DCHECK(context == CSSOM_BLOCK_UNRESTRICTED,
                "a declaration block was collected in a context css_style_declaration.h does not declare — the "
@@ -912,6 +918,12 @@ static bool cssd_block_is_descriptor_body(CssomBlockContext context)
 {
     return context == CSSOM_BLOCK_FONT_FACE;
 }
+
+/* Does this block declare an at-rule's descriptors, read back by `cssom_declared_descriptor_value`? Wider than
+   the question above, which is which value definition the font names take. A macro, because its one reader
+   is a DCHECK, which release compiles to an unevaluated operand. */
+#define CSSD_BLOCK_DECLARES_DESCRIPTORS(context_) \
+    (cssd_block_is_descriptor_body(context_) || (context_) == CSSOM_BLOCK_VIEW_TRANSITION)
 
 /* Whether shorthand `name` = `value` leaves its longhands a pending value, resolved at computed-value time:
    a value with an arbitrary substitution function (css-values-5 "Substitution in Shorthand Properties"), or a
@@ -945,7 +957,7 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
        the value the page wrote would be gone, and `all: 1` would expand over every property in the registry.
        The name and the value arrive as the page's own spellings (see cssd_decl_take's first arm) and are
        collected verbatim, which is the whole of what this context means. */
-    if (d->context == CSSOM_BLOCK_FEATURE_VALUES) {
+    if (d->context == CSSOM_BLOCK_FEATURE_VALUES || d->context == CSSOM_BLOCK_VIEW_TRANSITION) {
         cssd_decls_collect(d, name, value ? cssd_strdup(value) : NULL, important);
         return;
     }
@@ -1081,6 +1093,23 @@ static bool cssd_decl_take(const lxb_css_rule_declaration_t *d, const char *text
     }
     name = cssd_decl_name(d);
     if (!name) return false;                       /* lexbor has no id for the property either */
+    /* CSS View Transitions 2 §8.3.1's descriptors, ahead of every property arm: the name is folded as a
+       descriptor name is (ASCII case-insensitively), and the value is the page's own span through the
+       descriptor's grammar, NULL being a declaration that is ignored. */
+    if (context == CSSOM_BLOCK_VIEW_TRANSITION) {
+        char *raw;
+        size_t i;
+
+        for (i = 0; name[i]; i++)
+            if (name[i] >= 'A' && name[i] <= 'Z') name[i] = (char)(name[i] - 'A' + 'a');
+        raw = css_view_transition_descriptor(name) ? cssd_decl_source_value(d, text, len) : NULL;
+        value = raw ? css_view_transition_descriptor_value(name, raw, strlen(raw)) : NULL;
+        free(raw);
+        if (!value) { free(name); return false; }
+        *pname = name;
+        *pvalue = value;
+        return true;
+    }
     /* css-fonts-4 §2.1 "Font family: the font-family property", AHEAD OF LEXBOR ON THE READ PATH TOO.
        `cssom_parse_a_css_value` takes this grammar back from the registry for every WRITE, and this is the
        same branch for every READ — a `style=""` attribute, a style rule's block, an `@font-face` descriptor
@@ -1324,7 +1353,7 @@ char *cssom_declared_descriptor_value(const char *text, size_t len, const char *
     char *out;
 
     DCHECK(g_ready, "a descriptor block was read before cssom_init built the parser it goes through");
-    DCHECK(name != NULL && cssd_block_is_descriptor_body(context),
+    DCHECK(name != NULL && CSSD_BLOCK_DECLARES_DESCRIPTORS(context),
            "a descriptor was asked of no name, or of a block whose context declares properties");
     d.context = context;
     cssd_decls_from_text(text, len, &d);
@@ -2293,6 +2322,8 @@ bool cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud)
                                                     ? CSSOM_BLOCK_FEATURE_VALUES
                                                     : strcmp(out.at_name, "font-face") == 0
                                                         ? CSSOM_BLOCK_FONT_FACE
+                                                    : strcmp(out.at_name, "view-transition") == 0
+                                                        ? CSSOM_BLOCK_VIEW_TRANSITION
                                                         : CSSOM_BLOCK_UNRESTRICTED);
                 out.block = block ? block : "";
             }
