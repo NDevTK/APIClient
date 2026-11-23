@@ -15854,13 +15854,17 @@ static int engine_sale_release(Flow *tail) {
     SALE_STEP(funded, "pending_stand_ins", stand_ins = pending_stand_ins(tail->pending));
     /* What the release leaves counted is where a cycle the member alone held now is: the scope notes it, above
        the generation the member last forked at, and owes a collection over that neighbourhood (quickjs.h). */
+    /* A scope's notes are storage its releases grow, which only a funded sale has: one without a block releases
+       unscoped, and the cycles the member alone held are the whole heap's collection's, which it owes. */
     SALE_STEP(funded, "the bulk release", {
-        JS_GCReleaseScopeBegin(JS_GetRuntime(g_sess_ctx), tail->delta ? cow_delta_fork_gen(tail->delta) : 0);
+        if (funded)
+            JS_GCReleaseScopeBegin(JS_GetRuntime(g_sess_ctx), tail->delta ? cow_delta_fork_gen(tail->delta) : 0);
         flow_release_bulk(g_sess_ctx, tail);
         /* With the member's own references given back, what its bytes built that anything else still names is
            read back as itself (JS_FlowGraphSettle); the rest is let go inside the scope, which owes its cycles. */
         if (tail->sold) g_sold_named += JS_FlowGraphSettle(g_sess_ctx, tail->sold->g);
-        JS_GCReleaseScopeEnd(JS_GetRuntime(g_sess_ctx));
+        if (funded) JS_GCReleaseScopeEnd(JS_GetRuntime(g_sess_ctx));
+        else JS_GCOwe(JS_GetRuntime(g_sess_ctx));
     });
     SALE_STEP(funded, "flow_sale_end", flow_sale_end(tail, stand_ins));
     g_flows_sold++;
