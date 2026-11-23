@@ -549,11 +549,13 @@ typedef struct Flow {
        is set (the call still to build). */
     int orphan_argc;
     /* The orphan take this flow rests inside (quickjs.h's JS_OrphanWalkNew), owned, NULL when none is open, with the
-       function-object generation it began at. Rebuilt by the next
+       function-object generation it began at and the path coordinate its world's reach was fed at
+       (engine_clock_coord), which a stint does not move. Rebuilt by the next
        ask rather than copied, so an arm and a cold rebuild start none; released with the bulk (flow.c's
        flow_release_bulk). */
     JSOrphanWalk *orphan_walk;
     uint32_t orphan_walk_gen;
+    int64_t orphan_walk_coord;
     /* The listener act walk this flow rests inside (core/events/listener_act.h), owned, NULL when none is open:
        one resting between two stints, which flow_step resumes before anything else, or a done one recording that
        its realm's acts answered none at this boundary, which engine.c's engine_acts_offer consumes. Not copied to

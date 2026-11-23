@@ -101,8 +101,8 @@ typedef enum {
     THREAD_WORK_CSS_PARSE,      /* bytes a style sheet parse tokenized (core/css/css_style_declaration.c) */
     THREAD_WORK_XML_PARSE,      /* bytes an XML parse step consumed (core/xml/xml_parse.c's xml_parse_step) */
     THREAD_WORK_CONSTRAINT,     /* a path-constraint key asked (solver/concolic.c's cons_ask_charge) */
-    THREAD_WORK_ORPHAN_WALK,    /* entries and lists an orphan take read (solver/engine.c's engine_orphan_take),
-                                   in an analysis span */
+    THREAD_WORK_ORPHAN_WALK,    /* entries and lists an orphan take read and objects its world's reach marked
+                                   (solver/engine.c's engine_orphan_take), in an analysis span */
     THREAD_WORK_INTL,           /* an Intl host question's bytes (core/intl/intl_host.h) */
     THREAD_WORK_LAYOUT_BOX,     /* a §9.4.1 question body run, charged per question answered (layout_job.c) */
     THREAD_WORK_LAYOUT_LINE,    /* a line box fill or intrinsic run's items taken (layout_job.c's spends) */

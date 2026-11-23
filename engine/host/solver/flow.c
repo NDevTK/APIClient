@@ -3923,7 +3923,7 @@ void flow_rebuild_begin(Flow *f) {
     f->replies_landed = 0; f->timers_at_step_end = -1;
     f->spin_row = 0; f->last_compiled = -1;
     f->dispatch_due = 0; f->call_pos = 0; f->orphan_argc = 0;
-    f->orphan_walk_gen = 0;
+    f->orphan_walk_gen = 0; f->orphan_walk_coord = 0;
     free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
     free(f->env_slots); free(f->env_slot_names);
     f->assumed_reads = 0; f->assumed_read_names = NULL; f->assumed_read_at = NULL;

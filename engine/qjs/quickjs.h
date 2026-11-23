@@ -3752,13 +3752,19 @@ JS_EXTERN int      JS_FlowIsProgram(const JSValue *flow);
    body per take, because its consumer turns each into a flow. A take is a resting pass: `New` begins it over the
    running timeline's chain and counts a walk; each `Step` reads at most `budget` index entries and lists (adding
    them to `*read`'s fresh count) and answers -1 when the take is not over, 1 when it ended handing a body to
-   `visit`, 0 when it ended with none. Between two steps the runtime may run anything, the asking flow's code
-   included: a closure built behind the cursor waits for the next take, and a best that died or was entered
-   restarts the walk. `visit` must not allocate; `fn` is borrowed. `Free` ends a take, finished or not (an
+   `visit`, 0 when it ended with none. A body is a candidate only through a closure `reach` marked: the running
+   flow's world (JS_FlowMark*, fed by the caller, owned by the take), which the first steps walk to its end before
+   any list is read, so the set is a function of the flow's path and not of what other flows keep alive. Between
+   two steps the runtime may run anything: other flows' code, which a closure of this world outlives, and a
+   closure built behind the cursor waits for the next take; a best that died or was entered restarts the walk.
+   When the asking flow itself ran since, the caller begins the take again over a new reach (`Restart`, one ask
+   and one walk still). `visit` must not allocate; `fn` is borrowed. `Free` ends a take, finished or not (an
    unfinished one counts as abandoned, JSOrphanWalkCost). */
 typedef void JSOrphanVisitFn(JSContext *ctx, JSValueConst fn, int arg_count, void *opaque);
 typedef struct JSOrphanWalk JSOrphanWalk;
-JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx);
+typedef struct JSFlowMark JSFlowMark;
+JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach);
+JS_EXTERN void     JS_OrphanWalkRestart(JSContext *ctx, JSOrphanWalk *w, JSFlowMark *reach);
 JS_EXTERN int      JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
                                      JSOrphanVisitFn *visit, void *opaque);
 JS_EXTERN void     JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w);
@@ -3799,6 +3805,8 @@ typedef struct {
     uint64_t abandoned;        /* walks freed before they ended */
     uint64_t open;             /* walks begun and neither ended nor freed: a gauge, so `walks` is the sum of
                                   `open`, `abandoned` and the walks that ended */
+    uint64_t restarts;         /* walks begun again because the world they read ran (JS_OrphanWalkRestart) */
+    uint64_t reached;          /* objects the walks' reaches of the running world marked, restarts included */
 } JSOrphanWalkCost;
 JS_EXTERN JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt);
 /* HOW MANY OF THAT WALK'S TAKES CAME FROM ITS PREFERRED PASS — a body whose source resolved a network door's own
@@ -4173,6 +4181,23 @@ JS_EXTERN void JS_FlowReachValue(JSValueConst v);
 JS_EXTERN void JS_FlowReachFrame(JSValue *frame);
 JS_EXTERN void JS_FlowReachParked(void *parked);
 JS_EXTERN void JS_FlowReachEnd(JSFlowReach *out);
+/* A world's reach: every GC object reachable from the roots a host feeds, over the collector's own edges
+   (mark_children), walked in stints that may rest between them. Unlike JS_FlowReach it stops at nothing and keeps
+   its visited set until freed, so `Reached` answers whether an object belongs to the fed world. Roots are fed
+   after `New` and before the first `Step`: a value, a suspended frame (a JS_FlowNew or JS_FlowClone handle), a
+   parked ring, the runtime's own parks (the switched-in flow's) or a realm. Each `Step` marks at most `budget`
+   objects, adds them to `*read`'s fresh count, and answers true once nothing is left to mark. The answer describes
+   the world as it stood at the feed, so the caller begins again when anything of that world ran since, and an
+   object of it cannot be freed meanwhile. Host memory; a refused growth is fatal. */
+JS_EXTERN JSFlowMark *JS_FlowMarkNew(JSRuntime *rt);
+JS_EXTERN void JS_FlowMarkValue(JSFlowMark *m, JSValueConst v);
+JS_EXTERN void JS_FlowMarkFrame(JSFlowMark *m, void *frame);
+JS_EXTERN void JS_FlowMarkParked(JSFlowMark *m, void *parked);
+JS_EXTERN void JS_FlowMarkRuntimeParks(JSFlowMark *m);
+JS_EXTERN void JS_FlowMarkRealm(JSFlowMark *m, JSContext *realm);
+JS_EXTERN bool JS_FlowMarkStep(JSFlowMark *m, uint64_t budget, uint64_t *read);
+JS_EXTERN bool JS_FlowMarkReached(const JSFlowMark *m, JSValueConst v);
+JS_EXTERN void JS_FlowMarkFree(JSFlowMark *m);
 /* The live JS objects by birth: gen 0 (baseline, named across a session boundary by what made it) and born
    since (a serialized frontier writes each once), with the census's own byte estimate. A walk of the GC list. */
 JS_EXTERN void JS_FlowGenCensus(JSRuntime *rt, long *gen0_objs, long *gen0_bytes, long *born_objs, long *born_bytes);

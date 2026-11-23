@@ -8553,6 +8553,33 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
 static int engine_orphan_take(JSContext *ctx, Flow *f);
 static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int argc, int n);
 
+static void world_reach_value(FlowRootKind k, JSValueConst v, void *arg) { (void)k; JS_FlowMarkValue(arg, v); }
+static void world_reach_frame(FlowRootKind k, void *frame, void *arg) { (void)k; JS_FlowMarkFrame(arg, frame); }
+static void world_reach_parked(FlowRootKind k, void *ring, void *arg) { (void)k; JS_FlowMarkParked(arg, ring); }
+static void world_reach_realm(FlowRootKind k, JSContext *realm, void *arg) { (void)k; JS_FlowMarkRealm(arg, realm); }
+static const FlowRootVisit world_reach_visit = { world_reach_value, world_reach_frame, world_reach_parked,
+                                                 world_reach_realm };
+
+/* The running flow's world, fed to its orphan take's reach (quickjs.h's JS_FlowMark*): the session's document
+   realm, the roots the flow holds itself (flow_roots_each) and its selected agent's parks, which are in the
+   runtime while it is switched in. Its COW delta and DOM head are installed, so the heap the walk reads is this
+   flow's; child realms, listeners and timers are reached through it. Answers the reach, owned by the caller.
+   Named residual. Not covered: holders of this world outside the graph that no realm marks: a top-level
+   traversable the path opened and holds no reference to, and a document record a flow created (owned by its COW
+   delta, core/dom/document.c), whose counted references are no edge. Next diff builds: those holders fed as roots
+   through an enumeration of the delta's world-side records. Absence shows as: a handler stored only on such a
+   window or document record never taken while the realm's own handlers are. */
+static JSFlowMark *engine_world_reach(JSContext *ctx, const Flow *f) {
+    JSFlowMark *m = JS_FlowMarkNew(JS_GetRuntime(ctx));
+
+    DCHECK(flow_running() == f && g_sess_ctx != NULL,
+           "a world's reach was fed for a flow that is not switched in, or outside a session");
+    JS_FlowMarkRealm(m, g_sess_ctx);
+    flow_roots_each(f, &world_reach_visit, m);
+    JS_FlowMarkRuntimeParks(m);
+    return m;
+}
+
 static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     uint32_t gen = JS_OrphanGen(JS_GetRuntime(ctx));
 
@@ -8599,8 +8626,9 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        the same generation (seeding a flow creates no function object), so recording it after a successful take
        would declare a heap of untaken orphans empty for the session. It records the generation the walk began at,
        so a closure built while the walk rested moves the next ask past it. */
-    f->orphan_walk = JS_OrphanWalkNew(ctx);
+    f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f));
     f->orphan_walk_gen = gen;
+    f->orphan_walk_coord = engine_clock_coord();
     return engine_orphan_take(ctx, f);
 }
 
@@ -8616,15 +8644,20 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    span and retires nothing on the flow's clock, as a memo answer retires nothing: a member the cold tier rebuilt is
    handed its body by a route and never walks, and the two must reach its moves at the same path work. Its charge
    still offers the host its turn.
-   Named residual. Not covered: a dead closure of this timeline the collector has not freed is still seen. Next diff
-   builds: the index pruned at a closure's death on this path. Absence shows as: two slice twins of one member of a
-   drained document taking different bodies at one ask, or a rebuilt member's take leaving its recorded path. */
+   A body is a candidate only through a closure the flow's own world reaches (engine_world_reach), not one another
+   flow's reference keeps alive, so the candidate set is a function of the path. A flow that ran between two stints
+   moved its coordinate and may have changed what it reaches, so the take begins again over a new reach. */
 static int engine_orphan_take(JSContext *ctx, Flow *f) {
     OrphanTake t = { JS_UNDEFINED, 0, 0 };
     const uint64_t unit = rest_unit_items(REST_UNIT_ORPHAN_ENTRIES);
     int took;
 
     DCHECK(flow_running() == f && f->orphan_walk != NULL, "an orphan take's stint ran outside its flow");
+    if (engine_clock_coord() != f->orphan_walk_coord) {
+        JS_OrphanWalkRestart(ctx, f->orphan_walk, engine_world_reach(ctx, f));
+        f->orphan_walk_gen = JS_OrphanGen(JS_GetRuntime(ctx));
+        f->orphan_walk_coord = engine_clock_coord();
+    }
     for (;;) {
         uint64_t read = 0;
         ThreadWorkSpan span;
@@ -8636,6 +8669,10 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         thread_work_end(&span, THREAD_WORK_ORPHAN_WALK, read);
         thread_work_charge(THREAD_WORK_ORPHAN_WALK, read);
         thread_work_analysis_end(&search);
+        DCHECKF(engine_clock_coord() == f->orphan_walk_coord,
+                "an orphan take's stint moved its flow's path coordinate from %lld to %lld — the stint runs in an "
+                "analysis span, and the take's restart test reads the coordinate as the world's having run",
+                (long long)f->orphan_walk_coord, (long long)engine_clock_coord());
         if (took >= 0) break;
         if (JS_FlowCompileOffer()) return ORPHAN_STEP_RESTED;
     }
@@ -8797,13 +8834,12 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
     recorded = decide_arrival_recorded(ORPHAN_SEED_WHY, orphan_member_key(hash, doc));
     claimant = f->orphan_want && JS_IsUndefined(f->orphan_claim_fn) && f->orphan_chain[f->orphan_claim_at] == hash &&
                f->orphan_chain_doc[f->orphan_claim_at] == doc;
-    /* A rebuilt member below its parked coordinate re-executes its recorded path, so its take hands the body its
-       recording took unless the two candidate sets differ. */
-    if (recorded == 1 && !claimant && flow_in_prefix(f))
-        DFAIL("a rebuilt member's orphan take handed another body than its recording took at this ask: the take reads "
-              "a closure's liveness, which another flow's reference extends past its death on this path, so a body "
-              "whose closure the replay built and freed before the ask had a live closure in the recording. Build: "
-              "the index pruned at a closure's death on this path (engine_orphan_take's residual)");
+    /* A rebuilt member below its parked coordinate re-executes its recorded path, and the take's candidates are a
+       function of the path (engine_world_reach), so its take hands the body its recording took. */
+    DCHECK(!(recorded == 1 && !claimant && flow_in_prefix(f)),
+           "a rebuilt member's orphan take handed another body than its recording took at this ask — the take's "
+           "candidates are the closures its world reaches and its order reads the path's takes, so an input of "
+           "either is not a function of the path");
     if (recorded == 1 && !claimant) decide_leave_path();
     if (recorded >= 0) {
         /* The drive this replay is takes its own body here, with no walk: the one population whose wait no latch
