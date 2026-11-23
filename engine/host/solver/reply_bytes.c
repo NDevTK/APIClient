@@ -80,7 +80,12 @@ JSValue reply_bytes_intern(JSContext *ctx, const uint8_t *bytes, size_t n)
     if (g_entries >= g_bucket_n) reply_bytes_grow();
     e = reclaim_malloc(sizeof *e);
     CHECK(e != NULL, "engine: OOM storing a reply body with nothing left to sell");
+    /* The buffer's birth is no flow's work: the first flow to hold these bytes (a `data:` URL §4.3 answers inside
+       the engine) mints the buffer every later holder shares, so charging it would make a path's coordinate
+       depend on which flow met the body first. */
+    JS_FlowRealizeBegin();
     v = JS_NewArrayBufferCopy(ctx, bytes, n);
+    JS_FlowRealizeEnd();
     if (JS_IsException(v)) { free(e); return v; }
     CHECK(JS_SetImmutableArrayBuffer(v, true) == 0, "engine: a reply body's new buffer is not an ArrayBuffer");
     e->fold = fold;
