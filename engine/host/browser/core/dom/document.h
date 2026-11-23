@@ -157,8 +157,8 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
                       uint32_t doc_id, JSValueConst nav_proxy, const char *about_base_url,
                       bool is_iframe_srcdoc);
 /* The steps tree construction owes the elements of `dom`, this realm's installed Document, run over the parsed
-   tree: HTML §4.12.1.1's `force async`, HTML §13.2.6.4.4's declarative shadow roots, and the media, image, link,
-   style, dialog, event handler and autofocus steps. For a Document parsed in its realm
+   tree: HTML §4.12.1.1's `force async`, HTML §13.2.6.4.4's declarative shadow roots, and the media, image, style
+   and autofocus steps (the link, dialog and event handler steps ran at each insert). For a Document parsed in its realm
    (core/loader/document_parse_task.h), whose parse ran DOM §4.2.3's insertion and post-connection steps at each
    insert (core/dom/node_insert.h's node_parser_insertion_steps). Separate from document_install because §7.5.1
    creates the Document before §7.5.2 parses into it.

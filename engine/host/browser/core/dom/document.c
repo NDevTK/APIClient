@@ -5659,17 +5659,18 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
        (possibly when the element is first created)", which for a parsed element is a creation no attribute
        change step sees. */
     image_input_parsed(ctx, lxb_dom_interface_node(dom), lxb_dom_interface_node(dom));
-    /* HTML §4.2.4 for the same tree and reason: §4.6.8.20's appropriate times are stated over an element that
-       "becomes browsing-context connected", and a parser-inserted `<link>` becomes connected through the parser,
-       not the mutation chokepoint, so the markup's `<link rel=preload>` elements are found here. After the
-       declarative-shadow conversion, as the media and image walks are.
+    /* HTML §4.2.4 for a tree whose parse ran no insertion steps: §4.6.8.20's appropriate times are stated over an
+       element that "becomes browsing-context connected", which a stepped parse ran at each insert
+       (node_parser_insertion_steps), and running them again would fetch a link a script inserted during the parse
+       a second time, against the document base URL at the parse's end. After the declarative-shadow conversion,
+       as the media and image walks are.
        It inventories and does not trigger. §4.2.4.3 "Fetching and processing a resource from a link element" ends
        in a fetch with no task or microtask before it, a fetch parks on a flow's own pending register, and this line
        is the pre-boot baseline, where there is none. The image walk reaches its fetch through §4.8.4.3.5 "Updating
        the image data"'s microtask, which the scheduler makes a flow; §4.2.4.3 has no such step, and inventing one
        would reorder the request against the rest of the parse. So the elements are recorded and this document's
        first flow serves them before it runs a program (core/html/html_link.h states the pair). */
-    html_link_parsed(ctx, lxb_dom_interface_node(dom));
+    if (unstepped) html_link_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.2.6 for the tree the parser built: "the element is popped off the stack of open elements of an HTML
        parser" is update a style block's first trigger, which an HTML parse with a realm ran at each pop
        (html_style_element_parser_popped), so this walk is the trigger for every `<style>` that has no sheet yet:
