@@ -40477,7 +40477,10 @@ static int fixture_whole_hook(void) {
     return 0;
 }
 
-/* --cold-resume's hook: at its first consultation, before any step, every restoring member's stub is tagged. */
+/* --cold-resume's hook: at its first consultation, before any step, every restoring member's stub is tagged, and
+   the peer this fixture stands in for asks its question again. The park handed the question back
+   (engine_retract_operations), and after a restart the asker's own recipe re-issues it, so a resumed member is
+   asked it as its whole-run counterpart was; resumed-whole-same compares the two over the same inputs. */
 static int fixture_resume_hook(void) {
     Flow *f;
 
@@ -40493,6 +40496,7 @@ static int fixture_resume_hook(void) {
             flow_priced_each(f, tf_grow_env_arm, &grow);
             if (grow && !f->cand_payload) g_resume_grow_assumed++;
         }
+    fixture_ask_remote_op(g_probe_ctx);
     return 0;
 }
 
