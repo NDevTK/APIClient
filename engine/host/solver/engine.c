@@ -8602,12 +8602,11 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
         return 0;
     }
     /* Named residual. An empty walk is not "this bundle ships no uncalled code": the take can hand over only a
-       body with a live function object of its own (JS_OrphanWalkStep walks the runtime's function objects,
-       `orphan_tl_map`, reading `p->u.func.function_bytecode`). Not covered: a body whose only closure was released, the
-       ordinary shape of a minified bundle's inner helpers. Its bytecode survives only while its enclosing chain's
-       root is held (`cpool` is a parent-to-child edge and JSFunctionBytecode has no parent pointer), and for a
-       document script the root is the program function object flow_step's completion arm releases through
-       JS_FlowFree, kept alive longer only by a parked sibling's JS_FlowClone, so even that is schedule-dependent.
+       body with a function object of its own that this flow's world reaches (JS_OrphanWalkStep walks the runtime's
+       function objects, `orphan_tl_map`, reading `p->u.func.function_bytecode`, and admits those engine_world_reach
+       marked). Not covered: a body whose only closure died with its frame, the ordinary shape of a minified bundle's
+       inner helpers (`cpool` is a parent-to-child edge and JSFunctionBytecode has no parent pointer), even while
+       another flow's frame clone or drive still holds that closure, since this world cannot call it.
        Next diff builds: a descent from the objects this walk already visits, handing over the pair (a live
        enclosing closure `p`, a never-entered body in its bytecode's `cpool`). js_closure2's switch splits the
        environment: JS_CLOSURE_REF / JS_CLOSURE_GLOBAL_REF cells are observed and taken from `p->u.func.var_refs`;

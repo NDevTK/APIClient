@@ -2524,8 +2524,11 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 `_worldAncestrySteps / _worldAncestryAsks` is the mean chain one question walks
                                 and `_worldAncestryStepsMax` the longest, read against `_worldDepthMax`. */
                              "\"_orphanWalkVisible\":%llu,"
-                             /* …and the walks freed before they ended, and those resting now (a gauge). */
+                             /* …and the walks freed before they ended, and those resting now (a gauge); the
+                                walks begun again because their flow ran, and the objects every walk's reach of
+                                its flow's world marked, restarts included. */
                              "\"_orphanWalksAbandoned\":%llu,\"_orphanWalksOpen\":%llu,"
+                             "\"_orphanWalkRestarts\":%llu,\"_orphanWalkReached\":%llu,"
                              "\"_worldAncestryAsks\":%llu,\"_worldAncestrySteps\":%llu,"
                              "\"_worldAncestryStepsMax\":%u,\"_worldDepthMax\":%u,"
                              "\"_wfq\":%s,"
@@ -2598,6 +2601,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      (unsigned long long)orphanWalk.full_candidates,
                      (unsigned long long)orphanWalk.visible,
                      (unsigned long long)orphanWalk.abandoned, (unsigned long long)orphanWalk.open,
+                     (unsigned long long)orphanWalk.restarts, (unsigned long long)orphanWalk.reached,
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
