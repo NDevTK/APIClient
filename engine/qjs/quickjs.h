@@ -3764,11 +3764,11 @@ JS_EXTERN int      JS_FlowIsProgram(const JSValue *flow);
    closure built behind the cursor waits for the next take; a best that died or was entered restarts the walk.
    When the asking flow itself ran since, the caller begins the take again over a new reach (`Restart`, one ask
    and one walk still). `visit` must not allocate; `fn` is borrowed. `Free` ends a take, finished or not (an
-   unfinished one counts as abandoned, JSOrphanWalkCost).
-   A body with no closure of its own is still handed over when an enclosing closure the reach marked has run in
-   this timeline and holds it in its bytecode's constant pool: `nest` is then that constant's index and `fn` the
-   enclosing closure, which the caller closes over with JS_OrphanNestClosure; `nest` is -1 when `fn` is the
-   body's own closure. Such a body is taken only by a take that found no closure to hand over. */
+   unfinished one counts as abandoned, JSOrphanWalkCost). */
+/* A body with no closure of its own is handed over when an enclosing closure the reach marked has run in this
+   timeline and holds it in its bytecode's constant pool: `nest` is then that constant's index and `fn` the
+   enclosing closure, which the caller closes over with JS_OrphanNestClosure; `nest` is -1 when `fn` is the body's
+   own closure. Such a body is taken only by a take that found no closure to hand over. */
 typedef void JSOrphanVisitFn(JSContext *ctx, JSValueConst fn, int nest, int arg_count, void *opaque);
 /* One cell of a nested body's environment that belonged to its enclosing call's frame (a parameter or a local),
    which no closure kept: the value the host binds there, owned, or JS_EXCEPTION. `name` is the binding's
