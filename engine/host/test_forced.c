@@ -3201,10 +3201,13 @@ static const char *HTML_COLD =
        moment waits for. */
     "<script>if (cfg.admin) { fetch('/api/cold/inflight')"
     ".then(function () { fetch('/api/cold/landed'); }); }</script>"
-    "<script src=/api/cold/held.js></script>"
+    /* `defer`, so the row is a member of the list of scripts that will execute when the document has finished
+       parsing (HTML §4.12.1.1 step 35): a parser-blocking script is its parse's to wait on and takes no row. */
+    "<script defer src=/api/cold/held.js></script>"
     /* A request a member waiting at the external script makes only after its coordinate, through the arm that
-       takes the script's network error: what a restored member's lineage is compared on (resumed-whole-same). */
-    "<script>fetch('/api/cold/after?a=' + (cfg.admin ? 't' : 'f'));</script>"
+       takes the script's network error: what a restored member's lineage is compared on (resumed-whole-same).
+       Deferred too, so it keeps its place after the held script in that list. */
+    "<script defer src=\"data:text/javascript,fetch('/api/cold/after?a='+(cfg.admin?'t':'f'))\"></script>"
     "</body></html>";
 
 /* THE CLOSE-REQUEST DOCUMENT — the fourth, and it exists because the road from HTML §6.12 "The popover
