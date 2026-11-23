@@ -465,9 +465,10 @@ void c_alloc_census(CAllocCensus *out)
 #define C_REC_PAGE    ((size_t)4096)
 #define C_REC_GRAIN   ((size_t)16)
 #define C_REC_CLASSES (C_REC_PAGE / C_REC_GRAIN)
-/* Address space only: the reserve is mapped PROT_NONE, so it is no writable memory (statm's data, which
-   solver/ram_limit.c charges as anonymous pages still to be touched), and each page becomes writable when a class
-   carves it. */
+/* Address space only: the reserve is mapped PROT_NONE, and each page becomes writable when a class carves it. It
+   is a shared mapping, so no page of it is private writable memory, which RLIMIT_DATA and statm's data count: the
+   static guard's read-only arming inside a step and its writable re-arming after it change nothing those count,
+   where a private page's re-arming is new data the limit can refuse after the step's heap took the room. */
 #define C_REC_RESERVE ((size_t)1 << 32)
 
 static uint8_t  *g_rec_base;
@@ -480,14 +481,14 @@ static size_t    g_rec_free_n[C_REC_CLASSES], g_rec_free_cap[C_REC_CLASSES];
 
 static void c_rec_reserve(void)
 {
-    void *m = mmap(NULL, C_REC_RESERVE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    void *m = mmap(NULL, C_REC_RESERVE, PROT_NONE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     CHECK(m != MAP_FAILED, "the component-record arena's address space could not be reserved");
     CHECK(((uintptr_t)m % C_REC_PAGE) == 0, "the component-record arena is not page-aligned");
     g_rec_base = m;
 }
 
 /* One block of class `*(size_t *)kp`, carving the class a fresh page when its own is full: NULL when the page
-   table cannot grow or the kernel refuses the page writable (RLIMIT_DATA counts it), with no state changed, so
+   table cannot grow or the kernel refuses the page writable (its mapping limits), with no state changed, so
    reclaim_attempt can ask again after a sale, which may itself have carved pages or freed blocks. */
 static void *c_rec_take(void *kp)
 {
