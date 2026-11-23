@@ -1099,6 +1099,28 @@ int flow_holds_parks(const Flow *f);
 /* Whether any of `f`'s agents holds a live preemptible base. */
 int flow_holds_frame(const Flow *f);
 
+/* The references a flow holds from outside the heap graph, by field: the roots of its own that a walk of its world
+   starts from beside its realm. Not among them: its COW delta, which holds the flow's writes while it is switched
+   out and the values they displaced while it runs (cow_delta_head_census reads a parked head); the switched-in
+   agent's parks, which are in the runtime; and its rows' bodies (`dyn_share`), which are code shared by every
+   timeline. flow_remove asserts each is given back, so a JSValue field added to Flow gets a kind here. */
+typedef enum {
+    FLOW_ROOT_FN, FLOW_ROOT_PENDING, FLOW_ROOT_DELIVER_Q, FLOW_ROOT_DELIVER_WORLD_Q, FLOW_ROOT_PERFORM_Q,
+    FLOW_ROOT_CLAIM_FN, FLOW_ROOT_PARKED, FLOW_ROOT_AGENT_JOBS, FLOW_ROOT_AGENT_PROGRAM, FLOW_ROOT_AGENT_FRAME,
+    FLOW_ROOT_AGENT_PARKED, FLOW_ROOT_AGENT_REALM, FLOW_ROOT_KINDS
+} FlowRootKind;
+/* One visitor per holder shape; each is handed the field's kind and its holding, borrowed. A value is handed
+   whatever it holds, JS_UNDEFINED included; a frame (a JS_FlowNew or JS_FlowClone handle), a parked ring and a
+   realm only when present. */
+typedef struct {
+    void (*value)(FlowRootKind k, JSValueConst v, void *arg);
+    void (*frame)(FlowRootKind k, void *frame, void *arg);
+    void (*parked)(FlowRootKind k, void *ring, void *arg);
+    void (*realm)(FlowRootKind k, JSContext *realm, void *arg);
+} FlowRootVisit;
+void flow_roots_each(const Flow *f, const FlowRootVisit *v, void *arg);
+const char *flow_root_kind_name(FlowRootKind k);
+
 /* `doc_name` is this instance's document identity, a parameter so a frontier cannot exist without one: every
    flow's world is named by it, and two instances sharing a name would hand each other's flows one segment. The
    host names the root document; every document below it is named by the one that created it. */

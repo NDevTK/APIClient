@@ -1186,6 +1186,39 @@ int flow_holds_parks(const Flow *f)
     return 0;
 }
 
+void flow_roots_each(const Flow *f, const FlowRootVisit *v, void *arg)
+{
+    DCHECK(f != NULL && v != NULL && v->value && v->frame && v->parked && v->realm,
+           "a flow's roots were enumerated with no flow or a visitor missing a holder shape");
+    v->value(FLOW_ROOT_FN, f->fn, arg);
+    v->value(FLOW_ROOT_PENDING, f->pending, arg);
+    v->value(FLOW_ROOT_DELIVER_Q, f->deliver_q, arg);
+    v->value(FLOW_ROOT_DELIVER_WORLD_Q, f->deliver_world_q, arg);
+    v->value(FLOW_ROOT_PERFORM_Q, f->perform_q, arg);
+    v->value(FLOW_ROOT_CLAIM_FN, f->orphan_claim_fn, arg);
+    if (f->parked) v->parked(FLOW_ROOT_PARKED, f->parked, arg);
+    for (int i = 0; i < f->n_agents; i++) {
+        const FlowAgent *a = &f->agents[i];
+
+        v->value(FLOW_ROOT_AGENT_JOBS, a->jobs, arg);
+        v->value(FLOW_ROOT_AGENT_PROGRAM, a->program, arg);
+        if (a->frame) v->frame(FLOW_ROOT_AGENT_FRAME, a->frame, arg);
+        if (a->parked) v->parked(FLOW_ROOT_AGENT_PARKED, a->parked, arg);
+        if (a->realm) v->realm(FLOW_ROOT_AGENT_REALM, a->realm, arg);
+    }
+}
+
+const char *flow_root_kind_name(FlowRootKind k)
+{
+    static const char *const names[FLOW_ROOT_KINDS] = {
+        "fn", "pending", "deliver_q", "deliver_world_q", "perform_q", "orphan_claim_fn", "parked",
+        "agents[].jobs", "agents[].program", "agents[].frame", "agents[].parked", "agents[].realm",
+    };
+
+    DCHECKF((unsigned)k < FLOW_ROOT_KINDS, "flow root kind %d is not one FlowRootKind names", (int)k);
+    return names[k];
+}
+
 /* Whether agent `i`, which is not the selected one, has work: a base, parks or a queued job. */
 static int flow_agent_runnable_off(const Flow *f, int i)
 {
@@ -9264,6 +9297,30 @@ Flow *flow_worst(const Flow *exclude) {
     return tail;
 }
 
+#if APICLIENT_DEV
+/* flow_remove's visitor over flow_roots_each: a holding still present at the removal, which flow_release gives back
+   for every kind but the two functions the removal itself releases. */
+static void flow_root_released_value(FlowRootKind k, JSValueConst v, void *arg)
+{
+    (void)arg;
+    DCHECKF(k == FLOW_ROOT_FN || k == FLOW_ROOT_CLAIM_FN || JS_IsUndefined(v),
+            "a flow was removed still holding its %s — flow_release gives every root but the two functions back, so "
+            "a kind flow_roots_each names has no release", flow_root_kind_name(k));
+}
+static void flow_root_released_frame(FlowRootKind k, void *held, void *arg)
+{
+    (void)held; (void)arg;
+    DFAILF("a flow was removed still holding its %s — flow_release frees every frame and parked ring",
+           flow_root_kind_name(k));
+}
+static void flow_root_released_realm(FlowRootKind k, JSContext *realm, void *arg)
+{
+    (void)realm; (void)arg;
+    DFAILF("a flow was removed still holding its %s — flow_release gives back each worker realm it holds",
+           flow_root_kind_name(k));
+}
+#endif
+
 void flow_remove(JSContext *ctx, Flow *f) {
     /* What this function does not free, asserted. flow_release, the one caller, releases the fields that need the
        flow switched out first (its COW delta and DOM head) and everything else a Flow owns; this releases the rest.
@@ -9297,6 +9354,15 @@ void flow_remove(JSContext *ctx, Flow *f) {
            f->orphan_walk == NULL && f->act_walk == NULL,
            "a flow was removed with its lazily-loaded chunk bodies, its suspended decision/pin blobs, an orphan "
            "take or a resting walk still attached — the flow's own allocations, freed by nothing else");
+    /* And the whole root list, which the release and a walk of the flow's world read alike: every holding but the
+       two functions this removal gives back below is gone. */
+#if APICLIENT_DEV
+    {
+        static const FlowRootVisit released = { flow_root_released_value, flow_root_released_frame,
+                                                flow_root_released_frame, flow_root_released_realm };
+        flow_roots_each(f, &released, NULL);
+    }
+#endif
     /* The slot is read off the member (flow.h's `reg_i`), so a departure costs no scan of the frontier; the array is
        arrival order, the queue weight order, and no comparison reads a slot. The guard is a CHECK: `f->reg_i` decides
        which slot gets overwritten, a write into the registry in every build, and a swap-remove at a slot that does

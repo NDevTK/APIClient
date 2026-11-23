@@ -14782,10 +14782,23 @@ static void sale_root(SaleRoots *r, JSValueConst v) {
     r->v[r->n++] = v;
 }
 static void sale_reach_val(JSValueConst v, void *arg) { JS_FlowReachValue(v); sale_root(arg, v); }
-static void sale_reach_parked(void *parked, SaleRoots *r) {
-    JS_FlowReachParked(parked);
-    if (parked) r->parked[r->n_parked++] = parked;
+/* The member's own roots (flow_roots_each) fed to the reach walk and gathered for the survey. A realm is not fed:
+   the walk stops at one, since a realm is shared with every member standing in it. */
+static void sale_root_value(FlowRootKind k, JSValueConst v, void *arg) { (void)k; sale_reach_val(v, arg); }
+static void sale_root_frame(FlowRootKind k, void *frame, void *arg) {
+    SaleRoots *r = arg;
+    (void)k;
+    JS_FlowReachFrame(frame);
+    r->frames[r->n_frames++] = frame;
 }
+static void sale_root_parked(FlowRootKind k, void *parked, void *arg) {
+    SaleRoots *r = arg;
+    (void)k;
+    JS_FlowReachParked(parked);
+    r->parked[r->n_parked++] = parked;
+}
+static void sale_root_realm(FlowRootKind k, JSContext *realm, void *arg) { (void)k; (void)realm; (void)arg; }
+static const FlowRootVisit sale_root_visit = { sale_root_value, sale_root_frame, sale_root_parked, sale_root_realm };
 
 /* What the private-graph writer could write of each sold member — JS_FlowGraphSurvey over its roots: its function,
    register, queues, agents' jobs and programs, its delta's flow-side values, and its agents' frames and parked
@@ -14905,23 +14918,8 @@ static int engine_sale_census_measure(const Flow *f, SaleCensus *c) {
     }
     for (int i = 0; i < f->n_agents; i++) work += (int64_t)f->agents[i].work;
     JS_FlowReachBegin(g_sess_ctx, f->delta ? cow_delta_fork_gen(f->delta) : 0);
-    sale_reach_val(f->fn, &roots);
-    sale_reach_val(f->pending, &roots);
-    sale_reach_val(f->deliver_q, &roots);
-    sale_reach_val(f->deliver_world_q, &roots);
-    sale_reach_val(f->perform_q, &roots);
-    sale_reach_val(f->orphan_claim_fn, &roots);
-    sale_reach_parked(f->parked, &roots);
-    for (int i = 0; i < f->n_agents; i++) {
-        sale_reach_val(f->agents[i].jobs, &roots);
-        sale_reach_val(f->agents[i].program, &roots);
-        if (f->agents[i].frame) {
-            framed = 1;
-            JS_FlowReachFrame(f->agents[i].frame);
-            roots.frames[roots.n_frames++] = f->agents[i].frame;
-        }
-        sale_reach_parked(f->agents[i].parked, &roots);
-    }
+    flow_roots_each(f, &sale_root_visit, &roots);
+    framed = roots.n_frames > 0;
     memset(&c->hc, 0, sizeof c->hc);
     if (f->delta) cow_delta_head_census(f->delta, sale_reach_val, &roots, &c->hc);
     JS_FlowReachEnd(&c->r);
