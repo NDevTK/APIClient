@@ -50739,7 +50739,7 @@ static uint32_t fg_timeline_name(const FGWriter *w, uint32_t handle)
 }
 
 /* A bytecode closure's own state: its body (an anchor), its home object, its creation ordinal and timeline, its
-   constructor bit, and its cells in closure-variable order. */
+   constructor and nest-closed bits in one byte, and its cells in closure-variable order. */
 static void fg_closure(FGWriter *w, FGBuf *out, JSObject *p)
 {
     JSFunctionBytecode *b = p->u.func.function_bytecode;
@@ -50750,7 +50750,7 @@ static void fg_closure(FGWriter *w, FGBuf *out, JSObject *p)
     else fg_u8(out, 'N');
     fg_u32(out, p->u.func.creation_ord);
     fg_u32(out, w->cross ? fg_timeline_name(w, p->u.func.timeline) : p->u.func.timeline);
-    fg_u8(out, p->is_constructor);
+    fg_u8(out, p->is_constructor | p->nest_closed << 1);
     if (!p->u.func.var_refs) { fg_u8(out, 'N'); return; }
     fg_u8(out, 'P');
     for (int i = 0; i < b->closure_var_count; i++) fg_cell(w, out, p->u.func.var_refs[i]);
@@ -51948,7 +51948,13 @@ static void fg_rclosure(FGReader *r, JSObject *p)
         }
         js_orphan_fn_add(r->ctx->rt, p, timeline);
     }
-    p->is_constructor = fg_r8(r) != 0;
+    {
+        const uint8_t bits = fg_r8(r);
+
+        CHECK(bits < 4, "flow graph: a closure's constructor and nest-closed byte holds another bit");
+        p->is_constructor = bits & 1;
+        p->nest_closed = bits >> 1;
+    }
     if (fg_r8(r) == 'N') { p->u.func.var_refs = NULL; return; }
     p->u.func.var_refs = js_mallocz(r->ctx, sizeof(JSVarRef *) * (b->closure_var_count ? b->closure_var_count : 1));
     CHECK(p->u.func.var_refs != NULL, "flow graph: OOM rebuilding a closure's cells");
