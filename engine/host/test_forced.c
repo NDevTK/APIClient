@@ -988,6 +988,8 @@ static const TfServed TF_SERVED[] = {
       "sld.push('D'); Promise.resolve().then(function () { sld.push('Dm'); });" },
     { "https://x.test/chunk/sldefer.js", "text/javascript",
       "slo.push('P'); Promise.resolve().then(function () { slo.push('Pm'); });" },
+    /* HTML_DWLOAD's written parsing-blocking script (fixture/dwload.h). */
+    { "https://x.test/chunk/dwload.js", "text/javascript", "var dwG = 1; dwo.push('W');" },
     { "https://x.test/img/p.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
@@ -2477,6 +2479,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/parsecheckpoint.h"
 #include "fixture/parseblock.h"
 #include "fixture/scriptload.h"
+#include "fixture/dwload.h"
 #include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/mixinrest.h"
@@ -3406,6 +3409,7 @@ TF_DOCS[] = {
     { "parsecheckpoint", HTML_PARSECHECKPOINT },
     { "parseblock", HTML_PARSEBLOCK },
     { "scriptload", HTML_SCRIPTLOAD },
+    { "dwload", HTML_DWLOAD },
     { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "mixinrest", HTML_MIXINREST },
@@ -21060,6 +21064,27 @@ TF_UNIT void probes_scriptload(const char *js, Probe *tab, int *n) {
                  "NOT REACHED: the window's load listener made no request");
         fold_row(&tt, &why, param_value_only_undriven(js, "/api/slorder", R[i].param, R[i].want), R[i].why);
         const Probe row[] = { { R[i].row, tt, "/api/slorder", SESS_EXPLORE, why } };
+        probes_append(tab, n, row, 1);
+    }
+}
+
+/* The rows of the `dwload` document (fixture/dwload.h): what its last script reported on the page's own run,
+   every value Chrome 153.0.8010.12's. */
+TF_UNIT void probes_dwload(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *param, *want, *why; } R[] = {
+        { "dwload-inline", "i", "i",
+          "HTML §8.4.3: markup a parser-executed script wrote was not parsed before the write returned" },
+        { "dwload-pause", "seq", "w:undefined:nop.W.n:number:p",
+          "HTML §13.2.6.4.8: a written parsing-blocking script did not pause the write (w: neither the script nor "
+          "the paragraph after it before the write returns), or the outer parser did not run it before the next "
+          "script (W, then n: both)" },
+    };
+
+    for (int i = 0; i < (int)COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, !!strstr(js, "\"/api/dwload\""), "NOT REACHED: the page's last script made no request");
+        fold_row(&tt, &why, param_value_only_undriven(js, "/api/dwload", R[i].param, R[i].want), R[i].why);
+        const Probe row[] = { { R[i].row, tt, "/api/dwload", SESS_EXPLORE, why } };
         probes_append(tab, n, row, 1);
     }
 }
@@ -38768,6 +38793,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_parsecheckpoint);
     PROBES_DOC(probes_parseblock);
     PROBES_DOC(probes_scriptload);
+    PROBES_DOC(probes_dwload);
     PROBES_DOC(probes_callbackcheckpoint);
     PROBES_DOC(probes_fragrest);
     PROBES_DOC(probes_mixinrest);
