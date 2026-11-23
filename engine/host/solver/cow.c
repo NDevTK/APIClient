@@ -1183,6 +1183,12 @@ uint32_t cow_composing_capture_rows(void) { return g_composing_cap; }
 void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     COW_REFUSE_RELEASE_WRITE("a property slot");
     COW_CHECK_COMPILE_STINT(obj, "a property slot");
+    /* The engine's cow_capture routes a typed array's index to the buffer's byte entry before this hook, so a
+       slot entry here would name storage that entry owns. */
+    DCHECK(!(JS_GetTypedArrayType(obj) >= 0 && JS_AtomIsIndexName(atom)),
+           "a COW delta is capturing a typed-array element as a property SLOT: its storage is the buffer's "
+           "BYTES, which no JSValue round-trips (a NaN payload normalises), so route this capture through "
+           "cow_capture_bytes");
     if (cow_hooks_off() || !g_current) return;
     CowDelta *d = g_current;
     /* FLOW-PRIVATE skip — the O(shared-state) invariant. An object created AFTER this flow's fork (flow_gen >

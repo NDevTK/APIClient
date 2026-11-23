@@ -9116,7 +9116,7 @@ static void cow_capture_buffer_lifetime(JSContext *ctx, JSValueConst abuf)
    guess. [[DefineOwnProperty]] and its create half are the obvious two; `delete ta[0]` captures before it learns
    what the slot is, `Reflect.set(ta, 0, v)` walks in through JS_SetPropertyInternal2's head with an atom that is
    a tagged int, and the interpreter's own put-field fast path is a fourth. Each produced an entry over storage
-   that is not a slot at all, which JS_GetOwnSlotDesc and JS_SetOwnSlotDesc now both refuse — so the router is what makes
+   that is not a slot at all, which cow_capture_hook and JS_SetOwnSlotDesc now both refuse — so the router is what makes
    those two asserts statements about the engine's own logic rather than about ordinary JS. */
 static inline void cow_capture(JSContext *ctx, JSValueConst obj, JSAtom prop) {
     JSObject *p;

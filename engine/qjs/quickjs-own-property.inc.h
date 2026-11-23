@@ -489,16 +489,12 @@ int JS_GetOwnSlotDesc(JSContext *ctx, JSPropertyDescriptor *pd, JSValueConst obj
            "a slot read was asked of a Proxy, which holds no slots: its every own-property query is a trap, so a "
            "COW capture or swap would run the page's traps mid-context-switch, and any other caller asks the trap "
            "or answers that nothing is stored");
-    /* The read twin refuses what the write twin refuses, and this one fires at the CAPTURE rather than at the
-       swap — cow_capture_hook reads through here before it appends the entry, so a typed-array index routed to
-       cow_capture instead of cow_capture_bytes aborts where it was written down. See JS_SetOwnSlotDesc. */
-    DCHECK(!(is_typed_array(p->class_id) && __JS_AtomIsTaggedInt(prop)),
-           "a COW delta is capturing a typed-array element as a property SLOT: its storage is the buffer's "
-           "BYTES, which no JSValue round-trips (a NaN payload normalises), so route this capture through "
-           "cow_capture_bytes");
+    /* A typed array's integer index answers ECMAScript §10.4.5.2 [[GetOwnProperty]] ( propertyKey )'s data
+       descriptor over its element, through the fast-array arm below. That no COW entry names one is the
+       capture's invariant, asserted in cow_capture_hook; the key partition and for-in read elements here. */
     has = JS_GetOwnPropertyInternal2(ctx, pd, p, prop, NULL, /*as_slot*/true);
     /* WHAT IS LEFT OF -1 IS AN ALLOCATION, and the caller has nowhere to put one. The non-object case returned
-       above; the Proxy and typed-array cases are refused above; and the TDZ ReferenceError is the OPERATION's,
+       above; the Proxy case is refused above; and the TDZ ReferenceError is the OPERATION's,
        which `as_slot` does not ask for. So a failure here is JS_AutoInitProperty's or a string index's, and
        both are OOM — which the write twin already treats as fatal for the same reason: a capture that does not
        happen leaks one flow's write into every sibling, and there is no flow here to throw on. */
@@ -740,7 +736,7 @@ void JS_SetOwnSlotDesc(JSContext *ctx, JSValueConst obj, JSAtom prop, JSProperty
                element entry is created for a typed array at all: cow_capture ROUTES a typed array's numeric
                index to the bytes, so every site that captures a slot is covered by that one decision. Reaching
                here means a capture went around cow_capture and made a slot entry for storage the byte entry
-               owns; the read twin refuses the same thing one step earlier, at the capture. */
+               owns; cow_capture_hook refuses the same thing one step earlier, at the capture. */
             DFAIL("a COW delta holds a typed-array element as a property SLOT: its storage is the buffer's "
                   "BYTES and the byte entry owns it, so route the capture that made this entry through "
                   "cow_capture_bytes");
