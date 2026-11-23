@@ -1643,10 +1643,10 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
                slot. */
             x->old = document_current_script_set(ctx, x->el);
             if (!JS_IsException(prog)) {
-                /* "RUN THE CLASSIC SCRIPT GIVEN BY EL'S RESULT" — the receiver is the GLOBAL OBJECT: a classic
-                   script's program is global scope whatever its strictness, so a `"use strict"` prologue must
-                   still see the global and not undefined. */
-                global = JS_GetGlobalObject(ctx);
+                /* "Run the classic script given by el's result". The receiver is the realm's
+                   [[GlobalThisValue]] (the WindowProxy), which is ECMAScript §9.1.1.4.9 GetThisBinding ( ) of
+                   the global environment the program runs in, whatever its strictness. */
+                global = JS_GetGlobalThisValue(ctx);
                 r = step_call_run(ctx, &x->phase, x->cb, SCRIPT_EXEC_CB_SLOTS, prog, global, 0, NULL,
                                   JS_UNDEFINED, &out, out_cb, out_argc);
                 JS_FreeValue(ctx, global);

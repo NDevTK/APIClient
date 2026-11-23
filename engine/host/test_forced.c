@@ -33996,6 +33996,7 @@ TF_UNIT void probes_windowthis(const char *js, Probe *tab, int *n) {
     static const struct { const char *p, *why; } ONE[] = {
         { "dv", "HTML §7.2.2: document.defaultView is not the object `window` answers" },
         { "th", "ECMAScript §16.1.6: the top-level `this` is not the realm's [[GlobalThisValue]], `window`" },
+        { "ie", "ECMAScript §19.2.1.1: an indirect eval's `this` is not the realm's [[GlobalThisValue]], `window`" },
         { "gt", "ECMAScript §19.1.1: `globalThis` is not `window`" },
         { "se", "HTML §7.2.2: `self` is not `window`" },
         { "fr", "HTML §7.2.2: `frames` is not `window`" },

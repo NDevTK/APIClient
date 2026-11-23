@@ -97752,8 +97752,8 @@ static JSValue js_callsite_isconstructor(JSContext *ctx, JSValueConst this_val, 
     return js_bool(csd->constructor);
 }
 
-/* IS THIS A TOP-LEVEL INVOCATION — was the function called with the global object as its receiver, or with
-   none at all? V8 answers exactly that (IsJSGlobalProxy(receiver) || IsNullOrUndefined(receiver)), and it is
+/* IS THIS A TOP-LEVEL INVOCATION — was the function called with the global object or the realm's
+   [[GlobalThisValue]] (HTML's WindowProxy) as its receiver, or with none at all? V8 answers exactly that (IsJSGlobalProxy(receiver) || IsNullOrUndefined(receiver)), and it is
    the question its own stack formatter asks before deciding to prefix a frame with a type name. */
 static JSValue js_callsite_istoplevel(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
@@ -97762,8 +97762,7 @@ static JSValue js_callsite_istoplevel(JSContext *ctx, JSValueConst this_val, int
         return JS_EXCEPTION;
     if (JS_IsUndefined(csd->this_val) || JS_IsNull(csd->this_val))
         return js_bool(true);
-    return js_bool(JS_VALUE_GET_TAG(csd->this_val) == JS_TAG_OBJECT &&
-                   JS_VALUE_GET_OBJ(csd->this_val) == JS_VALUE_GET_OBJ(ctx->global_obj));
+    return js_bool(JS_IsGlobalReceiver(ctx, csd->this_val));
 }
 
 /* THE RECEIVER, but never out of a strict frame: strict mode is what makes `this` and `arguments.callee`

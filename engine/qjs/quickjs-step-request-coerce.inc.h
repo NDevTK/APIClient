@@ -417,7 +417,9 @@ static int step_program_run(JSContext *ctx, JSStepHdr *h, JSContext *realm, JSVa
         DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
                "a coercion is already in flight on this machine's header");
         h->coerce = clo;                     /* owned across the call */
-        h->cb_coerce[0] = realm->global_obj; /* borrowed: the realm holds its global object */
+        /* The receiver is §9.1.1.4.9 GetThisBinding ( ) of the realm's global environment, its
+           [[GlobalThisValue]]; borrowed, since the realm holds it. */
+        h->cb_coerce[0] = realm->global_this;
         h->cb_coerce[1] = h->coerce;         /* borrowed view */
         *out_cb = h->cb_coerce; *out_argc = 0;
         h->prog_phase = PROG_PH_RAN;

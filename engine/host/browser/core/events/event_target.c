@@ -2511,13 +2511,13 @@ static int handler_compile_run(JSContext *ctx, EhCompile *c, uint8_t *cphase, JS
             return -1;
         }
         c->stage = EHC_EVAL;
-        /* THE RECEIVER IS THE GLOBAL OBJECT WHERE THE SCOPE HAS NO LAYERS, which is what a global program's
-           evaluation is given — the same value step_program_run puts in its own request buffer's `this` slot
-           — and THE CARRIER where it has them, because `this[0..2]` is how the heads name their objects.
+        /* THE RECEIVER IS THE REALM'S [[GlobalThisValue]] WHERE THE SCOPE HAS NO LAYERS, which is what a global
+           program's evaluation is given (ECMAScript §9.1.1.4.9 GetThisBinding ( )) — the same value
+           step_program_run puts in its own request buffer's `this` slot — and THE CARRIER where it has them, because `this[0..2]` is how the heads name their objects.
            SWAPPING IT IS NOT OBSERVABLE TO THE HANDLER: the function expression is an ordinary function with
            thisMode non-lexical-this, so its own `this` is whatever the DISPATCH passes at invoke time and
            never the program's. What reads the program's `this` is the head text this file wrote. */
-        recv = (c->layers == 0) ? JS_GetGlobalObject(ctx) : JS_DupValue(ctx, c->carrier);
+        recv = (c->layers == 0) ? JS_GetGlobalThisValue(ctx) : JS_DupValue(ctx, c->carrier);
         r = step_call_run(ctx, cphase, cb, cb_cap, prog, recv, 0, NULL, in, &fn, out_cb, out_argc);
         JS_FreeValue(ctx, recv);
         JS_FreeValue(ctx, c->carrier);   /* the request holds the layers through `recv`, dup'd into cb[] */

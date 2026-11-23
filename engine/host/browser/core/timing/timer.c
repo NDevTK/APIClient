@@ -1172,7 +1172,8 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                into the request buffer, which is what holds them across the suspension, so both are released
                here and the parked call still owns its own. */
             {
-                JSValue global = JS_GetGlobalObject(ctx);
+                /* The receiver is ECMAScript §9.1.1.4.9 GetThisBinding ( ), the realm's [[GlobalThisValue]]. */
+                JSValue global = JS_GetGlobalThisValue(ctx);
 
                 r = step_call_run(ctx, &s->cphase, STEP_CB(s->cb), prog, global, 0, NULL,
                                   cb_result, &out, out_cb, out_argc);
