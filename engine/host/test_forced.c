@@ -990,6 +990,19 @@ static const TfServed TF_SERVED[] = {
       "slo.push('P'); Promise.resolve().then(function () { slo.push('Pm'); });" },
     /* HTML_DWLOAD's written parsing-blocking script (fixture/dwload.h). */
     { "https://x.test/chunk/dwload.js", "text/javascript", "var dwG = 1; dwo.push('W');" },
+    /* HTML_MODLOAD's module scripts (fixture/modload.h). */
+    { "https://x.test/chunk/mla.js", "text/javascript",
+      "mo.push('A'); Promise.resolve().then(function () { mo.push('Am');"
+      " Promise.resolve().then(function () { mo.push('Amm'); }); });" },
+    { "https://x.test/chunk/mlb.js", "text/javascript",
+      "mo.push('B'); await 0; mo.push('B0'); await new Promise(function (r) { setTimeout(r, 0); });"
+      " mt.push(mo.indexOf('Bl') >= 0 ? 'after' : 'before');" },
+    { "https://x.test/chunk/mlc.js", "text/javascript", "import './mld.js'; mo.push('C');" },
+    { "https://x.test/chunk/mld.js", "text/javascript", "mo.push('D');" },
+    { "https://x.test/chunk/mle.js", "text/javascript", "mo.push('E'); throw new Error('mle');" },
+    /* HTML_SCRIPTERR's scripts that load (fixture/scripterr.h); the two `semissing` ones are answered 404. */
+    { "https://x.test/chunk/seok1.js", "text/javascript", "seo.push('K');" },
+    { "https://x.test/chunk/seok2.js", "text/javascript", "sed.push('K');" },
     { "https://x.test/img/p.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
@@ -2481,6 +2494,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/scriptload.h"
 #include "fixture/dwload.h"
 #include "fixture/scripttext.h"
+#include "fixture/modload.h"
+#include "fixture/scripterr.h"
 #include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/mixinrest.h"
@@ -3412,6 +3427,8 @@ TF_DOCS[] = {
     { "scriptload", HTML_SCRIPTLOAD },
     { "dwload", HTML_DWLOAD },
     { "scripttext", HTML_SCRIPTTEXT },
+    { "modload", HTML_MODLOAD },
+    { "scripterr", HTML_SCRIPTERR },
     { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "mixinrest", HTML_MIXINREST },
@@ -21181,6 +21198,51 @@ TF_UNIT void probes_scripttext(const char *js, Probe *tab, int *n) {
     }
 }
 
+/* The rows of the `modload` document (fixture/modload.h): the order its window `load` listener reported on the
+   page's own run, every value Chrome 153.0.8010.12's. */
+TF_UNIT void probes_modload(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *param, *want, *why; } R[] = {
+        { "modload-order", "seq", "S.A.Am.Amm.Al.Alm.B.B0.Bl.I.D.C.Cl.E.El",
+          "HTML §4.12.1.1 execute the script element step 8 did not fire `load` at each module script from an "
+          "external file once its run a module script returned and its microtask checkpoint drained (Am, Amm and "
+          "B0 before the `load`), before the next module ran, or fired it at the inline one (XI)" },
+        { "modload-tla", "tla", "after",
+          "HTML §8.1.4.4 run a module script: a top-level await module's `load` waited for its evaluation promise "
+          "rather than for 16.2.1.6.1.3 Evaluate ( ) to return" },
+    };
+
+    for (int i = 0; i < (int)COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, !!strstr(js, "\"/api/modload\""),
+                 "NOT REACHED: the window's load listener made no request");
+        fold_row(&tt, &why, param_value_only_undriven(js, "/api/modload", R[i].param, R[i].want), R[i].why);
+        const Probe row[] = { { R[i].row, tt, "/api/modload", SESS_EXPLORE, why } };
+        probes_append(tab, n, row, 1);
+    }
+}
+
+/* The rows of the `scripterr` document (fixture/scripterr.h): the order its window `load` listener reported on the
+   page's own run, every value Chrome 153.0.8010.12's. */
+TF_UNIT void probes_scripterr(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *param, *want, *why; } R[] = {
+        { "scripterr-deferred", "seq", "E.Em.K.D",
+          "HTML §4.12.1.1 execute the script element step 4 did not fire `error` at a deferred script whose load "
+          "failed before the next deferred script ran (K) and DOMContentLoaded (D)" },
+        { "scripterr-inorder", "dyn", "E.Em.K",
+          "HTML §4.12.1.1 execute the script element step 4 did not fire `error` at an in-order inserted script "
+          "whose load failed before the next one ran (K)" },
+    };
+
+    for (int i = 0; i < (int)COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, !!strstr(js, "\"/api/scripterr\""),
+                 "NOT REACHED: the window's load listener made no request");
+        fold_row(&tt, &why, param_value_only_undriven(js, "/api/scripterr", R[i].param, R[i].want), R[i].why);
+        const Probe row[] = { { R[i].row, tt, "/api/scripterr", SESS_EXPLORE, why } };
+        probes_append(tab, n, row, 1);
+    }
+}
+
 /* The rows of the `parsecheckpoint` document (fixture/parsecheckpoint.h): what the second script of each page
    logged on the page's own run, every value Chrome 153.0.8010.12's. */
 TF_UNIT void probes_parsecheckpoint(const char *js, Probe *tab, int *n) {
@@ -38888,6 +38950,8 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_scriptload);
     PROBES_DOC(probes_dwload);
     PROBES_DOC(probes_scripttext);
+    PROBES_DOC(probes_modload);
+    PROBES_DOC(probes_scripterr);
     PROBES_DOC(probes_callbackcheckpoint);
     PROBES_DOC(probes_fragrest);
     PROBES_DOC(probes_mixinrest);
