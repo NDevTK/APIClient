@@ -519,6 +519,8 @@ void engine_rest_disarm(void);
    Named residual. Not covered: the extension's instances have no setting. Next diff builds: a qjs_set_ram_share
    export the offscreen zone calls from its stored settings. Absence shows as: every extension census reading
    `ramShare` 850. */
+/* A placeholder no real site chose: on https://excalidraw.com in Chrome 155 the limit held steady (heap plus room)
+   while the footprint pressure's own sales added overran the margin it leaves, so no share is yet measured. */
 #define ENGINE_RAM_SHARE_DEFAULT 850
 void engine_set_ram_share(unsigned permille);
 /* A host's forced pressure act: at every slice's pressure point every resting layout job pressure may shed is shed,
