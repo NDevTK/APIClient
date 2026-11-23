@@ -5781,7 +5781,8 @@ int flow_job_retract_external(JSContext *ctx, Flow *f) {
     int d = flow_deliver_pending(f), back = 0, i;
     JSValue q;
 
-    if (flow_jobs_held(f) == 0) return 0;
+    /* A sale at the allocator's floor hands back here, so a member holding no routed task allocates nothing. */
+    if (flow_job_external(f) == 0) return 0;
     q = JS_NewArray(ctx);
     CHECK(!JS_IsException(q), "flow: OOM handing a routed delivery's task back to its queue — a task the park "
                               "can neither write nor keep is a peer's message lost");

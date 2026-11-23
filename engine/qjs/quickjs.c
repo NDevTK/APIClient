@@ -3726,8 +3726,13 @@ int JS_ReclaimMemory(JSRuntime *rt, size_t wanted)
 {
     bool freed;
 
-    if (!rt->mem_reclaim || rt->in_mem_reclaim || rt->gc_phase != JS_GC_PHASE_NONE || rt->in_free)
+    if (!rt->mem_reclaim)
         return 0;
+    /* Refused where no sale may run: the floor for its asker, whatever the last answer read. */
+    if (rt->in_mem_reclaim || rt->gc_phase != JS_GC_PHASE_NONE || rt->in_free) {
+        rt->mem_reclaim_not_floor = false;
+        return 0;
+    }
     rt->in_mem_reclaim = true;
     {
         /* A sale parks another world: what it creates and writes is not a compile's. */
