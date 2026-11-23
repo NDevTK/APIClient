@@ -2223,6 +2223,17 @@ void dom_cow_append_text_data(lxb_dom_node_t *node, const char *data, size_t len
  * mid-`innerHTML =` holds one entry, and the walk below is bounded by how many of those exist rather than by
  * anything the page's markup decides. */
 typedef struct { lxb_html_tree_t *tree; lxb_dom_node_t *root; DomParseRootKind kind; } DomParseDecl;
+
+/* Whether `n` is in the tree parse `d` declared. A Document's parse keeps inserting into the elements on its stack
+   of open elements after the page has moved them, "or indeed removed from the DOM entirely" (HTML §13.2.6.1
+   Creating and inserting nodes), so for a Document root the question is the node document of the root
+   dom_parse_root_of reaches; a private tree runs no page code mid-parse, so its root must be reached. */
+static bool dom_parse_declares(const DomParseDecl *d, lxb_dom_node_t *n) {
+    lxb_dom_node_t *r = dom_parse_root_of(n);
+
+    if (d->root->type != LXB_DOM_NODE_TYPE_DOCUMENT || r->type == LXB_DOM_NODE_TYPE_DOCUMENT) return r == d->root;
+    return lxb_dom_interface_node(r->owner_document) == d->root;
+}
 static DomParseDecl *g_dom_parse = NULL;
 static int g_dom_parse_n = 0, g_dom_parse_cap = 0;
 
@@ -2365,12 +2376,12 @@ static void cow_tc_insert_child(lxb_html_tree_t *tree, lxb_dom_node_t *to, lxb_d
     DCHECK(node->parent == NULL,
            "§13.2.6 inserted a node that is still in a tree — that is a move, and the removal half of it "
            "reached neither the removing steps nor any delta");
-    /* THE PARSE'S OWN CONTAINMENT QUESTION, asked over dom_parse_root_of: an insertion point inside a
+    /* THE PARSE'S OWN CONTAINMENT QUESTION, asked over dom_parse_declares: an insertion point inside a
        `<template>`'s content fragment is still this parse's tree, and the private-tree family's own walk —
        which stops at the fragment, because a clone declares it as a root in its own right — would call it
        another tree. dom_private_check ran ONCE at the declaration and is not re-asked: a Document node is
        never inserted anywhere and never removed from anywhere, so nothing about the root can have changed. */
-    DCHECK(dom_parse_root_of(to) == d->root,
+    DCHECK(dom_parse_declares(d, to),
            "§13.2.6 inserted into a tree its parse never declared — the insertion point climbed out to a root "
            "that is not the Document this parse was opened on, so either the parse walked into somebody else's "
            "document or a `<template>`'s content fragment lost the host that reaches it");
@@ -2420,7 +2431,7 @@ static void cow_tc_insert_before(lxb_html_tree_t *tree, lxb_dom_node_t *to, lxb_
     DCHECK(to->parent != NULL,
            "§13.2.6.1's appropriate place for inserting a node gave a BEFORE position at a node with no "
            "parent — there is no position before a tree's root");
-    DCHECK(dom_parse_root_of(to) == d->root,
+    DCHECK(dom_parse_declares(d, to),
            "§13.2.6.1 foster-parented into a tree its parse never declared — the reference node climbed out to "
            "a root that is not the Document this parse was opened on");
     g_dom_version++;
@@ -2442,7 +2453,7 @@ static void cow_tc_remove(lxb_html_tree_t *tree, lxb_dom_node_t *node)
            "§13.2.6.4.7's adoption agency removed a node that is in no tree — its own steps guard every "
            "remove with `if lastNode's parent is non-null`, so reaching here past that guard means the "
            "algorithm lost track of where the node was");
-    DCHECK(dom_parse_root_of(node) == d->root,
+    DCHECK(dom_parse_declares(d, node),
            "§13.2.6.4.7's adoption agency removed a node from a tree its parse never declared — a detach of "
            "state some other flow's baseline holds must be captured, or that flow's unapply re-inserts memory "
            "this parse is about to reuse");
@@ -2473,7 +2484,7 @@ static lxb_status_t cow_tc_append_data(lxb_html_tree_t *tree, lxb_dom_character_
        WHAT THE DECLARATION IS STILL FOR HERE IS WHERE THE MERGE LANDED. §13.2.6.1's "insert a character" step
        3 appends to "a Text node immediately before insertionLocation", which is a node of the tree this parse
        is building — so a target outside the declared root is a parse writing a document it never named. */
-    DCHECK(dom_parse_root_of(node) == d->root,
+    DCHECK(dom_parse_declares(d, node),
            "§13.2.6.1's character merge appended to a Text node outside the tree its parse declared — step 3's "
            "target is the node immediately before the insertion location, so a node in another tree means the "
            "insertion location itself belongs to a document this parse never named");
