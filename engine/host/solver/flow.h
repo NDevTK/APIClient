@@ -2203,6 +2203,8 @@ void     flow_paid_at(const Flow *f, int i, FlowPaidKind *kind, uint64_t *key, u
 void     flow_paid_put(Flow *f, FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t amount);
 /* A just-seeded drive's product count (flow.h's `orphan_seen`), re-keyed and raised as a rank change. */
 void  flow_set_orphan_seen(Flow *f, int64_t seen);
+/* …and a drive count a cold restore installed (cold.c's park_member_keep), re-keyed the same way. */
+void  flow_orphan_seen_restored(Flow *f);
 /* The member stands at a code site (FlowSite's identity): a code position named by quickjs's JS_RunningSiteHash
    (or a program's entry, by its content digest), a driven body named by its orphan hash, an act the engine
    forces named by its rung's step unit (solver/step_unit.h), or a program's compile, by its content digest. Moves

@@ -2479,6 +2479,12 @@ void flow_stand_series(uint64_t *digest, int64_t *moves) {
    and it is written before the drive is ever dispatched. Two drives seeded at two instants may read two counts:
    the count is a fact about the product at the drive's arrival, as the clock it is placed at is, and not about any
    executed prefix, so nothing on either drive's path could make them agree. */
+void flow_orphan_seen_restored(Flow *f) {
+    DCHECK(f != NULL && f->orphan && f->started && f->restore == NULL && !f->resume_armed && f->at != NULL,
+           "a drive count was restored on a member that is not a drive the cold tier is keeping");
+    flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
+}
+
 void flow_set_orphan_seen(Flow *f, int64_t seen) {
     DCHECK(f != NULL && f->orphan && f->picks == 0 && seen >= 0 && f->at != NULL &&
                f->at->code->kind == FLOW_SITE_DRIVE,

@@ -5381,6 +5381,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
                     : !f->orphan_claim_at && !f->orphan_want && !f->orphan_seated && !f->dispatch_due,
           "cold: a 'u' record's drive claim disagrees with its member's chain of 'o' records");
     f->orphan_hash = f->orphan_claim_at ? f->orphan_chain[f->orphan_claim_at - 1] : 0;
+    if (f->orphan) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count */
     owed = f->owed != 0;
     f->owed = 0;
     if (paint) f->paint_owed = 1;   /* the newborn's mark flow_new laid when the host asks every world */
