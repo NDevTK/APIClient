@@ -524,6 +524,12 @@ typedef struct Flow {
     /* The body a resumed drive's open claim was handed (engine.c's engine_orphan_route), held until the flow runs
        out of work and builds its call; JS_UNDEFINED while the claim is open or none is. Owned. */
     JSValue orphan_claim_fn;
+    /* The closures born on this flow's path whose body had not entered in its timeline, the first of each body
+       (engine.c's engine_orphan_hold): a nested declaration's closure dies with its enclosing call's frame, and
+       holding it lets a take hand it over with the cells that call computed. A list of immutable [closure, next]
+       Arrays, JS_UNDEFINED when empty, shared by a fork's arms and rebuilt without bodies that have since entered
+       (engine_orphan_held_prune). Owned. */
+    JSValue orphan_held;
     /* How many drives of this body's identity (solver/novelty.h's NOVELTY_DRIVE: quickjs's content locator)
        were known when this drive was seeded: the product's, from every other document and session of this
        cluster, and this instance's own earlier drives of it, a second compile of the same bytes included. A
@@ -1108,7 +1114,7 @@ int flow_holds_frame(const Flow *f);
    timeline. flow_remove asserts each is given back, so a JSValue field added to Flow gets a kind here. */
 typedef enum {
     FLOW_ROOT_FN, FLOW_ROOT_PENDING, FLOW_ROOT_DELIVER_Q, FLOW_ROOT_DELIVER_WORLD_Q, FLOW_ROOT_PERFORM_Q,
-    FLOW_ROOT_CLAIM_FN, FLOW_ROOT_PARKED, FLOW_ROOT_AGENT_JOBS, FLOW_ROOT_AGENT_PROGRAM, FLOW_ROOT_AGENT_FRAME,
+    FLOW_ROOT_CLAIM_FN, FLOW_ROOT_HELD, FLOW_ROOT_PARKED, FLOW_ROOT_AGENT_JOBS, FLOW_ROOT_AGENT_PROGRAM, FLOW_ROOT_AGENT_FRAME,
     FLOW_ROOT_AGENT_PARKED, FLOW_ROOT_AGENT_REALM, FLOW_ROOT_KINDS
 } FlowRootKind;
 /* One visitor per holder shape; each is handed the field's kind and its holding, borrowed. A value is handed

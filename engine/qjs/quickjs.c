@@ -1550,8 +1550,8 @@ typedef struct JSFunctionBytecode {
        IT IS PER TIMELINE: every set goes through js_body_mark_entered, which has the time-travel hooks capture
        this byte in the running flow's delta first, so a timeline that never ran or took the body reads 0 and
        both arms of a fork read the value their common prefix left. A whole byte, so the capture holds no other
-       field. Its values are quickjs.h's JS_BODY_*: a take or a claim raises it to JS_BODY_TAKEN and `restart:`
-       to JS_BODY_RAN, which the take's descent into a body's constant pool reads. */
+       field. Its values are quickjs.h's JS_BODY_*: a hold raises it to HELD, a take or a claim to TAKEN and
+       `restart:` to RAN, which the take's descent into a body's constant pool reads. */
     uint8_t entered;
     /* THIS BODY'S SOURCE RESOLVED A NETWORK DOOR'S OWN ENTRY NAME AGAINST THE GLOBAL OBJECT — the one fact
        about a function that is knowable BEFORE it has ever run, and the reason `JS_OrphanWalkStep` can order its
@@ -9211,10 +9211,11 @@ static _Thread_local uint32_t g_flow_fork_gen = 0;
    since a compiled program is held for every later timeline that reaches its bytes (solver/dyn_body.h); an eval's
    body is stamped with the running world's generation, which is above JS_FLOW_GEN_COMPILE, as an object it creates
    is, and the hook skips it as flow-private exactly when it is (JS_BodyFlowGen). The mark only rises, to
-   `mark` (JS_BODY_TAKEN or JS_BODY_RAN). */
+   `mark` (JS_BODY_HELD, JS_BODY_TAKEN or JS_BODY_RAN). */
 static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b, uint8_t mark)
 {
-    DCHECK(mark == JS_BODY_TAKEN || mark == JS_BODY_RAN, "a body's entered mark was raised to no JS_BODY_* value");
+    DCHECK(mark == JS_BODY_HELD || mark == JS_BODY_TAKEN || mark == JS_BODY_RAN,
+           "a body's entered mark was raised to no JS_BODY_* value");
     if (b->entered >= mark) return;
     if (g_time_travel.body_mark)
         g_time_travel.body_mark(ctx, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b), &b->entered);
@@ -19833,13 +19834,17 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
        whole argument. AT THIS LINE and not beside the generation bump above, which is the one thing about the
        placement that is load-bearing: the bump is a NUMBER and needs nothing of the object, while a host handed
        this closure may KEEP it and call it later, so it is offered only once `var_refs` holds every cell this
-       function owes it — above, `p->u.func.var_refs` is still NULL. `entered` is not asked: a claim this
-       timeline holds is owed its own closure even of a body this timeline has already run. Marking `entered` on
-       a nonzero answer is the take's own sentence: a body the host has scheduled is not a second orphan. A
-       closure the take makes (`nest`) is handed over by that take. */
+       function owes it — above, `p->u.func.var_refs` is still NULL. `entered` is not asked here: a claim this
+       timeline holds is owed its own closure even of a body this timeline has already run. The answer is the
+       mark to raise (JSOrphanBornFn). A closure the take makes (`nest`) is handed over by that take. */
     if (ctx->rt->orphan_born && b->byte_code_buf && !b->is_program && !nest) {
-        if (ctx->rt->orphan_born(ctx, func_obj, b->arg_count, ctx->rt->orphan_born_opaque))
-            js_body_mark_entered(ctx, b, JS_BODY_TAKEN);
+        int mark = ctx->rt->orphan_born(ctx, func_obj, b->arg_count, ctx->rt->orphan_born_opaque);
+
+        DCHECK(mark == JS_BODY_UNENTERED || mark == JS_BODY_HELD || mark == JS_BODY_TAKEN,
+               "the born hook answered a mark other than none, held or taken — a frame of the body begins only at "
+               "`restart:`");
+        if (mark != JS_BODY_UNENTERED)
+            js_body_mark_entered(ctx, b, (uint8_t)mark);
     }
     return func_obj;
  fail:
@@ -91463,10 +91468,10 @@ static bool orphan_is_candidate(const JSGCObjectHeader *gp)
     p = (const JSObject *)gp;
     if (!js_class_has_bytecode(p->class_id)) return false;
     b = p->u.func.function_bytecode;
-    if (!b || !b->byte_code_buf || b->entered) return false;
+    if (!b || !b->byte_code_buf || b->entered > JS_BODY_HELD) return false;
     if (b->is_program) return false;
     /* `entered` above is this timeline's (js_body_mark_entered), so a body another timeline ran or took is still
-       a candidate here. */
+       a candidate here. A held body is one: the closure the host holds for it is reached through the flow. */
     DCHECK(p->u.func.timeline != 0 || p->flow_gen == 0,
            "a function object carries no timeline but was created at a fork generation above the baseline — it "
            "was built while the generation stamp was up and no flow was switched in, so no take can say which "
@@ -91676,7 +91681,8 @@ static bool orphan_walk_best_holds(const JSOrphanFnNode *n)
 
 /* The body a reached enclosing closure holds at `at` of its bytecode's constant pool, or NULL when `p` is no such
    closure or the constant is no body the take may hand over: `p`'s body ran in this timeline (a frame of it began,
-   so the body at `at` is one its calls could close over) and the body at `at` never entered here. */
+   so the body at `at` is one its calls could close over) and the body at `at` never entered here and no closure of
+   it is held (JS_BODY_HELD: the path made one, which the take hands over with its real cells). */
 static JSFunctionBytecode *orphan_nest_body(const JSObject *p, int at)
 {
     const JSFunctionBytecode *pb;
@@ -92006,6 +92012,15 @@ JSValue JS_OrphanNestClosure(JSContext *ctx, JSValueConst enclosing, int nest, J
     return js_closure_env(b->realm, js_dup(pb->cpool[nest]), ep->u.func.var_refs, NULL, &env);
 }
 
+uint8_t JS_FunctionBodyMark(JSValueConst fn)
+{
+    const JSObject *p = JS_VALUE_GET_OBJ(fn);
+
+    DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT && js_class_has_bytecode(p->class_id) &&
+               p->u.func.function_bytecode != NULL,
+           "a body's entered mark was asked of a value that is not a function object with a bytecode body");
+    return p->u.func.function_bytecode->entered;
+}
 uint32_t JS_FunctionTimeline(JSValueConst fn)
 {
     JSObject *p;

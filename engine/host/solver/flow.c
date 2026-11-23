@@ -1196,6 +1196,7 @@ void flow_roots_each(const Flow *f, const FlowRootVisit *v, void *arg)
     v->value(FLOW_ROOT_DELIVER_WORLD_Q, f->deliver_world_q, arg);
     v->value(FLOW_ROOT_PERFORM_Q, f->perform_q, arg);
     v->value(FLOW_ROOT_CLAIM_FN, f->orphan_claim_fn, arg);
+    v->value(FLOW_ROOT_HELD, f->orphan_held, arg);
     if (f->parked) v->parked(FLOW_ROOT_PARKED, f->parked, arg);
     for (int i = 0; i < f->n_agents; i++) {
         const FlowAgent *a = &f->agents[i];
@@ -1211,7 +1212,7 @@ void flow_roots_each(const Flow *f, const FlowRootVisit *v, void *arg)
 const char *flow_root_kind_name(FlowRootKind k)
 {
     static const char *const names[FLOW_ROOT_KINDS] = {
-        "fn", "pending", "deliver_q", "deliver_world_q", "perform_q", "orphan_claim_fn", "parked",
+        "fn", "pending", "deliver_q", "deliver_world_q", "perform_q", "orphan_claim_fn", "orphan_held", "parked",
         "agents[].jobs", "agents[].program", "agents[].frame", "agents[].parked", "agents[].realm",
     };
 
@@ -4203,13 +4204,14 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
         concolic_pins_blob_free(f->pin_blob); f->pin_blob = NULL;
     }
     /* A stub also gives back, here so one release scope sees them, the values its restore reads back or its
-       replay re-derives: its queued jobs and a drive's function. An unwritten drive is left waiting for its body
+       replay re-derives: its queued jobs, a drive's function and its held closures. An unwritten drive is left waiting for its body
        as the cold tier's rebuild leaves one (the chain names every member a replay calls); a written one keeps its
        claim state, since its restore reads its frame and both functions back. */
     if (f->cold) {
         for (int i = 0; i < f->n_agents; i++) { JS_FreeValue(ctx, f->agents[i].jobs); f->agents[i].jobs = JS_UNDEFINED; }
         JS_FreeValue(ctx, f->fn); f->fn = JS_UNDEFINED;
         JS_FreeValue(ctx, f->orphan_claim_fn); f->orphan_claim_fn = JS_UNDEFINED;
+        JS_FreeValue(ctx, f->orphan_held); f->orphan_held = JS_UNDEFINED;
 #if APICLIENT_DEV
         f->bulk_reads.fn = JS_VALUE_GET_PTR(f->fn);
 #endif
@@ -4747,6 +4749,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     }
     f->cand_src = NULL; f->cand_payload = NULL; f->fire = (FireTarget){ 0 };
     f->orphan_claim_fn = JS_UNDEFINED;
+    f->orphan_held = JS_UNDEFINED;
     f->last_compiled = -1;   /* nothing compiled yet; see the no-replay DCHECK at the compile site */
     f->spin_row = 0;
     f->replies_landed = 0;
@@ -9299,12 +9302,12 @@ Flow *flow_worst(const Flow *exclude) {
 
 #if APICLIENT_DEV
 /* flow_remove's visitor over flow_roots_each: a holding still present at the removal, which flow_release gives back
-   for every kind but the two functions the removal itself releases. */
+   for every kind but the functions the removal itself releases. */
 static void flow_root_released_value(FlowRootKind k, JSValueConst v, void *arg)
 {
     (void)arg;
-    DCHECKF(k == FLOW_ROOT_FN || k == FLOW_ROOT_CLAIM_FN || JS_IsUndefined(v),
-            "a flow was removed still holding its %s — flow_release gives every root but the two functions back, so "
+    DCHECKF(k == FLOW_ROOT_FN || k == FLOW_ROOT_CLAIM_FN || k == FLOW_ROOT_HELD || JS_IsUndefined(v),
+            "a flow was removed still holding its %s — flow_release gives every root but the functions back, so "
             "a kind flow_roots_each names has no release", flow_root_kind_name(k));
 }
 static void flow_root_released_frame(FlowRootKind k, void *held, void *arg)
@@ -9355,7 +9358,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
            "a flow was removed with its lazily-loaded chunk bodies, its suspended decision/pin blobs, an orphan "
            "take or a resting walk still attached — the flow's own allocations, freed by nothing else");
     /* And the whole root list, which the release and a walk of the flow's world read alike: every holding but the
-       two functions this removal gives back below is gone. */
+       functions this removal gives back below is gone. */
 #if APICLIENT_DEV
     {
         static const FlowRootVisit released = { flow_root_released_value, flow_root_released_frame,
@@ -9401,6 +9404,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         flow_acts_asked_release(f);
         free(f->agents);
         JS_FreeValue(ctx, f->orphan_claim_fn);
+        JS_FreeValue(ctx, f->orphan_held);
         /* And its place in the fork tree. Its work is already on the family's account (flow_age_running
            charges as it is consumed), so there is nothing to hand up; what is left is the node's lifetime, the owner
            mark coming down so a compression can walk past it, and the reference going. This is a Flow's one exit.

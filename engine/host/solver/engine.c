@@ -6926,6 +6926,11 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
         if (sib->orphan) flow_orphan_chain_copy(sib, parent, called);
         sib->orphan_claim_at = sib->orphan_chain_n;
     }
+    /* The closures its parent's path held travel with the timeline whose marks say they are held: a body marked
+       JS_BODY_HELD in the arm's world is a candidate only through the closure held here. The cells are immutable,
+       so the arms share the list. */
+    DCHECK(JS_IsUndefined(sib->orphan_held), "an arm was born holding closures before its fork copied its parent's");
+    sib->orphan_held = JS_DupValue(ctx, parent->orphan_held);
     /* A field added to the candidate identity is an obligation here: the fields are copied one by one so that a
        new one is visible, and this checks they arrived. */
     DCHECK(!!sib->cand_src == !!parent->cand_src && !!sib->cand_payload == !!parent->cand_payload &&
@@ -8036,23 +8041,88 @@ static int engine_orphan_claim_open(void) {
    about the schedule. A resumed outer drive consumes a recorded arm instead of forking, so its frame ends within
    one step and a nested body's claim would never be met (on the cold fixture's residue: 2 met, 1 unmet, a fixed
    point across sessions). This hook routes and never seeds: a body nobody claimed stays takeable, and seeding here
-   would mint a member from inside a compile with no flow switched in, which the take asserts against. */
+   would mint a member from inside a compile with no flow switched in, which the take asserts against. A body
+   nobody claimed is held instead (engine_orphan_hold). Answers the mark to raise (quickjs.h's JSOrphanBornFn). */
+static int engine_orphan_hold(JSContext *ctx, JSValueConst fn);
 static int engine_orphan_born(JSContext *ctx, JSValueConst fn, int argc, void *opaque) {
-    uint64_t hash;
-
     (void)opaque;
     /* The latch first, before the hash: this hook runs for every function object a page builds, so a session
        with no residue pays one load and one branch, not a fold over source text. */
-    if (g_orphan_claims_closed) return 0;
-    hash = JS_OrphanHash(ctx, fn);
-    /* The locator is this codebase's composition over page bytes, so its well-formedness is ours to assert:
-       solver/cold.c refuses the same reserved value on the way in, and the ends must agree or a claim could never
-       match. */
-    DCHECK(hash != 0,
-           "a body this runtime has just built names itself with the value the cold tier writes to mean 'not a "
-           "drive' — solver/cold.c refuses that locator when it reads a residue, so a claim could never match "
-           "this body and the fold that produced it has collided with the one reserved answer");
-    return engine_orphan_route(ctx, fn, argc, hash);
+    if (!g_orphan_claims_closed) {
+        uint64_t hash = JS_OrphanHash(ctx, fn);
+
+        /* The locator is this codebase's composition over page bytes, so its well-formedness is ours to assert:
+           solver/cold.c refuses the same reserved value on the way in, and the ends must agree or a claim could
+           never match. */
+        DCHECK(hash != 0,
+               "a body this runtime has just built names itself with the value the cold tier writes to mean 'not a "
+               "drive' — solver/cold.c refuses that locator when it reads a residue, so a claim could never match "
+               "this body and the fold that produced it has collided with the one reserved answer");
+        if (engine_orphan_route(ctx, fn, argc, hash)) return JS_BODY_TAKEN;
+    }
+    return engine_orphan_hold(ctx, fn) ? JS_BODY_HELD : JS_BODY_UNENTERED;
+}
+
+/* Holds `fn`, a closure just born on the running flow's path, on that flow (flow.h's `orphan_held`) when its body
+   has not entered in this timeline and no closure of it is held: a nested declaration's closure is released with
+   its enclosing call's frame, and the take, which hands over only what the flow's world reaches, would otherwise
+   reach the body through the constant-pool descent alone, with unknowns for the cells this call computed. Held
+   in a forking session only, since only one takes. Answers whether it held. */
+static int engine_orphan_hold(JSContext *ctx, JSValueConst fn) {
+    Flow *f = flow_running();
+    JSValue cell;
+
+    if (!g_sess_forking || f == NULL || JS_FunctionBodyMark(fn) != JS_BODY_UNENTERED) return 0;
+    cell = JS_NewArray(ctx);
+    CHECK(!JS_IsException(cell), "engine: OOM holding a closure born on a flow's path");
+    /* Defined, not set: a fresh Array's own elements, which no setter on Array.prototype intercepts. */
+    CHECK(JS_DefinePropertyValueUint32(ctx, cell, 0, JS_DupValue(ctx, fn), JS_PROP_C_W_E) >= 0 &&
+              JS_DefinePropertyValueUint32(ctx, cell, 1, f->orphan_held, JS_PROP_C_W_E) >= 0,
+          "engine: OOM holding a closure born on a flow's path");
+    f->orphan_held = cell;
+    return 1;
+}
+
+/* Rebuilds `f`'s held closures without those whose body has since been taken or entered in its timeline, once they
+   are at least half the list, so each rebuild is paid for by the drops it makes. Its order is not read: the take
+   orders candidates by the heap's creation numbers. */
+static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
+    JSValue at, kept = JS_UNDEFINED;
+    long n = 0, dead = 0;
+
+    DCHECK(flow_running() == f, "a flow's held closures were pruned while it is not switched in — the marks read "
+                                "are the running timeline's");
+    for (at = f->orphan_held; !JS_IsUndefined(at);) {
+        JSValue fn = JS_GetPropertyUint32(ctx, at, 0), next = JS_GetPropertyUint32(ctx, at, 1);
+
+        DCHECK(JS_IsFunction(ctx, fn) && JS_FunctionBodyMark(fn) != JS_BODY_UNENTERED,
+               "a held cell holds no closure, or one whose body this timeline marks unheld — engine_orphan_hold "
+               "raises the mark as it holds, and a fork copies the list with the marks");
+        n++;
+        dead += JS_FunctionBodyMark(fn) > JS_BODY_HELD;
+        JS_FreeValue(ctx, fn);
+        JS_FreeValue(ctx, next);
+        at = next;   /* borrowed: the cell holding it still holds it */
+    }
+    if (dead == 0 || 2 * dead < n) return;
+    for (at = f->orphan_held; !JS_IsUndefined(at);) {
+        JSValue fn = JS_GetPropertyUint32(ctx, at, 0), next = JS_GetPropertyUint32(ctx, at, 1);
+
+        if (JS_FunctionBodyMark(fn) == JS_BODY_HELD) {
+            JSValue cell = JS_NewArray(ctx);
+
+            CHECK(!JS_IsException(cell) && JS_DefinePropertyValueUint32(ctx, cell, 0, fn, JS_PROP_C_W_E) >= 0 &&
+                      JS_DefinePropertyValueUint32(ctx, cell, 1, kept, JS_PROP_C_W_E) >= 0,
+                  "engine: OOM pruning a flow's held closures");
+            kept = cell;
+        } else {
+            JS_FreeValue(ctx, fn);
+        }
+        JS_FreeValue(ctx, next);
+        at = next;
+    }
+    JS_FreeValue(ctx, f->orphan_held);
+    f->orphan_held = kept;
 }
 
 /* Hands the claimant `fl` the body `fn` it waits for, counted in its population: a member a sale's rebuild made a
@@ -8629,21 +8699,19 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
         return 0;
     }
     /* The take hands over a body through a closure this flow's world reaches (JS_OrphanWalkStep, admitting what
-       engine_world_reach marked), and a body whose closure died with its frame through a reached enclosing
-       closure that ran here, closed over by JS_OrphanNestClosure: the enclosing closure's own cells are shared,
-       and its dead frame's cells are unknowns (engine_orphan_cell).
-       Named residual. Not covered: the frame cells of a closure this path did make and drop (every nested
-       declaration of an enclosing call that ran), whose values the path computed and the nest closure
-       replaces with unknowns; a body whose enclosing closure died too (an IIFE's helper); a nested method's
-       home object. Next diff builds: each never-entered closure the born hook sees on a flow's path held per
-       body as a flow root until its take, so it is taken with its real cells and the descent serves only bodies
-       no path closed over; then the descent continued through dead enclosing levels. Absence shows as: a nested
-       helper's endpoint carrying `{orphan<locator>.env.<name>}` for a binding its enclosing call assigned a
-       constant, or, for an IIFE's helper, `_orphanNestTakes` 0 beside the helper's endpoint missing. */
+       engine_world_reach marked), the closures this flow's path made and held among them (engine_orphan_hold),
+       so a nested declaration is driven with the cells its enclosing call computed. A body no path closed over
+       is handed over through a reached enclosing closure that ran here, closed over by JS_OrphanNestClosure: the
+       enclosing closure's own cells are shared, and its call's frame cells are unknowns (engine_orphan_cell).
+       Named residual. Not covered: a body no path closed over whose enclosing closure is not reached either (a
+       function expression in a branch an IIFE did not take), and a descended method's home object. Next diff
+       builds: the descent continued through dead enclosing levels. Absence shows as: `_orphanNestTakes` 0
+       beside such a helper's endpoint missing. */
     /* The memo is recorded only by an empty walk: a one-at-a-time take leaves the rest of the set standing at
        the same generation (seeding a flow creates no function object), so recording it after a successful take
        would declare a heap of untaken orphans empty for the session. It records the generation the walk began at,
        so a closure built while the walk rested moves the next ask past it. */
+    engine_orphan_held_prune(ctx, f);
     f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f));
     f->orphan_walk_gen = gen;
     f->orphan_walk_coord = engine_clock_coord();
@@ -15746,12 +15814,12 @@ static void sale_tally_json(JsonBuf *b, const char *key, const SaleTally *t, int
     json_buf_raw(b, "}");
 }
 /* The values a written member's bytes hold, each a reference the list owns: its function, its register, its
-   drive's claim, its agent's jobs (SALE_WRITE_FIXED), then its delta head's values in the order
+   drive's claim, its agent's jobs, its held closures (SALE_WRITE_FIXED), then its delta head's values in the order
    cow_delta_head_write hands them, then its DOM head's (`n_dom` of them, dom_cow_head_values); and the head's
    closure cells, likewise; and its activations, borrowed, which the graph writes as roots beside the values.
    Gathered inside the sale's funded block, so a refused growth is the sale's refusal (`refused`, answered by
    sale_write_gaps): the reference handed over is given back and nothing more is kept. */
-enum { SALE_WRITE_FIXED = 4 };
+enum { SALE_WRITE_FIXED = 5 };
 typedef struct {
     JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; int n_dom; int refused;
 } SaleVals;
@@ -15852,6 +15920,7 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
     sale_val_take(JS_DupValue(g_sess_ctx, f->pending), vals);
     sale_val_take(JS_DupValue(g_sess_ctx, f->orphan_claim_fn), vals);
     sale_val_take(JS_DupValue(g_sess_ctx, f->agents[0].jobs), vals);
+    sale_val_take(JS_DupValue(g_sess_ctx, f->orphan_held), vals);
     if (f->delta) cow_delta_head_gaps((const CowDelta *)f->delta, sale_head_gap, &hg);
     if (hg.n == 0 && f->delta)
         *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take,
@@ -15936,7 +16005,8 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     int used;
 
     DCHECK(f->cold && s != NULL && s->n_vals >= SALE_WRITE_FIXED && f->n_agents == 1 && f->delta != NULL &&
-               JS_IsUndefined(f->fn) && JS_IsUndefined(f->agents[0].jobs) && f->agents[0].frame == NULL &&
+               JS_IsUndefined(f->fn) && JS_IsUndefined(f->agents[0].jobs) && JS_IsUndefined(f->orphan_held) &&
+               f->agents[0].frame == NULL &&
                f->parked == NULL && f->dom == NULL && f->dom_n == 0 &&
                s->dom_vals == s->dom_n * DOM_COW_HEAD_ENTRY_VALUES && s->n_vals >= SALE_WRITE_FIXED + s->dom_vals,
            "a restore was asked of a member that is not a written stub holding no bulk, or whose kept DOM head "
@@ -15957,6 +16027,7 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     f->pending = vals[1];
     f->orphan_claim_fn = vals[2];
     f->agents[0].jobs = vals[3];
+    f->orphan_held = vals[4];
     used = cow_delta_head_read(ctx, (CowDelta *)f->delta, s->head, s->head_n, vals + SALE_WRITE_FIXED,
                                s->n_vals - SALE_WRITE_FIXED - s->dom_vals, s->cells, s->n_cells, acts, s->n_acts);
     s->n_cells = 0;   /* the head's entries took the cells' and the activations' references */

@@ -2239,10 +2239,11 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
 
 /* The member's heap slots: its chain's segments before its flow record, and its head after it ('p', naming its
    nearest segment, `x` when that one is unwritten, and its entry count). The head's first PARK_HEAD_FIXED roots are
-   the function the member drives, the body its claim was handed (flow.h's `fn`, `orphan_claim_fn`) and its agent's
-   queued jobs (flow_jobs_parked), in the head's write so a closure its delta also reaches is built once. Answers
+   the function the member drives, the body its claim was handed (flow.h's `fn`, `orphan_claim_fn`), its agent's
+   queued jobs (flow_jobs_parked) and its held closures (`orphan_held`), in the head's write so a closure its delta
+   also reaches is built once. Answers
    whether every slot entry it stands on is written; `head` is the head record's bytes, the caller's to emit. */
-#define PARK_HEAD_FIXED 3
+#define PARK_HEAD_FIXED 4
 /* The jobs a park writes: a routed delivery's task is not one, since every park hands it back to the delivery queue
    first (flow_job_retract_external), which the 'm' records write. */
 static int park_jobs_kept(const Flow *f) { return flow_jobs_held(f) - flow_job_external(f); }
@@ -2266,6 +2267,7 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
         if (!JS_IsUndefined(f->fn) || !JS_IsUndefined(f->orphan_claim_fn))
             park_cross_kind(k, "record function headless");
         if (park_jobs_kept(f)) park_cross_kind(k, "record jobs headless");
+        if (!JS_IsUndefined(f->orphan_held)) park_cross_kind(k, "record held headless");
         return true;
     }
     *head_count = cow_entry_count(d, NULL);
@@ -2276,6 +2278,7 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     park_vals_put(&pv, JS_DupValue(pending_ctx(), f->fn));
     park_vals_put(&pv, JS_DupValue(pending_ctx(), f->orphan_claim_fn));
     park_vals_put(&pv, flow_jobs_parked(pending_ctx(), f));
+    park_vals_put(&pv, JS_DupValue(pending_ctx(), f->orphan_held));
     cow_slot_each(d, NULL, park_slot_roots, &pv);
     cow_state_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
     cow_map_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
@@ -4091,7 +4094,7 @@ typedef struct ColdRestore {
     void *dec_blob, *pin_blob;
     CowDelta *head;
     JSValue reg;
-    JSValue fn, claim_fn, jobs;   /* the head's fixed roots (park_heap_slots), installed with it */
+    JSValue fn, claim_fn, jobs, held;   /* the head's fixed roots (park_heap_slots), installed with it */
     uint8_t *standing;
     int standing_n, unread;
     int nr, ns, ne, *ra, *sl, *el;
@@ -4140,6 +4143,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     JS_FreeValue(ctx, m->fn);
     JS_FreeValue(ctx, m->claim_fn);
     JS_FreeValue(ctx, m->jobs);
+    JS_FreeValue(ctx, m->held);
     free(m->standing);
     free(m->rn); free(m->sn); free(m->en);
     free(m->ra); free(m->sl); free(m->el);
@@ -4153,7 +4157,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     free(m->src_at);
     free(m->src_occ); free(m->src_cut);
     memset(m, 0, sizeof *m);
-    m->reg = m->fn = m->claim_fn = m->jobs = JS_UNDEFINED;
+    m->reg = m->fn = m->claim_fn = m->jobs = m->held = JS_UNDEFINED;
 }
 
 /* The delta an 'h' or 'p' record names, rebuilt from its roots (cow.h's cow_seg_cross_read) over the segment
@@ -4366,6 +4370,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
                 m->fn = JS_DupValue(ctx, roots[0]);
                 m->claim_fn = JS_DupValue(ctx, roots[1]);
                 m->jobs = JS_DupValue(ctx, roots[2]);
+                m->held = JS_DupValue(ctx, roots[3]);
             }
         }
         if (kind == 'e' && n_roots == 1 && park_standing_same(roots[0], standing, standing_n)) c->standings_same++;
@@ -5494,7 +5499,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
     CHECK(keep != NULL, "cold: OOM keeping a restoring member's records on its stub");
     *keep = *m;
     memset(m, 0, sizeof *m);
-    m->reg = m->fn = m->claim_fn = m->jobs = JS_UNDEFINED;
+    m->reg = m->fn = m->claim_fn = m->jobs = m->held = JS_UNDEFINED;
     f->restore = keep;
     flow_restore_stub(f);
     if (owed) flow_set_host_owed(f);
@@ -5509,7 +5514,8 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
     Flow *f = m->f;
 
     DCHECK(f->started && f->dyn_n == 0 && f->delta == NULL && f->pin_blob == NULL && flow_paid_n(f) == 0 &&
-               JS_IsUndefined(f->fn) && JS_IsUndefined(f->orphan_claim_fn) && f->cand_src == NULL &&
+               JS_IsUndefined(f->fn) && JS_IsUndefined(f->orphan_claim_fn) && JS_IsUndefined(f->orphan_held) &&
+               f->cand_src == NULL &&
                f->n_agents == 1 && !f->resume_armed && JS_IsUndefined(m->reg) && m->dec_blob == NULL,
            "a restoring member was installed that its seed, a drive, a candidate or another arm already wrote");
     /* The drive's function is the body of the last call it built, so it is held exactly when one was built. */
@@ -5521,8 +5527,9 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
            "wait for");
     f->fn = m->fn;
     f->orphan_claim_fn = m->claim_fn;
+    f->orphan_held = m->held;
     if (!JS_IsUndefined(m->jobs)) flow_jobs_restore(f, m->jobs);
-    m->fn = m->claim_fn = m->jobs = JS_UNDEFINED;
+    m->fn = m->claim_fn = m->jobs = m->held = JS_UNDEFINED;
     f->pin_blob = m->pin_blob ? m->pin_blob : concolic_pins_blob_empty();
     m->pin_blob = NULL;
     if (m->head) {
@@ -5678,7 +5685,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     ParkReplies replies = { 0 };
     /* The member whose records are being read, from its flow record to the next member's, and the parks the
        restored registers have renamed into this session's reply records. */
-    ParkMember m = { .reg = JS_UNDEFINED, .fn = JS_UNDEFINED, .claim_fn = JS_UNDEFINED, .jobs = JS_UNDEFINED };
+    ParkMember m = { .reg = JS_UNDEFINED, .fn = JS_UNDEFINED, .claim_fn = JS_UNDEFINED, .jobs = JS_UNDEFINED,
+                     .held = JS_UNDEFINED };
     ParkPtrMap renamed = { 0 };
     /* The parked worlds the 'W' records named, and the next member's own parked world and gap set, read before its
        flow record. */

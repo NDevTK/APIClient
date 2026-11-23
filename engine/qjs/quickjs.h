@@ -2738,10 +2738,14 @@ typedef struct JSTimeTravelHooks {
    is handed: a cross-session read names a mark by its body. */
 JS_EXTERN uint8_t *JS_BodyEnteredMark(JSValueConst body);
 /* The values of that mark in one timeline, which only rise: no frame of the body began and nothing scheduled it;
-   an orphan take or a claim scheduled it and no frame of it began; a frame of it began. */
+   the host holds a closure of it born on the timeline's path (JSOrphanBornFn) and nothing scheduled it; an
+   orphan take or a claim scheduled it and no frame of it began; a frame of it began. */
 #define JS_BODY_UNENTERED 0
-#define JS_BODY_TAKEN     1
-#define JS_BODY_RAN       2
+#define JS_BODY_HELD      1
+#define JS_BODY_TAKEN     2
+#define JS_BODY_RAN       3
+/* The running timeline's mark of the body of `fn`, a function object with a bytecode body. */
+JS_EXTERN uint8_t JS_FunctionBodyMark(JSValueConst fn);
 /* The fork generation `body` was compiled at, JS_ObjFlowGen's answer for a bytecode: JS_FLOW_GEN_COMPILE for a
    compile stint's (JS_FlowCompileStep, JS_FlowCompileModule), the running world's for an eval's or a Function
    constructor's. */
@@ -3863,9 +3867,9 @@ JS_EXTERN uint32_t JS_OrphanGen(JSRuntime *rt);
    closure of a body that is not a program, entered or not: the closure belongs to the running timeline, which
    is owed its own closure whatever another timeline ran or took (a resumed drive waits for exactly that). `fn`
    is BORROWED and a hook that keeps it dups it.
-   A NONZERO ANSWER MEANS THE HOST HAS SCHEDULED THIS BODY, and the runtime then marks it `entered` exactly as a
-   take does — one body is one drive however many closures of it a factory makes, so a later take must not hand
-   the same body to a second driver. A zero answer leaves the body takeable and changes nothing whatever. */
+   The answer is the mark the runtime raises the body's `entered` to: JS_BODY_TAKEN when the host scheduled
+   this body, as a take does; JS_BODY_HELD when the host keeps this closure for a later take, which hands it
+   over with its real cells while the constant-pool descent skips the body; JS_BODY_UNENTERED for nothing. */
 typedef int JSOrphanBornFn(JSContext *ctx, JSValueConst fn, int arg_count, void *opaque);
 JS_EXTERN void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *opaque);
 /* THE CROSS-SESSION NAME OF ONE ORPHAN'S BODY — what a host writes down so a LATER session can drive the same
