@@ -101,11 +101,6 @@ struct lxb_dom_node {
 
     lxb_dom_node_type_t    type;
 
-    /* An element's: set while its null-namespace id and name values are counted in its node document's name
-       index, which the embedder's tree observer (lxb_dom_tree_observer_t) keeps. It fills the padding after
-       `type`. */
-    bool                   name_indexed;
-
 #ifdef LXB_DOM_NODE_USER_VARIABLES
     LXB_DOM_NODE_USER_VARIABLES
 #endif /* LXB_DOM_NODE_USER_VARIABLES */

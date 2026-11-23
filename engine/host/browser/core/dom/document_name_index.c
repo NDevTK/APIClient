@@ -47,6 +47,12 @@ typedef struct DniMap {
     size_t   nheld, cap_held;
     lxb_dom_document_t *doc;
     struct DniMap *prev, *next;   /* every live document's, from its creation to its destroy */
+    /* The tree document of the last node an observed insert linked among this document's nodes, and of the
+       parent it linked it under: the answer for the next insert under either, until the next observed link or
+       unlink of a node of this document, which changes or resets it. A parse inserts under the node it inserted
+       last or under that node's parent, which is what makes a deep document's parse linear in its depth. */
+    const lxb_dom_node_t *last, *last_parent;
+    lxb_dom_document_t   *last_doc;
 } DniMap;
 
 static bool g_installed;
@@ -227,20 +233,63 @@ static void dni_adjust(lxb_dom_document_t *doc, const lxb_char_t *v, size_t n, l
     dni_map_adjust(doc->name_index, v, n, el, delta);
 }
 
-/* The document whose document tree `n` is in, as the index sees it, or NULL, in constant work: a child of a
-   document node that holds it as a child (a fragment parse links its root to the document without being its
-   child), or a child of an element whose values are counted, which holds exactly while the element is linked
-   in its node document's tree and the walk that enters it has passed it. */
+/* The document whose document tree `n` is in, or NULL: the root of its parent chain is a document that holds
+   the chain's top as a child. A fragment parse links its root to the document without being its child. The
+   nodes stepped over are added to `*steps`. */
+static lxb_dom_document_t *dni_climb(const lxb_dom_node_t *n, uint64_t *steps)
+{
+    for (; n->parent != NULL; n = n->parent) {
+        (*steps)++;
+        if (n->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT) {
+            const lxb_dom_node_t *c = n->parent->first_child;
+
+            while (c != NULL && c != n) { (*steps)++; c = c->next; }
+            return c != NULL ? lxb_dom_interface_document(n->parent) : NULL;
+        }
+    }
+    return NULL;
+}
+
 static lxb_dom_document_t *dni_tree_document(lxb_dom_node_t *n)
 {
-    lxb_dom_node_t *p = n->parent, *c;
+    return dni_climb(n, &g_steps);
+}
 
-    if (p == NULL) return NULL;
-    g_steps++;
-    if (p->type == LXB_DOM_NODE_TYPE_ELEMENT) return p->name_indexed ? p->owner_document : NULL;
-    if (p->type != LXB_DOM_NODE_TYPE_DOCUMENT) return NULL;
-    for (c = p->first_child; c != NULL && c != n; c = c->next) g_steps++;
-    return c != NULL ? lxb_dom_interface_document(p) : NULL;
+/* The memo of the document `n` belongs to, which every document has from its creation. */
+static DniMap *dni_owner_map(const lxb_dom_node_t *n)
+{
+    DCHECK(n->owner_document != NULL && n->owner_document->name_index != NULL,
+           "a linked node has no node document, or its document has no name index");
+    return n->owner_document->name_index;
+}
+
+/* The tree document of `n`, which an observed insert has just linked: the memo's answer when `n`'s parent is
+   the node the last insert of this document linked, or that node's parent, else the climb. The memo then
+   describes `n`. */
+static lxb_dom_document_t *dni_inserted_tree_document(lxb_dom_node_t *n)
+{
+    DniMap *m = dni_owner_map(n);
+    lxb_dom_document_t *doc;
+
+    if (m->last != NULL && (n->parent == m->last || n->parent == m->last_parent)) {
+        g_steps++;
+        doc = m->last_doc;
+#if APICLIENT_DEV
+        {
+            uint64_t uncharged = 0;
+
+            DCHECK(doc == dni_climb(n, &uncharged),
+                   "the name index's last-insert memo answered a tree document the climb does not: a link or "
+                   "unlink of this document's nodes reached the tree without passing lexbor's tree observer");
+        }
+#endif
+    } else {
+        doc = dni_tree_document(n);
+    }
+    m->last = n;
+    m->last_parent = n->parent;
+    m->last_doc = doc;
+    return doc;
 }
 
 /* Whether `n` is in `doc`'s document tree: dni_tree_document's question, uncharged, for an assert. */
@@ -273,22 +322,13 @@ static bool dni_value(lxb_dom_attr_t *a, const lxb_char_t **v, size_t *n)
     return true;
 }
 
-/* `el`'s values enter (+1) or leave (-1) `doc`'s index, and its `name_indexed` follows. */
-static bool dni_element(lxb_dom_document_t *doc, lxb_dom_element_t *el, int delta)
+static void dni_element(lxb_dom_document_t *doc, lxb_dom_element_t *el, int delta)
 {
-    lxb_dom_node_t *node = lxb_dom_interface_node(el);
-    bool held = false;
     const lxb_char_t *v;
     size_t n;
 
-    DCHECKF(node->name_indexed == (delta < 0) && doc == node->owner_document,
-            "an element's name-index values were adjusted by %d while its name_indexed was %d, or for a document "
-            "that is not its node document: an element is counted once, in the tree of the document it belongs to",
-            delta, (int)node->name_indexed);
     for (lxb_dom_attr_t *a = el->first_attr; a != NULL; a = a->next)
-        if (dni_value(a, &v, &n)) { dni_adjust(doc, v, n, el, delta); held = true; }
-    node->name_indexed = delta > 0;
-    return held;
+        if (dni_value(a, &v, &n)) dni_adjust(doc, v, n, el, delta);
 }
 
 /* The current call's steps, charged as THREAD_WORK_DOM_WALK unless a context switch's delta restore made the
@@ -304,17 +344,13 @@ static void dni_charge(void)
     g_steps = 0;
 }
 
-/* Every element of `root`'s inclusive subtree, in tree order; leaving, only those counted, since a removal can
-   meet a subtree whose resting insert has counted a prefix of it in tree order. */
-static void dni_subtree(lxb_dom_node_t *root, int delta)
+/* Every element of `root`'s inclusive subtree, in tree order, entering or leaving `doc`'s index. */
+static void dni_subtree(lxb_dom_document_t *doc, lxb_dom_node_t *root, int delta)
 {
-    lxb_dom_document_t *doc = dni_tree_document(root);
-
     if (doc == NULL) return;
     for (lxb_dom_node_t *n = root; n != NULL;) {
         g_steps++;
-        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && (delta > 0 || n->name_indexed))
-            (void)dni_element(doc, lxb_dom_interface_element(n), delta);
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) dni_element(doc, lxb_dom_interface_element(n), delta);
         if (n->first_child != NULL) { n = n->first_child; continue; }
         while (n != root && n->next == NULL) n = n->parent;
         n = n == root ? NULL : n->next;
@@ -325,13 +361,24 @@ static void dni_subtree(lxb_dom_node_t *root, int delta)
    nothing here: the elements left, or rejoin, the index through document_name_index_element. */
 static void dni_inserted(lxb_dom_node_t *node)
 {
-    if (!dom_cow_name_index_apart()) dni_subtree(node, +1);
+    if (dom_cow_name_index_apart()) dni_owner_map(node)->last = NULL;
+    else dni_subtree(dni_inserted_tree_document(node), node, +1);
     dni_charge();
 }
 static void dni_removing(lxb_dom_node_t *node)
 {
-    if (node->parent != NULL && !dom_cow_name_index_apart()) dni_subtree(node, -1);
+    if (node->parent != NULL) {
+        dni_owner_map(node)->last = NULL;
+        if (!dom_cow_name_index_apart()) dni_subtree(dni_tree_document(node), node, -1);
+    }
     dni_charge();
+}
+
+void document_name_index_node_destroying(const lxb_dom_node_t *n)
+{
+    DniMap *m = n->owner_document != NULL ? n->owner_document->name_index : NULL;
+
+    if (m != NULL && (m->last == n || m->last_parent == n)) m->last = NULL;
 }
 
 lxb_dom_document_t *document_name_index_tree_document(lxb_dom_node_t *n)
@@ -347,14 +394,17 @@ lxb_dom_document_t *document_name_index_tree_document(lxb_dom_node_t *n)
 
 bool document_name_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el, int delta)
 {
-    bool held;
+    bool held = false;
+    const lxb_char_t *v;
+    size_t n;
 
     DCHECK(doc != NULL && el != NULL && (delta == 1 || delta == -1),
            "an element's name-index values were adjusted with no document, no element or a delta that is not one");
     DCHECKF(dni_linked_in(lxb_dom_interface_node(el), doc),
             "an element's name-index values were adjusted for a document whose tree it is not in (delta %d): its "
             "values are a function of that tree only while it is linked there", delta);
-    held = dni_element(doc, el, delta);
+    for (lxb_dom_attr_t *a = el->first_attr; a != NULL; a = a->next)
+        if (dni_value(a, &v, &n)) { dni_adjust(doc, v, n, el, delta); held = true; }
     dni_charge();
     return held;
 }
@@ -365,9 +415,9 @@ static void dni_attr(lxb_dom_element_t *el, lxb_dom_attr_t *a, int delta)
     size_t n;
     lxb_dom_document_t *doc;
 
-    if (!dni_value(a, &v, &n) || !lxb_dom_interface_node(el)->name_indexed) return;
-    doc = lxb_dom_interface_node(el)->owner_document;
-    dni_adjust(doc, v, n, el, delta);
+    if (!dni_value(a, &v, &n)) return;
+    doc = dni_tree_document(lxb_dom_interface_node(el));
+    if (doc != NULL) dni_adjust(doc, v, n, el, delta);
 }
 
 static void dni_attr_added(lxb_dom_element_t *el, lxb_dom_attr_t *a) { dni_attr(el, a, +1); dni_charge(); }
@@ -502,9 +552,6 @@ void document_name_index_verify_all_at(const char *file, int line)
                 const lxb_char_t *v;
                 size_t vl;
 
-                DCHECKF(n->name_indexed, "%s:%d: an element of a document's tree is not counted in its name index: "
-                        "a link reached the tree through a primitive lexbor's tree observer does not see", file,
-                        line);
                 for (lxb_dom_attr_t *a = lxb_dom_interface_element(n)->first_attr; a != NULL; a = a->next)
                     if (dni_value(a, &v, &vl)) dni_map_adjust(&re, v, vl, lxb_dom_interface_element(n), +1);
             }

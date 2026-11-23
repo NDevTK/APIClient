@@ -305,6 +305,7 @@ static lxb_dom_interface_t *dom_node_interface_destroy(lxb_dom_interface_t *intr
      * be covered, which is the only property that makes this statement true rather than currently true. */
     node_wrap_forget(node);
     dom_seal_forget(node);
+    document_name_index_node_destroying(node);
     r = dom_node_interface_free(intrfc);
     if (!g_second_tree_draining) {
         g_second_tree_draining = 1;
