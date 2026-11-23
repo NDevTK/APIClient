@@ -1173,6 +1173,7 @@ void html_script_immediate_free(ScriptImmediate *imm)
 enum {
     SX_IDLE = 0,   /* nothing owed — the state a driving machine's buffer is built in and returns to */
     SX_FETCH,      /* a pending parsing-blocking script's result is not ready: its park has not landed */
+    SX_ERROR,      /* step 4: its result is null, and `error` is being fired at el */
     SX_DECODE,     /* its reply is in: HTML §8.1.4.2 "Fetching scripts"' classic decode, across rests */
     SX_RUN,        /* step 6's classic arm: the program is compiled, the bracket is open, the run is in flight */
     SX_IMPORTMAP,  /* step 6's importmap arm: the map's text is being parsed by a call of %JSON.parse% */
@@ -1196,6 +1197,9 @@ void html_script_exec_init(ScriptExec *x)
     x->old = JS_UNDEFINED;
     x->exc = JS_UNDEFINED;
     report_exception_work_start(&x->rx);
+    x->ev = JS_UNDEFINED;
+    x->fphase = 0;
+    for (int k = 0; k < EVENT_FIRE_CB_SLOTS; k++) x->fcb[k] = JS_UNDEFINED;
 }
 
 
@@ -1252,6 +1256,8 @@ void html_script_exec_visit(JSContext *ctx, ScriptExec *x, JSStepVisit *v)
     v->val(ctx, &x->old);
     v->val(ctx, &x->exc);
     report_exception_work_visit(ctx, &x->rx, v);
+    v->val(ctx, &x->ev);
+    for (int k = 0; k < EVENT_FIRE_CB_SLOTS; k++) v->val(ctx, &x->fcb[k]);
 }
 
 void html_script_exec_release(JSContext *ctx, ScriptExec *x)
@@ -1341,21 +1347,35 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
             return 0;
         }
         /* §8.1.4.2 "fetch a classic script" step 5.2's null result, and §4.12.1.1's "execute the script element"
-           step 4: "If el's result is null, then fire an event named error at el, and return."
-           Named residual. Not covered: step 4 fires synchronously, and this queues an element task (the row
-           arm's narrowing, solver/engine.c's NEXT_SCRIPT_LOAD_FAILED). Next diff builds: the fire as this
-           machine's request. Absence shows as: the parser's next inline script running before the failed
-           script's `onerror`, where a browser runs `onerror` first. */
+           step 4: "If el's result is null, then fire an event named error at el, and return." The fire is
+           synchronous, so the listeners run before the parser reads on; DOM §2.2's defaults stand (it neither
+           bubbles nor is cancelable). */
         if (JS_IsNull(reply) || !script_fetch_status_ok(fetch_reply_status(ctx, reply))) {
             JS_FreeValue(ctx, reply);
-            html_script_queue_error(ctx, x->el);
-            script_exec_idle(ctx, x);
-            return 0;
+            x->ev = event_new(ctx, "error", /*bubbles*/ false, /*cancelable*/ false);
+            CHECK(!JS_IsException(x->ev), "HTML §4.12.1.1: OOM minting a failed script's error event");
+            x->fphase = 0;
+            x->stage = SX_ERROR;
         }
-        x->body = engine_classic_script_source(ctx, reply, ctx);
-        JS_FreeValue(ctx, reply);
-        CHECK(x->body != NULL, "HTML §8.1.4.2: OOM holding a parsing-blocking script's source");
-        x->stage = SX_DECODE;
+        else {
+            x->body = engine_classic_script_source(ctx, reply, ctx);
+            JS_FreeValue(ctx, reply);
+            CHECK(x->body != NULL, "HTML §8.1.4.2: OOM holding a parsing-blocking script's source");
+            x->stage = SX_DECODE;
+        }
+    }
+    if (x->stage == SX_ERROR) {
+        JSValue elv = node_wrap(ctx, lxb_dom_interface_node(x->el));
+
+        CHECK(!JS_IsException(elv), "HTML §4.12.1.1: OOM wrapping the element its error event is fired at");
+        r = event_target_fire_run(ctx, &x->fphase, STEP_CB(x->fcb), elv, x->ev, JS_UNDEFINED, in, NULL, out_cb,
+                                  out_argc);
+        JS_FreeValue(ctx, elv);
+        if (r) return r;   /* parked inside the dispatch: a listener is the page's code */
+        JS_FreeValue(ctx, x->ev);
+        x->ev = JS_UNDEFINED;
+        script_exec_idle(ctx, x);
+        return 0;
     }
     if (x->stage == SX_DECODE) {
         const char *base;

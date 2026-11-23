@@ -220,6 +220,9 @@ typedef struct {
     JSValue             old;     /* step 6's oldCurrentScript, held across the run */
     JSValue             exc;     /* §8.1.4.4 step 8's evaluationStatus.[[Value]], held across the report */
     ReportExceptionWork rx;      /* §8.1.4.6, which fires `error` at the global and so parks on the page's code */
+    JSValue             ev;      /* step 4's `error` Event, held across its dispatch (owned) */
+    uint8_t             fphase;  /* event_target_fire_run's own cursor for step 4's fire */
+    EventFireCb         fcb;
 } ScriptExec;
 
 /* An idle state: nothing owed, nothing owned. Called where the driving machine's buffer is built. */
