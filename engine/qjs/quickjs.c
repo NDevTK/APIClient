@@ -12095,6 +12095,8 @@ static size_t js_block_backing(const void *ptr)
 
 static size_t js_heap_frames_backing(JSHeapCensus *out);
 static size_t js_heap_steps_backing(JSRuntime *rt);
+static void tramp_buf_census_begin(void);
+static size_t tramp_buf_census(const JSValue *lb);
 
 static JSHeapOwner js_heap_object_owner(JSClassID id)
 {
@@ -12142,6 +12144,7 @@ void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out)
 
     memset(out, 0, sizeof *out);
     g_heap_census_rt = rt;
+    tramp_buf_census_begin();
     for (int i = 0; i < JS_ARENA_BLOCK_SIZE_COUNT; i++)
         list_for_each(el, &rt->arena_state.arena_list[i]) {
             const JSArena *ar = list_entry(el, JSArena, link);
@@ -12199,7 +12202,7 @@ void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out)
                 const JSAsyncFunctionData *a = (const JSAsyncFunctionData *)gp;
 
                 out->own[JS_HEAP_ACTIVATIONS] += js_block_backing(a) +
-                                                 (a->is_active ? js_block_backing(a->func_state.frame.arg_buf) : 0);
+                                                 (a->is_active ? tramp_buf_census(a->func_state.frame.arg_buf) : 0);
                 break;
             }
             case JS_GC_OBJ_TYPE_JS_CONTEXT: {
@@ -21492,11 +21495,11 @@ static TrampFrame *tramp_frame_new(JSRuntime *rt)
     return tf;
 }
 
-/* An ordinary heap frame's buffer (TRAMP_FRAME_SLOTS values, then the TRAMP_VAR_REFS cell array) behind a count
-   of the frames whose local_buf it is. A fork shares a dormant frame's buffer with its sibling (clone_deep_flow)
-   and each sharer owns one reference to every live value and cell in it, so the collector's walk and the
-   teardown stay per frame. Only a buffer one frame owns is written: tramp_caller_own copies a shared one before
-   its frame runs. */
+/* A frame's buffer (its values, then its cell array) behind a count of the frames whose buffer it is: an ordinary
+   heap frame's local_buf and every coroutine or base state's frame.arg_buf. A fork shares a dormant frame's buffer
+   with its sibling (clone_deep_flow) and each sharer owns one reference to every live value and cell in it, so the
+   collector's walk and the teardown stay per frame. Only a buffer one frame owns is written: tramp_caller_own
+   copies a shared one before its frame runs. */
 typedef struct TrampBuf {
     int shares;
     uint32_t census_epoch;   /* the census that last counted it, so a shared buffer is counted once */
@@ -21520,6 +21523,16 @@ static JSValue *tramp_buf_new(JSRuntime *rt, size_t bytes)
     return h->slots;
 }
 
+/* tramp_buf_new for a state's frame, throwing the out-of-memory error js_malloc would. */
+static JSValue *tramp_buf_new_ctx(JSContext *ctx, size_t bytes)
+{
+    JSValue *lb = tramp_buf_new(ctx->rt, bytes);
+
+    if (unlikely(!lb))
+        JS_ThrowOutOfMemory(ctx);
+    return lb;
+}
+
 /* Frees the buffer of a frame that returned or unwound, whose values the caller already released. A frame runs
    only on a buffer it owns alone. */
 static void tramp_buf_free(JSRuntime *rt, JSValue *lb)
@@ -21535,17 +21548,17 @@ static void tramp_buf_free(JSRuntime *rt, JSValue *lb)
 /* Releases a dormant frame's share of its buffer: its cells, its live values below `live_end`, and the memory
    once no frame shares it. The count is lowered last, so a sharer released by a finalizer this loop runs leaves
    the memory to whichever release finishes last. */
-static void tramp_buf_release(JSContext *ctx, JSStackFrame *sf, JSValue *lb, JSValue *live_end)
+static void tramp_buf_release(JSRuntime *rt, JSStackFrame *sf, JSValue *lb, JSValue *live_end)
 {
     TrampBuf *h = tramp_buf_hdr(lb);
 
-    DCHECKF(h->shares >= 1, "a heap frame released a buffer with %d sharers", h->shares);
+    DCHECKF(h->shares >= 1, "a frame released a buffer with %d sharers", h->shares);
     if (sf->var_ref_count != 0)
-        close_var_refs(ctx->rt, sf);
+        close_var_refs(rt, sf);
     for (JSValue *v = lb; v < live_end; v++)
-        JS_FreeValue(ctx, *v);
+        JS_FreeValueRT(rt, *v);
     if (--h->shares == 0)
-        js_free_rt(ctx->rt, h);
+        js_free_rt(rt, h);
 }
 
 static bool tramp_buf_shared(const JSValue *lb)
@@ -21553,11 +21566,32 @@ static bool tramp_buf_shared(const JSValue *lb)
     return tramp_buf_hdr(lb)->shares > 1;
 }
 static void tramp_caller_own(JSRuntime *rt, TrampFrame *rtf);
+static bool tramp_frame_runs_owned(TrampFrame *t);
+/* A state's frame (a base, or a coroutine record's body) about to run: a fork shares only a dormant chain frame's
+   buffer, and every way into a dormant frame is a pop, which copies it first (tramp_caller_own). */
+#define STATE_FRAME_RUNS_OWNED(sf_)                                                                          \
+    DCHECK(!tramp_buf_shared((sf_)->arg_buf), "a state's frame is about to run on a buffer other frames share " \
+           "— only a dormant chain frame's buffer is shared, and the pop into it copies the buffer first")
 
 /* This thread's live heap call frames, each with the locals an ordinary activation allocated (an async or native
    frame's live in its state), in JS_HeapCensus's unit, each also counted in `out`'s histogram by its bit length.
    A buffer several frames share is counted once, with the first of them, and also in `out`'s shared rows. */
 static _Thread_local uint32_t g_tramp_census_epoch;
+static void tramp_buf_census_begin(void)
+{
+    if (++g_tramp_census_epoch == 0) g_tramp_census_epoch = 1;   /* 0 is a new buffer's "never counted" */
+}
+/* The backing of a state frame's buffer the first time this census meets it, 0 after: its sharers count it once. */
+static size_t tramp_buf_census(const JSValue *lb)
+{
+    TrampBuf *h;
+
+    if (!lb) return 0;
+    h = tramp_buf_hdr(lb);
+    if (h->census_epoch == g_tramp_census_epoch) return 0;
+    h->census_epoch = g_tramp_census_epoch;
+    return js_block_backing(h);
+}
 static size_t js_heap_frames_backing(JSHeapCensus *out)
 {
     size_t n = 0;
@@ -21565,7 +21599,6 @@ static size_t js_heap_frames_backing(JSHeapCensus *out)
     memset(out->frame_n, 0, sizeof out->frame_n);
     memset(out->frame_bytes, 0, sizeof out->frame_bytes);
     out->frame_shared_bufs = out->frame_sharers = out->frame_shared_bytes = 0;
-    if (++g_tramp_census_epoch == 0) g_tramp_census_epoch = 1;   /* 0 is a new buffer's "never counted" */
     for (const TrampFrame *tf = g_tramp_frames; tf; tf = tf->census_next) {
         size_t one = js_block_backing(tf);
         int bits = 0;
@@ -28991,6 +29024,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    resting in its anchor, do_preempt) records `sf->cur_pc = pc`, and a call root has no body */
                 pc = NULL;
                 ctx = caller_ctx;
+                STATE_FRAME_RUNS_OWNED(sf);
                 local_buf = arg_buf = sf->arg_buf;
                 var_buf = stack_buf = sf->var_buf;
                 var_refs = NULL;
@@ -29196,11 +29230,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        "operand stack the resumed body runs on would start outside the allocation that holds "
                        "it, and async_func_free would later walk that range to free values");
                 local_buf = dfs ? dsf->arg_buf : dtf->local_buf;
-                DCHECK(dfs || (!tramp_buf_shared(dtf->local_buf)
-                               && (dtf->arg_allocated != 0 || !dtf->up || !dtf->up->local_buf
-                                   || !tramp_buf_shared(dtf->up->local_buf)
-                                   || dsf->arg_buf < dtf->up->local_buf
-                                   || dsf->arg_buf > dtf->up->local_buf + dtf->up->local_slots)),
+                DCHECK(tramp_frame_runs_owned(dtf),
                        "a parked chain resumed into a frame that shares its buffer, or the buffer its arguments "
                        "are borrowed from — a fork copies a chain's top frame and its argument frame");
                 arg_buf = dsf->arg_buf; var_buf = dsf->var_buf;
@@ -29245,6 +29275,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             b = p->u.func.function_bytecode;
             ctx = b->realm;
             var_refs = p->u.func.var_refs;
+            STATE_FRAME_RUNS_OWNED(sf);
             local_buf = arg_buf = sf->arg_buf;
             var_buf = sf->var_buf;
             stack_buf = sf->var_buf + b->var_count;
@@ -38275,6 +38306,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 tf_top = atf;
                 sf = asf; b = ab; ctx = ab->realm;
                 var_refs = ap->u.func.var_refs;
+                STATE_FRAME_RUNS_OWNED(asf);
                 local_buf = arg_buf = asf->arg_buf;
                 var_buf = asf->var_buf;
                 stack_buf = asf->var_buf + ab->var_count;
@@ -38479,6 +38511,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 tf_top = atf;
                 sf = asf; b = ab; ctx = ab->realm;
                 var_refs = ap->u.func.var_refs;
+                STATE_FRAME_RUNS_OWNED(asf);
                 local_buf = arg_buf = asf->arg_buf;
                 var_buf = asf->var_buf;
                 stack_buf = asf->var_buf + ab->var_count;
@@ -38950,6 +38983,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 tf_top = gtf;
                 sf = gsf; b = gb; ctx = gb->realm;
                 var_refs = gfp->u.func.var_refs;
+                STATE_FRAME_RUNS_OWNED(gsf);
                 local_buf = arg_buf = gsf->arg_buf;
                 var_buf = gsf->var_buf;
                 stack_buf = gsf->var_buf + gb->var_count;
@@ -39163,6 +39197,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 tf_top = atf2;
                 sf = asf2; b = ab2; ctx = ab2->realm;
                 var_refs = afp->u.func.var_refs;
+                STATE_FRAME_RUNS_OWNED(asf2);
                 local_buf = arg_buf = asf2->arg_buf;
                 var_buf = asf2->var_buf;
                 stack_buf = asf2->var_buf + ab2->var_count;
@@ -39331,6 +39366,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 tf_top = dtf3;
                 sf = dsf3; b = db3; ctx = db3->realm;
                 var_refs = dfp3->u.func.var_refs;
+                STATE_FRAME_RUNS_OWNED(dsf3);
                 local_buf = arg_buf = dsf3->arg_buf;
                 var_buf = dsf3->var_buf;
                 stack_buf = dsf3->var_buf + db3->var_count;
@@ -39746,6 +39782,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 tf_top = gtf;
                 sf = gsf; b = gb; ctx = gb->realm;
                 var_refs = gfp->u.func.var_refs;
+                STATE_FRAME_RUNS_OWNED(gsf);
                 local_buf = arg_buf = gsf->arg_buf;
                 var_buf = gsf->var_buf;
                 stack_buf = gsf->var_buf + gb->var_count;
@@ -46339,7 +46376,7 @@ static __exception int async_func_init(JSContext *ctx, JSAsyncFunctionState *s,
     local_count = TRAMP_FRAME_SLOTS(arg_buf_len, b);
     alloc_size = sizeof(JSValue) * max_int(local_count, 1) +
         sizeof(JSVarRef *) * b->var_ref_count;
-    sf->arg_buf = js_malloc(ctx, alloc_size);
+    sf->arg_buf = tramp_buf_new_ctx(ctx, alloc_size);
     if (!sf->arg_buf)
         return -1;
     sf->cur_func = js_dup(func_obj);
@@ -46504,18 +46541,11 @@ static void async_func_free(JSRuntime *rt, JSAsyncFunctionState *s)
     js_eval_hold_free(rt, sf);
 
     if (sf->arg_buf) {
-        /* close the closure variables. */
-        if (sf->var_ref_count != 0)
-            close_var_refs(rt, sf);
-
-        /* cannot free the function if it is running. cur_func may ALREADY be freed here (cycle collection frees
+        /* the release closes the closure variables first. Cannot free the function if it is running. cur_func may ALREADY be freed here (cycle collection frees
            the function object before this generator's finalizer), so we must NOT deref its function_bytecode —
            the frame owns cur_sp directly and that is the only bound the free loop needs. */
         DCHECK(sf->cur_sp != NULL, "async_func_free: freeing a RUNNING async frame (cur_sp NULL)");
-        for(sp = sf->arg_buf; sp < sf->cur_sp; sp++) {
-            JS_FreeValueRT(rt, *sp);
-        }
-        js_free_rt(rt, sf->arg_buf);
+        tramp_buf_release(rt, sf, sf->arg_buf, sf->cur_sp);
     }
     JS_FreeValueRT(rt, sf->cur_func);
     JS_FreeValueRT(rt, s->this_val);
@@ -47046,7 +47076,7 @@ void JS_FlowFree(JSContext *ctx, JSValue *flow) {
     } else {
         /* COMPLETED via `done:` (NORMAL func_kind): the stack values + var_refs were freed inline there, but
            the heap frame buffer + cur_func + this_val were not (done: assumes an alloca'd frame). Free them. */
-        js_free_rt(ctx->rt, s->frame.arg_buf);
+        tramp_buf_free(ctx->rt, s->frame.arg_buf);
         JS_FreeValue(ctx, s->frame.cur_func);
         JS_FreeValue(ctx, s->this_val);
     }
@@ -47071,7 +47101,9 @@ void JS_FlowFree(JSContext *ctx, JSValue *flow) {
 /* Clone a SUSPENDED func-frame's live buffer into cf (a zeroed JSStackFrame). Dups the [0,live) live values,
    SHARES the closed var_ref cells (+ref, COW-isolated per-flow by the delta), dups cur_func, and copies
    is_strict/pc/arg_count. The caller sets cur_sp (deepest=live point via XL; a dormant/mid-call frame=NULL).
-   ONE contract used by BOTH the base frame and an async-body frame — never two copies of the frame-clone logic. */
+   ONE contract used by BOTH the base frame and an async-body frame — never two copies of the frame-clone logic.
+   `share`: the source is dormant until a pop runs it, so the clone takes the source's buffer as one more sharer
+   (TrampBuf) instead of a copy; tramp_caller_own copies it for whichever sharer runs first. */
 /* A CALL-ROOT frame has NO BYTECODE — it is a block of STEP_FLOW_SLOTS operands PLUS the callee's arguments,
    with the callee at [1], built by reaction_call_flow_init — so its size cannot be read off cur_func's
    bytecode, and it is not a constant either: a call root built for a page's own function (JS_FlowNewCall's
@@ -47083,7 +47115,7 @@ void JS_FlowFree(JSContext *ctx, JSValue *flow) {
    engine gets. */
 #define STEP_FLOW_SLOTS 16
 static int clone_susp_frame(JSContext *ctx, JSAsyncFunctionState *cs, JSAsyncFunctionState *os,
-                            ptrdiff_t live) {
+                            ptrdiff_t live, bool share) {
     JSStackFrame *cf = &cs->frame;
     JSStackFrame *of = &os->frame;
     JSObject *p = JS_VALUE_GET_OBJ(of->cur_func);
@@ -47125,9 +47157,15 @@ static int clone_susp_frame(JSContext *ctx, JSAsyncFunctionState *cs, JSAsyncFun
         lc = TRAMP_FRAME_SLOTS(al, b);
         nrefs = b->var_ref_count;
     }
-    cf->arg_buf = js_malloc(ctx, sizeof(JSValue) * (lc > 0 ? lc : 1) + sizeof(JSVarRef *) * nrefs);
-    if (!cf->arg_buf) return -1;
-    for (ptrdiff_t i = 0; i < live; i++) cf->arg_buf[i] = js_dup(of->arg_buf[i]);
+    if (share) {
+        cf->arg_buf = of->arg_buf;
+        tramp_buf_hdr(cf->arg_buf)->shares++;
+        for (ptrdiff_t i = 0; i < live; i++) js_dup(of->arg_buf[i]);
+    } else {
+        cf->arg_buf = tramp_buf_new_ctx(ctx, sizeof(JSValue) * (lc > 0 ? lc : 1) + sizeof(JSVarRef *) * nrefs);
+        if (!cf->arg_buf) return -1;
+        for (ptrdiff_t i = 0; i < live; i++) cf->arg_buf[i] = js_dup(of->arg_buf[i]);
+    }
     cf->is_strict_mode = of->is_strict_mode;
     cf->cur_func = js_dup(of->cur_func);   /* the frame OWNS its cur_func */
     cf->arg_count = al;
@@ -47150,7 +47188,10 @@ static int clone_susp_frame(JSContext *ctx, JSAsyncFunctionState *cs, JSAsyncFun
        rooted before this clone existed. The CLONE's own owner is written by whoever minted the clone
        (flow_clone_state_alloc, clone_deep_flow's async and generator arms), before this function fills the frame. */
     cf->var_ref_count = of->var_ref_count;
-    for (int vi = 0; vi < of->var_ref_count; vi++) { cf->var_refs[vi] = of->var_refs[vi]; if (cf->var_refs[vi]) JS_REF_COUNT(cf->var_refs[vi])++; }
+    for (int vi = 0; vi < of->var_ref_count; vi++) {
+        if (!share) cf->var_refs[vi] = of->var_refs[vi];
+        if (cf->var_refs[vi]) JS_REF_COUNT(cf->var_refs[vi])++;
+    }
     cf->cur_pc = of->cur_pc;
     cf->prev_frame = NULL;
     cf->is_call_root = of->is_call_root;
@@ -47189,7 +47230,8 @@ static int clone_susp_frame(JSContext *ctx, JSAsyncFunctionState *cs, JSAsyncFun
 /* Clone a generator's state record: its state, the generation it is minted in, and its frame's [0, live) values
    through clone_susp_frame. `cow_ref` is 1 for a clone a COW delta owns and 0 for one its frame owns until a
    generator object adopts it. The caller sets cur_sp. NULL on OOM, with nothing left allocated. */
-static JSGeneratorData *js_generator_data_clone(JSContext *ctx, JSGeneratorData *g0, ptrdiff_t live, int cow_ref)
+static JSGeneratorData *js_generator_data_clone(JSContext *ctx, JSGeneratorData *g0, ptrdiff_t live, int cow_ref,
+                                                bool share)
 {
     JSGeneratorData *g1 = js_mallocz(ctx, sizeof(*g1));
 
@@ -47204,7 +47246,7 @@ static JSGeneratorData *js_generator_data_clone(JSContext *ctx, JSGeneratorData 
     DCHECK(g1->func_state.frame.cur_gc_obj == NULL,
            "a generator-data clone named a collectable owner — its frame belongs to a COW delta's counted "
            "reference or to its frame, and any object named here is one that does not hold this frame");
-    if (clone_susp_frame(ctx, &g1->func_state, &g0->func_state, live) < 0) {
+    if (clone_susp_frame(ctx, &g1->func_state, &g0->func_state, live, share) < 0) {
         js_free(ctx, g1);
         return NULL;
     }
@@ -47216,7 +47258,7 @@ static JSGeneratorData *js_generator_data_clone(JSContext *ctx, JSGeneratorData 
 }
 
 static JSAsyncGeneratorData *js_async_generator_data_clone(JSContext *ctx, JSAsyncGeneratorData *s, ptrdiff_t live,
-                                                          int cow_ref);
+                                                          int cow_ref, bool share);
 static void js_async_generator_free(JSRuntime *rt, JSAsyncGeneratorData *s);
 static bool js_async_generator_holds_frame(const JSAsyncGeneratorData *s);
 
@@ -47886,44 +47928,55 @@ static void clone_ctor_proto_window(JSContext *ctx, const JSCtorProto *ost, JSCt
             (p) = (void *)((nw) + ((const JSValue *)(p) - (lo)));                                          \
     } while (0)
 
-/* Makes plain frame `f`'s buffer its own, `f` being `top` or a frame below it whose live end is `live_end`. A
-   frame on a shared buffer is dormant, so the pointers into it are the ones clone_deep_flow translates: the
-   frames' own registers and caller records from `top` down to `f`, and a parked construct's argument window on
-   their continuations. */
+/* Makes frame `f`'s buffer its own (a plain frame's local_buf or a coroutine record's frame), `f` being `top` or a
+   frame below it whose live end is `live_end`. A frame on a shared buffer is dormant, so the pointers into it are
+   the ones clone_deep_flow translates: the frames' own registers and caller records from `top` down to `f`, a
+   coroutine frame's own registers and chain_sp, and a parked construct's argument window on their
+   continuations. */
 static void tramp_buf_own(JSRuntime *rt, TrampFrame *top, TrampFrame *f, JSValue *live_end)
 {
-    JSValue *lo = f->local_buf, *hi = lo + f->local_slots, *nw;
+    JSStackFrame *lsf = tramp_live_sf(f);
+    JSAsyncFunctionState *cs = tramp_coro_state(f);
+    const int slots = tramp_buf_slots(f);
+    JSValue *lo = tramp_buf_base(f), *hi = lo + slots, *nw;
     TrampBuf *oh = tramp_buf_hdr(lo);
-    size_t cells = sizeof(JSVarRef *) * (size_t)f->b->var_ref_count;
+    size_t cells = sizeof(JSVarRef *) * (size_t)lsf->var_ref_count;
 
     if (oh->shares == 1)
         return;
     DCHECK(live_end >= lo && live_end <= hi, "a shared frame's live end lies outside its buffer");
-    DCHECK((JSValue *)f->sf.var_refs == hi && f->sf.var_ref_count == f->b->var_ref_count,
-           "a shared frame's cell array is not at the end of its slots");
+    DCHECK((JSValue *)lsf->var_refs == hi, "a shared frame's cell array is not at the end of its slots");
 #if APICLIENT_DEV
-    for (int i = 0; i < f->b->var_ref_count; i++) {
-        const JSVarRef *vr = f->sf.var_refs[i];
+    for (int i = 0; i < lsf->var_ref_count; i++) {
+        const JSVarRef *vr = lsf->var_refs[i];
 
         DCHECK(vr == NULL || vr->is_detached || vr->pvalue < lo || vr->pvalue >= hi,
                "a shared frame holds an open cell over its own buffer — the fork that shared it detaches every "
                "cell first, and the copy would leave the cell naming the buffer the other sharers keep");
     }
 #endif
-    nw = tramp_buf_new(rt, sizeof(JSValue) * (size_t)(f->local_slots ? f->local_slots : 1) + cells);
+    nw = tramp_buf_new(rt, sizeof(JSValue) * (size_t)(slots ? slots : 1) + cells);
     CHECK(nw != NULL, "a heap frame about to run could not copy the buffer it shares, with nothing left to sell");
     if (oh->shares == 1) {   /* the sale that funded the copy released the other sharers */
         tramp_buf_free(rt, nw);
         return;
     }
     memcpy(nw, lo, sizeof(JSValue) * (size_t)(live_end - lo));
-    memcpy(nw + f->local_slots, hi, cells);
+    memcpy(nw + slots, hi, cells);
     /* the references this frame owns move with it: the copy holds them, the other sharers keep theirs */
     oh->shares--;
     DCHECKF(oh->shares >= 1 && tramp_buf_hdr(nw)->shares == 1,
             "a frame's copy of a shared buffer left %d sharers behind and %d on the copy",
             oh->shares, tramp_buf_hdr(nw)->shares);
-    f->local_buf = nw;
+    if (cs) {
+        TRAMP_BUF_MOVE(lsf->arg_buf, lo, hi, nw);
+        TRAMP_BUF_MOVE(lsf->var_buf, lo, hi, nw);
+        TRAMP_BUF_MOVE(lsf->var_refs, lo, hi, nw);
+        TRAMP_BUF_MOVE(lsf->cur_sp, lo, hi, nw);
+        TRAMP_BUF_MOVE(cs->chain_sp, lo, hi, nw);
+    } else {
+        f->local_buf = nw;
+    }
     for (TrampFrame *t = top;; t = t->up) {
         uint8_t k = t->cont_kind;
 
@@ -47951,22 +48004,41 @@ static void tramp_buf_own(JSRuntime *rt, TrampFrame *top, TrampFrame *f, JSValue
     }
 }
 
+/* The frame on the chain below `t` whose buffer `t`'s borrowed arguments lie in, or NULL: a plain frame that
+   copied no arguments reads and writes them in its caller's operand stack, which a coroutine frame never does. */
+static TrampFrame *tramp_arg_frame(TrampFrame *t)
+{
+    TrampFrame *d = t->up;
+    JSValue *db = d ? tramp_buf_base(d) : NULL;
+
+    if (tramp_frame_is_coro(t) || t->arg_allocated != 0 || db == NULL)
+        return NULL;
+    return t->sf.arg_buf >= db && t->sf.arg_buf <= db + tramp_buf_slots(d) ? d : NULL;
+}
+
+/* Whether frame `t` may run: it owns its buffer and the buffer its borrowed arguments lie in. A bodyless anchor
+   holds neither. */
+static bool tramp_frame_runs_owned(TrampFrame *t)
+{
+    TrampFrame *d = tramp_arg_frame(t);
+
+    return (tramp_buf_base(t) == NULL || !tramp_buf_shared(tramp_buf_base(t)))
+           && (d == NULL || !tramp_buf_shared(tramp_buf_base(d)));
+}
+
 /* Before a pop runs `rtf`'s caller, makes the caller's buffer, and the caller's buffer its borrowed arguments lie
-   in, its own: a frame writes both while it runs. A base or coroutine caller's buffer is its state's alone. */
+   in, its own: a frame writes both while it runs. A base caller's buffer is its state's alone. */
 static void tramp_caller_own(JSRuntime *rt, TrampFrame *rtf)
 {
     TrampFrame *c = rtf->up, *d;
 
-    if (!c || !c->local_buf)
+    if (!c || !tramp_buf_base(c))
         return;
     tramp_buf_own(rt, rtf, c, rtf->caller_sp);
-    d = c->up;
-    if (c->arg_allocated == 0 && d && d->local_buf && c->sf.arg_buf >= d->local_buf
-        && c->sf.arg_buf <= d->local_buf + d->local_slots)
+    d = tramp_arg_frame(c);
+    if (d)
         tramp_buf_own(rt, rtf, d, c->caller_sp);
-    DCHECK(!tramp_buf_shared(c->local_buf) && (!d || !d->local_buf || !tramp_buf_shared(d->local_buf)
-                                                || c->sf.arg_buf < d->local_buf
-                                                || c->sf.arg_buf > d->local_buf + d->local_slots),
+    DCHECK(tramp_frame_runs_owned(c),
            "a frame a pop is about to run still shares its buffer or the buffer its arguments are in");
 }
 
@@ -47988,11 +48060,16 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
        engine/tests/solver/captured_var_fork.html is the controlled measurement. */
 
     /* ---- clone the base frame (dormant, mid-call): live end = the bottom frame's caller_sp ---- */
+    /* Named residual. Not covered: the base's buffer is copied although it is dormant here (and in a parked or
+       other agent's base, which the shallow clone copies too). Next diff builds: a base's buffer shared like a
+       chain frame's, copied at the pop into the base and at its resume. Absence shows as: activation or
+       flow-state bytes per member that grow with the base frame's size on a page whose forks stand under a large
+       base. */
     ptrdiff_t blive = oa[n - 1]->caller_sp - ob->arg_buf;
     JSAsyncFunctionState *c = flow_clone_state_alloc(ctx, s);
     if (!c) { js_free(ctx, oa); js_free(ctx, ca); return NULL; }
     JSStackFrame *cb = &c->frame;
-    if (clone_susp_frame(ctx, c, s, blive) < 0) { flow_clone_state_free_shell(ctx, c); js_free(ctx, oa); js_free(ctx, ca); return NULL; }
+    if (clone_susp_frame(ctx, c, s, blive, false) < 0) { flow_clone_state_free_shell(ctx, c); js_free(ctx, oa); js_free(ctx, ca); return NULL; }
     c->argc = s->argc; c->throw_flag = s->throw_flag;
     cb->cur_sp = NULL;         /* dormant: the live point is in the chain */
 
@@ -48024,6 +48101,13 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
         JSStackFrame *osf = tramp_live_sf(otf);
         /* live end: the deepest (i==0) is running -> cur_sp; a mid-call frame -> the sp it called its callee at */
         JSValue *live_end = (i == 0) ? osf->cur_sp : oa[i - 1]->caller_sp;
+        /* A dormant frame's buffer is shared, the sibling taking its own reference to every live value and cell;
+           a pop copies it before either frame runs (tramp_caller_own). The running frame — the top, or the frame
+           under a top anchor, which a parent forking inside a machine goes on running without a pop — and the
+           frame its arguments are borrowed from are copied. */
+        JSValue *obuf = tramp_buf_base(otf);
+        bool wshare = i > wrun && !(i == wrun + 1 && obuf != NULL && tramp_live_sf(oa[wrun])->arg_buf >= obuf
+                                    && tramp_live_sf(oa[wrun])->arg_buf <= obuf + tramp_buf_slots(otf));
 
         /* THROUGH THE ONE CONSTRUCTOR, like every other frame. This was a bare js_malloc of the struct — the
            second allocator the heap call stack was not supposed to have — while the frames it produced were
@@ -48134,7 +48218,7 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
                    "sibling's swap would install the clone over another record");
             DCHECK(ag_creating || g_time_travel.gen_fork != NULL,
                    "clone_deep_flow: an async generator drive was forked with no fork hook to own the clone");
-            ad1 = js_async_generator_data_clone(ctx, ad0, live_end - agof->arg_buf, ag_creating ? 0 : 1);
+            ad1 = js_async_generator_data_clone(ctx, ad0, live_end - agof->arg_buf, ag_creating ? 0 : 1, wshare);
             if (!ad1) { js_free(ctx, oa); js_free(ctx, ca); return NULL; }
             ad1->func_state.frame.cur_sp = (i == 0) ? ad1->func_state.frame.arg_buf + (osf->cur_sp - agof->arg_buf)
                                                     : NULL;
@@ -48207,7 +48291,7 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
                 aprom2 = JS_NewPromiseCapability(ctx, as2->resolving_funcs);
                 if (JS_IsException(aprom2)) { js_async_function_free(ctx->rt, as2); js_free(ctx, oa); js_free(ctx, ca); return NULL; }
             }
-            if (clone_susp_frame(ctx, &as2->func_state, &as->func_state, live_end - aof->arg_buf) < 0) {
+            if (clone_susp_frame(ctx, &as2->func_state, &as->func_state, live_end - aof->arg_buf, wshare) < 0) {
                 JS_FreeValue(ctx, aprom2); js_async_function_free(ctx->rt, as2); js_free(ctx, oa); js_free(ctx, ca); return NULL;
             }
             as2->func_state.argc = as->func_state.argc;
@@ -48277,7 +48361,8 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
             JSStackFrame *gof = &g0->func_state.frame;
             /* the sibling delta's gendata entry owns a drive's clone (creation ref transfers there); a create's is
                its frame's, as the original is, and becomes its object's original state (cow_ref 0) */
-            JSGeneratorData *g1 = js_generator_data_clone(ctx, g0, live_end - gof->arg_buf, gen_creating ? 0 : 1);
+            JSGeneratorData *g1 = js_generator_data_clone(ctx, g0, live_end - gof->arg_buf, gen_creating ? 0 : 1,
+                                                          wshare);
             if (!g1) { js_free(ctx, oa); js_free(ctx, ca); return NULL; }
             g1->func_state.frame.cur_sp = (i == 0) ? g1->func_state.frame.arg_buf + (osf->cur_sp - gof->arg_buf) : NULL;
             ct->gen_data = g1;
@@ -48304,12 +48389,6 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
             DCHECK(wlc == TRAMP_FRAME_SLOTS(wal, wb),
                    "clone_deep_flow: the frame's recorded slot count is not what the layout law gives for its "
                    "bytecode — the buffer was allocated by one rule and is being read by another");
-            /* A dormant frame's buffer is shared, the sibling taking its own reference to every live value and
-               cell; a pop copies it before either frame runs (tramp_caller_own). The running frame — the top, or
-               the frame under a top anchor, which a parent forking inside a machine goes on running without a
-               pop — and the frame its arguments are borrowed from are copied. */
-            bool wshare = i > wrun && !(i == wrun + 1 && tramp_live_sf(oa[wrun])->arg_buf >= otf->local_buf
-                                        && tramp_live_sf(oa[wrun])->arg_buf <= otf->local_buf + wlc);
             ptrdiff_t wlive = live_end - otf->local_buf;
             if (wshare) {
                 ct->local_buf = otf->local_buf;
@@ -51644,7 +51723,7 @@ static JSAsyncFunctionData *fg_rnamed_act(FGReader *r, JSAsyncFunctionData *c, c
     for (uint32_t k = 0; k < live; k++) JS_FreeValueRT(rt, csf->arg_buf[k]);
     for (int k = 0; k < csf->var_ref_count; k++)
         if (csf->var_refs[k]) free_var_ref(rt, csf->var_refs[k]);
-    js_free_rt(rt, csf->arg_buf);
+    tramp_buf_free(rt, csf->arg_buf);
     JS_FreeValueRT(rt, csf->cur_func);
     JS_FreeValueRT(rt, c->func_state.this_val);
     JS_FreeValueRT(rt, c->resolving_funcs[0]);
@@ -51697,7 +51776,7 @@ static JSAsyncFunctionData *fg_ract_suspended(FGReader *r, uint32_t k)
           "leaves");
     slots = TRAMP_FRAME_SLOTS((int)al, b);
     CHECK(live <= (uint32_t)slots, "flow graph: a suspended activation's live end is outside its buffer");
-    buf = js_malloc(ctx, sizeof(JSValue) * (slots ? slots : 1) + sizeof(JSVarRef *) * (size_t)b->var_ref_count);
+    buf = tramp_buf_new(ctx->rt, sizeof(JSValue) * (slots ? slots : 1) + sizeof(JSVarRef *) * (size_t)b->var_ref_count);
     CHECK(buf != NULL, "flow graph: OOM rebuilding a suspended activation's buffer");
     sf->arg_count = (uint16_t)al;
     sf->arg_buf = buf;
@@ -51728,7 +51807,7 @@ static JSAsyncFunctionData *fg_ract_suspended(FGReader *r, uint32_t k)
         for (uint32_t i = 0; i < live; i++) JS_FreeValue(ctx, buf[i]);
         for (int i = 0; i < sf->var_ref_count; i++)
             if (sf->var_refs[i]) free_var_ref(ctx->rt, sf->var_refs[i]);
-        js_free(ctx, buf);
+        tramp_buf_free(ctx->rt, buf);
         JS_FreeValue(ctx, sf->cur_func);
         JS_FreeValue(ctx, as->func_state.this_val);
         JS_FreeValue(ctx, as->resolving_funcs[0]);
@@ -51884,8 +51963,7 @@ static void fg_rchain_calls(FGReader *r, JSAsyncFunctionState *s, JSFunctionByte
         {
             size_t bytes = sizeof(JSValue) * (slots ? slots : 1) + sizeof(JSVarRef *) * (size_t)b->var_ref_count;
 
-            /* an activation's buffer is its state's; an ordinary frame's is a TrampBuf */
-            buf = as ? js_malloc(ctx, bytes) : tramp_buf_new(ctx->rt, bytes);
+            buf = tramp_buf_new(ctx->rt, bytes);
         }
         CHECK(buf != NULL, "flow graph: OOM rebuilding a heap frame's buffer");
         t->local_buf = as ? NULL : buf;
@@ -51993,7 +52071,7 @@ static JSAsyncFunctionState *fg_rbase_bytecode(FGReader *r)
     sf->is_strict_mode = (flags >> 1) & 1;
     sf->is_constructor = (flags >> 2) & 1;
     sf->step_func = sf->step_this = JS_UNDEFINED;
-    sf->arg_buf = js_malloc(ctx, sizeof(JSValue) * (lc ? lc : 1) + sizeof(JSVarRef *) * (size_t)b->var_ref_count);
+    sf->arg_buf = tramp_buf_new(ctx->rt, sizeof(JSValue) * (lc ? lc : 1) + sizeof(JSVarRef *) * (size_t)b->var_ref_count);
     CHECK(sf->arg_buf != NULL, "flow graph: OOM rebuilding a base's frame");
     sf->arg_count = (uint16_t)al;
     sf->var_buf = sf->arg_buf + al;
@@ -52581,7 +52659,7 @@ static JSValue *js_flow_clone_activation(JSContext *ctx, JSValue *flow) {
                "past the layout law's reserve, so the copy writes past the clone's allocation");
     JSAsyncFunctionState *c = flow_clone_state_alloc(ctx, s);
     if (!c) return NULL;
-    if (clone_susp_frame(ctx, c, s, live) < 0) { flow_clone_state_free_shell(ctx, c); return NULL; }
+    if (clone_susp_frame(ctx, c, s, live, false) < 0) { flow_clone_state_free_shell(ctx, c); return NULL; }
     c->argc = s->argc;
     c->throw_flag = s->throw_flag;
     c->frame.cur_sp = c->frame.arg_buf + live;   /* SHALLOW: the live point is the base's own, not a chain's */
@@ -53068,7 +53146,7 @@ static void free_tramp_chain(JSContext *ctx, JSAsyncFunctionState *s)
                    "free_tramp_chain: a frame with a body has no live end — the deepest frame's own cur_sp is "
                    "written by do_preempt and a caller's is the record its callee kept, so a NULL here means the "
                    "chain was stashed by something that did neither");
-            tramp_buf_release(ctx, lsf, t->local_buf, live_end);
+            tramp_buf_release(rt, lsf, t->local_buf, live_end);
             t->local_buf = NULL;
         }
         /* the reference held ACROSS the drive — an async frame's return promise, a direct generator drive's
@@ -53253,7 +53331,7 @@ static JSAsyncFunctionData *js_async_frame_clone(JSContext *ctx, JSAsyncFunction
     c = flow_clone_state_alloc(ctx, &s->func_state);
     if (!c)
         return NULL;
-    if (clone_susp_frame(ctx, c, &s->func_state, live) < 0) {
+    if (clone_susp_frame(ctx, c, &s->func_state, live, false) < 0) {
         flow_clone_state_free_shell(ctx, c);
         return NULL;
     }
@@ -53325,7 +53403,7 @@ static JSGeneratorData *js_generator_resume_isolate(JSContext *ctx, JSValueConst
            "a suspended generator whose frame has no live point or still has a call chain — a yield suspends "
            "at the body's own frame");
     live = sf->cur_sp - sf->arg_buf;
-    c = js_generator_data_clone(ctx, s, live, 1);
+    c = js_generator_data_clone(ctx, s, live, 1, false);
     if (unlikely(!c)) {
         JS_ThrowOutOfMemory(ctx);
         return NULL;
@@ -54199,7 +54277,7 @@ static bool js_async_generator_holds_frame(const JSAsyncGeneratorData *s)
    its parameters, which becomes its object's original record. The clone's cur_sp is arg_buf + live. NULL on
    OOM, with nothing left allocated. */
 static JSAsyncGeneratorData *js_async_generator_data_clone(JSContext *ctx, JSAsyncGeneratorData *s, ptrdiff_t live,
-                                                          int cow_ref)
+                                                          int cow_ref, bool share)
 {
     JSAsyncGeneratorData *c = js_mallocz(ctx, sizeof(*c));
     struct list_head *el;
@@ -54214,7 +54292,7 @@ static JSAsyncGeneratorData *js_async_generator_data_clone(JSContext *ctx, JSAsy
         /* the clone's frame is owned by its delta or its chain frame, never by the shared object, so it names
            no owner (see js_generator_data_clone) */
         DCHECK(c->func_state.frame.cur_gc_obj == NULL, "a fresh async generator record clone names an owner");
-        if (clone_susp_frame(ctx, &c->func_state, &s->func_state, live) < 0) {
+        if (clone_susp_frame(ctx, &c->func_state, &s->func_state, live, share) < 0) {
             js_free(ctx, c);
             return NULL;
         }
@@ -54264,7 +54342,7 @@ static JSAsyncGeneratorData *js_async_generator_resume_isolate(JSContext *ctx, J
                "that isolated the record, so its writes are already that flow's");
         live = s->func_state.frame.cur_sp - s->func_state.frame.arg_buf;
     }
-    c = js_async_generator_data_clone(ctx, s, live, 1);
+    c = js_async_generator_data_clone(ctx, s, live, 1, false);
     if (unlikely(!c)) {
         JS_ThrowOutOfMemory(ctx);
         return NULL;
@@ -88930,7 +89008,7 @@ static int reaction_call_flow_init(JSContext *ctx, JSAsyncFunctionState *fs, JSV
     int slots = STEP_FLOW_SLOTS + argc;
     int i;
     DCHECK(argc >= 0, "a call-root flow was built with a negative argument count");
-    blk = js_malloc(ctx, sizeof(JSValue) * slots);
+    blk = tramp_buf_new_ctx(ctx, sizeof(JSValue) * slots);
     if (unlikely(!blk))
         return -1;
     fs->this_val = JS_UNDEFINED;
@@ -89079,7 +89157,7 @@ static int flow_reaction_complete(JSContext *ctx, JSAsyncFunctionState *s, JSVal
     rf = (JSReactionFlow *)s;
 
     /* COMPLETED via `done:` — that path frees the stack/vars inline but not the frame buffer + cur_func/this */
-    js_free_rt(ctx->rt, rf->fs.frame.arg_buf);
+    tramp_buf_free(ctx->rt, rf->fs.frame.arg_buf);
     JS_FreeValue(ctx, rf->fs.frame.cur_func);
     JS_FreeValue(ctx, rf->fs.this_val);
     rf->fs.frame.arg_buf = NULL;
@@ -89131,7 +89209,7 @@ static void flow_reaction_free(JSContext *ctx, JSAsyncFunctionState *s)
     if (rf->fs.frame.cur_sp != NULL)
         async_func_free(ctx->rt, &rf->fs);   /* suspended: full frame cleanup */
     else if (rf->fs.frame.arg_buf) {
-        js_free_rt(ctx->rt, rf->fs.frame.arg_buf);
+        tramp_buf_free(ctx->rt, rf->fs.frame.arg_buf);
         JS_FreeValue(ctx, rf->fs.frame.cur_func);
         JS_FreeValue(ctx, rf->fs.this_val);
     }
@@ -89176,7 +89254,7 @@ static JSValue reaction_flow_step(JSContext *ctx, JSReactionFlow *rf)
             return JS_UNDEFINED;   /* PARKED: the pump resumes it; the promise settles when it completes */
         }
         /* COMPLETED via `done:` — that path frees the stack/vars inline but not the frame buffer + cur_func/this */
-        js_free_rt(ctx->rt, rf->fs.frame.arg_buf);
+        tramp_buf_free(ctx->rt, rf->fs.frame.arg_buf);
         JS_FreeValue(ctx, rf->fs.frame.cur_func);
         JS_FreeValue(ctx, rf->fs.this_val);
         if (rf->phase == 0) {
@@ -89987,7 +90065,7 @@ static JSAsyncFunctionState *fg_rbase_step_root(FGReader *r)
     s->tramp_top = NULL;
     s->chain_sp = NULL;
     flow_park_init(s);
-    sf->arg_buf = js_malloc(ctx, sizeof(JSValue) * slots);
+    sf->arg_buf = tramp_buf_new(ctx->rt, sizeof(JSValue) * slots);
     CHECK(sf->arg_buf != NULL, "flow graph: OOM rebuilding a call-root base's block");
     sf->var_buf = sf->arg_buf;
     sf->var_refs = (JSVarRef **)(sf->arg_buf + slots);
