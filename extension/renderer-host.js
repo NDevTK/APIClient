@@ -209,7 +209,9 @@
 
   /* A renderer's disk tier (storage.mojom.SpillStore, lib/spill-store.js), bound per renderer: its entries are
      keyed by the principal this zone assigned it, the origin half of its agent cluster key, and by the routing
-     id the registry minted, neither of which the frame states. They go when the frame does (frameTeardown). */
+     id the registry minted, neither of which the frame states. They go when the frame does (frameTeardown). The
+     store answers a value and the interface a reply record keyed by its declared names, so each answer is put
+     in its record here. */
   function spillPrincipal(r) {
     var i = r.name.indexOf(String.fromCharCode(0));
     DCHECK(i > 0 && i < r.name.length - 1, "a renderer's agent cluster key has no origin half: " + r.name);
@@ -220,7 +222,14 @@
     _live.forEach(function (x) { if (x.conn === conn) r = x; });
     CHECK(r !== null, "a disk tier was bound over a connection that is no live renderer of this zone");
     DCHECK(!!self.spillStore, "lib/spill-store.js is not loaded in this zone, so a renderer's disk tier has no store");
-    return self.spillStore.instance(spillPrincipal(r), r.routingId);
+    var store = self.spillStore.instance(spillPrincipal(r), r.routingId);
+    return {
+      write: function (bytes) { return store.write(bytes).then(function (key) { return { key: key }; }); },
+      readRange: function (key, offset, length) {
+        return store.readRange(key, offset, length).then(function (bytes) { return { bytes: bytes }; });
+      },
+      drop: function (key, length) { store.drop(key, length); },
+    };
   });
 
   /* THE FRAME GOES, AND NOTHING IS TOLD. There is no free list on the other side and none is wanted: a pointer
