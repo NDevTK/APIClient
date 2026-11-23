@@ -4197,13 +4197,16 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     listener_act_walk_free(f->act_walk);
     f->act_walk = NULL;
     /* A written stub keeps its frozen chain, its DOM base and its pin blob for its restore; its head is in the
-       bytes, and its DOM head's entries move to the stub with their values given back to the graph. */
+       bytes, and its DOM head's entries move to the stub with their values given back to the graph. The stub
+       appends to that head only after its restore loads it, so it keeps the entries and not the capacity its
+       pushes doubled. */
     if (f->sold) {
         DCHECK(f->delta != NULL && f->sold->dom == NULL &&
                    f->sold->dom_vals == f->dom_n * DOM_COW_HEAD_ENTRY_VALUES,
                "a written stub holds no delta, or its write took another DOM head's values");
         cow_delta_head_drop(ctx, (CowDelta *)f->delta);
         dom_cow_head_values_drop(f->dom, f->dom_n);
+        f->dom = dom_buf_fit(f->dom, f->dom_n, &f->dom_cap);
         f->sold->dom = f->dom; f->sold->dom_n = f->dom_n; f->sold->dom_cap = f->dom_cap;
     } else {
         if (f->delta && !f->cold) cow_delta_pin((CowDelta *)f->delta, -1);

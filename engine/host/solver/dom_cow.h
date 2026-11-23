@@ -380,6 +380,10 @@ void dom_buf_load(void *buf, int n, int cap);  /* attach a parked buffer as the 
    flow's head, which a run may grow and move, so a reader of the running flow's head reads it here. Either out
    pointer may be NULL. */
 const void *dom_buf_current(int *n, int *cap);
+/* `buf`, a head of `n` entries and `*cap` capacity that takes no entry until it is loaded again (a frozen
+   segment's, a written stub's), shrunk to its `n` entries: NULL with `*cap` 0 when it holds none. A shrink
+   the allocator refuses leaves both as they were. No entry is addressed by pointer into a head, so it may move. */
+void *dom_buf_fit(void *buf, int n, int *cap);
 /* Free a PARKED buffer — the head's entries and the nodes the flow CREATED, which die with it. It must be a
    parked one: the creations are destroyed deep, and a head still applied has them in the tree (asserted where
    they are released). Call it BEFORE dom_base_release: a head node inserted under a segment's node is that
