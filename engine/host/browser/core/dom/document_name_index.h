@@ -23,7 +23,8 @@ size_t document_name_index_list(lxb_dom_node_t *doc, const char *name, size_t n,
 size_t document_name_index_values(lxb_dom_node_t *doc);
 const char *document_name_index_value_at(lxb_dom_node_t *doc, size_t i, size_t *len);
 
-/* The document whose document tree `n` is in, or NULL. */
+/* The document whose document tree `n` is in as its index counts it, or NULL, answered from `n`'s parent in
+   constant work: a subtree a resting insert has linked joins the tree element by element, in tree order. */
 lxb_dom_document_t *document_name_index_tree_document(lxb_dom_node_t *n);
 
 /* One element's id and name values enter (`delta` +1) or leave (-1) `doc`'s index while it is linked in `doc`'s
