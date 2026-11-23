@@ -274,6 +274,10 @@ static int program_load_door(int kind, int parser_inserted)
        separates the doors and the kind only says the mark is readable. */
     case FLOW_PENDING_DOCSCRIPT:
     case FLOW_PENDING_SCRIPT:    return parser_inserted ? EPD_DOCUMENT_SCRIPT : EPD_INJECTED_SCRIPT;
+    /* Only a parser inserts a pending parsing-blocking script (engine_park_parser_script). */
+    case FLOW_PENDING_PARSER_SCRIPT:
+        DCHECK(parser_inserted, "a pending parsing-blocking script's park states no parser-inserted mark");
+        return EPD_DOCUMENT_SCRIPT;
     case FLOW_PENDING_MODULE:    return EPD_MODULE_IMPORT;
     }
     DCHECKF(0, "a park whose reply becomes a program states the kind %d, which `pending_kind_is_program` admits and "
@@ -7771,7 +7775,7 @@ static int engine_outstanding_runs_page_code(JSContext *ctx, Flow *f, int seq_aw
             DCHECK(kind != FLOW_PENDING_HOSTREQ || pending_get_int(e, PEND_ASYNC) || !pending_entry_owed(e),
                    "the orphan gate met an unanswered blocking rendezvous — such a flow is blocked and the ladder "
                    "returns above both orphan rungs");
-            if (kind == FLOW_PENDING_SCRIPT || kind == FLOW_PENDING_DOCSCRIPT) {
+            if (kind == FLOW_PENDING_SCRIPT || kind == FLOW_PENDING_DOCSCRIPT || kind == FLOW_PENDING_PARSER_SCRIPT) {
                 arm = GATE_PROGRAM;
             } else if (kind == FLOW_PENDING_RESOLVE) {
                 JSValue d = pending_get(e, PEND_RESOLVE);

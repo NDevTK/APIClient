@@ -39,7 +39,7 @@ static const char HTML_PARSEBLOCK[] =
 static const char PARSEBLOCK_XML[] =
     "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body>"
     "<script src=\"/chunk/pbxml.js\"></script>"
-    "<script>fetch('/api/pbxml?g=' + typeof pbX + '&after=' + pbXAfter);</script>"
+    "<script>fetch('/api/pbxml?g=' + typeof pbX + '&amp;after=' + pbXAfter);</script>"
     "<p id=\"pbxafter\"></p>"
     "</body></html>";
 

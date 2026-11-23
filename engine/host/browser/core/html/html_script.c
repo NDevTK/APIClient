@@ -1332,8 +1332,8 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
             script_exec_idle(ctx, x);
             return 0;
         }
-        /* §8.1.4.2 "fetch a classic script" step 5.2's null result, and "execute the script element" step 4: "If
-           el's result is null, then fire an event named error at el, and return."
+        /* §8.1.4.2 "fetch a classic script" step 5.2's null result, and §4.12.1.1's "execute the script element"
+           step 4: "If el's result is null, then fire an event named error at el, and return."
            Named residual. Not covered: step 4 fires synchronously, and this queues an element task (the row
            arm's narrowing, solver/engine.c's NEXT_SCRIPT_LOAD_FAILED). Next diff builds: the fire as this
            machine's request. Absence shows as: the parser's next inline script running before the failed
