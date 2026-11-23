@@ -5346,11 +5346,14 @@ static bool node_has_children_as_text(const lxb_dom_node_t *n)
    `this` implements — every arm but one is O(1) and answered in the first stage — and the Element and
    DocumentFragment arm is `descendant text content`, a concatenation over every Text descendant in tree order.
    That concatenation is the page's subtree, so it is its own stage and rests once per node. */
+/* The magic NODE_TEXT_CHILDREN walks DOM §4.11's child text content instead, the Text children only: HTML §4.12.1
+   The script element's `text` getter (node_child_text_getter_id), whose element arm is this one's otherwise. */
 #define NODE_TEXT_STAGES(X) \
     X(NODE_TEXT_SWITCH,      "DOM §4.4 get text content (switch on the interface this implements)") \
-    X(NODE_TEXT_DESCENDANTS, "DOM §4.4 descendant text content (concatenate each Text descendant's data, in " \
-                             "tree order), one node per step")
+    X(NODE_TEXT_DESCENDANTS, "DOM §4.4 descendant text content, or DOM §4.11 child text content (concatenate " \
+                             "each Text descendant's or child's data, in tree order), one node per step")
 enum { IDL_STEP_STAGE_BASE(NODE_TEXT_STAGES) NODE_TEXT_STAGES(JS_STEP_STAGE_ENUM) };
+enum { NODE_TEXT_DESCENDANTS_OF = 0, NODE_TEXT_CHILDREN = 1 };   /* the getter's magic */
 static const char *const NODE_TEXT_STEPS[] = { NODE_TEXT_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
@@ -5414,7 +5417,7 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
             }
         }
         s->root = n;
-        s->cursor = node_next_in(n, n);
+        s->cursor = idl_step_magic(hdr) == NODE_TEXT_CHILDREN ? n->first_child : node_next_in(n, n);
         hdr->stage = NODE_TEXT_DESCENDANTS;
         return JS_STEP_YIELD;
     }
@@ -5438,7 +5441,7 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
         lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(s->cursor);
         node_text_append(ctx, s, (const char *)cd->data.data, cd->data.length);
     }
-    s->cursor = node_next_in(s->cursor, s->root);
+    s->cursor = idl_step_magic(hdr) == NODE_TEXT_CHILDREN ? s->cursor->next : node_next_in(s->cursor, s->root);
     return JS_STEP_YIELD;
 }
 
@@ -5484,10 +5487,6 @@ static int js_node_set_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
     {
         lxb_dom_node_t *n = node_of(hdr->this_val);
         JSValueConst val;
-        const char *str;
-        size_t len = 0;
-        bool owned_cstr = false;
-        lxb_dom_node_t *text = NULL;
 
         if (!n) return JS_STEP_DONE;
         DCHECK(argc == 1, "textContent= reached its body without the value its declaration converts");
@@ -5502,35 +5501,9 @@ static int js_node_set_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
             return JS_STEP_DONE;
         }
         if (!node_has_children_as_text(n)) return JS_STEP_DONE;   /* §4.4 "otherwise: do nothing" */
-        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
-            dom_cow_set_prop_taint(ctx, lxb_dom_interface_element(n), "textContent",
-                                   concolic_is(val) ? val : JS_UNDEFINED);
-        if (JS_IsNull(val)) {
-            str = "";                 /* `DOMString?`: null is the empty string for "string replace all" */
-        } else if (concolic_is(val)) {
-            /* Unknown external input has no bytes: the SHAPE is what the Text node carries while the shadow above
-               carries the value. */
-            str = concolic_shape_c(val);
-            if (!str) str = "";
-            len = strlen(str);
-        } else {
-            DCHECK(JS_IsString(val), "textContent= reached the body unconverted — the IDL declaration is what "
-                                     "converts it, and running the page's toString from here is the "
-                                     "drive-to-completion the flow machinery exists to avoid");
-            str = JS_ToCStringLen(ctx, &len, val);
-            if (!str) return JS_STEP_ABRUPT;
-            owned_cstr = true;
-        }
-        if (len) {                                       /* string replace all STEPS 1-2 */
-            lxb_dom_text_t *t = lxb_dom_document_create_text_node(n->owner_document, (const lxb_char_t *)str,
-                                                                  len);
-
-            CHECK(t != NULL, "textContent= could not create its Text node");
-            text = lxb_dom_interface_node(t);
-            dom_cow_note_created(text);                  /* this flow made it: the delta owns it */
-        }
-        if (owned_cstr) JS_FreeCString(ctx, str);
-        node_replace_all_start(hdr, s, text, n, TCS_RA_RM_RANGES, TCS_DONE);   /* STEP 3 */
+        if (JS_IsNull(val)) val = JS_UNDEFINED;   /* `DOMString?`: null is the empty string */
+        if (node_string_replace_all_start(ctx, hdr, s, val, n, TCS_RA_RM_RANGES, TCS_DONE) < 0)
+            return JS_STEP_ABRUPT;
         return JS_STEP_YIELD;
     }
 
@@ -5541,12 +5514,58 @@ static int js_node_set_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
     return JS_STEP_DONE;
 }
 
+int node_string_replace_all_start(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAllState *s, JSValueConst val,
+                                  lxb_dom_node_t *n, int base, int after)
+{
+    const char *str;
+    size_t len = 0;
+    bool owned_cstr = false;
+    lxb_dom_node_t *text = NULL;
+
+    DCHECK(n != NULL && node_has_children_as_text(n), "string replace all was asked within no parent");
+    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
+        dom_cow_set_prop_taint(ctx, lxb_dom_interface_element(n), "textContent",
+                               concolic_is(val) ? val : JS_UNDEFINED);
+    if (JS_IsUndefined(val)) {
+        str = "";
+    } else if (concolic_is(val)) {
+        /* Unknown external input has no bytes: the SHAPE is what the Text node carries while the shadow above
+           carries the value. */
+        str = concolic_shape_c(val);
+        if (!str) str = "";
+        len = strlen(str);
+    } else {
+        DCHECK(JS_IsString(val), "string replace all was handed an unconverted value — the setter's IDL "
+                                 "declaration is what converts it, and running the page's toString from here "
+                                 "is the drive-to-completion the flow machinery exists to avoid");
+        str = JS_ToCStringLen(ctx, &len, val);
+        if (!str) return -1;
+        owned_cstr = true;
+    }
+    if (len) {                                       /* string replace all STEPS 1-2 */
+        lxb_dom_text_t *t = lxb_dom_document_create_text_node(n->owner_document, (const lxb_char_t *)str,
+                                                              len);
+
+        CHECK(t != NULL, "string replace all could not create its Text node");
+        text = lxb_dom_interface_node(t);
+        dom_cow_note_created(text);                  /* this flow made it: the delta owns it */
+    }
+    if (owned_cstr) JS_FreeCString(ctx, str);
+    node_replace_all_start(hdr, s, text, n, base, after);   /* STEP 3 */
+    return 0;
+}
+
 static const IdlStepDecl NODE_TEXT_SET_STEP = {
     js_node_set_text_content, sizeof(NodeReplaceAllState), node_text_set_visit, NULL,
     "DOM §4.4 Node.textContent setter (over §4.4 string replace all)", NODE_TEXT_SET_STEPS,
     .script_forbidden = node_text_set_script_forbidden
 };
 
+
+int node_child_text_getter_id(JSContext *ctx)
+{
+    return idl_getter_id_step(ctx, &NODE_TEXT_STEP, NODE_TEXT_CHILDREN);
+}
 
 /* The interface a node TYPE wears, borrowed — what a component installing its interface object names. */
 JSValue node_type_proto(JSContext *ctx, int node_type)
@@ -6187,7 +6206,7 @@ void node_init(JSContext *ctx)
     /* `attribute DOMString? nodeValue` and `attribute DOMString? textContent` — both Node members. */
     g_id_nodevalue = idl_setter_id(ctx, IDL_DOMSTRING_NULLABLE, false, js_cd_set_data, 1);
     g_id_textcontent = idl_setter_id_step(ctx, IDL_DOMSTRING_NULLABLE, false, &NODE_TEXT_SET_STEP, 0);
-    g_id_textcontent_get = idl_getter_id_step(ctx, &NODE_TEXT_STEP, 0);
+    g_id_textcontent_get = idl_getter_id_step(ctx, &NODE_TEXT_STEP, NODE_TEXT_DESCENDANTS_OF);
     /* `attribute [LegacyNullToEmptyString] DOMString data` — the extended attribute is part of the TYPE, so the
        body never sees a null and never has to remember the rule. */
     g_id_data = idl_setter_id(ctx, IDL_DOMSTRING, true, js_cd_set_data, 0);

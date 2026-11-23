@@ -34,6 +34,8 @@
 #include "core/loader/document_scripts.h"   /* HTML §4.12.1.1's type-string steps, asked ONCE for both halves */
 #include "core/html/html_script.h"
 #include "core/html/html_parse.h"   /* §13.2.6.4.8: the parse pauses at a script it must execute */
+#include "core/html/trusted_type.h"
+#include "core/html/trusted_types.h"   /* the `text` setter's TrustedScript compliant string */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* HTML §4.12.1.1's `already started`, on the element's wrapper under a Symbol this file minted and never published —
@@ -50,6 +52,7 @@ static JSAtom  g_atom_force_async = JS_ATOM_NULL;
 static JSValue g_parser_doc_key = JS_UNDEFINED;
 static JSAtom  g_atom_parser_doc = JS_ATOM_NULL;
 static int     g_id_set_async = -1;   /* the `async` setter's pool id — declared per AGENT, installed per REALM */
+static int     g_id_text_get = -1, g_id_text_set = -1;   /* §4.12.1's `text` */
 /* §4.12.1.1's error arm, as a machine — registered per RUNTIME, like every other host step def. */
 static int     g_err_stepid = -1;
 static int     g_load_stepid = -1;   /* script_load_def's id in this agent's runtime */
@@ -62,6 +65,8 @@ static int     g_load_stepid = -1;   /* script_load_def's id in this agent's run
 /* §4.12.1's `async` SETTER STEPS, declared here because the declaration is the agent's and the init below is
    where an agent's one-per-runtime state is minted; the steps themselves are beside the getter. */
 static JSValue js_script_set_async(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic);
+static bool script_value_is(JSValueConst v);
+static const IdlStepDecl SCRIPT_TEXT_SET_STEP;
 
 static void script_children_changed(JSContext *ctx, lxb_dom_node_t *parent);
 
@@ -275,6 +280,12 @@ void html_script_init(JSContext *ctx)
     g_atom_parser_doc = JS_ValueToAtom(ctx, g_parser_doc_key);
     CHECK(g_atom_parser_doc != JS_ATOM_NULL, "the script parser-document slot key could not be interned");
     g_id_set_async = idl_setter_id(ctx, IDL_BOOLEAN, false, js_script_set_async, 0);
+    /* `attribute (TrustedScript or DOMString) text`. */
+    g_id_text_get = node_child_text_getter_id(ctx);
+    idl_this_iface(script_value_is, "HTMLScriptElement");
+    g_id_text_set = idl_setter_id_step(ctx, IDL_STRING_UNLESS_IFACE, false, &SCRIPT_TEXT_SET_STEP, 0);
+    idl_iface_brand(trusted_type_class(TRUSTED_TYPE_SCRIPT));
+    idl_this_iface(script_value_is, "HTMLScriptElement");
     /* HTML §4.12.1.1 "Processing model"'s children changed steps FOR `script` ELEMENTS — the family is DOM
        §4.2.3 "Mutation algorithms"'s and this standard states this element's — the third of the three doors
        into `prepare`. See
@@ -304,6 +315,7 @@ void html_script_free(JSRuntime *rt)
     JS_FreeValueRT(rt, g_parser_doc_key);
     g_parser_doc_key = JS_UNDEFINED;
     g_id_set_async = -1;
+    g_id_text_get = g_id_text_set = -1;
     /* GIVEN BACK WITH THE RUNTIME THAT ISSUED IT. The id is only meaningful against that runtime's table, and
        a corpus host takes one down and brings another up per file — a stale id would have the next agent's
        first `<script src="">` queue a task against a def the previous runtime owned. */
@@ -517,10 +529,85 @@ static JSValue js_script_set_async(JSContext *ctx, JSValueConst this_val, JSValu
     return JS_UNDEFINED;
 }
 
+/* HTML §4.12.1 The script element: "The text setter steps are: Let compliantScript be the result of invoking the
+   get trusted type compliant string algorithm with TrustedScript, this's relevant global object, the given value,
+   "HTMLScriptElement text", and "script". Update script trustedness for this given compliantScript. String replace
+   all with compliantScript within this." Step 3's replace all rests per node and runs no script. */
+#define SCRIPT_TEXT_SET_STAGES(X) \
+    X(STS_START, "HTML §4.12.1 text setter steps 1-3 (the Trusted Types compliant string; DOM §4.4 string " \
+                 "replace all steps 1-2)") \
+    NODE_REPLACE_ALL_ALGO_STAGES(X, STS_RA, "HTML §4.12.1 text setter step 3 → DOM §4.4 string replace all step 3") \
+    X(STS_DONE,  "HTML §4.12.1 text setter (replace all is done)")
+enum { IDL_STEP_STAGE_BASE(SCRIPT_TEXT_SET_STAGES) SCRIPT_TEXT_SET_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const SCRIPT_TEXT_SET_STEPS[] = { SCRIPT_TEXT_SET_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static void script_text_set_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    node_replace_all_visit(ctx, st, v);
+}
+
+static const char *script_text_set_script_forbidden(int stage, const void *st)
+{
+    (void)st;
+    return node_replace_all_script_forbidden(stage, STS_RA_RM_RANGES);
+}
+
+static int js_script_set_text(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
+                              JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    NodeReplaceAllState *s = st;
+
+    (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);
+    *presult = JS_UNDEFINED;
+    STEP_DISPATCH(SCRIPT_TEXT_SET_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(STS_START);
+    {
+        lxb_dom_node_t *n = node_of(hdr->this_val);
+        JSValue compliant;
+        int r;
+
+        DCHECK(argc == 1 && html_script_is(n),
+               "HTMLScriptElement.text= reached its body without its converted value or its brand check");
+        compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_SCRIPT, argv[0], "HTMLScriptElement text");
+        if (JS_IsException(compliant)) return JS_STEP_ABRUPT;
+        /* Named residual. Not covered: step 2, "Update script trustedness", the element's script text that
+           prepare compares with its child text content under Trusted Types enforcement. Next diff builds: that
+           slot, written by the text, textContent and innerText setters and read by "prepare the script element".
+           Absence shows as: a script whose text changed after a TrustedScript assignment running where
+           `require-trusted-types-for 'script'` refuses it. */
+        r = node_string_replace_all_start(ctx, hdr, s, compliant, n, STS_RA_RM_RANGES, STS_DONE);   /* STEP 3 */
+        JS_FreeValue(ctx, compliant);
+        if (r < 0) return JS_STEP_ABRUPT;
+        return JS_STEP_YIELD;
+    }
+
+    NODE_REPLACE_ALL_ALGO_STAGES(JS_STEP_STAGE_ARM, STS_RA, "")
+    return node_replace_all_run(ctx, hdr, s, STS_RA_RM_RANGES);
+
+    STEP_ARM(STS_DONE);
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl SCRIPT_TEXT_SET_STEP = {
+    js_script_set_text, sizeof(NodeReplaceAllState), script_text_set_visit, NULL,
+    "HTML §4.12.1 HTMLScriptElement text setter (over DOM §4.4 string replace all)", SCRIPT_TEXT_SET_STEPS,
+    .script_forbidden = script_text_set_script_forbidden
+};
+
+static bool script_value_is(JSValueConst v)
+{
+    return html_script_is(node_of(v));
+}
+
 void html_script_install(JSContext *ctx, JSValueConst proto)
 {
-    DCHECK(g_id_set_async >= 0, "§4.12.1's `async` was installed before html_script_init declared its setter");
+    DCHECK(g_id_set_async >= 0 && g_id_text_get >= 0 && g_id_text_set >= 0,
+           "§4.12.1's members were installed before html_script_init declared them");
     idl_install_accessor(ctx, proto, "async", js_script_async, 0, g_id_set_async);
+    /* "The text getter steps are to return this's child text content." */
+    idl_install_accessor_step(ctx, proto, "text", g_id_text_get, g_id_text_set);
 }
 
 /* HTML §4.12.1.1 "Processing model": "The script HTML element POST-CONNECTION STEPS, given insertedNode, are:

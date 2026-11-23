@@ -4,6 +4,7 @@
 #include "core/dom/node_adopt.h"
 #include "core/dom/node_insert.h"
 #include "core/dom/node_remove.h"
+#include "core/dom/node_replace.h"   /* NodeReplaceAllState: string replace all's step 3 */
 #include <lexbor/dom/dom.h>
 #include <stdbool.h>
 #include "quickjs.h"
@@ -21,6 +22,17 @@ void node_free(JSRuntime *rt);
    by identity constantly, and a fresh wrapper per lookup makes every such comparison silently false. The
    prototype is chosen by the node's TYPE, so a Text node is a Text and an Element is an Element. */
 JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n);
+/* DOM §4.4 "string replace all" with `val` within `n` (a node with children as text): steps 1-2 here, and step
+   3's replace all started at `base` of the caller's machine, which moves on to `after` (core/dom/node_replace.h).
+   `val` is a String, unknown external input (its shape is the Text node's data and its provenance is kept in the
+   element's "textContent" shadow, which the text getters read back), or undefined for the empty string. -1 when
+   the String could not be read. */
+int node_string_replace_all_start(JSContext *ctx, JSStepHdr *hdr, NodeReplaceAllState *s, JSValueConst val,
+                                  lxb_dom_node_t *n, int base, int after);
+/* A getter id over DOM §4.11's child text content, the textContent getter's element arm walking Text children
+   only: HTML §4.12.1 The script element's `text` getter. Declared per agent. */
+int node_child_text_getter_id(JSContext *ctx);
+
 /* The wrapper this node ALREADY has, or JS_UNDEFINED — node_wrap's lookup without node_wrap's allocation, for a
    component whose question is answered by a slot ON the wrapper and must not mint one to ask. BORROWED. */
 JSValueConst node_wrap_peek(const lxb_dom_node_t *n);

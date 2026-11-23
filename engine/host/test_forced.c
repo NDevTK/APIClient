@@ -2480,6 +2480,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/parseblock.h"
 #include "fixture/scriptload.h"
 #include "fixture/dwload.h"
+#include "fixture/scripttext.h"
 #include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/mixinrest.h"
@@ -3410,6 +3411,7 @@ TF_DOCS[] = {
     { "parseblock", HTML_PARSEBLOCK },
     { "scriptload", HTML_SCRIPTLOAD },
     { "dwload", HTML_DWLOAD },
+    { "scripttext", HTML_SCRIPTTEXT },
     { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "mixinrest", HTML_MIXINREST },
@@ -21155,6 +21157,28 @@ TF_UNIT void probes_dwload(const char *js, Probe *tab, int *n) {
     }
 }
 
+/* The rows of the `scripttext` document (fixture/scripttext.h): what its script reported on the page's own run,
+   every value Chrome 153.0.8010.12's. */
+TF_UNIT void probes_scripttext(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *param, *want, *why; } R[] = {
+        { "scripttext-run", "run", "yes",
+          "HTML §4.12.1: a script whose `text` was set did not run its text on the append" },
+        { "scripttext-get", "get", "same",
+          "HTML §4.12.1: the `text` getter did not answer the child text content just set" },
+        { "scripttext-child", "child", "ac",
+          "HTML §4.12.1: the `text` getter did not answer the child text content (the Text children only)" },
+        { "scripttext-set", "kids", "1:z", "HTML §4.12.1: the `text` setter did not string replace all" },
+    };
+
+    for (int i = 0; i < (int)COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, !!strstr(js, "\"/api/scripttext\""), "NOT REACHED: the page's script made no request");
+        fold_row(&tt, &why, param_value_only_undriven(js, "/api/scripttext", R[i].param, R[i].want), R[i].why);
+        const Probe row[] = { { R[i].row, tt, "/api/scripttext", SESS_EXPLORE, why } };
+        probes_append(tab, n, row, 1);
+    }
+}
+
 /* The rows of the `parsecheckpoint` document (fixture/parsecheckpoint.h): what the second script of each page
    logged on the page's own run, every value Chrome 153.0.8010.12's. */
 TF_UNIT void probes_parsecheckpoint(const char *js, Probe *tab, int *n) {
@@ -38860,6 +38884,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_parseblock);
     PROBES_DOC(probes_scriptload);
     PROBES_DOC(probes_dwload);
+    PROBES_DOC(probes_scripttext);
     PROBES_DOC(probes_callbackcheckpoint);
     PROBES_DOC(probes_fragrest);
     PROBES_DOC(probes_mixinrest);
