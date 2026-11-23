@@ -527,6 +527,10 @@ char *document_referrer_source(JSContext *ctx);
    that took the creator's default instead would answer for a document it is not a copy of. BORROWED: the
    record owns the bytes and outlives the tree they describe. */
 const char *document_content_type_of(const lxb_dom_document_t *dom);
+/* DOM §4.5's allow declarative shadow roots of ONE document: true for a document_install, false for a
+   document_new until its creator sets it (§4.4's clone copies it). */
+bool document_allow_declarative_shadow_roots_of(const lxb_dom_document_t *dom);
+void document_set_allow_declarative_shadow_roots(const lxb_dom_document_t *dom, bool allow);
 
 /* DOM §4.5 Interface Document's OTHER creation fact for ONE document: "A document is said to be an XML
    document if its type is `xml`; otherwise an HTML document." A SEPARATE READ from the content type beside

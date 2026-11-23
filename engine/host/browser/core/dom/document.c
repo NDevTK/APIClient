@@ -225,6 +225,10 @@ typedef struct Document {
        document." A field, not a compare against the bytes above, because HTML §7.5.4's text document is an HTML
        document whose content type is not "text/html" (see DocumentKind in document.h). */
     bool                 is_xml;
+    /* DOM §4.5's allow declarative shadow roots: true for a Document a navigation (HTML §7.5.1) or a browsing
+       context's creation (HTML §7.3.2.1) makes, false for every other (document_new), and read by HTML §8.4.1's
+       document open steps for the parser they create. */
+    bool                 allow_declarative_shadow_roots;
     /* DOM §4.5 "Interface Document"'s third creation fact: which interface this document implements, the argument of
        "create a document that implements an interface" (§4.5.1's createDocument answers XMLDocument, every other
        creating algorithm Document). A field, not a test on `is_xml`, because a DOMParser `text/xml` parse and a
@@ -5290,6 +5294,22 @@ char *document_referrer_source(JSContext *ctx)
     }
 }
 
+bool document_allow_declarative_shadow_roots_of(const lxb_dom_document_t *dom)
+{
+    Document *d = doc_rec(dom);
+
+    DCHECK(d != NULL, "a document's allow declarative shadow roots was read from a document with no record");
+    return d->allow_declarative_shadow_roots;
+}
+
+void document_set_allow_declarative_shadow_roots(const lxb_dom_document_t *dom, bool allow)
+{
+    Document *d = doc_rec(dom);
+
+    DCHECK(d != NULL, "a document's allow declarative shadow roots was written on a document with no record");
+    d->allow_declarative_shadow_roots = allow;
+}
+
 const char *document_content_type_of(const lxb_dom_document_t *dom)
 {
     Document *d = doc_rec(dom);
@@ -5434,6 +5454,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
        text is "create and initialize a Document object document, given \"xml\", type, and navigationParams": the
        `xml` there is DOM §4.5's type. */
     d = doc_rec_new(ctx, dom, url, DOCUMENT_IFACE_DOCUMENT, kind, about_base_url, is_iframe_srcdoc);
+    d->allow_declarative_shadow_roots = true;   /* §7.5.1's and §7.3.2.1's "allow declarative shadow roots: true" */
     d->doc = doc_id;
     d->creation = d->addr->bytes;
     /* CSP §2.2's self-origin becomes a record here, where a document's facts stop being bytes a host stated and

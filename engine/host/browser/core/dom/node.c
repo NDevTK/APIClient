@@ -3549,8 +3549,7 @@ static const char *const NODE_CLONE_STEPS[] = { NODE_CLONE_STAGES(JS_STEP_STAGE_
    `document.compatMode` reads) are copied; the ORIGIN is the realm's and the copy is made in the source's
    realm, so it is the same origin by construction; the ENCODING is UTF-8 for every document this engine builds
    (document.c's characterSet answers exactly that), so there is nothing that could differ; "allow declarative
-   shadow roots" is a PARSE parameter here rather than stored state — declarative_shadow.c takes it per parse —
-   and no parse runs into a copy. THREE ARE REAL PER-DOCUMENT STATE AND ARE READ BACK OFF THE SOURCE'S RECORD,
+   shadow roots" is copied, since §8.4.1's document open steps give a copy's parser that flag. Three are real per-document state and are read back off the source's record,
    because each is one a copy could differ in. The CONTENT TYPE: `new DOMParser().parseFromString(s,
    "text/xml").cloneNode()` is an XML document, and a copy built with this engine's html default would answer
    "text/html" for a document that never was one. The TYPE — §4.5's `xml`/`html`, which is what the list above
@@ -3600,6 +3599,7 @@ static lxb_dom_node_t *clone_a_document(lxb_dom_document_t *src)
     w = document_new(realm, copy, document_url_of(src), document_interface_of(src),
                      document_kind(document_is_xml_of(src), document_content_type_of(src)));
     CHECK(JS_IsObject(w), "clone a single node: the Document copy's wrapper allocation failed");
+    document_set_allow_declarative_shadow_roots(cd, document_allow_declarative_shadow_roots_of(src));
     /* The RECORD holds the wrapper (document_new dup'd it) and the record lives as long as the document, so
        this reference has nothing left to do: the answer this algorithm returns is the NODE, and the member
        that wants an object asks node_wrap for it exactly as it does for every other copy. */
