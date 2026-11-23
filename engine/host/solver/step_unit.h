@@ -258,6 +258,10 @@
     /* compile site in flow_step for the derivation that replaces it.            */ \
     X(START_PROGRAM,      "start-a-classic-program", ABOVE)                       \
     X(EVALUATE_MODULE,    "evaluate-a-module-program", ABOVE)                     \
+    /* a module row's run returned: HTML §4.12.1.1 step 8's `load` frame, or */ \
+    /* the inline row left (engine.c's NEXT_MODULE_LOAD)                     */ \
+    X(MODULE_LOAD,        "fire-a-module-script-load", ABOVE)                     \
+    X(MODULE_ROW_END,     "end-an-inline-module-script", ABOVE)                   \
     X(NO_COMPILE,         "program-did-not-compile", ABOVE)                       \
     /* AND THE COMPILE THAT HANDED THE THREAD BACK PART WAY THROUGH, which is */ \
     /* neither of those and is not an OUTCOME of a compile at all: the parse  */ \

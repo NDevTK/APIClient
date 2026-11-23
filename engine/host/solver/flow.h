@@ -173,6 +173,10 @@ typedef struct FlowAgent {
 /* Flow's `reporting`: 1 while its frame is the row's §8.1.4.4 step 8 report (or an import map's registration),
    FLOW_REPORTING_LOAD while it is the row's §4.12.1.1 step 8 `load`, 0 otherwise. */
 enum { FLOW_REPORTING_LOAD = 2 };
+/* Flow's `module_run`: where the row at the cursor stands in HTML §4.12.1.1 "execute the script element"'s module
+   arm. RUNNING from the row's start until §8.1.4.4 run a module script has returned, RETURNED until step 8 runs
+   (engine.c's NEXT_MODULE_LOAD), NONE otherwise. */
+enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RETURNED = 2 };
 
 /* The counters a path carries, each a function of the path: inherited whole at a fork and at an arrival on a
    snapshot, and written whole by the cold tier (cold.c's 'k' record). `X(type, name)` per counter.
@@ -204,7 +208,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
     X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
-    X(int, reporting, 0, FLOW_REPORTING_LOAD) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
+    X(int, reporting, 0, FLOW_REPORTING_LOAD) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
     X(int, path_pinned, 0, 1) \
@@ -686,6 +690,11 @@ typedef struct Flow {
      * script came from an external file (core/html/html_script.h's html_script_load_flow).
      * Carried by a fork; not cold-tier state (a replay throws and owes the report again). */
     int   reporting;
+    /* The module arm of the row at `script_i` (FLOW_MODULE_RUN_*): its evaluation runs as this flow's jobs, so the
+     * row has no frame while it stands, and the cursor stays on the row until step 8. Raised at the row's start;
+     * RETURNED by engine.c's engine_module_evaluated (16.2.1.6.1.3 Evaluate ( ) returned) or by the rejection of a
+     * graph that never reached Evaluate. Carried by a fork, so an arm forked inside a module body finishes the row. */
+    int   module_run;
     /* Is this flow's live frame a modelled close request's task (HTML §6.10.1 "Close requests")? Asked for
      * `reporting`'s reason: the frame is a call root, so JS_FlowIsCall cannot tell it from an orphan's call or a
      * report. Its throw is an engine defect (a close action never throws, and DOM §2.9's inner invoke step 2.13

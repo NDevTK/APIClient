@@ -754,6 +754,7 @@ struct JSRuntime {
     JSModuleCheckSupportedImportAttributes *module_check_attrs;
     JSModuleImportMetaFunc *module_import_meta_func;   /* JS_SetModuleImportMetaFunc's; NULL = none */
     JSModuleImportCallFunc *module_import_call_func;   /* JS_SetModuleImportCallFunc's; NULL = none */
+    JSModuleEvaluatedFunc *module_evaluated_func;      /* JS_SetModuleEvaluatedFunc's; NULL = none */
     /* The call path of the import() whose load job is running (js_dynamic_import_job), frames 0 for none. */
     int import_call_frames;
     uint64_t import_call_path;

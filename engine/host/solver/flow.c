@@ -3801,7 +3801,7 @@ static void flow_sold_drop(JSContext *ctx, Flow *f) {
     concolic_pins_blob_free(f->pin_blob); f->pin_blob = NULL;
     source_cut_flow_cold(f);
     flow_rows_release(f);
-    f->script_i = 0; f->last_compiled = -1; f->in_compile = 0;
+    f->script_i = 0; f->last_compiled = -1; f->in_compile = 0; f->module_run = FLOW_MODULE_RUN_NONE;
 }
 
 /* A written stub never picked, released with the registry. */
@@ -3917,7 +3917,7 @@ void flow_rebuild_begin(Flow *f) {
        answered from it (engine.c's reply_trail_recorded). */
     f->op_done = 0;   /* the replay re-performs every operation its path took */
     f->join_done = 0;   /* and re-takes every join, where its path took it */
-    f->in_compile = 0; f->reporting = 0; f->close_req = 0; f->close_req_asked = 0; f->persist_wrote = 0;
+    f->in_compile = 0; f->reporting = 0; f->module_run = FLOW_MODULE_RUN_NONE; f->close_req = 0; f->close_req_asked = 0; f->persist_wrote = 0;
     f->delivery_contradicted = 0; f->cand_measured = 0; f->path_forced = 0; f->forced_by = 0;
     f->path_pinned = 0;
     f->path_peer_driven = 0; f->path_peer_pinned = 0;
@@ -4104,7 +4104,7 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
         source_cut_flow_cold(f);
         flow_rows_release(f);
         /* A stub stands at no row and in no row's compile: its replay starts the sequence again. */
-        f->script_i = 0; f->last_compiled = -1; f->in_compile = 0;
+        f->script_i = 0; f->last_compiled = -1; f->in_compile = 0; f->module_run = FLOW_MODULE_RUN_NONE;
     }
     f->pending = stand_ins;
 #if APICLIENT_DEV

@@ -6827,6 +6827,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        read the report frame as the row's program, advance the cursor twice and restore `currentScript` where
        §4.12.1.1 does not. */
     sib->reporting = parent->reporting;
+    /* And the module arm's state: an arm forked inside a module body finishes its parent's row. */
+    sib->module_run = parent->module_run;
     /* The same for the other two frame facts: an arm branching in a watcher's `cancel` handler stands in its
        parent's HTML §6.10.1 Close requests task and must take that task's completion; an arm forked after a
        close request was asked stands in that answer until page code runs. */
@@ -10038,12 +10040,14 @@ static int flow_src_row_parser_inserted(const Flow *f, int k)
 
 /* See engine.h. Step 5 runs the document's list, then queues the DOMContentLoaded task, so every program of the
    document already in the sequence precedes it. The one row that does not is an in-order-ASAP script still owed
-   its bytes: step 7 waits for that list, not step 5. */
+   its bytes: step 7 waits for that list, not step 5. A module row whose run stands has started and is not yet
+   executed, so it holds both stages too. */
 int engine_document_dcl_scripts_held(uint32_t doc)
 {
     const Flow *f = flow_running();
 
     DCHECK(f != NULL, "§13.2.7's script lists were asked of a document with no running flow to hold them");
+    if (f->module_run != FLOW_MODULE_RUN_NONE && f->dyn_doc[f->script_i] == doc) return 1;
     for (int k = f->script_i; k < f->dyn_n; k++) {
         if (f->dyn_doc[k] != doc || !flow_row_unstarted(f, k)) continue;
         if (f->dyn_cand[k] != DYN_SCRIPT_SRC || flow_src_row_parser_inserted(f, k)) return 1;
@@ -10072,6 +10076,7 @@ int engine_document_load_scripts_held(uint32_t doc)
     int j, m;
 
     DCHECK(f != NULL, "§13.2.7's script lists were asked of a document with no running flow to hold them");
+    if (f->module_run != FLOW_MODULE_RUN_NONE && f->dyn_doc[f->script_i] == doc) return 1;
     if (flow_programs_unstarted_for_document(f, doc) > 0) return 1;
     m = pending_count(f->pending);
     for (j = 0; j < m; j++) {
@@ -11809,7 +11814,7 @@ static int  g_deepest_left = -1;
    flow completed the program before the deepest one started. */
 static int  g_completed = -1;
 
-/* The flow leaves the row at its cursor: the one spelling of a cursor advance. A macro expanded at each of the five
+/* The flow leaves the row at its cursor: the one spelling of a cursor advance. A macro expanded at each of its
  * sites, because the invariant is over a transition and a message naming one shared line would name no site. It
  * asserts the row being left exists (`script_i < dyn_n` before the move is `script_i <= dyn_n` after it), which
  * lets the message name the row, and it raises `g_deepest_left`, since the ask and the advance are one event. */
@@ -11855,19 +11860,36 @@ int engine_any_program_started(void)
  * It is attached with PerformPromiseThen, not `.then`: reading `then` would run whatever the page put on
  * Promise.prototype and construct through @@species, and the attach marks the promise handled, so the page's
  * `unhandledrejection` handler does not see a rejection HTML has claimed for the error report. */
-static JSValue module_eval_rejected(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+/* `data[0]` is the row's `dyn_id`. A rejection while that row's run still stands is a graph that failed to load,
+ * parse or link before 16.2.1.6.1.3 Evaluate ( ) (engine_module_evaluated never ran): run a module script's step 6
+ * took the error to rethrow, so the run has returned once this report is made.
+ * Named residual. Not covered: a dependency whose fetch failed, which §8.1.4.2's fetch the descendants of and
+ * link a module script makes a null result, so §4.12.1.1 step 4 fires `error` at el and nothing is reported.
+ * Next diff builds: the module map's fetch failure kept apart from a parse or link error on the load's
+ * rejection. Absence shows as: a module whose import is answered 404 reported as a page error, then `load`. */
+static JSValue module_eval_rejected(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic,
+                                    JSValueConst *data) {
+    Flow *f = flow_running();
+    int64_t row = 0;
+
     (void)this_val;
+    (void)magic;
     DCHECK(argc == 1, "a module script's evaluation-promise rejection reaction ran without exactly one argument — a "
                       "promise reaction job calls its handler with the settled value");
     result_page_error_value(ctx, argv[0]);
+    CHECK(JS_ToInt64(ctx, &row, data[0]) == 0, "a module row's name could not be read back off its reaction");
+    if (f->cur_agent == 0 && f->module_run == FLOW_MODULE_RUN_RUNNING && f->script_i < f->dyn_n &&
+        f->dyn_id[f->script_i] == (uint64_t)row)
+        f->module_run = FLOW_MODULE_RUN_RETURNED;
     return JS_UNDEFINED;
 }
 
-/* Attaches that reaction. `ctx` is the program's realm (the module's settings object's global); a reaction
-   function carries the realm it was minted in, so it is minted per evaluation, not held in a static that would
-   report every document's rejection in the first document's realm. */
-static void module_report_rejection(JSContext *ctx, JSValueConst eval_promise) {
-    JSValue on_rejected = JS_NewCFunction(ctx, module_eval_rejected, "reportModuleScriptError", 1);
+/* Attaches that reaction for the row named `row` (its `dyn_id`). `ctx` is the program's realm (the module's
+   settings object's global); a reaction function carries the realm it was minted in, so it is minted per
+   evaluation, not held in a static that would report every document's rejection in the first document's realm. */
+static void module_report_rejection(JSContext *ctx, JSValueConst eval_promise, uint64_t row) {
+    JSValue name = JS_NewInt64(ctx, (int64_t)row);
+    JSValue on_rejected = JS_NewCFunctionData(ctx, module_eval_rejected, 1, 0, 1, (JSValueConst *)&name);
     JSValue derived;
     CHECK(!JS_IsException(on_rejected),
           "the reaction that reports a module script's evaluation error could not be allocated — without it a "
@@ -11880,6 +11902,40 @@ static void module_report_rejection(JSContext *ctx, JSValueConst eval_promise) {
        capability PerformPromiseThen must produce, and §8.1.4.4 returns evaluationPromise itself to its caller. */
     JS_FreeValue(ctx, derived);
     JS_FreeValue(ctx, on_rejected);
+}
+
+/* JS_SetModuleEvaluatedFunc's listener: 16.2.1.6.1.3 Evaluate ( ) of a module row's graph has returned in the
+   running flow, so HTML §8.1.4.4 run a module script returns once its clean up after running script's checkpoint
+   drains (flow_next_unit_pass's NEXT_MODULE_LOAD). A worker agent's module root runs a worker's own steps
+   (flow_step_agent), which have no element. */
+static void engine_module_evaluated(JSContext *ctx, JSModuleDef *m)
+{
+    Flow *f = flow_running();
+
+    DCHECK(f != NULL, "a module evaluation returned outside any flow — its job runs only inside a flow's step");
+    if (f->cur_agent != 0) return;
+    DCHECKF(f->module_run == FLOW_MODULE_RUN_RUNNING && f->script_i < f->dyn_n &&
+                flow_dyn_type(f) == SCRIPT_TYPE_MODULE,
+            "a module evaluation returned in the window agent while the row at its cursor runs no module "
+            "(module_run=%d script_i=%d dyn_n=%d) — JS_FlowEvalModuleRecord's one window caller raises the run at "
+            "the row's start and keeps the cursor there", f->module_run, f->script_i, f->dyn_n);
+#if APICLIENT_DEV
+    /* An external row's record is named by its address (the row's compile), which nothing rewrites. */
+    if (flow_dyn_url(f)) {
+        JSAtom a = JS_GetModuleName(ctx, m);
+        const char *name = JS_AtomToCString(ctx, a);
+
+        DCHECKF(name != NULL && strcmp(name, flow_dyn_url(f)) == 0,
+                "a module evaluation returned for record '%s' while the row at the cursor is '%s'",
+                name ? name : "(no name)", flow_dyn_url(f));
+        JS_FreeCString(ctx, name);
+        JS_FreeAtom(ctx, a);
+    }
+#else
+    (void)ctx;
+    (void)m;
+#endif
+    f->module_run = FLOW_MODULE_RUN_RETURNED;
 }
 
 static void (*g_agent_program_done_hook)(JSContext *realm, bool ran, JSValueConst evaluation);
@@ -12038,6 +12094,8 @@ static RowClass flow_row_class(const Flow *f) {
     DynKind kind;
 
     if (f->script_i >= f->dyn_n) return ROW_NONE;
+    /* A module row whose run stands: its evaluation is this flow's jobs, and NEXT_MODULE_LOAD takes it after. */
+    if (f->module_run != FLOW_MODULE_RUN_NONE) return ROW_AWAITS;
     if (flow_row_parse_rank(f, f->script_i) == 1 && !document_parse_stopped(doc_realm(f->dyn_doc[f->script_i])))
         return ROW_AWAITS;
     kind = flow_dyn_kind(f);
@@ -12057,6 +12115,7 @@ typedef enum {
     NEXT_AWAIT_PARSER_SCRIPT,   /* a document.write's parse waits, inside its program, on a parsing-blocking reply */
     NEXT_RESUME_PARKED,
     NEXT_RESUME_PROGRAM,
+    NEXT_MODULE_LOAD,           /* §4.12.1.1 step 8 after a module row's run a module script returned */
     NEXT_LINK_CONNECTED,
     NEXT_DOCUMENT_JOIN,
     NEXT_ROUTED_DELIVERY,
@@ -12166,6 +12225,19 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     /* A fork rung or a resumption continues the unit the member is in, so it names no site: the member keeps its
        stand, which its path moves (the fork, its rests) and where a step ended does not. */
     if (nu.arm != NEXT_IDLE) return nu;
+    /* HTML §4.12.1.1 "execute the script element"'s module arm is one task: run a module script (§8.1.4.4), whose
+       clean up after running script performs a microtask checkpoint, then step 8. The row's evaluation runs as this
+       flow's jobs (JS_FlowEvalModuleRecord), so while it stands its microtasks go before any task, and once
+       16.2.1.6.1.3 Evaluate ( ) has returned and they have drained, step 8 is next. A continued pass leaves both to
+       the checkpoint rung and the next step. */
+    if (f->module_run != FLOW_MODULE_RUN_NONE && !task_done) {
+        if (flow_job_microtask(f)) {
+            nu.arm = NEXT_MICROTASK;
+            if (flow_job_next_site(f, &nu.site)) nu.site_kind = FLOW_SITE_CODE;
+            return nu;
+        }
+        if (f->module_run == FLOW_MODULE_RUN_RETURNED) { nu.arm = NEXT_MODULE_LOAD; return nu; }
+    }
     if (!task_done && g_link_connected_due && g_link_connected_due(ctx)) { nu.arm = NEXT_LINK_CONNECTED; return nu; }
     if (!task_done && flow_join_due(f)) { nu.arm = NEXT_DOCUMENT_JOIN; return nu; }
     if (!task_done && flow_deliver_pending(f) && flow_deliver_head_ready(ctx, f)) {
@@ -12374,7 +12446,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
            flow is in. A job mints its own at flow_run_one_job. */
         if (pass == 0 && nu.arm != NEXT_RESUME_PARKED && nu.arm != NEXT_RESUME_PROGRAM && nu.arm != NEXT_RETIRE &&
             nu.arm != NEXT_LEAVE_SOURCE_CUT && nu.arm != NEXT_FORK_PEER_ANSWER && nu.arm != NEXT_LEAVE_STANDBY &&
-            nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS && nu.arm != NEXT_AWAIT_PARSER_SCRIPT)
+            nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS && nu.arm != NEXT_AWAIT_PARSER_SCRIPT &&
+            nu.arm != NEXT_MODULE_LOAD)
             f->unit_seq = flow_work_seq_next();
         /* One arm per distinct answer, before anything else this flow could do: everything else consumes what the
            arm is made of. The arm clones the frame this flow is suspended in, and the first resume below takes the
@@ -12537,6 +12610,26 @@ static int flow_step(JSContext *ctx, Flow *f) {
                This arm and the two below each produce a task, so each is guarded by `turn_task_done`: on a pass
                the turn continuation created the task is done and only step 2.8's checkpoint may run. On an entry
                the guards are constant true. */
+            /* HTML §4.12.1.1 "execute the script element" step 8 for a module row, whose run a module script has
+               returned and whose checkpoint has drained: "If el's from an external file is true, then fire an event
+               named load at el", as the row's remaining work, so the row is left at the frame's completion (the
+               tail below); an inline module's row is left here. */
+            if (nu.arm == NEXT_MODULE_LOAD) {
+                DCHECK(f->module_run == FLOW_MODULE_RUN_RETURNED && flow_dyn_type(f) == SCRIPT_TYPE_MODULE &&
+                           !flow_job_microtask(f),
+                       "the module row's step 8 was answered for a row that is no module, whose run has not "
+                       "returned, or whose checkpoint still holds a microtask");
+                f->module_run = FLOW_MODULE_RUN_NONE;
+                if (flow_dyn_el(f) && flow_dyn_url(f)) {
+                    flow_frame(f) = html_script_load_flow(doc_realm(flow_dyn_doc(f)), flow_dyn_el(f));
+                    f->reporting = FLOW_REPORTING_LOAD;
+                    g_step_unit = STEP_UNIT_MODULE_LOAD;
+                    return 0;
+                }
+                g_step_unit = STEP_UNIT_MODULE_ROW_END;
+                ENGINE_LEAVE_ROW(f);
+                return 0;
+            }
             if (nu.arm == NEXT_LINK_CONNECTED) {
                 g_link_connected_step(ctx); g_step_unit = STEP_UNIT_LINK_CONNECTED; return 0; }
             /* The routed deliveries this flow was handed, before the arms that find their tasks on the queue. One
@@ -13366,7 +13459,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 started = have && JS_FlowEvalModuleRecord(prog_ctx, rec, &ev) > 0;
                 if (started) g_module_starts++;
                 JS_FreeValue(prog_ctx, rec);
-                if (started) module_report_rejection(prog_ctx, ev);   /* §8.1.4.4 step 8 */
+                if (started) module_report_rejection(prog_ctx, ev, f->dyn_id[f->script_i]);   /* §8.1.4.4 step 8 */
                 JS_FreeValue(prog_ctx, ev);
             } else {
                 /* The row's own body, asserted before anything is spent on it: the shared-parse question below is
@@ -13555,10 +13648,14 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     JSValue ev = JS_NewSettledPromise(prog_ctx, true, exc);
 
                     CHECK(!JS_IsException(ev), "HTML §8.1.4.4: OOM holding a module script's rejected evaluation");
-                    module_report_rejection(prog_ctx, ev);
+                    module_report_rejection(prog_ctx, ev, f->dyn_id[f->script_i]);
                     JS_FreeValue(prog_ctx, ev);
                     JS_FreeValue(ctx, exc);
-                    ENGINE_LEAVE_ROW(f);
+                    /* Run a module script has returned (its step 6 took the error to rethrow without evaluating),
+                       so its checkpoint reports and step 8 follows, as for a module that evaluated. */
+                    DCHECK(f->module_run == FLOW_MODULE_RUN_NONE,
+                           "a module row's parse failed while a module run of this flow still stood");
+                    f->module_run = FLOW_MODULE_RUN_RETURNED;
                     return 0;
                 }
                 if (kind == DYN_PAGE_SCRIPT) {
@@ -13610,17 +13707,19 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 ENGINE_LEAVE_ROW(f);
                 return 0;
             }
-            /* A module has already run as far as it goes in this unit, so its row is finished here and the flow
-               leaves with no frame of its own. A module body is an async activation the flow machinery owns, not a
-               program handle: it parked itself into the slot the top of this loop drains (a top-level `await`, or a
-               loop back-edge under the forced preempt), and the scheduler resumes it there like every parked
-               continuation. Its evaluation promise settles as a reaction on this flow's queue, run by the
-               checkpoint above, so nothing here waits for it. It is its own arm, §8.1.4.4's other entry: this exit
-               leaves no frame, so the flow's queued reactions are reachable on the next step, while the classic
-               exit below leaves a live frame and every job arm is out of reach until it completes. */
+            /* A module's run is under way and the flow leaves with no frame of its own: the load, link and
+               evaluation are this flow's jobs (JS_EvalFunction loads the graph first), and a module body is an
+               async activation the flow machinery owns, parked into the slot the top of this loop drains (a
+               top-level `await`, or a loop back-edge under the forced preempt). The cursor stays on the row until
+               run a module script has returned and its checkpoint drained (`module_run`, NEXT_MODULE_LOAD). It is
+               its own arm, §8.1.4.4's other entry: this exit leaves no frame, so the flow's queued reactions are
+               reachable on the next step, while the classic exit below leaves a live frame and every job arm is out
+               of reach until it completes. */
             if (stype == SCRIPT_TYPE_MODULE) {
+                DCHECK(f->module_run == FLOW_MODULE_RUN_NONE,
+                       "a module row started while a module run of this flow still stood");
+                f->module_run = FLOW_MODULE_RUN_RUNNING;
                 g_step_unit = STEP_UNIT_EVALUATE_MODULE;
-                ENGINE_LEAVE_ROW(f);
                 return 0;
             }
         }
@@ -13637,8 +13736,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
         int is_call = JS_FlowIsCall((JSValue *)flow_frame(f));
         /* And whether it is a program, which is not the negation of `is_call`. A base has three kinds, and
            `!is_call` is also true of a clone of an activation this host never created, taken by JS_FlowClone at a
-           concolic branch inside a module body, whose row flow_step's module arm left when HTML §8.1.4.4 "Calling
-           scripts"' run a module script Evaluate returned. Read as that row's program, such an arm would leave the
+           concolic branch inside a module body, whose row NEXT_MODULE_LOAD leaves once HTML §8.1.4.4 "Calling
+           scripts"' run a module script has returned. Read as that row's program, such an arm would leave the
            row a second time: ENGINE_LEAVE_ROW aborts where the cursor is at the end, and elsewhere the next row is
            skipped in silence (a row behind the cursor is never compiled, and flow_programs_unstarted_for_document
            does not count it). The consumers that mean "this completion finished the row at the cursor" ask this;
@@ -13650,16 +13749,17 @@ static int flow_step(JSContext *ctx, Flow *f) {
            cursor side ("between two programs the cursor stands one past the last started row and during one it
            stands on it"), so `last_compiled == script_i` is "inside a program of its sequence", from two fields
            the compile site maintains. `f->reporting` is the one call frame that is the row's remaining work
-           (§8.1.4.4 step 8's report is inside step 8), so it sits on the frame side. Two-sided, so a frame kind
-           that stops matching the cursor pair fires here rather than at whichever consumer is reached first. */
-        DCHECKF((is_program || f->reporting) == (f->last_compiled == f->script_i),
+           (§8.1.4.4 step 8's report is inside step 8), so it sits on the frame side, and so does a module row's
+           run (`module_run`), during which any frame is inside that row. Two-sided, so a frame kind that stops
+           matching the cursor pair fires here rather than at whichever consumer is reached first. */
+        DCHECKF((is_program || f->reporting || f->module_run) == (f->last_compiled == f->script_i),
                 "this flow's frame and cursor disagree about whether it is inside a program: the frame says %s and "
-                "the pair says %s (script_i=%d last_compiled=%d is_program=%d is_call=%d reporting=%d) — during a "
-                "program the cursor stands on the last started row, between programs one past it, and only the "
-                "compile site writes `last_compiled`",
-                (is_program || f->reporting) ? "inside one" : "between programs",
+                "the pair says %s (script_i=%d last_compiled=%d is_program=%d is_call=%d reporting=%d "
+                "module_run=%d) — during a program the cursor stands on the last started row, between programs one "
+                "past it, and only the compile site writes `last_compiled`",
+                (is_program || f->reporting || f->module_run) ? "inside one" : "between programs",
                 (f->last_compiled == f->script_i) ? "inside one" : "between programs",
-                f->script_i, f->last_compiled, is_program, is_call, f->reporting);
+                f->script_i, f->last_compiled, is_program, is_call, f->reporting, f->module_run);
         {
             /* A <script>'s completion value is not observable to the page (only an eval API surfaces one), so it is
                taken and released here, never discarded by the engine, which would hide a live value from the host. */
@@ -13864,7 +13964,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    for a frame that is this row's work, the predicate the restore below and the tail use (expanded
                    here, not shared, for the reason the tail gives). A detaching base is reached only through
                    JS_FlowResume's FLOW_BASE_ASYNC_CALL arm, a clone of a module body taken at a concolic branch,
-                   whose row flow_step's module arm left before the fork existed; so no state reachable here
+                   whose row NEXT_MODULE_LOAD leaves; so no state reachable here
                    advances today, and the day a program or a report detaches, its row is finished here and the
                    advance is owed. */
                 if (f->reporting || is_program) {
@@ -13884,8 +13984,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    flow_step is under `frame == NULL`, so a step that clears the frame makes that ladder reachable
                    and one that leaves it live does not. `started_here` selects the arm: a start is forward progress
                    on either outcome and may not be filed under a resume's row, nor under `start-a-classic-program`,
-                   whose frame is still live. A module that starts returns at EVALUATE_MODULE above, so the start
-                   arm is unreachable today; it is named so that the day a started frame detaches, the step stays in
+                   whose frame is still live. A module that starts returns at EVALUATE_MODULE above with no frame,
+                   so the start arm is unreachable today; it is named so that the day a started frame detaches, the step stays in
                    the row HTML §4.12.1.1 position advances are counted in. */
                 g_step_unit = started_here ? STEP_UNIT_START_DETACHED : STEP_UNIT_DETACH_PROGRAM;
                 flow_frame(f) = NULL;
@@ -13893,12 +13993,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
             }
             /* The program ran to its end: the one event that moves this document's completed depth (g_completed),
                recorded at the only line where a program's own completion is the fact in hand. The other sites that
-               advance `script_i` are not completions: a module evaluated to a promise rather than a value, a
+               advance `script_i` are not completions: a module row whose run a module script returned, a
                detached base handed its continuation to an awaited promise, and a failed compile never started.
                Two frames that complete here are not programs either, which is why the guard is `is_program`: a
                driven orphan's call holds no row (its cursor is one past the last program), and an arm forked
                inside a module body settles the module's evaluation promise rather than finishing a row, a row
-               flow_step's module arm already left. Counting either would report a program this document never
+               NEXT_MODULE_LOAD leaves. Counting either would report a program this document never
                ran to completion, in the number engine.h argues answers "has anything this document loads after
                program i ever been compiled". */
             if (is_program && f->script_i > g_completed) g_completed = f->script_i;
@@ -13953,10 +14053,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
         /* §4.12.1.1 "execute the script element" step 8, "If el's from an external file is true, then fire an event
            named load at el", once the classic arm's program and any report of it are over: the row's remaining
            work, so the cursor advances at its completion. A row has an address exactly when its bytes came from
-           el's `src` (flow_dyn_url). A module row leaves at its evaluation above and is not reached here.
-           Named residual. Not covered: an external module script's `load`. Next diff builds: step 8 after the
-           module arm's run a module script, once its evaluation's synchronous part has returned. Absence shows as:
-           a `<script type=module src>`'s `onload` never called. */
+           el's `src` (flow_dyn_url). A module row's step 8 is NEXT_MODULE_LOAD, after its run returned. */
         if (f->reporting != FLOW_REPORTING_LOAD && (f->reporting || is_program) && flow_dyn_el(f) &&
             flow_dyn_url(f) && flow_dyn_type(f) == SCRIPT_TYPE_CLASSIC) {
             flow_frame(f) = html_script_load_flow(doc_realm(flow_dyn_doc(f)), flow_dyn_el(f));
@@ -13971,8 +14068,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
            appends, a cross-agent operation engine_perform appends to every live timeline) is written behind the
            cursor and never compiled, and flow_programs_unstarted_for_document (which selects `k >= script_i`)
            answers 0 for it, so HTML §7.5.10 "Destroying documents" step 5 reads zero for an unstarted row. An arm
-           forked inside a module body (FLOW_BASE_ASYNC_CALL) is excluded for the same reason: the module arm
-           already left its row, so advancing would leave it a second time, which ENGINE_LEAVE_ROW's
+           forked inside a module body (FLOW_BASE_ASYNC_CALL) is excluded for the same reason: NEXT_MODULE_LOAD
+           leaves its row, so advancing here would leave it a second time, which ENGINE_LEAVE_ROW's
            `script_i < dyn_n` catches where the cursor is at the end and which skips the next row in silence
            where it is not. */
         if (f->reporting || is_program) {
@@ -14680,6 +14777,7 @@ static void engine_session_close(void) {
        session in this process still compiles and builds closures, so a standing hook would walk a registry that
        has been given back. */
     JS_SetOrphanBornHook(JS_GetRuntime(g_sess_ctx), NULL, NULL);
+    JS_SetModuleEvaluatedFunc(JS_GetRuntime(g_sess_ctx), NULL);
     JS_SetCompileStintHook(NULL);
     JS_SetFlowControlHooks(&FC_OFF);
     g_sess_forking = 0;   /* …and the same bit for the callers that ask the seam by symbol — see engine_sched_begin */
@@ -17093,6 +17191,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        would be asked about an unrebuilt frontier and engine_orphan_route would close the latch on the compile's
        first closure, before any claim existed. */
     JS_SetOrphanBornHook(JS_GetRuntime(ctx), engine_orphan_born, NULL);
+    JS_SetModuleEvaluatedFunc(JS_GetRuntime(ctx), engine_module_evaluated);
     JS_SetCompileStintHook(engine_compile_stint);
     /* The frontier is the engine's reserve, and this lets an allocator spend it: installed with the session, when
        there is a frontier to page, so a refusal asks engine_reclaim_tail, which sells the lowest-weight member to

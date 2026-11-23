@@ -1217,6 +1217,9 @@ static int js_module_loaded_run_step(JSContext *ctx, void *st, JSValue cb_result
                        "capability, it does not throw past it");
         if (r)
             return r < 0 ? JS_STEP_ABRUPT : r;
+        /* Evaluate ( ) has returned, the one line that knows it: a park inside a body left above with a step code. */
+        if (ctx->rt->module_evaluated_func)
+            ctx->rt->module_evaluated_func(ctx, m);
         return JS_STEP_DONE;
 }
 

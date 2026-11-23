@@ -365,6 +365,11 @@ void JS_SetModuleImportCallFunc(JSRuntime *rt, JSModuleImportCallFunc *func)
     rt->module_import_call_func = func;
 }
 
+void JS_SetModuleEvaluatedFunc(JSRuntime *rt, JSModuleEvaluatedFunc *func)
+{
+    rt->module_evaluated_func = func;
+}
+
 void JS_SetModuleNormalizeFunc2(JSRuntime *rt,
                                 JSModuleNormalizeFunc2 *module_normalize)
 {

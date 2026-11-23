@@ -4536,6 +4536,12 @@ JS_EXTERN void JS_SetModuleImportMetaFunc(JSRuntime *rt, JSModuleImportMetaFunc 
    both borrowed for the call. NULL is no host listening. */
 typedef void JSModuleImportCallFunc(JSContext *ctx, const char *referrer, JSValueConst specifier);
 JS_EXTERN void JS_SetModuleImportCallFunc(JSRuntime *rt, JSModuleImportCallFunc *func);
+/* The embedder's run of record `m` (JS_EvalFunction of a module record) has returned from ECMAScript §16.2.1.6.1.3
+   Evaluate ( ): the graph's bodies have run up to each one's first `await`. Called once per evaluation, from the
+   job that evaluates, so never at a park inside a body, never for a load or link that failed first, and never for
+   a dynamic import(). `m` is borrowed for the call. NULL is no host listening. */
+typedef void JSModuleEvaluatedFunc(JSContext *ctx, JSModuleDef *m);
+JS_EXTERN void JS_SetModuleEvaluatedFunc(JSRuntime *rt, JSModuleEvaluatedFunc *func);
 
 /* return the import.meta object of a module */
 JS_EXTERN JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m);
