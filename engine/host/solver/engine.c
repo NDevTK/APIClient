@@ -8631,13 +8631,14 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        engine_world_reach marked), and a body whose closure died with its frame through a reached enclosing
        closure that ran here, closed over by JS_OrphanNestClosure: the enclosing closure's own cells are shared,
        and its dead frame's cells are unknowns (engine_orphan_cell).
-       Named residual. Not covered: a body whose enclosing closure died too (a helper declared inside an IIFE, or
-       inside a call of a function itself only an enclosing body holds), and a nested method's home object, so a
-       nest closure's `super` and private-brand reads throw. Next diff builds: the descent continued through a
-       nest body that ran in no closure of this world, closing each level over the one above it, and the
-       method's home object from the class its enclosing body defines. Absence shows as: two documents
-       differing only in whether a helper's enclosing function is stored or called once and dropped give
-       `_orphanNestTakes` above 0 and 0, the second missing the endpoints only that helper names. */
+       Named residual. Not covered: the frame cells of a closure this path did make and drop (every nested
+       declaration of an enclosing call that ran), whose values the path computed and the nest closure
+       replaces with unknowns; a body whose enclosing closure died too (an IIFE's helper); a nested method's
+       home object. Next diff builds: each never-entered closure the born hook sees on a flow's path held per
+       body as a flow root until its take, so it is taken with its real cells and the descent serves only bodies
+       no path closed over; then the descent continued through dead enclosing levels. Absence shows as: a nested
+       helper's endpoint carrying `{orphan<locator>.env.<name>}` for a binding its enclosing call assigned a
+       constant, or, for an IIFE's helper, `_orphanNestTakes` 0 beside the helper's endpoint missing. */
     /* The memo is recorded only by an empty walk: a one-at-a-time take leaves the rest of the set standing at
        the same generation (seeding a flow creates no function object), so recording it after a successful take
        would declare a heap of untaken orphans empty for the session. It records the generation the walk began at,
