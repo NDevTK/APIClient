@@ -2636,7 +2636,11 @@ static void park_body_reply_rec(const DynBody *b)
     park_hex_bytes((const uint8_t *)raw, n);
 }
 
-/* The bodies and cuts `f` names that this document does not hold yet, written before its record. */
+/* The bodies and cuts `f` names that this document does not hold yet, written before its record.
+   Named residual. Not covered: the bodies a member holds for its parser-executed scripts (Flow's `nested`), which
+   its paid compiles name. Next diff builds: a record for each with its store key (dyn_body_store_key), read back
+   stored keyed under the resumed realm into the member's `nested`. Absence shows as: `parkCrossGaps` counting
+   `record paid parses body unnamed`, and members written for replay that would otherwise be restorable. */
 static void park_rows_shared(const Flow *f)
 {
     for (int i = 0; i < f->dyn_n; i++) {
