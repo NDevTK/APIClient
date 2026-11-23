@@ -23,9 +23,39 @@ const char *ram_limit_source_json(RamLimitSource source)
     case RAM_LIMIT_WASM_HEAP_MAX: return "{\"wasm-heap-max\":1}";
     case RAM_LIMIT_RLIMIT_AS:     return "{\"rlimit-as\":1}";
     case RAM_LIMIT_MEMCG:         return "{\"memcg\":1}";
+    case RAM_LIMIT_GROWTH_REFUSED: return "{\"growth-refused\":1}";
     }
     DFAIL("a RAM limit source this file does not enumerate was asked for its census arm");
     return "{\"none\":1}";
+}
+
+/* The address space mapped at the platform's last refusal of growth the stated ceiling allowed (ram_limit_refused),
+   0 before the first. */
+static uint64_t g_rl_refused_at;
+
+void ram_limit_refused(uint64_t request)
+{
+    RamSizes z;
+
+    ram_sizes_read(&z);
+    if (z.ceiling != 0 && (z.mapped > z.ceiling || request > z.ceiling - z.mapped)) return;
+    g_rl_refused_at = z.mapped;
+}
+
+/* The stated limit `out` lowered to the refusal reading, when one stands below it, with `nonheap` the part of the
+   address space mapped now (`mapped`) that no heap block uses. The platform has let the address space reach
+   `mapped` since the refusal, so the reading is at least that. */
+static void rl_refused_bound(RamLimit *out, uint64_t mapped, uint64_t nonheap)
+{
+    uint64_t at = mapped > g_rl_refused_at ? mapped : g_rl_refused_at;
+
+    if (g_rl_refused_at == 0 || (out->source != RAM_LIMIT_NONE && at >= out->bytes)) return;
+    out->source = RAM_LIMIT_GROWTH_REFUSED;
+    out->bytes = at;
+    out->nonheap = nonheap;
+    CHECK(out->nonheap < out->bytes,
+          "the platform refused to grow an address space its non-heap part already fills, so no heap block could "
+          "be allocated");
 }
 
 #if defined(__EMSCRIPTEN__)
@@ -41,6 +71,7 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
     out->ceiling = out->bytes;
     CHECK(out->nonheap < out->bytes,
           "the instance's static data and stack already fill its linear memory, so no heap block could be allocated");
+    rl_refused_bound(out, (uint64_t)emscripten_get_heap_size(), out->nonheap);
 }
 
 uint64_t ram_limit_host_ceiling(uint64_t bytes)
@@ -311,6 +342,7 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
         }
 #endif
     }
+    rl_refused_bound(out, sm.mapped, sm.mapped > heap_footprint ? sm.mapped - heap_footprint : 0);
 }
 
 #endif

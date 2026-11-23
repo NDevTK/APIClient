@@ -17,7 +17,8 @@ typedef enum {
     RAM_LIMIT_NONE = 0,
     RAM_LIMIT_WASM_HEAP_MAX,
     RAM_LIMIT_RLIMIT_AS,
-    RAM_LIMIT_MEMCG
+    RAM_LIMIT_MEMCG,
+    RAM_LIMIT_GROWTH_REFUSED
 } RamLimitSource;
 
 typedef struct {
@@ -33,6 +34,14 @@ typedef struct {
    non-heap part is the mapped size less it, under a cgroup the resident size less it, and in wasm the static data
    and stack below `__heap_base`. */
 void ram_limit_read(RamLimit *out, uint64_t heap_footprint);
+
+/* The platform refused to grow this instance's address space by `request` bytes, which the ceiling it states
+   allowed (a Chrome renderer's RLIMIT_DATA counts every private mapping in the process, so its wasm instances
+   meet it below their maximum linear memory). From then on ram_limit_read answers the address space mapped at the
+   last such refusal, or the larger size the platform has since let it reach, when that is below the stated
+   limit, with source RAM_LIMIT_GROWTH_REFUSED. A refusal the stated ceiling explains is no reading. Allocates
+   nothing, since it runs at the floor. */
+void ram_limit_refused(uint64_t request);
 
 /* The sizes a refusal is read against, now, arming nothing: the address space mapped, the part of it resident,
    the private writable part not yet touched (charged to a memory cgroup only when first written), the least

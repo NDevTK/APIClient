@@ -493,7 +493,8 @@ void engine_rest_disarm(void);
 /* RAM pressure, the scheduler's policy for when the cold tail relocates: at rest between two steps, while the
    instance's live bytes (solver/c_alloc.h's c_alloc_live) stand above `share` permille of its known limit, the lowest-value
    flow is sold to the cold tier. The limit is solver/ram_limit.h's: the wasm build's maximum linear memory, or the
-   native process's RLIMIT_AS or memory cgroup, read at each check; with none the census says `ramLimitSource`
+   native process's RLIMIT_AS or memory cgroup, or the address space at which the platform last refused to grow
+   below either, read at each check; with none the census says `ramLimitSource`
    `{"none":1}` and only the refusal edge sells. The margin below the wall is room for the allocations that do not ask the edge, and for
    those made where the safepoint is closed. ENGINE_RAM_SHARE_DEFAULT is the share until a host states one, 1 to
    1000; a person states it to the native host as engine/trusted.mjs's `--ram-share <permille>`.
@@ -1391,7 +1392,7 @@ typedef struct {
     long rest_refused_frag_kib;    /* …and the allocator's footprint less its live bytes then */
     long ram_limit_kib;     /* the limit that pressure is a share of, 0 when there is none */
     const char *ram_limit_source; /* where it came from, as `{"source":…}`: "wasm-heap-max", "rlimit-as",
-                                     "memcg" or "none" */
+                                     "memcg", "growth-refused" or "none" */
     long ram_share;         /* the share, in permille */
     long ram_nonheap_kib;   /* the part of the limit no heap block can use, subtracted before the share */
     long ram_ceiling_kib;   /* the address space past which an allocation is refused, 0 for none */

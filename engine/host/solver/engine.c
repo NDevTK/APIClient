@@ -15866,6 +15866,9 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     /* The ask is counted before it is judged: a refusal counted only where it is honoured would report the same 0
        as no pressure. */
     g_reclaim_asks++;
+    /* An allocator's refusal (an ask at rest wants 0) is the platform's reading of its ceiling, which RAM pressure
+       then sells below at rest (solver/ram_limit.h's ram_limit_refused). */
+    if (wanted > 0) ram_limit_refused(wanted);
     /* Not the floor, answered negative (quickjs.h's JSMemoryReclaimFunc): a request past the instance's whole limit,
        which no sale could fund, and an ask between steps, whose caller sells at rest and composes again. */
     if (g_ram_limit != 0 && (uint64_t)wanted > g_ram_limit) {
