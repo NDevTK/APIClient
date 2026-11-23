@@ -1000,7 +1000,10 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/chunk/mlc.js", "text/javascript", "import './mld.js'; mo.push('C');" },
     { "https://x.test/chunk/mld.js", "text/javascript", "mo.push('D');" },
     { "https://x.test/chunk/mle.js", "text/javascript", "mo.push('E'); throw new Error('mle');" },
-    /* HTML_SCRIPTERR's scripts that load (fixture/scripterr.h); the two `semissing` ones are answered 404. */
+    /* HTML_SCRIPTERR's scripts (fixture/scripterr.h): two answered 404, so §8.1.4.2's fetch a classic script
+       makes their result null, and two that load. */
+    { "https://x.test/chunk/semissing1.js", "text/plain", "Not Found", 0, 404 },
+    { "https://x.test/chunk/semissing2.js", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/chunk/seok1.js", "text/javascript", "seo.push('K');" },
     { "https://x.test/chunk/seok2.js", "text/javascript", "sed.push('K');" },
     /* HTML_DWSPIN's written parsing-blocking script (fixture/dwspin.h). */
