@@ -4421,7 +4421,14 @@ void engine_perform(JSContext *ctx, const char *token, const char *record)
         /* Appended, because successive operations are sequential: the asking side parks on each in turn, and
            each is answered under its own token, which rides the program's row from the moment the operation
            starts (flow.h). Two questions from one peer in turn are not a fork. A re-ask of a take this path
-           handed back is that take's, not a new question. */
+           handed back is that take's, not a new question.
+           Named residual. Not covered: a re-ask after a hand-back reaches every live timeline as a new question,
+           so one whose take of it settled before the hand-back answers it again; the record does not say it is a
+           re-ask, and a queued question's hand-back leaves no log entry (engine_retract_span) to tell its holders
+           apart. Next diff builds: the zone's re-ask names the retracted token, a queued hand-back logs a
+           handed-back entry, and a re-ask attaches to those entries alone. Absence shows as: a resumed member
+           performing a question its parked log holds as settled (resumed-whole-same reading one more request
+           than the whole run). */
         if (!perform_log_attach(f, record, token)) perform_q_push(ctx, f, record, token);
         /* Askable again, which engine_set_referenced depends on: a referenced document's last timeline reports
            host-owed instead of finishing so it is waiting when an operation arrives, and this is the arrival. */
