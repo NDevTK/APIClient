@@ -14828,6 +14828,7 @@ static void engine_session_close(void) {
     JS_SetOrphanBornHook(JS_GetRuntime(g_sess_ctx), NULL, NULL);
     JS_SetModuleEvaluatedFunc(JS_GetRuntime(g_sess_ctx), NULL);
     JS_SetCompileStintHook(NULL);
+    dyn_body_marks_end();
     JS_SetFlowControlHooks(&FC_OFF);
     g_sess_forking = 0;   /* …and the same bit for the callers that ask the seam by symbol — see engine_sched_begin */
     /* The session's generation ends here. The live stamp is cleared rather than the scheduler's saved copy,
@@ -17242,6 +17243,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     JS_SetOrphanBornHook(JS_GetRuntime(ctx), engine_orphan_born, NULL);
     JS_SetModuleEvaluatedFunc(JS_GetRuntime(ctx), engine_module_evaluated);
     JS_SetCompileStintHook(engine_compile_stint);
+    dyn_body_marks_begin();
     /* The frontier is the engine's reserve, and this lets an allocator spend it: installed with the session, when
        there is a frontier to page, so a refusal asks engine_reclaim_tail, which sells the lowest-weight member to
        the cold tier and answers "retry". Every allocator, not only the runtime's (solver/reclaim.h): most of this

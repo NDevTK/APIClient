@@ -86,8 +86,10 @@ static uint64_t g_dyn_body_ids;
    no more bodies than buckets. It holds no reference; dyn_body_unref unlinks a body with its last release. */
 static DynBody **g_store;
 static size_t    g_store_cap, g_store_n;
-/* The body whose compile stint is running, which the stint's marks are recorded on (dyn_body_compile_mark). */
+/* The body whose compile stint is running, which the stint's marks are recorded on (dyn_body_compile_mark), and
+   whether that hook is installed (dyn_body_marks_begin). */
 static DynBody *g_mark_body;
+static int      g_marks_on;
 
 /* FNV-1a 64 over `text[0 .. len)`, the body's content digest. */
 static uint64_t dyn_body_fold(const char *text, size_t len)
@@ -620,12 +622,12 @@ int dyn_body_compile_stint(DynBody *b, JSContext *realm, const char *name, int f
            "a world continued a body's compile under a different realm, name, flag set or entry than the compile "
            "began under — every row holding one body computes one key (dyn_body_parse_ref)");
     DCHECK(g_mark_body == NULL, "a compile stint began inside another body's stint");
+    DCHECK(g_marks_on, "a body's compile stint ran with the mark hook not installed (dyn_body_marks_begin), so its "
+                       "record would hold no marks and a world paying it would rest elsewhere than the stint did");
     p0 = JS_FlowCompileProgressLife();
     g_mark_body = b;
-    JS_SetCompileMarkHook(dyn_body_compile_mark);
     r = module ? JS_FlowCompileModule(realm, b->text, b->len, b->compile_name, flags, pout, &b->compile)
                : JS_FlowCompileStep(realm, b->text, b->len, b->compile_name, flags, pout, &b->compile);
-    JS_SetCompileMarkHook(NULL);
     g_mark_body = NULL;
     DCHECK((r == 0) == (b->compile != NULL),
            "a compile stint's answer and the body's carrier disagree about whether the compile is parked");
@@ -646,12 +648,13 @@ int dyn_body_compile_stint(DynBody *b, JSContext *realm, const char *name, int f
 }
 
 /* JSCompileMarkFunc for the running stint's body: a mark of a compile in flight is appended to the record; one
-   of a re-run is one the record holds. */
+   of a re-run is one the record holds. A compile that is no body's (an event handler's body, a timer's string,
+   `eval`) keeps no record, so its marks are nobody's. */
 static void dyn_body_compile_mark(uint64_t at)
 {
     DynBody *b = g_mark_body;
 
-    DCHECK(b != NULL, "a compile mark was reported with no body's stint running");
+    if (b == NULL) return;
     if (b->ended) {
 #if APICLIENT_DEV
         uint32_t lo = 0, hi = b->marks_n;
@@ -679,6 +682,23 @@ static void dyn_body_compile_mark(uint64_t at)
         b->marks_cap = cap;
     }
     b->marks[b->marks_n++] = at;
+}
+
+/* Installed once per session, outside every flow: the hook is one value for the thread, and a body's stint may
+   run inside a flow's code (a script an inserted element or document.write runs), where installing one is
+   refused. */
+void dyn_body_marks_begin(void)
+{
+    DCHECK(!g_marks_on && g_mark_body == NULL, "the compile mark hook was installed twice, or inside a stint");
+    JS_SetCompileMarkHook(dyn_body_compile_mark);
+    g_marks_on = 1;
+}
+
+void dyn_body_marks_end(void)
+{
+    DCHECK(g_marks_on && g_mark_body == NULL, "the compile mark hook was removed uninstalled, or inside a stint");
+    JS_SetCompileMarkHook(NULL);
+    g_marks_on = 0;
 }
 
 uint64_t dyn_body_id(const DynBody *b)

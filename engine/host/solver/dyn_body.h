@@ -242,6 +242,10 @@ void dyn_body_parse_hold(DynBody *b, JSContext *realm, const char *name, int fla
    both across stints and no one world outlives it; the body's last release drops a parked compile through that
    realm. dyn_body_compile_parked answers whether one is parked now. */
 int dyn_body_compile_stint(DynBody *b, JSContext *realm, const char *name, int flags, int module, JSValue *pout);
+/* The stints' mark hook (JS_SetCompileMarkHook), installed for a session outside every flow and removed with it;
+   a stint asserts it is installed. */
+void dyn_body_marks_begin(void);
+void dyn_body_marks_end(void);
 int dyn_body_compile_parked(const DynBody *b);
 /* The compile's record, which a flow pays from whoever ran the stints (solver/engine.c's compile payment): its
    work is the compile's own (quickjs.h's JS_FlowCompileProgressLife) from its start. dyn_body_compile_done is the
