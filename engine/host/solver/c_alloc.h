@@ -62,7 +62,8 @@ size_t c_alloc_largest(size_t below);
 /* A component record's block (a record solver/cow.h's cow_capture_host_record captures before a flow writes it):
    zeroed, at most a page, and freed with c_free_record. In the native dev build the blocks are carved from one
    mapped arena that solver/static_guard.c maps read-only inside a step, so a flow's write to a record it did not
-   open through the capture faults; elsewhere they are calloc's. Counted in c_alloc_live either way. */
+   open through the capture faults; elsewhere they are calloc's. Either way a block the platform refuses asks the
+   refusal edge (solver/reclaim.h) before the CHECK answers. Counted in c_alloc_live either way. */
 void *c_alloc_record(size_t n);
 void  c_free_record(void *p);
 /* The arena's carved extent [*lo, *hi), the pages handed to a class so far, answering 1, or 0 for a build without

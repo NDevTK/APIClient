@@ -17,6 +17,7 @@
 #include "quickjs.h"   /* JSRecordAllocator, which c_record_allocator is */
 #include "solver/paged.h"   /* BUCKET_PAGE_BYTES: the block a composition at rest asks for */
 #include "solver/static_guard.h"   /* static_guard_record_open: a fresh record is its creator's */
+#include "solver/reclaim.h"   /* a record the platform refuses asks the refusal edge first */
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #define C_ALLOC_SANITIZED 1
@@ -485,6 +486,44 @@ static void c_rec_reserve(void)
     g_rec_base = m;
 }
 
+/* One block of class `*(size_t *)kp`, carving the class a fresh page when its own is full: NULL when the page
+   table cannot grow or the kernel refuses the page writable (RLIMIT_DATA counts it), with no state changed, so
+   reclaim_attempt can ask again after a sale, which may itself have carved pages or freed blocks. */
+static void *c_rec_take(void *kp)
+{
+    const size_t k = *(const size_t *)kp, sz = (k + 1) * C_REC_GRAIN;
+    uint8_t *b;
+
+    if (g_rec_free_n[k]) return g_rec_free[k][--g_rec_free_n[k]];
+    if (g_rec_cur[k] + sz > g_rec_end[k]) {
+        uint8_t *page = g_rec_base + g_rec_pages * C_REC_PAGE;
+
+        CHECK((g_rec_pages + 1) * C_REC_PAGE <= C_REC_RESERVE, "the component-record arena is exhausted");
+        if (g_rec_pages == g_rec_page_class_cap) {
+            size_t cap = g_rec_page_class_cap ? g_rec_page_class_cap * 2 : 256;
+            uint16_t *t = realloc(g_rec_page_class, cap * sizeof *t);
+
+            if (!t) return NULL;
+            g_rec_page_class = t;
+            g_rec_page_class_cap = cap;
+        }
+        /* Writable inside a step too: every block on a page carved now is made in this step, the running flow's
+           own, and the guard's next arming protects the carved extent with the rest. */
+        if (mprotect(page, C_REC_PAGE, PROT_READ | PROT_WRITE) != 0) {
+            CHECKF(errno == ENOMEM, "the component-record arena's next page could not be made writable (errno %d)",
+                   errno);
+            return NULL;
+        }
+        g_rec_page_class[g_rec_pages] = (uint16_t)k;
+        g_rec_cur[k] = page;
+        g_rec_end[k] = page + C_REC_PAGE;
+        g_rec_pages++;
+    }
+    b = g_rec_cur[k];
+    g_rec_cur[k] += sz;
+    return b;
+}
+
 void *c_alloc_record(size_t n)
 {
     size_t k = (n ? n - 1 : 0) / C_REC_GRAIN, sz = (k + 1) * C_REC_GRAIN;
@@ -492,29 +531,8 @@ void *c_alloc_record(size_t n)
 
     CHECKF(n <= C_REC_PAGE, "a component record of %zu bytes is larger than the record arena's page", n);
     if (!g_rec_base) c_rec_reserve();
-    if (g_rec_free_n[k]) b = g_rec_free[k][--g_rec_free_n[k]];
-    else {
-        if (g_rec_cur[k] + sz > g_rec_end[k]) {
-            CHECK((g_rec_pages + 1) * C_REC_PAGE <= C_REC_RESERVE, "the component-record arena is exhausted");
-            if (g_rec_pages == g_rec_page_class_cap) {
-                size_t cap = g_rec_page_class_cap ? g_rec_page_class_cap * 2 : 256;
-                uint16_t *t = realloc(g_rec_page_class, cap * sizeof *t);
-                CHECK(t != NULL, "the component-record arena's page table could not grow");
-                g_rec_page_class = t;
-                g_rec_page_class_cap = cap;
-            }
-            g_rec_page_class[g_rec_pages] = (uint16_t)k;
-            g_rec_cur[k] = g_rec_base + g_rec_pages * C_REC_PAGE;
-            /* Writable inside a step too: every block on a page carved now is made in this step, the running
-               flow's own, and the guard's next arming protects the carved extent with the rest. */
-            CHECK(mprotect(g_rec_cur[k], C_REC_PAGE, PROT_READ | PROT_WRITE) == 0,
-                  "the component-record arena's next page could not be made writable");
-            g_rec_end[k] = g_rec_cur[k] + C_REC_PAGE;
-            g_rec_pages++;
-        }
-        b = g_rec_cur[k];
-        g_rec_cur[k] += sz;
-    }
+    b = reclaim_attempt(c_rec_take, &k, C_REC_PAGE);
+    CHECK(b != NULL, "a component record could not be allocated, and the refusal edge had nothing left to sell");
     static_guard_record_open(b, sz);   /* a record made inside a step is the running flow's own */
     memset(b, 0, sz);
     __atomic_add_fetch(&g_heap_chunks, sz, __ATOMIC_RELAXED);
@@ -573,8 +591,8 @@ const void *c_alloc_record_block(const void *p)
 
 void *c_alloc_record(size_t n)
 {
-    void *p = calloc(1, n ? n : 1);
-    CHECK(p != NULL, "a component record could not be allocated");
+    void *p = reclaim_calloc(1, n ? n : 1);
+    CHECK(p != NULL, "a component record could not be allocated, and the refusal edge had nothing left to sell");
     return p;
 }
 void c_free_record(void *p) { free(p); }

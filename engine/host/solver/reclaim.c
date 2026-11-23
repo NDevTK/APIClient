@@ -37,6 +37,18 @@ void *reclaim_malloc(size_t size)
     }
 }
 
+void *reclaim_attempt(void *(*attempt)(void *arg), void *arg, size_t size)
+{
+    DCHECK(attempt != NULL && size > 0, "an allocation was routed through the refusal edge with no attempt or no size");
+    for (int freed = 0;; freed = 1) {
+        void *p = attempt(arg);
+
+        if (p && freed) JS_ReclaimFunded(g_rt);
+        if (p || !g_rt || !JS_ReclaimMemory(g_rt, size))
+            return p;
+    }
+}
+
 char *reclaim_strdup(const char *s)
 {
     size_t n = strlen(s) + 1;

@@ -104,6 +104,10 @@
 void *reclaim_malloc(size_t size);
 void *reclaim_realloc(void *ptr, size_t size);
 void *reclaim_calloc(size_t num, size_t size);
+/* An allocation no C allocator makes (the component-record arena's next page, which the kernel maps writable or
+   refuses) through the same edge: `attempt(arg)` is asked again for as long as a sale freed something, so it
+   re-reads every state it depends on. Answers its last answer, NULL only when nothing was left to sell. */
+void *reclaim_attempt(void *(*attempt)(void *arg), void *arg, size_t size);
 /* strdup and strndup through reclaim_malloc: a copy of `s` (of at most `n` bytes for the second), freed by
    free(), NULL only when nothing was left to sell. */
 char *reclaim_strdup(const char *s);
