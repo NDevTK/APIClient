@@ -52,7 +52,11 @@ void c_alloc_census(CAllocCensus *out)
     DCHECK(out != NULL, "the allocator census was asked to fill nothing");
     out->arena = m.arena + m.hblkhd;
     out->residue = -1;
+    out->page_pool = 0;
 }
+
+/* The sanitizer owns malloc, so no block is kept in a class here. */
+size_t c_alloc_page_pool(void) { return 0; }
 
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
@@ -228,12 +232,113 @@ static void c_alloc_sub(void *p)
     __atomic_sub_fetch(&g_heap_chunks, c, __ATOMIC_RELAXED);
 }
 
+/* The page class (c_alloc.h): its free pages, linked through their first word, and their bytes in c_alloc_live's
+   unit, under a lock, since every entry of the family takes it. A freed block is a page's equal when its chunk is
+   at least the smallest a page request was answered with and less than the next chunk the allocator splits off,
+   its minimum chunk above that: such a chunk is a page request answered from a chunk too small to split. 0 before
+   the first page. */
+#define C_PAGE_BYTES BUCKET_PAGE_BYTES
+#define C_PAGE_SPLIT (4 * sizeof(size_t))   /* glibc's MINSIZE and dlmalloc's MIN_CHUNK_SIZE */
+static void  *g_page_free;
+static size_t g_page_free_n, g_page_free_bytes, g_page_chunk;
+static char   g_page_lock;
+
+static void c_page_lock(void) { while (__atomic_test_and_set(&g_page_lock, __ATOMIC_ACQUIRE)) { } }
+static void c_page_unlock(void) { __atomic_clear(&g_page_lock, __ATOMIC_RELEASE); }
+
+/* A page the allocator underneath answered a page request with. */
+static void c_page_seen(void *p)
+{
+    size_t c = c_alloc_chunk(p);
+
+    DCHECKF(malloc_usable_size(p) >= C_PAGE_BYTES, "a page request was answered with %zu usable bytes",
+            malloc_usable_size(p));
+    if (g_page_chunk == 0 || c < g_page_chunk) g_page_chunk = c;
+}
+
+static int c_page_is(const void *p)
+{
+    size_t c;
+
+    if (g_page_chunk == 0) return 0;
+    c = c_alloc_chunk(p);
+    return c >= g_page_chunk && c < g_page_chunk + C_PAGE_SPLIT;
+}
+
+/* A free page, off the class's list, or NULL with none. The caller counts it live. */
+static void *c_page_take(void)
+{
+    void *p;
+
+    c_page_lock();
+    p = g_page_free;
+    if (p) {
+        g_page_free = *(void **)p;
+        g_page_free_n--;
+        g_page_free_bytes -= c_alloc_chunk(p);
+    }
+    c_page_unlock();
+    return p;
+}
+
+/* A page no one holds, onto the class's list. */
+static void c_page_put(void *p)
+{
+    c_page_lock();
+    *(void **)p = g_page_free;
+    g_page_free = p;
+    g_page_free_n++;
+    g_page_free_bytes += c_alloc_chunk(p);
+    c_page_unlock();
+}
+
+/* Gives every free page back to the allocator underneath, for a request it refused: 1 when there was one. */
+static int c_page_drain(void)
+{
+    void *p;
+
+    c_page_lock();
+    p = g_page_free;
+    g_page_free = NULL;
+    g_page_free_n = 0;
+    g_page_free_bytes = 0;
+    c_page_unlock();
+    if (!p) return 0;
+    while (p) {
+        void *next = *(void **)p;
+        C_ALLOC_FREE(p);
+        p = next;
+    }
+    return 1;
+}
+
+size_t c_alloc_page_pool(void)
+{
+    size_t b;
+
+    c_page_lock();
+    b = g_page_free_bytes;
+    c_page_unlock();
+    return b;
+}
+
+/* `n` bytes from the allocator underneath, asked again once the class's free pages are given back to it. */
+static void *c_alloc_under(size_t n)
+{
+    void *p = C_ALLOC_MALLOC(n);
+
+    if (!p && c_page_drain()) p = C_ALLOC_MALLOC(n);
+    if (p && n == C_PAGE_BYTES) c_page_seen(p);
+    return p;
+}
+
 void *malloc(size_t n)
 {
     void *p;
     C_ALLOC_ENTER();
     c_alloc_block_seen(n);
-    p = C_ALLOC_MALLOC(n);
+    p = n == C_PAGE_BYTES ? c_page_take() : NULL;
+    if (!p) p = c_alloc_under(n);
     if (!p) c_alloc_span_refused(n);
     c_alloc_add(p);
     return p;
@@ -241,15 +346,27 @@ void *malloc(size_t n)
 
 void *calloc(size_t k, size_t n)
 {
-    void *p;
+    void *p = NULL;
     C_ALLOC_ENTER();
     if (!n || k <= SIZE_MAX / n) c_alloc_block_seen(k * n);
-    p = C_ALLOC_CALLOC(k, n);
+    if (n && k <= SIZE_MAX / n && k * n == C_PAGE_BYTES && (p = c_page_take()) != NULL) memset(p, 0, C_PAGE_BYTES);
+    if (!p) {
+        p = C_ALLOC_CALLOC(k, n);
+        if (!p && c_page_drain()) p = C_ALLOC_CALLOC(k, n);
+        if (p && n && k * n == C_PAGE_BYTES) c_page_seen(p);
+    }
     if (!p && n && k <= SIZE_MAX / n) c_alloc_span_refused(k * n);
     c_alloc_add(p);
     return p;
 }
-void free(void *p) { c_alloc_sub(p); C_ALLOC_FREE(p); }
+
+void free(void *p)
+{
+    if (!p) return;
+    c_alloc_sub(p);
+    if (c_page_is(p)) c_page_put(p);
+    else C_ALLOC_FREE(p);
+}
 
 void *realloc(void *p, size_t n)
 {
@@ -266,6 +383,7 @@ void *realloc(void *p, size_t n)
     }
     c_alloc_sub(p);
     q = C_ALLOC_REALLOC(p, n);
+    if (!q && n != 0 && c_page_drain()) q = C_ALLOC_REALLOC(p, n);
     /* A failed growth leaves `p` standing, so it is counted again; a zero-size realloc that freed it is not. */
     if (q) c_alloc_add(q);
     else if (n != 0) { c_alloc_span_refused(n); c_alloc_add(p); }
@@ -284,6 +402,7 @@ void *memalign(size_t align, size_t n)
     C_ALLOC_ENTER();
     c_alloc_block_seen(n);
     p = C_ALLOC_MEMALIGN(align, n);
+    if (!p && c_page_drain()) p = C_ALLOC_MEMALIGN(align, n);
     if (!p) c_alloc_span_refused(n);
     c_alloc_add(p);
     return p;
@@ -323,27 +442,22 @@ size_t c_alloc_block(const void *p)
 
 int c_alloc_span_measured(void) { return 1; }
 
-/* The blocks are given back in the order they were taken, so those the probe took from the arena's top are given
-   back last and the top is trimmed once, rather than once per trim threshold's worth of blocks freed top first. */
 int c_alloc_probe_pages(size_t n)
 {
-    void *first = NULL, **last = NULL;
-    int held = 1;
+    const size_t want = n / C_PAGE_BYTES + (n % C_PAGE_BYTES != 0);
 
     C_ALLOC_ENTER();
-    for (size_t got = 0; got < n; got += BUCKET_PAGE_BYTES) {
-        void **p = C_ALLOC_MALLOC(BUCKET_PAGE_BYTES);
-        if (!p) { held = 0; break; }
-        *p = NULL;
-        if (last) *last = p; else first = p;
-        last = p;
+    for (;;) {
+        void *p;
+
+        c_page_lock();
+        p = g_page_free_n >= want ? g_page_free : NULL;
+        c_page_unlock();
+        if (p || want == 0) return 1;
+        if (!(p = C_ALLOC_MALLOC(C_PAGE_BYTES))) return 0;
+        c_page_seen(p);
+        c_page_put(p);
     }
-    while (first) {
-        void *next = *(void **)first;
-        C_ALLOC_FREE(first);
-        first = next;
-    }
-    return held;
 }
 
 size_t c_alloc_largest(size_t below)
@@ -422,6 +536,7 @@ void c_alloc_census(CAllocCensus *out)
     (void)rec;
     out->arena = c_alloc_footprint();
     out->residue = -1;
+    out->page_pool = c_alloc_page_pool();
 #else
     struct mallinfo2 m = mallinfo2();
     const char *tun = getenv("GLIBC_TUNABLES");
@@ -432,15 +547,18 @@ void c_alloc_census(CAllocCensus *out)
     DCHECKF(rec <= heap, "the record arena's live bytes (%zu) exceed the C heap's running total (%zu), which counts "
             "them", rec, heap);
     heap -= rec;
+    out->page_pool = c_alloc_page_pool();
+    heap += out->page_pool;   /* the class's free pages are chunks glibc holds in use */
     DCHECKF(m.hblkhd == 0, "glibc holds %zu bytes in chunks mapped on their own although c_alloc_configure turned "
             "them off", m.hblkhd);
     DCHECKF(heap + g_tcache_block <= m.uordblks,
-            "the C heap's running total of heap chunks (%zu) and glibc's tcache control block (%zu) exceed what "
+            "the C heap's running total of heap chunks with the page class's free pages (%zu) and glibc's tcache "
+            "control block (%zu) exceed what "
             "glibc holds in use (%zu) — a block was counted twice, or freed without being taken off the total",
             heap, g_tcache_block, m.uordblks);
     DCHECKF(!exact || heap + g_tcache_block == m.uordblks,
-            "with glibc's tcache off, the C heap's running total of heap chunks (%zu) and glibc's tcache control "
-            "block (%zu) are not what glibc holds in use (%zu) — a block was handed out by an entry "
+            "with glibc's tcache off, the C heap's running total of heap chunks with the page class's free pages (%zu) "
+            "and glibc's tcache control block (%zu) are not what glibc holds in use (%zu) — a block was handed out by an entry "
             "solver/c_alloc.c does not replace, or a second thread took a control block of its own",
             heap, g_tcache_block, m.uordblks);
     DCHECKF(c_alloc_footprint() == m.arena,

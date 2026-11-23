@@ -2116,8 +2116,9 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
     int  rsites_n, ri;
     char *rsites_json;
     /* The C allocator under the JS heap, which JS_ComputeMemoryUsage cannot see (Lexbor arenas, COW deltas, every
-       other malloc): its running total, and its own reading checked against that total (solver/c_alloc.h). A flat
-       live total with a climbing arena is fragmentation, not a leak. `null` residue where no reading exists. */
+       other malloc): its running total, its page class's free pages, and its own reading checked against that total
+       (solver/c_alloc.h). A flat live total with a climbing arena is fragmentation, not a leak. `null` residue where
+       no reading exists. */
     CAllocCensus ca;
     char residue[24];
 
@@ -2177,7 +2178,7 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
                  "\"childRealmHoldersMin\":%d,\"childRealmHoldersMax\":%d,\"childRealmHoldersTotal\":%lld,"
                  "\"childRealmsUnheld\":%d,\"childRealmsUnheldRooted\":%d,\"childRealmUnheldOutsideRefs\":%lld,"
                  "\"stepMachines\":%d,\"trampFrames\":%d,"
-                 "\"cLiveKiB\":%lld,\"arenaKiB\":%lld,\"cResidueBytes\":%s,"
+                 "\"cLiveKiB\":%lld,\"arenaKiB\":%lld,\"pagePoolKiB\":%lld,\"cResidueBytes\":%s,"
                  "\"gcWork\":%llu,\"gcSteps\":%llu,\"gcRestarts\":%llu,\"gcCollections\":%llu,"
                  "\"gcFreed\":%llu,\"gcSlices\":%lld,\"gcUs\":%lld,\"gcOwed\":%d,"
                  "\"gcObjectWorkMax\":%llu,"
@@ -2193,7 +2194,7 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
                  hold.min, hold.max, (long long)hold.total, hold.unheld, hold.unheld_rooted,
                  (long long)hold.unheld_outside,
                  JS_StepMachineCount(rt), JS_TrampFrameCount(rt),
-                 (long long)c_alloc_live() / 1024, (long long)ca.arena / 1024, residue,
+                 (long long)c_alloc_live() / 1024, (long long)ca.arena / 1024, (long long)ca.page_pool / 1024, residue,
                  (unsigned long long)gc.work, (unsigned long long)gc.steps, (unsigned long long)gc.restarts,
                  (unsigned long long)gc.collections, (unsigned long long)gc.freed, engine_gc_slices(),
                  engine_gc_us(), (int)JS_GCOwed(rt),

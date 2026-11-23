@@ -23,7 +23,8 @@ size_t c_alloc_block(const void *p);
    footprint, fragmentation and refusals measure what ships. */
 /* The allocator's own reading, one walk of it, asked per census only. `arena` is the address space the allocator
    has taken from the system (in wasm, linear memory, which only grows). `residue` is its in-use bytes beyond the
-   running total's chunks (usable plus one header word each), checked here: never negative; on glibc it is net of
+   running total's chunks (usable plus one header word each) and the page class's free pages, checked here: never
+   negative; on glibc it is net of
    the tcache control block, so with its tcache off (GLIBC_TUNABLES=glibc.malloc.tcache_count=0) it is exact. What remains is glibc's
    tcache-held chunks. -1 under a sanitizer, which keeps no such reading, and in wasm, where dlmalloc's reading is a
    walk of every chunk. */
@@ -49,10 +50,18 @@ int    c_alloc_span_measured(void);
 size_t c_alloc_block_watch_open(void);
 size_t c_alloc_block_watch_take(size_t outer);
 
-/* Whether the allocator holds `n` bytes in page-sized blocks (solver/paged.h's BUCKET_PAGE_BYTES) now: they are
-   allocated and freed at once, through the allocator underneath. A composition at rest asks only for pages, so
-   this is the question its funding asks. */
+/* The page class. A block of exactly a page (solver/paged.h's BUCKET_PAGE_BYTES, which core/json_buf.h's chunk
+   is) is taken from the pages freed before it, and a freed one goes back among them rather than to the allocator
+   underneath, whose next small requests would carve it: what a sale frees is small blocks whose holes no page
+   fits, so a page another composition freed is the only free space a page fits. The class's free pages are no
+   live bytes and stay in the footprint; a request the allocator underneath refuses gives them back to it and is
+   asked again. */
+/* Whether the allocator holds `n` bytes in pages now: the class's free pages, and those it lacks allocated into it
+   from the allocator underneath, so the composition that asks next takes them. A composition at rest asks only
+   for pages, so this is the question its funding asks. */
 int c_alloc_probe_pages(size_t n);
+/* The bytes of the page class's free pages, in c_alloc_live's unit. */
+size_t c_alloc_page_pool(void);
 
 /* The largest block under `below` bytes the allocator answers now, to the byte, by bisection: each probe is
    allocated and freed at once, through the allocator underneath. At the RAM floor it is how far the free chunks
@@ -82,6 +91,7 @@ extern const struct JSRecordAllocator c_record_allocator;
 typedef struct CAllocCensus {
     size_t    arena;
     long long residue;
+    size_t    page_pool;   /* c_alloc_page_pool at the census */
 } CAllocCensus;
 void c_alloc_census(CAllocCensus *out);
 

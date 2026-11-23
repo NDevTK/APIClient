@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 const VOLATILE = [
   /Us$/,
   /^ram(Ceiling|Limit|NonHeap)KiB$/,
-  /^(liveKiB|liveOwnersKiB|jsOwnersKiB|jsFlowBornKiB|arenaKiB|cLiveKiB|cResidueBytes)$/,
+  /^(liveKiB|liveOwnersKiB|jsOwnersKiB|jsFlowBornKiB|arenaKiB|pagePoolKiB|cLiveKiB|cResidueBytes)$/,
 ];
 const volatileLeaf = (path) => {
   const parts = path.split('/');

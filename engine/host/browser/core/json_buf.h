@@ -24,7 +24,7 @@
 
 /* The page a buffer is made of: the largest block a buffer asks the allocator for. It is solver/paged.h's
    BUCKET_PAGE_BYTES (asserted in solver/paged.c), so a composition sized by the frontier asks only for blocks the
-   free chunks a sale gives back can answer. */
+   allocator's page class answers from the pages freed before them (solver/c_alloc.h). */
 #define JSON_BUF_PAGE ((size_t)4096)
 
 /* One page of a buffer's bytes. A chunk never ends inside a UTF-8 sequence and keeps one byte past its `n` for a
