@@ -827,9 +827,10 @@ typedef struct Flow {
        bytes). The parallel `dyn_*` columns below are allocated, copied and freed together, so a field added to
        the queue is one obligation at every clone, free and finish site. */
     DynBody **dyn; int dyn_n, dyn_cap;
-    /* The bodies of the parser-executed classic scripts this world compiled (flow_hold_nested_body), one reference
-       each, so a world that reaches the same bytes later pays the record and takes the held parse. A fork's arm
-       starts with none and a park writes none: a world that lost one compiles the bytes itself. */
+    /* The bodies of the parser-executed classic scripts this path compiled (flow_hold_nested_body), one reference
+       each, so a world that reaches the same bytes later pays the record and takes the held parse. Every compile
+       payment on the path names one of them, so a fork's arm holds its parent's (as it inherits the paid list), and
+       a park writes each as a 'K' record (solver/cold.c). */
     DynBody **nested; int nested_n, nested_cap;
     /* Which document each program belongs to, which is where it is compiled: a program closes over the
        compiling realm's global (JS_FlowNew), and in an origin-keyed agent cluster a same-origin child's classic

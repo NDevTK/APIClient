@@ -249,6 +249,12 @@ int dyn_body_store_key(const DynBody *b, const char **name, int *flags)
     return b->store_keyed;
 }
 
+uint64_t dyn_body_scope(const DynBody *b)
+{
+    DCHECK(b != NULL && b->refs > 0, "a body's store scope was asked of no body, or after its last release");
+    return b->scope;
+}
+
 DynBody *dyn_body_new_decoded(const char *text, size_t len, uint64_t decode_read)
 {
     DynBody *b = dyn_body_new(text, len);
@@ -717,6 +723,44 @@ int dyn_body_compile_ended(const DynBody *b)
 {
     DCHECK(b != NULL && b->refs > 0, "a compile record was asked of no body, or after its last holder released it");
     return b->ended;
+}
+
+const uint64_t *dyn_body_compile_record(const DynBody *b, uint32_t *n, int *failed)
+{
+    DCHECK(b != NULL && b->refs > 0 && n != NULL && failed != NULL,
+           "a compile record was asked of no body, after its last release, or with nowhere to put it");
+    DCHECK(b->ended, "a compile record was asked for a park before its compile ended — only an ended record is a "
+                     "fact about the bytes, and a parked compile's carrier does not cross the tier");
+    *n = b->marks_n;
+    *failed = b->failed;
+    return b->marks;
+}
+
+/* The record is park input: a malformed one is refused with CHECK, as the tier's other readers refuse. */
+void dyn_body_compile_record_put(DynBody *b, uint64_t done, int failed, const uint64_t *marks, uint32_t n)
+{
+    DCHECK(b != NULL && b->refs > 0 && (marks != NULL || n == 0),
+           "an ended compile record was put on no body, after its last release, or with no marks to hold");
+    for (uint32_t i = 0; i < n; i++)
+        CHECK(marks[i] <= done && (i == 0 || marks[i] > marks[i - 1]),
+              "dyn_body: a compile record's marks are not strictly increasing up to its end");
+    CHECK(b->marks_n <= n && b->done <= done && b->at <= done &&
+              (b->marks_n == 0 || !memcmp(b->marks, marks, (size_t)b->marks_n * sizeof *marks)),
+          "dyn_body: a compile record read back is not an extension of the record these bytes already hold");
+    CHECK(!b->ended || (b->done == done && b->marks_n == n && b->failed == (char)(failed != 0)),
+          "dyn_body: a compile record read back ends elsewhere than the ended record these bytes hold");
+    if (n > b->marks_cap) {
+        uint64_t *grown = reclaim_realloc(b->marks, (size_t)n * sizeof *grown);
+
+        CHECK(grown != NULL, "dyn_body: OOM holding a compile record read back");
+        b->marks = grown;
+        b->marks_cap = n;
+    }
+    if (n) memcpy(b->marks, marks, (size_t)n * sizeof *marks);
+    b->marks_n = n;
+    b->done = done;
+    b->ended = 1;
+    b->failed = (char)(failed != 0);
 }
 
 uint64_t dyn_body_compile_next(const DynBody *b, uint64_t paid, int *mark)

@@ -1891,6 +1891,18 @@ static void flow_paid_inherit(Flow *sib, const Flow *from)
     sib->paid = from->paid;
 }
 
+/* A fork's arm: a reference on each parser-executed script's body the prefix compiled, which the paid parses it
+   inherits name, so the arm pays those bodies' records whether or not its parent still holds them. */
+static void flow_nested_inherit(Flow *sib, const Flow *from)
+{
+    DCHECK(sib->nested == NULL && sib->nested_n == 0, "a flow inherited its nested bodies twice");
+    if (from->nested_n == 0) return;
+    sib->nested = reclaim_malloc((size_t)from->nested_n * sizeof *sib->nested);
+    CHECK(sib->nested != NULL, "flow: OOM inheriting a parent's parser-executed scripts' bodies");
+    for (int k = 0; k < from->nested_n; k++) sib->nested[k] = dyn_body_ref(from->nested[k]);
+    sib->nested_n = sib->nested_cap = from->nested_n;
+}
+
 /* How many times a finding was offered to the order, and how many of those the order could not be given: the
  * partition `valTop`, `topForgiven` and `selfEmit` presuppose. All three read zero both when no detector fired (a
  * reach question: build the surface) and when detectors fired with no flow to pay (a question about which side of
@@ -3539,6 +3551,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     sib->trail = reply_trail_share(parent->trail);
     sib->trail_seen = parent->trail_seen;
     flow_paid_inherit(sib, parent);
+    flow_nested_inherit(sib, parent);
     /* And the drive count, part of the class's identity below. An arm of a drive drives the same body, and the count
        is the one its seed read; a non-drive copies zero to zero; a drive's own seed rewrites the copy it was
        assembled with (flow_set_orphan_seen), after this equality, because the seed is an arrival and not a branch. */

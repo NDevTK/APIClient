@@ -2513,7 +2513,8 @@ static void park_pins(Flow *f)
    names it, keyed by its serial (a freed one's address is a later one's): `y<digest>,<decode record>,<text hex>`
    (the record of the reply decode that wrote the text, 0 for none), or for a body whose reply is still decoding
    (HTML §8.1.4.2 Fetching scripts' decode, dyn_body_read_reply) `Y<hook>,<fallback label hex|->,<record>,<reply
-   hex>`, the two in one ordinal sequence, and `z<served>,<n>,<source hex>...`. A member's 'l' and 't' records follow its 'a' and name
+   hex>`, and a parser-executed script's body as its 'K' record (park_nested_shared), the three in one ordinal
+   sequence, and `z<served>,<n>,<source hex>...`. A member's 'l', 'H' and 't' records follow its 'a' and name
    them by document ordinal. Every name resolves in the resuming instance: a document by its name, a realm and an element by the
    seal's names, a body by its digest. A row the form cannot name is a gap of the member and writes no 'l'. */
 static ParkPtrMap g_park_bodies, g_park_cuts;
@@ -2636,11 +2637,73 @@ static void park_body_reply_rec(const DynBody *b)
     park_hex_bytes((const uint8_t *)raw, n);
 }
 
-/* The bodies and cuts `f` names that this document does not hold yet, written before its record.
-   Named residual. Not covered: the bodies a member holds for its parser-executed scripts (Flow's `nested`), which
-   its paid compiles name. Next diff builds: a record for each with its store key (dyn_body_store_key), read back
-   stored keyed under the resumed realm into the member's `nested`. Absence shows as: `parkCrossGaps` counting
-   `record paid parses body unnamed`, and members written for replay that would otherwise be restorable. */
+/* The bodies of `f`'s parser-executed scripts (Flow's `nested`) this document does not hold yet, each as a 'K'
+   record before the member's: `K<digest>,<realm>,<flags>,<name hex|->,<done>,<failed>,<n>[,<mark>]...,<text hex>`,
+   the body by its content digest and the key it is stored under (dyn_body_intern_keyed: the realm by its seal
+   name, step 34's base URL, the eval flags), then its compile's ended record (dyn_body_compile_record), which the
+   member's paid compile names. A body whose realm has no seal name is a gap of the member and gets no ordinal. */
+static void park_nested_shared(const Flow *f, ParkCrossKinds *k)
+{
+    for (int i = 0; i < f->nested_n; i++) {
+        const DynBody *b = f->nested[i];
+        const char *name;
+        int flags, failed, keyed;
+        uint32_t realm_name = 0, marks_n;
+        const uint64_t *marks;
+        JSContext *realm;
+        char head[96];
+
+        if (park_map_get(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(b)))) continue;
+        keyed = dyn_body_store_key(b, &name, &flags);
+        DCHECK(keyed && dyn_body_scope(b) != 0, "a member holds a parser-executed script's body that was not stored "
+                                                 "with its compile key (engine_classic_script_body)");
+        (void)keyed;
+        realm = park_realm_of_serial(dyn_body_scope(b));
+        if (realm) realm_name = JS_BaselineRealmName(realm);
+        if (!realm) { park_cross_kind(k, "record nested body realm gone"); continue; }
+        if (!realm_name) { park_cross_kind(k, "record nested body realm unnamed"); continue; }
+        marks = dyn_body_compile_record(b, &marks_n, &failed);
+        park_map_put(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(b)), ++g_park_body_n);
+        park_open_rec();
+        snprintf(head, sizeof head, "K%016llx,%u,%d", (unsigned long long)dyn_body_digest(b), realm_name, flags);
+        park_str(head);
+        park_put_name(park_put_doc, NULL, name);
+        snprintf(head, sizeof head, ",%llu,%d,%u", (unsigned long long)dyn_body_compile_done(b), failed, marks_n);
+        park_str(head);
+        for (uint32_t m = 0; m < marks_n; m++) {
+            snprintf(head, sizeof head, ",%llu", (unsigned long long)marks[m]);
+            park_str(head);
+        }
+        park_str(",");
+        park_hex_bytes((const uint8_t *)dyn_body_text(b), dyn_body_len(b));
+        g_parked_census.program_bodies++;
+    }
+}
+
+/* The member's 'H' record rendered into `out` (left empty when a body has no 'K' ordinal, a gap
+   park_nested_shared counted): `H<n>`, then each body of its `nested` by ordinal. */
+static void park_nested_render(ParkPut put, void *arg, int n, const uint32_t *ord)
+{
+    char b[24];
+    int w = snprintf(b, sizeof b, "H%d", n);
+
+    put(b, (size_t)w, arg);
+    for (int i = 0; i < n; i++) park_put_num(put, arg, ord[i]);
+}
+static void park_rec_nested(const Flow *f, ParkBuf *out)
+{
+    uint32_t *ord = calloc((size_t)f->nested_n, sizeof *ord);
+
+    CHECK(ord != NULL, "cold: OOM writing a member's parser-executed scripts' bodies");
+    for (int i = 0; i < f->nested_n; i++) {
+        ord[i] = park_map_get(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(f->nested[i])));
+        if (!ord[i]) { free(ord); return; }
+    }
+    park_nested_render(park_put_buf, out, f->nested_n, ord);
+    free(ord);
+}
+
+/* The bodies and cuts `f` names that this document does not hold yet, written before its record. */
 static void park_rows_shared(const Flow *f)
 {
     for (int i = 0; i < f->dyn_n; i++) {
@@ -2860,8 +2923,8 @@ static void park_register_replies(const Flow *f, ParkCrossKinds *k)
 }
 
 /* The member's paid parses (flow.h's flow_paid_at), one 'P' record after its 'l', rendered into `out`: `P<n>`, then
-   each as `,<kind>,<key>,<len>,<amount>`, a program body's key as its 'y' ordinal and a sheet's as its content
-   digest. A body no 'y' record names is a gap and renders nothing. */
+   each as `,<kind>,<key>,<len>,<amount>`, a program body's key as its 'y', 'Y' or 'K' ordinal and a sheet's as its
+   content digest. A body no such record names is a gap and renders nothing. */
 typedef struct { int n; const int *kind; const uint64_t *key, *len, *amount; } ParkPaid;
 static void park_paid_render(ParkPut put, void *arg, const ParkPaid *pp)
 {
@@ -3066,7 +3129,7 @@ typedef struct {
     size_t slot_head_len, reg_len;
     int standing_n, slot_count;
     uint32_t slot_chain;
-    ParkBuf rows_rec, paid_rec, trail_rec;
+    ParkBuf rows_rec, nested_rec, paid_rec, trail_rec;
 } ParkParts;
 static void park_member_parts(Flow *f, ParkParts *p)
 {
@@ -3079,7 +3142,9 @@ static void park_member_parts(Flow *f, ParkParts *p)
     if (f->started) p->reg = park_register(f, &p->kinds, &p->reg_len, &p->standing, &p->standing_n);
     if (p->reg || f->trail) park_register_replies(f, &p->kinds);
     park_rows_shared(f);
+    park_nested_shared(f, &p->kinds);
     if (f->dyn_n) park_rec_rows(f, &p->kinds, &p->rows_rec);
+    if (f->nested_n) park_rec_nested(f, &p->nested_rec);
     if (flow_paid_n(f)) park_rec_paid(f, &p->kinds, &p->paid_rec);
     if (f->trail || f->trail_seen) park_rec_trail(f, &p->kinds, &p->trail_rec);
     if (f->started) park_member_gaps(f, &p->kinds, p->slots);
@@ -3090,6 +3155,7 @@ static void park_parts_free(ParkParts *p)
     free(p->reg);
     free(p->standing);
     free(p->rows_rec.b);
+    free(p->nested_rec.b);
     free(p->paid_rec.b);
     free(p->trail_rec.b);
     park_kinds_free(&p->kinds);
@@ -3378,6 +3444,11 @@ void cold_park_flow(Flow *f)
     if (p.rows_rec.n) {
         park_open_rec();
         park_raw(p.rows_rec.b, p.rows_rec.n);
+        g_parked_census.program_rows++;
+    }
+    if (p.nested_rec.n) {
+        park_open_rec();
+        park_raw(p.nested_rec.b, p.nested_rec.n);
         g_parked_census.program_rows++;
     }
     if (p.paid_rec.n) {
@@ -4109,6 +4180,8 @@ typedef struct ColdRestore {
     uint64_t *row_realm;
     lxb_dom_element_t **row_el;
     char **row_url;
+    DynBody **nested;   /* its 'H' record's bodies, borrowed from the document's, one reference each once kept */
+    int nested_n;
     int paid_n, *paid_kind;
     uint64_t *paid_key, *paid_len, *paid_amount;
     bool trail;
@@ -4135,6 +4208,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
 {
     if (m->kept) {
         for (int i = 0; m->row_body && i < m->rows.n; i++) dyn_body_unref(m->row_body[i]);
+        for (int i = 0; i < m->nested_n; i++) dyn_body_unref(m->nested[i]);
         for (int i = 0; i < m->src_nc; i++) source_cut_drop(m->src_cut[i]);
         if (m->head) cow_delta_pin(m->head, -1);
     }
@@ -4153,6 +4227,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     free(m->ra); free(m->sl); free(m->el);
     free(m->rows.row); free(m->row_body); free(m->row_doc); free(m->row_realm); free(m->row_el);
     park_strs_free(m->row_url, m->rows.n);
+    free(m->nested);
     free(m->paid_kind); free(m->paid_key); free(m->paid_len); free(m->paid_amount);
     free(m->trail_slot); free(m->trail_work); free(m->trail_id);
     park_strs_free(m->src_read, m->src_nr); park_strs_free(m->src_due, m->src_nd);
@@ -4787,6 +4862,99 @@ static void park_body_reply_read(JSContext *ctx, const char *p, const char *end,
     in->b[in->n++] = b;
     c->program_bodies++;
 }
+static void park_render_compare(const ParkBuf *w, const char *p, const char *end, long *same, long *differ);
+/* A 'K' record (park_nested_shared), read with CHECK: the body stored again under its key, the realm's serial
+   in this instance standing for the writer's, its bytes the ones its digest names, and its compile's ended record
+   put back on it (dyn_body_compile_record_put). */
+static void park_nested_body_read(JSContext *ctx, const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
+{
+    const char *q = p + 1, *t = q;
+    uint64_t digest = 0, done, *marks;
+    uint32_t realm_name, n;
+    int flags, failed;
+    char *name, *text;
+    size_t len;
+    JSContext *rc;
+    DynBody *b;
+
+    for (; t < end && t - q < 16; t++) {
+        int h = park_hexval(*t);
+
+        CHECK(h >= 0, "cold: a 'K' record's digest is not lower-case hex");
+        digest = digest << 4 | (uint64_t)h;
+    }
+    CHECK(t - q == 16, "cold: a 'K' record's digest is not sixteen digits");
+    realm_name = (uint32_t)park_next_i64(&t, end, 1, UINT32_MAX);
+    flags = (int)park_next_i64(&t, end, 0, INT32_MAX);
+    name = park_next_text(&t, end, true);
+    done = park_next_u64(&t, end);
+    failed = (int)park_next_i64(&t, end, 0, 1);
+    n = (uint32_t)park_next_i64(&t, end, 0, end - p);
+    marks = calloc((size_t)n + 1, sizeof *marks);
+    CHECK(marks != NULL, "cold: OOM reading a compile record");
+    for (uint32_t i = 0; i < n; i++) marks[i] = park_next_u64(&t, end);
+    t = park_comma(t);
+    CHECK(((end - t) & 1) == 0, "cold: a 'K' record's text is not whole bytes of hex");
+    len = (size_t)(end - t) / 2;
+    text = malloc(len + 1);
+    CHECK(text != NULL, "cold: OOM reading a parser-executed script's body");
+    for (size_t i = 0; i < len; i++) {
+        int hi = park_hexval(t[2 * i]), lo = park_hexval(t[2 * i + 1]);
+
+        CHECK(hi >= 0 && lo >= 0, "cold: a 'K' record's text is not lower-case hex");
+        text[i] = (char)(hi << 4 | lo);
+    }
+    rc = JS_BaselineRealm(JS_GetRuntime(ctx), realm_name);
+    CHECK(rc != NULL, "cold: a 'K' record names a realm this instance's seal does not");
+    b = dyn_body_intern_keyed(JS_GetContextSerial(rc), name, flags, text, len);
+    CHECK(b != NULL, "cold: OOM storing a parser-executed script's body");
+    CHECK(dyn_body_digest(b) == digest, "cold: a 'K' record's text is not the bytes its digest names");
+    dyn_body_compile_record_put(b, done, failed, marks, n);
+    free(marks);
+    free(text);
+    free(name);
+    if (in->n == in->cap) {
+        in->cap = in->cap ? in->cap * 2 : 16;
+        in->b = realloc(in->b, sizeof *in->b * in->cap);
+        CHECK(in->b != NULL, "cold: OOM holding a resumed document's program bodies");
+    }
+    in->b[in->n++] = b;
+    c->program_bodies++;
+}
+/* An 'H' record (park_rec_nested), read with CHECK: each ordinal a 'K' record's, none twice, rendered again and
+   compared. The member holds those bodies as its `nested` once it is installed. */
+static void park_nested_read(const char *p, const char *end, const ParkRowsIn *in, ParkMember *m, ColdResumed *c)
+{
+    const char *q = p + 1;
+    int n = (int)park_field_i64(&q, end, 1, end - p);
+    uint32_t *ord = calloc((size_t)n, sizeof *ord);
+    ParkBuf w = { 0 };
+    long same = 0, differ = 0;
+
+    CHECK(ord != NULL && m->nested == NULL, "cold: OOM reading a member's parser-executed scripts' bodies, or a "
+                                            "second 'H' record for one member");
+    m->nested = calloc((size_t)n, sizeof *m->nested);
+    CHECK(m->nested != NULL, "cold: OOM reading a member's parser-executed scripts' bodies");
+    for (int i = 0; i < n; i++) {
+        const char *name;
+        int flags;
+
+        ord[i] = (uint32_t)park_next_i64(&q, end, 1, in->n);
+        for (int j = 0; j < i; j++) CHECK(ord[j] != ord[i], "cold: an 'H' record names a body twice");
+        m->nested[i] = in->b[ord[i] - 1];
+        CHECK(dyn_body_store_key(m->nested[i], &name, &flags), "cold: an 'H' record names a body no 'K' record made");
+    }
+    CHECK(q == end, "cold: an 'H' record holds more than its count states");
+    m->nested_n = n;
+    park_nested_render(park_put_buf, &w, n, ord);
+    park_render_compare(&w, p, end, &same, &differ);
+    c->rows_identical += same;
+    c->rows_differ += differ;
+    c->program_rows++;
+    if (differ) m->unread++;
+    free(ord);
+    free(w.b);
+}
 static void park_render_compare(const ParkBuf *w, const char *p, const char *end, long *same, long *differ)
 {
     if (w->n == (size_t)(end - p) && !memcmp(w->b, p, w->n)) (*same)++;
@@ -4949,7 +5117,7 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     free(w.b);
 }
 
-/* A 'P' record (park_rec_paid): read with CHECK, a program body's key an ordinal of the 'y' records before it,
+/* A 'P' record (park_rec_paid): read with CHECK, a program body's key an ordinal of the body records before it,
    rendered again and compared. */
 static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in, ParkMember *m, ColdResumed *c)
 {
@@ -5491,6 +5659,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
         if (m->rows.row[k].run > stamp) stamp = m->rows.row[k].run;
         dyn_body_ref(m->row_body[k]);
     }
+    for (int k = 0; k < m->nested_n; k++) dyn_body_ref(m->nested[k]);
     flow_work_seq_past(stamp);
     /* Its stub stands on its parked decision state, as a written stub does, rather than on its chain's start. */
     decide_blob_free(f->dec_blob);
@@ -5517,7 +5686,8 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
 {
     Flow *f = m->f;
 
-    DCHECK(f->started && f->dyn_n == 0 && f->delta == NULL && f->pin_blob == NULL && flow_paid_n(f) == 0 &&
+    DCHECK(f->started && f->dyn_n == 0 && f->nested_n == 0 && f->delta == NULL && f->pin_blob == NULL &&
+               flow_paid_n(f) == 0 &&
                JS_IsUndefined(f->fn) && JS_IsUndefined(f->orphan_claim_fn) && JS_IsUndefined(f->orphan_held) &&
                f->cand_src == NULL &&
                f->n_agents == 1 && !f->resume_armed && JS_IsUndefined(m->reg) && m->dec_blob == NULL,
@@ -5584,6 +5754,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
         f->last_compiled = m->rows.last_compiled;
         f->spin_row = m->rows.spin_row;
     }
+    for (int k = 0; k < m->nested_n; k++) flow_hold_nested_body(f, m->nested[k]);
     for (int k = 0; k < m->paid_n; k++)
         flow_paid_put(f, (FlowPaidKind)m->paid_kind[k], m->paid_key[k], m->paid_len[k], m->paid_amount[k]);
     DCHECK(f->trail == NULL && f->trail_seen == 0, "a restored member's flow already holds a reply trail");
@@ -6110,6 +6281,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             park_body_read(p, end, &rows_in, c);
         } else if (kind == 'Y') {
             park_body_reply_read(ctx, p, end, &rows_in, c);
+        } else if (kind == 'K') {
+            park_nested_body_read(ctx, p, end, &rows_in, c);
+        } else if (kind == 'H') {
+            DCHECK(last_flow != NULL, "a park document holds a member's nested bodies before any flow record");
+            park_nested_read(p, end, &rows_in, &m, c);
         } else if (kind == 'z') {
             park_cut_read(p, end, &rows_in, c);
         } else if (kind == 'l') {
@@ -6516,7 +6692,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "WITNESS VERIFICATIONS ('v'), "
                   "ORPHAN FUNCTION LOCATORS ('o'), SENDING-TIMELINE COMMITMENTS ('r'), "
                   "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), DOM BLOCKS AND THEIR VALUES ('N', "
-                  "'O'), PROGRAM BODIES AND ROWS ('y', 'l') "
+                  "'O'), PROGRAM BODIES AND ROWS ('y', 'Y', 'K', 'l', 'H') "
                   "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x'), PAID PARSES ('P'), REPLY RECORDS ('R') and "
                   "GAP SETS ('i'), WORLD CHAINS ('W') and "
                   "nothing else. A 'd' record "

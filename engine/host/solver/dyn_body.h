@@ -91,6 +91,8 @@ DynBody *dyn_body_intern(uint64_t scope, const char *text, size_t len, int (*hel
    NULL on OOM. */
 DynBody *dyn_body_intern_keyed(uint64_t scope, const char *name, int flags, const char *text, size_t len);
 int dyn_body_store_key(const DynBody *b, const char **name, int *flags);
+/* The realm serial a body is stored under, 0 for one not stored. */
+uint64_t dyn_body_scope(const DynBody *b);
 /* dyn_body_new over the text a reply's ended decode wrote, with that decode's record (dyn_body_decode_done), so a
    flow that paid part of it pays the rest in the same pieces (solver/cold.c's 'y' record). */
 DynBody *dyn_body_new_decoded(const char *text, size_t len, uint64_t decode_read);
@@ -258,6 +260,12 @@ uint64_t dyn_body_compile_done(const DynBody *b);
 uint64_t dyn_body_compile_next(const DynBody *b, uint64_t paid, int *mark);
 int      dyn_body_compile_ended(const DynBody *b);
 uint64_t dyn_body_id(const DynBody *b);
+/* An ended record across the cold tier (solver/cold.c's 'K' record): dyn_body_compile_record answers its marks
+   (`*n` of them, borrowed) and whether it ended in a SyntaxError; dyn_body_compile_record_put states one read back
+   onto a body over the same bytes, whose own record must be a prefix of it, so a world paying it pays the writer's
+   pieces. The marks are a function of the bytes and the build's budget period, so the record holds within a build. */
+const uint64_t *dyn_body_compile_record(const DynBody *b, uint32_t *n, int *failed);
+void dyn_body_compile_record_put(DynBody *b, uint64_t done, int failed, const uint64_t *marks, uint32_t n);
 
 /* HOW MANY BODIES ARE HOLDING ONE RIGHT NOW — a GAUGE and not a lifetime count, so it may not be differenced
    across two censuses and its sum over a partition is a live population rather than a total of events. It is

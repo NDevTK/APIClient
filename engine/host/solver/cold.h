@@ -733,9 +733,10 @@ typedef struct {
     long registers;   /* 'e': members' pending registers (cold.c's park_register), one per member that holds one */
     long scalars;     /* 'u': the flow record's scalars (park_rec_scalars), one per parked flow, after its 'k' */
     long assumed;     /* 'a': its assumptions (park_rec_assumed), after its 'u', one per flow that holds any */
-    /* 'y'/'Y' and 'z': program bodies (decoded, or a reply still decoding) and source cuts, once per document; 'l'
-       and 't': a member's program rows and its read sources, cuts and delivery log (cold.c's park_rec_rows,
-       park_rec_sources), after its 'a'. */
+    /* 'y'/'Y'/'K' and 'z': program bodies (decoded, a reply still decoding, or a parser-executed script's) and source
+       cuts, once per document; 'l', 'H' and 't': a member's program rows, its parser-executed scripts' bodies (both
+       counted as program rows) and its read sources, cuts and delivery log (cold.c's park_rec_rows,
+       park_rec_nested, park_rec_sources), after its 'a'. */
     long program_bodies, cuts, program_rows, sources;
     long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), before its flow record */
     /* 'W': each started member's world chain, the worlds no earlier one named (cold.c's park_rec_worlds), before its
@@ -1063,9 +1064,10 @@ typedef struct {
     long scalars, scalars_identical, scalars_differ;
     /* …and the 'a' records, likewise: read with CHECK, rendered again identical to the record's bytes or not. */
     long assumed, assumed_identical, assumed_differ;
-    /* The 'y' bodies read (each its digest's bytes, CHECKed) and the 'Y' ones (driven to their decode record), and
-       the 'z', 'l' and 't' records: read with CHECK, the names resolved in this instance (document, realm,
-       element, body, cut), rendered again identical or not. */
+    /* The 'y' bodies read (each its digest's bytes, CHECKed), the 'Y' ones (driven to their decode record) and the
+       'K' ones (stored again under their key with their compile record), and the 'z', 'l', 'H' and 't' records: read
+       with CHECK, the names resolved in this instance (document, realm, element, body, cut), rendered again
+       identical or not ('H' among the rows). */
     long program_bodies;
     long cuts, cuts_identical, cuts_differ;
     long program_rows, rows_identical, rows_differ;
