@@ -31,8 +31,8 @@ typedef struct ResultCensus {
 } ResultCensus;
 
 /* Which rows a document composes. RESULT_WHOLE is every row. RESULT_SURFACE states `_wfq`, `_cold` and `_heap` as
-   null: those three walk every member and the runtime's heap, so they cost host time that grows with the frontier
-   and is charged to no flow. A host merging findings on its own cadence asks for the surface; a reader of the order
+   null, a statement that this document did not walk them: those three walk every member and the runtime's heap,
+   so they cost host time that grows with the frontier and is charged to no flow. A host merging findings on its own cadence asks for the surface; a reader of the order
    and the memory asks for the whole document when it wants one. */
 typedef enum ResultRows { RESULT_WHOLE, RESULT_SURFACE } ResultRows;
 
@@ -62,7 +62,7 @@ int   result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, R
  * does not call and which no extension has ever run. So every ordering number this project has quoted is a
  * reading of one fixture, and the row that would have shown a rank frozen at a constant was emitted by
  * nothing a person ever runs. The result document is the surface that already crosses the ABI, is already
- * asserted field-for-field by the trusted zone, and is published DURING a run (main.c's qjs_emit_partial,
+ * asserted field-for-field by the trusted zone, and is published during a run (main.c's qjs_emit_partial,
  * whole when a reader asks) as well as at its end — so putting the census on it is what
  * makes the ordering observable where it matters, and §Testing's "read the result DOCUMENT rather than the
  * log" is the same sentence one layer up.
@@ -76,8 +76,7 @@ int   result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, R
  * ABSENCE of the term rows IS the statement that there was no order, exactly as §Architecture requires a
  * legitimately-omitted value to be read. The three facts a consumer must keep apart are then distinguishable:
  * no `_wfq` at all is a BROKEN CONTRACT, `{"members":0}` is an EMPTY FRONTIER, and a full object is a
- * READING — where before, all three would have been the same zeroes. `null` is a fourth statement: a surface
- * document (ResultRows) that did not walk the frontier. */
+ * READING — where before, all three would have been the same zeroes. */
 int result_wfq_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 
 /* ---- THE THREE CENSUSES THAT RODE NOTHING -----------------------------------------------------------------
@@ -91,7 +90,7 @@ int result_wfq_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was 
  * measure have never been measured where they actually do their work. The pager pages under RAM pressure in
  * the EXTENSION; the realm ceiling is reached on REAL pages; a delta chain accumulates over a REAL frontier.
  *
- * SO THEY RIDE THE DOCUMENT, and the document is a TIME SERIES on the shipped path: `main.c`'s
+ * So they ride the document, and the document is a time series on the shipped path: `main.c`'s
  * `qjs_emit_partial` composes a fresh whole one each time a reader asks during a long analysis. A census
  * is a READING OF AN INSTANT rather than a total, and the objection that one end-of-run record cannot express
  * a per-step series is FALSE OF THIS DOCUMENT for exactly that reason.
