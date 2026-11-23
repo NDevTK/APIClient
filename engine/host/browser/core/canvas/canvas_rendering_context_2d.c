@@ -1191,6 +1191,7 @@ static JSValue js_ctx2d_put_image_data(JSContext *ctx, JSValueConst this_val, in
     JSValue canvas;
     CanvasBitmap bm;
     ImageDataPixels src;
+    uint8_t *px;
     int64_t dx, dy, dirty_x, dirty_y, dirty_w, dirty_h, y;
 
     (void)magic;
@@ -1247,7 +1248,8 @@ static JSValue js_ctx2d_put_image_data(JSContext *ctx, JSValueConst this_val, in
     if (dirty_w <= 0 || dirty_h <= 0) { JS_FreeValue(ctx, st); return JS_UNDEFINED; }
 
     canvas = JS_GetPropertyStr(ctx, st, "canvas");
-    if (canvas_bitmap_get(ctx, canvas, &bm) && bm.rgba != NULL) {
+    px = canvas_bitmap_get_for_write(ctx, canvas, &bm);
+    if (px != NULL) {
         bool opaque = !ctx2d_bool(ctx, st, "alpha");
 
         /* Step 10 — "For all integer values of x and y where dirtyX ≤ x < dirtyX + dirtyWidth and dirtyY ≤ y <
@@ -1262,7 +1264,7 @@ static JSValue js_ctx2d_put_image_data(JSContext *ctx, JSValueConst this_val, in
                 int64_t bx = dx + x;
                 uint8_t *d;
                 if (bx < 0 || bx >= (int64_t)bm.width) continue;
-                d = bm.rgba + ((size_t)by * (size_t)bm.width + (size_t)bx) * 4u;
+                d = px + ((size_t)by * (size_t)bm.width + (size_t)bx) * 4u;
                 memcpy(d, src.rgba + ((size_t)y * (size_t)src.width + (size_t)x) * 4u, 4u);
                 /* §4.12.5.1.2: a context whose alpha is false has its alpha component "fixed to 1.0 (fully
                    opaque) for all pixels, and attempts to change the alpha component of any pixel must be

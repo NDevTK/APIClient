@@ -203,6 +203,9 @@ static JSValue js_crypto_get_random_values(JSContext *ctx, JSValueConst this_val
         CHECK(base != NULL,
               "§10.1.1 reached a view with bytes to fill whose ArrayBuffer has no storage — "
               "JS_GetArrayBufferView had just accepted it as neither detached nor out of bounds");
+        /* The bytes are the page's buffer, which a sibling flow may share: the running flow's delta records
+           them before the draw writes them, as the engine's own byte writers do. */
+        cow_capture_buffer(ctx, buf);
         crypto_stream_take(ctx, this_val, s, CRYPTO_DRAW_RANDOM_VALUES, base + off, len);
     }
     JS_FreeValue(ctx, buf);

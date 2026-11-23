@@ -9055,10 +9055,11 @@ static void cow_capture_bytes(JSContext *ctx, JSObject *p)
            "the capture would silently record nothing");
     g_time_travel.buf_state(ctx, JS_MKPTR(JS_TAG_OBJECT, p->u.typed_array->buffer));
 }
-/* A span is part of the state the buffer-state blob carries beside the bytes (JS_BufferStateSave copies the
-   list), so recording one mutates a shared buffer as a byte write does and is captured the same way, before
-   the list changes. `bufobj` is the ArrayBuffer object; a write that moves no byte reaches no other capture. */
-static void cow_capture_span(JSContext *ctx, JSObject *bufobj)
+/* A write to the bytes or the span list of the ArrayBuffer object `bufobj`, named by the buffer because no view
+   carries it: ArrayBuffer.prototype.slice's copy into what @@species answered, and a span recorded where no byte
+   moves. A span is part of the state the buffer-state blob carries beside the bytes (JS_BufferStateSave copies
+   the list), so it is captured as a byte write is, before the list changes. */
+static void cow_capture_buffer_bytes(JSContext *ctx, JSObject *bufobj)
 {
     if (g_time_travel.buf_state)
         g_time_travel.buf_state(ctx, JS_MKPTR(JS_TAG_OBJECT, bufobj));

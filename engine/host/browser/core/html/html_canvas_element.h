@@ -74,7 +74,7 @@ void html_canvas_element_free(JSRuntime *rt);
    initializes and which the IDL exposes anyway — and asks through it, so there is one name for the bitmap and
    sharing is a property of the lookup rather than of anybody's bookkeeping. */
 typedef struct {
-    uint8_t *rgba;        /* 4 * width * height, non-premultiplied, row-major; NULL for a zero-area bitmap */
+    const uint8_t *rgba;  /* 4 * width * height, non-premultiplied, row-major; NULL for a zero-area bitmap */
     uint32_t width;
     uint32_t height;
     bool     origin_clean;
@@ -87,6 +87,11 @@ typedef struct {
    minting read would make a painter write to the flow's heap once per canvas it looked at. A canvas with no
    record has no bitmap, which is the same answer minting one would have produced. */
 bool canvas_bitmap_get(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out);
+
+/* canvas_bitmap_get for a member about to change the pixels: the running flow's delta records the bitmap's
+   buffer before this answers, and the answer is a writable pointer to `out->rgba`'s bytes, or NULL where
+   canvas_bitmap_get answers false or a zero-area bitmap. */
+uint8_t *canvas_bitmap_get_for_write(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out);
 
 /* §4.12.5.1's "set bitmap dimensions to width and height", steps 2 to 5 — step 1 is *reset the rendering context
    to its default state*, which the CONTEXT owns and calls this from, so that the one algorithm is not split

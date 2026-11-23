@@ -544,6 +544,9 @@ static int byte_fill_from_queue(JSContext *ctx, ByteCtrlData *c, JSValueConst ds
     dbuf = rec_obj(ctx, dsc, Q_BUFFER);
     dp = JS_GetArrayBuffer(ctx, &dcap, dbuf);
     if (!dp) { JS_FreeValue(ctx, dbuf); return -1; }
+    /* A pull-into issued before a fork stays pending across it, so its buffer may be shared with a sibling:
+       the running flow's delta records the bytes before the copies below write them. */
+    cow_capture_buffer(ctx, dbuf);
     while (remain > 0) {
         JSValue head = JS_GetPropertyUint32(ctx, c->queue, c->qhead);
         double hoff = rec_num(ctx, head, Q_OFFSET);

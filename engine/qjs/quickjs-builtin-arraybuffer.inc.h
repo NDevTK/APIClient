@@ -545,7 +545,7 @@ static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, in
     if (abuf->detached || abuf->data == NULL ||
         (int64_t)offset + length > (int64_t)abuf->byte_length)
         return;   /* 10.4.5.18 step 3 skipped the store, so there is nothing to describe */
-    cow_capture_span(ctx, bufobj);
+    cow_capture_buffer_bytes(ctx, bufobj);
     for (i = abuf->n_span - 1; i >= 0; i--) {
         if (abuf->span[i].kind == JS_AB_SPAN_AT && abuf->span[i].offset == offset &&
             abuf->span[i].extent == (uint32_t)length) {
@@ -582,7 +582,7 @@ static void js_ab_span_set_any(JSContext *ctx, JSObject *bufobj, JSValueConst in
 
     if (abuf->detached || abuf->data == NULL || abuf->byte_length <= 0)
         return;
-    cow_capture_span(ctx, bufobj);
+    cow_capture_buffer_bytes(ctx, bufobj);
     s = js_ab_span_push(rt, abuf);
     s->kind = JS_AB_SPAN_ANY;
     s->offset = 0;
@@ -1568,6 +1568,8 @@ static JSValue js_array_buffer_slice_build(JSContext *ctx, JSValueConst this_val
             JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
         goto fail;
     }
+    /* @@species may answer a buffer siblings share, and the copy below writes its bytes and spans. */
+    cow_capture_buffer_bytes(ctx, JS_VALUE_GET_OBJ(new_obj));
     js_ab_spans_copy(ctx, new_abuf, 0, abuf, (uint32_t)start, (uint32_t)new_len);
     memcpy(new_abuf->data, abuf->data + start, new_len);
     new_abuf->immutable = immutable;

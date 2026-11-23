@@ -14,6 +14,7 @@
 #include "core/html/html_canvas_element.h"
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
+#include "solver/cow.h"   /* a bitmap minted before a fork is shared baseline state its writers capture */
 
 #include <lexbor/dom/dom.h>
 #include <lexbor/html/html.h>
@@ -110,7 +111,10 @@ CanvasContextMode canvas_context_mode(JSContext *ctx, JSValueConst canvas)
     return m;
 }
 
-bool canvas_bitmap_get(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out)
+/* canvas_bitmap_get's body. A non-NULL `pwrite` asks for the pixels to write: the running flow's delta records
+   the bitmap's buffer first, since a bitmap minted before a fork is shared with the sibling, and `*pwrite` is
+   then the same bytes as `out->rgba`. */
+static bool canvas_bitmap_resolve(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out, uint8_t **pwrite)
 {
     JSValue st, data, clean, buf;
     size_t off = 0, len = 0, bpe = 0, want;
@@ -119,6 +123,7 @@ bool canvas_bitmap_get(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out)
 
     DCHECK(out != NULL, "a canvas bitmap was asked for with nowhere to put it");
     out->rgba = NULL; out->width = 0; out->height = 0; out->origin_clean = true;
+    if (pwrite) *pwrite = NULL;
     if (!canvas_element_is(canvas)) return false;
 
     /* THE RECORD IS READ AND NOT MINTED, which is a property this entry owes its callers rather than a saving.
@@ -154,6 +159,10 @@ bool canvas_bitmap_get(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out)
     CHECK(!JS_IsException(buf), "§4.12.5: a canvas bitmap's own array is detached — nothing may reach it");
     base = JS_GetArrayBuffer(ctx, &want, buf);
     CHECK(base != NULL, "§4.12.5: a canvas bitmap's own buffer answered no bytes");
+    if (pwrite) {
+        cow_capture_buffer(ctx, buf);
+        *pwrite = base + off;
+    }
     JS_FreeValue(ctx, buf);
     DCHECK(len >= (size_t)out->width * (size_t)out->height * 4u,
            "§4.12.5: a canvas bitmap's array is shorter than its own dimensions");
@@ -163,6 +172,19 @@ bool canvas_bitmap_get(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out)
     JS_FreeValue(ctx, data);
     JS_FreeValue(ctx, st);
     return ok;
+}
+
+bool canvas_bitmap_get(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out)
+{
+    return canvas_bitmap_resolve(ctx, canvas, out, NULL);
+}
+
+uint8_t *canvas_bitmap_get_for_write(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out)
+{
+    uint8_t *w = NULL;
+
+    canvas_bitmap_resolve(ctx, canvas, out, &w);
+    return w;
 }
 
 /* HTML §4.12.5.1 "The 2D rendering context"'s "set bitmap dimensions to width and height", STEPS 2 TO 5 —
@@ -256,19 +278,20 @@ int canvas_bitmap_set_dimensions_from_attributes(JSContext *ctx, JSValueConst ca
 void canvas_bitmap_clear(JSContext *ctx, JSValueConst canvas, bool opaque)
 {
     CanvasBitmap bm;
+    uint8_t *px = canvas_bitmap_get_for_write(ctx, canvas, &bm);
 
-    if (!canvas_bitmap_get(ctx, canvas, &bm) || bm.rgba == NULL) return;
+    if (px == NULL) return;
     if (!opaque) {
         /* *Clear canvas's bitmap to transparent black* — every component zero, which is what
            css-color-4's transparent black is and what §4.12.5.1.22 "Drawing model" step 1 starts from. */
-        memset(bm.rgba, 0, (size_t)bm.width * (size_t)bm.height * 4u);
+        memset(px, 0, (size_t)bm.width * (size_t)bm.height * 4u);
     } else {
         /* §4.12.5.1.2: "the bitmap of such a context starts off as opaque black instead of transparent
            black" — a context whose `alpha` is false. The colour is black and the alpha is fixed to 1.0, which
            the same paragraph states as "every fourth byte from getImageData() is always 255". */
         size_t i, n = (size_t)bm.width * (size_t)bm.height;
-        memset(bm.rgba, 0, n * 4u);
-        for (i = 0; i < n; i++) bm.rgba[i * 4u + 3u] = 255;
+        memset(px, 0, n * 4u);
+        for (i = 0; i < n; i++) px[i * 4u + 3u] = 255;
     }
 }
 
