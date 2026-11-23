@@ -975,6 +975,11 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                    /* CSS Color 4 and 5: `<color>`, its conversions, color-mix() and the relative syntax. Its
                       `parsing/` tests load css/support's color-testcommon.js, which is listed above. */
                    "css/css-color",
+                   /* CSS View Transitions 2 §8.3's `@view-transition` rule. `at-rule-cssom.html` and
+                      `with-types/at-rule-with-types-parsing.html` are CSSViewTransitionRule's oracle; the rest
+                      of the directory asserts cross-document view transitions, which are unbuilt, and is
+                      their oracle when they are built. */
+                   "css/css-view-transitions/navigation",
                    /* THE REFERENCE DOCUMENTS EVERY CSS REFTEST NAMES, AND THE TYPEFACE ITS TESTS MEASURE
                       THEMSELVES AGAINST. Three rows, one shape, and the shape is the one the `idlharness`
                       entry at the head of this list already records: a fixture the corpus DECLARES, that
