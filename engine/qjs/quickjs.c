@@ -97752,9 +97752,10 @@ static JSValue js_callsite_isconstructor(JSContext *ctx, JSValueConst this_val, 
     return js_bool(csd->constructor);
 }
 
-/* IS THIS A TOP-LEVEL INVOCATION — was the function called with the global object or the realm's
-   [[GlobalThisValue]] (HTML's WindowProxy) as its receiver, or with none at all? V8 answers exactly that (IsJSGlobalProxy(receiver) || IsNullOrUndefined(receiver)), and it is
-   the question its own stack formatter asks before deciding to prefix a frame with a type name. */
+/* Whether this is a top-level invocation: the function was called with the global object or the realm's
+   [[GlobalThisValue]] (HTML's WindowProxy) as its receiver, or with none at all. V8 answers exactly that
+   (IsJSGlobalProxy(receiver) || IsNullOrUndefined(receiver)), and it is the question its own stack formatter asks
+   before deciding to prefix a frame with a type name. */
 static JSValue js_callsite_istoplevel(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     JSCallSiteData *csd = JS_GetOpaque2(ctx, this_val, JS_CLASS_CALL_SITE);
