@@ -3913,6 +3913,8 @@ static JSValue tf_root_framed(JSContext *ctx, const char *frame, const EmbedderP
                                                        serialized_embedder_policy_new(), NULL, NULL),
                            embedder, 0);
     CHECK(!JS_IsException(proxy), "a framed fixture's WindowProxy could not be allocated");
+    /* The baseline takes the stated parent, as qjs_init does, so every timeline forked from it holds it. */
+    navigable_root_take(ctx, proxy);
     pp = permissions_policy_create(NULL, NULL, NULL, 0, false, NULL, child_origin);
     container = permissions_policy_serialize(pp);
     navigable_root_container(ctx, proxy, container);
