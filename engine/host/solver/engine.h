@@ -1410,7 +1410,8 @@ typedef struct {
     long rest_refused_frag_kib;    /* …and the allocator's footprint less its live bytes then */
     long ram_limit_kib;     /* the limit that pressure is a share of, 0 when there is none */
     const char *ram_limit_source; /* where it came from, as `{"source":…}`: "wasm-heap-max", "rlimit-as",
-                                     "memcg", "growth-refused", "platform-room" or "none" */
+                                     "memcg", "growth-refused", "platform-room", "rlimit-data"
+                                     or "none" */
     long ram_share;         /* the share, in permille */
     long ram_nonheap_kib;   /* the part of the limit no heap block can use, subtracted before the share */
     long ram_ceiling_kib;   /* the address space past which an allocation is refused, 0 for none */

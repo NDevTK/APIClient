@@ -27,6 +27,7 @@ const char *ram_limit_source_json(RamLimitSource source)
     case RAM_LIMIT_MEMCG:         return "{\"memcg\":1}";
     case RAM_LIMIT_GROWTH_REFUSED: return "{\"growth-refused\":1}";
     case RAM_LIMIT_PLATFORM_ROOM: return "{\"platform-room\":1}";
+    case RAM_LIMIT_RLIMIT_DATA:   return "{\"rlimit-data\":1}";
     }
     DFAIL("a RAM limit source this file does not enumerate was asked for its census arm");
     return "{\"none\":1}";
@@ -384,6 +385,20 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
               "the process's non-heap mappings already fill its address-space limit, so no heap block could be "
               "allocated");
     }
+    CHECK(getrlimit(RLIMIT_DATA, &rl) == 0, "the native host could not read its data-segment limit");
+    if (rl.rlim_cur != RLIM_INFINITY) {
+        /* The private writable mappings outside the heap's footprint, which RLIMIT_DATA counts beside it. */
+        uint64_t nonheap = sm.data > heap_footprint ? sm.data - heap_footprint : 0;
+
+        CHECK(nonheap < (uint64_t)rl.rlim_cur, "the process's private writable mappings outside its heap already "
+                                               "fill its data-segment limit, so no heap block could be allocated");
+        if (out->source == RAM_LIMIT_NONE || (uint64_t)rl.rlim_cur - nonheap < out->bytes - out->nonheap) {
+            out->source = RAM_LIMIT_RLIMIT_DATA;
+            out->bytes = (uint64_t)rl.rlim_cur;
+            out->nonheap = nonheap;
+        }
+    }
+    CHECK(getrlimit(RLIMIT_AS, &rl) == 0, "the native host could not read its address-space limit");
     if (rl_cgroup_headroom(&room)) {
         /* The resident bytes outside the heap's footprint; none while part of the footprint is not yet resident,
            since then the resident size cannot be split and the footprint is charged as if it were. */

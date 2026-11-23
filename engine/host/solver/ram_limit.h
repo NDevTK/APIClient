@@ -3,7 +3,8 @@
  * The wasm build's limit is its maximum linear memory, or less when the host states the platform's room: the heap
  * size the platform would grant now, its size at the last reading plus the room the host measured beside
  * everything the process holds then (a Chrome renderer's RLIMIT_DATA counts every private writable mapping, so
- * its allocator's and its compiler's holdings stand beside the linear memory). A native process is bounded by its soft RLIMIT_AS and by
+ * its allocator's and its compiler's holdings stand beside the linear memory). A native process is bounded by its
+ * soft RLIMIT_DATA over the same private writable mappings (statm's data), by its soft RLIMIT_AS and by
  * every memory cgroup on its path. A cgroup is charged by every process in it, so what this process may hold
  * there is its own resident bytes plus the cgroup's headroom: the limit less the charges the kernel would not
  * reclaim before it kills (everything but the clean file cache, which its reclaim takes from the active list as
@@ -22,7 +23,8 @@ typedef enum {
     RAM_LIMIT_RLIMIT_AS,
     RAM_LIMIT_MEMCG,
     RAM_LIMIT_GROWTH_REFUSED,
-    RAM_LIMIT_PLATFORM_ROOM
+    RAM_LIMIT_PLATFORM_ROOM,
+    RAM_LIMIT_RLIMIT_DATA
 } RamLimitSource;
 
 typedef struct {
