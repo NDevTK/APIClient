@@ -11546,30 +11546,27 @@ static int64_t g_step_work;
    switched in and has executed nothing. */
 static uint64_t g_pick_digest = 14695981039346656037ULL;
 /* The one phase inside a step whose cost is a length the page chose: the classic compile. `g_slice_over` and
-   `g_step_unit_over` say a turn met the slice and in which arm, not which phase: a start step is a compile
-   (JS_FlowNew -> JS_Eval over `body_n` bytes) then an execution (JS_FlowResume), and only the second runs bytecode.
-   The parse rests: JS_FlowCompileStep polls the budget hook and preempt policy from the production dispatch and
-   hands back through the body's carrier (dyn_body_compile_stint), so a stint that still meets the slice is one whose rest points were too far
-   apart (the production dispatch's granularity). solver/engine.h's `over_arms` observation (`start-ended-its-frame`
-   ran 153 times and overran never) is stratified by source length, since outcome correlates with it, so it speaks
-   only for short compiles.
+   `g_step_unit_over` say a turn met the slice and in which arm, not which phase: a start step is a compile then an
+   execution (JS_FlowResume), and only the second runs bytecode. The parse rests: JS_FlowCompileStep polls the budget
+   hook and preempt policy from the production dispatch and hands back through the body's carrier
+   (dyn_body_compile_stint), so a stint that still meets the slice is one whose rest points were too far apart.
    Readings: `classicCompiles` near the programs reached with `classicCompileOverruns` 0 says the compile is not the
    cost; nonzero overruns name the parse's granularity; repeats are `classicCompileAgain`. A `classicCompiles` many
    times a document's `<script>` count is normal (forks parse later programs themselves, @S and cold replays
    re-parse, and appended rows such as chunks, injected scripts, `javascript:` URLs, operations and dumps count too),
    and no published row is its denominator (`rootPrograms` is narrower on both axes).
-   The two rows count different events: `g_classic_compiles` once per program, at the stint that finishes its parse;
-   `g_classic_compile_over` once per stint that met the slice, so `over <= compiles` is not an invariant. Every stint
-   parks (naming STEP_UNIT_COMPILE_YIELDED) or finishes (raising `g_classic_compiles`), the step name has one site,
-   and nothing releases the counters, so classic compile stints == g_classic_compiles +
-   g_step_unit_runs[STEP_UNIT_COMPILE_YIELDED], and `g_classic_compile_over` <= that sum is asserted in
-   engine_step_unit_runs. A module parse parks under its own row (`module-compile-handed-the-thread-back`) to keep
-   this an equality. Two clock reads per compile. A report only.
+   The program rows (compiles, again, own decode, shared) count both callers of classic_compile, a row and §4.12.1.1
+   step 36's nested run; the stint rows below are a row's, since a nested stint rests inside a step named for its
+   task. `g_classic_compiles` counts once per program, at the stint that finishes its parse; `g_classic_compile_over`
+   once per row stint that met the slice, so `over <= compiles` is not an invariant. Every row stint parks (naming
+   STEP_UNIT_COMPILE_YIELDED) or finishes, so row stints == row compiles + g_step_unit_runs[STEP_UNIT_COMPILE_YIELDED],
+   and `g_classic_compile_over <= g_classic_compiles + that arm` is asserted in engine_step_unit_runs. A module parse
+   parks under its own row (`module-compile-handed-the-thread-back`). Two clock reads per compile. A report only.
    Named residual. Not covered: the parse's rest granularity is decided inside the parser, not by the scheduler
    (rest_unit.h declares no JS-production kind). Next diff builds: the parse as a pull whose granularity
    solver/rest_unit.h owns (rest_unit_items), after which an overrunning stint is an ordinary preempted span and these
    rows retire. Absence shows as: nonzero `classicCompileOverruns`. */
-static long g_classic_compiles;       /* classic program compiles, ONE PER PROGRAM, at flow_step's start site */
+static long g_classic_compiles;       /* classic program compiles, ONE PER PROGRAM, at the stint that ends one */
 static long g_classic_compile_over;   /* compile STINTS that met the slice — NOT a subset of the row above */
 /* Whether a parse that handed the thread back was picked up again: compile stints that continued a parse rather than
    beginning one. No arm of the histogram recovers it, since a resuming stint is named like a first stint. A parse of
@@ -11616,9 +11613,10 @@ int64_t engine_module_parse_bytes(void)  { return g_module_parse_bytes; }
    ended record nothing holds the result of (a SyntaxError is each world's own completion). Lifetime; a report. */
 static int64_t g_compile_paid_work;
 static long    g_compile_rederived;
-/* And the compile work a row's stints ran (not re-run in a residency span): with the paid units, the row compiles'
-   whole work, which the member is charged standing at the compile's site (engine_stand_entry asserts it). A parse
-   inside running code (an event handler's body, `eval`) is not a row compile and stays service of that code. */
+/* And the compile work a body's stints ran (not re-run in a residency span): with the paid units, the whole work of
+   the bodies' compiles, a row's or a nested run's, which the member is charged standing at the compile's site
+   (engine_stand_entry asserts it). A parse inside running code (an event handler's body, `eval`) compiles no body
+   and stays service of that code. */
 static int64_t g_compile_stint_work;
 int64_t engine_row_compile_work(void) { return g_compile_paid_work + g_compile_stint_work; }
 /* A flow pays a program body's compile the first time its own path asks for it, whoever ran the stints
@@ -11711,6 +11709,73 @@ static int row_decode(DynBody *pb) {
         if (JS_FlowCompileOffer()) return 0;
     }
 }
+/* What a classic compile's stint did, for the caller whose step it names: it continued a parked parse
+   (g_classic_compile_resumed), and its parse met the quantum (g_classic_compile_over). */
+enum { CLASSIC_STINT_RESUMED = 1, CLASSIC_STINT_OVER = 2 };
+
+/* HTML §8.1.4.3 "Creating scripts"' compile of a classic script's body `pb` in `realm` under `name` and `flags`, for
+   the running flow, as one component for a row of the sequence and for §4.12.1.1 step 36's nested run
+   (engine_classic_script_compile). 1 with `*pfn` the closure (owned), -1 with the SyntaxError pending, 0 when the
+   thread went back to the scheduler, with `*rest` naming why (the paid record rested at a mark, or the stint
+   parked the parse on the body). `*stint` says what a stint that ran did.
+   The flow pays the body's record first (compile_pay_record). The held parse is then asked for under the key, since
+   the compile in flight is the body's and the stint that finished it may have been any world's: there is one parse
+   (JS_FlowCompileStep) and one instantiation, and the held parse changes only how many times the parse is spent.
+   A shared parse parses nothing, so it raises g_classic_parse_shared and no compile row. A finished stint raises
+   g_classic_compiles and partitions it by repeat (dyn_body_note_parsed) and by provenance at the same event; a
+   successful one holds its closure for every later world (dyn_body_parse_hold). A failed parse holds nothing, its
+   SyntaxError being one world's completion, so the next world parses the bytes again. */
+static int classic_compile(DynBody *pb, JSContext *realm, const char *name, int flags, int *stint, StepUnit *rest,
+                           JSValue *pfn) {
+    JSValue fn = JS_UNDEFINED;
+    ThreadWorkSpan tw;
+    uint64_t parsed0;
+    int cr;
+
+    DCHECK(pb != NULL && realm != NULL && stint != NULL && rest != NULL && pfn != NULL && *stint == 0,
+           "a classic compile was asked of no body or realm, or with nowhere to put its answer");
+    *pfn = JS_UNDEFINED;
+    if (!compile_pay_record(pb)) {
+        *rest = STEP_UNIT_COMPILE_PAID_RESTED;
+        return 0;
+    }
+    if (dyn_body_parse_ref(pb, realm, name, flags, pfn)) {
+        g_classic_parse_shared++;
+        return 1;
+    }
+    /* Read before the stint, which takes the carrier off the body when it continues a parse. */
+    if (dyn_body_compile_parked(pb)) *stint |= CLASSIC_STINT_RESUMED;
+    parsed0 = JS_FlowParseBytesLife();
+    thread_work_begin(&tw);
+    cr = compile_paid_stint(pb, realm, name, flags, /*module*/0, &fn);
+    thread_work_end(&tw, THREAD_WORK_SCRIPT_PARSE, JS_FlowParseBytesLife() - parsed0);
+    /* A stint that meets the slice is one the parse's rest seam did not fire in. */
+    if ((int64_t)((JS_FlowParseBytesLife() - parsed0) * THREAD_WORK_UNITS_PER_BYTE_SCRIPT) >= ENGINE_QUANTUM_WORK)
+        *stint |= CLASSIC_STINT_OVER;
+    if (cr == 0) {
+        DCHECK(dyn_body_compile_parked(pb) && JS_IsUndefined(fn),
+               "a compile answered suspended and left neither a parked compile nor a program");
+        *rest = STEP_UNIT_COMPILE_YIELDED;
+        return 0;
+    }
+    DCHECK(!dyn_body_compile_parked(pb),
+           "a compile that finished left a parked compile behind it — the next world at these bytes would resume a "
+           "compile for a program that has already started");
+    g_classic_compiles++;
+    /* The repeat is marked here, not at the entry: a stint that handed the thread back finished no program. */
+    if (dyn_body_note_parsed(pb)) {
+        g_classic_compile_again++;
+        g_classic_compile_again_bytes += (int64_t)dyn_body_len(pb);
+    }
+    /* A reply decoded per delivery is a buffer a repeat between two arms is unobservable on, so repeats are in
+       [`again`, `again + ownDecode`]. */
+    if (dyn_body_is_own_decode(pb)) g_classic_compile_own_decode++;
+    if (cr < 0) return -1;
+    dyn_body_parse_hold(pb, realm, name, flags, fn);
+    *pfn = fn;
+    return 1;
+}
+
 DynBody *engine_classic_script_source(JSContext *ctx, JSValueConst reply, JSContext *doc_ctx) {
     DCHECK(JS_IsObject(reply) && doc_ctx != NULL,
            "a parsing-blocking script's source was asked of no reply record or no document");
@@ -12363,19 +12428,50 @@ static void engine_stand_unit(Flow *f, const FlowNextUnit *nu) {
     if (nu->site_kind != 0) engine_stand_running(f, nu->site_kind, nu->site);
 }
 
-/* The running member's compile of the row at its cursor has given it a program, so it moves from the compile's site
-   to the program's entry (FLOW_SITE_CODE, the same digest): the compile's work is banked where it is ranked, and the
-   entry's service is the program's own. At one point of the path whichever stint ended the compile. */
+/* The running member's compile of a body (its row's, or a nested run's) has given it a program, so it moves from the
+   compile's site to the program's entry (FLOW_SITE_CODE, the same digest): the compile's work is banked where it is
+   ranked, and the entry's service is the program's own. At one point of the path whichever stint ended the compile. */
 static void engine_stand_entry(Flow *f, const DynBody *pb) {
     DCHECK(f == flow_running() && flow_stands_at(f, FLOW_SITE_COMPILE, dyn_body_digest(pb)),
-           "a program's entry was stood at by a member that was not standing at that row's compile — the start "
-           "rung names the compile's site, and nothing runs between it and the compile");
+           "a program's entry was stood at by a member that was not standing at that body's compile — the start "
+           "rung or the nested run stands it at the compile's site, and nothing runs between that and the compile");
     engine_stand_running(f, FLOW_SITE_CODE, dyn_body_digest(pb));
     DCHECKF(flow_compile_site_work_lifetime() + flow_prefix_compile_site_work_lifetime() >= engine_row_compile_work(),
             "the compile sites were charged %lld units, re-execution below a recorded coordinate compiled %lld, and "
             "the row compiles ran %lld — a row's compile ran while its member stood away from the compile's site",
             (long long)flow_compile_site_work_lifetime(), (long long)flow_prefix_compile_site_work_lifetime(),
             (long long)engine_row_compile_work());
+}
+
+/* See engine.h. Stored under the realm and the key the compile below reads back, so every world that prepares
+   these bytes under that key shares one compile record and one held parse. */
+DynBody *engine_classic_script_body(JSContext *ctx, const char *text, size_t n, const char *name, int flags) {
+    DCHECK(ctx != NULL && text != NULL && name != NULL,
+           "a parser-executed script's body was asked for with no realm, no source text or no name");
+    return dyn_body_intern_keyed(JS_GetContextSerial(ctx), name, flags, text, n);
+}
+
+/* See engine.h. The member stands at the compile's site for every stint, as a row's start rung stands it, so the
+   compile's work is banked where it is ranked, and at the program's entry once it has a program. The finished body
+   is held by the flow (flow_hold_nested_body), so a world reaching these bytes later finds its record. */
+int engine_classic_script_compile(JSContext *ctx, DynBody *b, JSValue *prog) {
+    Flow *f = flow_running();
+    const char *name = NULL;
+    int flags = 0, keyed, stint = 0, r;
+    StepUnit rest;
+
+    DCHECK(f != NULL && b != NULL && prog != NULL,
+           "a parser-executed script was compiled with no flow running, no body or nowhere to put its program");
+    keyed = dyn_body_store_key(b, &name, &flags);
+    DCHECK(keyed, "a parser-executed script was compiled from a body not stored with its compile key "
+                  "(engine_classic_script_body), so the key its holders agree on is unstated");
+    (void)keyed;
+    engine_stand_running(f, FLOW_SITE_COMPILE, dyn_body_digest(b));
+    r = classic_compile(b, ctx, name, flags, &stint, &rest, prog);
+    if (r == 0) return 0;
+    flow_hold_nested_body(f, b);
+    if (r > 0) engine_stand_entry(f, b);
+    return r;
 }
 
 /* flow_step's own reading of the state a rung is decided by names rung `seen`; the answer it dispatches on must
@@ -13505,114 +13601,29 @@ static int flow_step(JSContext *ctx, Flow *f) {
                        "moved between the sequence arm's read and here, so this program would be started from "
                        "another row's parse and the repeat census would mark one program's bytes for another's");
                 DynBody *pb = f->dyn[f->script_i];
-                /* Has some flow of this process already parsed these bytes under this row's key? Asked of every
-                   classic row, with no kind or population carved out: a cache consulted only sometimes leaves the
-                   other half paying the old cost with nothing saying so. It is not a second way to obtain a program:
-                   there is one parse (JS_FlowCompileStep) and one instantiation (JS_FlowInstantiate), and this
-                   changes only how many times the parse is spent for one set of bytes, so the false arm is the
-                   producer, not a legacy body. The key is the row's, its three parts already computed for the
-                   compile: `prog_ctx` (the document's realm; JS_CallInternal takes the running realm from the
-                   bytecode, so a frame over a foreign closure runs against the wrong global), `prog_name` (the
-                   ScriptOrModule name, the module map key and the base of a relative `import()`) and `src_flags`
-                   (strictness and JS_EVAL_FLAG_INLINE_SCRIPT). The question is asked before every stint, since
-                   the compile in flight is the body's and the stint that finished it may have been any world's. */
-                /* The flow pays the record first (compile_pay_record), so its charge is a function of its path
-                   whichever world ran the stints. */
-                if (!compile_pay_record(pb)) {
+                /* The flow pays the record first, so its charge is a function of its path whichever world ran the
+                   stints; the key is the row's, its three parts computed above. */
+                JSValue fn = JS_UNDEFINED;
+                StepUnit rest;
+                int pr = 0, cr = classic_compile(pb, prog_ctx, prog_name, src_flags, &pr, &rest, &fn);
+                /* The stint rows are a row's: a stint that rests names this step (see g_classic_compiles). */
+                if (pr & CLASSIC_STINT_RESUMED) g_classic_compile_resumed++;
+                if (pr & CLASSIC_STINT_OVER) g_classic_compile_over++;
+                if (cr == 0) {
+                    /* No ENGINE_LEAVE_ROW and no cursor move: this row is still the row the flow is at, and the
+                       ladder re-enters here when the flow is next picked. */
                     f->in_compile = 1;
-                    g_step_unit = STEP_UNIT_COMPILE_PAID_RESTED;
+                    g_step_unit = rest;
                     return 0;
                 }
-                JSValue held = JS_UNDEFINED;
-                int shared = dyn_body_parse_ref(pb, prog_ctx, prog_name, src_flags, &held);
-                if (shared) {
-                    /* No bracket and no compile row here, which keeps the census's identities exact:
-                       `g_classic_compiles` is one per program parsed and this stint parses nothing,
-                       `g_classic_compile_over` times a parse and there is none, and the stint identity
-                       `compile stints == classic_compiles + arms[compile-handed-the-thread-back]` holds because a
-                       stint that never entered the parse is not a compile stint. g_classic_parse_shared rises
-                       instead, which makes a falling `classicCompiles` attributable (see its declaration). */
-                    flow_install_base(f, prog_ctx, JS_FlowInstantiate(prog_ctx, held));
-                    JS_FreeValue(prog_ctx, held);
-                    g_classic_parse_shared++;
+                if (cr > 0) {
+                    flow_install_base(f, prog_ctx, JS_FlowInstantiate(prog_ctx, fn));
+                    JS_FreeValue(prog_ctx, fn);
                 } else {
-                    /* The compile, bracketed (see g_classic_compiles): the parse's work is its bytes at the
-                     * tokenizer's rate, the units it retired, so the comparison is the inequality
-                     * engine_quantum_spent asks. Only the classic arm is bracketed. A failed compile is counted, because it parsed the bytes. Nothing branches on
-                     * either.
-                     *
-                     * JS_FlowCompileStep polls the same budget hook and preempt policy as the interpreter's
-                     * dispatch, from the parse's production dispatch, and parks a suspended compile on the body
-                     * (dyn_body_compile_stint); the next stint of any world standing at the row continues it at
-                     * the exact production, and nothing below runs.
-                     * So the bracket times one stint: a stint that meets the slice is one the seam did not fire in,
-                     * which makes `g_classic_compile_over` a measurement of this seam, not of the page's source
-                     * length. It is per stint while `g_classic_compiles` is per program; its denominator is derived
-                     * at g_classic_compiles's declaration from the two arms every stint ends in. */
-                    /* Whether this stint resumes a parse (g_classic_compile_resumed), read before the call because
-                       the call takes the carrier off the body when it continues a parse. Above the timing bracket,
-                       so the bracket's span stays the parse. Unconditional, not under an outcome arm: a resume is a
-                       fact about how the stint started, true of one that parks again, finishes or ends in a
-                       SyntaxError, and raised under an arm it would partition outcomes rather than stints. */
-                    if (dyn_body_compile_parked(pb)) g_classic_compile_resumed++;
-                    JSValue fn = JS_UNDEFINED;
-                    ThreadWorkSpan tw;
-                    uint64_t parsed0 = JS_FlowParseBytesLife();
-                    thread_work_begin(&tw);
-                    int cr = compile_paid_stint(pb, prog_ctx, prog_name, src_flags, /*module*/0, &fn);
-                    thread_work_end(&tw, THREAD_WORK_SCRIPT_PARSE, JS_FlowParseBytesLife() - parsed0);
-                    if ((int64_t)((JS_FlowParseBytesLife() - parsed0) * THREAD_WORK_UNITS_PER_BYTE_SCRIPT) >=
-                        ENGINE_QUANTUM_WORK)
-                        g_classic_compile_over++;
-                    if (cr == 0) {
-                        /* Parked mid-parse. No ENGINE_LEAVE_ROW and no cursor move: this row is still the row the
-                           flow is at, and the ladder re-enters here when the flow is next picked. */
-                        DCHECK(dyn_body_compile_parked(pb) && JS_IsUndefined(fn),
-                               "a compile answered suspended and left neither a parked compile nor a program");
-                        f->in_compile = 1;
-                        g_step_unit = STEP_UNIT_COMPILE_YIELDED;
-                        return 0;
-                    }
-                    DCHECK(!dyn_body_compile_parked(pb),
-                           "a compile that finished left a parked compile behind it — the next world at the row "
-                           "would resume a compile for a program that has already started");
-                    /* A failed compile is still a compile and a suspended one is not (see g_classic_compiles): the
-                       row is about what the span cost, and a stint that handed the thread back has not finished
-                       spending it. Counting stints would make the denominator the number of times the scheduler
-                       looked at a parse rather than the number of programs parsed. */
-                    g_classic_compiles++;
-                    /* Whether these bytes had been parsed before, partitioned off that total at this event (see
-                       g_classic_compile_again, and solver/dyn_body.h for why the identity is the body). On this
-                       line, not at the entry: a stint that handed the thread back has finished no program, so
-                       marking at the entry would report the second stint of one parse as a repeat of its first.
-                       The row stays nonzero with the parse shared, for one population only this block can see: a
-                       program whose parse failed holds nothing (its exception is one flow's completion, not a fact
-                       about the bytes), so the next world at the row parses the bytes again. */
-                    if (dyn_body_note_parsed(pb)) {
-                        g_classic_compile_again++;
-                        g_classic_compile_again_bytes += (int64_t)dyn_body_len(pb);
-                    }
-                    /* The floor's bound, raised unconditionally because it is a property of the buffer, not of
-                       this parse: a reply is decoded per delivery, so two arms parked on one external row adopt two
-                       buffers over the same chunk and a repeat between them is unobservable above. Repeats are
-                       therefore in [`again`, `again + ownDecode`], the upper end loose by the number of distinct
-                       such programs. */
-                    if (dyn_body_is_own_decode(pb)) g_classic_compile_own_decode++;
-                    if (cr > 0) {
-                        /* Held for every later timeline that reaches these bytes, keyed on the identity the repeat
-                           census keys on (solver/dyn_body.h). The body takes its own reference, so this flow still
-                           owns `fn` and frees it below. A second offer of one body's parse keeps the first closure,
-                           for the reason dyn_body_parse_hold states. */
-                        dyn_body_parse_hold(pb, prog_ctx, prog_name, src_flags, fn);
-                        flow_install_base(f, prog_ctx, JS_FlowInstantiate(prog_ctx, fn));
-                        JS_FreeValue(prog_ctx, fn);
-                    } else {
-                        /* The parse failed and the exception is pending: no program starts, and nothing is held,
-                           since a SyntaxError is not a fact about the bytes a later timeline may inherit. The
-                           element's result is not null (HTML §8.1.4.3 Creating scripts keeps the script and sets its
-                           error to rethrow), so the failure is reported below rather than fired at the element. */
-                        flow_frame(f) = NULL;
-                    }
+                    /* The parse failed and the exception is pending: no program starts. The element's result is not
+                       null (HTML §8.1.4.3 Creating scripts keeps the script and sets its error to rethrow), so the
+                       failure is reported below rather than fired at the element. */
+                    flow_frame(f) = NULL;
                 }
                 f->in_compile = 0;
                 started = (flow_frame(f) != NULL);

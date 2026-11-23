@@ -62,9 +62,13 @@ struct DynBody {
     int          raw_fallback;
     uint64_t     decode_read;   /* the bytes the ended decode read, its record's end */
     /* Its place in the store (dyn_body_intern): the realm serial it is stored under, 0 for a body not stored, and
-       the next body of its bucket. */
+       the next body of its bucket; and, for a body stored with its compile key (dyn_body_intern_keyed), that key's
+       name (owned) and flags. */
     uint64_t     scope;
     DynBody     *store_next;
+    char         store_keyed;
+    char        *store_name;
+    int          store_flags;
 };
 
 /* THE INSTANCE'S TOTAL, kept incrementally rather than walked, because the walk that would answer it is the
@@ -134,6 +138,9 @@ static DynBody *dyn_body_wrap(char *text, size_t len, int own_decode)
     b->decode_read = 0;
     b->scope = 0;
     b->store_next = NULL;
+    b->store_keyed = 0;
+    b->store_name = NULL;
+    b->store_flags = 0;
     g_dyn_body_bytes += (long)len + 1;
     g_dyn_body_live++;
     return b;
@@ -179,30 +186,65 @@ static void dyn_body_store_grow(void)
     g_store_cap = cap;
 }
 
-DynBody *dyn_body_intern(uint64_t scope, const char *text, size_t len, int (*held)(const DynBody *, void *),
-                         void *arg)
+static int dyn_body_name_eq(const char *a, const char *b);
+
+/* The two entries' one lookup and insert. A body stored keyed answers only a keyed caller with its key, and an
+   unkeyed one only an unkeyed caller its world does not hold, so a row and a parser-executed script never share a
+   body: a row's key is decided at its compile. */
+static DynBody *dyn_body_store(uint64_t scope, int keyed, const char *name, int flags, const char *text, size_t len,
+                               int (*held)(const DynBody *, void *), void *arg)
 {
     uint64_t digest;
+    char *own = NULL;
     DynBody *b;
 
-    DCHECK(scope != 0 && text != NULL && held != NULL,
-           "a program was stored under no realm, with no text, or with no question about the asking world");
+    DCHECK(scope != 0 && text != NULL && (keyed || held != NULL),
+           "a program was stored under no realm, with no text, or unkeyed with no question about the asking world");
     digest = dyn_body_fold(text, len);
     /* The digest picks the bucket and the bytes decide: FNV-1a is no defence against a page that chose two bodies
        to collide, and a collision answered by digest alone would run one program's closure for another. */
     for (b = g_store_cap ? g_store[digest & (g_store_cap - 1)] : NULL; b != NULL; b = b->store_next) {
-        if (b->scope == scope && b->digest == digest && b->len == len && memcmp(b->text, text, len) == 0 &&
-            !held(b, arg))
+        if (b->scope != scope || b->store_keyed != (char)(keyed != 0) || b->digest != digest || b->len != len ||
+            memcmp(b->text, text, len) != 0)
+            continue;
+        if (keyed ? dyn_body_name_eq(b->store_name, name) && b->store_flags == flags : !held(b, arg))
             return dyn_body_ref(b);
     }
+    if (keyed && name != NULL) {
+        own = reclaim_strdup(name);
+        if (own == NULL) return NULL;
+    }
     b = dyn_body_new(text, len);
-    if (!b) return NULL;
+    if (!b) { free(own); return NULL; }
     if (g_store_n + 1 > g_store_cap) dyn_body_store_grow();
     b->scope = scope;
+    b->store_keyed = (char)(keyed != 0);
+    b->store_name = own;
+    b->store_flags = flags;
     b->store_next = g_store[digest & (g_store_cap - 1)];
     g_store[digest & (g_store_cap - 1)] = b;
     g_store_n++;
     return b;
+}
+
+DynBody *dyn_body_intern(uint64_t scope, const char *text, size_t len, int (*held)(const DynBody *, void *),
+                         void *arg)
+{
+    return dyn_body_store(scope, /*keyed*/0, NULL, 0, text, len, held, arg);
+}
+
+DynBody *dyn_body_intern_keyed(uint64_t scope, const char *name, int flags, const char *text, size_t len)
+{
+    return dyn_body_store(scope, /*keyed*/1, name, flags, text, len, NULL, NULL);
+}
+
+int dyn_body_store_key(const DynBody *b, const char **name, int *flags)
+{
+    DCHECK(b != NULL && b->refs > 0 && name != NULL && flags != NULL,
+           "a stored compile key was asked of no body, after its last release, or with nowhere to put it");
+    *name = b->store_name;
+    *flags = b->store_flags;
+    return b->store_keyed;
 }
 
 DynBody *dyn_body_new_decoded(const char *text, size_t len, uint64_t decode_read)
@@ -333,6 +375,8 @@ void dyn_body_unref(DynBody *b)
         }
         *at = b->store_next;
         g_store_n--;
+        free(b->store_name);
+        b->store_name = NULL;
     }
     /* THE HELD PARSE GOES BACK FIRST, THROUGH THE REALM RECORDED BESIDE IT — dyn_body.h states why that
        pointer cannot dangle: the bytecode holds a counted reference on its realm, so the realm outlives every

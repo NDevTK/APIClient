@@ -827,6 +827,10 @@ typedef struct Flow {
        bytes). The parallel `dyn_*` columns below are allocated, copied and freed together, so a field added to
        the queue is one obligation at every clone, free and finish site. */
     DynBody **dyn; int dyn_n, dyn_cap;
+    /* The bodies of the parser-executed classic scripts this world compiled (flow_hold_nested_body), one reference
+       each, so a world that reaches the same bytes later pays the record and takes the held parse. A fork's arm
+       starts with none and a park writes none: a world that lost one compiles the bytes itself. */
+    DynBody **nested; int nested_n, nested_cap;
     /* Which document each program belongs to, which is where it is compiled: a program closes over the
        compiling realm's global (JS_FlowNew), and in an origin-keyed agent cluster a same-origin child's classic
        scripts are the creating flow's next programs (§7.4 step 14). A document handle rather than a JSContext*,
@@ -2685,6 +2689,8 @@ void  flow_abort_document_load(Flow *f, uint32_t doc);
  * list several members share is counted at the first of them a census reaches after flow_shares_census_begin. */
 size_t flow_rows_bytes(const Flow *f);
 void  flow_shares_census_begin(void);
+/* `f` holds one reference on `b`, a parser-executed classic script's body it compiled, until it is released. */
+void  flow_hold_nested_body(Flow *f, DynBody *b);
 /* `sib`, which holds no rows, takes `parent`'s program table as a shared one (a fork's arm). */
 void  flow_rows_share(Flow *sib, Flow *parent);
 /* Gives `f` columns of its own before it writes its program table: a copy of a shared table's rows (each body

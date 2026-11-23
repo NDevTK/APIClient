@@ -76,7 +76,6 @@
 
 #include <lexbor/dom/dom.h>
 #include "quickjs.h"
-#include "core/loader/script_compile.h"
 #include "quickjs-step.h"
 #include "core/events/report_exception.h"   /* §8.1.4.4 step 8's report — see "execute the script element" below */
 #include "core/loader/script_type.h"         /* ScriptType: which arm of "execute the script element" a report owes */
@@ -208,15 +207,15 @@ typedef struct {
     size_t              text_n;
     lxb_dom_element_t  *el;
     ScriptType          type;    /* step 6's arm: CLASSIC runs the program, IMPORTMAP registers the map */
-    /* A pending parsing-blocking script's: its address as a String (the created script's base URL), its park,
-       and the decoded body between the reply and the compile; undefined, 0 and NULL for inline text. */
+    /* A pending parsing-blocking script's address as a String (the created script's base URL) and its park,
+       undefined and 0 for inline text; and the body: the reply's decoded one, then the stored one its compile is
+       stepped over (engine_classic_script_body), NULL once the compile has answered. */
     JSValue             url;
     int64_t             slot;
     struct DynBody     *body;
     uint8_t             stage;   /* SX_* in html_script.c — which step of "execute the script element" */
     uint8_t             phase;   /* step_call_run's own cursor */
     JSValue             cb[SCRIPT_EXEC_CB_SLOTS];
-    ScriptCompile       sc;      /* step 34's classic script, compiled across the rests its parse takes */
     JSValue             old;     /* step 6's oldCurrentScript, held across the run */
     JSValue             exc;     /* §8.1.4.4 step 8's evaluationStatus.[[Value]], held across the report */
     ReportExceptionWork rx;      /* §8.1.4.6, which fires `error` at the global and so parks on the page's code */

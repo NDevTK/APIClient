@@ -84,6 +84,13 @@ DynBody *dyn_body_new(const char *text, size_t len);
    evaluates once per world. The store holds no reference: the last release takes a body out. NULL on OOM. */
 DynBody *dyn_body_intern(uint64_t scope, const char *text, size_t len, int (*held)(const DynBody *, void *),
                          void *arg);
+/* The same store for a parser-executed classic script, whose compile key is fixed when its run begins: the live
+   body stored under `scope`, `name` and `flags` over equal bytes, with one more reference, or else a new one,
+   stored. It is shared within a world too, since a classic closure is instantiated afresh by each run
+   (JS_FlowInstantiate). dyn_body_store_key answers a body's stored key (1), or 0 for a body stored unkeyed or not stored.
+   NULL on OOM. */
+DynBody *dyn_body_intern_keyed(uint64_t scope, const char *name, int flags, const char *text, size_t len);
+int dyn_body_store_key(const DynBody *b, const char **name, int *flags);
 /* dyn_body_new over the text a reply's ended decode wrote, with that decode's record (dyn_body_decode_done), so a
    flow that paid part of it pays the rest in the same pieces (solver/cold.c's 'y' record). */
 DynBody *dyn_body_new_decoded(const char *text, size_t len, uint64_t decode_read);

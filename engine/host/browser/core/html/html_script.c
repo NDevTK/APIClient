@@ -1392,7 +1392,6 @@ void html_script_exec_init(ScriptExec *x)
     x->stage = SX_IDLE;
     x->phase = 0;
     for (int k = 0; k < SCRIPT_EXEC_CB_SLOTS; k++) x->cb[k] = JS_UNDEFINED;
-    script_compile_init(&x->sc);
     x->old = JS_UNDEFINED;
     x->exc = JS_UNDEFINED;
     report_exception_work_start(&x->rx);
@@ -1451,7 +1450,6 @@ void html_script_exec_visit(JSContext *ctx, ScriptExec *x, JSStepVisit *v)
     for (int k = 0; k < SCRIPT_EXEC_CB_SLOTS; k++) v->val(ctx, &x->cb[k]);
     v->val(ctx, &x->url);
     if (x->body) v->tree(ctx, (void **)&x->body, NULL, 0, &engine_dyn_body_step_ops);
-    script_compile_visit(ctx, &x->sc, v);
     v->val(ctx, &x->old);
     v->val(ctx, &x->exc);
     report_exception_work_visit(ctx, &x->rx, v);
@@ -1580,17 +1578,20 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
     }
     if (x->stage == SX_DECODE) {
         const char *base;
+        struct DynBody *body;
 
         if (!engine_classic_script_decode(x->body))
             return JS_STEP_YIELD;
         /* §8.1.4.2's created script is named by the response's URL, which a relative `import()` inside it
-           resolves against. */
+           resolves against. The decoded text is this delivery's own buffer, so the compile takes the stored body
+           over its bytes, which every world's delivery of them shares. */
         base = JS_ToCString(ctx, x->url);
         CHECK(base != NULL, "HTML §8.1.4.2: OOM reading a parsing-blocking script's address");
-        script_compile_begin(ctx, &x->sc, dyn_body_text(x->body), dyn_body_len(x->body), base);
+        body = engine_classic_script_body(ctx, dyn_body_text(x->body), dyn_body_len(x->body), base, 0);
+        CHECK(body != NULL, "HTML §8.1.4.2: OOM storing a parsing-blocking script's source");
         JS_FreeCString(ctx, base);
         dyn_body_unref(x->body);
-        x->body = NULL;
+        x->body = body;
         x->stage = SX_RUN;
         x->phase = 0;
     }
@@ -1606,7 +1607,7 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
                    "answer routed into this one");
             JS_FreeValue(ctx, in);
             if (x->text == NULL)
-                goto compile;   /* re-entered after the parse handed the thread back */
+                goto compile;   /* the body is stored: re-entered after the parse handed the thread back, or decoded */
             /* Step 6's `importmap` arm: "Register an import map given el's relevant global object and el's
                result", the result created over the source text and step 34's base URL. An error to rethrow is
                reported by the stage below, which runs no bracket for this arm. */
@@ -1655,16 +1656,25 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
                        "document has none — HTML §2.4.3 \"Document base URLs\" ends its fallback base URL at "
                        "\"return document's URL\", so every Document has one, and an absent one is a document "
                        "built somewhere that never set its URL");
-                script_compile_begin(ctx, &x->sc, x->text, x->text_n, base);
+                DCHECK(x->body == NULL, "an inline script's run began holding a body");
+                x->body = engine_classic_script_body(ctx, x->text, x->text_n, base, JS_EVAL_FLAG_INLINE_SCRIPT);
+                CHECK(x->body != NULL, "HTML §4.12.1.1: OOM storing an inline script's source");
             }
             free(x->text);
             x->text = NULL;
             x->text_n = 0;
         compile:
-            /* The parse rests where the scheduler asks, and this stage is re-entered to continue it. */
-            r = script_compile_run(ctx, &x->sc, JS_IsString(x->url) ? 0 : JS_EVAL_FLAG_INLINE_SCRIPT, &prog);
-            if (r)
-                return r;
+            /* The compile is the body's (solver/engine.h), so every world that prepares these bytes under this key
+               pays one record; the parse rests where the scheduler asks, and this stage is re-entered to continue
+               it. The flow keeps its own reference on the finished body. */
+            DCHECK(x->body != NULL, "a classic script's compile was stepped with no body");
+            r = engine_classic_script_compile(ctx, x->body, &prog);
+            if (r == 0)
+                return JS_STEP_YIELD;
+            dyn_body_unref(x->body);
+            x->body = NULL;
+            if (r < 0)
+                prog = JS_EXCEPTION;
             /* STEP 6's CLASSIC ARM, STEPS 1-2 — "let oldCurrentScript be the value to which document's
                currentScript object was most recently set" and "if el's root is not a shadow root, then set
                document's currentScript attribute to el; otherwise, set it to null". OPENED BEFORE THE COMPILE'S

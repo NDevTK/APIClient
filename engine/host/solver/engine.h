@@ -173,6 +173,13 @@ struct DynBody *engine_classic_script_source(JSContext *ctx, JSValueConst reply,
 /* One stint of that decode on the running flow, paid as a row's decode is: 1 when the text is whole, 0 when the
    scheduler took the thread back and the caller rests and asks again. */
 int engine_classic_script_decode(struct DynBody *b);
+/* HTML §4.12.1.1 step 36's nested run of a parser-executed classic script, compiled as a row's program is: the
+   stored body (owned) over `text[0 .. n)` for `ctx`'s realm, keyed by step 34's base URL `name` and the eval
+   `flags` (JS_EVAL_FLAG_INLINE_SCRIPT for inline text), NULL for no memory; and one step of its compile on the
+   running flow, paid from the body's record: 1 with `*prog` the closure (owned), -1 with the SyntaxError
+   pending, 0 when the scheduler took the thread back and the caller rests and asks again. */
+struct DynBody *engine_classic_script_body(JSContext *ctx, const char *text, size_t n, const char *name, int flags);
+int engine_classic_script_compile(JSContext *ctx, struct DynBody *b, JSValue *prog);
 /* A step machine's declaration of a held body. A body is immutable text whose decode record every holder shares
    (solver/dyn_body.h), so an arm's copy is one more reference and the destroy gives it back. */
 struct JSStepTreeOps;

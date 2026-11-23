@@ -1,7 +1,7 @@
 /* HTML §8.1.4.3 "Creating scripts"' compile of a classic script's source text, held across the rests the parse
  * hands the thread back at — Blink core/script/classic_script.cc's role for a source the caller already holds.
  *
- * A step machine that compiles page-chosen source (an inserted `<script>`, a timer's string handler) owns one
+ * A step machine that compiles page-chosen source (an event handler's body, a timer's string handler) owns one
  * of these on its state: the source and base URL ride the state as Strings, and the parse in flight is a cache
  * the machine declares, which a fork sheds (the sibling parses again from the String) and a teardown drops. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LOADER_SCRIPT_COMPILE_H

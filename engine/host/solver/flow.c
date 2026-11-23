@@ -4496,7 +4496,8 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
                      c_alloc_block(f->dyn_token);
         for (int k = 0; k < f->dyn_n; k++) acc->rows += c_alloc_block(f->dyn_url[k]) + c_alloc_block(f->dyn_token[k]);
     }
-    acc->other += flow_strv_blocks(f->src_read, f->src_read_n) + flow_strv_blocks(f->cut_due, f->cut_due_n) +
+    acc->other += c_alloc_block(f->nested) +
+                  flow_strv_blocks(f->src_read, f->src_read_n) + flow_strv_blocks(f->cut_due, f->cut_due_n) +
                   c_alloc_block(f->cuts) + c_alloc_block(f->orphan_chain) + c_alloc_block(f->orphan_chain_doc) +
                   (f->orphan_acts ? flow_strv_blocks(f->orphan_acts, f->orphan_chain_n) : 0) +
                   flow_strv_blocks(f->user_acts, f->user_acts_n) + c_alloc_block(f->user_act_at) +
@@ -4507,10 +4508,28 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
                   c_alloc_block(f->env_slot_names) + c_alloc_block(f->holds);
 }
 
-/* The program rows, every column. The body column gives a reference back (above); the element column frees only
-   itself: a row's `script` element is a borrowed node of the document's tree, owned by that tree or, for a node a
-   flow created, by the flow's DOM delta, which dom_buf_free discarded. */
+void flow_hold_nested_body(Flow *f, DynBody *b) {
+    DCHECK(f != NULL && b != NULL, "a parser-executed script's body was held by no flow, or none was held");
+    for (int k = 0; k < f->nested_n; k++)
+        if (f->nested[k] == b) return;
+    if (f->nested_n == f->nested_cap) {
+        int cap = f->nested_cap ? f->nested_cap * 2 : 8;
+        DynBody **grown = reclaim_realloc(f->nested, (size_t)cap * sizeof *grown);
+
+        CHECK(grown != NULL, "flow: OOM holding a parser-executed script's body");
+        f->nested = grown;
+        f->nested_cap = cap;
+    }
+    f->nested[f->nested_n++] = dyn_body_ref(b);
+}
+
+/* The program rows, every column, and the nested bodies (flow_hold_nested_body). A body gives a reference back
+   (above); the element column frees only itself: a row's `script` element is a borrowed node of the document's
+   tree, owned by that tree or, for a node a flow created, by the flow's DOM delta, which dom_buf_free discarded. */
 static void flow_rows_release(Flow *f) {
+    for (int k = 0; k < f->nested_n; k++) dyn_body_unref(f->nested[k]);
+    free(f->nested); f->nested = NULL;
+    f->nested_n = f->nested_cap = 0;
     if (f->dyn_share && f->dyn_share->refs >= 2) { flow_rows_unshare(f); return; }
     free(f->dyn_share); f->dyn_share = NULL;
     for (int k = 0; k < f->dyn_n; k++) { dyn_body_unref(f->dyn[k]); free(f->dyn_token[k]); free(f->dyn_url[k]); }
