@@ -3,9 +3,10 @@
    The baselines are minted before the first fork, so both `cfg.admin` arms share them. Each arm writes the
    shared bytes through different writers ([[Set]] and DataView in one; TypedArray.prototype.set,
    Atomics.store, crypto.getRandomValues, ArrayBuffer.prototype.slice into what @@species answers and
-   putImageData into a canvas bitmap in the other), the first arm also resizes a resizable buffer and the second detaches one, and each reads all of
-   them back: a write that leaked into the sibling shows as a mixed value. The for-in walk and
-   the read at an attacker-chosen key read typed-array elements through the slot read.
+   putImageData into a canvas bitmap in the other). The first arm also resizes a resizable buffer and the
+   second detaches one. Each reads all of them back in a timer task, so the sibling's script can run between
+   one arm's writes and its read, and a write that leaked across shows as a mixed value. The for-in walk and the read at an attacker-chosen key
+   read typed-array elements through the slot read.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_TABYTES_H
@@ -34,9 +35,10 @@ static const char HTML_TABYTES[] =
     "  crypto.getRandomValues(tbRand); tbSrc.slice(0, 2); tbCx.putImageData(tbId, 0, 0);"
     "  var tbHit = tbLut[location.hash.slice(1)];"
     "  fetch('/api/tb-lut?v=' + (tbHit === undefined ? 'none' : tbHit)); }"
+    "setTimeout(function () {"
     "fetch('/api/tb-fork?v=' + tbBytes.join('.') + '-' + tbRzView.join('.') + '-' + tbDet.byteLength"
     "  + '-' + (tbRand.some(function (b) { return b; }) ? 'r' : 'z') + '-' + new Uint8Array(tbSp).join('.')"
-    "  + '-' + tbCx.getImageData(0, 0, 1, 1).data[0]);"
+    "  + '-' + tbCx.getImageData(0, 0, 1, 1).data[0]); }, 0);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
