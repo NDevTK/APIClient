@@ -209,7 +209,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
     X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
-    X(int, reporting, 0, FLOW_REPORTING_ERROR) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
+    X(int, reporting, 0, FLOW_REPORTING_ERROR) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int64_t, parser_wait_slot, 0, INT64_MAX) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
     X(int, path_pinned, 0, 1) \
@@ -697,6 +697,11 @@ typedef struct Flow {
      * RETURNED by engine.c's engine_module_evaluated (16.2.1.6.1.3 Evaluate ( ) returned) or by the rejection of a
      * graph that never reached Evaluate. Carried by a fork, so an arm forked inside a module body finishes the row. */
     int   module_run;
+    /* The park slot of the parsing-blocking script this flow's program frame is suspended on (a document.write at
+     * nesting level 0 executing it, engine.c's engine_parser_script_await), 0 for none: the frame resumes once that
+     * park lands (NEXT_AWAIT_PARSER_SCRIPT). Lowered by the take or cancel that removes the park. Carried by a fork,
+     * whose clone of the frame waits on the same park. */
+    int64_t parser_wait_slot;
     /* Is this flow's live frame a modelled close request's task (HTML §6.10.1 "Close requests")? Asked for
      * `reporting`'s reason: the frame is a call root, so JS_FlowIsCall cannot tell it from an orphan's call or a
      * report. Its throw is an engine defect (a close action never throws, and DOM §2.9's inner invoke step 2.13

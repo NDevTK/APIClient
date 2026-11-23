@@ -1531,6 +1531,7 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
             JSValue rec;
 
             if (step_stack_empty_under(ctx, hdr)) return step_spin_run(ctx, hdr, x->slot);
+            engine_parser_script_await(x->slot);
             rec = JS_NewSuspension(ctx, INFINITY);
             r = step_suspend_run(ctx, hdr, rec);
             JS_FreeValue(ctx, rec);

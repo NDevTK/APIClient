@@ -1966,6 +1966,8 @@ void engine_cancel_entry(JSContext *ctx, Flow *f, int slot) {
         DCHECK(f == flow_running(), "a parsing-blocking script's park was cancelled on a flow not switched in — its "
                                     "spinning parse is in the runtime's parked set only while the flow runs");
         if (JS_ParkedFlowSpins(JS_GetRuntime(ctx), key)) JS_EndParkedSpin(JS_GetRuntime(ctx), key);
+        /* And a program suspended on it resumes the same way, to find no park. */
+        if (f->parser_wait_slot == key) f->parser_wait_slot = 0;
     }
     JS_FreeValue(ctx, e);
     pending_remove(&f->pending, slot);
@@ -5839,13 +5841,17 @@ int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply) {
 
     DCHECK(f != NULL && reply != NULL, "a parsing-blocking script's reply was taken with no flow or nowhere to put it");
     *reply = JS_UNDEFINED;
-    if ((i = parser_script_index(f, slot)) < 0) return -1;
+    if ((i = parser_script_index(f, slot)) < 0) {
+        if (f->parser_wait_slot == slot) f->parser_wait_slot = 0;
+        return -1;
+    }
     e = pending_entry(f->pending, i);
     if (!pending_get_int(e, PEND_HAVE_VALUE) || pending_get_int(e, PEND_DUE) != 0) {
         JS_FreeValue(ctx, e);
         return 0;
     }
     ENGINE_DCHECK_PARSER_SCRIPT_BEFORE_DCL(e, (uint32_t)pending_get_int(e, PEND_DOC));
+    if (f->parser_wait_slot == slot) f->parser_wait_slot = 0;
     *reply = pending_get(e, PEND_VALUE);
     DCHECK(JS_IsObject(*reply) || JS_IsNull(*reply),
            "a parsing-blocking script's park was answered with something other than a reply record or a network "
@@ -5856,23 +5862,37 @@ int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply) {
     return 1;
 }
 
+/* See engine.h. */
+void engine_parser_script_await(int64_t slot) {
+    Flow *f = flow_running();
+
+    DCHECK(f != NULL && slot > 0 && parser_script_index(f, slot) >= 0,
+           "a program suspended on a parsing-blocking script park the running flow does not hold");
+    DCHECK(f->parser_wait_slot == 0 || f->parser_wait_slot == slot,
+           "a program suspended on a second parsing-blocking script park while it still waits on another — one "
+           "frame suspends at one park");
+    f->parser_wait_slot = slot;
+}
+
 /* Whether the running flow's program frame waits on a parsing-blocking script park that has not landed, and that
-   park's due point: a document.write's parse suspended inside the program. A park a parked parse spins on
-   (JS_ParkedFlowSpins, keyed by the park's slot) is that parse's, never the frame's. */
+   park's due point: a document.write's parse suspended inside the program, on the park it named
+   (engine_parser_script_await). A park a parked parse spins on, or one a Document holds for its outer parser after
+   a write at a nonzero nesting level paused, is not the frame's. */
 static int flow_frame_parser_script_waits(JSContext *ctx, const Flow *f, int64_t *due) {
-    JSRuntime *rt = JS_GetRuntime(ctx);
+    int i, hit;
+    JSValue e;
 
-    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
-        JSValue e = pending_entry(f->pending, i);
-        int hit = pending_get_int(e, PEND_KIND) == FLOW_PENDING_PARSER_SCRIPT &&
-                  (!pending_get_int(e, PEND_HAVE_VALUE) || pending_get_int(e, PEND_DUE) != 0) &&
-                  !JS_ParkedFlowSpins(rt, pending_get_int(e, PEND_SLOT));
-
-        if (hit) *due = pending_get_int(e, PEND_DUE);
-        JS_FreeValue(pending_ctx(), e);
-        if (hit) return 1;
-    }
-    return 0;
+    (void)ctx;
+    if (f->parser_wait_slot == 0) return 0;
+    i = parser_script_index(f, f->parser_wait_slot);
+    DCHECK(i >= 0, "a program waits on a parsing-blocking script park its flow no longer holds — the take and the "
+                   "cancel that remove the park lower the wait in the same call");
+    if (i < 0) return 0;
+    e = pending_entry(f->pending, i);
+    hit = !pending_get_int(e, PEND_HAVE_VALUE) || pending_get_int(e, PEND_DUE) != 0;
+    if (hit) *due = pending_get_int(e, PEND_DUE);
+    JS_FreeValue(pending_ctx(), e);
+    return hit;
 }
 
 /* The arrival stamp of the oldest landed parsing-blocking script park a parked parse spins on, and its slot; 0
@@ -6829,6 +6849,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     sib->reporting = parent->reporting;
     /* And the module arm's state: an arm forked inside a module body finishes its parent's row. */
     sib->module_run = parent->module_run;
+    /* And the park the parent's suspended program waits on: the clone of that frame waits on the same park. */
+    sib->parser_wait_slot = parent->parser_wait_slot;
     /* The same for the other two frame facts: an arm branching in a watcher's `cancel` handler stands in its
        parent's HTML §6.10.1 Close requests task and must take that task's completion; an arm forked after a
        close request was asked stands in that answer until page code runs. */
@@ -12199,15 +12221,12 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     /* A load's parse waiting on its pending parsing-blocking script spins the event loop (HTML §13.2.7's execute
        the pending parsing-blocking scripts): it stays parked (JS_STEP_SPIN), the pump passes over it, and the
        rungs below run this flow's other tasks until NEXT_SPIN_END continues it. A document.write's parse suspended
-       inside its program resumes once the park's reply has landed on this path; until then nothing else of this
-       flow runs.
+       inside its program resumes once the park it suspended on (Flow.parser_wait_slot) has landed on this path;
+       until then nothing else of this flow runs.
        Named residual. Not covered: the program's own wait is not a spin, so no other task of the flow runs while
        a parsing-blocking script a write at nesting level 0 (a task's write into a script-created parser) made is
-       fetched; and the test below also holds for a park the Document keeps for its outer parser (a write at a
-       nonzero level returns first, core/html/document_write.c), so a program running on after that write waits
-       for the reply. Next diff builds: that wait as a spin of the event loop, keyed by the park the writing
-       program suspends on. Absence shows as: a zero-delay timer set before such a write firing after the written
-       script has run. */
+       fetched. Next diff builds: that wait as a spin of the event loop, its old stack the writing program's frame.
+       Absence shows as: a zero-delay timer set before such a write firing after the written script has run. */
     else if (flow_frame(f) && flow_frame_parser_script_waits(ctx, f, &(int64_t){0}))
         nu.arm = NEXT_AWAIT_PARSER_SCRIPT;
     /* A continuation parked at a microtask checkpoint (JS_STEP_CHECKPOINT: HTML §8.1.4.4 clean up after running

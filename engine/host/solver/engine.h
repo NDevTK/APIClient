@@ -163,6 +163,9 @@ int64_t engine_park_parser_script(JSContext *ctx, const char *url, lxb_dom_eleme
    the machine asking suspends (step_suspend_run) and is re-entered once it has; -1 when no such park is held,
    which is HTML §7.5.11 "Aborting a document load" step 2 cancelling it. */
 int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply);
+/* The running flow's program suspends on the park `slot` names (a 0 from engine_parser_script_take, asked inside a
+   program rather than from a spinning parse): the one park its frame waits on, until a take answers for it. */
+void engine_parser_script_await(int64_t slot);
 struct DynBody;
 /* HTML §8.1.4.2 "Fetching scripts"' classic decode of `reply`'s body in `doc_ctx`'s encoding, as a shared body
    (solver/dyn_body.h, owned) the decode below fills; NULL for no memory. */
