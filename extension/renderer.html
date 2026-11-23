@@ -277,6 +277,34 @@
     return new Promise(function (res) { turnChannel.port1.onmessage = function () { res(); }; turnChannel.port2.postMessage(0); });
   }
 
+  /* The bytes this process could still commit beside everything it holds, at most `cap` (main.c's
+     qjs_set_platform_room, engine/host/solver/ram_limit.h). No page can read its renderer's data limit, so the
+     platform is asked: an ArrayBuffer is committed untouched (fresh pages are the kernel's zeros) and released at
+     once by transfer(0), which detaches and frees it, and a size that does not fit throws a RangeError after
+     V8's own collections. A buffer is at most PROBE_MAX, the largest Chrome 155 allocates (1 GiB fits a fresh
+     renderer and 2 GiB is refused), so whole PROBE_MAX buffers are held while they fit; past the first refusal,
+     or below PROBE_MAX, the asks halve and the first that fits ends the reading, within a factor of two below
+     the room left. Everything is released before the answer returns; while it is held, the process's other
+     threads see what the probe left. */
+  var PROBE_MAX = 1 << 30, PROBE_GRAIN = 65536;
+  function probeHold(n, held) {
+    try { held.push(new ArrayBuffer(n)); return true; }
+    catch (e) { if (e instanceof RangeError) return false; throw e; }
+  }
+  function platformRoom(cap) {
+    var held = [], got = 0, refused = false, n;
+    DCHECK(typeof cap === "number" && cap >= 0 && Number.isInteger(cap),
+           "the engine asked for the platform's room under a cap that is not a byte count: " + String(cap));
+    try {
+      while (cap - got >= PROBE_MAX && !(refused = !probeHold(PROBE_MAX, held))) got += PROBE_MAX;
+      for (n = Math.min(cap - got, refused ? PROBE_MAX / 2 : PROBE_MAX); n >= PROBE_GRAIN; n = Math.floor(n / 2))
+        if (probeHold(n, held)) { got += n; break; }
+    } finally {
+      for (var i = 0; i < held.length; i++) held[i].transfer(0);
+    }
+    return got;
+  }
+
   /* The disk tier (main.c's qjs_set_spill_store, engine/host/solver/spill_js.h): the trusted zone's
      storage.mojom.SpillStore, bound when the invitation is accepted, before any call can reach a step. A write's
      parts cross as one byte sequence; the zone answers a refusal with key 0, which the engine reads as null. */
@@ -458,6 +486,7 @@
          event loop runs one turn. */
       hostTurn: hostTurn,
       spillStore: SPILL_STORE,
+      platformRoom: platformRoom,
       print: function (s) { out.push([1, String(s)]); },
       printErr: function (s) { out.push([2, String(s)]); },
       noInitialRun: true,
@@ -468,6 +497,7 @@
     });
     M.ccall("qjs_set_host_turn", null, ["number"], [HOST_TURN_MS]);
     M.ccall("qjs_set_spill_store", null, [], []);
+    M.ccall("qjs_set_platform_room", null, [], []);
   }
 
   /* THE WORKING SET, WHICH IS THIS FRAME'S TO STATE AND NOBODY ELSE'S. `HEAPU8.length` is the view over the

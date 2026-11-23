@@ -3483,17 +3483,18 @@ function censusReading(out) {
      stage. A TypeError there is not this file refusing a broken census; it is the reader falling over on the
      one input its own contract says to expect, and it names neither the marker nor the stage. */
   if (c) {
-    /* RAM pressure's limit is a named state (solver/engine.h's engine_set_ram_share): one of the five sources,
+    /* RAM pressure's limit is a named state (solver/engine.h's engine_set_ram_share): one of the six sources,
        and "none" exactly when there is no limit for the share to be of. Its sales are engine_reclaim_tail sales,
        so they never exceed `sold`; a release build compiles out the engine's own assert of that. */
     for (const x of [c.a, c.b]) {
       const arms = Object.keys(x.ramLimitSource), src = arms.length === 1 && x.ramLimitSource[arms[0]] === 1 ? arms[0] : null;
-      if (!["wasm-heap-max", "rlimit-as", "memcg", "growth-refused", "none"].includes(src) ||
+      if (!["wasm-heap-max", "rlimit-as", "memcg", "growth-refused", "platform-room", "none"].includes(src) ||
           (src === "none") !== (x.ramLimitKiB === 0) || x.pressureSold > x.sold)
         throw new Error("[build] the @COLD census reports RAM pressure's limit as " +
                         `${JSON.stringify(x.ramLimitSource)} ` +
                         `at ${x.ramLimitKiB} KiB with ${x.pressureSold} pressure sale(s) of ${x.sold} — the source ` +
-                        `is one arm counting 1 of wasm-heap-max, rlimit-as, memcg, growth-refused or none, none exactly when the ` +
+                        `is one arm counting 1 of wasm-heap-max, rlimit-as, memcg, growth-refused, platform-room or none, none exactly ` +
+                        `when the ` +
                         `limit is 0, and every ` +
                         `pressure sale is one of the sales`);
       /* The refused compositions between steps, one bucket per refused request's bit length, partition
@@ -8029,7 +8030,7 @@ const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_re
                  "qjs_bundle_id", "qjs_set_binary_digest", "qjs_begin",
                  "qjs_step",
                  "qjs_result", "qjs_result_next", "qjs_teardown",
-                 "qjs_pending", "qjs_pending_awaits", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn", "qjs_set_spill_store",
+                 "qjs_pending", "qjs_pending_awaits", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn", "qjs_set_spill_store", "qjs_set_platform_room",
                  "qjs_request_park", "qjs_emit_partial", "qjs_novelty_learn", "qjs_request_dump", "qjs_dumps",
                  "qjs_host_requests", "qjs_host_answer", "qjs_host_reply", "qjs_host_decline", "qjs_host_notices", "qjs_route",
                  "qjs_set_referenced", "qjs_set_arrival", "qjs_set_attacker_site", "qjs_refire", "qjs_adopt_environment", "qjs_receive_cookies", "qjs_referenced", "qjs_perform", "qjs_host_answer_remote", "qjs_host_answers_exhausted", "qjs_world_gone",

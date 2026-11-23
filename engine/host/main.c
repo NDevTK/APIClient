@@ -92,6 +92,7 @@
 #include "browser/core/loader/document_parse_task.h"   /* §7.5.2: the root's parse, a task of every timeline */
 #include "browser/core/dom/node_interface.h"   /* the one place a Document is made; see that header */
 #include "solver/absent.h"
+#include "solver/ram_limit.h"   /* the platform's room, which the renderer measures */
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include "solver/endpoint.h"
@@ -2254,6 +2255,15 @@ QJS_EXPORT void qjs_set_spill_store(void)
     DFAIL("a native host installed the WASM renderer's disk tier — the native driver installs its own "
           "(test_forced.c's TF_SPILL)");
 #endif
+}
+
+/* The platform's room beside this process's holdings, which the renderer frame measures (its Module.platformRoom)
+   and states once at boot, before Init; RAM pressure's limit is then the heap size the platform would grant
+   (solver/ram_limit.h's ram_limit_platform_room_state). */
+QJS_EXPORT void qjs_set_platform_room(void)
+{
+    DCHECK(g_ctx == NULL, "the platform's room was stated after an instance's first session began");
+    ram_limit_platform_room_state();
 }
 
 /* The host's turn: wall milliseconds a slice may hold this thread before the host takes a turn inside the step

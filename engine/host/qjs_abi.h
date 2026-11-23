@@ -160,6 +160,8 @@ QJS_EXPORT const char *qjs_level1_account(void);
 QJS_EXPORT void qjs_set_host_turn(unsigned ms);
 /* The renderer's disk tier, installed once at boot (main.c). */
 QJS_EXPORT void qjs_set_spill_store(void);
+/* The renderer measures the platform's room, stated once at boot (main.c). */
+QJS_EXPORT void qjs_set_platform_room(void);
 QJS_EXPORT void qjs_request_park(void);
 QJS_EXPORT void qjs_emit_partial(int whole);
 /* The same line at a census instant, over the census objects the host just printed (solver/result.h's

@@ -1,6 +1,9 @@
 /* The memory this instance may hold, as its platform states it now: the limit RAM pressure is a share of
  * (solver/engine.h's engine_set_ram_share), like `navigator.deviceMemory` is a fact the platform states to a page.
- * The wasm build's limit is its maximum linear memory. A native process is bounded by its soft RLIMIT_AS and by
+ * The wasm build's limit is its maximum linear memory, or less when the host states the platform's room: the heap
+ * size the platform would grant now, its size at the last reading plus the room the host measured beside
+ * everything the process holds then (a Chrome renderer's RLIMIT_DATA counts every private writable mapping, so
+ * its allocator's and its compiler's holdings stand beside the linear memory). A native process is bounded by its soft RLIMIT_AS and by
  * every memory cgroup on its path. A cgroup is charged by every process in it, so what this process may hold
  * there is its own resident bytes plus the cgroup's headroom: the limit less the charges the kernel would not
  * reclaim before it kills (everything but the clean file cache, which its reclaim takes from the active list as
@@ -18,7 +21,8 @@ typedef enum {
     RAM_LIMIT_WASM_HEAP_MAX,
     RAM_LIMIT_RLIMIT_AS,
     RAM_LIMIT_MEMCG,
-    RAM_LIMIT_GROWTH_REFUSED
+    RAM_LIMIT_GROWTH_REFUSED,
+    RAM_LIMIT_PLATFORM_ROOM
 } RamLimitSource;
 
 typedef struct {
@@ -58,6 +62,14 @@ void ram_sizes_read(RamSizes *out);
    (0 for none), so a host that lowers it for an act can give it back. The wasm build's ceiling is its linear
    memory, so there it answers 0 and changes nothing. */
 uint64_t ram_limit_host_ceiling(uint64_t bytes);
+
+/* The wasm host measures the platform's room from now on (its Module.platformRoom, extension/renderer.html), which
+   it must state (a CHECK); a host that states none leaves the limit at the maximum linear memory. The reading is
+   taken again once the heap has grown by a sixteenth of the room last measured, and is never above the maximum.
+   Named residual. Not covered: the process's other holdings growing while the heap does not, which moves the
+   room between readings. Next diff builds: a reading at the cadence of the host's own calls. Absence shows as:
+   `ramLimitSource` `{"growth-refused":1}` on a run whose census read `{"platform-room":1}` before it. */
+void ram_limit_platform_room_state(void);
 
 /* The census arm naming `source`, as a one-arm object: `{"memcg":1}`. */
 const char *ram_limit_source_json(RamLimitSource source);

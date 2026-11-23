@@ -7,6 +7,7 @@
 #include "solver/ram_limit.h"
 
 #if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
 #include <emscripten/heap.h>
 #else
 #include <errno.h>
@@ -24,6 +25,7 @@ const char *ram_limit_source_json(RamLimitSource source)
     case RAM_LIMIT_RLIMIT_AS:     return "{\"rlimit-as\":1}";
     case RAM_LIMIT_MEMCG:         return "{\"memcg\":1}";
     case RAM_LIMIT_GROWTH_REFUSED: return "{\"growth-refused\":1}";
+    case RAM_LIMIT_PLATFORM_ROOM: return "{\"platform-room\":1}";
     }
     DFAIL("a RAM limit source this file does not enumerate was asked for its census arm");
     return "{\"none\":1}";
@@ -62,13 +64,59 @@ static void rl_refused_bound(RamLimit *out, uint64_t granted, uint64_t nonheap)
 
 #if defined(__EMSCRIPTEN__)
 
+/* The bytes the platform would still commit beside everything this process holds, at most `cap`, as the host
+   measures them now (ram_limit_platform_room_state). */
+EM_JS(double, rl_platform_room_js, (double cap), { return Module.platformRoom(cap); });
+EM_JS(int, rl_platform_room_stated, (void), { return typeof Module.platformRoom === "function"; });
+
+/* Whether the host measures the room, and its last reading: the heap size it was taken at and the room then. */
+static bool g_rl_room_on;
+static uint64_t g_rl_room_heap, g_rl_room;
+
+void ram_limit_platform_room_state(void)
+{
+    CHECK(rl_platform_room_stated(), "a host stated that it measures the platform's room and its realm states no "
+                                     "Module.platformRoom to measure it with");
+    g_rl_room_on = true;
+}
+
+/* The heap size the platform would grant now, at most `max`, with `now` the heap's size: read again once the heap
+   has outgrown the last reading's sixteenth of its room, since the heap's own growth is the part of the room's
+   fall this file sees. A heap that grew by `d` since a reading has `d` less room, so the size it may reach is
+   unchanged in between. */
+static uint64_t rl_platform_ceiling(uint64_t now, uint64_t max)
+{
+    DCHECKF(now >= g_rl_room_heap && now <= max, "the heap is %llu bytes, below the %llu of the last room reading or "
+            "above its maximum %llu — linear memory only grows, and never past its maximum",
+            (unsigned long long)now, (unsigned long long)g_rl_room_heap, (unsigned long long)max);
+    if (g_rl_room_heap == 0 || now - g_rl_room_heap >= g_rl_room / 16) {
+        double room = rl_platform_room_js((double)(max - now));
+
+        CHECKF(room >= 0 && room <= (double)(max - now) && room == (double)(uint64_t)room,
+               "the host measured %.0f bytes of the platform's room, outside the 0 to %llu it was asked for", room,
+               (unsigned long long)(max - now));
+        g_rl_room_heap = now;
+        g_rl_room = (uint64_t)room;
+    }
+    return g_rl_room_heap + g_rl_room;
+}
+
 void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
 {
     extern unsigned char __heap_base;
+    uint64_t max = (uint64_t)emscripten_get_heap_max();
 
     (void)heap_footprint;
     out->source = RAM_LIMIT_WASM_HEAP_MAX;
-    out->bytes = (uint64_t)emscripten_get_heap_max();
+    out->bytes = max;
+    if (g_rl_room_on) {
+        uint64_t grant = rl_platform_ceiling((uint64_t)emscripten_get_heap_size(), max);
+
+        if (grant < max) {
+            out->source = RAM_LIMIT_PLATFORM_ROOM;
+            out->bytes = grant;
+        }
+    }
     out->nonheap = (uint64_t)(uintptr_t)&__heap_base;
     out->ceiling = out->bytes;
     CHECK(out->nonheap < out->bytes,
@@ -97,6 +145,9 @@ uint64_t ram_limit_host_ceiling(uint64_t bytes)
 void ram_sizes_read(RamSizes *out)
 {
     uint64_t now = (uint64_t)emscripten_get_heap_size(), max = (uint64_t)emscripten_get_heap_max();
+
+    /* The last room reading, not a new one: this is read at the floor, between two of its probes. */
+    if (g_rl_room_on && g_rl_room_heap + g_rl_room < max) max = g_rl_room_heap + g_rl_room;
 
     out->mapped = out->resident = now;
     out->untouched = 0;
@@ -280,6 +331,12 @@ void ram_sizes_read(RamSizes *out)
    ceiling (test_forced.c's native_ceiling_arm) or none, or what the host stated since (ram_limit_host_ceiling). */
 static bool g_rl_as_read;
 static rlim_t g_rl_as_given;
+
+void ram_limit_platform_room_state(void)
+{
+    DFAIL("a native host stated the WASM renderer's measure of the platform's room — the native limit is read from "
+          "its address-space limit and memory cgroups");
+}
 
 uint64_t ram_limit_host_ceiling(uint64_t bytes)
 {
