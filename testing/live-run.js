@@ -2124,10 +2124,12 @@ async function oneRun(browser, pg, url, budgetMs, engineErrs) {
   page.off("pageerror", onErr);
   /* A run the budget ended is still going, and its rows are surface snapshots: the merge cadence composes no
      frontier census (bridge.js's streamPartial), so the census this driver reports is asked for once, here,
-     and read off the rows that answer it. `censusAsked` is how many instances composed one. */
+     and read off the rows that answer it. `censusAsked` is how many instances composed one, or `unanswered`
+     when an instance took no round within the backstop (one waiting on the wire is not stepped). */
   let censusAsked = null;
   if (terminal === null) {
-    censusAsked = await pg.evaluate(() => self.engineCensusAsk());
+    censusAsked = await pg.evaluate(() => Promise.race([
+      self.engineCensusAsk(), new Promise((resolve) => setTimeout(() => resolve("unanswered"), 120000))]));
     last = await snapshot(pg);
   }
   /* READ AFTER THE POLL LOOP for the reason testing/live-why.js states at its own probe read: a scheduler
