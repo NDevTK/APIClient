@@ -8617,7 +8617,7 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    still offers the host its turn.
    Named residual. Not covered: a dead closure of this timeline the collector has not freed is still seen. Next diff
    builds: the index pruned at a closure's death on this path. Absence shows as: two slice twins of one member of a
-   drained document taking different bodies at one ask. */
+   drained document taking different bodies at one ask, or a rebuilt member's take leaving its recorded path. */
 static int engine_orphan_take(JSContext *ctx, Flow *f) {
     OrphanTake t = { JS_UNDEFINED, 0, 0 };
     const uint64_t unit = rest_unit_items(REST_UNIT_ORPHAN_ENTRIES);
@@ -8796,6 +8796,13 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
     recorded = decide_arrival_recorded(ORPHAN_SEED_WHY, orphan_member_key(hash, doc));
     claimant = f->orphan_want && JS_IsUndefined(f->orphan_claim_fn) && f->orphan_chain[f->orphan_claim_at] == hash &&
                f->orphan_chain_doc[f->orphan_claim_at] == doc;
+    /* A rebuilt member below its parked coordinate re-executes its recorded path, so its take hands the body its
+       recording took unless the two candidate sets differ. */
+    if (recorded == 1 && !claimant && flow_in_prefix(f))
+        DFAIL("a rebuilt member's orphan take handed another body than its recording took at this ask: the take reads "
+              "a closure's liveness, which another flow's reference extends past its death on this path, so a body "
+              "whose closure the replay built and freed before the ask had a live closure in the recording. Build: "
+              "the index pruned at a closure's death on this path (engine_orphan_take's residual)");
     if (recorded == 1 && !claimant) decide_leave_path();
     if (recorded >= 0) {
         /* The drive this replay is takes its own body here, with no walk: the one population whose wait no latch
