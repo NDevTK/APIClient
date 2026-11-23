@@ -1,4 +1,5 @@
 /* The memory this instance may hold (solver/ram_limit.h). */
+#include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -65,12 +66,15 @@ static void rl_refused_bound(RamLimit *out, uint64_t granted, uint64_t nonheap)
 #if defined(__EMSCRIPTEN__)
 
 /* The bytes the platform would still commit beside everything this process holds, at most `cap`, as the host
-   measures them now (ram_limit_platform_room_state). */
+   measures them now (ram_limit_platform_room_state), or minus a lower bound on them when they are more than the
+   host's probe can say. */
 EM_JS(double, rl_platform_room_js, (double cap), { return Module.platformRoom(cap); });
 EM_JS(int, rl_platform_room_stated, (void), { return typeof Module.platformRoom === "function"; });
 
-/* Whether the host measures the room, and its last reading: the heap size it was taken at and the room then. */
-static bool g_rl_room_on;
+/* Whether the host measures the room, and its last reading: the heap size it was taken at and the room then, with
+   `g_rl_room_known` false for a room above what the probe can say, which bounds nothing below the maximum, and
+   `g_rl_room` then the bound the probe could say. */
+static bool g_rl_room_on, g_rl_room_known;
 static uint64_t g_rl_room_heap, g_rl_room;
 
 void ram_limit_platform_room_state(void)
@@ -92,13 +96,14 @@ static uint64_t rl_platform_ceiling(uint64_t now, uint64_t max)
     if (g_rl_room_heap == 0 || now - g_rl_room_heap >= g_rl_room / 16) {
         double room = rl_platform_room_js((double)(max - now));
 
-        CHECKF(room >= 0 && room <= (double)(max - now) && room == (double)(uint64_t)room,
-               "the host measured %.0f bytes of the platform's room, outside the 0 to %llu it was asked for", room,
-               (unsigned long long)(max - now));
+        CHECKF(fabs(room) <= (double)(max - now) && room == trunc(room),
+               "the host measured %.0f bytes of the platform's room, outside the %llu it was asked for either way",
+               room, (unsigned long long)(max - now));
+        g_rl_room_known = room >= 0;
         g_rl_room_heap = now;
-        g_rl_room = (uint64_t)room;
+        g_rl_room = (uint64_t)fabs(room);
     }
-    return g_rl_room_heap + g_rl_room;
+    return g_rl_room_known ? g_rl_room_heap + g_rl_room : max;
 }
 
 void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
@@ -147,7 +152,7 @@ void ram_sizes_read(RamSizes *out)
     uint64_t now = (uint64_t)emscripten_get_heap_size(), max = (uint64_t)emscripten_get_heap_max();
 
     /* The last room reading, not a new one: this is read at the floor, between two of its probes. */
-    if (g_rl_room_on && g_rl_room_heap + g_rl_room < max) max = g_rl_room_heap + g_rl_room;
+    if (g_rl_room_on && g_rl_room_known && g_rl_room_heap + g_rl_room < max) max = g_rl_room_heap + g_rl_room;
 
     out->mapped = out->resident = now;
     out->untouched = 0;

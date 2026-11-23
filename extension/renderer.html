@@ -278,31 +278,28 @@
   }
 
   /* The bytes this process could still commit beside everything it holds, at most `cap` (main.c's
-     qjs_set_platform_room, engine/host/solver/ram_limit.h). No page can read its renderer's data limit, so the
-     platform is asked: an ArrayBuffer is committed untouched (fresh pages are the kernel's zeros) and released at
-     once by transfer(0), which detaches and frees it, and a size that does not fit throws a RangeError after
-     V8's own collections. A buffer is at most PROBE_MAX, the largest Chrome 155 allocates (1 GiB fits a fresh
-     renderer and 2 GiB is refused), so whole PROBE_MAX buffers are held while they fit; past the first refusal,
-     or below PROBE_MAX, the asks halve and the first that fits ends the reading, within a factor of two below
-     the room left. Everything is released before the answer returns; while it is held, the process's other
-     threads see what the probe left. */
+     qjs_set_platform_room, engine/host/solver/ram_limit.h), or -PROBE_MAX for at least PROBE_MAX. No page can read its
+     renderer's data limit, so the platform is asked: an ArrayBuffer is committed untouched (fresh pages are the
+     kernel's zeros) and released at once by transfer(0), which detaches and frees it, and a size that does not
+     fit throws a RangeError after V8's own collections. One buffer per ask and none held across another, so a
+     refused ask, and the collections it runs, hold nothing; a buffer is at most PROBE_MAX, the largest Chrome
+     155 allocates (1 GiB fits a fresh renderer and 2 GiB is refused). The asks halve from the top to the first
+     that fits, then add halving steps three times, so the answer is within an eighth below the room. */
   var PROBE_MAX = 1 << 30, PROBE_GRAIN = 65536;
-  function probeHold(n, held) {
-    try { held.push(new ArrayBuffer(n)); return true; }
+  function probeFits(n) {
+    try { new ArrayBuffer(n).transfer(0); return true; }
     catch (e) { if (e instanceof RangeError) return false; throw e; }
   }
   function platformRoom(cap) {
-    var held = [], got = 0, refused = false, n;
+    var n, step, k;
     DCHECK(typeof cap === "number" && cap >= 0 && Number.isInteger(cap),
            "the engine asked for the platform's room under a cap that is not a byte count: " + String(cap));
-    try {
-      while (cap - got >= PROBE_MAX && !(refused = !probeHold(PROBE_MAX, held))) got += PROBE_MAX;
-      for (n = Math.min(cap - got, refused ? PROBE_MAX / 2 : PROBE_MAX); n >= PROBE_GRAIN; n = Math.floor(n / 2))
-        if (probeHold(n, held)) { got += n; break; }
-    } finally {
-      for (var i = 0; i < held.length; i++) held[i].transfer(0);
-    }
-    return got;
+    if (cap > PROBE_MAX && probeFits(PROBE_MAX)) return -PROBE_MAX;
+    for (n = Math.min(cap, PROBE_MAX); n >= PROBE_GRAIN && !probeFits(n); n = Math.floor(n / 2)) {}
+    if (n < PROBE_GRAIN) return 0;
+    for (step = Math.floor(n / 2), k = 0; k < 3 && step >= PROBE_GRAIN; k++, step = Math.floor(step / 2))
+      if (n + step <= cap && probeFits(n + step)) n += step;
+    return n;
   }
 
   /* The disk tier (main.c's qjs_set_spill_store, engine/host/solver/spill_js.h): the trusted zone's
