@@ -435,4 +435,10 @@ char *script_src_absolute(JSContext *ctx, const char *src, size_t src_len);
  * this arm would fire an `error` event at nothing and leave the importing flow parked for ever. */
 void html_script_queue_error(JSContext *ctx, lxb_dom_element_t *el);
 
+/* HTML §4.12.1.1 "execute the script element" step 8 for a script a flow's sequence ran from an external file: a
+ * call frame that performs the microtask checkpoint the program's clean up after running script owes, then fires
+ * `load` at `el` synchronously. solver/engine.c installs it as the row's remaining work when the program (or its
+ * §8.1.4.4 step 8 report) completes. `ctx` is el's node document's realm; the frame is owned by the caller. */
+JSValue *html_script_load_flow(JSContext *ctx, lxb_dom_element_t *el);
+
 #endif

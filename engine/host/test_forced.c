@@ -981,6 +981,13 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/chunk/pbxml.js", "text/javascript",
       "var pbX = 1; var pbXAfter = document.getElementById('pbxafter') === null ? 'absent' : 'present';" },
     { "https://x.test/chunk/pbmissing.js", "text/plain", "Not Found", 0, 404 },
+    /* HTML_SCRIPTLOAD's scripts (fixture/scriptload.h), each queueing a microtask that must run before its `load`. */
+    { "https://x.test/chunk/slblock.js", "text/javascript",
+      "slo.push('B'); Promise.resolve().then(function () { slo.push('Bm'); });" },
+    { "https://x.test/chunk/sldyn.js", "text/javascript",
+      "sld.push('D'); Promise.resolve().then(function () { sld.push('Dm'); });" },
+    { "https://x.test/chunk/sldefer.js", "text/javascript",
+      "slo.push('P'); Promise.resolve().then(function () { slo.push('Pm'); });" },
     { "https://x.test/img/p.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
@@ -2469,6 +2476,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/insertrecord.h"
 #include "fixture/parsecheckpoint.h"
 #include "fixture/parseblock.h"
+#include "fixture/scriptload.h"
 #include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/mixinrest.h"
@@ -3397,6 +3405,7 @@ TF_DOCS[] = {
     { "insertrecord", HTML_INSERTRECORD },
     { "parsecheckpoint", HTML_PARSECHECKPOINT },
     { "parseblock", HTML_PARSEBLOCK },
+    { "scriptload", HTML_SCRIPTLOAD },
     { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "mixinrest", HTML_MIXINREST },
@@ -21028,6 +21037,29 @@ TF_UNIT void probes_parseblock(const char *js, Probe *tab, int *n) {
         fold_row(&tt, &why, !!strstr(js, R[i].quoted), "NOT REACHED: the script that reports this made no request");
         fold_row(&tt, &why, param_value_only_undriven(js, R[i].at, R[i].param, R[i].want), R[i].why);
         const Probe row[] = { { R[i].row, tt, R[i].key, SESS_EXPLORE, why } };
+        probes_append(tab, n, row, 1);
+    }
+}
+
+/* The rows of the `scriptload` document (fixture/scriptload.h): the order its window `load` listener reported on
+   the page's own run, every value Chrome 153.0.8010.12's. */
+TF_UNIT void probes_scriptload(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *param, *want, *why; } R[] = {
+        { "scriptload-parsed", "seq", "B.Bm.Bl.F.Fl.I.P.Pm.Pl",
+          "HTML §4.12.1.1 execute the script element step 8 did not fire `load` at each parsed script from an "
+          "external file (B, F, P), after the microtask its program queued and before the parser read on, or fired "
+          "it at the inline one (XI)" },
+        { "scriptload-inserted", "dyn", "DI.D.Dm.Dl",
+          "HTML §4.12.1.1 execute the script element step 8 did not fire `load` at the external script a script "
+          "inserted (D) after the microtask it queued, or fired it at the inserted inline one (XD)" },
+    };
+
+    for (int i = 0; i < (int)COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, !!strstr(js, "\"/api/slorder\""),
+                 "NOT REACHED: the window's load listener made no request");
+        fold_row(&tt, &why, param_value_only_undriven(js, "/api/slorder", R[i].param, R[i].want), R[i].why);
+        const Probe row[] = { { R[i].row, tt, "/api/slorder", SESS_EXPLORE, why } };
         probes_append(tab, n, row, 1);
     }
 }
@@ -38735,6 +38767,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_insertrecord);
     PROBES_DOC(probes_parsecheckpoint);
     PROBES_DOC(probes_parseblock);
+    PROBES_DOC(probes_scriptload);
     PROBES_DOC(probes_callbackcheckpoint);
     PROBES_DOC(probes_fragrest);
     PROBES_DOC(probes_mixinrest);

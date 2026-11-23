@@ -12627,9 +12627,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    nothing runs; the failed element keeps its place against the scripts around it.
                    Named residual. Not covered: step 4 fires synchronously, but this queues an element task (the
                    listener list is the page's, so the dispatch needs a flow base, core/html/html_script.h), so the
-                   order between this `error` and anything queued in the same turn differs. Next diff builds: a
-                   step-machine entry to "execute the script element" that flow_step drives at the row, making step 4
-                   and step 8's `load` bare fires. Absence shows as: a page with `setTimeout(f,0)` beside a failing
+                   order between this `error` and anything queued in the same turn differs. Next diff builds: the
+                   fire as the row's frame, as step 8's `load` is (html_script_load_flow). Absence shows as: a page with `setTimeout(f,0)` beside a failing
                    `<script src>` observing `f` before `onerror`, where a browser runs `onerror` first. */
                 if (nu.arm == NEXT_SCRIPT_LOAD_FAILED) {
                     DCHECK(kind == DYN_SCRIPT_FAILED, "the failed-load rung was answered over a row of another kind");
@@ -13802,7 +13801,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
              * (flow.h). It is `is_program`, not `!is_call`, because an arm forked inside a module body has nothing
              * to restore: §4.12.1.1's module arm has no bracket (the compile site asserts the standard's "Assert:
              * document's currentScript attribute is null"). */
-            if (!report && (f->reporting || is_program) && flow_dyn_el(f))
+            if (!report && (f->reporting == 1 || is_program) && flow_dyn_el(f))
                 document_current_script_restore(doc_realm(flow_dyn_doc(f)), flow_dyn_el(f), JS_NULL);
         }
         JS_FlowFree(ctx, (JSValue *)flow_frame(f));
@@ -13817,6 +13816,19 @@ static int flow_step(JSContext *ctx, Flow *f) {
            Everything the `if (!flow_frame(f))` block above would do, step 8.3.2's microtask checkpoint first, is skipped
            while this frame lives, the order §8.1.4.4 states and the reason the report is a frame. */
         if (report) { flow_frame(f) = report; f->reporting = 1; return 0; }
+        /* §4.12.1.1 "execute the script element" step 8, "If el's from an external file is true, then fire an event
+           named load at el", once the classic arm's program and any report of it are over: the row's remaining
+           work, so the cursor advances at its completion. A row has an address exactly when its bytes came from
+           el's `src` (flow_dyn_url). A module row leaves at its evaluation above and is not reached here.
+           Named residual. Not covered: an external module script's `load`. Next diff builds: step 8 after the
+           module arm's run a module script, once its evaluation's synchronous part has returned. Absence shows as:
+           a `<script type=module src>`'s `onload` never called. */
+        if (f->reporting != FLOW_REPORTING_LOAD && (f->reporting || is_program) && flow_dyn_el(f) &&
+            flow_dyn_url(f) && flow_dyn_type(f) == SCRIPT_TYPE_CLASSIC) {
+            flow_frame(f) = html_script_load_flow(doc_realm(flow_dyn_doc(f)), flow_dyn_el(f));
+            f->reporting = FLOW_REPORTING_LOAD;
+            return 0;
+        }
         /* This script done, next: only when the frame that finished is this row's work, by the restore's predicate,
            read before `f->reporting` is cleared. The cursor names a row and a call is not one. A driven orphan's
            drive is assembled with its parent's cursor at `dyn_n` (the parent ran out of rows, which is why the

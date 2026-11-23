@@ -52,6 +52,7 @@ static JSAtom  g_atom_parser_doc = JS_ATOM_NULL;
 static int     g_id_set_async = -1;   /* the `async` setter's pool id — declared per AGENT, installed per REALM */
 /* §4.12.1.1's error arm, as a machine — registered per RUNTIME, like every other host step def. */
 static int     g_err_stepid = -1;
+static int     g_load_stepid = -1;   /* script_load_def's id in this agent's runtime */
 
 /* CONFIGURABLE AND WRITABLE for the reason custom_elements.c's slots are: the flag is written more than once
    over one element's life — the parse marks it, and §4.12.1.1 "Processing model"'s cloning steps write the
@@ -182,6 +183,80 @@ void html_script_queue_error(JSContext *ctx, lxb_dom_element_t *el)
     JS_FreeValue(ctx, fn);
 }
 
+/* ---- HTML §4.12.1.1 "execute the script element" step 8, for a script the flow's sequence ran ---------------
+ *
+ * "If el's from an external file is true, then fire an event named load at el." The program before it ended
+ * with §8.1.4.4's clean up after running script, whose step 3 performs a microtask checkpoint when the execution
+ * context stack is empty; a sequence row's program frame ends without one, so this frame performs it first. */
+#define SCRIPT_LOAD_STAGES(X) \
+    X(SLOAD_CHECKPOINT, "HTML §8.1.4.4 Calling scripts' clean up after running script step 3, after the program") \
+    X(SLOAD_FIRE, "HTML §4.12.1.1 Processing model, execute the script element step 8's fire of `load`")
+enum { SCRIPT_LOAD_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const script_load_steps[] = { SCRIPT_LOAD_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static int script_load_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    ScriptErrTask *s = stp;
+    JSValueConst element = step_arg(&s->hdr, 0);
+    int r;
+
+    STEP_DISPATCH(SCRIPT_LOAD_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(SLOAD_CHECKPOINT);
+    DCHECK(JS_IsUndefined(cb_result), "a script's load frame was entered at its checkpoint carrying a value");
+    r = step_checkpoint_run(ctx, &s->hdr);
+    if (r) return r;
+    {
+        int k;
+
+        s->started = 1;
+        s->fphase = 0;
+        s->ev = JS_UNDEFINED;
+        STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
+        /* DOM §2.2's defaults stand: it neither bubbles nor is cancelable. */
+        s->ev = event_new(ctx, "load", /*bubbles*/ false, /*cancelable*/ false);
+        if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; return JS_STEP_ABRUPT; }
+    }
+    STEP_GOTO(s->hdr.stage, SLOAD_FIRE, NULL);
+    STEP_JUMP(SLOAD_FIRE);
+
+    STEP_ARM(SLOAD_FIRE);
+    r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), element, s->ev, JS_UNDEFINED, cb_result, NULL,
+                              out_cb, out_argc);
+    if (r > 0) return r;   /* parked inside the dispatch: a listener is the page's code */
+    JS_FreeValue(ctx, s->ev);
+    s->ev = JS_UNDEFINED;
+    if (r < 0) return JS_STEP_ABRUPT;
+    return JS_STEP_DONE;
+}
+
+static const JSTrampStepDef script_load_def = {
+    sizeof(ScriptErrTask), script_load_step, NULL, 0,
+    .visit = script_err_visit,
+    .algorithm = "HTML §4.12.1.1 Processing model, execute the script element step 8",
+    .steps = script_load_steps,
+    .host_steps = 1   /* minted only as a sequence row's frame (html_script_load_flow) */
+};
+
+JSValue *html_script_load_flow(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue fn, elv;
+    JSValue *base;
+
+    DCHECK(el != NULL && g_load_stepid >= 0,
+           "a script's load frame was asked for no element, or before html_script_init registered its machine");
+    /* Minted in the element's realm, for html_script_queue_error's reason. */
+    fn = JS_NewCFunction2(ctx, NULL, "scriptElementLoad", 1, JS_CFUNC_step, g_load_stepid);
+    CHECK(!JS_IsException(fn), "HTML §4.12.1.1: a script's load frame callee could not be allocated");
+    elv = node_wrap(ctx, lxb_dom_interface_node(el));
+    CHECK(!JS_IsException(elv), "HTML §4.12.1.1: OOM wrapping the element its load event is fired at");
+    base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 1, (JSValueConst *)&elv, false);
+    JS_FreeValue(ctx, elv);
+    JS_FreeValue(ctx, fn);   /* JS_FlowNewCall dup'd the callee and the argument into the frame */
+    CHECK(base != NULL, "HTML §4.12.1.1: a script's load frame could not be allocated");
+    return base;
+}
+
 void html_script_init(JSContext *ctx)
 {
     DCHECK(g_atom_started == JS_ATOM_NULL, "html_script_init ran twice in one runtime — the slot key is a "
@@ -210,6 +285,8 @@ void html_script_init(JSContext *ctx)
     DCHECK(g_err_stepid < 0, "§4.12.1.1's error machine is already registered for this agent — a second id "
                              "would leave the first one's def reachable by an element task nobody re-queued");
     g_err_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &script_err_def);
+    DCHECK(g_load_stepid < 0, "§4.12.1.1's load machine is already registered for this agent");
+    g_load_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &script_load_def);
 }
 
 void html_script_free(JSRuntime *rt)
@@ -231,6 +308,7 @@ void html_script_free(JSRuntime *rt)
        a corpus host takes one down and brings another up per file — a stale id would have the next agent's
        first `<script src="">` queue a task against a def the previous runtime owned. */
     g_err_stepid = -1;
+    g_load_stepid = -1;
 }
 
 /* IS THIS NODE A `script` ELEMENT? The INTERNED TAG ID and the pair of namespaces a `script` can be in, which
@@ -1178,7 +1256,8 @@ enum {
     SX_RUN,        /* step 6's classic arm: the program is compiled, the bracket is open, the run is in flight */
     SX_IMPORTMAP,  /* step 6's importmap arm: the map's text is being parsed by a call of %JSON.parse% */
     SX_REPORT,     /* §8.1.4.4 "Calling scripts" step 8's third bullet, INSIDE the bracket step 4 will close */
-    SX_CLEANUP     /* §8.1.4.4's clean up after running script, step 3's checkpoint, inside the same bracket */
+    SX_CLEANUP,    /* §8.1.4.4's clean up after running script, step 3's checkpoint, inside the same bracket */
+    SX_LOAD        /* step 8: el is from an external file, and `load` is being fired at el */
 };
 
 void html_script_exec_init(ScriptExec *x)
@@ -1313,6 +1392,7 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
         DCHECK(JS_IsUndefined(in), "\"execute the script element\" resumed from its checkpoint carrying a value");
         goto cleanup;
     }
+    if (x->stage == SX_LOAD) goto load;
     /* HTML §13.2.7's "execute the pending parsing-blocking scripts", for the one script a parser holds: "If
        parser's Document has a style sheet that is blocking scripts or the script's ready to be parser-executed
        is false, then spin the event loop until …", and its result is ready when its fetch's reply has arrived
@@ -1554,7 +1634,33 @@ cleanup:
        empty: inside §4.12.1.1 execute the script element's classic arm, so before it sets currentScript back. */
     r = step_checkpoint_run(ctx, hdr);
     if (r) return r;
-    script_exec_finish(ctx, x);
+    /* Step 6's classic arm, step 4, then step 8: "If el's from an external file is true, then fire an event named
+       load at el." Only a pending parsing-blocking script holds an address here, and an import map is never one.
+       The fire is synchronous; DOM §2.2's defaults stand (it neither bubbles nor is cancelable). */
+    if (!JS_IsString(x->url)) {
+        script_exec_finish(ctx, x);
+        return 0;
+    }
+    document_current_script_restore(ctx, x->el, x->old);
+    x->old = JS_UNDEFINED;
+    x->ev = event_new(ctx, "load", /*bubbles*/ false, /*cancelable*/ false);
+    CHECK(!JS_IsException(x->ev), "HTML §4.12.1.1: OOM minting a script's load event");
+    x->fphase = 0;
+    x->stage = SX_LOAD;
+    in = JS_UNDEFINED;
+load:
+    {
+        JSValue elv = node_wrap(ctx, lxb_dom_interface_node(x->el));
+
+        CHECK(!JS_IsException(elv), "HTML §4.12.1.1: OOM wrapping the element its load event is fired at");
+        r = event_target_fire_run(ctx, &x->fphase, STEP_CB(x->fcb), elv, x->ev, JS_UNDEFINED, in, NULL, out_cb,
+                                  out_argc);
+        JS_FreeValue(ctx, elv);
+        if (r) return r;   /* parked inside the dispatch: a listener is the page's code */
+    }
+    JS_FreeValue(ctx, x->ev);
+    x->ev = JS_UNDEFINED;
+    script_exec_idle(ctx, x);
     return 0;
 }
 

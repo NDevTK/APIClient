@@ -170,6 +170,10 @@ typedef struct FlowAgent {
     uint8_t reporting;
 } FlowAgent;
 
+/* Flow's `reporting`: 1 while its frame is the row's §8.1.4.4 step 8 report (or an import map's registration),
+   FLOW_REPORTING_LOAD while it is the row's §4.12.1.1 step 8 `load`, 0 otherwise. */
+enum { FLOW_REPORTING_LOAD = 2 };
+
 /* The counters a path carries, each a function of the path: inherited whole at a fork and at an arrival on a
    snapshot, and written whole by the cold tier (cold.c's 'k' record). `X(type, name)` per counter.
    path_work: the work retired on the path since the baseline, charged with every step (flow_age_running); an arm
@@ -200,7 +204,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
     X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
-    X(int, reporting, 0, 1) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
+    X(int, reporting, 0, FLOW_REPORTING_LOAD) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
     X(int, path_pinned, 0, 1) \
@@ -669,7 +673,9 @@ typedef struct Flow {
      * throwing element), and a report frame that throws is an engine defect (§8.1.4.6 step 6's
      * error-reporting-mode flag). JS_FlowIsCall cannot answer it, since a driven orphan also holds a call root.
      * An inline `importmap` row's registration frame (core/loader/import_map.h's import_map_register_flow) is
-     * the row's remaining work in the same way, and reports its own error to rethrow.
+     * the row's remaining work in the same way, and reports its own error to rethrow. FLOW_REPORTING_LOAD is
+     * the frame after either: §4.12.1.1 "execute the script element" step 8's `load` at an element whose
+     * script came from an external file (core/html/html_script.h's html_script_load_flow).
      * Carried by a fork; not cold-tier state (a replay throws and owes the report again). */
     int   reporting;
     /* Is this flow's live frame a modelled close request's task (HTML §6.10.1 "Close requests")? Asked for
