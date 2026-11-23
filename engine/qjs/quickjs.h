@@ -4087,6 +4087,13 @@ typedef void JSFlowParkFreeFn(JSContext *ctx, void *opaque);
 /* Parking is the ENGINE's, never an embedder's: a park is a property of a suspended flow BASE, and a base is
    not a thing outside quickjs.c can hold. There is no JS_ParkFlow — what a host has is the drain below. */
 JS_EXTERN bool     JS_HasParkedFlow(JSRuntime *rt);
+/* Whether the pump has a member to resume: a parked member that does not spin (JS_STEP_SPIN). A member that spins
+   stays parked, and is cloned and carried with the set, but its task has stopped. JS_ParkedFlowSpins answers
+   whether a member spins on `key` (any key for 0); JS_EndParkedSpin ends the one spin named `key`, after which
+   the pump resumes that member in its order. */
+JS_EXTERN bool     JS_HasRunnableParkedFlow(JSRuntime *rt);
+JS_EXTERN bool     JS_ParkedFlowSpins(JSRuntime *rt, int64_t key);
+JS_EXTERN void     JS_EndParkedSpin(JSRuntime *rt, int64_t key);
 /* IS ANY JS ACTIVATION ON THIS THREAD RIGHT NOW — the runtime's current stack frame, exported because nothing
    outside the interpreter can otherwise tell engine code running BETWEEN a flow's tasks from engine code the
    page called into. A flow's own suspended-frame handle answers neither question: it is NULL while a queued
@@ -4098,7 +4105,8 @@ JS_EXTERN bool     JS_HasActivation(JSRuntime *rt);
    JS_EXCEPTION with the throw still live in the context for an abrupt one, which is JS_FlowResume's `pres`
    contract and deliberately the same one: a parked continuation IS a piece of a flow, so it completes the way a
    flow completes, and one contract read at two entries is what stops a host from handling only the entry it
-   happened to think of. Returns false (and writes JS_UNDEFINED) when nothing was parked.
+   happened to think of. Returns false (and writes JS_UNDEFINED) when no parked member is the pump's to
+   resume (JS_HasRunnableParkedFlow).
    IT IS A PARAMETER BECAUSE THE COMPLETION USED TO HAVE NOWHERE TO GO. `JSFlowParkFn` returns void, so every
    park site left its abrupt completion standing in `rt->current_exception` and relied on prose — "the pump's
    caller reads it from the context" — to name a reader that one host did not have. That slot is per-RUNTIME
@@ -4380,9 +4388,9 @@ JS_EXTERN const char *JS_FlowScriptForbidden(JSContext *ctx, JSValue *flow);
 JS_EXTERN const char *JS_ParkedFlowsScriptForbidden(JSContext *ctx);
 /* Whether a suspended flow is parked at a microtask checkpoint (JS_STEP_CHECKPOINT): its deepest anchor is a
    machine whose checkpoint request is outstanding. The host runs the flow's microtasks as jobs while it is, and
-   resumes it once none is queued. JS_ParkedFlowsAtCheckpoint answers it of the runtime's parked set: non-empty and
-   every member at a checkpoint, so that its next resume is the checkpoint's. JS_ResumeParkedFlow resumes a member
-   that is not at a checkpoint first, since such a member parked inside the checkpoint. */
+   resumes it once none is queued. JS_ParkedFlowsAtCheckpoint answers it of the runtime's parked set: the pump's next
+   member is the checkpoint's, every other member that does not spin being at it. JS_ResumeParkedFlow resumes a
+   member that is not at a checkpoint first, since such a member parked inside the checkpoint. */
 JS_EXTERN bool JS_FlowAtCheckpoint(JSValue *flow);
 JS_EXTERN bool JS_ParkedFlowsAtCheckpoint(JSRuntime *rt);
 /* ECMA-262 §9.6 Agents' Agent Record. JS_NewAgentRecord is HTML §8.1.2.1's create an agent, given canBlock; the

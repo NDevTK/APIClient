@@ -1952,6 +1952,19 @@ void engine_cancel_entry(JSContext *ctx, Flow *f, int slot) {
         if (g_sess_live) host_send_hand(ctx, e);
         g_host_terminated++;
     }
+    /* HTML §13.2.7's spin on a parsing-blocking script also ends when the parser's aborted is true, which is what
+       cancels its fetch (§7.5.11 step 2): the parse resumes and finds no park (html_script_exec_run's abort arm).
+       Named residual. Not covered: the spin's task is queued, so tasks queued before the abort run first; this
+       parse resumes at the pump's next turn, ahead of them. Next diff builds: the ended spin ordered by arrival
+       as NEXT_SPIN_END orders a landed one. Absence shows as: an aborted parse's pop-time steps running before a
+       timer task queued ahead of the abort. */
+    if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_PARSER_SCRIPT) {
+        int64_t key = pending_get_int(e, PEND_SLOT);
+
+        DCHECK(f == flow_running(), "a parsing-blocking script's park was cancelled on a flow not switched in — its "
+                                    "spinning parse is in the runtime's parked set only while the flow runs");
+        if (JS_ParkedFlowSpins(JS_GetRuntime(ctx), key)) JS_EndParkedSpin(JS_GetRuntime(ctx), key);
+    }
     JS_FreeValue(ctx, e);
     pending_remove(&f->pending, slot);
 }
@@ -3423,17 +3436,19 @@ const PolicyContainer *engine_document_policy(uint32_t doc)
     return document_policy(doc_realm(doc));
 }
 
-static int flow_parser_script_waits(const Flow *f, int64_t *due);
+static int flow_frame_parser_script_waits(JSContext *ctx, const Flow *f, int64_t *due);
+static int flow_task_parked(JSContext *ctx);
 
 /* A park that was a suspension (JS_TakeSuspension). A window agent cannot block (ECMA-262 §25.4.3.11
-   SuspendThisAgent), so the one machine that suspends here is a parse awaiting its pending parsing-blocking
-   script (engine_parser_script_take), whose wait the register states: the flow resumes it once that park's reply
-   lands (NEXT_AWAIT_PARSER_SCRIPT), and the record is not kept. */
+   SuspendThisAgent), so the one machine that suspends here is a document.write's parse awaiting its pending
+   parsing-blocking script inside the writing program (engine_parser_script_take), whose wait the register states:
+   the flow resumes the program once that park's reply lands (NEXT_AWAIT_PARSER_SCRIPT), and the record is not
+   kept. A load's parse spins instead (JS_STEP_SPIN), which takes no record. */
 static void engine_take_suspension(JSContext *ctx, const Flow *f)
 {
     JSValue susp = JS_TakeSuspension(JS_GetRuntime(ctx));
 
-    DCHECK(JS_IsUndefined(susp) || flow_parser_script_waits(f, &(int64_t){0}),
+    DCHECK(JS_IsUndefined(susp) || flow_frame_parser_script_waits(ctx, f, &(int64_t){0}),
            "an agent of this flow suspended on something other than a parsing-blocking script's park: an "
            "Atomics.wait's base is resumed only once JS_SuspensionWoken answers, which is the agent selection "
            "flow_select_agent's residual names, built with the flow's second agent");
@@ -5838,19 +5853,47 @@ int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply) {
     return 1;
 }
 
-/* Whether the running flow's parked continuation waits on a parsing-blocking script park that has not landed,
-   and that park's due point. */
-static int flow_parser_script_waits(const Flow *f, int64_t *due) {
+/* Whether the running flow's program frame waits on a parsing-blocking script park that has not landed, and that
+   park's due point: a document.write's parse suspended inside the program. A park a parked parse spins on
+   (JS_ParkedFlowSpins, keyed by the park's slot) is that parse's, never the frame's. */
+static int flow_frame_parser_script_waits(JSContext *ctx, const Flow *f, int64_t *due) {
+    JSRuntime *rt = JS_GetRuntime(ctx);
+
     for (int i = 0, n = pending_count(f->pending); i < n; i++) {
         JSValue e = pending_entry(f->pending, i);
         int hit = pending_get_int(e, PEND_KIND) == FLOW_PENDING_PARSER_SCRIPT &&
-                  (!pending_get_int(e, PEND_HAVE_VALUE) || pending_get_int(e, PEND_DUE) != 0);
+                  (!pending_get_int(e, PEND_HAVE_VALUE) || pending_get_int(e, PEND_DUE) != 0) &&
+                  !JS_ParkedFlowSpins(rt, pending_get_int(e, PEND_SLOT));
 
         if (hit) *due = pending_get_int(e, PEND_DUE);
         JS_FreeValue(pending_ctx(), e);
         if (hit) return 1;
     }
     return 0;
+}
+
+/* The arrival stamp of the oldest landed parsing-blocking script park a parked parse spins on, and its slot; 0
+   when there is none. HTML §8.1.7.3 spin the event loop step 6 queues the task that continues the parse once its
+   condition holds, so that task arrives when the reply lands (PEND_WORK_SEQ). A read. */
+static uint64_t flow_spin_landed_seq(JSContext *ctx, const Flow *f, int64_t *slot) {
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    uint64_t best = 0;
+
+    if (!JS_ParkedFlowSpins(rt, 0)) return 0;
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        int64_t k = pending_get_int(e, PEND_SLOT);
+        uint64_t seq = (uint64_t)pending_get_int(e, PEND_WORK_SEQ);
+        int hit = pending_get_int(e, PEND_KIND) == FLOW_PENDING_PARSER_SCRIPT && pending_get_int(e, PEND_HAVE_VALUE) &&
+                  pending_get_int(e, PEND_DUE) == 0 && JS_ParkedFlowSpins(rt, k);
+
+        JS_FreeValue(pending_ctx(), e);
+        if (!hit) continue;
+        DCHECK(seq != 0, "a landed parsing-blocking script park carries no arrival stamp — pending_land_due stamps "
+                         "every answered entry it lands");
+        if (best == 0 || seq < best) { best = seq; *slot = k; }
+    }
+    return best;
 }
 
 /* A fetch() reply whose bytes are JavaScript is a program: a fetch whose body is JavaScript is always fetched
@@ -5946,7 +5989,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
            homes of a park are asked (on the Flow while switched out, in the runtime's FIFO while switched in), as
            flow_answer_fork and flow_finish do. It catches a caller arriving with a continuation outstanding,
            which flow_step's resume arm exists to prevent. */
-        DCHECK(!JS_HasParkedFlow(JS_GetRuntime(ctx)) && f->parked == NULL,
+        DCHECK(!flow_task_parked(ctx) && f->parked == NULL,
                "a reply is about to be delivered while a settle from this flow's register is still parked — its "
                "reactions must be enqueued first; resume the parked continuations first (flow_step's resume arm)");
         /* Under this flow's own delta, because the delivery runs the page's code; flow_deliver asserts the same
@@ -7018,8 +7061,13 @@ static void engine_fork_finalize(JSContext *ctx, JSValue *clone) {
        answers under one token). A started operation's token travels too: a branch inside the answering program
        is a real peer timeline. */
     if (JS_FlowIsRunningBase(flow_frame(parent))) {
-        DCHECK(!JS_HasParkedFlow(JS_GetRuntime(ctx)),
-               "a flow's frame forked while parked continuations stand — the ladder resumes the parks first");
+        JSValue *unframed = NULL;
+
+        DCHECK(!flow_task_parked(ctx),
+               "a flow's frame forked while a parked continuation's task stands — the ladder resumes the parks first");
+        /* A parse spinning beside the frame, whose spin runs the frame's task, rides to the arm. */
+        if (JS_HasParkedFlow(JS_GetRuntime(ctx)))
+            flow_suspension_clone(ctx, parent, 0, 1, &unframed, &parked, "a frame's branch beside a spin");
     } else {
         flow_suspension_clone(ctx, parent, flow_frame(parent) != NULL, JS_HasParkedFlow(JS_GetRuntime(ctx)), &frame,
                               &parked, "a job's branch");
@@ -7077,6 +7125,13 @@ static int flow_answer_fork_at(const Flow *f) {
    ladder asks flow_agent_atomic once, before any fork rung (flow_next_unit_pass), and a flow standing inside an
    atomic operation resumes instead, so this asserts that answer. The other agents' bases and parks are cloned by
    flow_agents_fork, which asserts the same of each. `what` names the fork for the out-of-memory CHECK. */
+/* Whether the switched-in flow's task stands parked in the runtime: a parked continuation the pump resumes. A parse
+   spinning the event loop is parked too (JS_STEP_SPIN), and a fork clones it with the set (JS_HasParkedFlow), but
+   its task has stopped, so it is no call site a fork's question is asked at and it stands beside a frame. */
+static int flow_task_parked(JSContext *ctx) {
+    return JS_HasRunnableParkedFlow(JS_GetRuntime(ctx));
+}
+
 static void flow_suspension_clone(JSContext *ctx, const Flow *f, int in_program, int in_job, JSValue **pclone,
                                   void **pparked, const char *what) {
     DCHECKF(flow_agent_atomic(ctx, f) == NULL,
@@ -7112,13 +7167,12 @@ static void flow_answer_fork(JSContext *ctx, Flow *f, int i) {
         DCHECK(f->parked == NULL,
                "a flow holds parked continuations on its own slot while switched in — the switch hands the set to "
                "the runtime and clears the slot");
-        DCHECK(in_program || in_job,
+        DCHECK(in_program || flow_task_parked(ctx),
                "a flow holding a peer's second answer is suspended in neither home (no program frame, no parked "
                "continuation) — the call site the arm would resume is gone");
         /* And not both: a job runs only while the flow holds no frame, and flow_step's resume arm drains a parked
-           continuation before any program is compiled. If both ever hold, the arm needs both cloned, in the order
-           flow_step resumes them. */
-        DCHECK(!(in_program && in_job),
+           continuation before any program is compiled. A spinning parse beside a frame is cloned with it. */
+        DCHECK(!(in_program && flow_task_parked(ctx)),
                "a flow is suspended in both homes at once (a program frame and a parked continuation) — clone both "
                "onto the arm, in the order flow_step resumes them");
         /* A routed delivery is not refused: engine_sibling_assemble forks the delivery queue, so the arm, this
@@ -7223,9 +7277,9 @@ static void flow_answer_standby(JSContext *ctx, Flow *f, int i) {
                "a standby was forked with another flow switched in, or with parked continuations off the runtime");
         in_program = flow_frame(f) != NULL;
         in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
-        DCHECK(in_program != in_job,
+        DCHECK(in_program != flow_task_parked(ctx),
                "a flow holding a peer's answer is suspended in neither home or in both — the standby clones the one "
-               "call site the answer is read at");
+               "call site the answer is read at, and a spinning parse beside it");
         w = JS_ToCString(ctx, wv);
         CHECK(w != NULL, "engine: OOM reading the peer timeline a standby's parent takes");
         flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a peer answer's standby");
@@ -7260,9 +7314,9 @@ static void flow_leave_source_cut(JSContext *ctx, Flow *f) {
            "a cut was taken with another flow switched in, or with parked continuations off the runtime");
     in_program = flow_frame(f) != NULL;
     in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
-    DCHECK(in_program != in_job,
+    DCHECK(in_program != flow_task_parked(ctx),
            "a flow parked at a read for a cut is suspended in neither home or in both — the cut clones the one call "
-           "site the read is at");
+           "site the read is at, and a spinning parse beside it");
     flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a source read's cut");
     sib = engine_sibling_assemble(ctx, f, clone, parked,
                                   decide_fork_same_path("(an attacker source is about to be read for the first time "
@@ -7394,7 +7448,7 @@ static int flow_success_arm(JSContext *ctx, Flow *f, int i, int in_program, int 
    where `one_home` is set, not with both homes held at once. An atomic operation is the ladder's to wait for (flow_agent_atomic).
    A read, asked of the switched-in flow. */
 static int flow_fork_homes_open(JSContext *ctx, const Flow *f, int one_home) {
-    int in_program = flow_frame(f) != NULL, in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
+    int in_program = flow_frame(f) != NULL, in_job = flow_task_parked(ctx);
 
     return !f->in_compile && !(one_home && in_program && in_job);
 }
@@ -7573,7 +7627,7 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
         DCHECK(f->parked == NULL,
                "a flow holds parked continuations on its own slot while switched in — the switch hands the set to "
                "the runtime and clears the slot");
-        DCHECK(!(in_program && in_job),
+        DCHECK(!(in_program && flow_task_parked(ctx)),
                "a flow is suspended in both homes at once (a program frame and a parked continuation) — clone both "
                "onto the arm, in the order flow_step resumes them");
         /* No fork rung is taken while the selected agent stands inside an atomic operation (flow_next_unit_pass
@@ -11699,11 +11753,11 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
     int program_done = 0, program_ran = 1;
     /* A continuation parked at a microtask checkpoint waits for the agent's microtasks, as in flow_next_unit_pass. */
     const int at_ckpt = flow_job_microtask(f) > 0 &&
-                        (JS_HasParkedFlow(rt) ? JS_ParkedFlowsAtCheckpoint(rt)
+                        (JS_HasRunnableParkedFlow(rt) ? JS_ParkedFlowsAtCheckpoint(rt)
                                               : a->frame != NULL && JS_FlowAtCheckpoint(a->frame));
 
     DCHECK(f->cur_agent != 0 && a->realm != NULL, "the agent step ran for the window agent or an agent with no realm");
-    if (JS_HasParkedFlow(rt) && !at_ckpt) {
+    if (JS_HasRunnableParkedFlow(rt) && !at_ckpt) {
         g_step_unit = STEP_UNIT_AGENT_RESUME_PARKED;
         JS_ResumeParkedFlow(rt, &cv);
     } else if (at_ckpt) {
@@ -11818,14 +11872,18 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
 }
 
 /* What the row at the cursor lets this step do with the flow's own sequence (flow_step's row block): nothing
-   (the cursor is past the last row), wait for an external script's bytes (HTML §4.12.1.1 step 31's
-   parser-blocking wait), run step 4 of "execute the script element" for a failed load, or start a program. */
+   (the cursor is past the last row), wait for an external script's bytes or, for a member of the list of scripts
+   that will execute when the document has finished parsing, for its document's parse to stop (HTML §13.2.7's
+   execute the deferred scripts, which a parse spinning on a parsing-blocking script has not reached), run step 4
+   of "execute the script element" for a failed load, or start a program. */
 typedef enum { ROW_NONE, ROW_AWAITS, ROW_FAILED, ROW_COMPILES } RowClass;
 
 static RowClass flow_row_class(const Flow *f) {
     DynKind kind;
 
     if (f->script_i >= f->dyn_n) return ROW_NONE;
+    if (flow_row_parse_rank(f, f->script_i) == 1 && !document_parse_stopped(doc_realm(f->dyn_doc[f->script_i])))
+        return ROW_AWAITS;
     kind = flow_dyn_kind(f);
     return kind == DYN_SCRIPT_SRC ? ROW_AWAITS : kind == DYN_SCRIPT_FAILED ? ROW_FAILED : ROW_COMPILES;
 }
@@ -11840,7 +11898,7 @@ typedef enum {
     NEXT_LEAVE_STANDBY,
     NEXT_FORK_DECLINED,
     NEXT_FORK_REPLY_SUCCESS,
-    NEXT_AWAIT_PARSER_SCRIPT,   /* the parked parse waits on its pending parsing-blocking script's reply */
+    NEXT_AWAIT_PARSER_SCRIPT,   /* a document.write's parse waits, inside its program, on a parsing-blocking reply */
     NEXT_RESUME_PARKED,
     NEXT_RESUME_PROGRAM,
     NEXT_LINK_CONNECTED,
@@ -11852,6 +11910,7 @@ typedef enum {
     NEXT_PARSE_END,
     NEXT_TIMER_ARRIVED,
     NEXT_AWAIT_DUE_REPLY,       /* a reply's due point is reached and its bytes have not arrived */
+    NEXT_SPIN_END,              /* the task that continues a parse whose parsing-blocking reply has landed */
     NEXT_DEADLINE_RACE,         /* the deadline race is asked; its other answer is NEXT_DELIVER_REPLY */
     NEXT_DELIVER_REPLY,
     NEXT_SCRIPT_LOAD_FAILED,
@@ -11875,6 +11934,7 @@ typedef struct {
     int site_kind;              /* FLOW_SITE_CODE or FLOW_SITE_COMPILE when `site` names the unit's entry, else 0 */
     uint64_t site;
     int reply_next;             /* NEXT_TIMER_ARRIVED was chosen over the reply the next delivery takes */
+    int64_t spin_slot;          /* the park NEXT_SPIN_END's parse spins on */
 } FlowNextUnit;
 
 /* The ladder, read: which rung flow_step takes next for the switched-in flow `f`, and the code that unit enters.
@@ -11894,7 +11954,7 @@ typedef struct {
 static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry, int task_done) {
     FlowNextUnit nu = { .arm = NEXT_IDLE, .due = NEXT_DUE, .index = -1, .row = ROW_NONE };
     int stack_empty;
-    uint64_t deliv_seq, timer_seq;
+    uint64_t deliv_seq, timer_seq, spin_seq;
 
     DCHECK(flow_running() == f,
            "a flow's next unit was read while another flow was switched in — the runtime's parks and the applied "
@@ -11913,7 +11973,7 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     /* NO FORK RUNG WHILE THE SELECTED AGENT STANDS INSIDE AN ATOMIC OPERATION: the flow resumes it, and each such
        operation ends within its own work (flow_agent_atomic says where), after which the rung is due again. */
     if (flow_agent_atomic(ctx, f)) {
-        if (JS_HasParkedFlow(JS_GetRuntime(ctx))) nu.arm = NEXT_RESUME_PARKED;
+        if (JS_HasRunnableParkedFlow(JS_GetRuntime(ctx))) nu.arm = NEXT_RESUME_PARKED;
         else nu.arm = NEXT_RESUME_PROGRAM;
     }
     else if (source_cut_due(f)) nu.arm = NEXT_LEAVE_SOURCE_CUT;
@@ -11921,20 +11981,21 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     else if ((nu.index = flow_answer_standby_at(f)) >= 0) nu.arm = NEXT_LEAVE_STANDBY;
     else if ((nu.index = flow_decline_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_DECLINED;
     else if ((nu.index = flow_reply_success_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_REPLY_SUCCESS;
-    /* A parse suspended on its pending parsing-blocking script (engine_parser_script_take), parked or inside a
-       program's `document.write`, resumes once the park's reply has landed on this path; until then nothing else
-       of this flow runs.
-       Named residual. Not covered: HTML §13.2.7's "spin the event loop" runs other tasks (timers, other replies,
-       messages) while the script's fetch is outstanding; this flow runs none of them until the reply lands. Next
-       diff builds: the parse's await as a spin, the task rungs below asked while the parse stays parked. Absence
-       shows as: a timer an earlier inline script set with a zero delay firing after a slow parser-blocking script
-       has run, where a browser fires it while that script's bytes are in flight. */
-    else if ((JS_HasParkedFlow(JS_GetRuntime(ctx)) || flow_frame(f)) && flow_parser_script_waits(f, &(int64_t){0}))
+    /* A load's parse waiting on its pending parsing-blocking script spins the event loop (HTML §13.2.7's execute
+       the pending parsing-blocking scripts): it stays parked (JS_STEP_SPIN), the pump passes over it, and the
+       rungs below run this flow's other tasks until NEXT_SPIN_END continues it. A document.write's parse suspended
+       inside its program resumes once the park's reply has landed on this path; until then nothing else of this
+       flow runs.
+       Named residual. Not covered: the program's own wait is not a spin, so no other task of the flow runs while
+       a parsing-blocking script written by document.write is fetched. Next diff builds: §13.2.6.4.8's parser pause
+       flag, which returns from the write and leaves the script to the parse task (core/html/document_write.c).
+       Absence shows as: a zero-delay timer set before such a write firing after the written script has run. */
+    else if (flow_frame(f) && flow_frame_parser_script_waits(ctx, f, &(int64_t){0}))
         nu.arm = NEXT_AWAIT_PARSER_SCRIPT;
     /* A continuation parked at a microtask checkpoint (JS_STEP_CHECKPOINT: HTML §8.1.4.4 clean up after running
        script step 3 inside a task) is resumed once its microtasks have run; until then they are the next unit, and
        nothing a task would begin can be. */
-    else if (JS_HasParkedFlow(JS_GetRuntime(ctx)))
+    else if (JS_HasRunnableParkedFlow(JS_GetRuntime(ctx)))
         nu.arm = JS_ParkedFlowsAtCheckpoint(JS_GetRuntime(ctx)) && flow_job_microtask(f) ? NEXT_MICROTASK
                                                                                          : NEXT_RESUME_PARKED;
     else if (flow_frame(f))
@@ -11970,6 +12031,17 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     }
     deliv_seq = stack_empty ? flow_pending_ready_next_seq(f) : 0;
     timer_seq = stack_empty && g_timer_due_hook ? g_timer_due_hook(ctx) : 0;
+    spin_seq = stack_empty ? flow_spin_landed_seq(ctx, f, &nu.spin_slot) : 0;
+    /* The spin's continuation is a networking task, ordered by arrival against the queued tasks, the reply the
+       delivery would take, a due timer task and the row at the cursor. */
+    if (spin_seq != 0 && !flow_task_precedes(f, spin_seq) && (deliv_seq == 0 || spin_seq < deliv_seq)) {
+        RowClass row = flow_row_class(f);
+
+        if (!(row == ROW_COMPILES && f->dyn_run[f->script_i] < spin_seq)) {
+            nu.arm = engine_timer_turn_due(f, timer_seq, spin_seq) ? NEXT_TIMER_ARRIVED : NEXT_SPIN_END;
+            return nu;
+        }
+    }
     if (deliv_seq != 0 && !flow_task_precedes(f, deliv_seq) && !flow_reply_held(f)) {
         nu.arm = engine_timer_turn_due(f, timer_seq, deliv_seq) ? NEXT_TIMER_ARRIVED
                : !flow_blocked(f) && g_deadline_pending_hook && g_deadline_pending_hook(ctx) ? NEXT_DEADLINE_RACE
@@ -12056,6 +12128,26 @@ static long g_pick_fresh[5][2];
 void engine_pick_fresh(long out[5][2]) {
     DCHECK(out != NULL, "the pick-freshness census was asked for with nowhere to put it");
     memcpy(out, g_pick_fresh, sizeof g_pick_fresh);
+}
+
+/* The pump's next parked continuation of the switched-in flow `f`, resumed for one leg, and the step's verdict. */
+static int flow_resume_parked(JSContext *ctx, Flow *f) {
+    JSValue pcv = JS_UNDEFINED;
+
+    if (JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv)) {
+        engine_take_suspension(ctx, f);
+        if (JS_IsException(pcv)) {
+            JSValue e = JS_GetException(ctx);
+            result_page_error_value(ctx, e);
+            JS_FreeValue(ctx, e);
+        }
+        JS_FreeValue(ctx, pcv);
+        return flow_blocked(f) ? FLOW_STEP_OWED : 0;
+    }
+    JS_FreeValue(ctx, pcv);
+    DFAIL("the ladder read a parked continuation the resume did not find — JS_HasRunnableParkedFlow and "
+          "JS_ResumeParkedFlow ask one queue");
+    return 0;
 }
 
 /* The programs are the flow's own rows (`f->dyn`), so this takes no inventory. */
@@ -12154,12 +12246,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
         /* …and the success arm of a reply whose status is not ok, before that reply is delivered. */
         if (!turn_task_done) g_step_unit = STEP_UNIT_FORK_REPLY_SUCCESS;
         if (nu.arm == NEXT_FORK_REPLY_SUCCESS) { flow_reply_success_fork(ctx, f, nu.index); return 0; }
-        /* The parked parse's await: its clock moves to the reply's due point, and past it the flow waits on the
-           host, which lands the reply at a later step's entry. */
+        /* A document.write's parse awaiting its script inside the program: its clock moves to the reply's due point,
+           and past it the flow waits on the host, which lands the reply at a later step's entry. */
         if (nu.arm == NEXT_AWAIT_PARSER_SCRIPT) {
             int64_t due = 0, now = engine_reply_clock(f);
 
-            (void)flow_parser_script_waits(f, &due);
+            (void)flow_frame_parser_script_waits(ctx, f, &due);
             if (due > now) {
                 engine_reply_wait(f, due - now);
                 g_step_unit = STEP_UNIT_PARSER_SCRIPT_CLOCK_MOVE;
@@ -12187,27 +12279,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
            park), and an uncaught throw from it must be recorded as this page's error (§8.1.4.6 Runtime script
            errors' "report an exception", the hook scripts and jobs use) and taken out of the per-runtime
            `rt->current_exception` before another flow's evaluation finds it. */
-        DCHECK(!f->in_compile || !JS_HasParkedFlow(JS_GetRuntime(ctx)),
+        DCHECK(!f->in_compile || !flow_task_parked(ctx),
                "a flow stands inside its row's compile and holds a parked continuation — no job runs inside a "
                "compile (flow_run_one_job), so the continuation parked before the compile began, when the compile "
                "arm below could not have been reached");
-        if (nu.arm == NEXT_RESUME_PARKED) {
-            JSValue pcv = JS_UNDEFINED;
-            if (JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv)) {
-                engine_take_suspension(ctx, f);
-                if (JS_IsException(pcv)) {
-                    JSValue e = JS_GetException(ctx);
-                    result_page_error_value(ctx, e);
-                    JS_FreeValue(ctx, e);
-                }
-                JS_FreeValue(ctx, pcv);
-                return flow_blocked(f) ? FLOW_STEP_OWED : 0;
-            }
-            JS_FreeValue(ctx, pcv);
-            DFAIL("the ladder read a parked continuation the resume did not find — JS_HasParkedFlow and "
-                  "JS_ResumeParkedFlow ask one queue");
-            return 0;
-        }
+        if (nu.arm == NEXT_RESUME_PARKED) return flow_resume_parked(ctx, f);
         /* The microtask checkpoint: HTML §8.1.4.4 Calling scripts' clean up after running script step 3, after a
            task (flow_checkpoint_due, before the next program and not after the last one) or inside one while its
            continuation waits parked at JS_STEP_CHECKPOINT (flow_next_unit_pass). Either way it belongs to the task
@@ -12381,6 +12457,16 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_AWAIT_DUE_REPLY;
                 return FLOW_STEP_OWED;
             }
+            /* HTML §8.1.7.3 spin the event loop step 6's task for a parse whose parsing-blocking reply has landed:
+               "replace the JavaScript execution context stack with old stack", the parse's parked continuation,
+               and perform the steps after the spin, which take the reply (engine_parser_script_take). */
+            if (nu.arm == NEXT_SPIN_END) {
+                DCHECK(!JS_HasRunnableParkedFlow(JS_GetRuntime(ctx)),
+                       "a spin's task began while another parked continuation's task is in progress");
+                JS_EndParkedSpin(JS_GetRuntime(ctx), nu.spin_slot);
+                g_step_unit = STEP_UNIT_SPIN_END;
+                return flow_resume_parked(ctx, f);
+            }
             /* The timer source's due task, older than the reply or task this step would take (timer_stamp_due's
                arrival, compared by flow_next_unit), fires without moving the clock. Older than a reply, it is
                ordered by the stamps only where that reply's arrival cannot precede its deadline: the race below
@@ -12456,6 +12542,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 DCHECK(script_type_is_sequenced(stype),
                        "a row of this flow's script sequence carries a type no sequence holds — every row is "
                        "classic, module or an inline import map");
+                /* A member of the list of scripts that will execute when the document has finished parsing,
+                   held while its document's parse spins (flow_row_class): the cursor stays and the ladder below is
+                   asked, as for a row awaiting its bytes. */
+                if (kind != DYN_SCRIPT_SRC && flow_row_class(f) == ROW_AWAITS) seq_awaits = 1;
                 if (kind == DYN_SCRIPT_SRC) {
                     /* An external script of some document of this agent, at its position. The row holds its address
                        (§4.12.1.1's encoding-parsed url, never the raw attribute, which the host would resolve
@@ -16164,7 +16254,7 @@ Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const stru
     }
     in_program = flow_frame(standby) != NULL;
     in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
-    DCHECK(in_program != in_job, "a snapshot is suspended in neither home or in both");
+    DCHECK(in_program != flow_task_parked(ctx), "a snapshot is suspended in neither home or in both");
     /* A standby is held at an attacker source's read, and no atomic operation runs page code, so a snapshot never
        stands inside one; the clone asserts it. */
     flow_suspension_clone(ctx, standby, in_program, in_job, &clone, &parked, "a candidate's arm off a snapshot");
@@ -17243,7 +17333,7 @@ static int engine_sched_slice(void) {
             /* Whether the pick went to a member standing at a site no quantum has been charged to, by where its
                quantum resumes (solver/engine.h's engine_pick_fresh). A report: nothing reads it to decide. */
             {
-                int cls = flow_frame(cur) ? 2 : JS_HasParkedFlow(JS_GetRuntime(ctx)) ? 3
+                int cls = flow_frame(cur) ? 2 : flow_task_parked(ctx) ? 3
                         : flow_job_microtask(cur) ? 4 : cur->next_arm1 == (int)NEXT_START_PROGRAM + 1 ? 0 : 1;
 
                 g_pick_fresh[cls][1]++;
@@ -17317,13 +17407,13 @@ static int engine_sched_slice(void) {
              * would deactivate a transaction under a member suspended between §4.5's "is the transaction active"
              * check and the step that places its request, which core/indexeddb/idb_object_store.c's
              * os_active_across_suspension aborts on. Running these steps more often is free; running them earlier
-             * is not. `JS_HasParkedFlow` is asked of the runtime because the flow is switched in here and the queue
+             * is not. `flow_task_parked` is asked of the runtime because the flow is switched in here and the queue
              * is its own (JS_TakeParkedFlows/JS_PutParkedFlows carry it across a switch). */
             /* The emptying itself, read once: this checkpoint, the notify below and the visit credit further down
                ask the identical three-term question, and what may differ between them is what they do, never what
                "this flow's turn ended" means. */
             /* Whose turn this is, asserted before the first line that reads the answer as `cur`'s. Two of the three
-             * terms below are per-flow fields; the middle one, `JS_HasParkedFlow`, asks the runtime, which under an
+             * terms below are per-flow fields; the middle one, `flow_task_parked`, asks the runtime, which under an
              * interleaving host holds only the switched-in flow's parked continuations (flow_switch_out's
              * JS_TakeParkedFlows moves the set onto `Flow::parked`; flow_switch_in's JS_PutParkedFlows puts it
              * back, asserting the runtime was empty). So it is a fact about `cur` only while `cur` holds the
@@ -17343,12 +17433,12 @@ static int engine_sched_slice(void) {
                    "checkpoint, notify, visit credit and aging charge below all read the switched-in flow");
             /* And which clause answered, recorded where it is decided: the same conjunction in the same order (a
                live frame, the runtime's parked slot, a checkpoint still owed), written as an if/else so the refusing
-               clause has a name. Short-circuiting is preserved, so `JS_HasParkedFlow` is not asked of a member
+               clause has a name. Short-circuiting is preserved, so `flow_task_parked` is not asked of a member
                holding a frame, and `unit_ended` is derived from the ladder. One arm per turn, so a partition (see
                g_unit_mid_program). */
             int unit_ended;
             if (flow_frame(cur))                                { g_unit_mid_program++;     unit_ended = 0; }
-            else if (JS_HasParkedFlow(JS_GetRuntime(ctx))) { g_unit_parked++;          unit_ended = 0; }
+            else if (flow_task_parked(ctx))                 { g_unit_parked++;          unit_ended = 0; }
             else if (flow_job_microtask(cur))              { g_unit_checkpoint_owed++; unit_ended = 0; }
             else                                             unit_ended = 1;
 

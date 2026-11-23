@@ -18,6 +18,7 @@
 #include "core/dom/element.h"    /* §4.12.1.1's children changed steps are RECORDED for the ONE drain that can run them */
 #include "core/dom/document.h"   /* which DOCUMENT this program belongs to: the realm it is compiled in */
 #include "core/dom/document_current_script.h"   /* "execute the script element" step 6's classic arm, steps 1-2 and 4 */
+#include "core/dom/render_blocking.h"   /* step 35's "Block rendering on el" and "execute the script element" step 3 */
 #include "core/frame/policy_container.h"   /* §4.12.1.1 step 21's inline check, asked of the NODE DOCUMENT's policy */
 #include "core/events/report_exception.h"       /* §8.1.4.4 "Calling scripts" step 8's third bullet */
 #include "core/events/event.h"           /* §4.12.1.1's error arm dispatches an Event, so it MINTS one */
@@ -955,18 +956,16 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
            element no parser touched. */
         if (sched == SCRIPT_SCHED_ASAP) engine_pending_script_url(ctx, u, st, el, parser_inserted);
         else if (sched == SCRIPT_SCHED_PARSER_BLOCKING) {
-            /* Step 35's last arm, "Set el's parser document's pending parsing-blocking script to el": the parser
-               that prepared it executes it once its result is ready (HTML §13.2.7's "execute the pending
-               parsing-blocking scripts"), before its next input character, so it is reported to that parser as
-               the inline run is and its fetch (step 33) is parked for it here.
-               Named residual. Not covered: the arm's "Block rendering on el" and "execute the script element"
-               step 3's unblock. Next diff builds: both through core/dom/render_blocking.h at this arm and at
-               the execution. Absence shows as: a rendering opportunity painting the document while a
-               parser-blocking script's fetch is outstanding. */
+            /* Step 35's last arm, "Set el's parser document's pending parsing-blocking script to el. Block
+               rendering on el.": the parser that prepared it executes it once its result is ready (HTML §13.2.7's
+               "execute the pending parsing-blocking scripts"), before its next input character, so it is reported
+               to that parser as the inline run is and its fetch (step 33) is parked for it here. The parser's own
+               act stands at el (§3.1.6's allows adding render-blocking elements). */
             DCHECK(parser_inserted && st == SCRIPT_TYPE_CLASSIC,
                    "a script that is not a parser-inserted classic script was scheduled as its parser document's "
                    "pending parsing-blocking script — step 35 reaches that arm only past `defer`, `module` and "
                    "\"not parser-inserted\"");
+            render_blocking_block(el, lxb_dom_interface_node(el));
             imm->slot = engine_park_parser_script(ctx, u, el);
             imm->url = u;
             imm->el = el;
@@ -1311,8 +1310,11 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
     /* HTML §13.2.7's "execute the pending parsing-blocking scripts", for the one script a parser holds: "If
        parser's Document has a style sheet that is blocking scripts or the script's ready to be parser-executed
        is false, then spin the event loop until …", and its result is ready when its fetch's reply has arrived
-       (§8.1.4.2 "fetch a classic script"). The wait is a suspension the flow lifts when the park lands
-       (solver/engine.h's engine_parser_script_take); this engine loads no style sheet that blocks scripts. */
+       (§8.1.4.2 "fetch a classic script"). A load's parse task stands on an empty execution context stack, so it
+       spins (step_spin_run, keyed by the park's slot), and the scheduler ends the spin as a task once the park
+       lands (solver/engine.h's engine_parser_script_take); this engine loads no style sheet that blocks scripts.
+       A document.write's parse stands inside the writing program, and suspends there instead (the residual at
+       solver/engine.c's NEXT_AWAIT_PARSER_SCRIPT). */
     if (x->stage == SX_FETCH) {
         JSValue reply;
         int taken;
@@ -1320,12 +1322,18 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
         DCHECK(JS_IsUndefined(in), "a parsing-blocking script's wait was re-entered carrying a value");
         taken = engine_parser_script_take(ctx, x->slot, &reply);
         if (taken == 0) {
-            JSValue rec = JS_NewSuspension(ctx, INFINITY);
+            JSValue rec;
 
+            if (step_stack_empty_under(ctx, hdr)) return step_spin_run(ctx, hdr, x->slot);
+            rec = JS_NewSuspension(ctx, INFINITY);
             r = step_suspend_run(ctx, hdr, rec);
             JS_FreeValue(ctx, rec);
             return r;
         }
+        /* "execute the script element" step 3, "Unblock rendering on el", which an aborted parser performs too
+           (§13.2.7's abort a parser: "If the parser's Document's pending parsing-blocking script is non-null,
+           then unblock rendering on it"). */
+        render_blocking_unblock(x->el);
         /* "If parser's aborted is true: … Return." HTML §7.5.11 "Aborting a document load" step 2 cancelled the
            fetch with the parser, so nothing runs. */
         if (taken < 0) {

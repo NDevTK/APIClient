@@ -724,6 +724,9 @@ typedef struct JSStepHdr {
     /* step_checkpoint_run's own cursor: 1 from the checkpoint request until the machine is re-entered after it,
        so a parked chain whose deepest anchor holds 1 is one parked at a microtask checkpoint (JS_FlowAtCheckpoint). */
     uint8_t ckpt_phase;
+    /* step_spin_run's key while the machine spins the event loop, 0 otherwise: the pump does not resume a base
+       whose deepest anchor holds one (JS_ParkedFlowSpins) until the host ends that spin (JS_EndParkedSpin). */
+    int64_t spin_key;
     /* An OPCODE-driven machine whose operation yields NOTHING — an object spread mutates its target in place, the
        way a property write does. The DONE path otherwise always leaves exactly one value on the operand stack, and
        an opcode's COMPILED stack has no slot for it (unlike a call site, whose callee slot is the result slot). */
@@ -1052,6 +1055,16 @@ JS_EXTERN int step_suspend_run(JSContext *ctx, JSStepHdr *h, JSValueConst rec);
    that a microtask is queued. Returns JS_STEP_CHECKPOINT (the caller returns it) or 0 when there is nothing to
    perform or it has been performed; the cursor is the header's `ckpt_phase`. */
 JS_EXTERN int step_checkpoint_run(JSContext *ctx, JSStepHdr *h);
+/* "Spin the event loop until a condition the host decides." HTML §8.1.7.3's spin the event loop, asked by a host
+   machine standing on an empty execution context stack (asserted): the driver parks the flow at the machine, the
+   pump resumes the flow's other parked members and the host runs its other tasks, and the machine is re-entered
+   at the same stage with JS_UNDEFINED once the host ends the spin named `key` (non-zero; JS_EndParkedSpin).
+   Returns JS_STEP_SPIN, which the machine returns. */
+#define JS_STEP_SPIN 27
+JS_EXTERN int step_spin_run(JSContext *ctx, JSStepHdr *h, int64_t key);
+/* Whether the execution context stack under the running machine `h` is empty, the condition step_checkpoint_run
+   and step_spin_run ask (HTML §8.1.4.4 clean up after running script step 3). */
+JS_EXTERN bool step_stack_empty_under(JSContext *ctx, const JSStepHdr *h);
 
 /* The machine's own arguments, borrowed. Out-of-range reads undefined, which is what the IDL's optional
    arguments mean at this level. */

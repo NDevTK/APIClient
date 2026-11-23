@@ -20989,9 +20989,14 @@ TF_UNIT void probes_childremoverest(const char *js, Probe *tab, int *n) {
    every value Chrome 153.0.8010.12's. `key` is in the root document; the XML page is its iframe's. */
 TF_UNIT void probes_parseblock(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *at, *quoted, *key, *param, *want, *why; } R[] = {
-        { "parseblock-order", "/api/pborder", "\"/api/pborder\"", "/api/pborder", "seq", "I1.B.I2.F.I3.D.L",
-          "HTML §13.2.7's execute the pending parsing-blocking scripts runs each blocking script (B, F) before the "
-          "parser reads on, and execute the deferred scripts runs D after the parse and before DOMContentLoaded" },
+        { "parseblock-order", "/api/pborder", "\"/api/pborder\"", "/api/pborder", "seq", "I1.T.B.I2.F.I3.D.L",
+          "HTML §13.2.7's execute the pending parsing-blocking scripts spins the event loop (T) and runs each "
+          "blocking script (B, F) before the parser reads on, and execute the deferred scripts runs D after the "
+          "parse and before DOMContentLoaded" },
+        { "parseblock-spin", "/api/pbspin", "\"/api/pbspin\"", "/api/pbspin", "g", "undefined",
+          "a timer an inline script queued did not run while the parse spun on the parsing-blocking script after it" },
+        { "parseblock-spin-markup", "/api/pbspin", "\"/api/pbspin\"", "/api/pbspin", "after", "absent",
+          "a task the spin ran saw markup the parser had not reached" },
         { "parseblock-global", "/api/pbglobal", "\"/api/pbglobal\"", "/api/pbglobal", "g", "number",
           "the inline script after a parsing-blocking script did not see the global that script defined" },
         { "parseblock-current-script", "/api/pbglobal", "\"/api/pbglobal\"", "/api/pbglobal", "cs", "/chunk/pbslow.js",

@@ -27840,25 +27840,72 @@ static bool js_base_at_checkpoint(const JSAsyncFunctionState *b)
     return t != NULL && t->cont_kind == CONT_STEP_YIELD && ((const JSStepHdr *)t->cont_state)->ckpt_phase != 0;
 }
 
-/* The member the pump resumes next: the oldest that is not at a microtask checkpoint, else the oldest. Every member
-   parked after a checkpoint park is part of that checkpoint (a microtask job, which runs only while the checkpoint
-   park waits), so it completes before the checkpoint does; and there is at most one checkpoint park, since its
-   request is made only by a task's steps and a task cannot begin during a checkpoint. */
+/* The spin key `b`'s deepest anchor holds (step_spin_run), 0 when it does not spin. */
+static int64_t js_base_spin_key(const JSAsyncFunctionState *b)
+{
+    const TrampFrame *t = b->tramp_top;
+
+    return t != NULL && t->cont_kind == CONT_STEP_YIELD ? ((const JSStepHdr *)t->cont_state)->spin_key : 0;
+}
+
+/* The member the pump resumes next, NULL when every member spins: of those that do not spin, the oldest that is
+   not at a microtask checkpoint, else the checkpoint's. Every member parked after a checkpoint park is part of that
+   checkpoint (a microtask job, which runs only while the checkpoint park waits), so it completes before the
+   checkpoint does; and there is at most one checkpoint park, since its request is made only by a task's steps and a
+   task cannot begin during a checkpoint. A spinning member's task has stopped (HTML §8.1.7.3 spin the event loop
+   step 7), so it is no part of the order until the host ends its spin. */
 static JSAsyncFunctionState *js_parked_flow_next(JSRuntime *rt)
 {
     struct list_head *el;
-    JSAsyncFunctionState *first = list_entry(rt->parked_flows.next, JSAsyncFunctionState, park_link);
+    JSAsyncFunctionState *ckpt = NULL;
     int at = 0;
 
     list_for_each(el, &rt->parked_flows) {
         JSAsyncFunctionState *b = list_entry(el, JSAsyncFunctionState, park_link);
 
+        if (js_base_spin_key(b) != 0) continue;
         if (!js_base_at_checkpoint(b)) return b;
+        if (ckpt == NULL) ckpt = b;
         at++;
     }
-    DCHECK(at == 1, "more than one parked continuation stands at a microtask checkpoint — a checkpoint is asked only "
+    DCHECK(at <= 1, "more than one parked continuation stands at a microtask checkpoint — a checkpoint is asked only "
                     "by a task's steps (JSTrampStepDef.host_steps), and no task begins while one is performed");
-    return first;
+    return ckpt;
+}
+
+bool JS_HasRunnableParkedFlow(JSRuntime *rt)
+{
+    return !list_empty(&rt->parked_flows) && js_parked_flow_next(rt) != NULL;
+}
+
+bool JS_ParkedFlowSpins(JSRuntime *rt, int64_t key)
+{
+    struct list_head *el;
+
+    list_for_each(el, &rt->parked_flows) {
+        int64_t k = js_base_spin_key(list_entry(el, JSAsyncFunctionState, park_link));
+
+        if (k != 0 && (key == 0 || k == key)) return true;
+    }
+    return false;
+}
+
+void JS_EndParkedSpin(JSRuntime *rt, int64_t key)
+{
+    struct list_head *el;
+    int ended = 0;
+
+    DCHECK(key != 0, "a spin was ended by no key");
+    list_for_each(el, &rt->parked_flows) {
+        JSAsyncFunctionState *b = list_entry(el, JSAsyncFunctionState, park_link);
+
+        if (js_base_spin_key(b) == key) {
+            ((JSStepHdr *)((const TrampFrame *)b->tramp_top)->cont_state)->spin_key = 0;
+            ended++;
+        }
+    }
+    DCHECKF(ended == 1, "the spin named %lld was ended over %d parked members — a key names one host wait, and the "
+                        "host ends only a spin JS_ParkedFlowSpins answered", (long long)key, ended);
 }
 
 bool JS_FlowAtCheckpoint(JSValue *flow)
@@ -27869,7 +27916,9 @@ bool JS_FlowAtCheckpoint(JSValue *flow)
 
 bool JS_ParkedFlowsAtCheckpoint(JSRuntime *rt)
 {
-    return !list_empty(&rt->parked_flows) && js_base_at_checkpoint(js_parked_flow_next(rt));
+    JSAsyncFunctionState *b = list_empty(&rt->parked_flows) ? NULL : js_parked_flow_next(rt);
+
+    return b != NULL && js_base_at_checkpoint(b);
 }
 
 /* One parked continuation per call, oldest first, and the caller's `while` drains the rest: two continuations
@@ -27887,8 +27936,7 @@ bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres) {
     DCHECK(pres != NULL, "JS_ResumeParkedFlow: the completion of a parked continuation is part of the "
                          "completion — the caller must take it, exactly as JS_FlowResume's caller must");
     *pres = JS_UNDEFINED;
-    if (list_empty(&rt->parked_flows)) return false;
-    base = js_parked_flow_next(rt);
+    if (list_empty(&rt->parked_flows) || (base = js_parked_flow_next(rt)) == NULL) return false;
     /* THE RECORD IS THE BASE'S, SO IT IS READ OFF THE BASE THE QUEUE NAMED — never off a second copy. The old
        slot could disagree with the flow it belonged to and nothing could tell; here the link and the record
        are one allocation, and a member whose record is empty is a base that was queued by something other
@@ -32801,6 +32849,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            "a microtask checkpoint was requested outside a flow base, or by a machine whose "
                            "checkpoint cursor is not raised — only step_checkpoint_run returns this code, and only "
                            "for the running machine of an outermost call root");
+                    ret_val = JS_UNDEFINED;
+                    goto do_step_park;
+                }
+                if (st == JS_STEP_SPIN) {
+                    /* SPIN: step_spin_run found the stack under the machine empty, so the flow parks here and the
+                       pump passes over this anchor until the host ends its spin (JS_EndParkedSpin). */
+                    DCHECK(gen_state != NULL && gen_state == g_flow_base_gen && h->spin_key != 0,
+                           "a spin was requested outside a flow base, or by a machine holding no spin key — only "
+                           "step_spin_run returns this code, and only for the running machine of an outermost call "
+                           "root");
                     ret_val = JS_UNDEFINED;
                     goto do_step_park;
                 }
@@ -52802,6 +52860,24 @@ int step_checkpoint_run(JSContext *ctx, JSStepHdr *h)
     if (!g_flow_control.checkpoint_due(ctx)) return 0;
     h->ckpt_phase = 1;
     return JS_STEP_CHECKPOINT;
+}
+
+bool step_stack_empty_under(JSContext *ctx, const JSStepHdr *h)
+{
+    DCHECK(h != NULL && h == g_step_running, "the stack under a machine that is not the one running was asked of");
+    return js_context_stack_empty_under(ctx->rt, h);
+}
+
+int step_spin_run(JSContext *ctx, JSStepHdr *h, int64_t key)
+{
+    DCHECK(h != NULL && h == g_step_running && key != 0 && h->spin_key == 0,
+           "a spin was asked for a machine that is not the one running, with no key, or while it already spins — "
+           "the host ends a spin before the pump re-enters its machine");
+    DCHECK(js_context_stack_empty_under(ctx->rt, h),
+           "a spin was asked over a non-empty execution context stack — HTML §8.1.7.3's spin empties the stack and "
+           "restores it at its end, which a base standing under another activation cannot do");
+    h->spin_key = key;
+    return JS_STEP_SPIN;
 }
 
 

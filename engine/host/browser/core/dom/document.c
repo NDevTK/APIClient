@@ -3108,7 +3108,7 @@ static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint3
  * parse has not stopped while either parser stands: the load's (core/loader/document_parse_task.h, raised at the
  * open and lowered at §13.2.7) or §8.4.1's script-created one. Both are this timeline's records; lexbor's parser
  * state is not, since it holds whichever arm wrote last. A realm with no Document record cannot be mid-parse. */
-static bool document_parse_ended(JSContext *realm)
+bool document_parse_stopped(JSContext *realm)
 {
     const Document *d = doc_of(realm);
 
@@ -3131,7 +3131,7 @@ static JSContext *document_parse_end_owed(JSContext *ctx)
         JSValue proxy = JS_GetPropertyUint32(ctx, docs, i);
         JSContext *realm = window_proxy_realm(ctx, proxy);
 
-        if (document_readiness(realm) == 0 && document_parse_ended(realm))
+        if (document_readiness(realm) == 0 && document_parse_stopped(realm))
             owed = realm;
         JS_FreeValue(ctx, proxy);
     }
