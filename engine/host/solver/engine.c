@@ -8468,10 +8468,9 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    span and retires nothing on the flow's clock, as a memo answer retires nothing: a member the cold tier rebuilt is
    handed its body by a route and never walks, and the two must reach its moves at the same path work. Its charge
    still offers the host its turn.
-   Named residual. Not covered: a dead closure of this timeline the collector has not freed is still seen, and a
-   walk that exits early on a preferred candidate stops where the runtime-wide take counts place it. Next diff
-   builds: the index pruned at a closure's death on this path, and the per-script quota as this path's takes.
-   Absence shows as: two slice twins of one member of a drained document taking different bodies at one ask. */
+   Named residual. Not covered: a dead closure of this timeline the collector has not freed is still seen. Next diff
+   builds: the index pruned at a closure's death on this path. Absence shows as: two slice twins of one member of a
+   drained document taking different bodies at one ask. */
 static int engine_orphan_take(JSContext *ctx, Flow *f) {
     OrphanTake t = { JS_UNDEFINED, 0, 0 };
     const uint64_t unit = rest_unit_items(REST_UNIT_ORPHAN_ENTRIES);

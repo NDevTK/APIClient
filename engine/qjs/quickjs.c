@@ -551,40 +551,19 @@ struct JSRuntime {
     uint64_t orphan_walks_open;     /* …begun and neither ended nor freed, a gauge */
     uint64_t orphan_walks_full;
     uint64_t orphan_walk_full_candidates;
-    /* HOW MANY TAKES EACH SCRIPT HAS ALREADY HAD, AND THE QUOTA EVERY SCRIPT IS CURRENTLY ENTITLED TO — the
-       FAIRNESS half of JS_OrphanWalkStep's order, which the preference bit alone does not supply. The walk
-       enumerates the function objects in CREATION ORDER, so without this the whole orphan budget goes to
-       whichever chunk a bundle happened to evaluate first: measured on app.gitpod.io, 179 drives in 75 seconds
-       all landed inside the HLS player its `@mux` chunk ships, while the request builders of the same page sat
-       in the same heap unreached. That is one flow class monopolising the thread, which is exactly what
-       §ONE-WFQ-policy forbids, arriving in a population the WFQ does not order.
-       IT IS A QUOTA AND NOT A CAP. `orphan_script_round` is the number of takes every script is entitled to
-       before any script gets another, and it only RISES — when no candidate's script is under quota the round
-       goes up and the same walk runs again, so every body this walk would ever have handed over it still hands
-       over and all that moves is WHEN. A script newly seen carries zero takes and is therefore under quota at
-       every round, which is what makes a chunk that arrives late still get its drive immediately.
-       THE TABLE IS KEYED ON THE BODY'S OWN `filename` ATOM, which is O(1) to read and needs no fold — the
-       locator's text half exists to tell two bodies of one script apart and is irrelevant to which script a
-       body is IN. Atoms are interned, so the comparison is an integer one. Grown with the host allocator and
-       recorded AFTER the walk, because an allocation inside it would trip the take's own no-allocation
-       assert. */
-    struct JSOrphanScriptTakes { JSAtom script; uint32_t takes; } *orphan_script_takes;
+    /* The takes each script has had in each timeline (a creation handle, js_timeline_handle; 0 outside every
+       flow): the fairness half of JS_OrphanWalkStep's order, which a walk sums over the timelines its flow
+       continues, so the order is a function of the flow's path and a replay takes what its recording took.
+       Evidence for the fairness: on app.gitpod.io, with creation order alone, 179 drives in 75 seconds all landed
+       in the HLS player of its `@mux` chunk while the request builders of the same page sat unreached. Keyed on
+       the body's `filename` atom, which a live body holds, and grown after the walk, since a stint allocates
+       nothing.
+       Named residual. Not covered: a member the cold tier restored counts none of its parked prefix's takes. Next
+       diff builds: the path's take counts in the member's record. Absence shows as: a restored member and its
+       whole-run twin taking different bodies at their first take past the park. */
+    struct JSOrphanScriptTakes { uint32_t timeline; JSAtom script; uint32_t takes; } *orphan_script_takes;
     int orphan_script_takes_count;
     int orphan_script_takes_cap;
-    uint32_t orphan_script_round;
-    /* THE LAST ANSWER THE TABLE GAVE, ON THE RUNTIME RATHER THAN IN A FUNCTION-LOCAL STATIC. The walk asks per
-       CANDIDATE and a module's bodies are created while that module evaluates, so they are contiguous in
-       allocation order and a run of them asks about one atom — without this the lookup is O(scripts) per
-       candidate over an O(heap) walk, which on a bundle with 54k bodies and a hundred chunks is millions of
-       integer compares per take for an answer that did not change. It lives HERE and not in the function
-       because a static would be shared by every runtime in the process and keyed on a pointer that can be
-       reused by a later one; a field cannot be wrong about which runtime it belongs to.
-       `orphan_takes_memo_valid` is the separate bit rather than a reserved atom, because JS_ATOM_NULL is a
-       LEGITIMATE key here (a body compiled with no filename) and a sentinel over a live population is the
-       defect CLAUDE.md names: the one value that means "ask again" would also be a script's real answer. */
-    JSAtom orphan_takes_memo_script;
-    uint32_t orphan_takes_memo_takes;
-    bool orphan_takes_memo_valid;
     JSOrphanBornFn *orphan_born;
     void *orphan_born_opaque;
     /* The request-site census (JS_NetSiteCensus): every live body holding a site, linked through its
@@ -90577,69 +90556,28 @@ static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionByte
     return true;
 }
 
-/* HOW MANY TAKES THIS SCRIPT HAS HAD — see the field for why fairness over scripts is owed at all. A script
-   this runtime has never taken from answers 0, which is what makes a chunk that arrives late immediately
-   under quota rather than queued behind every chunk already counted.
-   THE LAST ANSWER IS MEMOIZED BECAUSE THE WALK ASKS IT PER CANDIDATE AND THE HEAP IS SORTED BY SCRIPT IN
-   PRACTICE: a module's bodies are created while that module evaluates, so they are contiguous in allocation
-   order and a run of them asks about one atom. Without the memo this is O(scripts) per candidate and the walk
-   is O(heap), which on a bundle with 54k bodies and a hundred chunks is millions of integer compares per take
-   for an answer that did not change. The memo is a pure cache of the table and is invalidated by the only
-   thing that writes it. */
-static uint32_t orphan_script_takes_of(JSRuntime *rt, JSAtom script)
-{
-    int i;
-
-    if (rt->orphan_takes_memo_valid && rt->orphan_takes_memo_script == script)
-        return rt->orphan_takes_memo_takes;
-    rt->orphan_takes_memo_takes = 0;
-    for (i = 0; i < rt->orphan_script_takes_count; i++) {
-        if (rt->orphan_script_takes[i].script != script) continue;
-        rt->orphan_takes_memo_takes = rt->orphan_script_takes[i].takes;
-        break;
-    }
-    rt->orphan_takes_memo_script = script;
-    rt->orphan_takes_memo_valid = true;
-    return rt->orphan_takes_memo_takes;
-}
-
-/* ONE TAKE CHARGED TO ONE SCRIPT, CALLED AFTER THE WALK HAS FINISHED. It allocates, which is why it is not
-   called at the line that takes: `JS_OrphanWalkStep` asserts its own malloc count is unchanged across the walk,
-   and that assert is about the VISITOR but is written over the whole span, so a table growth inside it would
-   fire it on a correct take.
-   A FAILED GROWTH IS NOT FATAL AND IS NOT SILENT EITHER. The quota is an ORDER: a script whose take goes
-   uncounted is merely treated as fresher than it is, which costs fairness and loses nothing — so this cannot
-   be allowed to abort a run over an allocation the engine does not need. It is a DCHECK because a host that
-   cannot allocate sixteen bytes here has a defect worth stopping a dev build for. */
-static void orphan_script_take_record(JSRuntime *rt, JSAtom script)
+/* One take of a body of `script` in timeline `timeline`, recorded after the walk has finished: it allocates, and a
+   stint asserts it allocates nothing. A failed growth makes that script look fresher than it is on this path, an
+   order and never a loss, so it is a DCHECK and not fatal. */
+static void orphan_script_take_record(JSRuntime *rt, uint32_t timeline, JSAtom script)
 {
     int i;
 
     for (i = 0; i < rt->orphan_script_takes_count; i++) {
-        if (rt->orphan_script_takes[i].script != script) continue;
+        if (rt->orphan_script_takes[i].timeline != timeline || rt->orphan_script_takes[i].script != script) continue;
         rt->orphan_script_takes[i].takes++;
-        /* THE MEMO IS A CACHE OF THIS TABLE, so the one line that writes the table is the one line that clears
-           it. Clearing the VALID bit rather than re-reading, because a re-read here would be a second answer
-           composed at the one moment the table is mid-write. */
-        rt->orphan_takes_memo_valid = false;
         return;
     }
     if (rt->orphan_script_takes_count == rt->orphan_script_takes_cap) {
         int cap = rt->orphan_script_takes_cap ? rt->orphan_script_takes_cap * 2 : 16;
         void *t = js_realloc_rt(rt, rt->orphan_script_takes,
                                 sizeof(*rt->orphan_script_takes) * (size_t)cap);
-        DCHECK(t != NULL,
-               "the orphan walk could not grow its per-script take table — the quota that keeps one chunk from "
-               "taking every drive is an ORDER and a lost count only makes that script look fresher than it "
-               "is, so nothing here is corrupt; what a host that cannot allocate this is, is broken");
+        DCHECK(t != NULL, "the orphan walk could not grow its per-timeline take table");
         if (!t) return;
         rt->orphan_script_takes = t;
         rt->orphan_script_takes_cap = cap;
     }
-    rt->orphan_script_takes[rt->orphan_script_takes_count].script = script;
-    rt->orphan_script_takes[rt->orphan_script_takes_count].takes = 1;
-    rt->orphan_script_takes_count++;
-    rt->orphan_takes_memo_valid = false;
+    rt->orphan_script_takes[rt->orphan_script_takes_count++] = (struct JSOrphanScriptTakes){ timeline, script, 1 };
 }
 
 /* A take in progress (quickjs.h's JS_OrphanWalkNew): the running timeline's chain, copied at the take's start, the
@@ -90650,6 +90588,10 @@ static void orphan_script_take_record(JSRuntime *rt, JSAtom script)
 struct JSOrphanWalk {
     uint32_t *chain;
     uint32_t chain_n;
+    /* The takes on the walking flow's path by script, summed at the take's start (orphan_walk_takes_of). */
+    struct JSOrphanPathTakes { JSAtom script; uint32_t takes; } *takes;
+    int takes_n;
+    int memo;                       /* the index orphan_walk_takes_of answered last, -1 for none */
     int k;                          /* -1 for the baseline's list, else the index into `chain` */
     const JSOrphanTimeline *tl;     /* list `k`, NULL before it is looked up */
     JSOrphanFnNode *at;             /* the node the next stint reads first; NULL at the head of `tl` */
@@ -90676,6 +90618,54 @@ static int orphan_node_unpin(JSRuntime *rt, JSOrphanFnNode *n)
     return 1;
 }
 
+static int orphan_handle_cmp(const void *a, const void *b)
+{
+    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+
+    return x < y ? -1 : x > y;
+}
+
+/* The walk's path takes: the table's rows of the baseline and of every timeline the flow continues, summed by
+   script into `w->takes` once at the take's start, so a stint allocates nothing. */
+static void orphan_walk_path_takes(JSRuntime *rt, JSOrphanWalk *w)
+{
+    uint32_t *sorted = NULL;
+
+    if (w->chain_n) {
+        sorted = js_malloc_rt(rt, sizeof *sorted * w->chain_n);
+        CHECK(sorted != NULL, "quickjs: OOM sorting the running timeline's chain for an orphan take");
+        memcpy(sorted, w->chain, sizeof *sorted * w->chain_n);
+        qsort(sorted, w->chain_n, sizeof *sorted, orphan_handle_cmp);
+    }
+    if (rt->orphan_script_takes_count) {
+        w->takes = js_malloc_rt(rt, sizeof *w->takes * (size_t)rt->orphan_script_takes_count);
+        CHECK(w->takes != NULL, "quickjs: OOM summing a path's orphan takes");
+    }
+    for (int i = 0; i < rt->orphan_script_takes_count; i++) {
+        const struct JSOrphanScriptTakes *t = &rt->orphan_script_takes[i];
+        int k;
+
+        if (t->timeline != 0 &&
+            !(sorted && bsearch(&t->timeline, sorted, w->chain_n, sizeof *sorted, orphan_handle_cmp)))
+            continue;
+        for (k = 0; k < w->takes_n && w->takes[k].script != t->script; k++) {}
+        if (k == w->takes_n) w->takes[w->takes_n++] = (struct JSOrphanPathTakes){ t->script, 0 };
+        w->takes[k].takes += t->takes;
+    }
+    js_free_rt(rt, sorted);
+    w->memo = -1;
+}
+
+/* How many takes `script` has had on the walking flow's path. The last answer is kept, since a module's bodies are
+   created while it evaluates and a run of candidates asks about one atom. */
+static uint32_t orphan_walk_takes_of(JSOrphanWalk *w, JSAtom script)
+{
+    if (w->memo >= 0 && w->takes[w->memo].script == script) return w->takes[w->memo].takes;
+    for (int k = 0; k < w->takes_n; k++)
+        if (w->takes[k].script == script) { w->memo = k; return w->takes[k].takes; }
+    return 0;
+}
+
 JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx)
 {
     JSRuntime *rt = ctx->rt;
@@ -90690,6 +90680,7 @@ JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx)
         memcpy(w->chain, chain, sizeof *w->chain * chain_n);
     }
     w->chain_n = chain_n;
+    orphan_walk_path_takes(rt, w);
     w->k = -1;
     rt->orphan_walks++;
     rt->orphan_walks_open++;
@@ -90704,6 +90695,7 @@ void JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w)
     orphan_node_unpin(rt, w->best[0]);
     orphan_node_unpin(rt, w->best[1]);
     js_free_rt(rt, w->chain);
+    js_free_rt(rt, w->takes);
     js_free_rt(rt, w);
 }
 
@@ -90729,8 +90721,8 @@ static void orphan_walk_restart(JSRuntime *rt, JSOrphanWalk *w)
 /* The order over the candidates (a body the running timeline can see and has never entered, orphan_candidate) is
    an order, never a bound: every candidate is in the fallback set and the preferred set is the cut of those whose
    compile resolved a door's entry name (`spells_net_entry`), so every body the walk can hand over it still does and
-   only when moves. Within a set the minimum is kept by (the script's take count, creation number), the fairness
-   over scripts `orphan_script_takes` states, so a tie keeps creation order whichever list is read first. A
+   only when moves. Within a set the minimum is kept by (the script's take count on this path, creation number), the
+   fairness over scripts `orphan_script_takes` states, so a tie keeps creation order whichever list is read first. A
    preferred candidate at no takes stops its list, and later lists are read only up to its creation number, since
    nothing past it can displace it. The lists are the baseline's and those of the running timeline and every
    timeline it continues, exactly the stamps orphan_visible admits, so the walk's input is a function of the running
@@ -90799,7 +90791,7 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         rt->orphan_walk_visible++;
         if (!orphan_candidate(&nd->p->header, &p, &b)) continue;
         w->candidates++;
-        t = orphan_script_takes_of(rt, b->filename);
+        t = orphan_walk_takes_of(w, b->filename);
         for (s = 0; s < 2; s++) {
             if (s == 1 && !b->spells_net_entry) break;
             if (w->best[s] && (t > w->best_q[s] || (t == w->best_q[s] && nd->seq > w->best[s]->seq))) continue;
@@ -90852,7 +90844,7 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         if (s) rt->orphan_preferred_takes++;
         js_body_mark_entered(ctx, bb);   /* taken in this timeline: a second closure of it here is no orphan */
         visit(ctx, JS_MKPTR(JS_TAG_OBJECT, bp), bb->arg_count, opaque);
-        orphan_script_take_record(rt, bb->filename);
+        orphan_script_take_record(rt, js_timeline_handle(), bb->filename);
         took = 1;
     }
     return took;
