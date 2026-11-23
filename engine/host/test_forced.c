@@ -969,6 +969,8 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0"
     "\xf0\x1f\x00\x05\x00\x01\xff\x89\x99\x3d\x1d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 static const TfServed TF_SERVED[] = {
+    /* HTML_COLD's request after its held script, deferred behind it. */
+    { "https://x.test/chunk/coldafter.js", "text/javascript", "fetch('/api/cold/after?a=' + (cfg.admin ? 't' : 'f'));" },
     /* HTML_PARSEBLOCK's scripts (fixture/parseblock.h): the deferred one, the parsing-blocking one, which records
        what it saw of the parse, and the XML page's parsing-blocking one. */
     { "https://x.test/chunk/pbdefer.js", "text/javascript", "pbo.push('D');" },
@@ -3207,7 +3209,7 @@ static const char *HTML_COLD =
     /* A request a member waiting at the external script makes only after its coordinate, through the arm that
        takes the script's network error: what a restored member's lineage is compared on (resumed-whole-same).
        Deferred too, so it keeps its place after the held script in that list. */
-    "<script defer src=\"data:text/javascript,fetch('/api/cold/after?a='+(cfg.admin?'t':'f'))\"></script>"
+    "<script defer src=/chunk/coldafter.js></script>"
     "</body></html>";
 
 /* THE CLOSE-REQUEST DOCUMENT — the fourth, and it exists because the road from HTML §6.12 "The popover
