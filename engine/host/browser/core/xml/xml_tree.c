@@ -12,6 +12,7 @@
 #include "core/dom/element.h"
 #include "core/dom/node.h"
 #include "core/dom/node_insert.h"
+#include "core/html/event_handler_attribute.h"
 #include "core/xml/xml_char.h"
 #include "core/xml/xml_element.h"
 #include "core/xml/xml_name.h"
@@ -512,6 +513,9 @@ static XmlTreeError xml_tree_start_element(XmlTreeBuild *b, const XmlTag *tag, X
         free(ns_z); free(prefix_z); free(local_z);
     }
     free(seen);
+    /* HTML §8.1.8.1's attribute change steps for the attributes the element was created with, which
+       dom_attr_write does not run; a private tree's owner runs them over its finished tree. */
+    if (b->kind == DOM_PARSE_ROOT_SHARED) event_handler_attribute_parser_created(el);
     return XML_TREE_OK;
 }
 

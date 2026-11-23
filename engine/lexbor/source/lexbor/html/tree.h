@@ -127,8 +127,15 @@ lxb_html_tree_insertion_position_t;
  * `html` element the "before html" insertion mode makes -- and the hook is called there rather than at those
  * five, so a sixth cannot forget it.
  */
+/*
+ * `element_created` is 13.2.6.1 "create an element for a token" once its step "For each attribute of
+ * attributes, append attribute to element" has run. DOM 4.9's append an attribute ends in handle attribute
+ * changes, whose attribute change steps an embedder runs here, because the attributes are written with
+ * `lxb_dom_attr_set_value_wo_copy` and reach no DOM mutation algorithm.
+ */
 typedef struct {
     void (*create)(lxb_html_tree_t *tree, lxb_dom_node_t *node);
+    void (*element_created)(lxb_html_tree_t *tree, lxb_dom_element_t *element);
     void (*insert_child)(lxb_html_tree_t *tree, lxb_dom_node_t *to,
                          lxb_dom_node_t *node);
     void (*insert_before)(lxb_html_tree_t *tree, lxb_dom_node_t *to,

@@ -21018,6 +21018,9 @@ TF_UNIT void probes_parseblock(const char *js, Probe *tab, int *n) {
           "a `data:` parsing-blocking script answered at its park did not run before the next inline script" },
         { "parseblock-xml", "/api/pbxml", "\"/api/pbxml\"", "/xmlparseblock", "after", "absent",
           "HTML §14.2: the XML parser read the markup after its pending parsing-blocking script before running it" },
+        { "parseblock-idl-handler", "/api/pbhandler", "\"/api/pbhandler\"", "/api/pbhandler", "w", "idl",
+          "HTML §8.1.8.1's attribute change steps for the body's markup `onload` ran again after the parse, replacing "
+          "the handler a script set while it ran" },
     };
 
     for (int i = 0; i < (int)COUNTOF(R); i++) {

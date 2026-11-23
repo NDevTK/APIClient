@@ -58,6 +58,13 @@ lxb_html_tree_dom_default_create(lxb_html_tree_t *tree, lxb_dom_node_t *node)
 }
 
 static void
+lxb_html_tree_dom_default_element_created(lxb_html_tree_t *tree, lxb_dom_element_t *element)
+{
+    (void) tree;
+    (void) element;
+}
+
+static void
 lxb_html_tree_dom_default_insert_child(lxb_html_tree_t *tree, lxb_dom_node_t *to,
                                        lxb_dom_node_t *node)
 {
@@ -110,6 +117,7 @@ lxb_html_tree_dom_default_append_data(lxb_html_tree_t *tree,
 
 static const lxb_html_tree_dom_cb_t lxb_html_tree_dom_default = {
     lxb_html_tree_dom_default_create,
+    lxb_html_tree_dom_default_element_created,
     lxb_html_tree_dom_default_insert_child,
     lxb_html_tree_dom_default_insert_before,
     lxb_html_tree_dom_default_remove,
@@ -563,6 +571,8 @@ lxb_html_tree_create_element_for_token(lxb_html_tree_t *tree,
     if (status != LXB_HTML_STATUS_OK) {
         return lxb_html_interface_destroy(element);
     }
+
+    lxb_html_tree_dom()->element_created(tree, element);
 
     return lxb_html_interface_element(node);
 }

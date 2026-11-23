@@ -142,44 +142,52 @@ void event_handler_attribute_changed(JSContext *ctx, lxb_dom_element_t *el, cons
     eha_apply(ctx, el, n, index, value, value_len);
 }
 
+/* Steps 1-5 for each attribute an element was created with. The element's own attribute list, not §8.1.8.2's
+   names: an element carries a handful of attributes and the tables carry over a hundred names. */
+static void eha_created(JSContext *ctx, lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    bool body_or_frameset = eha_is_body_or_frameset(n);
+    lxb_dom_attr_t *a;
+
+    for (a = lxb_dom_element_first_attribute(el); a; a = lxb_dom_element_next_attribute(a)) {
+        size_t llen = 0, nlen = 0, vlen = 0;
+        const lxb_char_t *l, *v;
+        int index;
+
+        /* Step 1's namespace half: `dom_attr_ns` answers NULL for the null namespace. */
+        if (dom_attr_ns(a, &nlen) != NULL)
+            continue;
+        l = lxb_dom_attr_local_name(a, &llen);
+        if (l == NULL)
+            continue;
+        index = event_target_handler_attribute_index((const char *)l, llen);
+        if (index < 0 || !event_target_handler_attribute_on_element(index, body_or_frameset))
+            continue;
+        /* An attribute on the element has a string value, so step 4 (a removal) is unreachable from here:
+           `<div onclick>` is the empty string, which is a handler. */
+        v = lxb_dom_attr_value(a, &vlen);
+        eha_apply(ctx, el, n, index, (const char *)v, vlen);
+    }
+}
+
+void event_handler_attribute_parser_created(lxb_dom_element_t *el)
+{
+    JSContext *ctx;
+
+    DCHECK(el != NULL, "§13.2.6.1 reported the attributes of no element");
+    /* A Document a host parses before its realm exists runs these over the finished tree instead
+       (document_parsed_unstepped). */
+    ctx = document_realm_of(lxb_dom_interface_node(el));
+    if (ctx == NULL) return;
+    eha_created(ctx, el);
+}
+
 void event_handler_attribute_parsed(JSContext *ctx, lxb_dom_node_t *root)
 {
     lxb_dom_node_t *n;
 
     DCHECK(root != NULL, "§8.1.8.1's parsed walk was given no tree to walk");
-    for (n = root; n; n = shadow_root_next_in_shadow_including(ctx, n, root)) {
-        lxb_dom_element_t *el;
-        lxb_dom_attr_t *a;
-        bool body_or_frameset;
-
-        if (n->type != LXB_DOM_NODE_TYPE_ELEMENT)
-            continue;
-        el = lxb_dom_interface_element(n);
-        body_or_frameset = eha_is_body_or_frameset(n);
-        /* THE ELEMENT'S OWN ATTRIBUTE LIST, not §8.1.8.2's list of names. Both directions answer the same
-           question and they cost differently by two orders of magnitude: an element carries a handful of
-           attributes and §8.1.8.2's tables carry over a hundred names, so asking the list of names would put a
-           hundred-odd lookups on every node of every parsed tree to find, almost always, nothing. */
-        for (a = lxb_dom_element_first_attribute(el); a; a = lxb_dom_element_next_attribute(a)) {
-            size_t llen = 0, nlen = 0, vlen = 0;
-            const lxb_char_t *l, *v;
-            int index;
-
-            /* STEP 1's namespace half, asked of the attribute this walk is standing on rather than of a name
-               the caller passed: `dom_attr_ns` answers NULL for the null namespace and the interned namespace
-               name otherwise, which is the same operand core/dom/attr_list.c's own lookups compare. */
-            if (dom_attr_ns(a, &nlen) != NULL)
-                continue;
-            l = lxb_dom_attr_local_name(a, &llen);
-            if (l == NULL)
-                continue;
-            index = event_target_handler_attribute_index((const char *)l, llen);
-            if (index < 0 || !event_target_handler_attribute_on_element(index, body_or_frameset))
-                continue;
-            /* An attribute on the element has a string value, so §8.1.8.1's attribute change steps step 4 (a
-               removal) is unreachable from here: `<div onclick>` is the EMPTY string, which is a handler. */
-            v = lxb_dom_attr_value(a, &vlen);
-            eha_apply(ctx, el, n, index, (const char *)v, vlen);
-        }
-    }
+    for (n = root; n; n = shadow_root_next_in_shadow_including(ctx, n, root))
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) eha_created(ctx, lxb_dom_interface_element(n));
 }

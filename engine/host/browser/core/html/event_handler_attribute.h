@@ -17,12 +17,7 @@
  * forced-execution run cannot enter while the attribute is inert, and every sink behind an inline handler is
  * unreachable — the two halves of one section, one built and one not, was the largest reachability gap in the
  * engine. It is also how ordinary pages start: `<body onload="init()">`.
- *
- * WHAT IS NOT BUILT AND WHERE IT CRASHES. §8.1.8.1's "get the current value of the event handler" step 3 — the
- * COMPILE — turns the internal raw uncompiled handler this file stores into a function, and it does not exist.
- * A handler these steps register is therefore registered, positioned in the listener list, and ABORTS when the
- * dispatch walk or the IDL getter reads it, naming the compile. That is the state this file is FOR: silence was
- * the previous one. */
+ */
 #ifndef ENGINE_HOST_BROWSER_CORE_HTML_EVENT_HANDLER_ATTRIBUTE_H
 #define ENGINE_HOST_BROWSER_CORE_HTML_EVENT_HANDLER_ATTRIBUTE_H
 #include <stddef.h>
@@ -45,19 +40,19 @@
 void event_handler_attribute_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local,
                                      const char *value, size_t value_len);
 
-/* …AND THE SAME FIVE STEPS FOR THE TREE A PARSE BUILT, which is not an optimisation of the entry above but the
- * only route the markup case has. A lexbor parse writes its attributes through `lxb_dom_attr_set_value_wo_copy`
- * and reaches none of DOM §4.9's mutation chokepoint, so a document's OWN `<body onload="init()">` — the single
- * commonest way a bundle starts — fires nothing above. It is the same absence core/dom/element.c's named
- * residual describes for the whole parsed-walk family (html_base_element_parsed, html_script_parsed,
- * media_element_parsed, html_image_parsed, html_link_parsed, html_style_element_parsed), and it is answered the
- * same way: the steps the parse did not run are run over the FINISHED tree, so the order within the parse is
- * lost while the effects are not. Losing the order costs nothing here — §8.1.8.1's steps run no script, and a
- * handler cannot be dispatched at before the parse is over.
- *
- * SHADOW-INCLUDING, for media_element_parsed's reason: by the time this runs, a `<template shadowrootmode>` has
- * been converted, so an `<svg onload=…>` that was inside it is in a shadow tree and a plain descendant walk
- * would not find it. */
+/* The same five steps for each attribute of an element a parse created. A parser writes its attributes through
+ * `lxb_dom_attr_set_value_wo_copy` and reaches none of DOM §4.9's mutation chokepoint, so HTML §13.2.6.1's
+ * create an element for a token step "For each attribute of attributes, append attribute to element" is
+ * completed here, as each element is created: a parsing-blocking script that fails fires its `error` while
+ * the parse is still running, at the handler its own markup declared. Solver/dom_cow.c's tree-construction
+ * writer calls it for a shared parse, and core/xml/xml_tree.c for an XML one. Nothing for an element of a
+ * Document with no realm, whose host runs the walk below once the parse is over. */
+void event_handler_attribute_parser_created(lxb_dom_element_t *el);
+
+/* The same steps over a tree whose parse ran none of them: a private tree (DOMParser, a fragment parse) or a
+ * Document parsed before its realm existed (document_parsed_unstepped). Shadow-including, for
+ * media_element_parsed's reason: a converted `<template shadowrootmode>`'s `<svg onload=…>` is in a shadow
+ * tree by the time this runs. */
 void event_handler_attribute_parsed(JSContext *ctx, lxb_dom_node_t *root);
 
 #endif

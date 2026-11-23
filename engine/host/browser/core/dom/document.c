@@ -5686,15 +5686,12 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
        shadow-including. A stepped parse ran them at each insert (node_parser_insertion_steps), and running them
        again would set up a dialog a script opened during the parse a second time. */
     if (unstepped) html_dialog_parsed(ctx, lxb_dom_interface_node(dom));
-    /* HTML §8.1.8.1 "Event handlers" for the tree the parser built: its attribute change steps turn a markup
-       `<body onload="init()">` or `<img onerror=…>` into a handler, and a lexbor parse writes its attributes through
-       `lxb_dom_attr_set_value_wo_copy`, which reaches none of DOM §4.9's mutation chokepoint. This walk makes the
-       markup the page shipped agree with `el.onclick = f`.
-       After the declarative-shadow conversion, for the media and style walks' reason: an `<svg onload=…>` that was
-       inside a `<template shadowrootmode>` is in a shadow tree by now. Before the iframe walk, because a child
-       navigable's creation is the first thing in this function that can fire a `load` at something in this tree,
-       and a handler installed after that dispatch would miss it. */
-    event_handler_attribute_parsed(ctx, lxb_dom_interface_node(dom));
+    /* HTML §8.1.8.1 "Event handlers"' attribute change steps for the markup's `on…` attributes, for a tree whose
+       parse ran none. A stepped parse ran them as it created each element (event_handler_attribute.h), and
+       running them again would replace a handler a script set during the parse with the markup's. After the
+       declarative-shadow conversion, for the media walk's reason; before the iframe walk, whose child navigable
+       can fire a `load` at an element of this tree. */
+    if (unstepped) event_handler_attribute_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.8.5's post-connection steps for a tree whose parse ran none (node_parser_insertion_steps runs them
        while the Document has a realm). After every wrapper and prototype exists, because creating a navigable
        wraps the element and stores a WindowProxy on it. */

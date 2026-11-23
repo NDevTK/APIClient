@@ -5,10 +5,11 @@
    the parse); the network-answered blocking script (B); inline I2; a `data:` blocking script (F); inline I3; the
    `onerror` of a blocking script answered 404 (E, fired by "execute the script element" step 4); inline I4; and
    DOMContentLoaded (L). T and B record whether B has run and the markup after B is parsed; B also records
-   `currentScript` and the readiness. The iframe's document is served application/xhtml+xml at `/xmlparseblock`.
+   `currentScript` and the readiness. I1 replaces the body's markup `onload` handler, which the load event then
+   calls. The iframe's document is served application/xhtml+xml at `/xmlparseblock`.
    Chrome 153.0.8010.12 (Playwright), B answered 500 ms after the others: `I1.T.B.I2.F.I3.E.I4.D.L`,
    `g=undefined&after=absent`, `g=number&cs=/chunk/pbslow.js&rs=loading&after=absent`, `g=fast&cs=inline`, and
-   `g=number&after=absent`. One of test_forced.c's exploring documents (its TF_DOCS table); it ends with
+   `g=number&after=absent`, and `w=idl` for the load handler. One of test_forced.c's exploring documents (its TF_DOCS table); it ends with
    TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_PARSEBLOCK_H
 #define ENGINE_HOST_FIXTURE_PARSEBLOCK_H
@@ -17,8 +18,8 @@
 #endif
 
 static const char HTML_PARSEBLOCK[] =
-    "<!doctype html><html><body>"
-    "<script>var pbo = ['I1'];"
+    "<!doctype html><html><body onload=\"fetch('/api/pbhandler?w=markup')\">"
+    "<script>var pbo = ['I1']; document.body.onload = function () { fetch('/api/pbhandler?w=idl'); };"
     "setTimeout(function () { pbo.push('T'); fetch('/api/pbspin?g=' + typeof pbSlow + '&after=' +"
     " (document.getElementById('pbafter') === null ? 'absent' : 'present')); }, 0);"
     "document.addEventListener('DOMContentLoaded', function () {"

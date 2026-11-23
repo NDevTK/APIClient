@@ -27,6 +27,7 @@
                                             C walk can see — which is why BOTH halves of a private tree have to
                                             ask for it by name, and is a different edge from the BASELINE
                                             owning one the node-death dispatcher follows */
+#include "core/html/event_handler_attribute.h"   /* §8.1.8.1's attribute change steps for a parsed element */
 #include "core/html/html_script.h"       /* HTML §4.12.1.1's pair: `already started`, which §13.4's Inert mode sets */
 #include "core/html/media_element.h"     /* §4.8.11 — state on the wrapper, and no cloning steps at all */
 #include "core/html/nonce_attribute.h"   /* §2.5.6's pair, over every HTML element and not one tag */
@@ -2364,6 +2365,17 @@ static void cow_tc_create(lxb_html_tree_t *tree, lxb_dom_node_t *node)
     dom_cow_note_created(node);
 }
 
+/* HTML §13.2.6.1's create an element for a token, after its attributes are appended: the attribute change steps
+   a shared parse's Document runs for them (core/html/event_handler_attribute.h). A private tree's owner runs
+   them over its finished tree. */
+static void cow_tc_element_created(lxb_html_tree_t *tree, lxb_dom_element_t *el)
+{
+    DCHECK(el != NULL && lxb_dom_interface_node(el)->parent == NULL,
+           "§13.2.6.1 announced a created element that is missing or already in a tree");
+    if (cow_tc_decl(tree)->kind == DOM_PARSE_ROOT_PRIVATE) return;
+    event_handler_attribute_parser_created(el);
+}
+
 static void cow_tc_insert_child(lxb_html_tree_t *tree, lxb_dom_node_t *to, lxb_dom_node_t *node)
 {
     DomParseDecl *d = cow_tc_decl(tree);
@@ -2494,6 +2506,7 @@ static lxb_status_t cow_tc_append_data(lxb_html_tree_t *tree, lxb_dom_character_
 
 static const lxb_html_tree_dom_cb_t g_cow_tc_ops = {
     cow_tc_create,
+    cow_tc_element_created,
     cow_tc_insert_child,
     cow_tc_insert_before,
     cow_tc_remove,
