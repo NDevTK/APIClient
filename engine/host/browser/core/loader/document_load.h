@@ -140,6 +140,14 @@ void document_load_abort(DocumentLoad *load);
 void document_load_arm_open(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
 void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch,
                                   ScriptImmediate *script);
+/* step_to_script's fill over `text` instead of the response: characters a document.write inserted ahead of it
+   that the tokenizer has not reached (html_parse.h's html_parse_run_step_input_to_script). The answer is how many
+   were tokenized. HTML arm only: §8.4.3 throws for an XML document, and a text document's parser runs no script
+   that could write. */
+size_t document_load_step_input_to_script(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch,
+                                          const lxb_char_t *text, size_t size, ScriptImmediate *script);
+/* Whether the load's parser is an HTML parser, the one §8.4.3 inserts into (an XML document's write throws). */
+bool document_load_is_html(const DocumentLoad *load);
 /* Whether the load stands at a `script` element's end tag before its preparation, owing the microtask checkpoint
    HTML §13.2.6.4.8 (an end tag whose tag name is "script", step 1) and §14.2 put first: the driver performs it
    before its next step_to_script. The text arm never does. */

@@ -1399,7 +1399,7 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
        (§8.1.4.2 "fetch a classic script"). A load's parse task stands on an empty execution context stack, so it
        spins (step_spin_run, keyed by the park's slot), and the scheduler ends the spin as a task once the park
        lands (solver/engine.h's engine_parser_script_take); this engine loads no style sheet that blocks scripts.
-       A document.write's parse stands inside the writing program, and suspends there instead (the residual at
+       A document.write at nesting level 0 executes it inside the writing program, and suspends there instead (the residual at
        solver/engine.c's NEXT_AWAIT_PARSER_SCRIPT). */
     if (x->stage == SX_FETCH) {
         JSValue reply;

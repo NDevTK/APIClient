@@ -264,6 +264,27 @@ void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *s
     html_parser_arm_leave(ctx, load->document, snap, epoch);
 }
 
+size_t document_load_step_input_to_script(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch,
+                                          const lxb_char_t *text, size_t size, ScriptImmediate *script)
+{
+    size_t n;
+
+    DCHECK(load != NULL && load->arm == DOC_LOAD_HTML && script != NULL && !html_script_immediate_owed(script),
+           "written characters were filled into a load that is not an HTML parse, or with no empty report");
+    html_parser_arm_enter(ctx, load->document, *snap, *epoch);
+    rest_unit_begin(REST_UNIT_INPUT_BYTES);
+    n = html_parse_run_step_input_to_script(load->u.html, text, size, script);
+    rest_unit_end();
+    html_parser_arm_leave(ctx, load->document, snap, epoch);
+    return n;
+}
+
+bool document_load_is_html(const DocumentLoad *load)
+{
+    DCHECK(load != NULL, "document_load_is_html was asked of no load");
+    return load->arm == DOC_LOAD_HTML;
+}
+
 bool document_load_at_script_end(const DocumentLoad *load)
 {
     DCHECK(load != NULL, "document_load_at_script_end was asked of no load");

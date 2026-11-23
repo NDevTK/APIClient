@@ -192,10 +192,10 @@ typedef enum {
 lxb_status_t html_parse_document_open(lxb_html_document_t *document, DomParseRootKind root_kind,
                                       HtmlScriptingMode scripting, const lxb_char_t *html, size_t size);
 
-/* §13.2.3.5's QUESTION, asked of a real parser: is `doc`'s insertion point DEFINED. False for a document with
-   no parser at all and for one whose parse has reached §13.2.7 "The end" — both of which are the standard's
-   "undefined", not a hole. */
-bool html_parse_insertion_point_defined(const lxb_dom_document_t *doc);
+/* Does `doc`'s lexbor parser take bytes: it was opened and has not reached §13.2.7 "The end" or been aborted. A
+   fact about the one parser a Document carries, whichever fork arm wrote it last; HTML §13.2.3.5's insertion
+   point is a per-flow fact of the Document's parser record (core/html/document_open.h). */
+bool html_parse_stream_open(const lxb_dom_document_t *doc);
 
 /* MORE BYTES INTO AN OPEN INPUT STREAM — insert `text` just before the insertion point, and have the HTML
    parser process it. They are ONE entry because in lexbor they are one call: the input stream is not a buffer
@@ -270,6 +270,11 @@ void html_parse_run_step(HtmlParseRun *run);
    The driver also performs §13.2.6.4.8's microtask checkpoint, so the fill first stops before each `script` end
    tag's tree construction (html_parse_run_at_script_end), and the next step begins with that token. */
 void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script);
+/* The same step over `text`, characters a document.write inserted that the tokenizer has not reached, which come
+   before the run's own input (HTML §13.2.3.5's input stream): at most one rest unit of them is tokenized and the
+   answer is how many were. A pending end tag stop is resumed first, whichever input raised it. */
+size_t html_parse_run_step_input_to_script(HtmlParseRun *run, const lxb_char_t *text, size_t size,
+                                           ScriptImmediate *script);
 /* Whether the run stands before a `script` end tag whose checkpoint the driver owes before its next step. */
 bool html_parse_run_at_script_end(const HtmlParseRun *run);
 /* §13.2.7's EOF, and the record is freed. A run whose open failed closes nothing and answers its status. */

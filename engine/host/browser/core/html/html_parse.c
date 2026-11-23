@@ -447,22 +447,12 @@ lxb_html_parser_t *html_parse_new_parser(void)
     return parser;
 }
 
-bool html_parse_insertion_point_defined(const lxb_dom_document_t *doc)
+bool html_parse_stream_open(const lxb_dom_document_t *doc)
 {
-    const lxb_html_parser_t *parser;
-
-    DCHECK(doc != NULL, "§13.2.3.5's insertion point was asked of no document");
-    /* A DOCUMENT WITH NO PARSER HAS NO INPUT STREAM, which is §13.2.3.5's "initially, the insertion point is
-       undefined" and not a hole: `lxb_html_document_parser_prepare` is what creates one, so a document nothing
-       has parsed into has never had a stream to insert into. */
-    if (doc->parser == NULL)
-        return false;
-    parser = (const lxb_html_parser_t *)doc->parser;
-    /* PROCESS IS THE WINDOW, and it is lexbor's own statement of it rather than a second flag beside it:
-       `lxb_html_parse_chunk_process` answers LXB_STATUS_ERROR_WRONG_STAGE in every other state, and
-       `lxb_html_parse_chunk_end` moves the parser to END — which is §13.2.7 "The end"'s "Set the insertion
-       point to undefined". A parser in ERROR is undefined too, because nothing may be handed to it. */
-    return parser->state == LXB_HTML_PARSER_STATE_PROCESS;
+    DCHECK(doc != NULL, "whether a parser takes bytes was asked of no document");
+    /* No parser: nothing has opened a stream on this document. Otherwise lexbor's PROCESS stage is the window in
+       which `lxb_html_parse_chunk_process` accepts bytes; `chunk_end` and an abort leave it, and ERROR takes none. */
+    return doc->parser != NULL && ((const lxb_html_parser_t *)doc->parser)->state == LXB_HTML_PARSER_STATE_PROCESS;
 }
 
 lxb_status_t html_parse_document_open(lxb_html_document_t *document, DomParseRootKind root_kind,
@@ -591,7 +581,7 @@ lxb_status_t html_parse_document_open(lxb_html_document_t *document, DomParseRoo
         thread_work_charge(THREAD_WORK_HTML_PARSE, size);
     }
     document->opt = opt;
-    DCHECK(st != LXB_STATUS_OK || html_parse_insertion_point_defined(doc),
+    DCHECK(st != LXB_STATUS_OK || html_parse_stream_open(doc),
            "a document parse that lexbor reported OK left no live input stream behind it — §13.2.3.5's "
            "insertion point is the parser standing in PROCESS, which is what `lxb_html_parse_chunk_prepare` "
            "puts it in and only `chunk_end` takes it out of, so an OK status with the stream already shut "
@@ -613,33 +603,11 @@ lxb_status_t html_parse_document_write(lxb_html_document_t *document, const lxb_
     DCHECK(text != NULL,
            "§8.4.3 steps 10-11 were handed a NULL pointer — the standard's `string` is always a string, and an "
            "empty write is a zero SIZE over a real pointer exactly as an empty parse is");
-    /* §8.4.3 STEP 9 IS WHAT ANSWERS AN UNDEFINED INSERTION POINT, so reaching step 10 without a live stream is a
-       caller that skipped it — or a HOST that never opened one. Both are named here because the reader of this
-       crash cannot tell them apart from where they stand:
-         - the caller half is core/html/document_write.c, which runs step 9 before this;
-         - the HOST half is that a document whose parse ran to §13.2.7 "The end" before its scripts ever ran has
-           no insertion point for any of them, and every `document.write` on that document lands here. The fix
-           is that the ACTIVE document's parse is opened with html_parse_document_open and closed at §13.2.7's
-           own moment — the lifecycle stage that moves the readiness to "interactive" — instead of being
-           completed by html_parse_document before the first flow is seeded. ONE hazard is left, and it is the
-           smaller of the two this paragraph used to name: lexbor emits the EOF token in `chunk_end`, and
-           §13.2.6 builds `html`/`head`/`body` from that token when the source produced none, so a ZERO-LENGTH
-           response left open has no document element until the close and every walk of the tree in between
-           sees an empty document. That is what a browser does too — a still-parsing empty document has a null
-           `documentElement` — so what has to change is each reader that assumes otherwise, not this.
-           THE BIGGER ONE IS BUILT AND IS NO LONGER OWED, which is why it is not described here any more. It
-           was OWNERSHIP: the WRITES of a SHARED parse were always captured (§13.2.6 goes through
-           solver/dom_cow.c's members and an insert and a removal each push the entry that reverts them), but
-           nothing owned the nodes themselves, so a discarded flow detached what its parse had written and
-           nothing freed them. §13.2.6 now announces a node where it MAKES it — solver/dom_cow.h's fifth
-           tree-construction member, which is a CREATION and not a mutation, and which had to be at the make
-           rather than at the insert because §13.2.6.4.7's adoption agency re-inserts nodes it removed — so a
-           SHARED parse left open across a suspension is safe, and that is a capability rather than a debt. */
-    DCHECK(html_parse_insertion_point_defined(lxb_dom_interface_document(document)),
-           "bytes were inserted into the input stream of a document whose §13.2.3.5 insertion point is "
-           "undefined — for §8.4.3 \"document.write()\" step 10 see the paragraph above this assert for the "
-           "two ways that happens and for what the host has to do about the second one; for HTML §7.5.4 "
-           "\"Loading text documents\" step 4 it means the open that precedes it did not report its failure");
+    /* The callers decide the insertion point first: §8.4.3 step 9 asks the Document's parser record
+       (core/html/document_open.h), and §7.5.2 and §7.5.4 fill a stream their load opened. */
+    DCHECK(html_parse_stream_open(lxb_dom_interface_document(document)),
+           "bytes were inserted into a document whose parser takes none — a §8.4.3 write whose step 9 did not "
+           "establish an open stream, or a §7.5.4 fill whose open did not report its failure");
     {
         ThreadWorkSpan tw;
         const lxb_html_tokenizer_t *tkz =
@@ -777,7 +745,7 @@ lxb_status_t html_parse_document_close(lxb_html_document_t *document)
 
     DCHECK(document != NULL, "§13.2.7 \"The end\" was reached with no document");
     doc = lxb_dom_interface_document(document);
-    DCHECK(html_parse_insertion_point_defined(doc),
+    DCHECK(html_parse_stream_open(doc),
            "§13.2.7 \"The end\" was reached for a document whose input stream is not open — the close is the "
            "ONE moment the insertion point becomes undefined, so a second one would hand lexbor a parser in "
            "the END stage, which answers LXB_STATUS_ERROR_WRONG_STAGE and emits no EOF token at all");
@@ -794,7 +762,7 @@ void html_parse_document_abort(lxb_html_document_t *document)
     lxb_dom_document_t *doc;
     lxb_status_t st;
 
-    DCHECK(document != NULL && html_parse_insertion_point_defined(lxb_dom_interface_document(document)),
+    DCHECK(document != NULL && html_parse_stream_open(lxb_dom_interface_document(document)),
            "a parser was aborted over a document whose input stream is not open — abort a parser asserts its "
            "parser's aborted is false, and a stream already at its end has no parser left to abort");
     doc = lxb_dom_interface_document(document);
@@ -878,6 +846,24 @@ void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script)
     run->off += html_parse_write_to_pause(run->document, run->html + run->off, n, script, &run->at_script_end);
 }
 
+size_t html_parse_run_step_input_to_script(HtmlParseRun *run, const lxb_char_t *text, size_t size,
+                                           ScriptImmediate *script)
+{
+    size_t n;
+
+    DCHECK(run != NULL && run->st == LXB_STATUS_OK && text != NULL && size > 0,
+           "a parse run was stepped over inserted characters with no open stream or no characters");
+    if (run->at_script_end) {
+        run->at_script_end = false;
+        html_parse_script_end_resume(run->document, script);
+        if (html_script_immediate_owed(script)) return 0;
+    }
+    n = rest_unit_items(REST_UNIT_INPUT_BYTES);
+    if (n > size)
+        n = size;
+    return html_parse_write_to_pause(run->document, text, n, script, &run->at_script_end);
+}
+
 HtmlParseRun *html_parse_run_clone(const HtmlParseRun *run)
 {
     HtmlParseRun *c;
@@ -899,7 +885,7 @@ void html_parse_run_release(HtmlParseRun *run)
 void html_parse_document_destroying(lxb_dom_document_t *doc)
 {
     DCHECK(doc != NULL, "a Document's destruction was announced for no document");
-    if (html_parse_insertion_point_defined(doc))
+    if (html_parse_stream_open(doc))
         dom_cow_parse_release(((lxb_html_parser_t *)doc->parser)->tree);
 }
 

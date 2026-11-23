@@ -1,6 +1,4 @@
-/* HTML §8.4 Dynamic markup insertion — see document_write.h for why this is its own component and for the two
-   mechanisms `document.write` is waiting on before it can INSERT. What is here is the whole of the algorithm
-   that decides WHAT is written, which is the half the @S sink is made of. */
+/* HTML §8.4 Dynamic markup insertion — see document_write.h. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -144,12 +142,12 @@ static JSValue dw_append(JSContext *ctx, JSValue acc, JSValueConst v)
     X(DW_ST_WRITE,   "HTML §8.4.3 document write steps 6-9.1 (the two throws, the aborted-parser return, the " \
                      "insertion point and the two counters)") \
     DOCUMENT_OPEN_ALGO_STAGES(X, DW_OPEN, "HTML §8.4.3 document write steps step 9.2") \
-    X(DW_ST_INSERT,  "HTML §8.4.3 document write steps 10-11 (insert string into the input stream; process " \
-                     "the tokens)") \
-    X(DW_ST_FEED,    "HTML §8.4.3 document write step 11 (process the tokens up to a script the parser must " \
-                     "execute)") \
+    X(DW_ST_INSERT,  "HTML §8.4.3 document write steps step 10 (insert string into the input stream just " \
+                     "before the insertion point)") \
+    X(DW_ST_FEED,    "HTML §8.4.3 document write steps step 11 (process the tokens up to the insertion point or " \
+                     "a script the parser must execute)") \
     X(DW_ST_RUN,     "HTML §13.2.6.4.8 'The \"text\" insertion mode' (prepare the script element script, " \
-                     "which executes it)")
+                     "which executes it, or execute the pending parsing-blocking scripts)")
 enum { IDL_STEP_STAGE_BASE(DW_STAGES) DW_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const DW_STEPS[] = { DW_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -157,7 +155,7 @@ typedef struct {
     JSValue string;   /* §8.4.3's `string` — owned across the stage boundary */
     DocumentOpenState open;   /* step 9.2 */
     uint8_t via_open;         /* step 9.2 ran, so step 10 stands on its postcondition */
-    size_t off;               /* bytes of `string`'s UTF-8 the parser has consumed: the insertion point */
+    int64_t old_ip;           /* the insertion point the executing script's end restores (document_open.h) */
     ScriptExec exec;          /* the script the parser paused at, executing */
 } DwState;
 
@@ -206,7 +204,7 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
            because the failure path tears the state down through the declaration's discharge, which frees
            exactly what `dw_visit` names and nothing else. There is one field and it is set here first. */
         s->string = JS_UNDEFINED;
-        s->off = 0;
+        s->old_ip = 0;
         html_script_exec_init(&s->exec);
         s->string = JS_NewString(ctx, "");                                        /* STEP 1 */
         if (JS_IsException(s->string)) { s->string = JS_UNDEFINED; return JS_STEP_ABRUPT; }
@@ -286,11 +284,8 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
            "the document write steps reached step 9 with a `string` that is neither a String nor unknown "
            "external input — steps 1-5 build it out of the declaration's converted arguments, so a third kind "
            "of value means one of those steps produced something §8.4.3 cannot insert into an input stream");
-    /* STEP 9 — "if the insertion point is undefined". ASKED THROUGH THE RECORD THAT SAYS WHOSE PARSER IT IS,
-       which is §13.2.3.5's own question plus the assertion that this flow and the document's one Lexbor parser
-       agree about whether a stream is open; document_open.h states the single case where they do not and why
-       it must crash rather than resolve to either answer. */
-    if (!document_open_stream_is_ours(ctx, hdr->this_val, dom)) {                 /* STEP 9 */
+    /* STEP 9 — "If the insertion point is undefined", asked of this flow's parser record (document_open.h). */
+    if (!document_insertion_point_defined(ctx, hdr->this_val)) {                  /* STEP 9 */
         /* STEP 9.1 — "If document's unload counter is greater than 0 or document's ignore-destructive-writes
            counter is greater than 0, then return."
            THE SECOND COUNTER IS WHAT KEEPS A REAL PAGE'S DOCUMENT ALIVE, and its absence would not have looked
@@ -324,76 +319,61 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
 
     STEP_ARM(DW_ST_INSERT);
     if (!(dom = dw_receiver(ctx, hdr->this_val))) return JS_STEP_ABRUPT;
-    if (s->via_open) {
-        /* THE POSTCONDITION STEP 10 STANDS ON, AND THE ONE ARM OF §8.4.1 THAT DOES NOT MEET IT.
-           IN THE STANDARD STEP 10 CANNOT BE REACHED WITHOUT ONE. §8.4.1 has three arms that "return
-           document" without creating a parser — step 5's active parser whose script nesting level is
-           greater than 0, step 6's unload counter and step 7's active parser was aborted — and a browser
-           reaching any of them has an insertion point anyway: step 5's condition IS an active parser, step 6's
-           counter is what §8.4.3 step 9.1 already returned for, and step 7's is what §8.4.3 step 8 already
-           returned for. So the assert below is the standard's own guarantee restated at the caller, not this
-           engine's hope.
-           AND THE TWO BUILDS HAVE TO AGREE ABOUT IT, WHICH IS WHAT THIS `if` IS AND WHY IT IS NOT A FALLBACK.
-           core/html/document_open.c's step 5 CRASHES in a dev build and, in release, takes §8.4.1's own
-           "return document" — leaving a Document with no stream. This file then ran step 10 into it, so the
-           release halves of one algorithm DISAGREED across two files: one performed step 5 and the other
-           performed step 10 as if it had not. What that reached is lexbor's `chunk` on a parser that is not in
-           the PROCESS stage, whose LXB_STATUS_ERROR_WRONG_STAGE arrives at core/html/html_parse.c's always-fatal
-           allocation CHECK — so a page whose parse-time `document.write` this build cannot serve died in
-           production under a message that says the cause is memory. It is not a fallback by the test
-           CLAUDE.md §C-stack states: delete the arm it selects against and the question remains, because it is
-           §13.2.3.5's insertion point — §8.4.3's own step 9 condition, asked again after step 9.2 changed the
-           answer — rather than a choice between two implementations of anything.
-           THE SINK HAS ALREADY BEEN ANNOUNCED, so this returns having reported what the page wrote: the @S half
-           of this member is complete on every arm and it is the @H half — the written markup's own scripts and
-           the endpoints they load — that the unbuilt capability costs. */
-        {
-            const bool stream_open = html_parse_insertion_point_defined(dom);
+    /* Step 9.2's open has three arms that return document with no parser — step 5's nesting level, step 6's
+       unload counter, step 7's aborted parser — and a browser reaching any of them has an insertion point anyway
+       (step 5's condition is an active parser; steps 9.1 and 8 returned for the other two). This engine's open
+       also returns where it cannot yet replace another parser (document_open.c's step 8), having crashed there;
+       its release arm ends here with the sink already announced. */
+    if (s->via_open && !document_insertion_point_defined(ctx, hdr->this_val)) {
+        DFAIL("HTML §8.4.3 step 9.2's document open steps returned with no insertion point defined, from an arm "
+              "that did not crash by name");
+        return JS_STEP_DONE;
+    }
+    {
+        /* STEP 10. The UTF-8 bytes are what the tokenizer reads (core/html/html_parse.h). */
+        size_t n;
+        const char *text = JS_ToCStringLen(ctx, &n, s->string);
 
-            DCHECK(stream_open,
-                   "§8.4.3 step 9.2's document open steps returned with no input stream open — every arm of "
-                   "§8.4.1 that declines to open one RETURNS DOCUMENT at a step a browser cannot be standing "
-                   "at with an undefined insertion point, so step 10 is about to insert into a stream that is "
-                   "not there. In THIS engine one such arm is reachable and it has already crashed by name one "
-                   "file over (core/html/document_open.c's step 5), so a dev build never arrives here; an "
-                   "arrival means a SECOND arm of §8.4.1 now returns without opening one and did not say so");
-            if (!stream_open) return JS_STEP_DONE;
-        }
+        CHECK(text != NULL,
+              "the document write steps could not read the String they had already converted — a markup sink "
+              "that dropped its bytes would report on a document the page's own write was supposed to build");
+        document_parser_insert(ctx, hdr->this_val, (const lxb_char_t *)text, n);
+        JS_FreeCString(ctx, text);
     }
     hdr->stage = DW_ST_FEED;
     STEP_JUMP(DW_ST_FEED);
 
     STEP_ARM(DW_ST_FEED);
     {
-        /* STEPS 10 AND 11 — one call per run of tokens, because in lexbor the input stream is the tokenizer's own
-           cursor rather than a buffer this engine holds (core/html/html_parse.h states it at the entry). The
-           parser stops after a `script` end tag whose preparation executes the script; the rest of `string` is
-           written once that script has run, which is §13.2.6.4.8's insertion point "just before the next input
-           character", so a nested write lands ahead of it. */
-        const char *text = JS_ToCString(ctx, s->string);
         ScriptImmediate imm = SCRIPT_IMMEDIATE_EMPTY;
-        size_t n;
 
-        CHECK(text != NULL,
-              "the document write steps could not read the String they had already converted — a markup sink "
-              "that dropped its bytes would report on a document the page's own write was supposed to build");
-        n = strlen(text);
-        DCHECK(s->off <= n, "the document write steps resumed past the end of their own string");
-        if (!(dom = dw_receiver(ctx, hdr->this_val))) {
-            JS_FreeCString(ctx, text);
-            return JS_STEP_ABRUPT;
+        if (!(dom = dw_receiver(ctx, hdr->this_val))) return JS_STEP_ABRUPT;
+        /* A script this write executed closed the stream: its EOF followed everything written. */
+        if (!document_insertion_point_defined(ctx, hdr->this_val)) return JS_STEP_DONE;
+        if (document_parser_pending(ctx, hdr->this_val)) {
+            /* STEP 11's condition, and HTML §13.2.6.4.8's "script" end tag after a nested script made the pending
+               parsing-blocking script: at a nonzero nesting level "set the parser pause flag to true, and abort
+               the processing of any nested invocations of the tokenizer", so this write returns; at zero it
+               executes the pending parsing-blocking scripts. */
+            if (document_parser_nesting(ctx, hdr->this_val) != 0) return JS_STEP_DONE;
+            document_parser_take_pending(ctx, hdr->this_val, &imm);
+        } else {
+            document_parser_process(ctx, hdr->this_val, dom, &imm);                /* STEP 11 */
+            if (!html_script_immediate_owed(&imm)) return JS_STEP_DONE;
+            if (imm.url != NULL && document_parser_nesting(ctx, hdr->this_val) != 0) {
+                /* The outer parser (the load's parse task, or a write at nesting level 0) executes it, then
+                   tokenizes the rest of this write's string, which stays in the input stream. */
+                document_parser_hold_pending(ctx, hdr->this_val, &imm);
+                return JS_STEP_DONE;
+            }
         }
-        s->off += document_open_stream_write(ctx, hdr->this_val, dom, (const lxb_char_t *)text + s->off,
-                                             n - s->off, &imm);
-        JS_FreeCString(ctx, text);
-        if (!html_script_immediate_owed(&imm)) return JS_STEP_DONE;
-        /* Named residual. Not covered: HTML §13.2.6.4.8's "If the script nesting level is not zero: Set the
-           parser pause flag to true", which returns from a write whose markup made a pending parsing-blocking
-           script and leaves that script to the outer parser; this write executes it before it returns. Next
-           diff builds: the written script handed to the parser's Document and run by the load's parse task
-           after the writing script, with the rest of `string` kept in the input stream. Absence shows as: code
-           after `document.write('<script src=…>')` in the same script seeing the written script's globals. */
+        /* Named residual. Not covered: a pending parsing-blocking script executed at nesting level 0 (a write from
+           a task into a script-created parser) leaves the insertion point where it was, where HTML §13.2.6.4.8's
+           execute the pending parsing-blocking scripts ends with it undefined. Next diff builds: a script-created
+           parser record whose insertion point is undefined. Absence shows as: a later write from the same task
+           appending to the document where the open steps would replace it. */
         html_script_exec_begin(&s->exec, &imm);
+        s->old_ip = document_parser_script_enter(ctx, hdr->this_val);
         hdr->stage = DW_ST_RUN;
         STEP_JUMP(DW_ST_RUN);   /* entered with no completion: this stage freed the one it was handed */
     }
@@ -407,16 +387,7 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
                              "prepared the script in that realm, and its program closes over it");
         r = html_script_exec_run(dctx, &s->exec, hdr, cb_result, out_cb, out_argc);
         if (r) return r;
-        if (!(dom = dw_receiver(ctx, hdr->this_val))) return JS_STEP_ABRUPT;
-        /* The script may have closed the stream it was written into. §8.4.2 places its explicit "EOF" character
-           at the end of the input stream, after the bytes this write has yet to tokenize, so those bytes are
-           still parsed; this engine's close runs the tokenizer to its EOF at once. */
-        if (!document_open_stream_is_ours(ctx, hdr->this_val, dom)) {
-            DFAIL("HTML §8.4.2 \"Closing the input stream\": a script written by document.write closed the "
-                  "stream before the rest of the write was tokenized. Build the explicit EOF character as a "
-                  "position in the input stream, after the bytes a paused write still holds");
-            return JS_STEP_DONE;
-        }
+        document_parser_script_leave(ctx, hdr->this_val, s->old_ip);
         hdr->stage = DW_ST_FEED;
         return JS_STEP_YIELD;
     }

@@ -1,11 +1,11 @@
 /* HTML §8.4.1 "Opening the input stream" + §8.4.2 "Closing the input stream" steps 3-6 — see document_open.h
    for why the stream's lifetime is its own component and what it still owes core/frame/navigable.c. */
+#include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
 #include "quickjs.h"
 #include "core/dom/document.h"
-#include "core/dom/document_current_script.h"   /* §8.4.1 step 5's "active parser whose script nesting level > 0" */
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
 #include "core/timing/thread_work.h"
@@ -18,25 +18,17 @@
 #include "solver/dom_cow.h"
 #include "solver/world.h"
 
-/* §8.4.2 step 3's "script-created parser", as a property under a Symbol nothing publishes — document_open.h
-   states why the record is a property (the COW delta captures it, so it is per flow) rather than a C field.
-   `g_ready` and not a test of the key, for core/events/event_target.c's reason: a static JSValue is
-   zero-initialised and zero is not JS_UNDEFINED. */
+/* The Document's active parser record (document_open.h), an own slot of its wrapper under a Symbol nothing
+   publishes, so the COW delta captures it and each flow holds its own. `g_ready` and not a test of the key: a
+   static JSValue is zero-initialised and zero is not JS_UNDEFINED. */
 static JSValue g_key;
-/* The parser state this flow's last write left (core/html/html_parser_snapshot.h), beside the record and
-   time-travelling with it. */
-static JSValue g_snap_key;
 static bool    g_ready;
 
 void document_open_init(JSContext *ctx)
 {
-    DCHECK(!g_ready, "document_open_init ran twice — the key is the AGENT's and is minted once in it");
-    g_key = JS_NewPrivateSymbol(ctx, "scriptCreatedParser");
-    CHECK(!JS_IsException(g_key),
-          "§8.4.2 step 3's script-created-parser key could not be allocated — without it `close()` cannot tell "
-          "a parser §8.4.1 minted from one a document load left open, and would end the wrong parse");
-    g_snap_key = JS_NewPrivateSymbol(ctx, "scriptCreatedParserState");
-    CHECK(!JS_IsException(g_snap_key), "§8.4.1's parser-state key could not be allocated");
+    DCHECK(!g_ready, "document_open_init ran twice — the key is the agent's and is minted once in it");
+    g_key = JS_NewPrivateSymbol(ctx, "activeParser");
+    CHECK(!JS_IsException(g_key), "the Document's active parser record key could not be allocated");
     g_ready = true;
 }
 
@@ -44,117 +36,344 @@ void document_open_free(JSRuntime *rt)
 {
     DCHECK(g_ready, "document_open_free ran in an agent that never minted the key");
     JS_FreeValueRT(rt, g_key);
-    JS_FreeValueRT(rt, g_snap_key);
     g_key = JS_UNDEFINED;
-    g_snap_key = JS_UNDEFINED;
     g_ready = false;
 }
 
-/* The record, read and written as an OWN slot — never a property lookup, for the reason event_target.c's
-   listener map states: a miss on a page-reachable object is the solver's absent-state seam and would mint a
-   concolic where an internal slot belongs. It is this flow's statement that it opened the stream, as the
-   parser's write_epoch at its last write into it (a number), or absent/false for no stream: §8.4.1's own initial
-   state, a Document with no parser until an algorithm creates one. Being a JS slot it time-travels, so after a
-   fork each arm holds the epoch it last wrote. */
-static JSValue open_record_get(JSContext *ctx, JSValueConst doc_obj)
+/* The record's fields, each spelled once. */
+#define REC_EPOCH   "epoch"     /* html_parser_snapshot.h's arm record: the parser's write count at this flow's */
+#define REC_SNAP    "snap"      /* last write, and the state that write left */
+#define REC_LOAD    "load"      /* true: the load's parser, published while its parse task executes a script */
+#define REC_NESTING "nesting"   /* the parser's script nesting level */
+#define REC_KEPT    "kept"      /* input stream bytes the tokenizer has not reached (ArrayBuffer), or undefined */
+#define REC_IP      "ip"        /* the insertion point, as its distance in bytes from the end of the kept bytes */
+#define REC_PENDING "pending"   /* {el, url, slot}: a pending parsing-blocking script left to the outer parser */
+
+/* An own-slot read, never a property lookup: a miss on a page-reachable object is the solver's absent-state seam
+   (event_target.c's listener map states it). Owned: the record, or undefined while this flow holds none. */
+static JSValue rec_get(JSContext *ctx, JSValueConst doc_obj)
 {
     JSAtom k;
     JSValue v;
 
-    DCHECK(g_ready, "§8.4.2 step 3's record was asked for before the key existed");
-    DCHECK(JS_IsObject(doc_obj),
-           "§8.4.1's record was asked of a Document with no wrapper — the record lives on the object the member "
-           "was CALLED on, so a caller without one has not come through a member");
+    DCHECK(g_ready && JS_IsObject(doc_obj),
+           "the Document's parser record was asked for before its key existed, or of a Document with no wrapper");
     k = JS_ValueToAtom(ctx, g_key);
     if (JS_GetOwnSlot(ctx, &v, doc_obj, k) <= 0) v = JS_UNDEFINED;
     JS_FreeAtom(ctx, k);
     return v;
 }
 
-static bool open_record_read(JSContext *ctx, JSValueConst doc_obj)
+/* `rec` is consumed; undefined drops the record. */
+static void rec_set(JSContext *ctx, JSValueConst doc_obj, JSValue rec)
 {
-    JSValue v = open_record_get(ctx, doc_obj);
-    bool on = JS_IsNumber(v);
+    JSAtom k = JS_ValueToAtom(ctx, g_key);
 
-    JS_FreeValue(ctx, v);
-    return on;
-}
-
-/* `epoch` is the parser's write_epoch this flow last saw, or 0 for no open stream. */
-static void open_record_write(JSContext *ctx, JSValueConst doc_obj, uint64_t epoch)
-{
-    JSAtom k;
-
-    DCHECK(g_ready, "§8.4.2 step 3's record was written before the key existed");
-    k = JS_ValueToAtom(ctx, g_key);
-    JS_SetProperty(ctx, (JSValue)doc_obj, k, epoch ? JS_NewFloat64(ctx, (double)epoch) : JS_FALSE);
+    JS_SetProperty(ctx, (JSValue)doc_obj, k, rec);
     JS_FreeAtom(ctx, k);
 }
 
-/* This flow's write is done: the record takes the parser's new write count and the snapshot its state. */
-static void open_stream_record_write(JSContext *ctx, JSValueConst doc_obj, lxb_html_parser_t *parser)
+/* The record this flow holds, asserted present. Owned. */
+static JSValue rec_held(JSContext *ctx, JSValueConst doc_obj, const char *why)
 {
-    JSAtom k = JS_ValueToAtom(ctx, g_snap_key);
+    JSValue rec = rec_get(ctx, doc_obj);
 
-    parser->write_epoch++;
-    open_record_write(ctx, doc_obj, parser->write_epoch);
-    JS_SetProperty(ctx, (JSValue)doc_obj, k, html_parser_snapshot_take(ctx, parser));
-    JS_FreeAtom(ctx, k);
+    DCHECK(JS_IsObject(rec), why);
+    return rec;
 }
 
-/* The script-created parser is one lxb_html_parser_t, not in any delta. Its write_epoch counts writes and this
-   flow's record holds the count at its own last write, so the two differ exactly when a sibling arm of a fork
-   has written since; this arm then puts back the state its last write left before it writes. So the live
-   parser is only a cache of whichever arm wrote last, and no arm touches it without passing through here. */
-static void open_stream_make_current(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom)
+static int64_t rec_int(JSContext *ctx, JSValueConst rec, const char *field)
 {
-    lxb_html_parser_t *parser = (lxb_html_parser_t *)dom->parser;
-    JSValue v = open_record_get(ctx, doc_obj), snap;
-    double mine = 0.0;
-    JSAtom k;
+    JSValue v = JS_GetPropertyStr(ctx, rec, field);
+    int64_t n = 0;
 
-    DCHECK(parser != NULL && JS_IsNumber(v), "a script-created parser was written by a flow that did not open it");
-    JS_ToFloat64(ctx, &mine, v);
-    JS_FreeValue(ctx, v);
-    if (mine == (double)parser->write_epoch) return;
-    k = JS_ValueToAtom(ctx, g_snap_key);
-    if (JS_GetOwnSlot(ctx, &snap, doc_obj, k) <= 0) snap = JS_UNDEFINED;
-    JS_FreeAtom(ctx, k);
-    DCHECK(JS_IsObject(snap), "a flow that wrote into a script-created parser holds no snapshot of it");
-    html_parser_snapshot_restore(ctx, parser, snap);
+    DCHECK(JS_IsNumber(v), "a parser record field that holds a count holds no number");
+    JS_ToInt64(ctx, &n, v);
+    return n;
+}
+
+static void rec_put(JSContext *ctx, JSValueConst rec, const char *field, JSValue v)
+{
+    CHECK(JS_SetPropertyStr(ctx, rec, field, v) >= 0, "OOM writing the Document's parser record");
+}
+
+/* A record holding `snap` and `epoch` (both moved in) and `kept` (moved in; undefined for none), with the
+   insertion point just before the next input character. */
+static JSValue rec_new(JSContext *ctx, JSValue snap, uint64_t epoch, bool load, int64_t nesting, JSValue kept)
+{
+    JSValue rec = JS_NewObjectProto(ctx, JS_NULL);
+    size_t n = 0;
+
+    CHECK(!JS_IsException(rec), "OOM creating the Document's parser record");
+    if (!JS_IsUndefined(kept)) JS_GetArrayBuffer(ctx, &n, kept);
+    rec_put(ctx, rec, REC_EPOCH, JS_NewInt64(ctx, (int64_t)epoch));
+    rec_put(ctx, rec, REC_SNAP, snap);
+    rec_put(ctx, rec, REC_LOAD, JS_NewBool(ctx, load));
+    rec_put(ctx, rec, REC_NESTING, JS_NewInt64(ctx, nesting));
+    rec_put(ctx, rec, REC_KEPT, kept);
+    rec_put(ctx, rec, REC_IP, JS_NewInt64(ctx, (int64_t)n));
+    rec_put(ctx, rec, REC_PENDING, JS_UNDEFINED);
+    return rec;
+}
+
+/* The kept bytes: a borrowed pointer valid while `*hold` (owned, free it) lives, and their count. */
+static const lxb_char_t *rec_kept(JSContext *ctx, JSValueConst rec, JSValue *hold, size_t *n)
+{
+    *hold = JS_GetPropertyStr(ctx, rec, REC_KEPT);
+    *n = 0;
+    if (JS_IsUndefined(*hold)) return NULL;
+    DCHECK(JS_IsArrayBuffer(*hold), "a parser record's kept input is neither bytes nor undefined");
+    return JS_GetArrayBuffer(ctx, n, *hold);
+}
+
+/* The kept bytes become a ++ b ++ c. */
+static void rec_put_kept(JSContext *ctx, JSValueConst rec, const lxb_char_t *a, size_t na, const lxb_char_t *b,
+                         size_t nb, const lxb_char_t *c, size_t nc)
+{
+    size_t n = na + nb + nc;
+    uint8_t *buf;
+    JSValue v;
+
+    if (n == 0) {
+        rec_put(ctx, rec, REC_KEPT, JS_UNDEFINED);
+        return;
+    }
+    buf = malloc(n);
+    CHECK(buf != NULL, "OOM keeping a document.write's untokenized input");
+    if (na) memcpy(buf, a, na);
+    if (nb) memcpy(buf + na, b, nb);
+    if (nc) memcpy(buf + na + nb, c, nc);
+    v = JS_NewArrayBufferCopy(ctx, buf, n);
+    free(buf);
+    CHECK(!JS_IsException(v), "OOM keeping a document.write's untokenized input");
+    rec_put(ctx, rec, REC_KEPT, v);
+}
+
+/* The Document carries one lxb_html_parser_t, outside every delta, and the record's epoch and snapshot are this
+   flow's turn at it: enter puts this flow's state back when a sibling arm has written since, and leave counts
+   this flow's write and records the state it left. */
+static void rec_enter(JSContext *ctx, JSValueConst rec, lxb_dom_document_t *dom)
+{
+    JSValue snap = JS_GetPropertyStr(ctx, rec, REC_SNAP);
+
+    html_parser_arm_enter(ctx, lxb_html_interface_document(dom), snap, (uint64_t)rec_int(ctx, rec, REC_EPOCH));
     JS_FreeValue(ctx, snap);
 }
 
-size_t document_open_stream_write(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom,
-                                  const lxb_char_t *text, size_t size, ScriptImmediate *script)
+static void rec_leave(JSContext *ctx, JSValueConst rec, lxb_dom_document_t *dom)
 {
-    size_t consumed;
+    JSValue snap = JS_GetPropertyStr(ctx, rec, REC_SNAP);
+    uint64_t epoch = 0;
 
-    open_stream_make_current(ctx, doc_obj, dom);
-    consumed = html_parse_document_write_to_script(lxb_html_interface_document(dom), text, size, script);
-    /* Taken at the pause too: the paused script may fork, and each arm resumes from this state. */
-    open_stream_record_write(ctx, doc_obj, (lxb_html_parser_t *)dom->parser);
-    return consumed;
+    html_parser_arm_leave(ctx, lxb_html_interface_document(dom), &snap, &epoch);
+    rec_put(ctx, rec, REC_SNAP, snap);
+    rec_put(ctx, rec, REC_EPOCH, JS_NewInt64(ctx, (int64_t)epoch));
 }
 
-bool document_open_stream_is_ours(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom)
+bool document_insertion_point_defined(JSContext *ctx, JSValueConst doc_obj)
 {
-    bool ours = open_record_read(ctx, doc_obj);
+    JSValue rec = rec_get(ctx, doc_obj);
+    bool held = JS_IsObject(rec);
 
-    /* The record says whether THIS flow opened the stream; §13.2.3.5's insertion point is a fact about the one
-       lxb_html_parser_t the document carries. A flow whose record is open while the parser is closed is a fork
-       arm whose sibling closed the stream: open_stream_make_current reopens it into this arm's own state before
-       anything is written. The other disagreement is not built: a sibling's open stream visible to a flow that
-       never opened one (`setTimeout(function () { document.write('<b>x</b>'); }, 0)` after an unclosed write
-       is the shape, a stream left open across a flow boundary). */
-    DCHECK(ours || !html_parse_insertion_point_defined(dom),
-           "§8.4.2 step 3: a parser this flow did not open is open on this document — another flow's "
-           "script-created parser, or the document's own §7.5.2 load (core/frame/navigable.c), whose "
-           "parser-inserted script is the caller. Build the load's case: the insertion point is defined while "
-           "that script runs, so the write tokenizes at it under the load's per-arm parser record, which "
-           "document.write and the load then share in one place; and for the sibling's, this flow's own closed "
-           "state restored before its §8.4.1 open steps run");
-    return ours;
+    JS_FreeValue(ctx, rec);
+    return held;
+}
+
+/* The record a script-created parser holds: one this flow opened, not the load's. */
+static bool rec_is_script_created(JSContext *ctx, JSValueConst rec)
+{
+    JSValue v;
+    bool load;
+
+    if (!JS_IsObject(rec)) return false;
+    v = JS_GetPropertyStr(ctx, rec, REC_LOAD);
+    load = JS_ToBool(ctx, v);
+    JS_FreeValue(ctx, v);
+    return !load;
+}
+
+int64_t document_parser_nesting(JSContext *ctx, JSValueConst doc_obj)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "a script nesting level was asked of a Document whose insertion point "
+                                         "is undefined in this flow");
+    int64_t n = rec_int(ctx, rec, REC_NESTING);
+
+    JS_FreeValue(ctx, rec);
+    return n;
+}
+
+void document_parser_insert(JSContext *ctx, JSValueConst doc_obj, const lxb_char_t *text, size_t size)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "HTML §8.4.3 step 10 inserted into a Document whose insertion point is "
+                                         "undefined in this flow — step 9 opens a stream first");
+    JSValue hold;
+    size_t n;
+    const lxb_char_t *p = rec_kept(ctx, rec, &hold, &n);
+    int64_t d = rec_int(ctx, rec, REC_IP);
+
+    DCHECK(d >= 0 && (size_t)d <= n, "the insertion point stands outside the kept input it is relative to");
+    /* The insertion point is relative to the character after it, so it keeps its distance from the end. */
+    rec_put_kept(ctx, rec, p, n - (size_t)d, text, size, p ? p + (n - (size_t)d) : NULL, (size_t)d);
+    JS_FreeValue(ctx, hold);
+    JS_FreeValue(ctx, rec);
+}
+
+bool document_parser_pending(JSContext *ctx, JSValueConst doc_obj)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "a pending parsing-blocking script was asked of a Document with no "
+                                         "parser record in this flow");
+    JSValue v = JS_GetPropertyStr(ctx, rec, REC_PENDING);
+    bool pending = JS_IsObject(v);
+
+    JS_FreeValue(ctx, v);
+    JS_FreeValue(ctx, rec);
+    return pending;
+}
+
+void document_parser_process(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom,
+                             ScriptImmediate *script)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "HTML §8.4.3 step 11 ran with no parser record in this flow");
+    JSValue hold;
+    size_t n, upto, used;
+    const lxb_char_t *p = rec_kept(ctx, rec, &hold, &n);
+    int64_t d = rec_int(ctx, rec, REC_IP);
+
+    DCHECK(!document_parser_pending(ctx, doc_obj),
+           "HTML §8.4.3 step 11 processed input while the Document's pending parsing-blocking script is not null");
+    DCHECK(d >= 0 && (size_t)d <= n, "the insertion point stands outside the kept input it is relative to");
+    upto = n - (size_t)d;
+    if (upto > 0) {
+        /* "Stopping when the tokenizer reaches the insertion point": it is reached when nothing before it is
+           left. The state is recorded at a pause too, since the paused script may fork. */
+        rec_enter(ctx, rec, dom);
+        used = html_parse_document_write_to_script(lxb_html_interface_document(dom), p, upto, script);
+        rec_leave(ctx, rec, dom);
+        rec_put_kept(ctx, rec, p + used, n - used, NULL, 0, NULL, 0);
+    }
+    JS_FreeValue(ctx, hold);
+    JS_FreeValue(ctx, rec);
+}
+
+void document_parser_hold_pending(JSContext *ctx, JSValueConst doc_obj, ScriptImmediate *script)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "a pending parsing-blocking script was handed to a Document with no "
+                                         "parser record in this flow");
+    JSValue p = JS_NewObjectProto(ctx, JS_NULL);
+
+    DCHECK(script->url != NULL && script->text == NULL && script->el != NULL && script->slot > 0,
+           "a report that is no pending parsing-blocking script was handed to the Document as one");
+    DCHECK(!document_parser_pending(ctx, doc_obj),
+           "a second pending parsing-blocking script was made while one is pending — step 11 tokenizes nothing then");
+    CHECK(!JS_IsException(p), "OOM holding a pending parsing-blocking script");
+    rec_put(ctx, p, "el", node_wrap(ctx, lxb_dom_interface_node(script->el)));
+    rec_put(ctx, p, "url", JS_NewString(ctx, script->url));
+    rec_put(ctx, p, "slot", JS_NewInt64(ctx, script->slot));
+    rec_put(ctx, rec, REC_PENDING, p);
+    html_script_immediate_free(script);
+    JS_FreeValue(ctx, rec);
+}
+
+/* Moves the record's pending script, if any, into `script` (empty on entry). */
+static void rec_take_pending(JSContext *ctx, JSValueConst rec, ScriptImmediate *script)
+{
+    JSValue p = JS_GetPropertyStr(ctx, rec, REC_PENDING), el, url;
+    const char *u;
+
+    DCHECK(!html_script_immediate_owed(script), "a pending script was taken into a report that is already full");
+    if (JS_IsObject(p)) {
+        el = JS_GetPropertyStr(ctx, p, "el");
+        url = JS_GetPropertyStr(ctx, p, "url");
+        u = JS_ToCString(ctx, url);
+        CHECK(u != NULL, "OOM reading a pending parsing-blocking script's address");
+        script->el = lxb_dom_interface_element(node_of(el));
+        script->type = SCRIPT_TYPE_CLASSIC;
+        script->url = strdup(u);
+        CHECK(script->url != NULL, "OOM reading a pending parsing-blocking script's address");
+        script->slot = rec_int(ctx, p, "slot");
+        DCHECK(script->el != NULL, "a pending parsing-blocking script's element wrapper names no element");
+        JS_FreeCString(ctx, u);
+        JS_FreeValue(ctx, url);
+        JS_FreeValue(ctx, el);
+        rec_put(ctx, rec, REC_PENDING, JS_UNDEFINED);
+    }
+    JS_FreeValue(ctx, p);
+}
+
+void document_parser_take_pending(JSContext *ctx, JSValueConst doc_obj, ScriptImmediate *script)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "a pending parsing-blocking script was taken from a Document with no "
+                                         "parser record in this flow");
+
+    rec_take_pending(ctx, rec, script);
+    DCHECK(html_script_immediate_owed(script), "a pending parsing-blocking script was taken where none is pending");
+    JS_FreeValue(ctx, rec);
+}
+
+int64_t document_parser_script_enter(JSContext *ctx, JSValueConst doc_obj)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "a parser executed a script on a Document with no parser record in "
+                                         "this flow");
+    JSValue hold;
+    size_t n;
+    int64_t old = rec_int(ctx, rec, REC_IP);
+
+    rec_kept(ctx, rec, &hold, &n);
+    JS_FreeValue(ctx, hold);
+    rec_put(ctx, rec, REC_IP, JS_NewInt64(ctx, (int64_t)n));   /* just before the next input character */
+    rec_put(ctx, rec, REC_NESTING, JS_NewInt64(ctx, rec_int(ctx, rec, REC_NESTING) + 1));
+    JS_FreeValue(ctx, rec);
+    return old;
+}
+
+void document_parser_script_leave(JSContext *ctx, JSValueConst doc_obj, int64_t old_ip)
+{
+    JSValue rec = rec_get(ctx, doc_obj), hold;
+    int64_t nesting;
+    size_t n;
+
+    /* A script-created parser the script closed has no record left to restore. */
+    if (!JS_IsObject(rec)) return;
+    nesting = rec_int(ctx, rec, REC_NESTING);
+    rec_kept(ctx, rec, &hold, &n);
+    JS_FreeValue(ctx, hold);
+    DCHECK(nesting > 0 && old_ip >= 0 && (size_t)old_ip <= n,
+           "a parser-executed script ended with the script nesting level at zero, or its old insertion point "
+           "past the kept input it is relative to");
+    rec_put(ctx, rec, REC_NESTING, JS_NewInt64(ctx, nesting - 1));
+    rec_put(ctx, rec, REC_IP, JS_NewInt64(ctx, old_ip));
+    JS_FreeValue(ctx, rec);
+}
+
+void document_parser_load_publish(JSContext *ctx, JSValueConst doc_obj, JSValue *snap, uint64_t *epoch,
+                                  JSValue *kept)
+{
+    JSValue rec = rec_get(ctx, doc_obj);
+
+    DCHECK(!JS_IsObject(rec) && JS_IsObject(*snap) && *epoch != 0,
+           "the load published its parser record over a record this flow already holds, or holds none to publish "
+           "— HTML §8.4.1 step 5 keeps a script-created parser out while the load's script runs");
+    JS_FreeValue(ctx, rec);
+    rec_set(ctx, doc_obj, rec_new(ctx, *snap, *epoch, true, 1, *kept));
+    *snap = JS_UNDEFINED;
+    *epoch = 0;
+    *kept = JS_UNDEFINED;
+}
+
+void document_parser_load_take(JSContext *ctx, JSValueConst doc_obj, JSValue *snap, uint64_t *epoch, JSValue *kept,
+                               ScriptImmediate *pending)
+{
+    JSValue rec = rec_held(ctx, doc_obj, "the load took back a parser record it never published");
+
+    DCHECK(!rec_is_script_created(ctx, rec) && rec_int(ctx, rec, REC_NESTING) == 1 && JS_IsUndefined(*snap),
+           "the load took back a record that is not its own, or one whose script nesting level a nested run left "
+           "raised");
+    *snap = JS_GetPropertyStr(ctx, rec, REC_SNAP);
+    *epoch = (uint64_t)rec_int(ctx, rec, REC_EPOCH);
+    *kept = JS_GetPropertyStr(ctx, rec, REC_KEPT);
+    rec_take_pending(ctx, rec, pending);
+    JS_FreeValue(ctx, rec);
+    rec_set(ctx, doc_obj, JS_UNDEFINED);
 }
 
 /* §8.4.1 step 9's "erase all event listeners and handlers", over one node, and ONLY where there is something
@@ -238,44 +457,17 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
            "the entry documents that fail it");
 
     /* STEP 5 — "If document has an active parser whose script nesting level is greater than 0, then return
-     * document", whose own note says what it is for: "This basically causes document.open() to be ignored when
-     * it's called in an inline script found during parsing, while still letting it have an effect when called
-     * from a non-parser task such as a timer callback or event handler."
-     *
-     * A child navigable's Document is in that state: its §7.5.2 load runs each parser-inserted script at its
-     * end tag with the parser paused (core/frame/navigable.c), so the document has an active parser and step 5
-     * returns. A root or joined document is not: its parse runs to §13.2.7 "The end" before any of its scripts
-     * are seeded as flows (main.c), so while they run it has no active parser — a browser's post-load state
-     * reached from a browser's mid-parse moment. Serving such a write here would ERASE the page the script runs
-     * in, in the one case the standard singles out for being left alone, so that case crashes.
-     * THE CONDITION IS THE STANDARD'S OWN AND IT IS ASKED OF THE ELEMENT, NOT OF THE READINESS. §4.12.1.1
-     * parks the running classic script in `currentScript`, and its HTML §4.12.1.1 SCHEDULE says whether the parser is
-     * standing inside it — core/dom/document_current_script.c states the whole argument, including the three
-     * schedules whose writes ARE destructive in a browser and the cross-document `w.document.open()` that the
-     * readiness alone would have refused. Asked of the TARGET document's realm, because step 5 is about
-     * `document`'s parser and the caller may be another realm's script. */
-    if (realm != NULL && !open_record_read(ctx, doc_obj) &&
-        document_current_script_is_parser_executed(realm)) {
-        if (!html_parse_insertion_point_defined(dom))
-            DFAIL("§8.4.1 step 5 — the document open steps were reached from a script the parser is executing, in "
-                  "a Document whose parse has already ended: a root or joined document, parsed to §13.2.7 \"The "
-                  "end\" before its scripts are seeded (main.c), so a parse-time `document.write` that must APPEND "
-                  "at §13.2.3.5's insertion point would replace the document instead. Build the root's and the "
-                  "joined document's parse inside the boot flow, as a child navigable's load runs "
-                  "(core/frame/navigable.c), so the script runs with the parser active");
-        /* STEP 5's OWN ACTION — "return document" — so that a release build, where the DFAIL above is compiled
-           out, takes the standard's branch for the state it believes it is in rather than falling through into
-           the destructive half of an algorithm the crash exists to keep it out of.
-           AND THE CALLER HAS TO PERFORM THE SAME STEP OR THE RELEASE BUILD PERFORMS HALF OF ONE ALGORITHM.
-           This arm returns a Document with NO INPUT STREAM, which is a state §8.4.3 step 10 cannot be reached
-           in inside the standard — every §8.4.1 arm that returns without creating a parser has an insertion
-           point anyway — so a caller that read this `true` as "a stream is open" inserted into a parser that is
-           not in lexbor's PROCESS stage, and its WRONG_STAGE arrived at core/html/html_parse.c's always-fatal
-           ALLOCATION check. core/html/document_write.c now asks §13.2.3.5's insertion point after this returns
-           and takes step 9's own answer; the two halves of one release build agree, and neither of them is a
-           softening of the dev crash above. */
-        hdr->stage = after;
-        return;
+       document": a script the load's parser or a script-created parser is executing. The record is this flow's,
+       on the target document, so a caller in another realm asks about `document`'s parser. */
+    {
+        JSValue rec = rec_get(ctx, doc_obj);
+        bool nested = JS_IsObject(rec) && rec_int(ctx, rec, REC_NESTING) > 0;
+
+        JS_FreeValue(ctx, rec);
+        if (nested) {
+            hdr->stage = after;
+            return;
+        }
     }
 
     /* STEP 6 — "if document's unload counter is greater than 0, then return document", which its note explains
@@ -301,6 +493,20 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
        because the approximations available (treating a parked host request as the navigation, or asking
        whether this flow is the one navigating) are both about the FLOW and the question is about the
        NAVIGABLE. */
+    /* The two states in which another parser than this flow's takes the document's bytes, both reached with this
+       flow holding no record. Release takes step 5's return, so §8.4.3 step 10 sees no insertion point. */
+    if (!document_insertion_point_defined(ctx, doc_obj) &&
+        ((realm != NULL && document_load_parser_standing(realm)) || html_parse_stream_open(dom))) {
+        if (realm != NULL && document_load_parser_standing(realm))
+            DFAIL("HTML §8.4.1 step 8: the document open steps ran while the document's load parser stands, from "
+                  "a task outside its scripts. Build stop loading for the load, with abort a parser over the "
+                  "parse task's record, before step 16 replaces the parser");
+        else
+            DFAIL("HTML §8.4.1 step 16: a sibling arm's script-created parser is open on this document and this "
+                  "flow holds none. Build this flow's own closed parser state, restored before step 16");
+        hdr->stage = after;
+        return;
+    }
 
     /* Steps 9-11 are document_open_run's: step 9's walk is the document's size and step 11 is DOM §4.2.3
        replace all, so each rests per node. */
@@ -411,7 +617,15 @@ static void document_open_finish(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
           "§8.4.1 step 16's parser could not be created — the document has already been emptied by step 11, so "
           "there is no state to return to and a page whose `document.write` silently did nothing would be "
           "reported on as a blank document it never built");
-    open_stream_record_write(ctx, doc_obj, (lxb_html_parser_t *)dom->parser);   /* the open's own write */
+    /* The open is this flow's first write: a script-created parser at nesting level 0, its insertion point at
+       the end of the empty stream. */
+    {
+        JSValue snap = JS_UNDEFINED;
+        uint64_t epoch = 0;
+
+        html_parser_arm_leave(ctx, lxb_html_interface_document(dom), &snap, &epoch);
+        rec_set(ctx, doc_obj, rec_new(ctx, snap, epoch, false, 0, JS_UNDEFINED));
+    }
 }
 
 int document_open_run(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, JSValueConst doc_obj, int base,
@@ -501,62 +715,55 @@ const char *document_open_script_forbidden(int stage, int base)
            "there would observe a document with half its listeners erased or no parser";
 }
 
-/* This flow's stream is closed: no record, and no state to put back. */
-static void open_stream_record_closed(JSContext *ctx, JSValueConst doc_obj)
-{
-    JSAtom k = JS_ValueToAtom(ctx, g_snap_key);
-
-    open_record_write(ctx, doc_obj, 0);
-    JS_SetProperty(ctx, (JSValue)doc_obj, k, JS_UNDEFINED);
-    JS_FreeAtom(ctx, k);
-}
-
 void document_close_input_stream(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom)
 {
+    JSValue rec = rec_get(ctx, doc_obj), hold;
     lxb_status_t st;
+    size_t kept;
 
-    /* STEP 3 — "If there is no script-created parser associated with this, then return." */
-    if (!document_open_stream_is_ours(ctx, doc_obj, dom)) return;
-    /* STEPS 4 AND 6 — the explicit "EOF" character at the end of the parser's input stream, and running the
-       tokenizer to it. ONE call for the same reason step 16 above is one: the stream is the tokenizer's cursor,
-       so the EOF and the run to it are `chunk_end`, which is also §13.2.7 "The end" — the insertion point
-       becomes undefined and the `html`/`head`/`body` a zero-length write never produced are built here.
-       STEP 5 — "if this's pending parsing-blocking script is not null, then return" — is DECIDED, AND THE
-       ARGUMENT THAT USED TO DECIDE IT IS RETIRED RATHER THAN DELETED, because a reader who re-derives it will
-       re-introduce it. The retired argument was that this engine's tree construction prepares no script at
-       all, resting on §8.4.3's permission — "User agents are explicitly allowed to avoid executing script
-       elements inserted via this method" — and it has not been true since core/html/html_parse.c's
-       token-done wrapper began calling
-       html_script_parser_inserted at every non-fragment `</script>`: a written `<script src>` IS prepared, and
-       measurably reaches the same program-compile as a `<script src>` the markup carried.
-       WHAT DECIDES IT NOW IS THAT THIS ENGINE HAS NO SUCH FIELD, and that is a positive statement rather than
-       an absent one. HTML §4.12.1.1's `pending parsing-blocking script` exists so §13.2.6.4.8 'The "text" insertion
-       mode' can BLOCK THE TOKENIZER on it; this engine's tokenizer does not block — core/html/html_script.c
-       sends a parser-inserted external script to the flow's own sequence instead, and names the
-       parser-suspension capability that would change it. So there is nothing for this step to read, and it
-       becomes a real read in the diff that gives the tokenizer a way to stop. */
-    open_stream_make_current(ctx, doc_obj, dom);
+    /* STEP 3 — "If there is no script-created parser associated with this, then return." The load's parser,
+       whose record a script it executes sees, is not one. */
+    if (!rec_is_script_created(ctx, rec)) {
+        JS_FreeValue(ctx, rec);
+        return;
+    }
+    rec_kept(ctx, rec, &hold, &kept);
+    JS_FreeValue(ctx, hold);
+    /* STEPS 4-6 — the explicit "EOF" character at the end of the input stream, and the tokenizer run to it or to
+       the parser pause flag, are lexbor's `chunk_end`, which is also §13.2.7 "The end". */
+    if (kept > 0 || document_parser_pending(ctx, doc_obj))
+        DFAIL("HTML §8.4.2 \"Closing the input stream\" steps 4-6 with written input the tokenizer has not reached, "
+              "or a pending parsing-blocking script (step 5). Build the explicit EOF character as a position after "
+              "the kept input, reached by the parser that tokenizes it");
+    rec_enter(ctx, rec, dom);
     st = html_parse_document_close(lxb_html_interface_document(dom));
-    /* The close changes the parser's state too, so it counts as a write: a sibling arm still holding the
-       stream open sees the parser moved past its last write and restores. */
-    ((lxb_html_parser_t *)dom->parser)->write_epoch++;
     CHECK(st == LXB_STATUS_OK,
           "§8.4.2 step 6's tokenizer run did not complete — the document is left with an input stream that is "
           "neither open nor closed, and every later `document.write` would insert into a parser that will "
           "never emit its EOF");
-    open_stream_record_closed(ctx, doc_obj);
+    /* A write too: a sibling arm still holding the stream open sees the parser moved and restores. */
+    html_parser_arm_closed(lxb_html_interface_document(dom));
+    JS_FreeValue(ctx, rec);
+    rec_set(ctx, doc_obj, JS_UNDEFINED);
 }
 
 bool document_open_stream_standing(JSContext *ctx, JSValueConst doc_obj)
 {
-    return open_record_read(ctx, doc_obj);
+    JSValue rec = rec_get(ctx, doc_obj);
+    bool standing = rec_is_script_created(ctx, rec);
+
+    JS_FreeValue(ctx, rec);
+    return standing;
 }
 
 void document_open_stream_abort(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom)
 {
-    DCHECK(open_record_read(ctx, doc_obj), "a script-created parser this flow did not open was aborted");
-    open_stream_make_current(ctx, doc_obj, dom);
+    JSValue rec = rec_held(ctx, doc_obj, "a script-created parser this flow did not open was aborted");
+
+    DCHECK(rec_is_script_created(ctx, rec), "the load's parser was aborted as a script-created one");
+    rec_enter(ctx, rec, dom);
     html_parse_document_abort(lxb_html_interface_document(dom));
-    ((lxb_html_parser_t *)dom->parser)->write_epoch++;   /* a write, as the close is */
-    open_stream_record_closed(ctx, doc_obj);
+    html_parser_arm_closed(lxb_html_interface_document(dom));   /* a write, as the close is */
+    JS_FreeValue(ctx, rec);
+    rec_set(ctx, doc_obj, JS_UNDEFINED);
 }

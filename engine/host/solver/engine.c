@@ -12048,9 +12048,12 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
        inside its program resumes once the park's reply has landed on this path; until then nothing else of this
        flow runs.
        Named residual. Not covered: the program's own wait is not a spin, so no other task of the flow runs while
-       a parsing-blocking script written by document.write is fetched. Next diff builds: §13.2.6.4.8's parser pause
-       flag, which returns from the write and leaves the script to the parse task (core/html/document_write.c).
-       Absence shows as: a zero-delay timer set before such a write firing after the written script has run. */
+       a parsing-blocking script a write at nesting level 0 (a task's write into a script-created parser) made is
+       fetched; and the test below also holds for a park the Document keeps for its outer parser (a write at a
+       nonzero level returns first, core/html/document_write.c), so a program running on after that write waits
+       for the reply. Next diff builds: that wait as a spin of the event loop, keyed by the park the writing
+       program suspends on. Absence shows as: a zero-delay timer set before such a write firing after the written
+       script has run. */
     else if (flow_frame(f) && flow_frame_parser_script_waits(ctx, f, &(int64_t){0}))
         nu.arm = NEXT_AWAIT_PARSER_SCRIPT;
     /* A continuation parked at a microtask checkpoint (JS_STEP_CHECKPOINT: HTML §8.1.4.4 clean up after running

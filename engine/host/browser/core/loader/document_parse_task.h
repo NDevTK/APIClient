@@ -21,13 +21,17 @@
 #include "core/html/html_script.h"
 #include "core/loader/document_load.h"
 
-/* One arm's parse: its position in the load, its record of the shared parser (core/html/html_parser_snapshot.h)
-   and the script it paused at. `load` is NULL once §13.2.7 has run. */
+/* One arm's parse: its position in the load, its record of the shared parser (core/html/html_parser_snapshot.h),
+   the characters document.write inserted ahead of the response that the tokenizer has not reached (an ArrayBuffer,
+   or undefined), and the script it paused at. While that script runs, the record and the kept characters are the
+   Document's (core/html/document_open.h's document_parser_load_publish) and these hold none. `load` is NULL once
+   §13.2.7 has run. */
 typedef struct {
     DocumentLoad        *load;
     lxb_html_document_t *dom;
     JSValue              psnap;
     uint64_t             pepoch;
+    JSValue              kept;
     ScriptExec           exec;
 } DocumentParseTask;
 

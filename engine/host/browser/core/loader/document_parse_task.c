@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "core/dom/document.h"
+#include "core/html/document_open.h"   /* the Document's parser record, shared with document.write */
 
 void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_document_t *dom, DocumentLoad *load)
 {
@@ -13,9 +14,23 @@ void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_doc
     t->dom = dom;
     t->psnap = JS_UNDEFINED;
     t->pepoch = 0;
+    t->kept = JS_UNDEFINED;
     html_script_exec_init(&t->exec);
     document_load_arm_open(ctx, load, &t->psnap, &t->pepoch);
     document_load_parser_stand(document_realm_of(lxb_dom_interface_node(dom)), true);
+}
+
+/* HTML §13.2.6.4.8's insertion point "just before the next input character" and the nesting level raised, for
+   the script the fill paused at: the load's record becomes the Document's, which that script's writes share. The
+   XML arm's record is its load, and §8.4.3 throws for an XML document, so it publishes nothing. */
+static void document_parse_task_publish(JSContext *ctx, DocumentParseTask *t)
+{
+    JSContext *realm = document_realm_of(lxb_dom_interface_node(t->dom));
+
+    DCHECK(realm != NULL, "a parse task paused at a script of a Document with no realm");
+    (void)ctx;
+    if (!document_load_is_html(t->load)) return;
+    document_parser_load_publish(realm, document_object(realm), &t->psnap, &t->pepoch, &t->kept);
 }
 
 DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t, JSStepHdr *hdr)
@@ -39,10 +54,12 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
     if (document_active_parser_was_aborted(realm)) {
         DCHECK(!document_load_parser_standing(realm), "an aborted load parser still stands");
         document_load_abort_arm(ctx, t->load, &t->psnap, &t->pepoch);
+        JS_FreeValue(ctx, t->kept);   /* the aborted parser's input stream goes with it */
+        t->kept = JS_UNDEFINED;
         t->load = NULL;
         return DOCUMENT_PARSE_ABORTED;
     }
-    if (!document_load_ended(t->load)) {
+    if (!document_load_ended(t->load) || !JS_IsUndefined(t->kept)) {
         ScriptImmediate imm = SCRIPT_IMMEDIATE_EMPTY;
 
         /* "Perform a microtask checkpoint", then prepare: HTML §13.2.6.4.8's step 1 for a "script" end tag, whose
@@ -51,16 +68,32 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
            the fill re-entered after it takes the step that prepares. */
         if (document_load_at_script_end(t->load) && step_checkpoint_run(ctx, hdr) != 0)
             return DOCUMENT_PARSE_CHECKPOINT;
-        document_load_step_to_script(ctx, t->load, &t->psnap, &t->pepoch, &imm);
+        if (!JS_IsUndefined(t->kept)) {
+            /* The written characters come first: they stand before the response's next byte in the stream. */
+            size_t n = 0, used;
+            const lxb_char_t *p = JS_GetArrayBuffer(ctx, &n, t->kept);
+            JSValue rest;
+
+            DCHECK(p != NULL && n > 0, "a parse task keeps written input that holds no bytes");
+            used = document_load_step_input_to_script(ctx, t->load, &t->psnap, &t->pepoch, p, n, &imm);
+            rest = used == n ? JS_UNDEFINED : JS_NewArrayBufferCopy(ctx, p + used, n - used);
+            CHECK(!JS_IsException(rest), "OOM keeping a document.write's untokenized input");
+            JS_FreeValue(ctx, t->kept);
+            t->kept = rest;
+        } else {
+            document_load_step_to_script(ctx, t->load, &t->psnap, &t->pepoch, &imm);
+        }
         if (html_script_immediate_owed(&imm)) {
             html_script_exec_begin(&t->exec, &imm);
+            document_parse_task_publish(ctx, t);
             return DOCUMENT_PARSE_PAUSED;
         }
-        if (!document_load_ended(t->load)) return DOCUMENT_PARSE_FILLED;
+        if (!document_load_ended(t->load) || !JS_IsUndefined(t->kept)) return DOCUMENT_PARSE_FILLED;
     }
     /* §13.2.7 "The end"'s EOF, in the item that filled the last byte, then HTML §13.2.6's steps for the elements
        the parse inserted that tree construction does not run at insertion (core/dom/document.h). The scripts the
        parse prepared that wait for it are rows of this flow's sequence behind this task. */
+    DCHECK(JS_IsUndefined(t->kept), "a parse reached §13.2.7 with written input still ahead of the tokenizer");
     st = document_load_finish_arm(ctx, t->load, &t->psnap, &t->pepoch);
     t->load = NULL;
     CHECK(st == LXB_STATUS_OK, "a Document's §7.5 load did not parse");
@@ -71,13 +104,35 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
 
 int document_parse_task_run(DocumentParseTask *t, JSStepHdr *hdr, JSValue in, JSValue **out_cb, int *out_argc)
 {
-    JSContext *dctx;
+    JSContext *dctx, *realm;
+    int r;
 
     DCHECK(t != NULL && t->load != NULL && html_script_exec_owed(&t->exec),
            "a parse task ran a script with no load or no script owed — only a paused fill begins one");
-    dctx = document_realm_of(lxb_dom_interface_node(t->exec.el));
-    DCHECK(dctx != NULL, "the script a parse paused at has no realm — the fill prepared it in that realm");
-    return html_script_exec_run(dctx, &t->exec, hdr, in, out_cb, out_argc);
+    realm = document_realm_of(lxb_dom_interface_node(t->dom));
+    for (;;) {
+        ScriptImmediate pending = SCRIPT_IMMEDIATE_EMPTY;
+
+        dctx = document_realm_of(lxb_dom_interface_node(t->exec.el));
+        DCHECK(dctx != NULL, "the script a parse paused at has no realm — the fill prepared it in that realm");
+        r = html_script_exec_run(dctx, &t->exec, hdr, in, out_cb, out_argc);
+        if (r) return r;
+        in = JS_UNDEFINED;
+        /* The script's end: the nesting level back to 0 and the insertion point undefined, then HTML §13.2.6.4.8's
+           "At this stage, if the parser's Document's pending parsing-blocking script is not null", which at
+           nesting level 0 executes it ("execute the pending parsing-blocking scripts"), the loop repeating while a
+           script it executes leaves another. An aborted parser's is set to null instead (HTML §13.2.7's abort a
+           parser), and the next fill aborts the arm. */
+        if (!document_load_is_html(t->load)) return 0;
+        document_parser_load_take(realm, document_object(realm), &t->psnap, &t->pepoch, &t->kept, &pending);
+        if (!html_script_immediate_owed(&pending)) return 0;
+        if (document_active_parser_was_aborted(realm)) {
+            html_script_immediate_free(&pending);
+            return 0;
+        }
+        html_script_exec_begin(&t->exec, &pending);
+        document_parse_task_publish(realm, t);
+    }
 }
 
 void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit *v)
@@ -85,6 +140,7 @@ void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit
     if (!t->load) return;
     v->tree(ctx, (void **)&t->load, NULL, 0, &document_load_step_ops);
     v->val(ctx, &t->psnap);
+    v->val(ctx, &t->kept);
     html_script_exec_visit(ctx, &t->exec, v);
 }
 
@@ -151,6 +207,7 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
         s->parse.dom = o->dom;
         s->parse.psnap = JS_DupValue(ctx, o->snap);
         s->parse.pepoch = o->epoch;
+        s->parse.kept = JS_UNDEFINED;
     }
     html_script_exec_init(&s->parse.exec);
     /* The parser stands from the baseline open (document_parse_task_new), so a timeline that has not reached its
