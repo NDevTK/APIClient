@@ -4120,14 +4120,15 @@ void engine_perform_rebuilt(Flow *f, const char *record, int64_t at, bool perfor
     if (performed) f->op_done = f->op_log_n;
 }
 
-/* See engine.h. */
+/* See engine.h. A snapshot cut from a flow replaying its prefix still owes that replay's takes past its cursor, so
+   an arm of it does too: its whole log, owed tail included, is a prefix of the route's. */
 void engine_perform_route_owed(Flow *f, char *const *log, const int64_t *at, int n)
 {
-    DCHECK(f != NULL && f->op_done == f->op_log_n && f->op_log_n <= n,
-           "a candidate owes operations before its route's are handed it, or holds more than its route took");
+    DCHECK(f != NULL && f->op_log_n <= n, "a candidate holds more operations taken than its route took");
     for (int i = 0; i < f->op_log_n; i++)
-        DCHECK(!strcmp(f->op_log[i], log[i]), "a cut arm's operations taken are not a prefix of its route's — the "
-                                              "route's path extends the snapshot's history");
+        DCHECK(!strcmp(f->op_log[i], log[i]) && f->op_at[i] == at[i],
+               "a cut arm's operations taken are not a prefix of its route's — the route's path extends the "
+               "snapshot's history");
     for (int i = f->op_log_n; i < n; i++) perform_log_push(f, log[i], at[i]);
 }
 
@@ -9707,8 +9708,8 @@ void engine_join_rebuilt(Flow *f, const char *name, int64_t at, bool taken, bool
    the session holds), so it leaves the queue and becomes a take its replay owes at the route's clock. */
 void engine_join_route_owed(Flow *f, const uint32_t *docs, const int64_t *at, int n)
 {
-    DCHECK(f != NULL && f->join_done == f->join_log_n && f->join_log_n <= n && (n == 0 || (docs && at)),
-           "a candidate owes a join replay before its route's are handed it, or holds more takes than its route");
+    DCHECK(f != NULL && f->join_log_n <= n && (n == 0 || (docs && at)),
+           "a candidate holds more joins taken than its route took");
     for (int i = 0; i < f->join_log_n; i++)
         DCHECK(f->join_log[i] == docs[i] && f->join_at[i] == at[i],
                "a cut arm's joins taken are not a prefix of its route's — the route's path extends the snapshot's");

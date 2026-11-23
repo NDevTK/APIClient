@@ -806,8 +806,8 @@ void engine_join_rebuilt(struct Flow *f, const char *name, int64_t at, bool take
    `slot`, whose request was `req` (`method url`; flow.h's `decl_slot`). Read in the order the park wrote them. */
 void engine_decline_rebuilt(struct Flow *f, int64_t slot, const char *req, const char *why);
 /* A candidate `f` standing on a route whose path took the operations `log` at the reply clocks `at` (`n` of them,
-   its flow.h `op_log` and `op_at`): those past what `f` already holds (a cut arm holds its snapshot's, a prefix) are
-   owed to its replay. */
+   its flow.h `op_log` and `op_at`): those past what `f` already holds (a cut arm holds its snapshot's, a prefix,
+   whose entries past `op_done` its snapshot's replay still owed) are owed to its replay. */
 void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *at, int n);
 /* …and the joins that route's path took (`n` documents `docs` at reply clocks `at`, its flow.h `join_log` and
    `join_at`): those past what `f` already holds leave its queue and are owed to its replay at the route's clock. */
