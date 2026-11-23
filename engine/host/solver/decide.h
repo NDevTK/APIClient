@@ -543,6 +543,9 @@ void  decide_history_name(uint64_t *identity, int *ordinal);
 int   decide_completion_ahead(const char *why, JSValueConst lead);
 /* The same question of an arrival this flow can name (`why` and `what`, decide_arrival_landed's key). */
 int   decide_arrival_ahead(const char *why, uint64_t what);
+/* The same question of that arrival's sibling arm alone (arm 1), the slot decide_arrival_taken consumes: a slot of
+   the key on arm 0 is a take where this path stayed the forking parent, and stands before it. */
+int   decide_arrival_taken_ahead(const char *why, uint64_t what);
 void *decide_suspend(void);
 void  decide_resume(void *blob, JSValueConst fn);
 void  decide_blob_free(void *blob);

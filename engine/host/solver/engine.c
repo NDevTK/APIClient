@@ -8619,7 +8619,8 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
      * it: the recorded arms before that slot are its seeder's path, and the call's arms are the next in the same
      * chain. The body is handed over at its creation (engine_orphan_born), usually before the replay reaches that
      * slot, which the record may place many task boundaries past this rung's first ask, so the call is held
-     * (`at_record`) while decide_arrival_ahead says the record takes the seed past the cursor: the rungs below
+     * (`at_record`) while the record takes the seed on this flow's arm past the cursor (decide_arrival_taken_ahead;
+     * a take of the same body at an earlier page epoch, where this path stayed the seeder, is not it): the rungs below
      * replay the slots in front of it, held arrivals included. Built anyway on the call below the owed rest,
      * where nothing left to run reaches the recorded slot, and the call leaves the path there
      * (decide_arrival_taken). It is this flow, not a sibling: the recipe named one flow, whose reward and decision
@@ -8638,7 +8639,7 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
                "arguments would carry that flow's generation");
         hash = f->orphan_chain[f->orphan_claim_at];
         why = engine_is_listener(ctx, f->orphan_claim_fn) ? LISTENER_ACT_WHY : ORPHAN_SEED_WHY;
-        ahead = decide_arrival_ahead(why, orphan_member_key(hash, f->orphan_chain_doc[f->orphan_claim_at]));
+        ahead = decide_arrival_taken_ahead(why, orphan_member_key(hash, f->orphan_chain_doc[f->orphan_claim_at]));
         if (at_record && ahead) return 0;
         g_orphan_resumes_built++;
         g_orphan_resumes_off_record += ahead;

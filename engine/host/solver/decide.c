@@ -15,7 +15,7 @@
 
 static void *decide_fork_blob(int cursor, int arm, uint32_t asked, uint32_t roots);   /* the sibling's (below) */
 static int dec_replay(uint32_t asked, uint32_t asked_sig);   /* the recorded arm at the cursor (below) */
-static int dec_owed_take(uint32_t asked);   /* an owed arrival consumed where it lands (below) */
+static int dec_owed_take(uint32_t asked, int arm);   /* an owed arrival consumed where it lands (below) */
 /* dec_replay's answer when a candidate passed slots over its own delivery and the next recorded program question
    still disagrees: the delivered bytes took an arm the recorded path did not. Below -1, the plain divergence. */
 #define DEC_REPLAY_CONTRADICTED (-2)
@@ -1453,23 +1453,27 @@ void decide_history_name(uint64_t *identity, int *ordinal) {
 
 static char *decide_key(JSValueConst cond);   /* the predicate's identity (below) */
 
-/* Whether the point at which the running flow's record took the arrival slot `asked` is ahead of its cursor.
-   `lead` is the question the arrival's own step asks before its slot (0 for none): recorded as the first
-   question at the cursor, it is that step's, so it does not stand between. */
-static int dec_arrival_ahead(uint32_t asked, uint32_t lead) {
+/* Whether the point at which the running flow's record took the arrival slot `asked` on `arm` (-1 for either) is
+   ahead of its cursor. One path can hold several slots of one key (a body taken again at a later page epoch), so a
+   slot of the key on the other arm is a slot standing before it. `lead` is the question the arrival's own step
+   asks before its slot (0 for none): recorded as the first question at the cursor, it is that step's, so it does
+   not stand between. */
+static int dec_arrival_ahead(uint32_t asked, uint32_t lead, int arm) {
     uint32_t k, r;
     int i, between = 0;
 
     DCHECK(g_running, "an arrival's recorded slot was asked while no flow's decision state was loaded");
     for (i = 0; i < g_owed_n; i++) {
-        (void)dec_at(g_owed[i], &k, &r);
-        if (k == asked) return 0;
+        const int e = dec_at(g_owed[i], &k, &r) ? 1 : 0;
+
+        if (k == asked && (arm < 0 || e == arm)) return 0;
     }
     /* A slot over a source the running candidate delivers is never reached by a question (dec_replay), so it does
        not stand between the cursor and the completion. */
     for (i = g_c; i < dec_total(); i++) {
-        (void)dec_at(i, &k, &r);
-        if (k == asked) return between > 0;
+        const int e = dec_at(i, &k, &r) ? 1 : 0;
+
+        if (k == asked && (arm < 0 || e == arm)) return between > 0;
         if (concolic_root_sig_delivered(r) == CONCOLIC_ROOT_SIG_DELIVERED) continue;
         if (between == 0 && k == lead) { lead = 0; continue; }
         between++;
@@ -1489,12 +1493,17 @@ int decide_completion_ahead(const char *why, JSValueConst lead) {
                             "own question as one standing before it");
         if (key) { lk = dec_key_hash(key); free(key); }
     }
-    return dec_arrival_ahead(dec_arrival_hash(why, NULL, 0), lk);
+    return dec_arrival_ahead(dec_arrival_hash(why, NULL, 0), lk, -1);
 }
 
 /* See decide.h. */
 int decide_arrival_ahead(const char *why, uint64_t what) {
-    return dec_arrival_ahead(dec_arrival_hash(why, &what, sizeof what), 0);
+    return dec_arrival_ahead(dec_arrival_hash(why, &what, sizeof what), 0, -1);
+}
+
+/* See decide.h. */
+int decide_arrival_taken_ahead(const char *why, uint64_t what) {
+    return dec_arrival_ahead(dec_arrival_hash(why, &what, sizeof what), 0, 1);
 }
 
 void decide_live_stats(long *entries, long *bytes) {
@@ -1566,7 +1575,7 @@ static int dec_arrival_fork(const char *why, uint32_t asked, int held, void **si
            "an arrival fork was asked inside a compile stint — a compile is no world's act, so nothing in it "
            "arrives in one and no arm is taken");
     *sib_blob = NULL;
-    if ((arm = dec_owed_take(asked)) >= 0) return arm;
+    if ((arm = dec_owed_take(asked, -1)) >= 0) return arm;
     if (g_c < dec_total()) {
         arm = dec_replay(asked, 0);
         if (arm >= 0) return arm;
@@ -1611,7 +1620,7 @@ void decide_arrival_landed(const char *why, uint64_t what) {
     uint32_t asked = dec_arrival_hash(why, &what, sizeof what);
 
     DCHECK(g_running, "an arrival landed while no flow's decision state was loaded");
-    if (dec_owed_take(asked) >= 0) return;
+    if (dec_owed_take(asked, -1) >= 0) return;
     if (g_c < dec_total()) {
         if (dec_replay(asked, 0) >= 0) return;
         DCHECKF(g_c == dec_total(),
@@ -1672,7 +1681,7 @@ void decide_arrival_taken(const char *why, uint64_t what) {
     uint32_t asked = dec_arrival_hash(why, &what, sizeof what);
 
     DCHECK(g_running, "an arrival's sibling arm was taken while no flow's decision state was loaded");
-    if (dec_owed_take(asked) == 1) return;
+    if (dec_owed_take(asked, 1) == 1) return;
     if (g_c < dec_total()) {
         int arm = dec_replay(asked, 0);
 
@@ -1746,13 +1755,13 @@ static void dec_owe_arrival(int slot) {
 }
 
 /* The owed arrival slot recorded for `asked`, consumed where it lands: its arm, or -1 when none is owed. */
-static int dec_owed_take(uint32_t asked) {
+static int dec_owed_take(uint32_t asked, int want) {
     int j, arm;
     uint32_t k, r;
 
     for (j = 0; j < g_owed_n; j++) {
         arm = dec_at(g_owed[j], &k, &r) ? 1 : 0;
-        if (k != asked) continue;
+        if (k != asked || (want >= 0 && arm != want)) continue;
         memmove(&g_owed[j], &g_owed[j + 1], (size_t)(g_owed_n - j - 1) * sizeof *g_owed);
         g_owed_n--;
         g_replay_hits++;
