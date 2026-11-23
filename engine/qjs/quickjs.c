@@ -48825,6 +48825,7 @@ struct JSFlowGraph {
     uint32_t *host_names;
     uint32_t n_hosts, cap_hosts;
     uint32_t n_anchors, n_roots, n_objs, n_cells, n_realms;
+    uint32_t n_cell_roots;   /* the closed cells written after the root values (JSFlowGraphRoots.cells) */
     uint32_t cap_anchors, cap_cells;
     FGGap *gaps;
     uint32_t n_gaps;
@@ -49114,6 +49115,11 @@ uint32_t JS_BaselineName(JSRuntime *rt, JSValueConst v)
 {
     DCHECK(rt->baseline != NULL, "a baseline name was asked before the seal named anything");
     return JS_VALUE_HAS_REF_COUNT(v) ? bl_name(rt->baseline, JS_VALUE_GET_PTR(v)) : 0;
+}
+uint32_t JS_BaselineCellName(JSRuntime *rt, const void *cell)
+{
+    DCHECK(rt->baseline != NULL && cell != NULL, "a cell's baseline name was asked before the seal, or of no cell");
+    return bl_name(rt->baseline, cell);
 }
 
 static void js_baseline_free(JSRuntime *rt)
@@ -50240,17 +50246,23 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
     w->ctx = ctx; w->floor = floor; w->g = g; w->survey = survey; w->cross = r->cross_session; w->x = x;
     w->rbuf.count = w->abuf.count = w->bbuf.count = w->fbuf.count = w->fvals.count = g->bytes.count = survey;
     for (int i = 0; i < r->n_vals; i++) fg_value(w, &w->rbuf, r->vals[i]);
+    for (int i = 0; i < r->n_cells; i++) {
+        DCHECK(r->cells[i] != NULL, "flow graph: a cell root is no cell");
+        fg_cell(w, &w->rbuf, r->cells[i]);
+    }
     if (r->n_frames || r->n_parked) fg_frames(w, r);
     fg_u32(&w->abuf, (uint32_t)r->n_acts);
     for (int i = 0; i < r->n_acts; i++) fg_act_root(w, &w->abuf, r->acts[i]);
     for (uint32_t i = 0; i < w->n_order; i++) fg_body(w, &w->bbuf, i);
     g->n_roots = (uint32_t)r->n_vals;
+    g->n_cell_roots = (uint32_t)r->n_cells;
     g->n_objs = w->n_order;
     fg_u32(&g->bytes, w->n_order);
     if (w->n_order) fg_put(&g->bytes, w->kinds, w->n_order);
     for (uint32_t i = 0; i < w->n_order; i++)   /* the class of each object whose kind does not fix it */
         if (w->kinds[i] >= FG_RECORD) fg_u32(&g->bytes, w->order[i]->class_id);
     fg_u32(&g->bytes, (uint32_t)r->n_vals);
+    fg_u32(&g->bytes, (uint32_t)r->n_cells);
     if (w->rbuf.len) fg_put(&g->bytes, w->rbuf.b, w->rbuf.len);
     fg_u32(&g->bytes, g->frames.bases);
     fg_u32(&g->bytes, (uint32_t)r->n_frames);
@@ -50324,11 +50336,16 @@ JSFlowGraph *JS_FlowGraphSurvey(JSContext *ctx, const JSFlowGraphRoots *roots, u
     return fg_write(ctx, roots, floor, true, false, NULL);
 }
 
+JSFlowGraph *JS_FlowGraphCrossSurveyCells(JSContext *ctx, const JSValueConst *roots, int n, void *const *cells,
+                                          int n_cells, uint32_t floor, const JSFlowGraphCross *x)
+{
+    JSFlowGraphRoots r = { .vals = roots, .n_vals = n, .cells = cells, .n_cells = n_cells, .cross_session = true };
+    return fg_write(ctx, &r, floor, true, false, x);
+}
 JSFlowGraph *JS_FlowGraphCrossSurvey(JSContext *ctx, const JSValueConst *roots, int n, uint32_t floor,
                                      const JSFlowGraphCross *x)
 {
-    JSFlowGraphRoots r = { .vals = roots, .n_vals = n, .cross_session = true };
-    return fg_write(ctx, &r, floor, true, false, x);
+    return JS_FlowGraphCrossSurveyCells(ctx, roots, n, NULL, 0, floor, x);
 }
 
 /* What a reader checks a baseline name resolves to: an object's class, a body's code length. */
@@ -50339,7 +50356,7 @@ static uint32_t fg_cross_shape(JSValueConst a)
 }
 
 static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames, void **parked,
-                   void **acts);
+                   void **acts, void **cells);
 
 /* The thing the seal named `name`, if it is alive and of GC type `type`. */
 static JSGCObjectHeader *bl_thing_at(JSRuntime *rt, uint32_t name, int type)
@@ -50364,7 +50381,7 @@ static const void *fg_code_at(int64_t off, uint8_t kind)
     uintptr_t a = kind == 't' ? (uintptr_t)(void *)JS_FlowGraphCrossWrite : (uintptr_t)fg_data_anchor;
     return (const void *)(a + (uintptr_t)off);
 }
-/* The cross-session form's header, before the graph's own bytes: the root count, then each anchor ('g', a
+/* The cross-session form's header, before the graph's own bytes: the root and cell root counts, then each anchor ('g', a
    baseline name and the shape the reader checks it against; 'y' and a predefined atom; 's' and a symbol's seal
    name; 'b' and a born name; 'c', a
    body born after the seal: its program's name, its locator high and low, and its shape), each baseline cell's
@@ -50373,12 +50390,18 @@ static const void *fg_code_at(int64_t off, uint8_t kind)
 uint8_t *JS_FlowGraphCrossWrite(JSContext *ctx, const JSValueConst *roots, int n, uint32_t floor,
                                 const JSFlowGraphCross *x, size_t *len)
 {
-    JSFlowGraphRoots r = { .vals = roots, .n_vals = n, .cross_session = true };
+    return JS_FlowGraphCrossWriteCells(ctx, roots, n, NULL, 0, floor, x, len);
+}
+uint8_t *JS_FlowGraphCrossWriteCells(JSContext *ctx, const JSValueConst *roots, int n, void *const *cells, int n_cells,
+                                     uint32_t floor, const JSFlowGraphCross *x, size_t *len)
+{
+    JSFlowGraphRoots r = { .vals = roots, .n_vals = n, .cells = cells, .n_cells = n_cells, .cross_session = true };
     JSFlowGraph *g = fg_write(ctx, &r, floor, false, false, x);
     JSRuntime *rt = ctx->rt;
     FGBuf o = { 0 };
 
     fg_u32(&o, g->n_roots);
+    fg_u32(&o, g->n_cell_roots);
     fg_u32(&o, g->n_anchors);
     for (uint32_t i = 0; i < g->n_anchors; i++) {
         JSValueConst a = g->anchors[i];
@@ -50452,6 +50475,11 @@ uint8_t *JS_FlowGraphCrossWrite(JSContext *ctx, const JSValueConst *roots, int n
 int JS_FlowGraphCrossRead(JSContext *ctx, const uint8_t *bytes, size_t len, const JSFlowGraphCross *x,
                           JSValue *roots, int n)
 {
+    return JS_FlowGraphCrossReadCells(ctx, bytes, len, x, roots, n, NULL, 0);
+}
+int JS_FlowGraphCrossReadCells(JSContext *ctx, const uint8_t *bytes, size_t len, const JSFlowGraphCross *x,
+                               JSValue *roots, int n, void **cells, int n_cells)
+{
     JSRuntime *rt = ctx->rt;
     JSFlowGraph *g = calloc(1, sizeof *g);
     const uint8_t *p = bytes, *end = bytes + len;
@@ -50462,6 +50490,8 @@ int JS_FlowGraphCrossRead(JSContext *ctx, const uint8_t *bytes, size_t len, cons
     CHECK(g != NULL, "flow graph: OOM allocating a cross-session read");
     FGX_U32(g->n_roots);
     if (g->n_roots != (uint32_t)n) goto done;
+    FGX_U32(g->n_cell_roots);
+    if (g->n_cell_roots != (uint32_t)n_cells) goto done;
     FGX_U32(k);
     if (k > len) goto done;
     g->anchors = fg_grow(NULL, sizeof *g->anchors * (k + 1));
@@ -50583,7 +50613,7 @@ int JS_FlowGraphCrossRead(JSContext *ctx, const uint8_t *bytes, size_t len, cons
     }
     fg_put(&g->bytes, p, (size_t)(end - p));
     g->cross = x;
-    ret = fg_read(ctx, g, roots, NULL, NULL, NULL);
+    ret = fg_read(ctx, g, roots, NULL, NULL, NULL, cells);
 done:
 #undef FGX_U32
     JS_FlowGraphFree(ctx, g);
@@ -51983,7 +52013,7 @@ static JSAsyncFunctionState *fg_rbase(FGReader *r)
 }
 
 static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames, void **parked,
-                   void **acts)
+                   void **acts, void **cells)
 {
     FGReader r = { 0 };
     const uint8_t *kinds;
@@ -52054,7 +52084,10 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     CHECK(r.acts != NULL, "flow graph: OOM rebuilding a graph's activation table");
     n = fg_r32(&r);
     CHECK(n == g->n_roots, "flow graph: the serialized root count disagrees with the graph's");
+    CHECK(fg_r32(&r) == g->n_cell_roots && (cells != NULL || g->n_cell_roots == 0),
+          "flow graph: the serialized cell root count disagrees with the graph's, or its read has nowhere to put one");
     for (uint32_t i = 0; i < n; i++) roots[i] = fg_rvalue(&r);
+    for (uint32_t i = 0; i < g->n_cell_roots; i++) cells[i] = fg_rcell(&r);   /* fg_rcell's reference */
     n_bases = fg_r32(&r);
     n_fr = fg_r32(&r);
     n_rings = fg_r32(&r);
@@ -52259,7 +52292,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
 int JS_FlowGraphRead(JSContext *ctx, const JSFlowGraph *g, JSValue *roots)
 {
     DCHECK(!g->held_out, "a flow graph was read while its held arrays were taken out (JS_FlowGraphTakeHeld)");
-    return fg_read(ctx, g, roots, NULL, NULL, NULL);
+    return fg_read(ctx, g, roots, NULL, NULL, NULL, NULL);
 }
 int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames, void **parked, void **acts)
 {
@@ -52273,7 +52306,7 @@ int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue 
     /* A settled write's rebuild is residency: one birth per written object, a named one's body into a scratch. */
     DCHECK(!g->named_objs || c->residency > 0, "flow graph: a settled write was read outside a residency span, so "
                                                "its rebuild would count toward the births' crossing");
-    ret = fg_read(ctx, g, vals, frames, parked, acts);
+    ret = fg_read(ctx, g, vals, frames, parked, acts, NULL);
     DCHECKF(!g->named_objs || c->residency_births - born0 == g->n_objs, "flow graph: a settled write's read bore "
             "%llu JS objects where it wrote %u", (unsigned long long)(c->residency_births - born0), g->n_objs);
     gc_absent(ctx->rt, -(int64_t)g->absent);
@@ -52398,6 +52431,7 @@ void JS_FlowGraphPutHeld(JSFlowGraph *g, void *const parts[JS_FLOW_GRAPH_HELD_N]
     g->held_out = false;
 }
 uint32_t JS_FlowGraphAnchors(const JSFlowGraph *g, const JSValue **anchors) { *anchors = g->anchors; return g->n_anchors; }
+uint32_t JS_FlowGraphCells(const JSFlowGraph *g, void *const **cells) { *cells = (void *const *)g->cells; return g->n_cells; }
 
 /* The blocks are JS_FlowGraphFree's, every one of them. */
 void JS_FlowGraphBlocksAdd(const JSFlowGraph *g, size_t (*block)(const void *p), JSFlowGraphBlocks *acc)

@@ -4254,13 +4254,15 @@ JS_EXTERN uint32_t JS_FlowGraphNamedObjects(const JSFlowGraph *g, const void *co
 /* A flow's roots, each list in the caller's order: its values, its bases (JS_FlowNew's and JS_FlowNewCall's
    handles), its rings of parked bases (JS_TakeParkedFlows' handles, none NULL), and the async activations it
    names outside its values (the clone JSTimeTravelHooks.async_fork installs for a flow), each written by
-   its index among the activations its bases' resume frames stand on. All borrowed. */
+   its index among the activations its bases' resume frames stand on, and closed cells written after the values
+   (opaque as JS_VarRefRef's). All borrowed. */
 typedef struct JSFlowGraphRoots {
     const JSValueConst *vals;
     JSValue *const *frames;
     void *const *parked;
     void *const *acts;
-    int n_vals, n_frames, n_parked, n_acts;
+    void *const *cells;
+    int n_vals, n_frames, n_parked, n_acts, n_cells;
     /* The roots' holders give their references back before the read (a sale): JS_FlowGraphWriteFlow holds what
        it builds until JS_FlowGraphSettle, and the read needs the settle. Unset, the read is a clone beside a
        live original. */
@@ -4353,6 +4355,19 @@ JS_EXTERN uint8_t *JS_FlowGraphCrossWrite(JSContext *ctx, const JSValueConst *ro
    this runtime's seal or the root count differs, with nothing rebuilt; 0 otherwise. */
 JS_EXTERN int JS_FlowGraphCrossRead(JSContext *ctx, const uint8_t *bytes, size_t len, const JSFlowGraphCross *x,
                                     JSValue *roots, int n);
+/* The same three with closed cells as roots after the values (`cells`, n_cells of them, opaque as
+   JS_VarRefRef's): a read puts one counted reference in each of `cells`, and refuses a cell count that differs. */
+JS_EXTERN JSFlowGraph *JS_FlowGraphCrossSurveyCells(JSContext *ctx, const JSValueConst *roots, int n,
+                                                    void *const *cells, int n_cells, uint32_t floor,
+                                                    const JSFlowGraphCross *x);
+JS_EXTERN uint8_t *JS_FlowGraphCrossWriteCells(JSContext *ctx, const JSValueConst *roots, int n, void *const *cells,
+                                               int n_cells, uint32_t floor, const JSFlowGraphCross *x, size_t *len);
+JS_EXTERN int JS_FlowGraphCrossReadCells(JSContext *ctx, const uint8_t *bytes, size_t len, const JSFlowGraphCross *x,
+                                         JSValue *roots, int n, void **cells, int n_cells);
+/* The closed cells a graph names as anchors (a survey's: every cell at or below its floor), borrowed, and a cell's
+   baseline name, 0 for one the seal does not hold. */
+JS_EXTERN uint32_t JS_FlowGraphCells(const JSFlowGraph *g, void *const **cells);
+JS_EXTERN uint32_t JS_BaselineCellName(JSRuntime *rt, const void *cell);
 /* Why a SUSPENDED flow (or the runtime's parked set) cannot be forked at this instant, or NULL: the first step
    machine on its chain whose JSTrampStepDef.unforkable answers. A fork that may wait asks this before cloning
    and waits for the operation to end; a clone of a flow that answers non-NULL aborts. */

@@ -700,7 +700,7 @@ int    cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, si
 /* The cross-session writer's reads of a delta (solver/cold.c). A property slot entry: its index among the entries
    of its head or segment, whether the slot existed before the write, the recorded state of `cur` (COW_CUR_*), the
    owner, the key, and the two descriptors, all borrowed. Not covered: a cell, map, coroutine or state entry, which
-   cow_slot_each skips (cow_state_cross_each and cow_map_cross_each hand the state and map entries that cross). */
+   cow_slot_each skips (cow_state_cross_each, cow_map_cross_each and cow_cell_cross_each hand those that cross). */
 typedef struct {
     int index, existed, cur_state;
     JSValueConst obj;
@@ -729,24 +729,29 @@ void cow_state_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, vo
 void cow_map_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),
                         void *arg);
 long cow_map_crossed(int weak);
+/* Each closure cell entry of `d`'s head or of frozen segment `seg`, as the values `put` takes and the cell
+   `put_cell` takes (a reference each): -2 less cow_state_kind_count(), the entry's index, its recorded state, its
+   base value, its current value (undefined while unrecorded), then the cell. */
+void cow_cell_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),
+                         void (*put_cell)(void *cell, void *arg), void *arg);
 /* `d`'s nearest frozen segment and a segment's own base, NULL past the chain's end: identities, borrowed. */
 const void *cow_delta_chain(const CowDelta *d);
 const void *cow_seg_below(const void *seg);
 /* Whether the heap shows the baseline: no chain installed and no head applied. */
 bool cow_baseline_shown(void);
 
-/* The cross-session read (solver/cold.c), the inverse of the three walks above: a frozen segment over `below`
-   (NULL: the baseline), or a head over `chain`, rebuilt from the values one record's walks handed, in their order
-   (`vals`, borrowed: each entry takes its own references), and the entry count the writer stated
+/* The cross-session read (solver/cold.c), the inverse of the four walks above: a frozen segment over `below`
+   (NULL: the baseline), or a head over `chain`, rebuilt from the values and cells one record's walks handed, in
+   their order (`vals`, `cells`, borrowed: each entry takes its own references), and the entry count the writer stated
    (cow_entry_count). Every field must have its walk's type and every index must be within the count once; a record
    that does not is refused with CHECK. NULL, with the kind this reader has none for in `gap`, for an entry no walk
    writes (`entry unwritten`) or a weak entry whose key was collected. The segment holds one reference (cow_seg_cross_release); the head is a delta of its own
    (cow_delta_release), unapplied, whose fork generation is `fork_gen`. */
 int         cow_entry_count(const CowDelta *d, const void *seg);
-const void *cow_seg_cross_read(JSContext *ctx, const void *below, const JSValue *vals, int n, int count,
-                               const char **gap);
-CowDelta   *cow_delta_cross_read(JSContext *ctx, const void *chain, const JSValue *vals, int n, int count,
-                                 uint32_t fork_gen, const char **gap);
+const void *cow_seg_cross_read(JSContext *ctx, const void *below, const JSValue *vals, int n, void *const *cells,
+                               int n_cells, int count, const char **gap);
+CowDelta   *cow_delta_cross_read(JSContext *ctx, const void *chain, const JSValue *vals, int n, void *const *cells,
+                                 int n_cells, int count, uint32_t fork_gen, const char **gap);
 void        cow_seg_cross_release(JSContext *ctx, const void *seg);
 
 #endif

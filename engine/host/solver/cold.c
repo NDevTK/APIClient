@@ -1967,7 +1967,8 @@ static void park_scripts_flush(void)
 static ParkPtrMap g_park_heap_segs;
 static long g_park_heap_seg_n;
 
-typedef struct { JSValue *v; int n, cap; } ParkVals;
+/* A record's roots: its values, and the closed cells written after them (one counted reference each). */
+typedef struct { JSValue *v; int n, cap; void **cell; int n_cell, cap_cell; } ParkVals;
 static void park_vals_put(ParkVals *pv, JSValue v)
 {
     if (pv->n == pv->cap) {
@@ -1977,10 +1978,23 @@ static void park_vals_put(ParkVals *pv, JSValue v)
     }
     pv->v[pv->n++] = v;
 }
+static void park_cell_take(void *cell, void *arg)
+{
+    ParkVals *pv = arg;
+
+    if (pv->n_cell == pv->cap_cell) {
+        pv->cap_cell = pv->cap_cell ? pv->cap_cell * 2 : 16;
+        pv->cell = realloc(pv->cell, sizeof *pv->cell * (size_t)pv->cap_cell);
+        CHECK(pv->cell != NULL, "the cold tier could not grow a slot record's cell roots");
+    }
+    pv->cell[pv->n_cell++] = cell;
+}
 static void park_vals_free(ParkVals *pv)
 {
     for (int i = 0; i < pv->n; i++) JS_FreeValue(pending_ctx(), pv->v[i]);
+    for (int i = 0; i < pv->n_cell; i++) JS_VarRefUnref(pending_ctx(), pv->cell[i]);
     free(pv->v);
+    free(pv->cell);
     memset(pv, 0, sizeof *pv);
 }
 static void park_val_take(JSValue v, void *arg) { park_vals_put(arg, v); }
@@ -2037,10 +2051,11 @@ static uint32_t park_cross_survey_gaps(JSFlowGraph *g, const char *prefix, ParkC
 static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKinds *k)
 {
     JSContext *ctx = pending_ctx();
-    JSFlowGraphRoots gr = { .vals = pv->v, .n_vals = pv->n };
+    JSFlowGraphRoots gr = { .vals = pv->v, .n_vals = pv->n, .cells = pv->cell, .n_cells = pv->n_cell };
     JSFlowGraph *g = JS_FlowGraphSurvey(ctx, &gr, floor);
     const JSValue *anchors;
-    uint32_t n = JS_FlowGraphAnchors(g, &anchors);
+    void *const *cells;
+    uint32_t n = JS_FlowGraphAnchors(g, &anchors), nc = JS_FlowGraphCells(g, &cells);
     ParkVals fresh = { 0 };
     const JSFlowGraphCross x = { park_born_name, NULL, park_born_built, &g_park_born, true, park_script_name,
                                  NULL, park_host_name, NULL, park_timeline_name, NULL, park_born_cell_name, NULL,
@@ -2051,6 +2066,11 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
         if (JS_VALUE_GET_TAG(anchors[i]) == JS_TAG_OBJECT && !JS_BaselineName(JS_GetRuntime(ctx), anchors[i]) &&
             !park_born_name(anchors[i], &g_park_born))
             park_vals_put(&fresh, JS_DupValue(ctx, anchors[i]));
+    for (uint32_t i = 0; i < nc; i++)
+        if (!JS_BaselineCellName(JS_GetRuntime(ctx), cells[i]) && !park_born_cell_name(cells[i], &g_park_born)) {
+            JS_VarRefRef(cells[i]);
+            park_cell_take(cells[i], &fresh);
+        }
     JS_FlowGraphFree(ctx, g);
     for (int i = 0; i < fresh.n; i++) {
         JSFlowGraph *s;
@@ -2066,6 +2086,27 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
         }
         JS_FlowGraphFree(ctx, s);
         b = JS_FlowGraphCrossWrite(ctx, &fresh.v[i], 1, 0, &x, &len);
+        park_open_rec();
+        park_str("b");
+        park_hex_bytes(b, len);
+        free(b);
+        g_parked_census.born++;
+    }
+    /* …and each closed cell that is neither sealed nor named, a cell root built by content and named as it is. */
+    for (int i = 0; i < fresh.n_cell; i++) {
+        JSFlowGraph *s;
+        size_t len;
+        uint8_t *b;
+
+        if (park_born_cell_name(fresh.cell[i], &g_park_born)) continue;
+        s = JS_FlowGraphCrossSurveyCells(ctx, NULL, 0, &fresh.cell[i], 1, 0, &x);
+        if (park_cross_survey_gaps(s, "heap slot born", k)) {
+            JS_FlowGraphFree(ctx, s);
+            ok = false;
+            continue;
+        }
+        JS_FlowGraphFree(ctx, s);
+        b = JS_FlowGraphCrossWriteCells(ctx, NULL, 0, &fresh.cell[i], 1, 0, &x, &len);
         park_open_rec();
         park_str("b");
         park_hex_bytes(b, len);
@@ -2088,10 +2129,10 @@ static uint8_t *park_slot_bytes(const ParkVals *pv, uint32_t floor, const char *
     bool ok;
 
     if (!park_born_name_all(pv, floor, k)) return NULL;
-    s = JS_FlowGraphCrossSurvey(ctx, pv->v, pv->n, floor, &x);
+    s = JS_FlowGraphCrossSurveyCells(ctx, pv->v, pv->n, pv->cell, pv->n_cell, floor, &x);
     ok = park_cross_survey_gaps(s, prefix, k) == 0;
     JS_FlowGraphFree(ctx, s);
-    return ok ? JS_FlowGraphCrossWrite(ctx, pv->v, pv->n, floor, &x, len) : NULL;
+    return ok ? JS_FlowGraphCrossWriteCells(ctx, pv->v, pv->n, pv->cell, pv->n_cell, floor, &x, len) : NULL;
 }
 
 /* What a segment and its chain below it could not write: the gap kinds, owned, of every unwritten segment from
@@ -2149,6 +2190,7 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
         cow_slot_each(NULL, s, park_slot_roots, &pv);
         cow_state_cross_each(pending_ctx(), NULL, s, park_val_take, &pv);
         cow_map_cross_each(pending_ctx(), NULL, s, park_val_take, &pv);
+        cow_cell_cross_each(pending_ctx(), NULL, s, park_val_take, park_cell_take, &pv);
         b = park_slot_bytes(&pv, UINT32_MAX, "heap slot", &own, &len);
         park_vals_free(&pv);
         if (b) {
@@ -2226,6 +2268,7 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     cow_slot_each(d, NULL, park_slot_roots, &pv);
     cow_state_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
     cow_map_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
+    cow_cell_cross_each(pending_ctx(), d, NULL, park_val_take, park_cell_take, &pv);
     *head = park_slot_bytes(&pv, cow_delta_fork_gen(d), "heap slot", k, head_len);
     park_vals_free(&pv);
     return chain_ok && *head != NULL;
@@ -2894,8 +2937,7 @@ static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
 
         cow_delta_serial_census((const CowDelta *)f->delta, park_cross_val_none, NULL, &c);
         for (int i = 0; i < (int)(sizeof c.states / sizeof c.states[0]); i++) states += c.states[i];
-        if (c.slots && !slots) park_cross_kind(k, "heap slot");
-        if (c.cells) park_cross_kind(k, "heap cell");
+        if ((c.slots || c.cells) && !slots) park_cross_kind(k, "heap slot");
         if (c.coro) park_cross_kind(k, "heap coro");
         for (int i = 0; states && i < cow_state_kind_count(); i++)
             if (c.states[i] && !cow_state_kind_crosses(i) && !cow_state_kind_is_host_rec(i)) {
@@ -3994,9 +4036,12 @@ char *cold_resumed_unread_json(void)
 
 /* Whether the walks of a rebuilt delta handed exactly the values its record's read built: each the same value (a
    body by identity), or for a component record's image (an ArrayBuffer the walk makes afresh) the same bytes. */
-static bool park_vals_same(JSContext *ctx, const ParkVals *pv, const JSValue *roots, uint32_t n_roots)
+static bool park_vals_same(JSContext *ctx, const ParkVals *pv, const JSValue *roots, uint32_t n_roots,
+                           void *const *cells, uint32_t n_cells)
 {
-    if ((uint32_t)pv->n != n_roots) return false;
+    if ((uint32_t)pv->n != n_roots || (uint32_t)pv->n_cell != n_cells) return false;
+    for (uint32_t i = 0; i < n_cells; i++)
+        if (pv->cell[i] != cells[i]) return false;
     for (uint32_t i = 0; i < n_roots; i++) {
         size_t na, nb;
         uint8_t *a, *b;
@@ -4098,7 +4143,8 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
    again as the park walked it and compared with the roots (park_vals_same). An 'h' record's segment is kept in
    `hs` for the records above it; a head is released after the comparison. */
 static void park_delta_check(JSContext *ctx, char kind, long below, int count, const JSValue *roots,
-                             uint32_t n_roots, ParkHeapSegs *hs, ParkMember *m, ColdResumed *c)
+                             uint32_t n_roots, void *const *cells, uint32_t n_cells, ParkHeapSegs *hs, ParkMember *m,
+                             ColdResumed *c)
 {
     const void *base = below >= 0 ? hs->seg[below] : NULL, *seg = NULL;
     CowDelta *head = NULL;
@@ -4108,15 +4154,17 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
     if (below <= -2 || (below >= 0 && !base)) {
         park_unread(c, below == -3 ? "refused" : below == -2 ? "below unwritten" : "below unread");
     } else if (kind == 'h') {
-        seg = cow_seg_cross_read(ctx, base, roots, (int)n_roots, count, &gap);
+        seg = cow_seg_cross_read(ctx, base, roots, (int)n_roots, cells, (int)n_cells, count, &gap);
     } else {
-        head = cow_delta_cross_read(ctx, base, roots, (int)n_roots, count, JS_FLOW_GEN_COMPILE + 1, &gap);
+        head = cow_delta_cross_read(ctx, base, roots, (int)n_roots, cells, (int)n_cells, count,
+                                    JS_FLOW_GEN_COMPILE + 1, &gap);
     }
     if (seg || head) {
         cow_slot_each(head, seg, park_slot_roots, &pv);
         cow_state_cross_each(ctx, head, seg, park_val_take, &pv);
         cow_map_cross_each(ctx, head, seg, park_val_take, &pv);
-        if (park_vals_same(ctx, &pv, roots, n_roots)) {
+        cow_cell_cross_each(ctx, head, seg, park_val_take, park_cell_take, &pv);
+        if (park_vals_same(ctx, &pv, roots, n_roots, cells, n_cells)) {
             c->deltas_identical++;
             if (head) { m->head = head; head = NULL; }
         } else {
@@ -4206,8 +4254,9 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     const char *hex = q;
     uint8_t *bytes, *again;
     size_t len, again_len;
-    uint32_t n_roots, before = born->n, cells_before = born->n_cells, gen = JS_FlowGen();
+    uint32_t n_roots, n_cells = 0, before = born->n, cells_before = born->n_cells, gen = JS_FlowGen();
     JSValue *roots;
+    void **cells;
     long below = -1;
     int count = 0, standing_n = 0;
     const char *standing = NULL;
@@ -4234,10 +4283,13 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     }
     bytes = (uint8_t *)park_unhex(hex, end);
     len = (size_t)(end - hex) / 2;
-    read = len >= 4;
+    read = len >= 8;
     if (read) memcpy(&n_roots, bytes, 4);
+    if (read) memcpy(&n_cells, bytes + 4, 4);
+    read = read && n_roots <= len && n_cells <= len;   /* a count is input: each root takes a byte at least */
     roots = read ? calloc(n_roots + 1, sizeof *roots) : NULL;
-    CHECK(!read || roots != NULL, "the cold tier could not hold a cross-session record's roots");
+    cells = read ? calloc(n_cells + 1, sizeof *cells) : NULL;
+    CHECK(!read || (roots != NULL && cells != NULL), "the cold tier could not hold a cross-session record's roots");
     if (read) {
         /* A closure is stamped with the parked world it was built in, minted again here (park_worlds_read): a
            restored member's world is minted below its own parked one, so it reaches what its chain built and no
@@ -4250,16 +4302,16 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
                                       kind == 'b' ? park_born_cell_built : NULL };
 
         JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
-        read = JS_FlowGraphCrossRead(ctx, bytes, len, &rx, roots, (int)n_roots) >= 0;
+        read = JS_FlowGraphCrossReadCells(ctx, bytes, len, &rx, roots, (int)n_roots, cells, (int)n_cells) >= 0;
         JS_SetFlowGen(gen);
         DCHECK(read || (born->n == before && born->n_cells == cells_before),
                "a refused cross-session read named objects or cells it did not finish building");
     }
     if (!read) {
         c->cross_refused++;
-        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -3, count, NULL, 0, hs, m, c);
+        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -3, count, NULL, 0, NULL, 0, hs, m, c);
         if (kind == 'e') { c->standings_unread++; m->unread++; }
-        free(roots); free(bytes);
+        free(roots); free(cells); free(bytes);
         return;
     }
     {
@@ -4274,10 +4326,12 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         born->limit = before;
         born->cell_limit = cells_before;
         if (kind != 'b') { born->limit = born->n; born->cell_limit = born->n_cells; }
-        s = JS_FlowGraphCrossSurvey(ctx, roots, (int)n_roots, floor, &wx);
+        s = JS_FlowGraphCrossSurveyCells(ctx, roots, (int)n_roots, cells, (int)n_cells, floor, &wx);
         gaps = JS_FlowGraphGap(ctx, s, UINT32_MAX, NULL, 0, &(uint32_t){ 0 }) > 0;
         JS_FlowGraphFree(ctx, s);
-        again = gaps ? NULL : JS_FlowGraphCrossWrite(ctx, roots, (int)n_roots, floor, &wx, &again_len);
+        again = gaps ? NULL
+                     : JS_FlowGraphCrossWriteCells(ctx, roots, (int)n_roots, cells, (int)n_cells, floor, &wx,
+                                                   &again_len);
         born->limit = born->n;
         born->cell_limit = born->n_cells;
         bool same = again && again_len == len && !memcmp(again, bytes, len);
@@ -4285,10 +4339,11 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         if (same) c->cross_identical++;
         else c->cross_differs++;
         free(again);
-        if (kind == 'h') park_delta_check(ctx, kind, below, count, roots, n_roots, hs, m, c);
+        if (kind == 'h') park_delta_check(ctx, kind, below, count, roots, n_roots, cells, n_cells, hs, m, c);
         if (kind == 'p') {
             CHECK(n_roots >= PARK_HEAD_FIXED, "cold: a 'p' record holds fewer roots than its drive values");
-            park_delta_check(ctx, kind, below, count, roots + PARK_HEAD_FIXED, n_roots - PARK_HEAD_FIXED, hs, m, c);
+            park_delta_check(ctx, kind, below, count, roots + PARK_HEAD_FIXED, n_roots - PARK_HEAD_FIXED, cells,
+                             n_cells, hs, m, c);
             if (m->head) {
                 m->fn = JS_DupValue(ctx, roots[0]);
                 m->claim_fn = JS_DupValue(ctx, roots[1]);
@@ -4317,7 +4372,9 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         }
     }
     for (uint32_t i = 0; i < n_roots; i++) JS_FreeValue(ctx, roots[i]);
+    for (uint32_t i = 0; i < n_cells; i++) JS_VarRefUnref(ctx, cells[i]);
     free(roots);
+    free(cells);
     free(bytes);
 }
 
