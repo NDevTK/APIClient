@@ -20716,9 +20716,11 @@ static const JSStepVisit js_step_visit_free;
 static const JSStepVisit js_step_visit_release;
 static const JSStepVisit js_step_visit_mark;
 /* The collector's walk over a stashed heap-frame chain (tramp_chain_mark) reports through these, set for the
-   length of one walk: the record and step-machine declarations it reads take no mark callback. */
-static JSRuntime *g_tramp_mark_rt;
-static JS_MarkFunc *g_tramp_mark_func;
+   length of one walk: the record and step-machine declarations it reads take no mark callback. Each walk saves
+   and restores them inside one C call that runs no page code and cannot park, so they are activation statics,
+   at rest (NULL) outside every walk, also when the walk is a sale's census inside a running flow's step. */
+JS_STATIC_ACTIVATION static JSRuntime *g_tramp_mark_rt;
+JS_STATIC_ACTIVATION static JS_MarkFunc *g_tramp_mark_func;
 static inline void tramp_mark_val(JSValueConst v) { JS_MarkValue(g_tramp_mark_rt, v, g_tramp_mark_func); }
 static void tramp_cont_mark(JSContext *ctx, void *st, uint8_t kind);
 static void tramp_step_state_mark(JSContext *ctx, void *st);
