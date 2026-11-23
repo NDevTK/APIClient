@@ -498,9 +498,11 @@ void cold_census_release(ColdCensus *out);
  *                                 counts from 1 in every session, so without this a resumed session hands a
  *                                 peer that never left memory the names of the session that ended
  *                                 (solver/world.h says why the generation and not a park-time notice). It is
- *                                 the writer's OWN generation: cold_resume mints one above it. Its last field
- *                                 is the root document's name in hex: the host names the resuming instance by
- *                                 its record of the parked one, and cold_resume CHECKs the two agree.
+ *                                 the writer's OWN generation: cold_resume mints one above it. Before its last
+ *                                 field it states its runtime's last task handle, which a resume raises its own
+ *                                 counter past. Its last field is the root document's name in hex: the host
+ *                                 names the resuming instance by its record of the parked one, and cold_resume
+ *                                 CHECKs the two agree.
  *     w<vector-hex>               A FOREIGN WORLD'S SEGMENT — a peer document's timeline materialized in this
  *                                 instance, which is the one part of a park that belongs to no flow of this
  *                                 frontier. Written by the WHOLE-frontier park only, because it is a fact

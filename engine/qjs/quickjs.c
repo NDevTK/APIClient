@@ -91964,6 +91964,34 @@ JSTaskHandle JS_NewTaskHandle(JSRuntime *rt)
     return js_task_handle_new(rt);
 }
 
+JSTaskHandle JS_LastTaskHandle(JSRuntime *rt)
+{
+    return (JSTaskHandle)rt->next_task_handle;
+}
+
+void JS_TaskHandlesPast(JSRuntime *rt, JSTaskHandle last)
+{
+    DCHECK(last < ((uint64_t)1 << 53), "a restored task handle is past the 2^53 a handle stays exact below — every "
+                                       "issuing runtime asserts that ceiling, so no runtime issued it");
+    if (rt->next_task_handle < last) rt->next_task_handle = last;
+}
+
+static JSValue js_promise_unknown_thenable_job(JSContext *ctx, int argc, JSValueConst *argv);
+
+/* Every callee this runtime enqueues a job with, in this source's order: the order is the callee's name for the
+   processes of one build, where a code address names it within one. */
+static JSJobFunc *const js_job_funcs[] = {
+    promise_reaction_job, js_promise_resolve_thenable_job, js_promise_unknown_thenable_job, js_dynamic_import_job,
+    host_call_job,
+};
+
+JSJobFunc *const *JS_JobFuncs(int *n)
+{
+    DCHECK(n != NULL, "the runtime's job callees were asked for with nowhere to put their count");
+    *n = (int)countof(js_job_funcs);
+    return js_job_funcs;
+}
+
 /* Answers the queued callback's HANDLE, which is the caller's only way to speak about it afterwards — see
    JSTaskHandle. It is allocated here, before the routing below, so that the name does not depend on which of the
    three destinations the callback lands in. */

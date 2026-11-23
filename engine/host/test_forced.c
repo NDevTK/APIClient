@@ -11315,6 +11315,8 @@ TF_UNIT void flow_job_selftest(JSContext *fixture_ctx)
     /* THE QUEUE'S OWN CONTEXT, which flow_add names for every real flow (solver/flow.c) and which this
        fixture must name for itself because it builds no flow — the readers hold a Flow and nothing else. */
     pending_set_ctx(fixture_ctx);
+    flow_job_fn_register(tf_job_note);
+    flow_job_fn_register(tf_job_count);
     tf_flow_one_agent(ctx, &a, &aa);
     tf_flow_one_agent(ctx, &b, &ba);
     CHECK(flow_job_pending(&a) == 0 && !flow_job_microtask(&a) && flow_job_external(&a) == 0,

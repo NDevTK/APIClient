@@ -4563,6 +4563,14 @@ JS_EXTERN void JS_ReleaseBaselineCalls(JSRuntime *rt);
    that hands one call task to each timeline it seeds itself rather than through the enqueue hook. */
 JS_EXTERN JSJobFunc *JS_CallTaskJob(void);
 JS_EXTERN JSTaskHandle JS_NewTaskHandle(JSRuntime *rt);
+/* The last handle this runtime issued, and a raise of its counter to at least `last`. A host that restores work
+   another process queued holds that process's handles, in its queued jobs and in the trackers that name them, so
+   it raises the counter past them before this runtime issues another; the counter never moves down. */
+JS_EXTERN JSTaskHandle JS_LastTaskHandle(JSRuntime *rt);
+JS_EXTERN void JS_TaskHandlesPast(JSRuntime *rt, JSTaskHandle last);
+/* Every job callee this runtime enqueues, in an order its source fixes, and their count in `*n`: a position in the
+   list names a callee for every process of one build. */
+JS_EXTERN JSJobFunc *const *JS_JobFuncs(int *n);
 
 /* THE SAME OWNERSHIP SEAM, BY NAME INSTEAD OF BY REALM — the hook a host that TOOK a job answers when ONE job
    is to be taken back off its queue. It never fights JS_DropJobsForContext: that one removes by document and

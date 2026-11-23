@@ -531,13 +531,16 @@ static void park_gen_rec(void)
        replays the example its first session computed rather than one from this session's clock. */
     /* And the decision slot's width, so a document whose slots carry fewer columns is refused whole too. */
     /* And the build that wrote it, the binary's digest (`-` when the host stated none) and the baseline's. */
+    /* And the last task handle its runtime issued, so a resume raises its own counter past every handle the
+       records below name, a queued job's and a tracker's (JS_TaskHandlesPast). */
     /* And the root document's name, in hex: every document name in the records below nests under it, so the
        instance that resumes them is named by it (cold_resume checks the host did so). */
     DCHECK(g_build_baseline_stated, "a park document was written before its session sealed the pre-boot baseline");
     if (g_build_binary_stated) snprintf(bin, sizeof bin, "%llu", (unsigned long long)g_build_binary);
     else snprintf(bin, sizeof bin, "-");
-    snprintf(rec, sizeof rec, "g%u,%d,%.0f,%d,%s,%llu,", world_session(), JS_ORPHAN_LOCATOR_SPELLING,
-             hr_time_session_start(), PARK_DEC_SLOT_CHARS, bin, (unsigned long long)g_build_baseline);
+    snprintf(rec, sizeof rec, "g%u,%d,%.0f,%d,%s,%llu,%llu,", world_session(), JS_ORPHAN_LOCATOR_SPELLING,
+             hr_time_session_start(), PARK_DEC_SLOT_CHARS, bin, (unsigned long long)g_build_baseline,
+             (unsigned long long)JS_LastTaskHandle(JS_GetRuntime(pending_ctx())));
     park_rec(rec);
     park_hex(world_doc_name(world_local_doc()));
     /* THE FLAG GOES UP AFTER THE WRITE, SO IT IS A COUNT AND NOT AN INTENTION. park_doc_agrees reads it as the
@@ -2233,10 +2236,13 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
 
 /* The member's heap slots: its chain's segments before its flow record, and its head after it ('p', naming its
    nearest segment, `x` when that one is unwritten, and its entry count). The head's first PARK_HEAD_FIXED roots are
-   the function the member drives and the body its claim was handed (flow.h's `fn`, `orphan_claim_fn`), in the
-   head's write so a closure its delta also reaches is built once. Answers whether every slot entry it stands on is
-   written; `head` is the head record's bytes, the caller's to emit. */
-#define PARK_HEAD_FIXED 2
+   the function the member drives, the body its claim was handed (flow.h's `fn`, `orphan_claim_fn`) and its agent's
+   queued jobs (flow_jobs_parked), in the head's write so a closure its delta also reaches is built once. Answers
+   whether every slot entry it stands on is written; `head` is the head record's bytes, the caller's to emit. */
+#define PARK_HEAD_FIXED 3
+/* The jobs a park writes: a routed delivery's task is not one, since every park hands it back to the delivery queue
+   first (flow_job_retract_external), which the 'm' records write. */
+static int park_jobs_kept(const Flow *f) { return flow_jobs_held(f) - flow_job_external(f); }
 static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *head_len, uint32_t *chain_id,
                             int *head_count)
 {
@@ -2256,6 +2262,7 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     if (!d) {
         if (!JS_IsUndefined(f->fn) || !JS_IsUndefined(f->orphan_claim_fn))
             park_cross_kind(k, "record function headless");
+        if (park_jobs_kept(f)) park_cross_kind(k, "record jobs headless");
         return true;
     }
     *head_count = cow_entry_count(d, NULL);
@@ -2265,6 +2272,7 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     if (top && !*chain_id) *chain_id = PARK_SEG_UNWRITABLE;
     park_vals_put(&pv, JS_DupValue(pending_ctx(), f->fn));
     park_vals_put(&pv, JS_DupValue(pending_ctx(), f->orphan_claim_fn));
+    park_vals_put(&pv, flow_jobs_parked(pending_ctx(), f));
     cow_slot_each(d, NULL, park_slot_roots, &pv);
     cow_state_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
     cow_map_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
@@ -2702,16 +2710,13 @@ static void park_rec_sources(const Flow *f)
     free(occ);
 }
 
-/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts,
-   function, orphan claim, queued jobs, a compile standing on a row's body, a drive's fields and a candidate's. Its
-   scalars, assumptions, program rows, paid parses, reply trail and sources are the 'u', 'a', 'l', 'P', 'T' and 't'
-   records'. A routed delivery's task is not a queued job here: every park hands it back to the delivery queue
-   first (flow_job_retract_external), which the 'm' records write. */
-static int park_jobs_kept(const Flow *f) { return flow_jobs_held(f) - flow_job_external(f); }
+/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts, a
+   compile standing on a row's body and a candidate's. Its scalars, assumptions, program rows, paid parses, reply
+   trail and sources are the 'u', 'a', 'l', 'P', 'T' and 't' records', and its drive's values and queued jobs its
+   head's. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
     if (f->user_acts_n || f->acts_asked_n) park_cross_kind(k, "record user acts");
-    if (park_jobs_kept(f)) park_cross_kind(k, "record jobs");
     if (f->in_compile) park_cross_kind(k, "record compile");
     if (f->cand_src) park_cross_kind(k, "record candidate");
 }
@@ -2921,14 +2926,12 @@ static void park_rec_gaps(const ParkCrossKinds *k)
 }
 
 /* The rest of a started member's gap set, into `k` after the kinds its writers found: the parts of its delta, DOM,
-   frames, agents and flow record with no cross-session writer, and its values' graph. `slots` is whether its heap
+   frames, agents and flow record with no cross-session writer. `slots` is whether its heap
    slots were written. A stub other than a restoring one holds no state in a form this park writes (a written one's
    is its sale's bytes, an unwritten one's is gone), so it is the gap `stub written` or `stub unwritten` and its
    recipe replays it. */
 static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
 {
-    JSContext *ctx = pending_ctx();
-
     DCHECK(f->started, "an unstarted member's gap set was surveyed — its record is `i-` and names no part");
     if (flow_cold(f) && f->restore == NULL) park_cross_kind(k, f->sold ? "stub written" : "stub unwritten");
     if (f->delta) {
@@ -2966,31 +2969,6 @@ static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
         if (f->agents[a].frame || f->agents[a].parked) park_cross_kind(k, "frame");
     if (f->n_agents != 1) park_cross_kind(k, "agents");
     park_cross_record(f, k);
-    {
-        JSValue vals[8];
-        int n = 0;
-        JSFlowGraphRoots gr;
-        JSFlowGraph *g;
-        char name[160], kind[176];
-        uint32_t refs, n_gaps;
-
-        /* The pending register and the drive's functions are not among them: park_register and the head wrote
-           them with the born names, and their gaps are already the member's. A job queue is surveyed only while it
-           keeps a job (park_jobs_kept), whose `record jobs` gap already decides the member, so the verdict reads
-           nothing the hand-back removes. */
-        for (int a = 0; park_jobs_kept(f) && a < f->n_agents && n < (int)(sizeof vals / sizeof vals[0]); a++)
-            vals[n++] = f->agents[a].jobs;
-        if (f->n_agents > 8) park_cross_kind(k, "agents");
-        gr = (JSFlowGraphRoots){ .vals = vals, .n_vals = n, .cross_session = true };
-        g = JS_FlowGraphSurvey(ctx, &gr, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0);
-        n_gaps = JS_FlowGraphGap(ctx, g, UINT32_MAX, name, sizeof name, &refs);
-        for (uint32_t i = 0; i < n_gaps; i++) {
-            JS_FlowGraphGap(ctx, g, i, name, sizeof name, &refs);
-            snprintf(kind, sizeof kind, "graph %s", name);
-            park_cross_kind(k, kind);
-        }
-        JS_FlowGraphFree(ctx, g);
-    }
     if (k->more) park_cross_kind(k, "+more");
 }
 
@@ -3289,12 +3267,11 @@ void cold_park_flow(Flow *f)
            "no generation, and it does not outlive that zone's session), so the hand-back that runs before "
            "every park (engine_retract_flow) did not reach this row and the flow that ASKED for it, in another "
            "instance, stays suspended on an answer nothing will ever send");
-    /* AND THE QUEUED JOBS. Every job the replayed program causes (a promise reaction, a timer callback, a
-       fetch's continuation) is re-caused by re-running that code, with its arguments, so the queue is released
-       at flow_release rather than written down. A routed delivery's §9.3.3 task is the one job this flow's code
-       did not cause, and its arguments are a live MessageEvent init with no identity outside this session; both
-       parks hand it back to `deliver_q` as the [record, senderOrigin, due] entry it was made from before they reach
-       here (flow_job_retract_external), so it is written as an 'm' record and delivered again on resume. */
+    /* And the queued jobs: the head writes the ones the member's code caused (park_heap_slots), and a replay
+       re-causes them. A routed delivery's §9.3.3 task is the one job this flow's code did not cause, and its
+       arguments are a live MessageEvent init with no identity outside this session; both parks hand it back to
+       `deliver_q` as the [record, senderOrigin, due] entry it was made from before they reach here
+       (flow_job_retract_external), so it is written as an 'm' record and delivered again on resume. */
     DCHECK(flow_job_external(f) == 0,
            "a flow was parked holding a routed delivery's §9.3.3 task — engine_park_frontier and the pager hand "
            "every such task back to `deliver_q` (flow_job_retract_external) before the park, so this park was "
@@ -3886,8 +3863,8 @@ void cold_resumed(ColdResumed *out)
 
 /* Whether `recipes` opens with a generation record stating this build's name spelling, its session's start and
    this build's decision slot width, `g<digits>,<spelling>,<start ms>,<slot chars>`, then the build that wrote it,
-   `,<binary digest|->,<baseline digest>`, and its root document's name in hex, `,<hex>`. An older writer stated
-   neither, and its records name documents under a root nothing can check, so it is refused whole. */
+   `,<binary digest|->,<baseline digest>`, its runtime's last task handle, `,<handle>`, and its root document's name
+   in hex, `,<hex>`. An older writer stated less, so it is refused whole. */
 static int park_doc_spelling_current(const char *recipes)
 {
     const char *q = recipes;
@@ -3910,12 +3887,25 @@ static int park_doc_spelling_current(const char *recipes)
     if (*q == '-') q++;
     else if (*q < '0' || *q > '9') return 0;
     while (*q >= '0' && *q <= '9') q++;
-    if (*q++ != ',' || *q < '0' || *q > '9') return 0;
-    while (*q >= '0' && *q <= '9') q++;
+    for (int field = 0; field < 2; field++) {
+        if (*q++ != ',' || *q < '0' || *q > '9') return 0;
+        while (*q >= '0' && *q <= '9') q++;
+    }
     if (*q++ != ',') return 0;
     ep = (char *)q;
     while (park_hexval(*q) >= 0) q++;
     return q > ep && ((q - ep) & 1) == 0 && (*q == ';' || *q == '\0');
+}
+
+/* The last task handle an admitted generation record states (park_doc_spelling_current). */
+static JSTaskHandle park_doc_task_handle(const char *recipes)
+{
+    const char *q = recipes;
+    int commas = 0;
+
+    DCHECK(park_doc_spelling_current(recipes), "a task handle was read off a generation record the reader refuses");
+    while (commas < 6) if (*q++ == ',') commas++;
+    return (JSTaskHandle)strtoull(q, NULL, 10);
 }
 
 /* The root document name an admitted generation record states (park_doc_spelling_current), malloc'd; the
@@ -3927,7 +3917,7 @@ static char *park_doc_root(const char *recipes)
 
     DCHECK(park_doc_spelling_current(recipes), "a root name was read off a generation record the reader refuses");
     if (!end) end = recipes + strlen(recipes);
-    while (commas < 6) if (*q++ == ',') commas++;
+    while (commas < 7) if (*q++ == ',') commas++;
     return park_unhex(q, end);
 }
 
@@ -4074,7 +4064,7 @@ typedef struct ColdRestore {
     void *dec_blob, *pin_blob;
     CowDelta *head;
     JSValue reg;
-    JSValue fn, claim_fn;   /* the head's drive values (park_heap_slots), installed with it */
+    JSValue fn, claim_fn, jobs;   /* the head's fixed roots (park_heap_slots), installed with it */
     uint8_t *standing;
     int standing_n, unread;
     int nr, ns, ne, *ra, *sl, *el;
@@ -4122,6 +4112,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     JS_FreeValue(ctx, m->reg);
     JS_FreeValue(ctx, m->fn);
     JS_FreeValue(ctx, m->claim_fn);
+    JS_FreeValue(ctx, m->jobs);
     free(m->standing);
     free(m->rn); free(m->sn); free(m->en);
     free(m->ra); free(m->sl); free(m->el);
@@ -4135,7 +4126,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     free(m->src_at);
     free(m->src_occ); free(m->src_cut);
     memset(m, 0, sizeof *m);
-    m->reg = m->fn = m->claim_fn = JS_UNDEFINED;
+    m->reg = m->fn = m->claim_fn = m->jobs = JS_UNDEFINED;
 }
 
 /* The delta an 'h' or 'p' record names, rebuilt from its roots (cow.h's cow_seg_cross_read) over the segment
@@ -4347,6 +4338,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
             if (m->head) {
                 m->fn = JS_DupValue(ctx, roots[0]);
                 m->claim_fn = JS_DupValue(ctx, roots[1]);
+                m->jobs = JS_DupValue(ctx, roots[2]);
             }
         }
         if (kind == 'e' && n_roots == 1 && park_standing_same(roots[0], standing, standing_n)) c->standings_same++;
@@ -5385,6 +5377,11 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
     f->owed = 0;
     if (paint) f->paint_owed = 1;   /* the newborn's mark flow_new laid when the host asks every world */
     if (f->unit_seq > stamp) stamp = f->unit_seq;
+    {
+        const uint64_t job_seq = flow_jobs_parked_check(ctx, m->jobs);   /* its queued jobs' arrival stamps */
+
+        if (job_seq > stamp) stamp = job_seq;
+    }
     if (m->nr + m->ns + m->ne)
         flow_priced_restore(f, m->nr, m->rn, m->ra, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
     if (f->orphan) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
@@ -5406,7 +5403,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
     CHECK(keep != NULL, "cold: OOM keeping a restoring member's records on its stub");
     *keep = *m;
     memset(m, 0, sizeof *m);
-    m->reg = m->fn = m->claim_fn = JS_UNDEFINED;
+    m->reg = m->fn = m->claim_fn = m->jobs = JS_UNDEFINED;
     f->restore = keep;
     flow_restore_stub(f);
     if (owed) flow_set_host_owed(f);
@@ -5433,7 +5430,8 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
            "wait for");
     f->fn = m->fn;
     f->orphan_claim_fn = m->claim_fn;
-    m->fn = m->claim_fn = JS_UNDEFINED;
+    if (!JS_IsUndefined(m->jobs)) flow_jobs_restore(f, m->jobs);
+    m->fn = m->claim_fn = m->jobs = JS_UNDEFINED;
     f->pin_blob = m->pin_blob ? m->pin_blob : concolic_pins_blob_empty();
     m->pin_blob = NULL;
     if (m->head) {
@@ -5589,7 +5587,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     ParkReplies replies = { 0 };
     /* The member whose records are being read, from its flow record to the next member's, and the parks the
        restored registers have renamed into this session's reply records. */
-    ParkMember m = { .reg = JS_UNDEFINED, .fn = JS_UNDEFINED, .claim_fn = JS_UNDEFINED };
+    ParkMember m = { .reg = JS_UNDEFINED, .fn = JS_UNDEFINED, .claim_fn = JS_UNDEFINED, .jobs = JS_UNDEFINED };
     ParkPtrMap renamed = { 0 };
     /* The parked worlds the 'W' records named, and the next member's own parked world and gap set, read before its
        flow record. */
@@ -6630,6 +6628,7 @@ int cold_resume(JSContext *ctx, const char *recipes)
     }
     world_session_resume(gen);
     hr_time_session_start_adopt(strtod(ep + 1, NULL));   /* the slot width after it was admitted above */
+    JS_TaskHandlesPast(JS_GetRuntime(ctx), park_doc_task_handle(recipes));
     flows = park_rebuild(ctx, (*end == ';') ? end + 1 : end, &g_resumed);
     /* THE ONE OBSERVABLE THAT THE RESUME RAN, and it had a READER and no WRITER. `extension/bridge.js` parses
        `@RESUMED <n>` and reports it in the per-run engine log beside the park count, so that "the full

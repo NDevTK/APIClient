@@ -5247,28 +5247,54 @@ JSValue flow_world_commit_fork(JSContext *ctx, const Flow *parent) {
  * flow.h says what a record is and why each part is there. Everything that happens to the queue is in this block,
  * so the Array's shape has one reader.
  *
- * The callee table. quickjs's job functions are statics of the interpreter, seen by the host only as pointers at
- * the enqueue hook, so a name for one is minted on first sight. Four exist (promise_reaction_job,
- * js_promise_resolve_thenable_job, js_dynamic_import_job, and host_call_job for every platform edge); the table
- * crashes rather than grows, because a fifth is a fact about the interpreter for a person to read. A code address is
- * stable for the process, so the table needs no teardown, and it is not reset with the frontier: an ordinal handed
- * out in one session must not name a different callee in the next while a record still names it. */
+ * The callee table: the runtime's job callees (JS_JobFuncs) in its order, then the host's own in the order it
+ * registers them (flow_job_fn_register). An ordinal into it is a record's callee, a name for every process of one
+ * build, so a record the cold tier carries names the callee in the session that restores it; nothing a run does
+ * moves an ordinal. It crashes rather than grows past its size, since a new callee is an interpreter edge to read. */
 #define FLOW_JOB_FN_MAX 16
 static JSJobFunc *g_job_fn[FLOW_JOB_FN_MAX];
 static int g_job_fn_n;
 
+static void job_fns_seed(void) {
+    JSJobFunc *const *v;
+    int n;
+
+    if (g_job_fn_n) return;
+    v = JS_JobFuncs(&n);
+    CHECK(n > 0 && n <= FLOW_JOB_FN_MAX, "flow: the runtime lists more job callees than this engine can name");
+    for (int i = 0; i < n; i++) g_job_fn[i] = v[i];
+    g_job_fn_n = n;
+}
+
+static int job_fn_lookup(JSJobFunc *fn) {
+    job_fns_seed();
+    for (int i = 0; i < g_job_fn_n; i++)
+        if (g_job_fn[i] == fn) return i;
+    return -1;
+}
+
+int flow_job_fn_register(JSJobFunc *fn) {
+    int id;
+
+    DCHECK(fn != NULL, "a job callee was registered that is no function");
+    id = job_fn_lookup(fn);
+    if (id >= 0) return id;
+    CHECK(g_job_fn_n < FLOW_JOB_FN_MAX,
+          "flow: more distinct job callees than this engine knows how to name — the table is what keeps a raw "
+          "function pointer out of the queue's records, so a new one is an interpreter edge to read");
+    g_job_fn[g_job_fn_n] = fn;
+    return g_job_fn_n++;
+}
+
 static int job_fn_id(JSJobFunc *fn) {
-    int i;
+    int id;
 
     DCHECK(fn != NULL, "a job was queued with no callee — there is nothing for the pick to run and the record "
                        "would be a work item that can never be performed");
-    for (i = 0; i < g_job_fn_n; i++)
-        if (g_job_fn[i] == fn) return i;
-    CHECK(g_job_fn_n < FLOW_JOB_FN_MAX,
-          "flow: more distinct job callees than this engine knows how to name — the table is what keeps a "
-          "raw function pointer out of the queue's records, so a new one is an interpreter edge to read");
-    g_job_fn[g_job_fn_n] = fn;
-    return g_job_fn_n++;
+    id = job_fn_lookup(fn);
+    CHECK(id >= 0, "flow: a job was queued with a callee the runtime does not list and the host never registered, "
+                   "so its record would name no table entry and the pick would call through none");
+    return id;
 }
 
 /* The record's layout, stated once. The header is fixed-width and the arguments follow it, so `argc` is a length
@@ -5579,7 +5605,7 @@ int flow_job_next_site(const Flow *f, uint64_t *out) {
     argc = JS_VALUE_GET_INT(len) - JOB_HDR;
     DCHECK(argc >= 0, "a job record is shorter than its own header — the header is written whole at the push");
     id = job_field_int(e, JOB_FN);
-    DCHECK(id >= 0 && id < g_job_fn_n, "a job record names a callee this session never saw");
+    DCHECK(id >= 0 && id < g_job_fn_n, "a job record names a callee no table entry holds");
     if (argc > (int)(sizeof stack / sizeof *stack)) {
         args = reclaim_malloc(sizeof(*args) * (size_t)argc);
         CHECK(args != NULL, "flow: OOM reading a queued job's argument vector to name its site");
@@ -5622,8 +5648,8 @@ JSValue flow_job_run(JSContext *ctx, JSValueConst entry) {
     DCHECK(argc >= 0, "a job record is shorter than its own header — the header is written whole at the push");
     id = job_field_int(entry, JOB_FN);
     DCHECK(id >= 0 && id < g_job_fn_n,
-           "a job record names a callee this session never saw — the table is append-only and an ordinal is "
-           "minted at the push, so an ordinal past its end is a record from another session");
+           "a job record names a callee no table entry holds — the runtime's are seeded before any push and the "
+           "host's are registered before they are queued, so its ordinal came from a record this build did not write");
     if (argc > (int)(sizeof stack / sizeof *stack)) {
         args = reclaim_malloc(sizeof(*args) * (size_t)argc);
         CHECK(args != NULL, "flow: OOM building a queued job's argument vector — the job is on the frontier "
@@ -5758,6 +5784,71 @@ void flow_job_fork(JSContext *ctx, Flow *sib, const Flow *parent) {
         cow_engine_write_end();
         sib->agents[a].jobs = out;
     }
+}
+
+JSValue flow_jobs_parked(JSContext *ctx, const Flow *f) {
+    JSValueConst q;
+    JSValue out;
+    int n, keep = 0;
+
+    DCHECK(f->n_agents >= 1, "a parked member's queue was asked of a flow that runs no agent");
+    q = f->agents[0].jobs;
+    n = job_queue_len(q);
+    if (n == 0) return JS_UNDEFINED;
+    if (flow_job_external(f) == 0) return JS_DupValue(ctx, q);
+    out = JS_NewArray(ctx);
+    CHECK(!JS_IsException(out), "flow: OOM composing the queue a park writes");
+    for (int i = 0; i < n; i++) {
+        JSValue e = job_entry(q, i);
+
+        if (job_is_external(e)) JS_FreeValue(ctx, e);
+        else JS_SetPropertyUint32(ctx, out, (uint32_t)keep++, e);
+    }
+    if (keep) return out;
+    JS_FreeValue(ctx, out);
+    return JS_UNDEFINED;
+}
+
+uint64_t flow_jobs_parked_check(JSContext *ctx, JSValueConst q) {
+    const JSTaskHandle last = JS_LastTaskHandle(JS_GetRuntime(ctx));
+    uint64_t seq_hi = 0;
+    int n;
+
+    if (JS_IsUndefined(q)) return 0;
+    CHECK(JS_IsArray(q), "cold: a parked member's queue is neither absent nor an Array");
+    n = job_queue_len(q);
+    CHECK(n > 0, "cold: a parked member's queue is an empty Array, which a park writes as absent");
+    for (int i = 0; i < n; i++) {
+        JSValue e = JS_GetPropertyUint32(ctx, q, (uint32_t)i), len, v;
+        int64_t field[JOB_HDR];
+
+        CHECK(JS_IsArray(e), "cold: a parked job record is not an Array");
+        len = JS_GetPropertyStr(ctx, e, "length");
+        CHECK(JS_VALUE_GET_TAG(len) == JS_TAG_INT && JS_VALUE_GET_INT(len) >= JOB_HDR,
+              "cold: a parked job record is shorter than its header");
+        for (int k = 0; k < JOB_HDR; k++) {
+            v = JS_GetPropertyUint32(ctx, e, (uint32_t)k);
+            if (k == JOB_EXTERNAL) CHECK(JS_IsUndefined(v), "cold: a parked job record names a routed delivery");
+            else if (k == JOB_GLOBAL) CHECK(JS_IsObject(v), "cold: a parked job record names no enqueuing realm");
+            else CHECK(JS_IsNumber(v) && !JS_ToInt64(ctx, &field[k], v) && field[k] >= 0,
+                       "cold: a parked job record's header field is not a count");
+            JS_FreeValue(ctx, v);
+        }
+        CHECK(field[JOB_FN] < g_job_fn_n && field[JOB_TASK] <= 1,
+              "cold: a parked job record names a callee no table entry holds, or neither queue");
+        CHECK((JSTaskHandle)field[JOB_HANDLE] <= last,
+              "cold: a parked job record names a task handle past the last one its document states");
+        CHECK(field[JOB_SEQ] > 0, "cold: a parked job record carries no arrival stamp");
+        if ((uint64_t)field[JOB_SEQ] > seq_hi) seq_hi = (uint64_t)field[JOB_SEQ];
+        JS_FreeValue(ctx, e);
+    }
+    return seq_hi;
+}
+
+void flow_jobs_restore(Flow *f, JSValue q) {
+    DCHECK(f->n_agents == 1 && JS_IsUndefined(f->agents[0].jobs),
+           "a restored member's queue was installed on a flow that runs other than one agent or holds a queue");
+    f->agents[0].jobs = q;
 }
 
 int flow_job_external(const Flow *f) {

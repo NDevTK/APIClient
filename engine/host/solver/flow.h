@@ -1241,11 +1241,9 @@ long    flow_world_commit_rows_written(void);
 /* This flow's job queue and every operation on it, declared beside the field because engine.c enqueues, picks
  * and drops while cold.c counts, and one owner keeps the shape assert. A record is never edited after it is
  * pushed, so a fork shares the entries and hands each arm its own Array. A record holds no pointer:
- *   - the callee, as a session-local arrival ordinal into a table this file keeps, because a JSJobFunc is a
- *     static of the interpreter (promise_reaction_job, js_dynamic_import_job, host_call_job, …);
- *   - the arguments, as ordinary elements. They have no identity outside this session (a reaction's capability
- *     functions, an event init holding a WindowProxy), which is what keeps the queue un-parkable; a replay
- *     regenerates every job whose cause is inside the replayed program (see cold_park_flow for the exception);
+ *   - the callee, as its ordinal in flow.c's callee table, a name for every process of one build, because a
+ *     JSJobFunc is a static of the interpreter (promise_reaction_job, js_dynamic_import_job, host_call_job, …);
+ *   - the arguments, as ordinary elements, which the cold tier carries as it carries the member's heap;
  *   - the enqueuing realm's global object, the key of HTML §7.5.10 "Destroying documents" step 5 (a task whose
  *     document was destroyed is removed without running), held as a reference so a freed realm cannot dangle;
  *   - whether it is a task: the event loop performs a microtask checkpoint between tasks;
@@ -1272,6 +1270,18 @@ void flow_job_kinds(const Flow *f, int *task_out, int *micro_out);
 int  flow_job_next_site(const Flow *f, uint64_t *out);
 /* The running flow's unit (Flow.unit_seq), installed as JSConcolicHooks.unit_seq; 0 with no flow running. */
 uint64_t flow_running_unit_seq(void);
+/* The queue a park writes for the flow's one agent: its records less the routed deliveries' tasks, which every
+   park hands back first (flow_job_retract_external). A new reference, JS_UNDEFINED when none is left. */
+JSValue flow_jobs_parked(JSContext *ctx, const Flow *f);
+/* A queue the cold tier read back, refused with CHECK unless every record's header is one flow_job_push writes
+   (a callee the table holds, a handle no later than the runtime's last one, which the resume raised); answers
+   the latest arrival stamp it holds, 0 for none. */
+uint64_t flow_jobs_parked_check(JSContext *ctx, JSValueConst q);
+/* Installs a checked queue on a restored member's one agent, which holds none; takes `q`. */
+void flow_jobs_restore(Flow *f, JSValue q);
+/* Names a job callee that is not the runtime's (JS_JobFuncs) after the runtime's, and answers its ordinal; again for
+   one already named. A host registers its own before it queues one, in an order its source fixes. */
+int  flow_job_fn_register(JSJobFunc *fn);
 /* Append to the queue of `ctx`'s agent, which must be one of the flow's, with `argv` dup'd into the record. `task`
    picks which of HTML §8.1.7 "Event loops"' two queues. `handle` is the runtime's name for the callback, so the
    host that took the job can find it again. */
