@@ -407,7 +407,7 @@ async function child(docPath, schedName) {
        and the consume are one operation and no caller can leave a document behind for the next call to find. */
     const readOne = () => {
       sink.length = 0;
-      M.ccall("qjs_emit_partial", "void", [], []);
+      M.ccall("qjs_emit_partial", "void", ["number"], [1]);   /* the whole document: these checks read `_wfq` */
       if (sink.length !== 1)
         gateFail(`qjs_emit_partial printed ${sink.length} \`@RESULT\` lines and it prints exactly one per ` +
                  "call — main.c is the engine's only writer of that token and extension/bridge.js reads its " +

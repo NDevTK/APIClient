@@ -652,7 +652,12 @@
         reply: [WORKING_SET] },
 
       { ordinal: 13, name: "EmitPartial",
-        params: [],
+        params: [
+          { name: "whole", type: "int32", retained: false,
+            why: "1 for every row of the document, 0 for its surface, which states `_wfq`, `_cold` and `_heap` as " +
+                 "null (solver/result.h's ResultRows): those three walk every member and the heap, on the " +
+                 "renderer's thread and charged to no flow, so the merge cadence asks for the surface and a " +
+                 "census reader asks for the whole" }],
         reply: [WORKING_SET] },
 
       { ordinal: 14, name: "GetHostRequests",

@@ -161,7 +161,7 @@ QJS_EXPORT void qjs_set_host_turn(unsigned ms);
 /* The renderer's disk tier, installed once at boot (main.c). */
 QJS_EXPORT void qjs_set_spill_store(void);
 QJS_EXPORT void qjs_request_park(void);
-QJS_EXPORT void qjs_emit_partial(void);
+QJS_EXPORT void qjs_emit_partial(int whole);
 /* The same line at a census instant, over the census objects the host just printed (solver/result.h's
    ResultCensus, which stays the caller's): a native line-stream host's form, so one sample walks the frontier
    once. */

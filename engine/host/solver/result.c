@@ -2239,13 +2239,14 @@ typedef struct {
     JSContext *ctx;
     const ResultCensus *c;   /* borrowed until an attempt is refused */
     JsonBuf *doc;
+    ResultRows rows;
 } ResultAtRest;
 
 static int result_compose_at_rest(void *arg) {
     ResultAtRest *r = arg;
 
     *r->doc = (JsonBuf)JSON_BUF_AT_REST;
-    if (result_json_census(r->doc, r->ctx, r->c)) return 1;
+    if (result_json_census(r->doc, r->ctx, r->c, r->rows)) return 1;
     /* A sale changes the frontier the borrowed census describes, so a retry composes its own. */
     r->c = NULL;
     return 0;
@@ -2253,9 +2254,9 @@ static int result_compose_at_rest(void *arg) {
 
 /* See result.h. Every row of one document describes one instant, so the composition never sells mid-walk; `need`
    is the last fitted composition's span. */
-int result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
+int result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, ResultRows rows) {
     static size_t need;
-    ResultAtRest r = { ctx, c, doc };
+    ResultAtRest r = { ctx, c, doc, rows };
 
     DCHECK(doc->head == NULL && doc->n == 0, "a result document was composed into a buffer that holds bytes");
     return engine_compose_at_rest(result_compose_at_rest, &r, &need);
@@ -2270,7 +2271,7 @@ void result_census_free(ResultCensus *c) {
    solve.c its fire-verified sinks — and this only decides that they are one document and what it is called,
    so no host assembles structure again. Each member is composed into its own buffer and copied in a page at a
    time, so no member is flattened. */
-int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
+int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, ResultRows rows) {
     JsonBuf eps = JSON_BUF_AT_REST;
     JsonBuf sinks = JSON_BUF_AT_REST;
     JsonBuf refires = JSON_BUF_AT_REST;
@@ -2325,9 +2326,20 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
     ok &= errs_json_array(&errs, ERRS_STANDING);
     ok &= errs_json_array(&errsRetracted, ERRS_RETRACTED);
     ok &= errs_json_array(&errsExplored, ERRS_EXPLORED);
-    if (!c) ok &= result_wfq_json(&wfq);
-    if (!c) ok &= result_cold_json(&cold);
-    if (!c) ok &= result_heap_json(&heap, ctx);
+    DCHECK(rows == RESULT_WHOLE || rows == RESULT_SURFACE, "a result document was asked for an unnamed row set");
+    DCHECK(rows == RESULT_WHOLE || c == NULL,
+           "a surface document was handed a borrowed census — it states the three frontier walks as null, so the "
+           "census its caller composed would be discarded unread");
+    if (rows == RESULT_SURFACE) {
+        json_buf_raw(&wfq, "null");
+        json_buf_raw(&cold, "null");
+        json_buf_raw(&heap, "null");
+        ok &= !wfq.lost && !cold.lost && !heap.lost;
+    } else if (!c) {
+        ok &= result_wfq_json(&wfq);
+        ok &= result_cold_json(&cold);
+        ok &= result_heap_json(&heap, ctx);
+    }
     if (!c) ok &= result_swap_json(&swap);
     if (!c) ok &= decide_fork_json(&forkAt);
     ok &= absent_json(&absent);

@@ -307,7 +307,7 @@ emit({ at: "start", url: finalUrl, docBytes: docBytes.length, sampleMs: SAMPLE_M
    carrying something nobody declared, and it is checked rather than papered over with a last-line scan. */
 function census() {
   sink.length = 0;
-  M.ccall("qjs_emit_partial", "void", [], []);
+  M.ccall("qjs_emit_partial", "void", ["number"], [1]);   /* the whole document: a census reads every row */
   if (sink.length !== 1)
     fail(`qjs_emit_partial printed ${sink.length} \`@RESULT\` lines and it prints exactly one per call — ` +
          "extension/bridge.js reads the product's findings off this same channel, so any other count is the " +

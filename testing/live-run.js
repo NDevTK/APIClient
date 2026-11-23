@@ -2122,6 +2122,14 @@ async function oneRun(browser, pg, url, budgetMs, engineErrs) {
     }
   }
   page.off("pageerror", onErr);
+  /* A run the budget ended is still going, and its rows are surface snapshots: the merge cadence composes no
+     frontier census (bridge.js's streamPartial), so the census this driver reports is asked for once, here,
+     and read off the rows that answer it. `censusAsked` is how many instances composed one. */
+  let censusAsked = null;
+  if (terminal === null) {
+    censusAsked = await pg.evaluate(() => self.engineCensusAsk());
+    last = await snapshot(pg);
+  }
   /* READ AFTER THE POLL LOOP for the reason testing/live-why.js states at its own probe read: a scheduler
      that died mid-run must be seen dead, not seen alive one poll before it died. */
   const schedAfter = await scheduler(pg);
@@ -2129,7 +2137,7 @@ async function oneRun(browser, pg, url, budgetMs, engineErrs) {
   const mine = (terminal || last.rows.slice(baseRows));
 
   return {
-    url, nav, elapsedMs: elapsed,
+    url, nav, elapsedMs: elapsed, censusAsked,
     // ABSENT and ZERO are different facts. No row at all is `rows: 0` with a null
     // outcome — a document that was admitted and never provisioned an engine, which is
     // NOT the same as an engine that ran and found nothing.

@@ -593,8 +593,14 @@ const loadBefore = loadavg();
 const dwellAt = Date.now();
 let dwellEndedBy = 'dwell', workPolls = 0;
 const siteOrigin = (() => { try { return new URL(finalUrl).origin; } catch { return ''; } })();
-/* The largest `_cold.stepWork` any run of this origin reports, and whether one is still running. */
-const workNow = () => off.evaluate((o) => {
+/* The largest `_cold.stepWork` any run of this origin reports, and whether one is still running. A running
+   instance's rows are surface snapshots, whose `cold` is null (bridge.js's streamPartial), so each reading asks
+   for the census first (engineCensusAsk).
+   Named residual. Not covered: a reading of the step counters costs a whole census walk of every member.
+   Next diff builds: the step counters (`_cold`'s engine_step_unit_runs rows) on the surface document.
+   Absence shows as: a WORK dwell's `betweenSlicesUs` share rising with its poll count. */
+const workNow = () => off.evaluate(async (o) => {
+  await self.engineCensusAsk();
   const rows = (self._engineLog || []).filter(r => typeof r.url === 'string' && r.url.startsWith(o));
   let work = null, running = 0;
   for (const r of rows) {
@@ -619,6 +625,8 @@ const stepWorkReached = await workNow().then(w => (w ? w.work : null));
 const dwellElapsedMs = Date.now() - dwellAt;
 const loadAfter = loadavg();
 
+/* The census of a run the dwell left running, asked once so the probe reads whole rows. */
+await off.evaluate(() => self.engineCensusAsk());
 const cur = await off.evaluate(new Function('return (' + PROBE + ');'))
   .catch(e => ({ probeError: String(e && e.message || e), runs: [], docs: [], global: [] }));
 

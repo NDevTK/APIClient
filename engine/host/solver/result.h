@@ -30,17 +30,24 @@ typedef struct ResultCensus {
     JsonBuf swap, cold, heap, wfq, fork_at;
 } ResultCensus;
 
+/* Which rows a document composes. RESULT_WHOLE is every row. RESULT_SURFACE states `_wfq`, `_cold` and `_heap` as
+   null: those three walk every member and the runtime's heap, so they cost host time that grows with the frontier
+   and is charged to no flow. A host merging findings on its own cadence asks for the surface; a reader of the order
+   and the memory asks for the whole document when it wants one. */
+typedef enum ResultRows { RESULT_WHOLE, RESULT_SURFACE } ResultRows;
+
 /* result_json with the census objects borrowed from `c`, composed afresh when `c` is NULL. `c` must be a sample
    of the frontier as it stands: nothing may have stepped, answered or paged between its composition and this
-   call. Written at the end of `doc`; 0 when `doc` was lost. `c` stays the caller's. */
-int   result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c);
+   call, and a surface document borrows none. Written at the end of `doc`; 0 when `doc` was lost. `c` stays the
+   caller's. */
+int   result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, ResultRows rows);
 void  result_census_free(ResultCensus *c);
 
 /* result_json_census composed between steps (solver/engine.h's engine_compose_at_rest): the composition walks the
    frontier, so it cannot sell a flow mid-walk; an attempt the allocator refused is dropped whole, funded at rest and
    composed again, and 0 is an attempt at the floor refused too. A sale changes the frontier `c` describes, so a
    retry composes its own census. `doc` is an empty buffer the caller owns and frees. */
-int   result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c);
+int   result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, ResultRows rows);
 
 /* The order's own inputs, composed once — solver/flow.h's WfqCensus rendered as one JSON object (into the
  * caller's buffer), which `result_json_census` embeds as the document's `_wfq` and which a host with a line-oriented output
@@ -55,8 +62,8 @@ int   result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c);
  * does not call and which no extension has ever run. So every ordering number this project has quoted is a
  * reading of one fixture, and the row that would have shown a rank frozen at a constant was emitted by
  * nothing a person ever runs. The result document is the surface that already crosses the ABI, is already
- * asserted field-for-field by the trusted zone, and is already published DURING a run (main.c's
- * qjs_emit_partial, on the host's own cadence) as well as at its end — so putting the census on it is what
+ * asserted field-for-field by the trusted zone, and is published DURING a run (main.c's qjs_emit_partial,
+ * whole when a reader asks) as well as at its end — so putting the census on it is what
  * makes the ordering observable where it matters, and §Testing's "read the result DOCUMENT rather than the
  * log" is the same sentence one layer up.
  *
@@ -69,7 +76,8 @@ int   result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c);
  * ABSENCE of the term rows IS the statement that there was no order, exactly as §Architecture requires a
  * legitimately-omitted value to be read. The three facts a consumer must keep apart are then distinguishable:
  * no `_wfq` at all is a BROKEN CONTRACT, `{"members":0}` is an EMPTY FRONTIER, and a full object is a
- * READING — where before, all three would have been the same zeroes. */
+ * READING — where before, all three would have been the same zeroes. `null` is a fourth statement: a surface
+ * document (ResultRows) that did not walk the frontier. */
 int result_wfq_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 
 /* ---- THE THREE CENSUSES THAT RODE NOTHING -----------------------------------------------------------------
@@ -83,8 +91,8 @@ int result_wfq_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was 
  * measure have never been measured where they actually do their work. The pager pages under RAM pressure in
  * the EXTENSION; the realm ceiling is reached on REAL pages; a delta chain accumulates over a REAL frontier.
  *
- * SO THEY RIDE THE DOCUMENT, and the document is already a TIME SERIES on the shipped path: `main.c`'s
- * `qjs_emit_partial` composes a fresh one on the host's own cadence for the whole of a long analysis. A census
+ * SO THEY RIDE THE DOCUMENT, and the document is a TIME SERIES on the shipped path: `main.c`'s
+ * `qjs_emit_partial` composes a fresh whole one each time a reader asks during a long analysis. A census
  * is a READING OF AN INSTANT rather than a total, and the objection that one end-of-run record cannot express
  * a per-step series is FALSE OF THIS DOCUMENT for exactly that reason.
  *

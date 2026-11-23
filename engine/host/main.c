@@ -1458,7 +1458,7 @@ QJS_EXPORT const char *qjs_result(void)
     DCHECK(g_begun, "qjs_result was asked of an engine that never ran");
     json_buf_free(&g_result);   /* the previous answer: the host has read it or not, and either way it asked again */
     g_result = (JsonBuf){ 0 };
-    composed = result_json_at_rest(&g_result, g_ctx, NULL);
+    composed = result_json_at_rest(&g_result, g_ctx, NULL, RESULT_WHOLE);
     /* At the origin, where the composition failed: an absent document would cross this ABI as the empty string,
        which would read as an engine that ran and found nothing. */
     CHECK(composed,
@@ -2341,8 +2341,9 @@ QJS_EXPORT const char *qjs_dumps(void)
    counters before the walk would only make the figure one sample stale. `scanOther*` is shared with flow_best's
    other callers and the pager, so a streaming host inflates it by one frontier per call and nothing subtracts that.
    Every other `_wfq` row and every other field is composed from state this entry does not touch, so a checker of
-   this contract exempts these four rows by name and holds the rest to equality. */
-static void emit_partial(const ResultCensus *c)
+   this contract exempts these four rows by name and holds the rest to equality. `rows` RESULT_SURFACE states
+   `_wfq`, `_cold` and `_heap` as null and walks neither the frontier nor the heap, so it moves none of the four. */
+static void emit_partial(const ResultCensus *c, ResultRows rows)
 {
     JsonBuf js = { 0 };
     int composed;
@@ -2351,7 +2352,7 @@ static void emit_partial(const ResultCensus *c)
     /* The document is this line's to free: it is composed per call on the host's cadence and grows with the
        finding set, and a leaked copy would count in HEAPU8.length, which every reply reports as
        `workingSetBytes`, so the pool would page out the most productive instance first. */
-    composed = result_json_at_rest(&js, g_ctx, c);
+    composed = result_json_at_rest(&js, g_ctx, c, rows);
     CHECK(composed,
           "a partial result document could not be composed — the findings this engine has accumulated so far are "
           "dropped, and the merge that would have surfaced them is skipped");
@@ -2363,14 +2364,20 @@ static void emit_partial(const ResultCensus *c)
     fflush(stdout);
 }
 
-QJS_EXPORT void qjs_emit_partial(void) { emit_partial(NULL); }
+/* `whole` is 1 for every row and 0 for the surface (solver/result.h's ResultRows): the trusted zone merges
+   findings from the surface on its cadence and asks for the whole document when a reader wants the census. */
+QJS_EXPORT void qjs_emit_partial(int whole)
+{
+    DCHECKF(whole == 0 || whole == 1, "qjs_emit_partial was asked for the row set %d — it is 0 or 1", whole);
+    emit_partial(NULL, whole ? RESULT_WHOLE : RESULT_SURFACE);
+}
 
 void qjs_emit_partial_census(const ResultCensus *c)
 {
     DCHECK(c != NULL && c->swap.n && c->cold.n && c->heap.n && c->wfq.n && c->fork_at.n,
            "a partial document was asked over a census holding no objects — engine_census_emit fills all five "
            "when its lines go out, and the host calls this only then");
-    emit_partial(c);
+    emit_partial(c, RESULT_WHOLE);
 }
 
 /* The trusted zone's known identities for this instance's cluster, in solver/novelty.h's set text: what the

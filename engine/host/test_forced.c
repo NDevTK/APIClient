@@ -1927,7 +1927,7 @@ static const char *tf_sale_big_act(const char *urls) {
 static char *tf_result_text(JSContext *ctx) {
     JsonBuf d = { 0 };
 
-    result_json_at_rest(&d, ctx, NULL);
+    result_json_at_rest(&d, ctx, NULL, RESULT_WHOLE);
     return json_buf_take(&d);
 }
 
@@ -1952,7 +1952,7 @@ static int tf_rest_compose(void *arg) {
     TfRestCompose *r = arg;
 
     *r->doc = (JsonBuf)JSON_BUF_AT_REST;
-    return result_json_census(r->doc, r->ctx, NULL);
+    return result_json_census(r->doc, r->ctx, NULL, RESULT_WHOLE);
 }
 static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
     JsonBuf js = { 0 };
@@ -2026,7 +2026,7 @@ static void tf_census_block_act(JSContext *ctx, const char *urls) {
     /* The result document composed between steps as the host's partial emission composes it, and the largest
        block that composition asked for. */
     outer = c_alloc_block_watch_open();
-    taken = result_json_at_rest(&doc, ctx, NULL);
+    taken = result_json_at_rest(&doc, ctx, NULL, RESULT_WHOLE);
     got = c_alloc_block_watch_take(outer);
     if (taken && doc.n > g_tf_cblock.doc_bytes) { g_tf_cblock.doc_bytes = doc.n; g_tf_cblock.doc_block = got; }
     json_buf_free(&doc);

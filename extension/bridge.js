@@ -605,11 +605,18 @@ function resultDocumentRefusal(r, complete) {
     docArray(r._instanceGaps, "_instanceGaps") || docEach(r._instanceGaps, "_instanceGaps", docGap);
   if (why !== null) return why;
   for (const k of RESULT_COUNTERS) if ((why = docCount(r[k], k)) !== null) return why;
-  why = docMetricsFamilies(r) || docWfq(r._wfq) || docQuantum(r._quantum);
+  /* `_wfq`, `_cold` and `_heap` walk the frontier and the heap, so a surface document (EmitPartial's `whole` 0)
+     states all three as null and a whole one none; a complete run's document is whole (engineFinalize asks
+     GetResult). */
+  const walked = FRONTIER_WALKS.filter((k) => r[k] !== null).length;
+  if (walked !== 0 && walked !== FRONTIER_WALKS.length)
+    return "the document states " + walked + " of " + FRONTIER_WALKS.join(", ") + " — they are one row set";
+  if (complete && walked === 0) return "a complete run's document states its frontier census as null";
+  why = docMetricsFamilies(r) || (walked ? docWfq(r._wfq) : null) || docQuantum(r._quantum);
   if (why !== null) return why;
   /* `_forkAt` lists predicates that forked, so `{}` is a document that never forked; the other four read state
      that exists at every instant. */
-  for (const k of ["_cold", "_heap", "_swap"])
+  for (const k of walked ? ["_cold", "_heap", "_swap"] : ["_swap"])
     if ((why = docDeclaredCensus(r[k], k, true)) !== null) return why;
   for (const k of ["_forkAt", "_absent"])
     if ((why = docCensus(r[k], k, k !== "_forkAt")) !== null) return why;
@@ -625,6 +632,8 @@ function resultDocumentRefusal(r, complete) {
   return null;
 }
 const RUN_OUTCOMES = ["partial", "complete", "crashed", "nothing-to-run"];
+/* The rows a surface document states as null (solver/result.h's ResultRows). */
+const FRONTIER_WALKS = Object.freeze(["_wfq", "_cold", "_heap"]);
 /* Writes the run's own log row. `eng` is the run's identity and is absent for records that belong to no
    instance: nothing to run (which logs nothing) and a boot that aborted before the reservation had an
    instance, whose record is built per waiting caller. A row is written in place, keeping the position the run
@@ -638,10 +647,22 @@ function engineLogWrite(eng, m) {
     if (eng) eng._log = m;
     self._engineLog.push(m);
     if (self._engineLog.length > 200) self._engineLog.shift();
-    return;
+  } else {
+    for (const k of Object.keys(row)) delete row[k];
+    Object.assign(row, m);
   }
-  for (const k of Object.keys(row)) delete row[k];
-  Object.assign(row, m);
+  /* A row stating the census, or one with no counters (the run ended), answers the instance's census readers; a
+     surface row (`wfq` null) does not. */
+  if (eng && m.wfq !== null) wholeAsksSettle(eng);
+}
+/* The census readers waiting on an instance's next whole document (engineCensusAsk): engine record -> resolvers.
+   streamPartial asks for the whole document on that instance's next round whatever the cadence. */
+const _wholeAsks = new Map();
+function wholeAsksSettle(eng) {
+  const waiting = _wholeAsks.get(eng);
+  if (waiting === undefined) return;
+  _wholeAsks.delete(eng);
+  for (const resolve of waiting) resolve();
 }
 /* The one reader of `_resumed`, keeping its three states apart: `null` engine (nothing-to-run) reports null; an
    engine reports the count `begin` wrote; an engine whose boot died before `begin` carries its reservation's
@@ -948,9 +969,9 @@ function linesToAnalysis(lines, msg, outcome, eng) {
            neither: a zero there would read as an analysed, clean page. */
         /* The WFQ census at the instant the document was composed. It is a reading of an instant, not a
            total, so it stays one nested object. It crosses whole: this zone reads no row of it, so a row added
-           to the census reaches the popup unedited. A partial's census is the informative one (qjs_emit_partial
-           composes one every PARTIAL_MS over a live frontier); a finalize's is composed after drain or park and
-           reads `{members: 0}`. */
+           to the census reaches the popup unedited. A whole partial's census is the informative one (composed
+           over a live frontier when a reader asks, engineCensusAsk); a surface partial's is null, and a
+           finalize's is composed after drain or park and reads `{members: 0}`. */
         wfq: result._wfq,
         /* The subsystem censuses, crossing whole for the same reason. They stay separate objects because a
            reader compares within a census, never across. */
@@ -4374,6 +4395,8 @@ async function engineJoin(eng, html, msg, docName, topLevelUrl, inherited, paren
 /* An instance's frame is removed, and every document it held ends with it (HTML §7.5.10 "Destroying
    documents"): their speak-as rules (lib/speak-as.js) and recorded sends (lib/send-coalesce.js) go. */
 function engineFrameDestroy(eng) {
+  /* A frame that ends composes nothing more, so a reader waiting on its census is answered by its last row. */
+  wholeAsksSettle(eng);
   for (const name of [eng.docId].concat(eng.joinedDocIds)) {
     if (name === null) continue;
     speakAsDocumentEnded("engine:" + name);
@@ -7319,19 +7342,25 @@ const _hostOps = {
   streamPartial: async (eng) => {
     /* A retired instance is asked nothing more; a retirement can land at any await of the round. */
     if (eng._crashed) return;
+    /* The merge reads the surface: the whole document's frontier walks run on the renderer's thread, charged to
+       no flow and growing with every member, so on the cadence they would take the thread from the engine they
+       measure. A census reader's ask (engineCensusAsk) is answered on this round, whatever the cadence. */
+    const whole = _wholeAsks.has(eng);
     const now = Date.now();
-    if (!eng._lastPartial) { eng._lastPartial = now; return; }
-    if (now - eng._lastPartial < PARTIAL_MS) return;
+    if (!whole) {
+      if (!eng._lastPartial) { eng._lastPartial = now; return; }
+      if (now - eng._lastPartial < PARTIAL_MS) return;
+    }
     eng._lastPartial = now;
     /* An engine abort is the engine crashing; renderer-host's own asserts reject too and are this zone's
        contract, hence RETHROW_FATAL. The scan below runs after the call answers, since its @RESULT rides that
        reply. */
-    try { await eng.r.renderer.emitPartial(); }
+    try { await eng.r.renderer.emitPartial({ whole: whole ? 1 : 0 }); }
     catch (e) { RETHROW_FATAL(e); engineCrash(eng, "partial", e); return; }
     /* A Clear landed during the one await: the snapshot is of a page the person asked to forget, and hostClear
        has rejected its waiters (engineLiveDocumentIds would abort on them), so it is not merged. The frame is
        not taken here; the release step at the bottom of hostSchedule owns it. */
-    if (eng._dropped || eng._crashed) return;
+    if (eng._dropped || eng._crashed) { wholeAsksSettle(eng); return; }
     let idx = -1;
     for (let i = eng.lines.length - 1; i >= 0; i--) if (String(eng.lines[i]).startsWith("@RESULT ")) { idx = i; break; }
     /* qjs_emit_partial prints one result unconditionally, so an answer without one is refused. */
@@ -7852,6 +7881,18 @@ function _hostKick() {
 /* The offscreen kicks the pool on idle so parked cold recipes are pulled in (admission re-checks the frontier)
    even when no new document arrives, so the one attention keeps advancing across sessions. */
 self.kickHostPool = _hostKick;
+/* A census reader's ask (testing/live-run.js before it reads `_engineLog`): each seated instance composes the whole
+   document on its next streamed round, and the promise settles with the number asked once each has written a row
+   carrying it or has ended. */
+self.engineCensusAsk = function engineCensusAsk() {
+  const waits = [];
+  for (const eng of _pool) {
+    if (eng.state !== "hot" && eng.state !== "fetching") continue;
+    if (!_wholeAsks.has(eng)) _wholeAsks.set(eng, []);
+    waits.push(new Promise((resolve) => _wholeAsks.get(eng).push(resolve)));
+  }
+  return Promise.all(waits).then(() => waits.length);
+};
 self.refireProvision = refireProvision;
 /* A browser restart resumes the parked frontier by value order with no page visited, so the pool is kicked
    when this document starts, once the cumulative store that a resumed engine's findings merge into is read. */

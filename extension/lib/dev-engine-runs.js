@@ -148,25 +148,33 @@ function devEngineRunsSection(runs) {
        (bridge.js asserts only that `cold` is an object of finite rows). The arm each ladder member last
        returned through is printed by name and not classified as above or below the orphan seed: that needs
        flow_step's chain, which source order does not give. cold.c asserts the partition sums at its origin. */
-    DCHECK(m.cold && typeof m.cold === "object" && !Array.isArray(m.cold),
+    /* A surface snapshot (bridge.js's streamPartial on its cadence) states the three frontier walks as null
+       together; a whole one, or a finished run's, states all three. */
+    const unwalked = m.wfq === null;
+    DCHECK((m.cold === null) === unwalked && (m.heap === null) === unwalked,
+           "an engine run record states some of `wfq`, `cold` and `heap` as null and not the others — bridge.js " +
+           "refuses a document that splits the three, so this record was composed past that door");
+    DCHECK(unwalked || (m.cold && typeof m.cold === "object" && !Array.isArray(m.cold)),
            "an engine run record reached the diagnostics page with no `cold` census — solver/result.c composes " +
            "it into every document it builds and bridge.js relays it whole in the same object literal as the " +
            "orphan pair above, so a record carrying `orphansAsked` and no `cold` is that relay broken");
-    for (const f of ["outOfPrograms", "outOfProgramsUnrun", "outOfProgramsFramed",
-                     "outOfProgramsAtTheLadder"])
+    for (const f of unwalked ? [] : ["outOfPrograms", "outOfProgramsUnrun", "outOfProgramsFramed",
+                                    "outOfProgramsAtTheLadder"])
       DCHECK(typeof m.cold[f] === "number",
              "the engine's cold census carries no `" + f + "` — it is one of the four rows that say whether " +
              "any member was ever in a position to be asked the orphan question. TWO CAUSES IN THIS ORDER: " +
              "the loaded wasm predates this reader (read extension/lib/qjs/qjs.mjs.build.json's `head` and " +
              "ask whether the commit adding " + f + " is an ancestor of it — if it is not, the answer is to " +
              "BUILD and nothing here is wrong), or result_cold_json's composition changed under this seam");
-    const ladderUnits = m.cold.outOfProgramsAtTheLadderUnits;
+    const ladderUnits = unwalked ? null : m.cold.outOfProgramsAtTheLadderUnits;
     const ladderArms = ladderUnits && typeof ladderUnits === "object"
       ? Object.keys(ladderUnits).filter((a) => ladderUnits[a] > 0)
               .sort((x, y) => ladderUnits[y] - ladderUnits[x])
       : [];
-    const whereTheyStand =
-      m.cold.outOfPrograms === 0
+    const whereTheyStand = unwalked
+      ? `where the members stood is not on this snapshot: a surface snapshot walks no member (the whole census `
+        + `is composed when a reader asks, bridge.js's engineCensusAsk)`
+      : m.cold.outOfPrograms === 0
         ? `no member had run out of its own work when this was taken (\`outOfPrograms\` 0) — a GAUGE, so it `
           + `says where the frontier was at that instant and NOT that no member ever stood there`
         : m.cold.outOfProgramsAtTheLadder === 0
@@ -310,11 +318,13 @@ function devEngineRunsSection(runs) {
        generically from the census's own rows so a row added there reaches this page unedited. A finalize
        composes its document after the frontier drained or parked, so `members: 0` is a sentence, never an
        order of zeroes. */
-    DCHECK(m.wfq && typeof m.wfq === "object" && Number.isInteger(m.wfq.members),
+    DCHECK(unwalked || (m.wfq && typeof m.wfq === "object" && Number.isInteger(m.wfq.members)),
            "an engine run record reached the diagnostics page with no WFQ census — solver/result.c composes it " +
            "into every document it builds and bridge.js asserts its shape before relaying it whole, so a " +
            "record that has an @RESULT document and no `wfq` is that relay broken");
-    const order = m.wfq.members === 0
+    const order = unwalked
+      ? `frontier order: not composed on this surface snapshot — the order is walked when a reader asks for the census`
+      : m.wfq.members === 0
       ? `frontier order: no members standing when this was taken${live ? "" : " — the run drained or parked, so there was no order left to report"}`
       : `frontier order over ${m.wfq.members} flows: `
         + Object.keys(m.wfq).filter((k) => k !== "members")
@@ -338,6 +348,8 @@ function devEngineRunsSection(runs) {
     const CENSUS = [["cold", "frontier + cold tier"], ["heap", "heap"], ["swap", "COW switch"],
                     ["absent", "asked for and not answered"]];
     const censusRows = CENSUS.map(([k, title]) => {
+      if (unwalked && (k === "cold" || k === "heap"))
+        return label([`${title}: not walked on this surface snapshot`]);
       DCHECK(m[k] && typeof m[k] === "object",
              "an engine run record reached the diagnostics page with no `" + k + "` census — solver/result.c " +
              "composes it into every document it builds and bridge.js asserts its shape before relaying it " +
