@@ -497,6 +497,15 @@ void slot_insert_steps(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t *par
         assign_slottables_for_a_tree(ctx, node_root(node));             /* STEP 7.6 */
 }
 
+void slot_parser_inserted_steps(JSContext *ctx, lxb_dom_node_t *node)
+{
+    DCHECK(ctx != NULL && node != NULL && node->parent != NULL,
+           "a parser's insert reached §4.2.3's slot steps with no realm, no node, or before linking it");
+    slot_inserted_assigned_steps(ctx, node, node->parent);              /* STEPS 7.4-7.5 */
+    if (slot_inserted_tree_steps_apply(node) && has_inclusive_slot(node))
+        assign_slottables_for_a_tree(ctx, node_root(node));             /* STEP 7.6 */
+}
+
 void slot_removed_assigned_steps(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t *parent)
 {
     lxb_dom_node_t *assigned;

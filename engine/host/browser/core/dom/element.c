@@ -2336,7 +2336,7 @@ static void element_moving_steps(JSContext *ctx, lxb_dom_node_t *n, bool is_subt
  *
  * NAMED RESIDUAL. WHAT IS NOT COVERED: a load's parse runs none of §4.2.3's per-insert steps, so the work
  * those steps do for the markup's own elements is done by document_parsed's walk family over the
- * FINISHED tree instead — html_script_parsed, declarative_shadow_parsed, media_element_parsed,
+ * FINISHED tree instead — html_script_parsed, media_element_parsed,
  * html_image_parsed, html_link_parsed, html_style_element_parsed and autofocus_document_parsed — so the ORDER
  * within the parse is lost while the effects are not, and
  * §14.2 "Parsing XML documents"' `script` preparation stays at its own end tag in

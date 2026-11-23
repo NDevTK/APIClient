@@ -180,17 +180,18 @@ typedef enum {
    tokenizer is owned before its first token, then lexbor's own chunk begin/process over `html`. On return the
    whole of `html` has been tokenized and the insertion point is just before the end of the input stream.
  *
- * `root_kind` IS THE CALLER'S DECLARATION OF WHOSE TREE THIS IS, and it is a parameter rather than anything
- * this entry could work out. §13.2.6 tree construction writes the document from inside lexbor, and whether
- * those writes need a per-flow delta entry turns on whether another flow can reach the target — which is a
- * fact about the CALLER'S operation (it created this Document a statement ago, with nothing in between that
- * runs the page's code) and not about the Document, whose node looks identical either way. solver/dom_cow.h
- * states the whole argument at DomParseRootKind. DOM_PARSE_ROOT_PRIVATE for a Document this same operation
- * created; DOM_PARSE_ROOT_SHARED for the ACTIVE document, whose tree every flow reads.
+ * `root_kind` is the caller's declaration of whose tree this is: whether §13.2.6's writes need a per-flow delta
+ * entry turns on whether another flow can reach the target, a fact about the caller's operation and not about
+ * the Document (solver/dom_cow.h's DomParseRootKind). DOM_PARSE_ROOT_PRIVATE for a Document this same operation
+ * created; DOM_PARSE_ROOT_SHARED for the active document, whose tree every flow reads.
  *
- * `scripting` IS §13.2.4.5's FLAG, stated by the caller for the reason above. */
+ * `scripting` is §13.2.4.5's flag, stated by the caller for the reason above, and
+ * `allow_declarative_shadow_roots` is the same section's boolean of that name: true only for HTML §7.5.2's
+ * parser ("create an HTML parser whose allow declarative shadow roots is true"), whose Document has its realm,
+ * and read by HTML §13.2.6.4.4's template start tag. */
 lxb_status_t html_parse_document_open(lxb_html_document_t *document, DomParseRootKind root_kind,
-                                      HtmlScriptingMode scripting, const lxb_char_t *html, size_t size);
+                                      HtmlScriptingMode scripting, bool allow_declarative_shadow_roots,
+                                      const lxb_char_t *html, size_t size);
 
 /* Does `doc`'s lexbor parser take bytes: it was opened and has not reached §13.2.7 "The end" or been aborted. A
    fact about the one parser a Document carries, whichever fork arm wrote it last; HTML §13.2.3.5's insertion
@@ -259,7 +260,8 @@ void html_parse_document_abort(lxb_html_document_t *document);
 typedef struct HtmlParseRun HtmlParseRun;
 
 HtmlParseRun *html_parse_run_begin(lxb_html_document_t *document, DomParseRootKind root_kind,
-                                   HtmlScriptingMode scripting, const lxb_char_t *html, size_t size);
+                                   HtmlScriptingMode scripting, bool allow_declarative_shadow_roots,
+                                   const lxb_char_t *html, size_t size);
 /* Every byte filled, or the open failed. Stepping past it is a DCHECK. A driver that rests between steps brackets
    each in solver/rest_unit.h's unit; the run does not, since html_parse_document can run inside another unit. */
 bool html_parse_run_ended(const HtmlParseRun *run);

@@ -12,23 +12,17 @@ void declarative_shadow_free(void);   /* the agent's: this component holds no pe
    plain `[Reflect] boolean` and are rows of html_element.c's own table, where every other reflection is. */
 void declarative_shadow_install_template_members(JSContext *ctx, JSValueConst template_proto);
 
-/* HTML §13.2.6.4.4 "A start tag whose tag name is template", over the tree a parse just built.
- *
- * `tree` is the node the parse produced — a Document, or a fragment parse's root element. `topmost` is
- * §13.2.4.2's "topmost element in the stack of open elements", which the step's third condition names and which
- * a finished parse no longer has: for a document it is the document element, for a fragment parse it is the
- * root element the fragment parsing algorithm created. `allow` is the parser's "allow declarative shadow
- * roots", which is the DOCUMENT's — true for a navigation, false for `createHTMLDocument`, `DOMParser`, XHR's
- * `responseXML` and every fragment parse that did not opt in.
- *
- * WHY IT IS AT THE PARSE BOUNDARY AND NOT IN TREE CONSTRUCTION. The step's effect — "attach a shadow root" —
- * writes the (element -> shadow root) association on the element's WRAPPER, because §3.7 makes that a per-flow
- * fact (shadow_root.c states why). A wrapper's prototype is its document's REALM's, and this engine installs a
- * document's realm AFTER its lexbor parse returns: the parse cannot mint one. So the step runs on the tree the
- * parse just built, before anything can read it (a child navigable's scripts can: document_parsed's residual), which
- * is the seam this engine already treats as the end of tree construction. Nothing observes the difference: the
- * parse runs no page code (element.c's fragment machine states the same invariant), so there is no moment
- * between the two at which a page could see the `<template>` the standard never inserts. */
-void declarative_shadow_parsed(JSContext *ctx, lxb_dom_node_t *tree, const lxb_dom_node_t *topmost, bool allow);
+/* HTML §13.2.6.4.4 The "in head" insertion mode's template start tag, from "If template's shadowrootmode
+   attribute is not in the None state", for a parser whose allow declarative shadow roots is true and a `host`
+   (the current node) that is not the topmost element of the stack of open elements. `t` has been pushed and is
+   in no tree. Answers the shadow root attached to `host`, which becomes t's template contents, or NULL when t is
+   to be inserted; the shadow root is borrowed (its host's association owns it). */
+lxb_dom_node_t *declarative_shadow_start_tag(lxb_dom_node_t *host, lxb_dom_element_t *t);
+
+/* The same steps over the tree a fragment parse built, `frag` being the fragment it hands on: each template
+   that the start tag steps would have converted is replaced by the shadow root attached to its parent, its
+   contents moved there. `allow` is the parse's allow declarative shadow roots. The parse ran no page code, so
+   nothing observed the templates in between. */
+void declarative_shadow_parsed(JSContext *ctx, lxb_dom_node_t *frag, bool allow);
 
 #endif

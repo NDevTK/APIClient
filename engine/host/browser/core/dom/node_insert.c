@@ -293,6 +293,7 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
        the post-connection steps in; core/dom/document.h's document_parsed_unstepped runs those after the parse. */
     ctx = document_realm_of(node);
     connected = node_is_connected(node);
+    if (ctx) slot_parser_inserted_steps(ctx, node);                             /* STEPS 7.4-7.6 */
     for (n = node; connected && n; n = node_next_in(n, node)) {                 /* STEP 7.7 */
         html_base_element_insertion_steps(n);
         if (ctx && n->type == LXB_DOM_NODE_TYPE_ELEMENT) {

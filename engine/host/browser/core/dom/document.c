@@ -29,7 +29,6 @@
 #include "core/html/custom_elements.h"
 #include "core/html/element_internals.h"
 #include "core/html/html_iframe.h"
-#include "core/html/declarative_shadow.h"
 #include "core/html/media_element.h"
 #include "core/html/event_handler_attribute.h"
 #include "core/html/html_image.h"
@@ -5628,27 +5627,16 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
     }
     /* HTML §4.12.1.1's `force async`, "set to false by the HTML parser and the XML parser on script elements they
        insert". A lexbor parse has no per-token hook, so the stamp happens on the built tree, before the document's
-       first script can read `async`. Not inert: a document parse's scripts run. Before the declarative-shadow
-       conversion, which moves a `<template>`'s contents into a shadow root, because a `<script>` among them belongs
-       to the tree it ends up in. */
+       first script can read `async`. Not inert: a document parse's scripts run. HTML §13.2.6.4.4's declarative
+       shadow roots were attached at their template start tags (core/html/declarative_shadow.h). */
     html_script_parsed(ctx, lxb_dom_interface_node(dom), /*inert*/false);
-    /* HTML §13.2.6.4.4's template start tag, for the same tree and reason: `<template shadowrootmode>` attaches a
-       shadow root to its parent during tree construction, a step a lexbor parse lacks, so the parsed tree's
-       declarative shadow roots are attached here, before the first script can read one. The conversion runs the
-       moved nodes' insertion and post-connection steps, so an `<iframe>` among them gets its navigable there.
-       "Allow declarative shadow roots" is the document's, and this function installs only documents a navigation
-       produced, whose "read html" parser has the flag true. The documents whose flag is false
-       (`createHTMLDocument`, `DOMParser`, XHR's `responseXML`) are built by document_new and never reach here, so
-       they keep their `<template>` elements. */
-    declarative_shadow_parsed(ctx, lxb_dom_interface_node(dom),
-                              document_document_element_of(lxb_dom_interface_node(dom)), /*allow*/ true);
     /* HTML §4.8.11.2 for the tree the parser built: "if a media element is created with a src attribute, the user
        agent must immediately invoke the media element's resource selection algorithm". §13.2.6.1's "create an
        element for a token" ends by appending the token's attributes, so a parsed `<video src=x>` is created with
        one; a lexbor parse has no per-token hook, so the invocation happens here, before the first script can read a
        networkState. It is not the insertion steps, which HTML uses for `<source>` and deliberately not for this
-       (see media_element.c). After the declarative-shadow conversion: the walk is shadow-including, and a
-       `<video src>` in a `<template shadowrootmode>` is in the shadow tree by now. */
+       (see media_element.c). The walk is shadow-including: a `<video src>` in a `<template shadowrootmode>` is in
+       the shadow tree. */
     media_element_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.8.4.3.2 for the same tree and reason: the list of relevant mutations counts an `img`'s `src` being
        set and the img element insertion steps, and a parsed element reaches neither (its attributes arrive with
@@ -5662,8 +5650,7 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
     /* HTML §4.2.4 for a tree whose parse ran no insertion steps: §4.6.8.20's appropriate times are stated over an
        element that "becomes browsing-context connected", which a stepped parse ran at each insert
        (node_parser_insertion_steps), and running them again would fetch a link a script inserted during the parse
-       a second time, against the document base URL at the parse's end. After the declarative-shadow conversion,
-       as the media and image walks are.
+       a second time, against the document base URL at the parse's end.
        It inventories and does not trigger. §4.2.4.3 "Fetching and processing a resource from a link element" ends
        in a fetch with no task or microtask before it, a fetch parks on a flow's own pending register, and this line
        is the pre-boot baseline, where there is none. The image walk reaches its fetch through §4.8.4.3.5 "Updating
@@ -5674,24 +5661,20 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
     /* HTML §4.2.6 for the tree the parser built: "the element is popped off the stack of open elements of an HTML
        parser" is update a style block's first trigger, which an HTML parse with a realm ran at each pop
        (html_style_element_parser_popped), so this walk is the trigger for every `<style>` that has no sheet yet:
-       an unstepped or XML parse's, and those in shadow trees. After the declarative-shadow conversion, for the media walk's
-       reason: a `<style>` inside a `<template shadowrootmode>` is by now a style element in a shadow tree, and its
-       sheet is the shadow root's. */
+       an unstepped or XML parse's. The walk is shadow-including, as the media walk is. */
     html_style_element_parsed(ctx, lxb_dom_interface_node(dom), /*popped*/!unstepped);
     /* HTML §4.11.4 for the tree the parser built: the dialog HTML element insertion steps, which establish a
        `<dialog open>`'s §6.10.2 close watcher. A parser-inserted `dialog` becomes connected through the parser
        rather than the mutation chokepoint, and its `open` attribute arrives with §13.2.6.1's "create an element for
        a token", so neither of §4.11.4's two script-side hooks sees it. This walk gives the markup's own
        `<dialog open>` the watcher an Esc and `requestClose()` need (an open, connected, fully active dialog asserts
-       it has one). After the declarative-shadow conversion, as the media and style walks are: the walk is
-       shadow-including. A stepped parse ran them at each insert (node_parser_insertion_steps), and running them
+       it has one). The walk is shadow-including. A stepped parse ran them at each insert (node_parser_insertion_steps), and running them
        again would set up a dialog a script opened during the parse a second time. */
     if (unstepped) html_dialog_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §8.1.8.1 "Event handlers"' attribute change steps for the markup's `on…` attributes, for a tree whose
        parse ran none. A stepped parse ran them as it created each element (event_handler_attribute.h), and
-       running them again would replace a handler a script set during the parse with the markup's. After the
-       declarative-shadow conversion, for the media walk's reason; before the iframe walk, whose child navigable
-       can fire a `load` at an element of this tree. */
+       running them again would replace a handler a script set during the parse with the markup's. Before the
+       iframe walk, whose child navigable can fire a `load` at an element of this tree. */
     if (unstepped) event_handler_attribute_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.8.5's post-connection steps for a tree whose parse ran none (node_parser_insertion_steps runs them
        while the Document has a realm). After every wrapper and prototype exists, because creating a navigable

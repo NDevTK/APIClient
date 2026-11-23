@@ -40,7 +40,7 @@ HtmlParseRun *html_document_load_begin(lxb_html_document_t *document, DomParseRo
            "§7.5 subsection — the arm is a fact about the COMPUTED TYPE and this loader re-asks it, so this is "
            "a route into the HTML parse that never asked what it fetched");
 
-    /* §7.5.2's "create an HTML parser … and associate it with document", filled one networking task's bytes at
-       a time by the run's steps. */
-    return html_parse_run_begin(document, root_kind, scripting, html, size);
+    /* §7.5.2's "create an HTML parser whose allow declarative shadow roots is true and associate it with
+       document", filled one networking task's bytes at a time by the run's steps. */
+    return html_parse_run_begin(document, root_kind, scripting, /*allow_declarative_shadow_roots*/ true, html, size);
 }

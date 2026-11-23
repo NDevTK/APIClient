@@ -492,17 +492,11 @@ int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s, JSValu
            stamp unobservable: this parse runs no page code, so nothing can look at a `script` element between
            the start tag that created it and this statement. */
         html_script_parsed(ctx, s->frag, /*inert*/ s->scripting == FRAG_SCRIPTING_INERT);
-        /* HTML §13.2.6.4.4's template start tag, over the fragment this parse just built — the same seam the
-           document's parse runs it at, and the reason §13.4 takes `allowDeclarativeShadowRoots` at all.
-           THE TOPMOST ELEMENT IS NONE. The step's third condition names "the topmost element in the stack of
-           open elements", which for a fragment parse is the root element §13.4 step 8 creates and which lexbor
-           does not hand back — so a `<template shadowrootmode>` written at the TOP of the markup is one whose
-           parent is the FRAGMENT rather than an element, which declarative_shadow_parsed refuses for exactly
-           the reason the third condition exists. That is why `el.setHTMLUnsafe("<template shadowrootmode=open>")`
-           leaves a template and does not give `el` a shadow root.
-           It runs BEFORE the placement, because a browser runs it during tree construction: the hosts it
-           attaches to are still this parse's private nodes, so nothing else can see a half-converted tree. */
-        declarative_shadow_parsed(ctx, s->frag, NULL, s->allow_declarative != 0);
+        /* HTML §13.2.6.4.4's template start tag steps, over the fragment this parse just built and before the
+           placement, while the hosts are still this parse's private nodes. hostIsRoot is the template whose
+           parent is the fragment: its current node was §13.4's root element, so
+           `el.setHTMLUnsafe("<template shadowrootmode=open>")` leaves a template and gives `el` no shadow root. */
+        declarative_shadow_parsed(ctx, s->frag, s->allow_declarative != 0);
         /* HTML §4.8.11.2's "if a media element is created with a src attribute, the user agent must
            immediately invoke the media element's resource selection algorithm", over the same fragment at the
            same boundary and unobservable for the same reason the two statements above are: this parse runs no

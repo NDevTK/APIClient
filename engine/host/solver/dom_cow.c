@@ -27,6 +27,7 @@
                                             C walk can see — which is why BOTH halves of a private tree have to
                                             ask for it by name, and is a different edge from the BASELINE
                                             owning one the node-death dispatcher follows */
+#include "core/html/declarative_shadow.h"   /* HTML §13.2.6.4.4's template start tag steps */
 #include "core/html/event_handler_attribute.h"   /* §8.1.8.1's attribute change steps for a parsed element */
 #include "core/html/html_script.h"       /* HTML §4.12.1.1's pair: `already started`, which §13.4's Inert mode sets */
 #include "core/html/media_element.h"     /* §4.8.11 — state on the wrapper, and no cloning steps at all */
@@ -2504,13 +2505,31 @@ static lxb_status_t cow_tc_append_data(lxb_html_tree_t *tree, lxb_dom_character_
     return LXB_STATUS_OK;
 }
 
+/* HTML §13.2.6.4.4's template start tag for a parse whose allow declarative shadow roots is true, which only a
+   Document's own load sets (core/html/html_parse.h). The template the standard never inserts is owned by its
+   creation record, which cow_tc_create took on the running flow's delta. */
+static lxb_dom_node_t *cow_tc_declarative_shadow_root(lxb_html_tree_t *tree, lxb_dom_node_t *host,
+                                                      lxb_dom_element_t *template_element)
+{
+    DomParseDecl *d = cow_tc_decl(tree);
+
+    DCHECK(d->kind == DOM_PARSE_ROOT_SHARED && dom_parse_declares(d, host),
+           "a declarative shadow root was asked for by a private parse, or for a host outside the parse's tree — "
+           "only a Document's load allows declarative shadow roots at the start tag");
+    DCHECK(dom_claim_holds(lxb_dom_interface_node(template_element)),
+           "HTML §13.2.6.4.4's template has no creation record: a parse outside any flow would leave the "
+           "element the standard never inserts owned by nothing");
+    return declarative_shadow_start_tag(host, template_element);
+}
+
 static const lxb_html_tree_dom_cb_t g_cow_tc_ops = {
     cow_tc_create,
     cow_tc_element_created,
     cow_tc_insert_child,
     cow_tc_insert_before,
     cow_tc_remove,
-    cow_tc_append_data
+    cow_tc_append_data,
+    cow_tc_declarative_shadow_root
 };
 
 void dom_cow_install_tree_construction(void)

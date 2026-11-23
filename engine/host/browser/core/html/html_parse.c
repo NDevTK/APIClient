@@ -456,7 +456,8 @@ bool html_parse_stream_open(const lxb_dom_document_t *doc)
 }
 
 lxb_status_t html_parse_document_open(lxb_html_document_t *document, DomParseRootKind root_kind,
-                                      HtmlScriptingMode scripting, const lxb_char_t *html, size_t size)
+                                      HtmlScriptingMode scripting, bool allow_declarative_shadow_roots,
+                                      const lxb_char_t *html, size_t size)
 {
     lxb_html_document_opt_t opt;
     lxb_dom_document_t *doc;
@@ -565,6 +566,9 @@ lxb_status_t html_parse_document_open(lxb_html_document_t *document, DomParseRoo
        WRITTEN THROUGH LEXBOR'S OWN SETTER rather than by reaching into the struct: it is the established
        spelling, and it is the one that stops this line naming a member path that can move under it. */
     lxb_html_document_scripting_set(document, scripting == HTML_SCRIPTING_ENABLED);
+    /* HTML §13.2.4.5's allow declarative shadow roots, per parser: a Document's parser is reused by §8.4.1's
+       document open steps, whose new parser has it false, so every open writes it. */
+    ((lxb_html_parser_t *)doc->parser)->tree->allow_declarative_shadow_roots = allow_declarative_shadow_roots;
     /* THE `opt` BRACKET IS LEXBOR'S OWN AND IS KEPT BYTE-FOR-BYTE. `lxb_html_document_parse` saves
        `document->opt` across the prepare and the chunk and writes it back on BOTH its exits, while
        `lxb_html_document_parse_chunk_begin` — the entry this pair is built out of — does not. Dropping it
@@ -783,7 +787,8 @@ struct HtmlParseRun {
 };
 
 HtmlParseRun *html_parse_run_begin(lxb_html_document_t *document, DomParseRootKind root_kind,
-                                   HtmlScriptingMode scripting, const lxb_char_t *html, size_t size)
+                                   HtmlScriptingMode scripting, bool allow_declarative_shadow_roots,
+                                   const lxb_char_t *html, size_t size)
 {
     HtmlParseRun *r;
 
@@ -798,7 +803,7 @@ HtmlParseRun *html_parse_run_begin(lxb_html_document_t *document, DomParseRootKi
     r->off = 0;
     r->at_script_end = false;
     /* The stream opens holding nothing; the bytes arrive through `step`. */
-    r->st = html_parse_document_open(document, root_kind, scripting, html, 0);
+    r->st = html_parse_document_open(document, root_kind, scripting, allow_declarative_shadow_roots, html, 0);
     return r;
 }
 
@@ -920,7 +925,8 @@ void html_parse_run_abort(HtmlParseRun *run)
 lxb_status_t html_parse_document(lxb_html_document_t *document, DomParseRootKind root_kind,
                                  HtmlScriptingMode scripting, const lxb_char_t *html, size_t size)
 {
-    HtmlParseRun *run = html_parse_run_begin(document, root_kind, scripting, html, size);
+    HtmlParseRun *run = html_parse_run_begin(document, root_kind, scripting, /*allow_declarative_shadow_roots*/ false,
+                                             html, size);
 
     while (!html_parse_run_ended(run))
         html_parse_run_step(run);

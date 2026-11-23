@@ -34,8 +34,8 @@ void html_style_element_update(lxb_dom_element_t *el);
 /* §4.2.6's first trigger, "the element is popped off the stack of open elements of an HTML parser or XML parser",
    for the HTML parser's pops (core/html/html_parse.c); a node that is not a `style` is not this trigger's. It runs
    update a style block for a connected element of a Document that has its realm, so a later script reads the
-   sheet. A parse with no realm, or a `style` not yet connected (a `<template shadowrootmode>`'s, moved into its
-   shadow root after the parse), is html_style_element_parsed's.
+   sheet; one in a declarative shadow root is connected at its pop. A parse with no realm is
+   html_style_element_parsed's.
    Named residual. Not covered: the XML parser's pop; an XML document's sheets come from the walk after its parse.
    Next diff builds: core/loader/xml_document.c's step calling this at each closed element, with its discard of an
    ill-formed tree running §4.2.6's removal for each `style` it frees. Absence shows as: an XHTML document's

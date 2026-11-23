@@ -618,7 +618,8 @@ static void document_open_finish(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
         html_doc->ready_state = LXB_HTML_DOCUMENT_READY_STATE_LOADING;
     }
     st = html_parse_document_open(lxb_html_interface_document(dom), DOM_PARSE_ROOT_SHARED,
-                                  HTML_SCRIPTING_ENABLED, (const lxb_char_t *)"", 0);
+                                  HTML_SCRIPTING_ENABLED, /*allow_declarative_shadow_roots*/ false,
+                                  (const lxb_char_t *)"", 0);
     CHECK(st == LXB_STATUS_OK,
           "§8.4.1 step 16's parser could not be created — the document has already been emptied by step 11, so "
           "there is no state to return to and a page whose `document.write` silently did nothing would be "

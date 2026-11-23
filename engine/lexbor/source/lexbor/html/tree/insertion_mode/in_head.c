@@ -287,23 +287,27 @@ lxb_html_tree_insertion_mode_in_head_script(lxb_html_tree_t *tree,
     return true;
 }
 
+/*
+ * HTML 13.2.6.4.4 "A start tag whose tag name is "template"", in the standard's order: the marker, the
+ * frameset-ok flag and the insertion modes; declarativeShadowHostElement (the current node) and hostIsRoot;
+ * template created and the appropriate place for inserting a node computed before template is pushed, since
+ * afterwards that place is inside template. This parser has no sanitizer configuration and no fragment parser
+ * abort, so its sanitizerAction is "Keep". The embedder's declarative_shadow_root answers the shadowrootmode
+ * branch; a template it attaches no shadow root for is inserted at insertionLocation. The "Otherwise, if
+ * template has a for attribute" arm is not taken: Chrome 153.0.8010.12 inserts `<template for=x>` as an
+ * ordinary template and patches nothing, and the engine follows Chrome where a page can observe the difference.
+ */
 lxb_inline bool
 lxb_html_tree_insertion_mode_in_head_template(lxb_html_tree_t *tree,
                                               lxb_html_token_t *token)
 {
+    bool host_is_root;
+    lxb_dom_node_t *host, *pos, *shadow;
     lxb_html_element_t *element;
-
-    element = lxb_html_tree_insert_html_element(tree, token);
-    if (element == NULL) {
-        tree->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-
-        return lxb_html_tree_process_abort(tree);
-    }
+    lxb_html_tree_insertion_position_t ipos;
 
     tree->status = lxb_html_tree_active_formatting_push_marker(tree);
     if (tree->status != LXB_STATUS_OK) {
-        lxb_html_template_element_interface_destroy(lxb_html_interface_template(element));
-
         return lxb_html_tree_process_abort(tree);
     }
 
@@ -313,9 +317,43 @@ lxb_html_tree_insertion_mode_in_head_template(lxb_html_tree_t *tree,
     tree->status = lxb_html_tree_template_insertion_push(tree,
                                       lxb_html_tree_insertion_mode_in_template);
     if (tree->status != LXB_STATUS_OK) {
-        lxb_html_template_element_interface_destroy(lxb_html_interface_template(element));
+        return lxb_html_tree_process_abort(tree);
+    }
+
+    host = lxb_html_tree_current_node(tree);
+    host_is_root = host == lxb_html_tree_open_elements_first(tree);
+
+    element = lxb_html_tree_create_element_for_token(tree, token, LXB_NS_HTML);
+    if (element == NULL) {
+        tree->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
 
         return lxb_html_tree_process_abort(tree);
+    }
+
+    pos = lxb_html_tree_appropriate_place_inserting_node(tree, NULL, &ipos);
+    if (pos == NULL) {
+        tree->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+
+        return lxb_html_tree_process_abort(tree);
+    }
+
+    tree->status = lxb_html_tree_open_elements_push(tree, lxb_dom_interface_node(element));
+    if (tree->status != LXB_STATUS_OK) {
+        return lxb_html_tree_process_abort(tree);
+    }
+
+    shadow = NULL;
+
+    if (tree->allow_declarative_shadow_roots && !host_is_root) {
+        shadow = lxb_html_tree_dom()->declarative_shadow_root(tree, host,
+                                               lxb_dom_interface_element(element));
+    }
+
+    if (shadow != NULL) {
+        lxb_html_interface_template(element)->declarative_shadow = shadow;
+    }
+    else {
+        lxb_html_tree_insert_node(tree, pos, lxb_dom_interface_node(element), ipos);
     }
 
     return true;

@@ -833,6 +833,9 @@ static JSValue js_template_content(JSContext *ctx, JSValueConst this_val, int ma
     DCHECK(t->content != NULL, "a <template> element has no content fragment — lexbor builds one in the "
                                "template interface's constructor, so an element without it was made some "
                                "other way");
+    /* HTML §4.12.3's content getter step 1: "Assert: this's template contents is not a ShadowRoot node." */
+    DCHECK(t->declarative_shadow == NULL, "a template whose template contents are a declarative shadow root was "
+                                          "reached by script — HTML §13.2.6.4.4 never inserts that template");
     return node_wrap(ctx, &t->content->node);
 }
 

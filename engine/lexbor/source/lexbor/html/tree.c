@@ -115,13 +115,26 @@ lxb_html_tree_dom_default_append_data(lxb_html_tree_t *tree,
     return LXB_STATUS_OK;
 }
 
+/* Lexbor alone cannot attach a shadow root, so every template is inserted as an element. */
+static lxb_dom_node_t *
+lxb_html_tree_dom_default_declarative_shadow_root(lxb_html_tree_t *tree, lxb_dom_node_t *host,
+                                                 lxb_dom_element_t *template_element)
+{
+    (void) tree;
+    (void) host;
+    (void) template_element;
+
+    return NULL;
+}
+
 static const lxb_html_tree_dom_cb_t lxb_html_tree_dom_default = {
     lxb_html_tree_dom_default_create,
     lxb_html_tree_dom_default_element_created,
     lxb_html_tree_dom_default_insert_child,
     lxb_html_tree_dom_default_insert_before,
     lxb_html_tree_dom_default_remove,
-    lxb_html_tree_dom_default_append_data
+    lxb_html_tree_dom_default_append_data,
+    lxb_html_tree_dom_default_declarative_shadow_root
 };
 
 static const lxb_html_tree_dom_cb_t *lxb_html_tree_dom_cb = &lxb_html_tree_dom_default;
@@ -447,11 +460,7 @@ lxb_html_tree_appropriate_place_inserting_node(lxb_html_tree_t *tree,
         if(last_temp != NULL && (last_table == NULL
                          || last_temp_idx > last_table_idx))
         {
-            lxb_dom_document_fragment_t *doc_fragment;
-
-            doc_fragment = lxb_html_interface_template(last_temp)->content;
-
-            return lxb_dom_interface_node(doc_fragment);
+            return lxb_html_template_element_contents(lxb_html_interface_template(last_temp));
         }
         else if (last_table == NULL) {
             adjusted_location = lxb_html_tree_open_elements_first(tree);
@@ -487,10 +496,7 @@ lxb_html_tree_appropriate_place_inserting_node(lxb_html_tree_t *tree,
      * after its last child (if any).
      */
     if (lxb_html_tree_node_is(adjusted_location, LXB_TAG_TEMPLATE)) {
-        lxb_dom_document_fragment_t *df;
-
-        df = lxb_html_interface_template(adjusted_location)->content;
-        adjusted_location = lxb_dom_interface_node(df);
+        adjusted_location = lxb_html_template_element_contents(lxb_html_interface_template(adjusted_location));
     }
 
     return adjusted_location;

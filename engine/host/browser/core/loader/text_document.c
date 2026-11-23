@@ -113,7 +113,8 @@ TextDocumentLoad *text_document_load_begin(lxb_html_document_t *document, DomPar
     l->off      = 0;
 
     /* §7.5.4 step 4's `pre` START TAG, alone. See the file comment for why the LINE FEED is not here. */
-    st = html_parse_document_open(document, root_kind, scripting, TEXT_DOC_PRE, sizeof TEXT_DOC_PRE - 1);
+    st = html_parse_document_open(document, root_kind, scripting, /*allow_declarative_shadow_roots*/ false,
+                                  TEXT_DOC_PRE, sizeof TEXT_DOC_PRE - 1);
     if (st != LXB_STATUS_OK) {
         l->st = st;
         return l;

@@ -62,6 +62,7 @@ struct lxb_html_tree {
     bool                           foster_parenting;
     bool                           frameset_ok;
     bool                           scripting;
+    bool                           allow_declarative_shadow_roots;   /* HTML 13.2.4.5, set by the opener */
 
     lxb_html_tree_insertion_mode_f mode;
     lxb_html_tree_insertion_mode_f original_mode;
@@ -128,6 +129,13 @@ lxb_html_tree_insertion_position_t;
  * five, so a sixth cannot forget it.
  */
 /*
+ * `declarative_shadow_root` is HTML 13.2.6.4.4's template start tag once template is on the stack of open
+ * elements, asked only when the parser's allow declarative shadow roots is true and hostIsRoot is false: the
+ * embedder runs the steps from "If template's shadowrootmode attribute is not in the None state" through "Set
+ * shadow's declarative to true" and answers the shadow root it attached to `host`, which becomes template's
+ * template contents, or NULL when the template is to be inserted.
+ */
+/*
  * `element_created` is 13.2.6.1 "create an element for a token" once its step "For each attribute of
  * attributes, append attribute to element" has run. DOM 4.9's append an attribute ends in handle attribute
  * changes, whose attribute change steps an embedder runs here, because the attributes are written with
@@ -144,6 +152,8 @@ typedef struct {
     lxb_status_t (*append_data)(lxb_html_tree_t *tree,
                                 lxb_dom_character_data_t *chrs,
                                 const lxb_char_t *data, size_t len);
+    lxb_dom_node_t *(*declarative_shadow_root)(lxb_html_tree_t *tree, lxb_dom_node_t *host,
+                                               lxb_dom_element_t *template_element);
 }
 lxb_html_tree_dom_cb_t;
 

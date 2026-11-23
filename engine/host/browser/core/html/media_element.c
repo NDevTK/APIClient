@@ -1666,8 +1666,8 @@ void media_element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const cha
  * against interned ids, and the `src` test is lexbor's own attribute lookup on the element — no allocation, no
  * wrapper, and nothing retained. The walk is shadow-including, which adds one node_wrap_peek (a hash probe
  * that never mints) per element to ask whether it hosts a shadow root; a `<video src>` written inside a
- * `<template shadowrootmode>` is created by the parser exactly like any other, and this runs after
- * declarative_shadow_parsed has moved it into the shadow tree where the plain child walk cannot see it.
+ * `<template shadowrootmode>` is created by the parser exactly like any other, into the shadow tree, where the
+ * plain child walk cannot see it.
  * ONLY a media element that actually carries `src` allocates: one wrapper, one state record, one job.
  *
  * AND WHAT IT ENQUEUES IS A JOB, NOT A DRIVE. media_invoke_selection is "invoke the media element's resource

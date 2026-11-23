@@ -1,36 +1,15 @@
 /* DECLARATIVE SHADOW ROOTS — HTML §4.12.3's six `<template>` content attributes, the two reflections that are
- * not plain mirrors, and §13.2.6.4.4's "A start tag whose tag name is template" in the "in head" insertion mode.
+ * not plain mirrors, and HTML §13.2.6.4.4 The "in head" insertion mode's template start tag steps from "If
+ * template's shadowrootmode attribute is not in the None state".
  *
- * WHAT WAS MISSING. `shadowrootmode` was not read anywhere in this engine, so `<template shadowrootmode=open>`
- * parsed to an ordinary `<template>` element and stayed one: the host got no shadow root, the markup the author
- * wrote for the shadow tree stayed inside a fragment nothing renders, and every slot in it held nothing. It is
- * also the ONLY writer of a shadow root's `declarative`, which is what makes DOM §4.9 "attach a shadow root" step 4
- * — the re-attach branch shadow_root.c writes out in full — reachable at all. A page that ships its components
- * as declarative shadow DOM (which is what server-rendered Web Components are) had NO shadow trees, so every
- * `host.shadowRoot.querySelector(...)` in its own script threw on the null.
+ * A document parse runs the steps at the start tag (declarative_shadow_start_tag, through lexbor's tree builder):
+ * the template is pushed and never inserted, and the shadow root attached to the current node becomes its
+ * template contents, so the parser inserts what follows into the shadow tree and a script after the template
+ * reads the host's shadow root. A fragment parse runs no page code between its tokens and runs the same steps
+ * over the tree it built (declarative_shadow_parsed), moving the contents lexbor collected into the shadow root.
  *
- * WHAT THE STANDARD SAYS, AND WHERE THIS PUTS IT. The step runs inside tree construction, on the START TAG: the
- * `<template>` is created and pushed onto the stack of open elements but NEVER INSERTED (HTML §13.2.6.4.4's
- * "insert a foreign element for templateStartTag, with HTML namespace and true"), a shadow root is attached to
- * the adjusted current node, and the template's TEMPLATE CONTENTS are then set to that shadow root — which is
- * why the markup that follows lands in the shadow tree: HTML §13.2.6.1 Creating and inserting nodes' "the
- * appropriate place for inserting a node" inside a template IS its template contents.
- * Lexbor's tree builder has no such step: it inserts the template and fills its own content fragment. This
- * component therefore runs the step at the PARSE BOUNDARY, over the tree the parse produced, and joins the two
- * ends the standard never separates — the contents lexbor collected are MOVED into the shadow root and the
- * template element the standard never inserted is discarded. See declarative_shadow.h for why the boundary is
- * where a wrapper can first exist, and why nothing can observe the difference.
- *
- * THE THREE CONDITIONS ARE ALL THREE. The step is taken only when the mode is not the None state, the parser's
- * "allow declarative shadow roots" is true, and the adjusted current node is not the topmost element in the
- * stack of open elements. The third is what makes `div.setHTMLUnsafe("<template shadowrootmode=open>")` leave a
- * template rather than attaching a shadow root to the fragment parsing algorithm's own root element, and after
- * a parse it is answerable exactly: the topmost element is the document element, or the fragment's root.
- *
- * EVERY REFUSAL IS CAUGHT. "Attach a shadow root" throws `NotSupportedError` five ways — a `<progress>` is not
- * a valid shadow host name, a custom element may disable shadows — and the standard CATCHES it and leaves the
- * template in the tree. A parse never throws at the page; `declarative-shadow-dom-basic.html` asserts exactly
- * that with a `window.onerror` listener. */
+ * "Attach a shadow root" throws `NotSupportedError` for an invalid host name or a custom element that disables
+ * shadows, and the standard catches it and inserts the template instead: a parse never throws at the page. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -38,6 +17,7 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/dom/document.h"   /* document_realm_of: the host's realm, which the wrapper is minted in */
 #include "core/dom/element.h"
 #include "core/dom/node.h"
 #include "core/dom/node_insert.h"   /* the steps a parser's insert owes, once the contents are the shadow root's */
@@ -166,11 +146,75 @@ static JSValue js_tpl_enum_set(JSContext *ctx, JSValueConst this_val, JSValueCon
 
 /* ---- HTML §13.2.6.4.4's template start tag ---------------------------------------------------------------- */
 
-/* THE TREES STILL TO WALK. A `<template>`'s contents and a shadow root are each a tree hanging off a node
-   rather than a child of it, so the walk cannot follow child links alone — and BOTH can hold another
-   `<template shadowrootmode>`. The list is explicit storage and not C recursion for the reason every other tree
-   walk in this engine is: the nesting is the PAGE's, and a component inside a component inside a component is
-   as deep as the author wrote it. */
+/* The steps from "If template's shadowrootmode attribute is not in the None state" for a host the caller has
+   already found eligible: the shadow root attached to `host` with "Set shadow's declarative to true" and the
+   keep-custom-element-registry-null flag done, or NULL when the template is to be inserted (the None state, a
+   host that is already a shadow host, or a caught refusal). The answer is borrowed: the host's association owns
+   it. */
+static lxb_dom_node_t *dsd_attach(JSContext *ctx, lxb_dom_node_t *host, lxb_dom_element_t *t)
+{
+    JSValue host_wrap, current, registry, sr;
+    lxb_dom_node_t *shadow;
+    int mode = enum_state(t, DSD_MODE);
+    bool keep_null = bool_attr(t, "shadowrootcustomelementregistry");
+
+    if (mode < 0) return NULL;
+    host_wrap = node_wrap(ctx, host);
+    CHECK(JS_IsObject(host_wrap), "a declarative shadow host could not be wrapped");
+    /* "If declarativeShadowHostElement is a shadow host, then insert an element at the adjusted insertion
+       location with template": attach a shadow root's step 4 would otherwise empty the first root. */
+    current = shadow_root_of_element_wrap(ctx, host_wrap);
+    if (JS_IsObject(current)) {
+        JS_FreeValue(ctx, current);
+        JS_FreeValue(ctx, host_wrap);
+        return NULL;
+    }
+    JS_FreeValue(ctx, current);
+    /* "Let registry be null if template has a shadowrootcustomelementregistry attribute; otherwise
+       declarativeShadowHostElement's node document's custom element registry." */
+    registry = keep_null ? JS_NULL : custom_elements_document_registry(ctx);
+    sr = shadow_root_attach(ctx, host_wrap, mode == 0 ? "open" : "closed",
+                            bool_attr(t, "shadowrootdelegatesfocus"),
+                            enum_state(t, DSD_SLOT_ASSIGNMENT) == 1 ? "manual" : "named",
+                            bool_attr(t, "shadowrootclonable"), bool_attr(t, "shadowrootserializable"), registry);
+    JS_FreeValue(ctx, registry);
+    JS_FreeValue(ctx, host_wrap);
+    if (JS_IsException(sr)) {
+        /* "If an exception is thrown, then catch it and: insert an element at the adjusted insertion location
+           with template ... Return." */
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return NULL;
+    }
+    shadow = node_of(sr);
+    DCHECK(shadow_root_is(shadow), "attach a shadow root answered something that is not a shadow root");
+    /* "Set shadow's available to element internals to true. Set shadow's declarative to true." Then, past "Set
+       template's template contents to shadow", which is the caller's: "If template has a
+       shadowrootcustomelementregistry attribute, then set shadow's keep custom element registry null to true." */
+    shadow_root_mark_declarative(ctx, sr);
+    if (keep_null) shadow_root_set_keep_registry_null(ctx, sr);
+    JS_FreeValue(ctx, sr);
+    return shadow;
+}
+
+lxb_dom_node_t *declarative_shadow_start_tag(lxb_dom_node_t *host, lxb_dom_element_t *t)
+{
+    JSContext *ctx;
+
+    DCHECK(g_ready, "the parser's declarative shadow roots ran before declarative_shadow_init");
+    DCHECK(host != NULL && host->type == LXB_DOM_NODE_TYPE_ELEMENT && t != NULL &&
+           lxb_html_tree_node_is(lxb_dom_interface_node(t), LXB_TAG_TEMPLATE) &&
+           lxb_dom_interface_node(t)->parent == NULL,
+           "HTML §13.2.6.4.4's start tag steps ran for a current node that is not an element, or for a template "
+           "that is missing or already inserted");
+    ctx = document_realm_of(host);
+    DCHECK(ctx != NULL, "a parser whose allow declarative shadow roots is true parsed into a Document with no "
+                        "realm: HTML §7.5.2 creates that parser for a Document §7.5.1 installed first");
+    return dsd_attach(ctx, host, t);
+}
+
+/* The trees still to walk: a `<template>`'s contents and a shadow root each hang off a node rather than being a
+   child of it, and both can hold another `<template shadowrootmode>`. Explicit storage, because the nesting is
+   the page's. */
 typedef struct { lxb_dom_node_t **v; int n, cap; } DsdTrees;
 
 static void dsd_push(DsdTrees *t, lxb_dom_node_t *tree)
@@ -193,130 +237,58 @@ static lxb_dom_node_t *template_contents(lxb_dom_node_t *n)
 {
     lxb_html_template_element_t *t = lxb_html_interface_template(n);
 
-    DCHECK(t->content != NULL, "a <template> element has no template contents — §4.12.3 establishes them when "
-                               "the element is created, so an element without them was made some other way");
+    DCHECK(t->content != NULL && t->declarative_shadow == NULL,
+           "a <template> in a fragment parse's tree has no content fragment, or has a declarative shadow root — "
+           "a fragment parser never runs the start tag steps, and §4.12.3 establishes the contents at creation");
     return &t->content->node;
 }
 
-void declarative_shadow_parsed(JSContext *ctx, lxb_dom_node_t *tree, const lxb_dom_node_t *topmost, bool allow)
+void declarative_shadow_parsed(JSContext *ctx, lxb_dom_node_t *frag, bool allow)
 {
     DsdTrees todo = { NULL, 0, 0 };
 
     DCHECK(g_ready, "the parser's declarative shadow roots ran before declarative_shadow_init");
-    /* The step's second condition. A document whose "allow declarative shadow roots" is false — an XHR
-       `responseXML`, a `DOMParser` result, a `createHTMLDocument` — reaches "insert an HTML element for the
-       token", which is what the parse already did, so there is nothing at all to do. */
-    if (!allow || !tree) return;
-    dsd_push(&todo, tree);
+    /* The step's second condition: a parser whose allow declarative shadow roots is false inserts every
+       template. */
+    if (!allow || !frag) return;
+    dsd_push(&todo, frag);
     while (todo.n) {
         lxb_dom_node_t *root = todo.v[--todo.n], *n, *next;
 
         for (n = node_next_in(root, root); n; n = next) {
             lxb_dom_node_t *contents, *host, *shadow, *child, *cnext;
-            JSValue host_wrap, current, sr, registry;
-            int mode;
 
             next = node_next_in(n, root);
             if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || !lxb_html_tree_node_is(n, LXB_TAG_TEMPLATE))
                 continue;
             contents = template_contents(n);
-            mode = enum_state(lxb_dom_interface_element(n), DSD_MODE);
             host = n->parent;
-            /* The step's first and third conditions, plus the one a finished parse states differently. A
-               template whose parent is NOT AN ELEMENT is one lexbor put in another template's contents, and
-               the standard's adjusted current node there is that OUTER TEMPLATE ELEMENT — whose local name is
-               not a valid shadow host name, so "attach a shadow root" throws at step 2 and the catch leaves
-               the template exactly where this branch does. Answered here rather than by attaching to a
-               fragment, because the two answers are the same one and only this one is expressible.
-               Any of the three and the template stays a template — its contents stay its own, and they are
-               walked, because a declarative shadow root nested inside them has an ELEMENT for its host. */
-            if (mode < 0 || !host || host->type != LXB_DOM_NODE_TYPE_ELEMENT || host == topmost) {
+            /* hostIsRoot: a top-level template's current node was the fragment parsing algorithm's root
+               element, which the finished tree no longer has, so its parent is the fragment. A template whose
+               parent is not an element sits in another template's contents, whose current node was that outer
+               template, whose name attach a shadow root refuses. Either way the template stays one, and its
+               contents are walked for a nested declarative shadow root. */
+            shadow = host && host->type == LXB_DOM_NODE_TYPE_ELEMENT
+                         ? dsd_attach(ctx, host, lxb_dom_interface_element(n)) : NULL;
+            if (!shadow) {
                 dsd_push(&todo, contents);
                 continue;
             }
-            host_wrap = node_wrap(ctx, host);
-            CHECK(JS_IsObject(host_wrap), "a declarative shadow host could not be wrapped");
-            /* "If declarativeShadowHostElement is a shadow host, then insert an element at the adjusted
-               insertion location with template." The SECOND `<template shadowrootmode>` under one host is left
-               in the DOM as an ordinary template — it must NOT reach "attach a shadow root", whose step 4
-               would empty the first root and take it over. */
-            current = shadow_root_of_element_wrap(ctx, host_wrap);
-            if (JS_IsObject(current)) {
-                JS_FreeValue(ctx, current);
-                JS_FreeValue(ctx, host_wrap);
-                dsd_push(&todo, contents);
-                continue;
-            }
-            JS_FreeValue(ctx, current);
-            /* "Let registry be NULL if templateStartTag has a shadowrootcustomelementregistry attribute;
-               otherwise declarativeShadowHostElement's node document's custom element registry."
-               THE ATTRIBUTE'S SENSE IS THE OPPOSITE OF ITS NAME, which is why it is written out rather than
-               read as a flag: `shadowrootcustomelementregistry` does not NAME a registry and does not opt the
-               tree INTO one — it says the root's registry is null, so the tree resolves nothing until
-               something associates one with it. Read the other way round, a declarative shadow root carrying
-               the attribute would have been given the document's registry, which is the one answer the
-               attribute exists to prevent.
-               "Attach a shadow root with declarativeShadowHostElement, mode, clonable, serializable,
-               delegatesFocus, slotAssignment, and registry." */
-            registry = bool_attr(lxb_dom_interface_element(n), "shadowrootcustomelementregistry")
-                           ? JS_NULL : custom_elements_document_registry(ctx);
-            sr = shadow_root_attach(ctx, host_wrap, mode == 0 ? "open" : "closed",
-                                    bool_attr(lxb_dom_interface_element(n), "shadowrootdelegatesfocus"),
-                                    enum_state(lxb_dom_interface_element(n), DSD_SLOT_ASSIGNMENT) == 1
-                                        ? "manual" : "named",
-                                    bool_attr(lxb_dom_interface_element(n), "shadowrootclonable"),
-                                    bool_attr(lxb_dom_interface_element(n), "shadowrootserializable"),
-                                    registry);
-            JS_FreeValue(ctx, registry);
-            JS_FreeValue(ctx, host_wrap);
-            /* "If templateStartTag has a shadowrootcustomelementregistry attribute, then set shadow's keep
-               custom element registry null to true." It is the SECOND half of that attribute and neither half
-               works alone: the null registry above says what the root resolves in NOW, and this says the first
-               adoption must not quietly replace it with the new document's. */
-            if (!JS_IsException(sr) && JS_IsObject(sr)
-                && bool_attr(lxb_dom_interface_element(n), "shadowrootcustomelementregistry"))
-                shadow_root_set_keep_registry_null(ctx, sr);
-            if (JS_IsException(sr)) {
-                /* "If an exception is thrown, then catch it and: insert an element at the adjusted insertion
-                   location with template; the user agent MAY report an error to the developer console;
-                   return." A `<progress>` is not a valid shadow host name and a custom element may disable
-                   shadows — and a parse that threw at the page would be a parse error the page can see, which
-                   the standard does not have. */
-                JS_FreeValue(ctx, JS_GetException(ctx));
-                dsd_push(&todo, contents);
-                continue;
-            }
-            shadow = node_of(sr);
-            DCHECK(shadow_root_is(shadow), "attach a shadow root answered something that is not a shadow root");
-            /* "Set template's template contents to shadow." Lexbor's tree builder filled the template's OWN
-               contents instead, so the two ends are joined here: every node the parse put in the contents is
-               the shadow root's, in the order the author wrote them. Neither end is shared state — the shadow
-               root was created a statement ago and the contents are this parse's own product — which is why
-               this is the private move and not the capturing chokepoint. */
+            /* "Set template's template contents to shadow": the contents lexbor collected are the shadow root's,
+               in order. Both ends are this fragment parse's own trees, so the move is the private one; the host
+               is not connected, so the insert that places the fragment runs their insertion steps. */
             for (child = contents->first_child; child; child = cnext) {
                 cnext = child->next;
                 dom_cow_move_private(contents, shadow, shadow, child);
-                /* The parse inserted each node into the shadow root the standard attached at the start tag, so
-                   this is where a connected host's shadow tree gets DOM §4.2.3's insertion and post-connection
-                   steps: an `<iframe>` in it has its navigable from here. Nothing while the host is not
-                   connected (a fragment parse), whose insert runs them. */
                 node_parser_insertion_steps(child);
             }
-            /* "Insert a foreign element for templateStartTag, with HTML namespace and TRUE" — the true is
-               `onlyAddToElementStack`, so the standard's template element is on the stack of open elements and
-               in NO TREE. Lexbor's is in the tree; this is where it stops being. Discarded rather than left
-               detached: nothing can ever reach it again, and `innerhtml-before-closing-tag.html` states the
-               invariant as "the <template> element should never get added to the tree". */
+            /* The standard's template was only pushed onto the stack of open elements; this one is in the tree,
+               and nothing can reach it again. */
             dom_cow_discard_private(root, n);
-            /* "Set shadow's declarative to true" and "Set shadow's available to element internals to true". */
-            shadow_root_mark_declarative(ctx, sr);
-            /* §4.2.2.4 "assign slottables for a tree". A browser reaches this through §4.2.3's insertion steps
-               as each node of the shadow tree is inserted; a parsed tree's nodes never pass through them, so
-               the slots the parser just placed have never been asked what they hold — and what they hold is
-               the HOST's children, which are already in place beside the template that just became this root. */
+            /* §4.2.2.4 "assign slottables for a tree": the parsed shadow tree's slots never passed §4.2.3's
+               insertion steps, and the host's children they hold are already in place. */
             slot_assign_for_a_tree(ctx, shadow);
             dsd_push(&todo, shadow);
-            JS_FreeValue(ctx, sr);
         }
     }
     free(todo.v);
