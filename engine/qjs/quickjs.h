@@ -2730,13 +2730,18 @@ typedef struct JSTimeTravelHooks {
        asserts each against `timeline_continues`. */
     uint32_t (*timeline_chain)(const uint32_t **chain);
     /* Capture a function body's `entered` mark, the byte at `mark` inside the bytecode `body` names (a
-       JS_TAG_FUNCTION_BYTECODE value the entry may hold), before the running flow first sets it, so a timeline
-       that never ran or took the body reads 0. */
+       JS_TAG_FUNCTION_BYTECODE value the entry may hold), before the running flow raises it, so a timeline
+       that never ran or took the body reads JS_BODY_UNENTERED. */
     void (*body_mark)(JSContext *ctx, JSValueConst body, uint8_t *mark);
 } JSTimeTravelHooks;
 /* The `entered` mark of the bytecode `body` names (a JS_TAG_FUNCTION_BYTECODE value), the byte `body_mark` above
    is handed: a cross-session read names a mark by its body. */
 JS_EXTERN uint8_t *JS_BodyEnteredMark(JSValueConst body);
+/* The values of that mark in one timeline, which only rise: no frame of the body began and nothing scheduled it;
+   an orphan take or a claim scheduled it and no frame of it began; a frame of it began. */
+#define JS_BODY_UNENTERED 0
+#define JS_BODY_TAKEN     1
+#define JS_BODY_RAN       2
 /* The fork generation `body` was compiled at, JS_ObjFlowGen's answer for a bytecode: JS_FLOW_GEN_COMPILE for a
    compile stint's (JS_FlowCompileStep, JS_FlowCompileModule), the running world's for an eval's or a Function
    constructor's. */
@@ -3759,8 +3764,24 @@ JS_EXTERN int      JS_FlowIsProgram(const JSValue *flow);
    closure built behind the cursor waits for the next take; a best that died or was entered restarts the walk.
    When the asking flow itself ran since, the caller begins the take again over a new reach (`Restart`, one ask
    and one walk still). `visit` must not allocate; `fn` is borrowed. `Free` ends a take, finished or not (an
-   unfinished one counts as abandoned, JSOrphanWalkCost). */
-typedef void JSOrphanVisitFn(JSContext *ctx, JSValueConst fn, int arg_count, void *opaque);
+   unfinished one counts as abandoned, JSOrphanWalkCost).
+   A body with no closure of its own is still handed over when an enclosing closure the reach marked has run in
+   this timeline and holds it in its bytecode's constant pool: `nest` is then that constant's index and `fn` the
+   enclosing closure, which the caller closes over with JS_OrphanNestClosure; `nest` is -1 when `fn` is the
+   body's own closure. Such a body is taken only by a take that found no closure to hand over. */
+typedef void JSOrphanVisitFn(JSContext *ctx, JSValueConst fn, int nest, int arg_count, void *opaque);
+/* One cell of a nested body's environment that belonged to its enclosing call's frame (a parameter or a local),
+   which no closure kept: the value the host binds there, owned, or JS_EXCEPTION. `name` is the binding's
+   (JSClosureVar.var_name, borrowed) and `locator` the closure's JS_OrphanHash. */
+typedef JSValue JSOrphanCellFn(JSContext *ctx, uint64_t locator, JSAtom name, void *opaque);
+/* The closure of the body a take handed over as `nest` of the enclosing closure `enclosing`
+   (JSOrphanVisitFn), as ECMA-262 §10.2.3 OrdinaryFunctionCreate would make it inside a call of `enclosing`,
+   whose envRecord is that call's: a binding the enclosing closure holds is shared with it, and one of the call's
+   own frame is a fresh cell holding `cell`'s answer. Its JS_OrphanHash is its body's folded with a nest marker,
+   so a closure the page makes with its frame's real bindings is never named as this one. Owned; JS_EXCEPTION on
+   OOM or when `cell` threw. */
+JS_EXTERN JSValue JS_OrphanNestClosure(JSContext *ctx, JSValueConst enclosing, int nest, JSOrphanCellFn *cell,
+                                       void *opaque);
 typedef struct JSOrphanWalk JSOrphanWalk;
 typedef struct JSFlowMark JSFlowMark;
 JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach);
@@ -3807,6 +3828,8 @@ typedef struct {
                                   `open`, `abandoned` and the walks that ended */
     uint64_t restarts;         /* walks begun again because the world they read ran (JS_OrphanWalkRestart) */
     uint64_t reached;          /* objects the walks' reaches of the running world marked, restarts included */
+    uint64_t nest_read;        /* constant-pool entries read under a reached enclosing closure that ran */
+    uint64_t nest_takes;       /* takes that handed over a body through its enclosing closure (`nest` >= 0) */
 } JSOrphanWalkCost;
 JS_EXTERN JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt);
 /* HOW MANY OF THAT WALK'S TAKES CAME FROM ITS PREFERRED PASS — a body whose source resolved a network door's own
@@ -3853,7 +3876,8 @@ JS_EXTERN void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *o
    old bodies. A position names a member because the bytes it indexes are immutable, which also separates the
    dozens of identical one-line bodies a minifier emits.
    IT NAMES THE BYTECODE, NOT THE CLOSURE, for the take's reason: `entered` is a bit on the JSFunctionBytecode,
-   so two closures of one body hash the same. ALLOCATION-FREE, so it may be called inside the object-list walk.
+   so two closures of one body hash the same, except that a closure JS_OrphanNestClosure made is named apart from
+   every closure the page made. ALLOCATION-FREE, so it may be called inside the object-list walk.
    `fn` must be an object with a bytecode body compiled by this runtime. */
 JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
 /* The spelling of JS_OrphanHash's composition, which a host writes beside every name it persists, so a name

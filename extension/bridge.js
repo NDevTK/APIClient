@@ -587,6 +587,7 @@ const RESULT_COUNTERS = Object.freeze(["_switches", "_flows", "_candidates", "_j
   "_orphansDriven", "_orphansAsked", "_orphanAskMemo", "_orphanAskEmpty", "_orphanAskTook", "_orphanWalks",
   "_orphanWalkEntries", "_orphanWalksFull", "_orphanWalkFullCandidates", "_orphanWalkVisible",
   "_orphanWalksAbandoned", "_orphanWalksOpen", "_orphanWalkRestarts", "_orphanWalkReached",
+  "_orphanWalkNestRead", "_orphanNestTakes",
   "_worldAncestryAsks", "_worldAncestrySteps", "_worldAncestryStepsMax",
   "_worldDepthMax"]);
 /* The whole contract solver/result.c composes, or the first field that breaks it. `complete` adds the session's

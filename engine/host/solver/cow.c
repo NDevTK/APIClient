@@ -1682,9 +1682,9 @@ void cow_capture_body_mark(JSContext *ctx, JSValueConst body, uint8_t *mark) {
     COW_REFUSE_COMPILE_STINT("a body's entered mark");
     CowDelta *d = cow_state_ask(COW_STATE_BODY);
     if (!d) return;
-    DCHECK(JS_VALUE_GET_TAG(body) == JS_TAG_FUNCTION_BYTECODE && mark != NULL && *mark == 0,
-           "a body mark was captured with no bytecode owner, or after it was set — the entry would hold nothing "
-           "alive under the byte, or record the set value as this timeline's baseline");
+    DCHECK(JS_VALUE_GET_TAG(body) == JS_TAG_FUNCTION_BYTECODE && mark != NULL && *mark < JS_BODY_RAN,
+           "a body mark was captured with no bytecode owner, or at its highest value — the entry would hold "
+           "nothing alive under the byte, or the mark was raised past JS_BODY_RAN without the hook");
     /* An eval's body born after the fork is flow-private, as an object is; a compile stint's is every world's. */
     if (JS_BodyFlowGen(body) != JS_FLOW_GEN_COMPILE && JS_BodyFlowGen(body) > d->fork_gen) return;
     if (cow_hash_find(d, cow_key_state(COW_STATE_BODY, mark)) >= 0) return;

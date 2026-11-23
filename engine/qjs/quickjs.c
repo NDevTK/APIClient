@@ -550,6 +550,8 @@ struct JSRuntime {
     uint64_t orphan_walks_abandoned; /* …freed before they ended (JSOrphanWalkCost's `abandoned`) */
     uint64_t orphan_walk_restarts;  /* …begun again over a world that ran (JSOrphanWalkCost's `restarts`) */
     uint64_t orphan_walk_reached;   /* objects their reaches marked (JSOrphanWalkCost's `reached`) */
+    uint64_t orphan_walk_nest_read; /* constant-pool entries read under an enclosing closure (`nest_read`) */
+    uint64_t orphan_nest_takes;     /* takes handed over through an enclosing closure (`nest_takes`) */
     uint64_t orphan_walks_open;     /* …begun and neither ended nor freed, a gauge */
     uint64_t orphan_walks_full;
     uint64_t orphan_walk_full_candidates;
@@ -1548,7 +1550,8 @@ typedef struct JSFunctionBytecode {
        IT IS PER TIMELINE: every set goes through js_body_mark_entered, which has the time-travel hooks capture
        this byte in the running flow's delta first, so a timeline that never ran or took the body reads 0 and
        both arms of a fork read the value their common prefix left. A whole byte, so the capture holds no other
-       field. */
+       field. Its values are quickjs.h's JS_BODY_*: a take or a claim raises it to JS_BODY_TAKEN and `restart:`
+       to JS_BODY_RAN, which the take's descent into a body's constant pool reads. */
     uint8_t entered;
     /* THIS BODY'S SOURCE RESOLVED A NETWORK DOOR'S OWN ENTRY NAME AGAINST THE GLOBAL OBJECT — the one fact
        about a function that is knowable BEFORE it has ever run, and the reason `JS_OrphanWalkStep` can order its
@@ -2373,6 +2376,9 @@ struct JSObject {
        and an arm that publishes a shared record states a fact the other arm's document is equally entitled to.
        See JSConcolicHooks.publish for the channel these are the two ends of. */
     uint8_t doc_namespace : 1;
+    /* A function object JS_OrphanNestClosure made, whose enclosing frame's cells are the host's unknowns: its
+       JS_OrphanHash is folded apart from its body's. Written once, at its creation. */
+    uint8_t nest_closed : 1;
     uint16_t class_id; /* see JS_CLASS_x */
     /* APIClient forced-exec: the FORK GENERATION at which this object was created (0 = baseline, pre-flow). An
        object is SHARED with a snapshot-forked sibling iff it existed at that flow's fork (flow_gen <= the flow's
@@ -9204,13 +9210,15 @@ static _Thread_local uint32_t g_flow_fork_gen = 0;
    every timeline that did not make it. A compile stint's body is stamped JS_FLOW_GEN_COMPILE, below every fork,
    since a compiled program is held for every later timeline that reaches its bytes (solver/dyn_body.h); an eval's
    body is stamped with the running world's generation, which is above JS_FLOW_GEN_COMPILE, as an object it creates
-   is, and the hook skips it as flow-private exactly when it is (JS_BodyFlowGen). */
-static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b)
+   is, and the hook skips it as flow-private exactly when it is (JS_BodyFlowGen). The mark only rises, to
+   `mark` (JS_BODY_TAKEN or JS_BODY_RAN). */
+static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b, uint8_t mark)
 {
-    if (b->entered) return;
+    DCHECK(mark == JS_BODY_TAKEN || mark == JS_BODY_RAN, "a body's entered mark was raised to no JS_BODY_* value");
+    if (b->entered >= mark) return;
     if (g_time_travel.body_mark)
         g_time_travel.body_mark(ctx, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b), &b->entered);
-    b->entered = 1;
+    b->entered = mark;
 }
 uint32_t JS_BodyFlowGen(JSValueConst body)
 {
@@ -9357,6 +9365,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
        the fact and the allocator could not see it. */
     p->doc_built = 0;
     p->doc_namespace = 0;
+    p->nest_closed = 0;
     p->flow_gen = g_flow_gen;   /* forced-exec: 0 during setup (baseline), else the current fork generation */
     p->first_weak_ref = NULL;
     p->u.opaque = NULL;
@@ -19650,6 +19659,27 @@ static JSVarRef *get_captured_cell(JSContext *ctx, JSStackFrame *sf, JSValue *pv
            "it; this read takes arg_buf while the binding's storage is its frame-owned cell, which is "   \
            "the same value until a fork detaches the cell and a different one afterwards")
 
+/* A detached cell holding `v` (owned), aliasing no frame, at one reference; NULL on OOM, `v` freed. */
+static JSVarRef *js_detached_cell(JSContext *ctx, JSValue v)
+{
+    JSVarRef *var_ref = js_malloc(ctx, sizeof(JSVarRef));
+
+    if (!var_ref) {
+        JS_FreeValue(ctx, v);
+        return NULL;
+    }
+    JS_REF_COUNT(var_ref) = 1;
+    var_ref->is_detached = true;
+    var_ref->is_lexical = false;
+    var_ref->is_const = false;
+    var_ref->is_coro = false;   /* a detached copy aliases no frame */
+    var_ref->flow_gen = g_flow_gen;
+    var_ref->value = v;
+    var_ref->pvalue = &var_ref->value;
+    add_gc_object(ctx->rt, &var_ref->header, JS_GC_OBJ_TYPE_VAR_REF);
+    return var_ref;
+}
+
 static JSVarRef *get_var_ref(JSContext *ctx, JSStackFrame *sf, int var_idx,
                              bool is_arg)
 {
@@ -19686,21 +19716,9 @@ static JSVarRef *get_var_ref(JSContext *ctx, JSStackFrame *sf, int var_idx,
         if (!var_ref) return NULL;
         JS_REF_COUNT(var_ref)++;   /* the closure's own ref (the frame keeps its ownership ref) */
         return var_ref;
-    } else {
-        /* Variable is not captured (e.g., from eval closures on uncaptured vars).
-           Create a detached var_ref that holds a copy of the value. */
-        var_ref = js_malloc(ctx, sizeof(JSVarRef));
-        if (!var_ref)
-            return NULL;
-        JS_REF_COUNT(var_ref) = 1;
-        var_ref->is_detached = true;
-        var_ref->is_coro = false;   /* a detached copy aliases no frame */
-        var_ref->flow_gen = g_flow_gen;
-        var_ref->value = js_dup(*pvalue);
-        var_ref->pvalue = &var_ref->value;
-        add_gc_object(ctx->rt, &var_ref->header, JS_GC_OBJ_TYPE_VAR_REF);
-        return var_ref;
     }
+    /* Variable is not captured (e.g., from eval closures on uncaptured vars): a detached copy of the value. */
+    return js_detached_cell(ctx, js_dup(*pvalue));
 }
 
 /* forced-exec COW closure-cell accessors — cow.c reads/writes a shared JSVarRef's value through these (the
@@ -19727,16 +19745,38 @@ void JS_VarRefUnref(JSContext *ctx, void *vref)
 JSValue JS_VarRefGetValue(void *vref) { return js_dup(*((JSVarRef *)vref)->pvalue); }
 void JS_VarRefSetValue(JSContext *ctx, void *vref, JSValue val) { set_value(ctx, ((JSVarRef *)vref)->pvalue, val); }
 
+/* The environment of a closure whose enclosing call has no frame (JS_OrphanNestClosure): the host's binding for
+   each cell of that call's frame, and the closure's name. NULL for every closure a running frame makes. */
+typedef struct JSOrphanNestEnv {
+    JSOrphanCellFn *cell;
+    void *opaque;
+    uint64_t locator;
+} JSOrphanNestEnv;
+
+/* A fresh cell for the binding `cv` of a call that has no frame, holding the host's answer; NULL when it threw or
+   on OOM. */
+static JSVarRef *js_nest_cell(JSContext *ctx, const JSOrphanNestEnv *nest, const JSClosureVar *cv)
+{
+    JSValue v = nest->cell(ctx, nest->locator, cv->var_name, nest->opaque);
+
+    if (JS_IsException(v))
+        return NULL;
+    return js_detached_cell(ctx, v);
+}
+
 static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
                            JSFunctionBytecode *b,
                            JSVarRef **cur_var_refs,
-                           JSStackFrame *sf)
+                           JSStackFrame *sf,
+                           const JSOrphanNestEnv *nest)
 {
     JSObject *p;
     JSVarRef **var_refs;
     int i;
 
+    DCHECK(!nest || !sf, "a closure was made with both a frame and a frameless call's cells");
     p = JS_VALUE_GET_OBJ(func_obj);
+    p->nest_closed = nest != NULL;
     p->u.func.function_bytecode = b;
     p->u.func.home_object = NULL;
     p->u.func.var_refs = NULL;
@@ -19770,11 +19810,11 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
             switch(cv->closure_type) {
             case JS_CLOSURE_LOCAL:
                 /* reuse the existing variable reference if it already exists */
-                var_ref = get_var_ref(ctx, sf, cv->var_idx, false);
+                var_ref = nest ? js_nest_cell(ctx, nest, cv) : get_var_ref(ctx, sf, cv->var_idx, false);
                 break;
             case JS_CLOSURE_ARG:
                 /* reuse the existing variable reference if it already exists */
-                var_ref = get_var_ref(ctx, sf, cv->var_idx, true);
+                var_ref = nest ? js_nest_cell(ctx, nest, cv) : get_var_ref(ctx, sf, cv->var_idx, true);
                 break;
             case JS_CLOSURE_REF:
             case JS_CLOSURE_GLOBAL_REF:
@@ -19795,10 +19835,11 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
        this closure may KEEP it and call it later, so it is offered only once `var_refs` holds every cell this
        function owes it — above, `p->u.func.var_refs` is still NULL. `entered` is not asked: a claim this
        timeline holds is owed its own closure even of a body this timeline has already run. Marking `entered` on
-       a nonzero answer is the take's own sentence: a body the host has scheduled is not a second orphan. */
-    if (ctx->rt->orphan_born && b->byte_code_buf && !b->is_program) {
+       a nonzero answer is the take's own sentence: a body the host has scheduled is not a second orphan. A
+       closure the take makes (`nest`) is handed over by that take. */
+    if (ctx->rt->orphan_born && b->byte_code_buf && !b->is_program && !nest) {
         if (ctx->rt->orphan_born(ctx, func_obj, b->arg_count, ctx->rt->orphan_born_opaque))
-            js_body_mark_entered(ctx, b);
+            js_body_mark_entered(ctx, b, JS_BODY_TAKEN);
     }
     return func_obj;
  fail:
@@ -19833,9 +19874,11 @@ static const uint16_t func_kind_to_class_id[] = {
     [JS_FUNC_ASYNC_GENERATOR] = JS_CLASS_ASYNC_GENERATOR_FUNCTION,
 };
 
-static JSValue js_closure(JSContext *ctx, JSValue bfunc,
-                          JSVarRef **cur_var_refs,
-                          JSStackFrame *sf)
+/* js_closure, for a call with frame `sf` or, when `nest` is given, a call that has none. */
+static JSValue js_closure_env(JSContext *ctx, JSValue bfunc,
+                              JSVarRef **cur_var_refs,
+                              JSStackFrame *sf,
+                              const JSOrphanNestEnv *nest)
 {
     JSFunctionBytecode *b;
     JSValue func_obj;
@@ -19847,7 +19890,7 @@ static JSValue js_closure(JSContext *ctx, JSValue bfunc,
         JS_FreeValue(ctx, bfunc);
         return JS_EXCEPTION;
     }
-    func_obj = js_closure2(ctx, func_obj, b, cur_var_refs, sf);
+    func_obj = js_closure2(ctx, func_obj, b, cur_var_refs, sf, nest);
     if (JS_IsException(func_obj)) {
         /* bfunc has been freed */
         goto fail;
@@ -19896,6 +19939,13 @@ static JSValue js_closure(JSContext *ctx, JSValue bfunc,
     return JS_EXCEPTION;
 }
 
+static JSValue js_closure(JSContext *ctx, JSValue bfunc,
+                          JSVarRef **cur_var_refs,
+                          JSStackFrame *sf)
+{
+    return js_closure_env(ctx, bfunc, cur_var_refs, sf, NULL);
+}
+
 #define JS_DEFINE_CLASS_HAS_HERITAGE     (1 << 0)
 
 /* 15.7.14 ClassDefinitionEvaluation step 8.d.i: `Let protoParent be ? Get(superclass, "prototype")`. That is a
@@ -19939,7 +19989,7 @@ static int js_op_define_class(JSContext *ctx, JSValue *sp,
                                   JS_CLASS_BYTECODE_FUNCTION);
     if (JS_IsException(ctor))
         goto fail;
-    ctor = js_closure2(ctx, ctor, b, cur_var_refs, sf);
+    ctor = js_closure2(ctx, ctor, b, cur_var_refs, sf, NULL);
     bfunc = JS_UNDEFINED;
     if (JS_IsException(ctor))
         goto fail;
@@ -29714,7 +29764,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        label every entry into a bytecode body reaches before its first opcode — the C entry below, each of the
        trampoline's pushes (do_tramp_call, the construct push, the apply reshape), and the coroutine resume —
        so the mark cannot be missed by a call shape nobody thought of. See JSFunctionBytecode.entered. */
-    js_body_mark_entered(ctx, b);
+    js_body_mark_entered(ctx, b, JS_BODY_RAN);
     b->ran = 1;
     /* AND IT IS STANDING SOMEWHERE, from this instant. The frame is born with a NULL cur_pc — three separate
        birth sites write that NULL — and until the body reached an opcode that happened to store one, a stack
@@ -91201,6 +91251,8 @@ JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt)
     c.full_candidates = rt->orphan_walk_full_candidates;
     c.restarts = rt->orphan_walk_restarts;
     c.reached = rt->orphan_walk_reached;
+    c.nest_read = rt->orphan_walk_nest_read;
+    c.nest_takes = rt->orphan_nest_takes;
     return c;
 }
 
@@ -91464,6 +91516,11 @@ struct JSOrphanWalk {
     JSOrphanFnNode *at;             /* the node the next stint reads first; NULL at the head of `tl` */
     JSOrphanFnNode *best[2];        /* every candidate's best, and the preferred set's */
     uint32_t best_q[2];
+    /* The same two over the bodies held in a reached enclosing closure's constant pool (orphan_walk_nest): the
+       enclosing closure's node and the body's index there. */
+    JSOrphanFnNode *nest[2];
+    int nest_at[2];
+    uint32_t nest_q[2];
     uint64_t candidates;
     int early;                      /* a preferred candidate at no takes was found */
     int ended;                      /* a step answered 0 or 1 */
@@ -91592,8 +91649,7 @@ void JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w)
     if (!w) return;
     if (!w->ended) { rt->orphan_walks_open--; rt->orphan_walks_abandoned++; }
     orphan_node_unpin(rt, w->at);
-    orphan_node_unpin(rt, w->best[0]);
-    orphan_node_unpin(rt, w->best[1]);
+    for (int s = 0; s < 2; s++) { orphan_node_unpin(rt, w->best[s]); orphan_node_unpin(rt, w->nest[s]); }
     js_free_rt(rt, w->chain);
     js_free_rt(rt, w->takes);
     JS_FlowMarkFree(w->reach);
@@ -91610,13 +91666,74 @@ static bool orphan_walk_best_holds(const JSOrphanFnNode *n)
     return !n || (n->p && orphan_candidate(&n->p->header, &p, &b));
 }
 
+/* The body a reached enclosing closure holds at `at` of its bytecode's constant pool, or NULL when `p` is no such
+   closure or the constant is no body the take may hand over: `p`'s body ran in this timeline (a frame of it began,
+   so the body at `at` is one its calls could close over) and the body at `at` never entered here. */
+static JSFunctionBytecode *orphan_nest_body(const JSObject *p, int at)
+{
+    const JSFunctionBytecode *pb;
+    JSFunctionBytecode *b;
+
+    if (!js_class_has_bytecode(p->class_id)) return NULL;
+    pb = p->u.func.function_bytecode;
+    if (!pb || pb->entered != JS_BODY_RAN || at >= pb->cpool_count) return NULL;
+    if (JS_VALUE_GET_TAG(pb->cpool[at]) != JS_TAG_FUNCTION_BYTECODE) return NULL;
+    b = JS_VALUE_GET_PTR(pb->cpool[at]);
+    if (!b->byte_code_buf || b->entered || b->is_program) return NULL;
+    DCHECK(b->realm == pb->realm, "a nested body was compiled into another realm than its enclosing body");
+    return b;
+}
+
+/* Whether a nest best kept across rests still holds: its enclosing closure alive and its body still a nest body. */
+static bool orphan_walk_nest_holds(const JSOrphanFnNode *n, int at)
+{
+    return !n || (n->p && orphan_nest_body(n->p, at));
+}
+
 /* The walk starts again from the baseline's list: a best stopped being a candidate during a rest, so the minimum
    over what is left is in the prefix already read. */
 static void orphan_walk_restart(JSRuntime *rt, JSOrphanWalk *w)
 {
-    for (int s = 0; s < 2; s++) { orphan_node_unpin(rt, w->best[s]); w->best[s] = NULL; w->best_q[s] = 0; }
+    for (int s = 0; s < 2; s++) {
+        orphan_node_unpin(rt, w->best[s]); w->best[s] = NULL; w->best_q[s] = 0;
+        orphan_node_unpin(rt, w->nest[s]); w->nest[s] = NULL; w->nest_at[s] = 0; w->nest_q[s] = 0;
+    }
     DCHECK(w->at == NULL, "an orphan take restarted with its cursor pinned");
     w->k = -1; w->tl = NULL; w->candidates = 0; w->early = 0;
+}
+
+/* Whether (`t`, `seq`, `at`) orders before a nest best: by take count, the enclosing closure's creation number,
+   then the constant's index. */
+static bool orphan_nest_before(const JSOrphanWalk *w, int s, uint32_t t, uint64_t seq, int at)
+{
+    const JSOrphanFnNode *c = w->nest[s];
+
+    return !c || t < w->nest_q[s] ||
+           (t == w->nest_q[s] && (seq < c->seq || (seq == c->seq && at < w->nest_at[s])));
+}
+
+/* The descent into the constant pool of `nd`'s closure, which the reach marked and whose body ran here: each nest
+   body there (orphan_nest_body) competes for the nest bests. Answers the constants read; adds to `*freed` what an
+   unpin freed. */
+static uint64_t orphan_walk_nest(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode *nd, size_t *freed)
+{
+    const JSFunctionBytecode *pb = nd->p->u.func.function_bytecode;
+
+    for (int at = 0; at < pb->cpool_count; at++) {
+        JSFunctionBytecode *b = orphan_nest_body(nd->p, at);
+        uint32_t t;
+
+        if (!b) continue;
+        t = orphan_walk_takes_of(w, b->filename);
+        for (int s = 0; s < 2; s++) {
+            if (s == 1 && !b->spells_net_entry) break;
+            if (!orphan_nest_before(w, s, t, nd->seq, at)) continue;
+            orphan_node_pin(nd);
+            *freed += orphan_node_unpin(rt, w->nest[s]);
+            w->nest[s] = nd; w->nest_at[s] = at; w->nest_q[s] = t;
+        }
+    }
+    return (uint64_t)pb->cpool_count;
 }
 
 /* The order over the candidates (a body the running timeline can see and has never entered, orphan_candidate) is
@@ -91627,7 +91744,11 @@ static void orphan_walk_restart(JSRuntime *rt, JSOrphanWalk *w)
    preferred candidate at no takes stops its list, and later lists are read only up to its creation number, since
    nothing past it can displace it. The lists are the baseline's and those of the running timeline and every
    timeline it continues, exactly the stamps orphan_visible admits, so the walk's input is a function of the running
-   flow's path. Nothing in a stint allocates: a GC object created while a list is walked would join that list. */
+   flow's path. Nothing in a stint allocates: a GC object created while a list is walked would join that list.
+   A body with no closure is a nest body of an enclosing closure (orphan_walk_nest), taken only when no closure was
+   a candidate: a body whose own closure the world reaches is driven through it, with its environment's real
+   cells, and only a walk that read every list knows none is. An enclosing closure's constants are read whole, so
+   a stint may pass its budget by one constant pool. */
 int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
                       JSOrphanVisitFn *visit, void *opaque)
 {
@@ -91664,7 +91785,9 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
             if (w->k >= (int)w->chain_n) {
                 /* Every list read. A best that died or was entered during a rest restarts the walk, charged as
                    read again. */
-                if (!orphan_walk_best_holds(w->best[0]) || !orphan_walk_best_holds(w->best[1])) {
+                if (!orphan_walk_best_holds(w->best[0]) || !orphan_walk_best_holds(w->best[1]) ||
+                    !orphan_walk_nest_holds(w->nest[0], w->nest_at[0]) ||
+                    !orphan_walk_nest_holds(w->nest[1], w->nest_at[1])) {
                     orphan_walk_restart(rt, w);
                     continue;
                 }
@@ -91696,7 +91819,17 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
                                                "not continue — the host's timeline chain and its continuation "
                                                "test disagree");
         rt->orphan_walk_visible++;
-        if (!orphan_candidate(&nd->p->header, &p, &b)) continue;
+        if (!orphan_candidate(&nd->p->header, &p, &b)) {
+            if (!w->best[0] && nd->p->u.func.function_bytecode->entered == JS_BODY_RAN &&
+                nd->p->u.func.function_bytecode->cpool_count > 0 &&
+                JS_FlowMarkReached(w->reach, JS_MKPTR(JS_TAG_OBJECT, nd->p))) {
+                uint64_t k = orphan_walk_nest(rt, w, nd, &freed);
+
+                n_read += k;
+                rt->orphan_walk_nest_read += k;
+            }
+            continue;
+        }
         if (!JS_FlowMarkReached(w->reach, JS_MKPTR(JS_TAG_OBJECT, p))) continue;
         w->candidates++;
         t = orphan_walk_takes_of(w, b->filename);
@@ -91750,9 +91883,28 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         bp = w->best[s]->p;
         bb = bp->u.func.function_bytecode;
         if (s) rt->orphan_preferred_takes++;
-        js_body_mark_entered(ctx, bb);   /* taken in this timeline: a second closure of it here is no orphan */
-        visit(ctx, JS_MKPTR(JS_TAG_OBJECT, bp), bb->arg_count, opaque);
+        js_body_mark_entered(ctx, bb, JS_BODY_TAKEN);   /* a second closure of it here is no orphan */
+        visit(ctx, JS_MKPTR(JS_TAG_OBJECT, bp), -1, bb->arg_count, opaque);
         orphan_script_take_record(rt, js_timeline_handle(), bb->filename);
+        took = 1;
+    }
+    DCHECK(took || !w->nest[1] || w->nest[0],
+           "an orphan take found a nest body that spells a door's entry and no nest body at all — the preferred set "
+           "is a cut of the fallback set");
+    for (s = 1; s >= 0 && !took; s--) {
+        JSObject *ep;
+        JSFunctionBytecode *nb;
+
+        if (!w->nest[s]) continue;
+        ep = w->nest[s]->p;
+        nb = orphan_nest_body(ep, w->nest_at[s]);
+        DCHECK(nb != NULL, "an orphan take's nest best is not a nest body at the take — the end of the walk restarts "
+                           "it when one stopped being one during a rest");
+        if (s) rt->orphan_preferred_takes++;
+        rt->orphan_nest_takes++;
+        js_body_mark_entered(ctx, nb, JS_BODY_TAKEN);
+        visit(ctx, JS_MKPTR(JS_TAG_OBJECT, ep), w->nest_at[s], nb->arg_count, opaque);
+        orphan_script_take_record(rt, js_timeline_handle(), nb->filename);
         took = 1;
     }
     return took;
@@ -91817,6 +91969,35 @@ static uint64_t orphan_hash_body(JSRuntime *rt, JSFunctionBytecode *b)
     return h;
 }
 
+/* The name of a closure JS_OrphanNestClosure made of `b`: the body's locator folded with a marker no position
+   folds, since its frame cells are the host's unknowns and a closure with the real cells is another call. */
+static uint64_t orphan_nest_name(JSRuntime *rt, JSFunctionBytecode *b)
+{
+    return orphan_hash_u32(orphan_hash_body(rt, b), UINT32_MAX - 1);
+}
+
+JSValue JS_OrphanNestClosure(JSContext *ctx, JSValueConst enclosing, int nest, JSOrphanCellFn *cell, void *opaque)
+{
+    JSObject *ep;
+    JSFunctionBytecode *pb, *b;
+    JSOrphanNestEnv env;
+
+    DCHECK(JS_FunctionHasBody(enclosing) && cell != NULL,
+           "a nest closure was asked of no enclosing closure with a body, or with no cell binder");
+    ep = JS_VALUE_GET_OBJ(enclosing);
+    pb = ep->u.func.function_bytecode;
+    DCHECK(nest >= 0 && nest < pb->cpool_count && JS_VALUE_GET_TAG(pb->cpool[nest]) == JS_TAG_FUNCTION_BYTECODE,
+           "a nest closure was asked of a constant that is no body of the enclosing closure's bytecode");
+    b = JS_VALUE_GET_PTR(pb->cpool[nest]);
+    DCHECK(pb->entered == JS_BODY_RAN && b->entered == JS_BODY_TAKEN && !b->is_program,
+           "a nest closure was asked of a body no take handed over in this timeline — the take marks the body "
+           "taken and hands over an enclosing closure that ran");
+    env.cell = cell;
+    env.opaque = opaque;
+    env.locator = orphan_nest_name(ctx->rt, b);
+    return js_closure_env(b->realm, js_dup(pb->cpool[nest]), ep->u.func.var_refs, NULL, &env);
+}
+
 uint32_t JS_FunctionTimeline(JSValueConst fn)
 {
     JSObject *p;
@@ -91853,6 +92034,8 @@ uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn)
            "the cross-session name of an orphan was asked of a function with no bytecode body — a C function, a "
            "bound function and a Proxy are never handed over by JS_OrphanWalkStep, so a caller that reached here "
            "with one is naming something the resume can never take back");
+    if (p->nest_closed)
+        return orphan_nest_name(ctx->rt, p->u.func.function_bytecode);
     return orphan_hash_body(ctx->rt, p->u.func.function_bytecode);
 }
 

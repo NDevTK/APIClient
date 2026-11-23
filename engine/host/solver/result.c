@@ -2434,6 +2434,10 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                    orphanWalk.open,
                "the orphan walk count does not equal the asks that walked — a take begins one walk and the memo "
                "answers the rest, so every price this document publishes per walk is over the wrong denominator");
+        /* A nest take is a take: the walk counts it where its visitor records the enclosing closure. */
+        DCHECKF(orphanWalk.nest_takes <= (uint64_t)orphanExits.took,
+                "the orphan walk reports %llu takes through an enclosing closure against %ld takes",
+                (unsigned long long)orphanWalk.nest_takes, orphanExits.took);
         engine_routed_task_census(routedEnds);
         /* A text the allocator refused makes the document absent, which the caller's composition at rest funds. */
         metrics_family_members_json(METRIC_FAMILY_SCENSUS, &scensus);
@@ -2526,9 +2530,12 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"_orphanWalkVisible\":%llu,"
                              /* …and the walks freed before they ended, and those resting now (a gauge); the
                                 walks begun again because their flow ran, and the objects every walk's reach of
-                                its flow's world marked, restarts included. */
+                                its flow's world marked, restarts included; the constants read under reached
+                                enclosing closures that ran, and the takes that handed a body over through one
+                                (JS_OrphanNestClosure), a subset of `_orphanAskTook`. */
                              "\"_orphanWalksAbandoned\":%llu,\"_orphanWalksOpen\":%llu,"
                              "\"_orphanWalkRestarts\":%llu,\"_orphanWalkReached\":%llu,"
+                             "\"_orphanWalkNestRead\":%llu,\"_orphanNestTakes\":%llu,"
                              "\"_worldAncestryAsks\":%llu,\"_worldAncestrySteps\":%llu,"
                              "\"_worldAncestryStepsMax\":%u,\"_worldDepthMax\":%u,"
                              "\"_wfq\":%s,"
@@ -2602,6 +2609,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      (unsigned long long)orphanWalk.visible,
                      (unsigned long long)orphanWalk.abandoned, (unsigned long long)orphanWalk.open,
                      (unsigned long long)orphanWalk.restarts, (unsigned long long)orphanWalk.reached,
+                     (unsigned long long)orphanWalk.nest_read, (unsigned long long)orphanWalk.nest_takes,
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,

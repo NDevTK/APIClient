@@ -7761,13 +7761,14 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
  * Returns 1 if it seeded a flow; 0 means there was nothing to take, which lets the caller finish. */
 typedef struct {
     JSValue fn;    /* the taken function object (an owned ref) */
+    int     nest;  /* -1, or the constant of `fn`'s bytecode that is the taken body (JSOrphanVisitFn) */
     int     argc;  /* its declared formal parameter count */
     int     n;     /* how many the take handed over — one, asserted */
 } OrphanTake;
 
 /* The visitor only records. JS_OrphanWalkStep calls it inside a stint, after the walk's no-allocation assert; the
    dup is a refcount bump and allocates nothing. */
-static void engine_orphan_record(JSContext *ctx, JSValueConst fn, int arg_count, void *opaque) {
+static void engine_orphan_record(JSContext *ctx, JSValueConst fn, int nest, int arg_count, void *opaque) {
     OrphanTake *t = (OrphanTake *)opaque;
 
     /* One function per take: each becomes a flow, so a second hand-over in one call would make the seeding step
@@ -7777,8 +7778,33 @@ static void engine_orphan_record(JSContext *ctx, JSValueConst fn, int arg_count,
            "the orphan take handed over a second function in one call — each becomes a flow, so the seeding step "
            "must yield between them");
     t->fn = JS_DupValue(ctx, fn);
+    t->nest = nest;
     t->argc = arg_count;
     t->n = 1;
+}
+
+/* The binding a nest closure's cell `name` holds (JSOrphanCellFn): the enclosing call that would have made the
+   closure never ran in this world, so its parameters and locals are unknown external input named by the
+   closure's locator and the binding, as engine_orphan_call names a drive's arguments. Owned. */
+static JSValue engine_orphan_cell(JSContext *ctx, uint64_t locator, JSAtom name, void *opaque) {
+    const char *nm = JS_AtomToCString(ctx, name);
+    size_t n;
+    char *id;
+    JSValue v;
+
+    (void)opaque;
+    CHECK(nm != NULL, "engine: OOM spelling a nest closure's binding");
+    n = strlen(nm) + 48;
+    id = reclaim_malloc(n);
+    CHECK(id != NULL, "engine: OOM naming a nest closure's binding");
+    snprintf(id, n, "{orphan%016llx.env.%s}", (unsigned long long)locator, nm);
+    v = concolic_new(ctx, id, id, CONCOLIC_WHOSE_INSTRUMENT, CONCOLIC_TYF_ALL, JS_UNDEFINED);
+    DCHECKF(concolic_example_state(v) != CONCOLIC_EX_HELD,
+            "a nest closure bound %s to a value carrying a HELD example — nothing supplied the binding of a call "
+            "that never ran", id);
+    free(id);
+    JS_FreeCString(ctx, nm);
+    return v;
 }
 
 /* How many orphans this document has driven, reported in the result document. A drive's unknowns are named by
@@ -8601,26 +8627,17 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
         g_orphan_asks_memo++;
         return 0;
     }
-    /* Named residual. An empty walk is not "this bundle ships no uncalled code": the take can hand over only a
-       body with a function object of its own that this flow's world reaches (JS_OrphanWalkStep walks the runtime's
-       function objects, `orphan_tl_map`, reading `p->u.func.function_bytecode`, and admits those engine_world_reach
-       marked). Not covered: a body whose only closure died with its frame, the ordinary shape of a minified bundle's
-       inner helpers (`cpool` is a parent-to-child edge and JSFunctionBytecode has no parent pointer), even while
-       another flow's frame clone or drive still holds that closure, since this world cannot call it.
-       Next diff builds: a descent from the objects this walk already visits, handing over the pair (a live
-       enclosing closure `p`, a never-entered body in its bytecode's `cpool`). js_closure2's switch splits the
-       environment: JS_CLOSURE_REF / JS_CLOSURE_GLOBAL_REF cells are observed and taken from `p->u.func.var_refs`;
-       JS_CLOSURE_LOCAL / JS_CLOSURE_ARG cells belonged to the dead frame and become unknowns named from
-       `cv->var_name` beside the parent's JS_OrphanHash, as detached JSVarRefs (get_var_ref's uncaptured shape).
-       Minting the whole environment instead would replace module-scope config the page computed with unknowns.
-       It needs a quickjs entry (nothing in quickjs.h yields a body's nested bodies or a closure's cell by index):
-       plain C linkage, quickjs.h, quickjs.c and this file in one commit. Score it on an entered body held by a
-       live object (`App.init` on a global with an uncalled nested helper), whose helper's endpoint should appear
-       carrying `{orphan<locator>.argN}`; a bare declaration inside an IIFE may hold no live body at all. Its
-       first output should be the count of live, never-entered, non-program bodies at ask time.
-       Absence shows as: two documents differing only in whether the uncalled function's closure outlives its
-       frame give `driven` 2 and 0 at nearly equal `asked`, the second missing the endpoints only those bodies
-       name. A `driven` of 0 beside a large `asked` is this residual until the heap is checked. */
+    /* The take hands over a body through a closure this flow's world reaches (JS_OrphanWalkStep, admitting what
+       engine_world_reach marked), and a body whose closure died with its frame through a reached enclosing
+       closure that ran here, closed over by JS_OrphanNestClosure: the enclosing closure's own cells are shared,
+       and its dead frame's cells are unknowns (engine_orphan_cell).
+       Named residual. Not covered: a body whose enclosing closure died too (a helper declared inside an IIFE, or
+       inside a call of a function itself only an enclosing body holds), and a nested method's home object, so a
+       nest closure's `super` and private-brand reads throw. Next diff builds: the descent continued through a
+       nest body that ran in no closure of this world, closing each level over the one above it, and the
+       method's home object from the class its enclosing body defines. Absence shows as: two documents
+       differing only in whether a helper's enclosing function is stored or called once and dropped give
+       `_orphanNestTakes` above 0 and 0, the second missing the endpoints only that helper names. */
     /* The memo is recorded only by an empty walk: a one-at-a-time take leaves the rest of the set standing at
        the same generation (seeding a flow creates no function object), so recording it after a successful take
        would declare a heap of untaken orphans empty for the session. It records the generation the walk began at,
@@ -8647,7 +8664,7 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    flow's reference keeps alive, so the candidate set is a function of the path. A flow that ran between two stints
    moved its coordinate and may have changed what it reaches, so the take begins again over a new reach. */
 static int engine_orphan_take(JSContext *ctx, Flow *f) {
-    OrphanTake t = { JS_UNDEFINED, 0, 0 };
+    OrphanTake t = { JS_UNDEFINED, -1, 0, 0 };
     const uint64_t unit = rest_unit_items(REST_UNIT_ORPHAN_ENTRIES);
     int took;
 
@@ -8682,6 +8699,14 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         g_orphan_asks_empty++;
         DCHECK(JS_IsUndefined(t.fn), "an orphan take that reported nothing still left a function on the record");
         return 0;
+    }
+    /* A body handed over through its enclosing closure gets its closure here, in the flow's own work. */
+    if (t.nest >= 0) {
+        JSValue fn = JS_OrphanNestClosure(ctx, t.fn, t.nest, engine_orphan_cell, NULL);
+
+        CHECK(!JS_IsException(fn), "engine: OOM closing over a nested body the orphan take handed over");
+        JS_FreeValue(ctx, t.fn);
+        t.fn = fn;
     }
     return engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
 }
@@ -8776,7 +8801,7 @@ static void engine_drive_dispatch(JSContext *ctx, Flow *f) {
 /* What a take that handed over a body does with it: retires it, routes it to a drive waiting for it, or seeds a
    drive of it beside `f`. Takes the reference `fn`. */
 static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int argc, int n) {
-    OrphanTake t = { fn, argc, n };
+    OrphanTake t = { fn, -1, argc, n };
     void *dblob;
     int recorded, claimant;
     uint64_t hash;

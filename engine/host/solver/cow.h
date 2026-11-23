@@ -230,7 +230,7 @@ void      cow_capture_async_state(JSContext *ctx, JSValueConst obj);
 void      cow_capture_module_eval(JSContext *ctx, void *mod);
 
 /* Install as JSTimeTravelHooks.body_mark: capture a function body's one-byte `entered` mark before this flow first
-   sets it, holding `body` (the bytecode) for the life of the entry, so a body one timeline ran or took is still
+   raises it, holding `body` (the bytecode) for the life of the entry, so a body one timeline ran or took is still
    unentered in every other. */
 void      cow_capture_body_mark(JSContext *ctx, JSValueConst body, uint8_t *mark);
 
