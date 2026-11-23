@@ -2376,7 +2376,7 @@ static void cow_tc_insert_child(lxb_html_tree_t *tree, lxb_dom_node_t *to, lxb_d
     DCHECK(node->parent == NULL,
            "§13.2.6 inserted a node that is still in a tree — that is a move, and the removal half of it "
            "reached neither the removing steps nor any delta");
-    /* THE PARSE'S OWN CONTAINMENT QUESTION, asked over dom_parse_declares: an insertion point inside a
+    /* The parse's own containment question, asked over dom_parse_declares: an insertion point inside a
        `<template>`'s content fragment is still this parse's tree, and the private-tree family's own walk —
        which stops at the fragment, because a clone declares it as a root in its own right — would call it
        another tree. dom_private_check ran ONCE at the declaration and is not re-asked: a Document node is

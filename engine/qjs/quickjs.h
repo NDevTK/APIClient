@@ -4105,8 +4105,7 @@ JS_EXTERN bool     JS_HasActivation(JSRuntime *rt);
    JS_EXCEPTION with the throw still live in the context for an abrupt one, which is JS_FlowResume's `pres`
    contract and deliberately the same one: a parked continuation IS a piece of a flow, so it completes the way a
    flow completes, and one contract read at two entries is what stops a host from handling only the entry it
-   happened to think of. Returns false (and writes JS_UNDEFINED) when no parked member is the pump's to
-   resume (JS_HasRunnableParkedFlow).
+   happened to think of. Returns false (and writes JS_UNDEFINED) when no member is runnable.
    IT IS A PARAMETER BECAUSE THE COMPLETION USED TO HAVE NOWHERE TO GO. `JSFlowParkFn` returns void, so every
    park site left its abrupt completion standing in `rt->current_exception` and relied on prose — "the pump's
    caller reads it from the context" — to name a reader that one host did not have. That slot is per-RUNTIME
