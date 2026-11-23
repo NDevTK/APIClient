@@ -10,19 +10,16 @@
 
 #include "check.h"
 #include "core/json_buf.h"
-#include "solver/c_alloc.h"   /* c_alloc_rest_page: a composition between steps writes into the last one's pages */
 
 /* The bytes a chunk holds: a page less its header and the NUL. */
 #define JSON_CHUNK_ROOM (JSON_BUF_PAGE - offsetof(JsonChunk, b) - 1)
 
-/* Releases every chunk, a JSON_BUF_AT_REST buffer's to the rest pages; the buffer is empty. Every chunk is a page
-   whichever buffer made it, so one a splice moved between the two kinds goes back either way. */
+/* Releases every chunk; the buffer is empty. */
 static void json_buf_release(JsonBuf *b)
 {
     for (JsonChunk *c = b->head, *next; c != NULL; c = next) {
         next = c->next;
-        if (b->at_rest) c_free_rest_page(c);
-        else free(c);
+        free(c);
     }
     b->head = b->tail = NULL;
     b->n = 0;
@@ -45,12 +42,12 @@ static size_t json_chunk_open_tail(const JsonChunk *c)
 }
 
 /* A fresh chunk at the end, carrying the incomplete sequence the old tail ended on, so no chunk splits a
-   character. The chunk is a page from lexbor's allocator, whose refusal inside a flow step sells the frontier's tail
-   and retries, or a JSON_BUF_AT_REST buffer's rest page; a refusal that stands is fatal for an ordinary buffer and,
-   for a JSON_BUF_AT_REST one, releases the bytes and marks the buffer lost. Returns whether the chunk is there. */
+   character. The chunk is a page from lexbor's allocator: a refusal inside a flow step sells the frontier's tail
+   and retries; one that stands is fatal for an ordinary buffer and, for a JSON_BUF_AT_REST one, releases the bytes
+   and marks the buffer lost. Returns whether the chunk is there. */
 static int json_buf_open_chunk(JsonBuf *b)
 {
-    JsonChunk *c = b->at_rest ? c_alloc_rest_page() : lexbor_malloc(JSON_BUF_PAGE);
+    JsonChunk *c = lexbor_malloc(JSON_BUF_PAGE);
     size_t carry;
 
     if (!c) {

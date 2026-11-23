@@ -4,7 +4,8 @@
  * from the executable, and its own internal callers then reach these; emscripten's dlmalloc exports the family as
  * weak aliases for the same purpose. Blocks the C library takes through the allocator's own names (glibc's internal
  * mmap, emscripten's `emscripten_builtin_*` callers) are paired within the library and stay outside the total. A
- * sanitizer owns malloc itself, so under one nothing is replaced. */
+ * sanitizer owns malloc itself, so under one nothing is replaced. The replacement also serves small requests from
+ * size classes over the allocator underneath (c_alloc.h), so malloc_usable_size is replaced with the family. */
 #include <errno.h>
 #include <malloc.h>
 #include <stdint.h>
@@ -16,9 +17,10 @@
 #include "solver/c_alloc.h"
 #include "quickjs.h"   /* JSRecordAllocator, which c_record_allocator is */
 #include "solver/paged.h"   /* BUCKET_PAGE_BYTES: the block a composition at rest asks for */
-#include "core/json_buf.h"  /* JSON_BUF_PAGE, the rest page's tenant */
+#include "core/json_buf.h"  /* JSON_BUF_PAGE, the composition's block */
 
-_Static_assert(JSON_BUF_PAGE == BUCKET_PAGE_BYTES, "a JSON buffer's chunk is not the rest page it is written into");
+_Static_assert(JSON_BUF_PAGE == BUCKET_PAGE_BYTES, "a JSON buffer's chunk is not the page c_alloc_probe_pages "
+               "holds for it");
 #include "solver/static_guard.h"   /* static_guard_record_open: a fresh record is its creator's */
 #include "solver/reclaim.h"   /* a record the platform refuses asks the refusal edge first */
 
@@ -55,13 +57,8 @@ void c_alloc_census(CAllocCensus *out)
     DCHECK(out != NULL, "the allocator census was asked to fill nothing");
     out->arena = m.arena + m.hblkhd;
     out->residue = -1;
-    out->page_pool = 0;
+    out->class_free = 0;   /* the sanitizer owns malloc, so no size class holds anything here */
 }
-
-/* The sanitizer owns malloc, so no rest page is kept here. */
-size_t c_alloc_page_pool(void) { return 0; }
-void *c_alloc_rest_page(void) { return malloc(BUCKET_PAGE_BYTES); }
-void c_free_rest_page(void *p) { free(p); }
 
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
@@ -196,29 +193,302 @@ static uintptr_t g_brk0;
 #define C_ALLOC_ENTER() do { } while (0)
 #endif
 
-/* The chunk `p` occupies. */
+/* The chunk the allocator underneath holds for its block `p`, read from the size word before the block less its
+   flag bits: both allocators keep it there for an in-use chunk (glibc's mchunk_size, dlmalloc's head), and the
+   chunk is the block's usable size plus that word. Read rather than asked, because malloc_usable_size is this
+   file's and answers for slots too. */
 static size_t c_alloc_chunk(const void *p)
 {
 #if !defined(__EMSCRIPTEN__)
     DCHECK(!c_alloc_mmapped(p), "glibc handed out a chunk mapped on its own although c_alloc_configure turned "
                                 "mmapped chunks off, so the native heap no longer measures the shipped build's");
 #endif
-    return malloc_usable_size((void *)p) + sizeof(size_t);
+    return ((const size_t *)p)[-1] & ~(size_t)7;
 }
 
-static void c_alloc_add(void *p)
+/* The size classes (c_alloc.h). A slab is one block of the allocator underneath: a header, then C_SLAB_SLOTS bytes
+   of one class's slots. One slab size for every class, so a released slab's chunk is the exact fit of the next
+   slab whichever class asks; 256 KiB of slots gives the largest class eight slots. The classes are 16 bytes apart
+   up to 256 and eight to a doubling above, so a slot rounds its request up by at most 15 bytes or an eighth, near
+   what a dlmalloc chunk's header and alignment cost. */
+#define C_CLASS_MAX    ((size_t)32768)
+#define C_PAGE_BYTES   BUCKET_PAGE_BYTES   /* the block a composition at rest asks for */
+#define C_CLASSES      72
+#define C_SLAB_HDR     ((size_t)64)
+#define C_SLAB_SLOTS   ((size_t)256 << 10)
+#define C_SLAB_BYTES   (C_SLAB_HDR + C_SLAB_SLOTS)
+/* The slab map: per 64 KiB granule of the address space, the slabs overlapping it, in leaves of a GiB of address
+   allocated from the allocator underneath when a slab first lands in one. A slab is longer than a granule, so at
+   most one slab starts inside a granule and at most two overlap it. */
+#define C_GRANULE_SHIFT 16
+#define C_LEAF_SHIFT    14
+#define C_ADDR_BITS     48
+
+typedef struct CSlab {
+    struct CSlab *prev, *next;   /* its class's list of slabs with a free slot */
+    void    *free;               /* its freed slots, linked through their first word */
+    uint8_t *fresh, *end;        /* its next slot never handed out, and one past its last slot */
+    uint32_t live;               /* its slots handed out */
+    uint16_t cls;
+    uint8_t  listed;             /* on its class's list: it has a free slot */
+} CSlab;
+_Static_assert(sizeof(CSlab) <= C_SLAB_HDR && C_SLAB_HDR % 16 == 0, "a slab's header overruns its first slot");
+
+typedef struct CClass {
+    CSlab *head, *tail;   /* the slabs with a free slot; a request takes the head's */
+    size_t free_slots;    /* slots no live block holds, over every slab of the class */
+    size_t empty;         /* slabs of the class with no slot handed out */
+} CClass;
+
+typedef CSlab *CGranule[2];
+static CClass    g_class[C_CLASSES];
+static CGranule *g_map[(size_t)1 << (C_ADDR_BITS - C_GRANULE_SHIFT - C_LEAF_SHIFT)];
+/* The bytes the classes hold from the allocator underneath (their slabs' and the map leaves' chunks) and the bytes
+   of the slots handed out, which c_alloc_live counts; both under the class lock, as every slab and list is, since
+   any entry of the family may run on a thread the runtime starts. */
+static size_t g_class_held, g_class_live;
+static char   g_class_lock;
+
+static void c_class_lock(void) { while (__atomic_test_and_set(&g_class_lock, __ATOMIC_ACQUIRE)) { } }
+static void c_class_unlock(void) { __atomic_clear(&g_class_lock, __ATOMIC_RELEASE); }
+
+/* The class a request of `n` bytes, at most C_CLASS_MAX, is a slot of. */
+static unsigned c_class_of(size_t n)
 {
-    size_t c;
+    unsigned k;
+    size_t q;
+
+    if (n <= 256) return n ? (unsigned)((n - 1) >> 4) : 0;
+    k = 63u - (unsigned)__builtin_clzll((unsigned long long)(n - 1));   /* 2^k < n <= 2^(k+1) */
+    q = (size_t)1 << (k - 3);
+    return 16u + (k - 8u) * 8u + (unsigned)((n - ((size_t)1 << k) + q - 1) / q) - 1u;
+}
+
+/* The slot size of class `c`. */
+static size_t c_class_size(unsigned c)
+{
+    unsigned k;
+
+    if (c < 16) return (size_t)(c + 1) * 16;
+    k = 8u + (c - 16u) / 8u;
+    return ((size_t)1 << k) + (size_t)((c - 16u) % 8u + 1u) * ((size_t)1 << (k - 3));
+}
+_Static_assert(C_CLASS_MAX == ((size_t)1 << 14) + 8 * ((size_t)1 << 11) && C_CLASSES == 16 + (14 - 8 + 1) * 8,
+               "the largest class is not C_CLASS_MAX, or the class count does not reach it");
+
+/* The slab whose slots hold `p`, NULL for a block of the allocator underneath. Class lock held. */
+static CSlab *c_slab_find(const void *p)
+{
+    uintptr_t a = (uintptr_t)p, g = a >> C_GRANULE_SHIFT;
+    CGranule *leaf;
+
+    if ((a >> C_ADDR_BITS) != 0 || !(leaf = g_map[g >> C_LEAF_SHIFT])) return NULL;
+    for (int i = 0; i < 2; i++) {
+        CSlab *s = leaf[g & (((uintptr_t)1 << C_LEAF_SHIFT) - 1)][i];
+        if (s && a >= (uintptr_t)s && a < (uintptr_t)s + C_SLAB_BYTES) return s;
+    }
+    return NULL;
+}
+
+/* Enters slab `s` in, or with `s` NULL takes `old` out of, every granule `old` overlaps. Class lock held; the leaves
+   exist (c_map_leaves). */
+static void c_map_set(CSlab *old, CSlab *s)
+{
+    uintptr_t a = (uintptr_t)old;
+
+    for (uintptr_t g = a >> C_GRANULE_SHIFT; g <= (a + C_SLAB_BYTES - 1) >> C_GRANULE_SHIFT; g++) {
+        CSlab **e = g_map[g >> C_LEAF_SHIFT][g & (((uintptr_t)1 << C_LEAF_SHIFT) - 1)];
+        int i = s ? (e[0] == NULL ? 0 : 1) : (e[0] == old ? 0 : 1);
+
+        DCHECKF(e[i] == (s ? NULL : old), "slab map granule %#lx has no room for slab %p (it holds %p and %p) or "
+                "lacks the slab leaving it — two slabs overlap, or one was entered twice",
+                (unsigned long)g, (void *)old, (void *)e[0], (void *)e[1]);
+        e[i] = s;
+    }
+}
+
+/* Allocates the map leaves the slab at `s` lands in: 0 when the allocator underneath refuses one. Class lock held. */
+static int c_map_leaves(const void *s)
+{
+    uintptr_t a = (uintptr_t)s;
+
+    CHECKF(((a + C_SLAB_BYTES) >> C_ADDR_BITS) == 0, "a slab at %p lies past the slab map's %d-bit address space",
+           s, C_ADDR_BITS);
+    for (uintptr_t l = a >> (C_GRANULE_SHIFT + C_LEAF_SHIFT); l <= (a + C_SLAB_BYTES - 1) >> (C_GRANULE_SHIFT +
+                                                                                             C_LEAF_SHIFT); l++) {
+        if (g_map[l]) continue;
+        if (!(g_map[l] = C_ALLOC_CALLOC((size_t)1 << C_LEAF_SHIFT, sizeof(CGranule)))) return 0;
+        g_class_held += c_alloc_chunk(g_map[l]);
+    }
+    return 1;
+}
+
+static void c_list_unlink(CClass *k, CSlab *s)
+{
+    DCHECK(s->listed, "a slab was taken off its class's list while not on it");
+    if (s->prev) s->prev->next = s->next; else k->head = s->next;
+    if (s->next) s->next->prev = s->prev; else k->tail = s->prev;
+    s->prev = s->next = NULL;
+    s->listed = 0;
+}
+
+static void c_list_push(CClass *k, CSlab *s, int at_head)
+{
+    DCHECK(!s->listed, "a slab was put on its class's list twice");
+    s->listed = 1;
+    if (at_head) {
+        s->prev = NULL;
+        s->next = k->head;
+        if (k->head) k->head->prev = s; else k->tail = s;
+        k->head = s;
+    } else {
+        s->next = NULL;
+        s->prev = k->tail;
+        if (k->tail) k->tail->next = s; else k->head = s;
+        k->tail = s;
+    }
+}
+
+/* A fresh slab of class `c` from the allocator underneath, empty and on no list, or NULL with nothing changed when
+   the allocator refuses it or a map leaf for it. Class lock held. */
+static CSlab *c_slab_new(unsigned c)
+{
+    CSlab *s = C_ALLOC_MALLOC(C_SLAB_BYTES);
+    size_t size = c_class_size(c);
+
+    if (!s) return NULL;
+    if (!c_map_leaves(s)) { C_ALLOC_FREE(s); return NULL; }
+    c_map_set(s, s);
+    memset(s, 0, sizeof *s);
+    s->cls = (uint16_t)c;
+    s->fresh = (uint8_t *)s + C_SLAB_HDR;
+    s->end = s->fresh + C_SLAB_SLOTS / size * size;
+    g_class[c].free_slots += C_SLAB_SLOTS / size;
+    g_class[c].empty++;
+    g_class_held += c_alloc_chunk(s);
+    return s;
+}
+
+/* Gives the empty slab `s` back to the allocator underneath. Class lock held. */
+static void c_slab_release(CSlab *s)
+{
+    CClass *k = &g_class[s->cls];
+
+    DCHECKF(s->live == 0, "slab %p was released with %u slots still handed out", (void *)s, s->live);
+    if (s->listed) c_list_unlink(k, s);
+    c_map_set(s, NULL);
+    k->free_slots -= C_SLAB_SLOTS / c_class_size(s->cls);
+    k->empty--;
+    g_class_held -= c_alloc_chunk(s);
+    C_ALLOC_FREE(s);
+}
+
+/* Gives every empty slab of every class but `keep` back to the allocator underneath, for a request it refused:
+   1 when there was one. Class lock held. */
+static int c_class_drain(unsigned keep)
+{
+    int gave = 0;
+
+    for (unsigned c = 0; c < C_CLASSES; c++) {
+        CSlab *s, *next;
+
+        if (c == keep || !g_class[c].empty) continue;
+        for (s = g_class[c].head; s; s = next) {
+            next = s->next;
+            if (s->live == 0) { c_slab_release(s); gave = 1; }
+        }
+    }
+    return gave;
+}
+
+/* A slot of class `c`: the head slab's freed slot, else its next fresh one, else a fresh slab's, the allocator
+   underneath asked again after the other classes' empty slabs are given back when it refuses. NULL when it refuses
+   again. Class lock held. */
+static void *c_class_take(unsigned c)
+{
+    CClass *k = &g_class[c];
+    CSlab *s = k->head;
+    size_t size = c_class_size(c);
+    uint8_t *p;
+
+    if (!s) {
+        if (!(s = c_slab_new(c)) && c_class_drain(c)) s = c_slab_new(c);
+        if (!s) return NULL;
+        c_list_push(k, s, 1);
+    }
+    if (s->free) {
+        p = s->free;
+        s->free = *(void **)p;
+        DCHECKF(s->free == NULL || ((uint8_t *)s->free >= (uint8_t *)s + C_SLAB_HDR && (uint8_t *)s->free < s->fresh),
+                "slab %p's free list leads to %p, outside its handed-out slots — a freed slot was written",
+                (void *)s, s->free);
+    } else {
+        p = s->fresh;
+        s->fresh += size;
+    }
+    if (s->live++ == 0) k->empty--;
+    k->free_slots--;
+    g_class_live += size;
+    if (!s->free && s->fresh == s->end) c_list_unlink(k, s);
+    return p;
+}
+
+/* Takes back slot `p` of slab `s`. A slab that gains a free slot joins its list's tail, so the head fills first; a
+   slab left empty is given back to the allocator underneath when its class holds another empty slab, and otherwise
+   waits at the tail for the class's next slab, so a class whose blocks come and go reuses one slab rather than
+   carving and giving back one per cycle. Class lock held. */
+static void c_class_give(CSlab *s, void *p)
+{
+    CClass *k = &g_class[s->cls];
+    size_t size = c_class_size(s->cls);
+
+    DCHECKF((uint8_t *)p >= (uint8_t *)s + C_SLAB_HDR && (uint8_t *)p < s->fresh &&
+            ((size_t)((uint8_t *)p - ((uint8_t *)s + C_SLAB_HDR))) % size == 0 && s->live > 0,
+            "%p was freed into slab %p (slots of %zu bytes, %u handed out) but is no slot it handed out", p,
+            (void *)s, size, s->live);
+    *(void **)p = s->free;
+    s->free = p;
+    s->live--;
+    k->free_slots++;
+    g_class_live -= size;
+    if (!s->listed) c_list_push(k, s, 0);
+    if (s->live == 0 && ++k->empty > 1) c_slab_release(s);
+    else if (s->live == 0) { c_list_unlink(k, s); c_list_push(k, s, 0); }
+}
+
+/* The bytes block `p` occupies in c_alloc_live's unit: its slot, or its chunk of the allocator underneath. */
+static size_t c_alloc_bytes(const void *p)
+{
+    CSlab *s;
+    size_t b;
+
+    c_class_lock();
+    s = c_slab_find(p);
+    b = s ? c_class_size(s->cls) : 0;
+    c_class_unlock();
+    return s ? b : c_alloc_chunk(p);
+}
+
+/* Counts block `p` of `bytes` (c_alloc_bytes) live; `p` NULL counts nothing. */
+static void c_alloc_add(void *p, size_t bytes)
+{
 #if !defined(__EMSCRIPTEN__)
     if (g_first == 1) {
-        size_t own = p ? c_alloc_chunk(p) : 0;
+        size_t held;
+        int slot;
+
+        c_class_lock();
+        held = g_class_held;
+        slot = p && c_slab_find(p);
+        c_class_unlock();
         g_first = 2;
-        g_tcache_block = mallinfo2().uordblks - g_first_before - own;
+        /* The first entry raised glibc's in-use bytes by its block when that is the allocator underneath's, by the
+           slabs and leaves the classes took, and by the control block. */
+        g_tcache_block = mallinfo2().uordblks - g_first_before - held - (p && !slot ? bytes : 0);
     }
 #endif
     if (!p) return;
-    c = c_alloc_chunk(p);
-    __atomic_add_fetch(&g_heap_chunks, c, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_heap_chunks, bytes, __ATOMIC_RELAXED);
     if (g_span_open) {
         size_t fp = c_alloc_footprint(), live = c_alloc_live();
         if (fp > g_span_peak) g_span_peak = fp;
@@ -226,146 +496,167 @@ static void c_alloc_add(void *p)
     }
 }
 
-static void c_alloc_sub(void *p)
+static void c_alloc_sub(size_t bytes)
 {
-    size_t c;
-    if (!p) return;
-    c = c_alloc_chunk(p);
-    CHECK(__atomic_load_n(&g_heap_chunks, __ATOMIC_RELAXED) >= c,
+    CHECK(__atomic_load_n(&g_heap_chunks, __ATOMIC_RELAXED) >= bytes,
           "the C heap's running total would fall below zero — a block freed here was handed out by an entry this "
           "file does not replace, so the total no longer describes the heap and RAM pressure reads it");
-    __atomic_sub_fetch(&g_heap_chunks, c, __ATOMIC_RELAXED);
+    __atomic_sub_fetch(&g_heap_chunks, bytes, __ATOMIC_RELAXED);
 }
 
-/* The rest pages (c_alloc.h): the free ones, linked through their first word, and their bytes in c_alloc_live's
-   unit, under a lock, since every entry of the family may drain them. */
-#define C_PAGE_BYTES BUCKET_PAGE_BYTES
-static void  *g_page_free;
-static size_t g_page_free_n, g_page_free_bytes;
-static char   g_page_lock;
-
-static void c_page_lock(void) { while (__atomic_test_and_set(&g_page_lock, __ATOMIC_ACQUIRE)) { } }
-static void c_page_unlock(void) { __atomic_clear(&g_page_lock, __ATOMIC_RELEASE); }
-
-/* A free page, off the class's list, or NULL with none. The caller counts it live. */
-static void *c_page_take(void)
+/* A block of `n` bytes, a slot when its class serves it, and the bytes it occupies in `*bytes`; NULL when the
+   allocator underneath refuses, with the request it refused in `*asked` (a slab for a slot). */
+static void *c_alloc_get(size_t n, size_t *bytes, size_t *asked)
 {
     void *p;
 
-    c_page_lock();
-    p = g_page_free;
-    if (p) {
-        g_page_free = *(void **)p;
-        g_page_free_n--;
-        g_page_free_bytes -= c_alloc_chunk(p);
+    if (n <= C_CLASS_MAX) {
+        unsigned c = c_class_of(n);
+
+        c_class_lock();
+        p = c_class_take(c);
+        c_class_unlock();
+        *bytes = c_class_size(c);
+        *asked = C_SLAB_BYTES;
+        return p;
     }
-    c_page_unlock();
+    p = C_ALLOC_MALLOC(n);
+    if (!p) {
+        int gave;
+
+        c_class_lock();
+        gave = c_class_drain(C_CLASSES);
+        c_class_unlock();
+        if (gave) p = C_ALLOC_MALLOC(n);
+    }
+    *bytes = p ? c_alloc_chunk(p) : 0;
+    *asked = n;
     return p;
-}
-
-/* A page no one holds, onto the class's list. */
-static void c_page_put(void *p)
-{
-    c_page_lock();
-    *(void **)p = g_page_free;
-    g_page_free = p;
-    g_page_free_n++;
-    g_page_free_bytes += c_alloc_chunk(p);
-    c_page_unlock();
-}
-
-/* Gives every free rest page back to the allocator underneath, for a request it refused: 1 when there was one. */
-static int c_page_drain(void)
-{
-    void *p;
-
-    c_page_lock();
-    p = g_page_free;
-    g_page_free = NULL;
-    g_page_free_n = 0;
-    g_page_free_bytes = 0;
-    c_page_unlock();
-    if (!p) return 0;
-    while (p) {
-        void *next = *(void **)p;
-        C_ALLOC_FREE(p);
-        p = next;
-    }
-    return 1;
-}
-
-size_t c_alloc_page_pool(void)
-{
-    size_t b;
-
-    c_page_lock();
-    b = g_page_free_bytes;
-    c_page_unlock();
-    return b;
 }
 
 void *malloc(size_t n)
 {
+    size_t bytes, asked;
     void *p;
+
     C_ALLOC_ENTER();
     c_alloc_block_seen(n);
-    p = C_ALLOC_MALLOC(n);
-    if (!p && c_page_drain()) p = C_ALLOC_MALLOC(n);
-    if (!p) c_alloc_span_refused(n);
-    c_alloc_add(p);
+    p = c_alloc_get(n, &bytes, &asked);
+    if (!p) c_alloc_span_refused(asked);
+    c_alloc_add(p, bytes);
     return p;
 }
 
 void *calloc(size_t k, size_t n)
 {
+    size_t m, bytes, asked;
     void *p;
+
     C_ALLOC_ENTER();
-    if (!n || k <= SIZE_MAX / n) c_alloc_block_seen(k * n);
-    p = C_ALLOC_CALLOC(k, n);
-    if (!p && c_page_drain()) p = C_ALLOC_CALLOC(k, n);
-    if (!p && n && k <= SIZE_MAX / n) c_alloc_span_refused(k * n);
-    c_alloc_add(p);
+    if (n && k > SIZE_MAX / n) { errno = ENOMEM; return NULL; }
+    m = k * n;
+    c_alloc_block_seen(m);
+    if (m <= C_CLASS_MAX) {
+        if ((p = c_alloc_get(m, &bytes, &asked))) memset(p, 0, m);
+    } else {
+        p = C_ALLOC_CALLOC(k, n);
+        if (!p) {
+            int gave;
+
+            c_class_lock();
+            gave = c_class_drain(C_CLASSES);
+            c_class_unlock();
+            if (gave) p = C_ALLOC_CALLOC(k, n);
+        }
+        bytes = p ? c_alloc_chunk(p) : 0;
+        asked = m;
+    }
+    if (!p) c_alloc_span_refused(asked);
+    c_alloc_add(p, bytes);
     return p;
 }
-void free(void *p) { c_alloc_sub(p); C_ALLOC_FREE(p); }
 
-void *c_alloc_rest_page(void)
+void free(void *p)
 {
-    void *p = c_page_take();
+    CSlab *s;
 
-    if (!p) return malloc(C_PAGE_BYTES);
-    c_alloc_add(p);
-    return p;
-}
-
-void c_free_rest_page(void *p)
-{
     if (!p) return;
-    DCHECKF(malloc_usable_size(p) >= C_PAGE_BYTES, "a block of %zu usable bytes was given back as a rest page",
-            malloc_usable_size(p));
-    c_alloc_sub(p);
-    c_page_put(p);
+    c_class_lock();
+    s = c_slab_find(p);
+    if (s) {
+        size_t size = c_class_size(s->cls);
+
+        c_class_give(s, p);
+        c_class_unlock();
+        c_alloc_sub(size);
+        return;
+    }
+    c_class_unlock();
+    c_alloc_sub(c_alloc_chunk(p));
+    C_ALLOC_FREE(p);
+}
+
+size_t malloc_usable_size(void *p)
+{
+    CSlab *s;
+    size_t b = 0;
+
+    if (!p) return 0;
+    c_class_lock();
+    s = c_slab_find(p);
+    if (s) b = c_class_size(s->cls);
+    c_class_unlock();
+    return s ? b : c_alloc_chunk(p) - sizeof(size_t);
 }
 
 void *realloc(void *p, size_t n)
 {
+    size_t old;
+    int slot;
     void *q;
+
     if (!p) return malloc(n);
+    if (n == 0) { free(p); return NULL; }
     c_alloc_block_seen(n);
-    /* While the call is in flight both blocks may be mapped (glibc's malloc-copy-free fallback), so an open span
-       takes the footprint plus the new size as its peak first: exact for that fallback, an upper bound for an
-       in-place grow or an mremap. */
-    if (g_span_open && n) {
+    /* While the call is in flight both blocks may be held (a move), so an open span takes the footprint plus the
+       new size as its peak first: exact for a move, an upper bound for an in-place resize. */
+    if (g_span_open) {
         size_t fp = c_alloc_footprint() + n, live = c_alloc_live() + n;
         if (fp > g_span_peak) g_span_peak = fp;
         if (live > g_span_live_peak) g_span_live_peak = live;
     }
-    c_alloc_sub(p);
+    c_class_lock();
+    {
+        CSlab *s = c_slab_find(p);
+
+        slot = s != NULL;
+        old = s ? c_class_size(s->cls) : 0;
+        if (s && n <= C_CLASS_MAX && c_class_of(n) == s->cls) { c_class_unlock(); return p; }
+    }
+    c_class_unlock();
+    if (!slot) old = c_alloc_chunk(p);
+    /* A slot, or a request a class serves, moves: a class's block is a slot, and no slot grows into another. */
+    if (slot || n <= C_CLASS_MAX) {
+        size_t have = slot ? old : old - sizeof(size_t);
+
+        if (!(q = malloc(n))) return NULL;   /* `p` stands, and malloc counted the refusal */
+        memcpy(q, p, have < n ? have : n);
+        free(p);
+        return q;
+    }
+    c_alloc_sub(old);
     q = C_ALLOC_REALLOC(p, n);
-    if (!q && n != 0 && c_page_drain()) q = C_ALLOC_REALLOC(p, n);
-    /* A failed growth leaves `p` standing, so it is counted again; a zero-size realloc that freed it is not. */
-    if (q) c_alloc_add(q);
-    else if (n != 0) { c_alloc_span_refused(n); c_alloc_add(p); }
+    if (!q) {
+        int gave;
+
+        c_class_lock();
+        gave = c_class_drain(C_CLASSES);
+        c_class_unlock();
+        if (gave) q = C_ALLOC_REALLOC(p, n);
+    }
+    /* A refused resize leaves `p` standing, so it is counted again. */
+    if (q) c_alloc_add(q, c_alloc_chunk(q));
+    else { c_alloc_span_refused(n); c_alloc_add(p, old); }
     return q;
 }
 
@@ -375,15 +666,26 @@ void *reallocarray(void *p, size_t k, size_t n)
     return realloc(p, k * n);
 }
 
+/* An alignment malloc's own blocks meet is malloc's; a stricter one is the allocator underneath's block, since a
+   slot is aligned only to its slab's base. */
 void *memalign(size_t align, size_t n)
 {
     void *p;
+
+    if (align <= _Alignof(max_align_t)) return malloc(n);
     C_ALLOC_ENTER();
     c_alloc_block_seen(n);
     p = C_ALLOC_MEMALIGN(align, n);
-    if (!p && c_page_drain()) p = C_ALLOC_MEMALIGN(align, n);
+    if (!p) {
+        int gave;
+
+        c_class_lock();
+        gave = c_class_drain(C_CLASSES);
+        c_class_unlock();
+        if (gave) p = C_ALLOC_MEMALIGN(align, n);
+    }
     if (!p) c_alloc_span_refused(n);
-    c_alloc_add(p);
+    c_alloc_add(p, p ? c_alloc_chunk(p) : 0);
     return p;
 }
 void *aligned_alloc(size_t align, size_t n) { return memalign(align, n); }
@@ -416,26 +718,29 @@ size_t c_alloc_block(const void *p)
 {
     size_t rec = c_alloc_record_size(p);   /* an arena record carries no allocator header */
 
-    return rec ? rec : p ? c_alloc_chunk(p) : 0;
+    return rec ? rec : p ? c_alloc_bytes(p) : 0;
 }
 
 int c_alloc_span_measured(void) { return 1; }
 
 int c_alloc_probe_pages(size_t n)
 {
-    const size_t want = n / C_PAGE_BYTES + (n % C_PAGE_BYTES != 0);
+    const unsigned c = c_class_of(C_PAGE_BYTES);
+    CClass *k = &g_class[c];
 
+    DCHECK(c_class_size(c) == C_PAGE_BYTES, "the page is no class's slot size, so the probe's slots are not the "
+                                            "blocks a composition at rest asks for");
     C_ALLOC_ENTER();
-    for (;;) {
-        void *p;
+    c_class_lock();
+    while (k->free_slots * C_PAGE_BYTES < n) {
+        CSlab *s = c_slab_new(c);
 
-        c_page_lock();
-        p = g_page_free_n >= want ? g_page_free : NULL;
-        c_page_unlock();
-        if (p || want == 0) return 1;
-        if (!(p = C_ALLOC_MALLOC(C_PAGE_BYTES))) return 0;
-        c_page_put(p);
+        if (!s && c_class_drain(c)) s = c_slab_new(c);
+        if (!s) { c_class_unlock(); return 0; }
+        c_list_push(k, s, 0);
     }
+    c_class_unlock();
+    return 1;
 }
 
 size_t c_alloc_largest(size_t below)
@@ -514,10 +819,13 @@ void c_alloc_census(CAllocCensus *out)
     (void)rec;
     out->arena = c_alloc_footprint();
     out->residue = -1;
-    out->page_pool = c_alloc_page_pool();
+    c_class_lock();
+    out->class_free = g_class_held - g_class_live;
+    c_class_unlock();
 #else
     struct mallinfo2 m = mallinfo2();
     const char *tun = getenv("GLIBC_TUNABLES");
+    size_t held, slots;
     int exact = tun && strstr(tun, "glibc.malloc.tcache_count=0") != NULL;
 
     DCHECK(out != NULL, "the allocator census was asked to fill nothing");
@@ -525,19 +833,26 @@ void c_alloc_census(CAllocCensus *out)
     DCHECKF(rec <= heap, "the record arena's live bytes (%zu) exceed the C heap's running total (%zu), which counts "
             "them", rec, heap);
     heap -= rec;
-    out->page_pool = c_alloc_page_pool();
-    heap += out->page_pool;   /* the free rest pages are chunks glibc holds in use */
+    c_class_lock();
+    held = g_class_held;
+    slots = g_class_live;
+    c_class_unlock();
+    DCHECKF(slots <= heap, "the size classes' handed-out slots (%zu) exceed the C heap's running total of heap "
+            "blocks (%zu), which counts them", slots, heap);
+    out->class_free = held - slots;
+    heap = heap - slots + held;   /* glibc holds the classes' slabs and map leaves in use, not their slots */
     DCHECKF(m.hblkhd == 0, "glibc holds %zu bytes in chunks mapped on their own although c_alloc_configure turned "
             "them off", m.hblkhd);
     DCHECKF(heap + g_tcache_block <= m.uordblks,
-            "the C heap's running total of heap chunks with the free rest pages (%zu) and glibc's tcache "
-            "control block (%zu) exceed what "
-            "glibc holds in use (%zu) — a block was counted twice, or freed without being taken off the total",
+            "the C heap's running total of heap chunks with the size classes' free bytes (%zu) and glibc's "
+            "tcache control block (%zu) exceed what glibc holds in use (%zu) — a block was counted twice, or "
+            "freed without being taken off the total",
             heap, g_tcache_block, m.uordblks);
     DCHECKF(!exact || heap + g_tcache_block == m.uordblks,
-            "with glibc's tcache off, the C heap's running total of heap chunks with the free rest pages (%zu) "
-            "and glibc's tcache control block (%zu) are not what glibc holds in use (%zu) — a block was handed out by an entry "
-            "solver/c_alloc.c does not replace, or a second thread took a control block of its own",
+            "with glibc's tcache off, the C heap's running total of heap chunks with the size classes' free bytes "
+            "(%zu) and glibc's tcache control block (%zu) are not what glibc holds in use (%zu) — a block was "
+            "handed out by an entry solver/c_alloc.c does not replace, or a second thread took a control block "
+            "of its own",
             heap, g_tcache_block, m.uordblks);
     DCHECKF(c_alloc_footprint() == m.arena,
             "the allocator's footprint read from the program break (%zu) is not glibc's own arena (%zu) — a second "
