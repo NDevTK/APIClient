@@ -15766,6 +15766,26 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
    bytes costs less than re-executing its recipe. Next diff builds: the writers the outcome's gap tally names, most
    sales first. Absence shows as: `rebuilt` beside `soldWaitsGap` and `soldWaitsOther`, its prefix work in
    `prefixWorkLife`. */
+/* One step of a sale, `stmt`, watched when the sale's block was not held (`funded` 0): such a sale runs at the floor
+   with nothing set aside, where a block it asked for would be refused inside the reclaim, which is fatal, so the
+   watch asserts it asked the allocator for none. An ask a free chunk served counts too: whether one is free at the
+   floor is the fragmentation's choice. */
+#if APICLIENT_DEV
+#define SALE_STEP(funded, what, ...)                                                                          \
+    do {                                                                                                      \
+        const size_t sale_outer_ = (funded) ? 0 : c_alloc_block_watch_open();                               \
+        __VA_ARGS__;                                                                                          \
+        if (!(funded)) {                                                                                      \
+            const size_t sale_asked_ = c_alloc_block_watch_take(sale_outer_);                                \
+            DCHECKF(sale_asked_ == 0, "a sale its block did not fund asked the allocator for a block of %zu " \
+                    "bytes in %s — at the RAM floor that ask is refused inside the reclaim; hand back into "  \
+                    "the member's own storage or into storage reserved before the sale", sale_asked_, what); \
+        }                                                                                                     \
+    } while (0)
+#else
+#define SALE_STEP(funded, what, ...) do { __VA_ARGS__; } while (0)
+#endif
+
 static int engine_sale_release(Flow *tail) {
     /* Which population is sold, read before the sale: `cand_src` is the whole question (solver/engine.h). */
     const int was_cand = tail->cand_src != NULL;
@@ -15807,9 +15827,9 @@ static int engine_sale_release(Flow *tail) {
        attached to every other timeline, so the notice belongs to the last holder leaving. Selling one of many
        holders costs the peer one timeline's answer, as a timeline that never existed would; the rest still answer
        under the zone's token. */
-    engine_retract_flow(g_sess_ctx, tail);
-    flow_job_retract_external(g_sess_ctx, tail);
-    flow_hand_sends(g_sess_ctx, tail);
+    SALE_STEP(funded, "engine_retract_flow", engine_retract_flow(g_sess_ctx, tail));
+    SALE_STEP(funded, "flow_job_retract_external", flow_job_retract_external(g_sess_ctx, tail));
+    SALE_STEP(funded, "flow_hand_sends", flow_hand_sends(g_sess_ctx, tail));
     /* After the hand-backs, so a job the second moved to `deliver_q` (in place, in the array the roots name) is
        not also in the bytes. */
     if (!funded) g_sold_waits_unfunded++;
@@ -15827,20 +15847,22 @@ static int engine_sale_release(Flow *tail) {
     free(head);
     /* A reply that reached the register and was not yet taken is one the path took: rowed on the trail here, since
        the stand-ins copy only the parks still owed and a rebuild's replay is answered from the trail. */
-    engine_trail_arrivals(tail);
-    flow_sale_begin(tail);
+    SALE_STEP(funded, "engine_trail_arrivals", engine_trail_arrivals(tail));
+    SALE_STEP(funded, "flow_sale_begin", flow_sale_begin(tail));
     /* The stand-ins before the bulk release frees the register, so each park the stub still owes its replay is
        named by a register that is restored with it. */
-    stand_ins = pending_stand_ins(tail->pending);
+    SALE_STEP(funded, "pending_stand_ins", stand_ins = pending_stand_ins(tail->pending));
     /* What the release leaves counted is where a cycle the member alone held now is: the scope notes it, above
        the generation the member last forked at, and owes a collection over that neighbourhood (quickjs.h). */
-    JS_GCReleaseScopeBegin(JS_GetRuntime(g_sess_ctx), tail->delta ? cow_delta_fork_gen(tail->delta) : 0);
-    flow_release_bulk(g_sess_ctx, tail);
-    /* With the member's own references given back, what its bytes built that anything else still names is
-       read back as itself (JS_FlowGraphSettle); the rest is let go inside the scope, which owes its cycles. */
-    if (tail->sold) g_sold_named += JS_FlowGraphSettle(g_sess_ctx, tail->sold->g);
-    JS_GCReleaseScopeEnd(JS_GetRuntime(g_sess_ctx));
-    flow_sale_end(tail, stand_ins);
+    SALE_STEP(funded, "the bulk release", {
+        JS_GCReleaseScopeBegin(JS_GetRuntime(g_sess_ctx), tail->delta ? cow_delta_fork_gen(tail->delta) : 0);
+        flow_release_bulk(g_sess_ctx, tail);
+        /* With the member's own references given back, what its bytes built that anything else still names is
+           read back as itself (JS_FlowGraphSettle); the rest is let go inside the scope, which owes its cycles. */
+        if (tail->sold) g_sold_named += JS_FlowGraphSettle(g_sess_ctx, tail->sold->g);
+        JS_GCReleaseScopeEnd(JS_GetRuntime(g_sess_ctx));
+    });
+    SALE_STEP(funded, "flow_sale_end", flow_sale_end(tail, stand_ins));
     g_flows_sold++;
     if (was_cand) g_flows_sold_cands++; else g_flows_sold_flows++;
     engine_sale_reserve_size(funded);
