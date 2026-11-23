@@ -1461,8 +1461,9 @@ static uint64_t g_pressure_frag;
 /* The address space past which the platform refuses an allocation, as that read armed it (ram_limit.h's
    `ceiling`), 0 for none. */
 static uint64_t g_ram_ceiling;
-/* The footprint at which pressure last made room: footprint up to it is address space the instance has already
-   held without meeting the limit, so only growth past it (or past the line) asks for a sale. */
+/* The footprint at which pressure last made room or its last batch's sales left it: footprint up to it is address
+   space the instance has already held without meeting the limit, so only growth past it (or past the line) asks
+   for a sale. */
 static uint64_t g_ram_fp_mark;
 static long g_pressure_sold;
 /* The cycle collections pressure owed, and the count of finished collections it last sold at (UINT64_MAX before the
@@ -16584,6 +16585,11 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
         if (!engine_reclaim_at_rest()) { at_floor = true; break; }
         sold++;
     }
+    /* What the batch's own sales grew the footprint by moves the mark and lowers no target: the holes a release
+       leaves do not serve what a sale allocates, so selling for that growth grows it again, with the frontier's
+       end the only exit. */
+    fp = (uint64_t)c_alloc_footprint();
+    if (fp > g_ram_fp_mark) g_ram_fp_mark = fp;
     g_pressure_sold += g_reclaim_sales - sales_before;
     if (at_floor) {
         /* The frontier's floor closes the episode: nothing is left to sell. */
