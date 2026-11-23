@@ -1,5 +1,5 @@
-/* The parsing-blocking script document: HTML §4.12.1.1 "Processing model" step 35's pending parsing-blocking
-   script, which HTML §13.2.7 "The end"'s "execute the pending parsing-blocking scripts" spins the event loop for
+/* The parsing-blocking script document: HTML §4.12.1.1 "Processing model"'s pending parsing-blocking script,
+   which HTML §13.2.7 "The end"'s "execute the pending parsing-blocking scripts" spins the event loop for
    and runs before the parser reads on (HTML §14.2 "Parsing XML documents" for the XML parser). `pbo` is the
    order: the first inline script (I1); its zero-delay timer (T), run during the spin; a `defer` script (D, after
    the parse); the network-answered blocking script (B); inline I2; a `data:` blocking script (F); inline I3; the

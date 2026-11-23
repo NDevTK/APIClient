@@ -201,7 +201,7 @@ int document_lifecycle_step(JSContext *ctx);
 int      document_parse_end_due(JSContext *ctx);
 JSValue *document_parse_end_step(JSContext *ctx, JSContext **realm);
 /* §13.2.7 "The end"'s premise for `realm`'s Document in the running timeline: the user agent has stopped parsing
-   it (neither its load's parser nor §8.4.1's script-created one stands). */
+   it (neither its load's parser nor HTML §8.4.1 Opening the input stream's script-created one stands). */
 bool     document_parse_stopped(JSContext *realm);
 
 /* Whether §13.2.7 step 8's DOMContentLoaded task has been queued for this realm's document in the running timeline,

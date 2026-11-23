@@ -1953,7 +1953,8 @@ void engine_cancel_entry(JSContext *ctx, Flow *f, int slot) {
         g_host_terminated++;
     }
     /* HTML §13.2.7's spin on a parsing-blocking script also ends when the parser's aborted is true, which is what
-       cancels its fetch (§7.5.11 step 2): the parse resumes and finds no park (html_script_exec_run's abort arm).
+       cancels its fetch (HTML §7.5.11 Aborting a document load step 2): the parse resumes and finds no park
+       (html_script_exec_run's abort arm).
        Named residual. Not covered: the spin's task is queued, so tasks queued before the abort run first; this
        parse resumes at the pump's next turn, ahead of them. Next diff builds: the ended spin ordered by arrival
        as NEXT_SPIN_END orders a landed one. Absence shows as: an aborted parse's pop-time steps running before a

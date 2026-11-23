@@ -960,7 +960,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
                rendering on el.": the parser that prepared it executes it once its result is ready (HTML §13.2.7's
                "execute the pending parsing-blocking scripts"), before its next input character, so it is reported
                to that parser as the inline run is and its fetch (step 33) is parked for it here. The parser's own
-               act stands at el (§3.1.6's allows adding render-blocking elements). */
+               act stands at el (HTML §3.1.6 Render-blocking mechanism's allows adding render-blocking elements). */
             DCHECK(parser_inserted && st == SCRIPT_TYPE_CLASSIC,
                    "a script that is not a parser-inserted classic script was scheduled as its parser document's "
                    "pending parsing-blocking script — step 35 reaches that arm only past `defer`, `module` and "
@@ -1348,8 +1348,8 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
         }
         /* §8.1.4.2 "fetch a classic script" step 5.2's null result, and §4.12.1.1's "execute the script element"
            step 4: "If el's result is null, then fire an event named error at el, and return." The fire is
-           synchronous, so the listeners run before the parser reads on; DOM §2.2's defaults stand (it neither
-           bubbles nor is cancelable). */
+           synchronous, so the listeners run before the parser reads on; DOM §2.2 Interface Event's defaults
+           stand (it neither bubbles nor is cancelable). */
         if (JS_IsNull(reply) || !script_fetch_status_ok(fetch_reply_status(ctx, reply))) {
             JS_FreeValue(ctx, reply);
             x->ev = event_new(ctx, "error", /*bubbles*/ false, /*cancelable*/ false);
