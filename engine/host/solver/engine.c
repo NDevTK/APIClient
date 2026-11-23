@@ -6745,6 +6745,16 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     DCHECK(clone != NULL || flow_frame(parent) == NULL,
            "a fork of a flow inside a program arrived with no frame snapshot — the sibling would recompile the row "
            "and replay the parent's side effects");
+    /* A parse spinning the event loop stays parked between tasks (JS_STEP_SPIN), so an arm forked between tasks
+       carries it even where its caller cloned no parked continuation, as a fork between tasks never had one. */
+    if (parked == NULL && parent == flow_running() && JS_HasParkedFlow(JS_GetRuntime(ctx))) {
+        DCHECK(!flow_task_parked(ctx),
+               "a fork was assembled with no parked continuations while one whose task is in progress stands — "
+               "the caller must clone it, as the arms taken inside a job do (flow_suspension_clone)");
+        parked = JS_CloneParkedFlows(ctx);
+        CHECK(parked != NULL, "engine: a fork could not clone the parse spinning beside it — the arm's parse "
+                              "would be dropped");
+    }
     /* Unstarted cross-agent operations and routed deliveries are asserted at the branch hook, not here: an
        answer fork happens at a park, where the zone may have attached one. */
     /* The allocations below may sell other members at the refusal edge; `sib` is not among them, since it stays out
