@@ -653,16 +653,19 @@ function engineLogWrite(eng, m) {
   }
   /* A row stating the census, or one with no counters (the run ended), answers the instance's census readers; a
      surface row (`wfq` null) does not. */
-  if (eng && m.wfq !== null) wholeAsksSettle(eng);
+  if (eng && m.wfq !== null) wholeAsksSettle(eng, eng._log);
 }
 /* The census readers waiting on an instance's next whole document (engineCensusAsk): engine record -> resolvers.
-   streamPartial asks for the whole document on that instance's next round whatever the cadence. */
+   streamPartial asks for the whole document on that instance's next round whatever the cadence. Each reader is
+   handed `{at, row}`: a copy of the row that answered it, since the next surface partial replaces the row in
+   place, and its index in `_engineLog`; `row` null and `at` -1 for a frame that ended with no row. */
 const _wholeAsks = new Map();
-function wholeAsksSettle(eng) {
+function wholeAsksSettle(eng, row) {
   const waiting = _wholeAsks.get(eng);
   if (waiting === undefined) return;
   _wholeAsks.delete(eng);
-  for (const resolve of waiting) resolve();
+  for (const resolve of waiting)
+    resolve(row === null ? { at: -1, row: null } : { at: self._engineLog.indexOf(row), row: Object.assign({}, row) });
 }
 /* The one reader of `_resumed`, keeping its three states apart: `null` engine (nothing-to-run) reports null; an
    engine reports the count `begin` wrote; an engine whose boot died before `begin` carries its reservation's
@@ -4395,8 +4398,8 @@ async function engineJoin(eng, html, msg, docName, topLevelUrl, inherited, paren
 /* An instance's frame is removed, and every document it held ends with it (HTML §7.5.10 "Destroying
    documents"): their speak-as rules (lib/speak-as.js) and recorded sends (lib/send-coalesce.js) go. */
 function engineFrameDestroy(eng) {
-  /* A frame that ends composes nothing more, so a reader waiting on its census is answered by its last row. */
-  wholeAsksSettle(eng);
+  /* A frame that ends composes nothing more, so a reader waiting on its census is answered with no row. */
+  wholeAsksSettle(eng, null);
   for (const name of [eng.docId].concat(eng.joinedDocIds)) {
     if (name === null) continue;
     speakAsDocumentEnded("engine:" + name);
@@ -7360,7 +7363,7 @@ const _hostOps = {
     /* A Clear landed during the one await: the snapshot is of a page the person asked to forget, and hostClear
        has rejected its waiters (engineLiveDocumentIds would abort on them), so it is not merged. The frame is
        not taken here; the release step at the bottom of hostSchedule owns it. */
-    if (eng._dropped || eng._crashed) { wholeAsksSettle(eng); return; }
+    if (eng._dropped || eng._crashed) { wholeAsksSettle(eng, null); return; }
     let idx = -1;
     for (let i = eng.lines.length - 1; i >= 0; i--) if (String(eng.lines[i]).startsWith("@RESULT ")) { idx = i; break; }
     /* qjs_emit_partial prints one result unconditionally, so an answer without one is refused. */
@@ -7882,8 +7885,8 @@ function _hostKick() {
    even when no new document arrives, so the one attention keeps advancing across sessions. */
 self.kickHostPool = _hostKick;
 /* A census reader's ask (testing/live-run.js before it reads `_engineLog`): each seated instance composes the whole
-   document on its next streamed round, and the promise settles with the number asked once each has written a row
-   carrying it or has ended. */
+   document on its next streamed round, and the promise settles once each has written a row carrying it or has
+   ended, with one `{at, row}` per instance asked (wholeAsksSettle). */
 self.engineCensusAsk = function engineCensusAsk() {
   const waits = [];
   for (const eng of _pool) {
@@ -7891,7 +7894,7 @@ self.engineCensusAsk = function engineCensusAsk() {
     if (!_wholeAsks.has(eng)) _wholeAsks.set(eng, []);
     waits.push(new Promise((resolve) => _wholeAsks.get(eng).push(resolve)));
   }
-  return Promise.all(waits).then(() => waits.length);
+  return Promise.all(waits);
 };
 self.refireProvision = refireProvision;
 /* A browser restart resumes the parked frontier by value order with no page visited, so the pool is kicked

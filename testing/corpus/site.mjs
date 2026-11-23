@@ -600,8 +600,9 @@ const siteOrigin = (() => { try { return new URL(finalUrl).origin; } catch { ret
    Next diff builds: the step counters (`_cold`'s engine_step_unit_runs rows) on the surface document.
    Absence shows as: a WORK dwell's `betweenSlicesUs` share rising with its poll count. */
 const workNow = () => off.evaluate(async (o) => {
-  await self.engineCensusAsk();
-  const rows = (self._engineLog || []).filter(r => typeof r.url === 'string' && r.url.startsWith(o));
+  const all = (self._engineLog || []).slice();
+  for (const a of await self.engineCensusAsk()) if (a.row !== null) all[a.at] = a.row;
+  const rows = all.filter(r => typeof r.url === 'string' && r.url.startsWith(o));
   let work = null, running = 0;
   for (const r of rows) {
     if (r.cold && typeof r.cold.stepWork === 'number') work = Math.max(work === null ? 0 : work, r.cold.stepWork);
@@ -625,8 +626,9 @@ const stepWorkReached = await workNow().then(w => (w ? w.work : null));
 const dwellElapsedMs = Date.now() - dwellAt;
 const loadAfter = loadavg();
 
-/* The census of a run the dwell left running, asked once so the probe reads whole rows. */
-await off.evaluate(() => self.engineCensusAsk());
+/* The census of a run the dwell left running, asked once; its answering rows replace the surface rows the
+   probe reads (bridge.js's wholeAsksSettle hands each with its `_engineLog` index). */
+const censusRows = await off.evaluate(() => self.engineCensusAsk());
 const cur = await off.evaluate(new Function('return (' + PROBE + ');'))
   .catch(e => ({ probeError: String(e && e.message || e), runs: [], docs: [], global: [] }));
 
@@ -634,6 +636,7 @@ const j = sink.join('\n');
 const origin = (() => { try { return new URL(finalUrl).origin; } catch { return ''; } })();
 const mine = (cur.docs || []).filter(d => d.url.startsWith(origin));
 const runs = cur.runs || [];
+for (const a of censusRows) if (a.row !== null && a.at < runs.length) runs[a.at] = a.row;
 const myRuns = runs.filter(r => (r.url || '').startsWith(origin));
 
 /* THE REVISION THE NUMBER BELONGS TO, carried by the row itself. The shared checkout's artifact was rebuilt
