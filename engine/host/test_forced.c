@@ -2848,6 +2848,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/slicelen.h"
 #include "fixture/strsearch.h"
 #include "fixture/rxsearch.h"
+#include "fixture/tabytes.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -3863,6 +3864,7 @@ TF_DOCS[] = {
     { "realmfree", HTML_REALMFREE },
     { "navrealm", HTML_NAVREALM },
     { "frameorder", HTML_FRAMEORDER },
+    { "tabytes", HTML_TABYTES },
 #if !APICLIENT_DEV
     { "gapsite", HTML_GAPSITE },
 #endif
@@ -38882,6 +38884,33 @@ TF_UNIT void probes_clickhash(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `tabytes` document (fixture/tabytes.h): the for-in walk over a typed array, the read at an
+   attacker-chosen key partitioning over its elements, and each fork arm reading back only its own byte writes,
+   resize and detach. */
+TF_UNIT void probes_tabytes(const char *js, Probe *tab, int *n) {
+    static const char *const lut[] = { "7", "8", "none" };
+    const char *fi_why = NULL, *lu_why = NULL;
+    int fi_tt = 1, lu_tt = 1;
+
+    fold_row(&fi_tt, &fi_why, param_value_is(js, "/api/tb-forin", "v", "01"),
+             "the for-in walk over a two-element Uint8Array did not yield exactly its keys `0` and `1`");
+    for (int i = 0; i < 3; i++)
+        fold_row(&lu_tt, &lu_why, param_value_is(js, "/api/tb-lut", "v", lut[i]),
+                 "the read of tbLut at location.hash's key did not reach an arm for each element (7, 8) and one "
+                 "for none: the partition over a typed array's own keys lost an arm");
+    const char *fk_why = NULL;
+    int fk_tt = 1;
+    FORK_ROW(js, &fk_tt, &fk_why, "/api/tb-fork", "v",
+             "the buffer's byte entry, which isolates one arm's element writes, resize and detach from the other",
+             "10.21.30.41-5.0.0.9-3-z-0.0-0", "11.20.31.40-5.0-0-r-3.4-200");
+    const Probe rows[] = {
+        { "tb-forin", fi_tt, "/api/tb-forin", SESS_EXPLORE, fi_why },
+        { "tb-lut", lu_tt, "/api/tb-lut", SESS_EXPLORE, lu_why },
+        { "tb-fork", fk_tt, "/api/tb-fork", SESS_EXPLORE, fk_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* Fill `out` with the rows this invocation carries and answer how many. Every row's `ok` is computed by the
    functions above from the same bytes, so the mid-run report and the final one are the same function of
    them. */
@@ -39348,6 +39377,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_msgjson);
     PROBES_DOC(probes_msgchaincoop);
     PROBES_DOC(probes_clickhash);
+    PROBES_DOC(probes_tabytes);
 #undef PROBES_DOC
     /* EVERY ROW NAMES THE STATEMENT IT IS ABOUT, and the two cold sessions are two answers and not one: they run
        the same document and one is about what a park WROTE while the other is about what a resume REBUILT. */
