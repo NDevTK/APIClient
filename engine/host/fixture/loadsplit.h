@@ -1,5 +1,5 @@
-/* The mid-token load document: an HTML §7.5.2 load whose inline script forks on absent app state (`state.flag`),
-   followed by 5,000 spans of 41 bytes, each holding a named and a hexadecimal character reference in an attribute
+/* The mid-token load document: a load by HTML §7.5.2 Loading HTML documents whose inline script forks on absent
+   app state (`state.flag`), followed by 5,000 spans of 41 bytes, each holding a named and a hexadecimal character reference in an attribute
    value and a named one in data. The load fills its parser one rest unit of input bytes at a time
    (solver/rest_unit.h), an odd unit length puts each fill's end at a different byte of a span, and the two arms
    take turns at the one parser, so an arm resumes a tokenizer its last fill left inside a tag name, an attribute

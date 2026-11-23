@@ -1,8 +1,9 @@
-/* The mid-token write document: five HTML §8.4.1 document.open() streams, each left mid-token by its last write
-   before a fork on absent app state (`state.flag`), so the arm that writes second resumes a tokenizer standing
-   inside a token: a tag name (`<sp`), an attribute value after a completed attribute (`title="x`), a named
-   character reference in data (`&am`, then `p;` or `acr;`), a hexadecimal one in an attribute value (`&#x4`),
-   and a tag name after table text (`ab<t`, HTML §13.2.6.4.10's pending table character tokens). Each arm
+/* The mid-token write document: five streams opened by HTML §8.4.1 Opening the input stream, each left mid-token
+   by its last write before a fork on absent app state (`state.flag`), so the arm that writes second resumes a
+   tokenizer standing inside a token: a tag name (`<sp`), an attribute value after a completed attribute
+   (`title="x`), a named character reference in data (`&am`, then `p;` or `acr;`), a hexadecimal one in an
+   attribute value (`&#x4`), and a tag name after table text (`ab<t`, the pending table character tokens of
+   HTML §13.2.6.4.10 'The "in table text" insertion mode'). Each arm
    finishes every stream its own way and reports its arm and, per stream, whether the body serializes as
    Chrome 153.0.8010.12 (Playwright) serializes the same writes.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
