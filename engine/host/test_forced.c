@@ -887,8 +887,9 @@ static void fixture_route_gadget_post(JSContext *ctx);
  * record is the arrival; the `el` param is the claim. `injnull` is the marker for an EMPTY slot rather than a
  * silence, so a row can tell "no arm ran this program" from "an arm ran it with no element" — two facts that
  * an absent param cannot separate. */
-/* `len` is the body's byte count, or 0 for a body that is a C string (an image's bytes hold NULs). */
-typedef struct { const char *at; const char *type; const char *body; size_t len; } TfServed;
+/* `len` is the body's byte count, or 0 for a body that is a C string (an image's bytes hold NULs); `status` is
+   the reply's, or 0 for 200. */
+typedef struct { const char *at; const char *type; const char *body; size_t len; int status; } TfServed;
 /* The regexp literal rxmod.js and rxworker.js each hold: 327680 pattern characters by macro repetition (see
    fixture/rxmodule.h and fixture/rxworker.h). */
 #define RXM_A16 "aaaaaaaaaaaaaaaa"
@@ -971,7 +972,7 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "\xf0\x1f\x00\x05\x00\x01\xff\x89\x99\x3d\x1d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 static const TfServed TF_SERVED[] = {
     /* HTML_PARSEBLOCK's scripts (fixture/parseblock.h): the deferred one, the parsing-blocking one, which records
-       what it saw of the parse, and the XML page's parsing-blocking one. */
+       what it saw of the parse, the XML page's parsing-blocking one, and the one answered 404. */
     { "https://x.test/chunk/pbdefer.js", "text/javascript", "pbo.push('D');" },
     { "https://x.test/chunk/pbslow.js", "text/javascript",
       "pbo.push('B'); var pbSlow = 1; var pbCs = document.currentScript.getAttribute('src');"
@@ -979,6 +980,7 @@ static const TfServed TF_SERVED[] = {
       "var pbAfter = document.getElementById('pbafter') === null ? 'absent' : 'present';" },
     { "https://x.test/chunk/pbxml.js", "text/javascript",
       "var pbX = 1; var pbXAfter = document.getElementById('pbxafter') === null ? 'absent' : 'present';" },
+    { "https://x.test/chunk/pbmissing.js", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/img/p.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
@@ -2266,12 +2268,15 @@ static int fixture_provide(JSContext *ctx) {
                IT IS APPENDED FOR THIS TABLE'S ROWS ONLY. Every other reply here has always carried none,
                and giving them all one would change what several statements that read `r.headers` observe — a
                change to rows under test, made in passing, to tidy a reply nobody is asking about. */
+            DCHECK(!sv || sv->status == 0 || sv->status == 404, "a served row states a status this host has no "
+                                                                "reason phrase for");
             if (sv) header_list_append(&eh, "content-type", rtype);
             if (sv) g_tf_served_answers[sv - TF_SERVED]++;
             reply = !strcmp(abs, TF_BODY_FLOOR_URL) ? tf_body_floor(ctx)
                     : !strcmp(abs, TF_PROTO_BODY_URL) ? tf_proto_body(ctx)
-                    : fetch_reply_new(ctx, 200, "OK", &eh, rbody, rlen, (const char *const *)&abs, 1, rtype,
-                                      "basic");
+                    : fetch_reply_new(ctx, sv && sv->status ? sv->status : 200,
+                                      sv && sv->status ? "Not Found" : "OK", &eh, rbody, rlen,
+                                      (const char *const *)&abs, 1, rtype, "basic");
             header_list_free(&eh);
             if (!strcmp(abs, TF_DKREV_PRE_URL)) tf_dkrev_pre_note();
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
