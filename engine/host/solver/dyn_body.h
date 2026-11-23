@@ -213,8 +213,8 @@ int dyn_body_is_own_decode(const DynBody *b);
    the body whose text it was compiled from, which is as long as some timeline holds that program — so the
    set is bounded by the frontier's own membership and by nothing this file decides. The store owns no body
    (dyn_body_intern), so there is nothing to walk and nothing to choose between. What a pager MAY do is drop
-   one: a parse is RE-DERIVABLE from the text the body is holding, which is CLAUDE.md §OOM's third category, so
-   shedding it converts storage into recomputation and truncates nothing — and that is the only shape a release here may ever take.
+   one: a parse is RE-DERIVABLE from the text the body is holding, so shedding it converts storage into
+   recomputation and truncates nothing — and that is the only shape a release here may ever take.
    NOTHING HERE DECIDES ANY WORK (§NO BOUNDS). No source is refused for having been parsed, no arm is chosen
    on the answer, and no program is skipped: the two arms of `dyn_body_parse_ref` differ only in whether the
    caller spends the parse again. A FAILED parse holds nothing, because its result is an exception and an
