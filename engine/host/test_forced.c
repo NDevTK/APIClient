@@ -10999,6 +10999,72 @@ TF_UNIT void wasm_compile_fork_selftest(JSContext *ctx)
     JS_SetFlowControlHooks(&TF_DIFF_NONE);
 }
 
+/* A fork shares the frame a running frame borrows its arguments from (quickjs.c's clone_deep_flow): a flow is
+   cloned at each of its rests under the preempt-always policy, and the original and the clone each finish, once
+   with each first. Each function borrows its object arguments from its caller's operand stack (h's, or the base's)
+   and, after a loop it rests in, writes one (f1), mints a cell over one with a closure (f2) or writes one through
+   a mapped `arguments` (f3); f4 rests inside forEach's machine, so its frame runs under the anchor. The arm that
+   runs on borrowing writes the frame both arms hold. Each arm answers what the unforked flow answers, 104. A
+   write into the shared frame answers alike (it moves one arm's reference into the other's slot), so the oracle
+   for that is the assert at the write (quickjs.c's TRAMP_ARGS_OWN). */
+static const char *TF_ARG_FORK_SRC =
+    "(function(){"
+    " function f1(a, b) { var s = 0; for (var i = 0; i < 3; i++) s += i;"
+    "   a = { v: a.v + s }; b = { v: b.v + a.v }; return a.v * 10 + b.v; }"
+    " function f2(a) { for (var i = 0; i < 3; i++) {} var g = function(){ return a.v; }; a = { v: a.v + 1 };"
+    "   return g(); }"
+    " function f3(a, b) { for (var i = 0; i < 3; i++) {} arguments[0] = { v: 7 }; return a.v + b.v; }"
+    " function f4(a) { [1, 2, 3].forEach(function(e) {}); a = { v: a.v + 1 }; return a.v; }"
+    " function h(x) { return f1(x, { v: 2 }) + f2(x) + f3(x, { v: 1 }) + f4(x); }"
+    " return h({ v: 1 }) + f1({ v: 1 }, { v: 2 }); })()";
+
+/* Resume `flow` to completion and release it, answering its value. */
+static int32_t tf_arg_fork_finish(JSContext *ctx, JSValue *flow)
+{
+    JSValue res = JS_UNDEFINED;
+    int32_t got = -3;
+    int r;
+
+    while ((r = JS_FlowResume(ctx, flow, &res)) != 0)
+        CHECK(r != JS_FLOW_DETACHED, "the argument-frame fork fixture's flow detached; it holds no top-level await");
+    CHECK(!JS_IsException(res), "the argument-frame fork fixture's program threw");
+    JS_ToInt32(ctx, &got, res);
+    JS_FreeValue(ctx, res);
+    JS_FlowFree(ctx, flow);
+    return got;
+}
+
+TF_UNIT void arg_frame_fork_selftest(JSContext *ctx)
+{
+    int total = 0, mach = 0;
+
+    CHECK(tf_step_diff_run(ctx, TF_ARG_FORK_SRC, "arg-fork", &TF_DIFF_FORCE, &total, &mach) == 104,
+          "the argument-frame fork fixture's unforked flow did not answer 104");
+    CHECKF(total > 12, "the argument-frame fork fixture rested %d times; each of its four loops rests per pass",
+           total);
+    for (int at = 1; at < total; at++) {
+        for (int first = 0; first < 2; first++) {
+            JSValue *flow, *arm;
+            JSValue res = JS_UNDEFINED;
+            int32_t got[2];
+
+            flow = JS_FlowNew(ctx, TF_ARG_FORK_SRC, strlen(TF_ARG_FORK_SRC), "arg-fork", 0);
+            CHECK(flow != NULL, "the argument-frame fork fixture could not create a flow");
+            for (int k = 0; k < at; k++)
+                CHECKF(JS_FlowResume(ctx, flow, &res) != 0, "the argument-frame fork fixture's flow ended at rest "
+                       "%d, before the rest %d its unforked run reaches", k, at);
+            arm = JS_FlowClone(ctx, flow);
+            CHECK(arm != NULL, "a flow parked inside the argument-frame fork fixture could not be cloned");
+            got[0] = tf_arg_fork_finish(ctx, first ? arm : flow);
+            got[1] = tf_arg_fork_finish(ctx, first ? flow : arm);
+            CHECKF(got[0] == 104 && got[1] == 104, "the argument-frame fork fixture forked at rest %d answered %d "
+                   "in the arm that ran first (the %s) and %d in the other; the unforked flow answers 104", at,
+                   (int)got[0], first ? "clone" : "original", (int)got[1]);
+        }
+    }
+    JS_SetFlowControlHooks(&TF_DIFF_NONE);
+}
+
 /* HTML §7.5.3's discard of a failed XML parse's partial tree rests per node. An ill-formed document (a root
    holding `pairs` `<i>`, each holding a `<b>`, closed by an end tag that matches nothing) is loaded one step at a
    time, and the most THREAD_WORK_DOM_WALK nodes any one step is charged is the same for 1,000 pairs and for 2,000,
@@ -54003,6 +54069,8 @@ int main(int argc, char **argv) {
     adopt_walk_selftest(ctx);
     /* JS API §5.1's compile is shared by a fork's two arms; needs the fixture's WebAssembly natives. */
     wasm_compile_fork_selftest(ctx);
+    /* A fork shares the frame a running top borrows its arguments from, and the top writes them after it. */
+    arg_frame_fork_selftest(ctx);
     /* HTML §7.5.3's discard of a failed XML parse's partial tree is charged and rests per node. */
     xml_discard_walk_selftest();
     /* HTML §4.12.5.1.16's ROUND TRIP, immediately after the union arms and for the same two reasons: it needs
