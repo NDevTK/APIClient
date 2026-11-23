@@ -2509,8 +2509,8 @@ static void park_pins(Flow *f)
    cross-session form. Each body and each cut is written once per document, before the first member's record that
    names it, keyed by its serial (a freed one's address is a later one's): `y<digest>,<decode record>,<text hex>`
    (the record of the reply decode that wrote the text, 0 for none), or for a body whose reply is still decoding
-   (HTML §8.1.4.2's decode, dyn_body_read_reply) `Y<hook>,<fallback label hex|->,<record>,<reply hex>`, the two in
-   one ordinal sequence, and `z<served>,<n>,<source hex>...`. A member's 'l' and 't' records follow its 'a' and name
+   (HTML §8.1.4.2 Fetching scripts' decode, dyn_body_read_reply) `Y<hook>,<fallback label hex|->,<record>,<reply
+   hex>`, the two in one ordinal sequence, and `z<served>,<n>,<source hex>...`. A member's 'l' and 't' records follow its 'a' and name
    them by document ordinal. Every name resolves in the resuming instance: a document by its name, a realm and an element by the
    seal's names, a body by its digest. A row the form cannot name is a gap of the member and writes no 'l'. */
 static ParkPtrMap g_park_bodies, g_park_cuts;
@@ -2614,8 +2614,8 @@ static JSContext *park_realm_of_serial(uint64_t serial)
 }
 
 /* A body whose reply is still decoding, as its 'Y' record: the reply's bytes, the hook and fallback its decode
-   began with (the fallback by its label, read only by the legacy hook) and the decode's record, which a reader
-   drives a body over the same bytes to (park_body_reply_read). */
+   began with (the fallback by its Encoding §4.2 Names and labels label, read only by the legacy hook) and the
+   decode's record, which a reader drives a body over the same bytes to (park_body_reply_read). */
 static void park_body_reply_rec(const DynBody *b)
 {
     size_t n;
