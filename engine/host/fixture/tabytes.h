@@ -24,7 +24,7 @@ static const char HTML_TABYTES[] =
     "var tbSp = new ArrayBuffer(2), tbSrc = new Uint8Array([3, 4]).buffer;"
     "tbSrc.constructor = { [Symbol.species]: function () { return tbSp; } };"
     "var tbCv = document.createElement('canvas'); tbCv.width = 1; tbCv.height = 1;"
-    "var tbCx = tbCv.getContext('2d'), tbId = tbCx.createImageData(1, 1); tbId.data[0] = 200; tbId.data[3] = 255;"
+    "var tbCx = tbCv.getContext('2d'), tbId = new ImageData(1, 1); tbId.data[0] = 200; tbId.data[3] = 255;"
     "var tbKeys = ''; for (var tbK in tbLut) tbKeys += tbK;"
     "fetch('/api/tb-forin?v=' + tbKeys);"
     "</script>"
