@@ -65,17 +65,6 @@ static int        g_ready;
 static JSValue    g_changes;
 static CookieJarProcessChanges g_process_changes;
 
-#if APICLIENT_DEV
-/* THE TWO-SIDED HALF OF "AN INSTANCE IS ONE ORIGIN". Nothing in the algorithms below needs an agent-level host:
-   every domain-match and every secure test is made against the REQUEST-URI the caller hands in, which is the
-   receiver document's own address. These exist only to assert that those request-URIs never disagree, because
-   a store shared by two hosts or two schemes would be one jar answering for two principals — and the report a
-   disagreement must produce is what to BUILD, not a number. Recorded at the first touch and compared at every
-   one after it; DEV-only in body as well as in verdict, since a release build cannot act on the answer. */
-static char *g_agent_host;
-static int   g_agent_secure = -1;
-#endif
-
 /* BORROWED — the store is the agent's and outlives every read of it, so nothing here takes a reference. */
 static JSValueConst cj_jar(void)
 {
@@ -256,29 +245,22 @@ static bool cj_secure_scheme(const UrlRecord *u)
     return secure_context_origin_potentially_trustworthy(u);
 }
 
-#if APICLIENT_DEV
+/* The store is one principal's: every domain-match and secure test below is made against the request-uri the
+   caller hands in, and an instance is one (browsing context group, origin), so that uri's host and https-ness are
+   the agent's origin's (core/url/origin.h's origin_agent). A disagreement is a document of a peer instance, whose
+   cookies are that instance's store's. An opaque agent origin states no host to compare. */
 static void cj_assert_one_principal(const UrlRecord *u)
 {
-    bool is_name;
-    char *host = cj_request_host(u, &is_name);
-    int secure = u->scheme && strcmp(u->scheme, "https") == 0;
+    const Origin *agent = origin_agent();
 
-    if (!g_agent_host) {
-        g_agent_host = host;
-        g_agent_secure = secure;
-        return;
-    }
-    DCHECK(strcmp(g_agent_host, host) == 0 && g_agent_secure == secure,
-           "one cookie store was reached from two different request-hosts or two different schemes — an "
-           "instance is one (browsing-context group, ORIGIN), so two principals mean this document belongs to a "
-           "PEER instance and its cookies are that instance's store's. BUILD the cross-instance read: §3.1.4's "
-           "getter suspends exactly as a cross-origin property read does, the instance holding that document "
-           "runs §5.8.3 over its own jar, and the flow resumes with the cookie-string");
-    free(host);
+    if (origin_is_opaque(agent)) return;
+    DCHECKF(url_host_equal(origin_host(agent), &u->host) &&
+                (strcmp(origin_scheme(agent), "https") == 0) == (u->scheme && strcmp(u->scheme, "https") == 0),
+            "the cookie store of the agent at %s was reached for a request-uri of scheme %s on another host or "
+            "scheme, a document of a peer instance; build the cross-instance read: the cookie getter suspends "
+            "as a cross-origin property read does, and the instance holding that document runs §5.8.3 over its "
+            "own jar", origin_serialized(agent), u->scheme ? u->scheme : "(none)");
 }
-#else
-#define cj_assert_one_principal(u) ((void)(u))
-#endif
 
 /* ---- the entry codec ---------------------------------------------------------------------------------------
  *
@@ -1334,9 +1316,6 @@ void cookie_jar_init(JSContext *ctx)
     agent_state_value("cookie_jar", &g_jar, "RFC 6265bis-22 §5.7's cookie store");
     agent_state_value("cookie_jar", &g_changes, "Cookie Store API §7.4's pending cookie-change set");
     agent_state_ptr("cookie_jar", &g_rt, "the runtime §5.7's store was allocated in");
-#if APICLIENT_DEV
-    agent_state_ptr("cookie_jar", &g_agent_host, "the agent host the dev-only same-host assertion compares");
-#endif
 }
 
 void cookie_jar_free(void)
@@ -1354,9 +1333,4 @@ void cookie_jar_free(void)
        really did make. */
     g_rt = NULL;
     g_ready = 0;
-#if APICLIENT_DEV
-    free(g_agent_host);
-    g_agent_host = NULL;
-    g_agent_secure = -1;
-#endif
 }
