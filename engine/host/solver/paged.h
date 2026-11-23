@@ -1,8 +1,7 @@
 /* An array of fixed-size elements indexed from 0, held as a tree of blocks of at most BUCKET_PAGE_BYTES each: the
  * leaves hold a power of two of elements, and above them each level is a block of BUCKET_PAGE child pointers, one
  * level added whenever the array outgrows the height it has. So an array sized by the frontier asks the allocator
- * only for page-sized blocks, which the allocator's page class answers from the pages freed before them
- * (solver/c_alloc.h), at every length; an element's
+ * only for page-sized blocks, which the free chunks a sale gives back can answer, at every length; an element's
  * address is stable for the array's life. A walk from the root costs one load per level. */
 #ifndef APICLIENT_SOLVER_PAGED_H
 #define APICLIENT_SOLVER_PAGED_H

@@ -2116,7 +2116,7 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
     int  rsites_n, ri;
     char *rsites_json;
     /* The C allocator under the JS heap, which JS_ComputeMemoryUsage cannot see (Lexbor arenas, COW deltas, every
-       other malloc): its running total, its page class's free pages, and its own reading checked against that total
+       other malloc): its running total, its free rest pages, and its own reading checked against that total
        (solver/c_alloc.h). A flat live total with a climbing arena is fragmentation, not a leak. `null` residue where
        no reading exists. */
     CAllocCensus ca;

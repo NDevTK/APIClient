@@ -23,8 +23,8 @@
 #include "check.h"   /* APICLIENT_PRINTF */
 
 /* The page a buffer is made of: the largest block a buffer asks the allocator for. It is solver/paged.h's
-   BUCKET_PAGE_BYTES (asserted in solver/paged.c), so a composition sized by the frontier asks only for blocks the
-   allocator's page class answers from the pages freed before them (solver/c_alloc.h). */
+   BUCKET_PAGE_BYTES (asserted in solver/c_alloc.c), so a composition sized by the frontier asks only for pages: a
+   JSON_BUF_AT_REST buffer's are the allocator's rest pages (solver/c_alloc.h), which the last composition freed. */
 #define JSON_BUF_PAGE ((size_t)4096)
 
 /* One page of a buffer's bytes. A chunk never ends inside a UTF-8 sequence and keeps one byte past its `n` for a
