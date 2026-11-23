@@ -194,7 +194,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 /* The scalars of a member's flow record that no other record carries, written whole by the cold tier (cold.c's 'u'
    record) as (type, field, least, greatest): its event loop's unit and step, its replies' and timers' readings,
    its compile, report and close-request state, its host-owed and paint marks, the provenance of its path, its
-   visits and address parks, and its first agent's work. A Flow scalar a same-build restore installs and no other record writes is a line here;
+   visits and address parks, its first agent's work, and its drive's claim, call and product count (its chain is
+   the 'o' records). A Flow scalar a same-build restore installs and no other record writes is a line here;
    the bounds are the values the field takes, so a record outside them is refused. */
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
@@ -206,7 +207,10 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) \
     X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
     X(uint64_t, agents[0].work, 0, INT64_MAX) X(int, route_reads_lo, 0, INT32_MAX) \
-    X(int, route_reads_hi, 0, INT32_MAX) X(int, route_slots_end, 0, INT32_MAX)
+    X(int, route_reads_hi, 0, INT32_MAX) X(int, route_slots_end, 0, INT32_MAX) \
+    X(int, orphan_claim_at, 0, INT32_MAX) X(int, orphan_want, 0, 1) X(int, orphan_seated, 0, 1) \
+    X(int, orphan_argc, 0, INT32_MAX) X(int, dispatch_due, 0, 1) X(int, call_pos, 0, INT32_MAX) \
+    X(int64_t, orphan_seen, 0, INT64_MAX)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads

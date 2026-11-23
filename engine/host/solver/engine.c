@@ -7981,6 +7981,12 @@ void engine_orphan_wait_seat(Flow *f, const uint64_t *hash, const uint32_t *doc,
     g_orphan_claims_closed = 0;
 }
 
+void engine_drive_restored(const Flow *f) {
+    DCHECK(f->resume_restored && f->orphan && f->orphan_chain_n > 0 && !flow_cold(f),
+           "a member that is not a resident restored drive was handed the routing latch");
+    if (f->orphan_want && JS_IsUndefined(f->orphan_claim_fn)) g_orphan_claims_closed = 0;
+}
+
 /* The call a driven orphan is: mints one concolic per declared parameter and one for the receiver, and returns the
  * flow base that calls `fn` with them. A parameter with no default has no value anywhere in the program (its caller
  * is what never ran), so a symbolic argument is the only honest one. A defaulted parameter is reached anyway: the

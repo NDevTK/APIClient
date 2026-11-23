@@ -816,6 +816,9 @@ void engine_join_route_owed(struct Flow *f, const uint32_t *docs, const int64_t 
    it left and the deepest program it started are this document's, raised into the row census (the deepest row
    left, the deepest program started) as ENGINE_LEAVE_ROW and the compile raise them for a cursor moved here. */
 void engine_rows_restored(const struct Flow *f);
+/* …and a drive the cold tier restored with a claim no body was handed yet opens the routing latch, so the body its
+   own run builds is handed to it (engine_orphan_born), as a sale's rebuild opens it. */
+void engine_drive_restored(const struct Flow *f);
 
 /* Inbound: a cross-agent operation (core/frame/remote_op.h) another instance's flow is parked on, routed here
    because this instance holds the document it names. It is attached to every live timeline, because one

@@ -818,8 +818,6 @@ static void park_orphan_hex(uint64_t hash, char out[17])
    reader of a round trip is actually asking. Counted at the WRITE, so it cannot disagree with the records. */
 static ColdParked g_parked_census;
 
-/* One 'o' record per member of `f`'s chain of drives, oldest first, which is the order a resumed claimant builds
-   their calls in. */
 /* The path's counters (flow.h's FlowPathCounters), one 'k' record written immediately after the flow's own record
    and bound to it by position as 'o' is: every counter in FLOW_PATH_COUNTERS' order, unsigned decimal. A rebuilt
    flow replays its path from the baseline and re-derives them, so the reader hands them to flow_resume_arm as the
@@ -973,6 +971,9 @@ static void park_rec_assumed(const Flow *f)
     g_parked_census.assumed++;
 }
 
+/* One 'o' record per member of `f`'s chain of drives, oldest first, which is the order a resumed claimant builds
+   their calls in: `o<locator>,<document name hex>,<act hex, or - for none>` (flow.h's `orphan_chain`,
+   `orphan_chain_doc`, `orphan_acts`). A replay reads the act from the body it is handed; a restore keeps it. */
 static void park_rec_orphan(const Flow *f)
 {
     char rec[17];
@@ -992,6 +993,9 @@ static void park_rec_orphan(const Flow *f)
         park_str(rec);
         park_str(",");
         park_hex(world_doc_name(f->orphan_chain_doc[k]));   /* the document the member's body belongs to */
+        park_str(",");
+        if (f->orphan_acts[k]) park_hex(f->orphan_acts[k]);   /* the act that calls it, which a restore keeps */
+        else park_str("-");
         g_parked_census.orphans++;   /* per record, since the next record's open checks the census */
     }
 }
@@ -2186,8 +2190,11 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
 }
 
 /* The member's heap slots: its chain's segments before its flow record, and its head after it ('p', naming its
-   nearest segment, `x` when that one is unwritten, and its entry count). Answers whether every slot entry it
-   stands on is written; `head` is the head record's bytes, the caller's to emit. */
+   nearest segment, `x` when that one is unwritten, and its entry count). The head's first PARK_HEAD_FIXED roots are
+   the function the member drives and the body its claim was handed (flow.h's `fn`, `orphan_claim_fn`), in the
+   head's write so a closure its delta also reaches is built once. Answers whether every slot entry it stands on is
+   written; `head` is the head record's bytes, the caller's to emit. */
+#define PARK_HEAD_FIXED 2
 static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *head_len, uint32_t *chain_id,
                             int *head_count)
 {
@@ -2202,12 +2209,20 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     *chain_id = 0;
     *head_count = 0;
     park_scripts_flush();
-    if (!d) return true;
+    DCHECK(f->orphan || (JS_IsUndefined(f->fn) && JS_IsUndefined(f->orphan_claim_fn)),
+           "a member that is no drive holds a function to drive — `fn` is written where a drive's call is built");
+    if (!d) {
+        if (!JS_IsUndefined(f->fn) || !JS_IsUndefined(f->orphan_claim_fn))
+            park_cross_kind(k, "record function headless");
+        return true;
+    }
     *head_count = cow_entry_count(d, NULL);
     top = cow_delta_chain(d);
     *chain_id = park_heap_chain(top, k);
     chain_ok = !top || !park_map_get(&g_park_chain_fail, top);
     if (top && !*chain_id) *chain_id = PARK_SEG_UNWRITABLE;
+    park_vals_put(&pv, JS_DupValue(pending_ctx(), f->fn));
+    park_vals_put(&pv, JS_DupValue(pending_ctx(), f->orphan_claim_fn));
     cow_slot_each(d, NULL, park_slot_roots, &pv);
     cow_state_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
     cow_map_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
@@ -2653,11 +2668,8 @@ static int park_jobs_kept(const Flow *f) { return flow_jobs_held(f) - flow_job_e
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
     if (f->user_acts_n || f->acts_asked_n) park_cross_kind(k, "record user acts");
-    if (!JS_IsUndefined(f->fn)) park_cross_kind(k, "record function");
-    if (!JS_IsUndefined(f->orphan_claim_fn)) park_cross_kind(k, "record orphan claim");
     if (park_jobs_kept(f)) park_cross_kind(k, "record jobs");
     if (f->in_compile) park_cross_kind(k, "record compile");
-    if (f->orphan) park_cross_kind(k, "record drive");
     if (f->cand_src) park_cross_kind(k, "record candidate");
 }
 
@@ -2913,18 +2925,17 @@ static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
     if (f->n_agents != 1) park_cross_kind(k, "agents");
     park_cross_record(f, k);
     {
-        JSValue vals[3 + 8];
+        JSValue vals[8];
         int n = 0;
         JSFlowGraphRoots gr;
         JSFlowGraph *g;
         char name[160], kind[176];
         uint32_t refs, n_gaps;
 
-        /* The pending register is not among them: park_register wrote it with the born names, and its gaps are
-           already the member's. A job queue is surveyed only while it keeps a job (park_jobs_kept), whose
-           `record jobs` gap already decides the member, so the verdict reads nothing the hand-back removes. */
-        vals[n++] = f->fn;
-        vals[n++] = f->orphan_claim_fn;
+        /* The pending register and the drive's functions are not among them: park_register and the head wrote
+           them with the born names, and their gaps are already the member's. A job queue is surveyed only while it
+           keeps a job (park_jobs_kept), whose `record jobs` gap already decides the member, so the verdict reads
+           nothing the hand-back removes. */
         for (int a = 0; park_jobs_kept(f) && a < f->n_agents && n < (int)(sizeof vals / sizeof vals[0]); a++)
             vals[n++] = f->agents[a].jobs;
         if (f->n_agents > 8) park_cross_kind(k, "agents");
@@ -3346,8 +3357,10 @@ void cold_park_flow(Flow *f)
                "through code that never took it");
         DCHECK(f->orphan_claim_at >= 1 || JS_IsUndefined(f->fn),
                "a drive that has built no call holds a function");
-        DCHECK(f->orphan_claim_at == 0 || f->orphan_chain[f->orphan_claim_at - 1] == f->orphan_hash,
-               "a drive's running body is not the last member of its chain whose call it built");
+        DCHECK(f->orphan_claim_at <= f->orphan_chain_n &&
+                   f->orphan_hash == (f->orphan_claim_at ? f->orphan_chain[f->orphan_claim_at - 1] : 0),
+               "a drive's running body is not the last member of its chain whose call it built, which is how a "
+               "restore names it");
         park_rec_orphan(f);
     }
     /* …AND WHICH SENDING TIMELINES THIS ONE IS IN, BEFORE THE MESSAGES IT STILL OWES, because the commitments
@@ -4016,6 +4029,7 @@ typedef struct ColdRestore {
     void *dec_blob, *pin_blob;
     CowDelta *head;
     JSValue reg;
+    JSValue fn, claim_fn;   /* the head's drive values (park_heap_slots), installed with it */
     uint8_t *standing;
     int standing_n, unread;
     int nr, ns, ne, *ra, *sl, *el;
@@ -4061,6 +4075,8 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     if (m->dom_head) dom_buf_free(m->dom_head, m->dom_n);   /* before its chain, as flow_release orders them */
     if (m->dom_base) dom_base_release(m->dom_base);
     JS_FreeValue(ctx, m->reg);
+    JS_FreeValue(ctx, m->fn);
+    JS_FreeValue(ctx, m->claim_fn);
     free(m->standing);
     free(m->rn); free(m->sn); free(m->en);
     free(m->ra); free(m->sl); free(m->el);
@@ -4074,7 +4090,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     free(m->src_at);
     free(m->src_occ); free(m->src_cut);
     memset(m, 0, sizeof *m);
-    m->reg = JS_UNDEFINED;
+    m->reg = m->fn = m->claim_fn = JS_UNDEFINED;
 }
 
 /* The delta an 'h' or 'p' record names, rebuilt from its roots (cow.h's cow_seg_cross_read) over the segment
@@ -4269,7 +4285,15 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         if (same) c->cross_identical++;
         else c->cross_differs++;
         free(again);
-        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, below, count, roots, n_roots, hs, m, c);
+        if (kind == 'h') park_delta_check(ctx, kind, below, count, roots, n_roots, hs, m, c);
+        if (kind == 'p') {
+            CHECK(n_roots >= PARK_HEAD_FIXED, "cold: a 'p' record holds fewer roots than its drive values");
+            park_delta_check(ctx, kind, below, count, roots + PARK_HEAD_FIXED, n_roots - PARK_HEAD_FIXED, hs, m, c);
+            if (m->head) {
+                m->fn = JS_DupValue(ctx, roots[0]);
+                m->claim_fn = JS_DupValue(ctx, roots[1]);
+            }
+        }
         if (kind == 'e' && n_roots == 1 && park_standing_same(roots[0], standing, standing_n)) c->standings_same++;
         else if (kind == 'e') { c->standings_differ++; same = false; }
         if (kind == 'e' && same) {
@@ -5258,9 +5282,11 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
     CHECK(m->unread == 0, "cold: a member with no gap holds a record this resume did not rebuild as it was written");
     CHECK(m->dec_blob != NULL, "cold: a started member's records hold no decision state");
     DCHECK(f->started && f->dyn_n == 0 && JS_IsUndefined(f->pending) && f->delta == NULL && flow_paid_n(f) == 0 &&
-               f->pin_blob == NULL && JS_IsUndefined(f->fn) && !f->orphan && f->cand_src == NULL &&
-               f->n_agents == 1 && !f->resume_armed && f->restore == NULL && f->dom == NULL && f->dom_base == NULL,
-           "a member was restored that its seed, a drive, a candidate or another arm already wrote");
+               f->pin_blob == NULL && JS_IsUndefined(f->fn) && f->orphan == (f->orphan_chain_n > 0) &&
+               f->cand_src == NULL && f->n_agents == 1 && !f->resume_armed && f->restore == NULL && f->dom == NULL &&
+               f->dom_base == NULL,
+           "a member was restored that its seed, a candidate or another arm already wrote, or a drive mark its 'o' "
+           "records did not lay");
     if (!JS_IsUndefined(m->reg)) {
         for (int k = 0, n = pending_count(m->reg); k < n; k++) {
             JSValue e = pending_entry(m->reg, k);
@@ -5291,6 +5317,13 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
     paint = f->paint_owed;
     park_scalars_put(f, m->scalars);
     CHECK(f->cur_agent < f->n_agents, "cold: a 'u' record selects an agent its member does not run");
+    /* A drive's claim and call are its scalars, and its locator names the last member whose call it built. */
+    CHECK(f->orphan ? f->orphan_claim_at <= f->orphan_chain_n &&
+                          f->orphan_want == (f->orphan_claim_at < f->orphan_chain_n) &&
+                          (!f->dispatch_due || (f->orphan_claim_at == f->orphan_chain_n && !f->orphan_seated))
+                    : !f->orphan_claim_at && !f->orphan_want && !f->orphan_seated && !f->dispatch_due,
+          "cold: a 'u' record's drive claim disagrees with its member's chain of 'o' records");
+    f->orphan_hash = f->orphan_claim_at ? f->orphan_chain[f->orphan_claim_at - 1] : 0;
     owed = f->owed != 0;
     f->owed = 0;
     if (paint) f->paint_owed = 1;   /* the newborn's mark flow_new laid when the host asks every world */
@@ -5315,7 +5348,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
     CHECK(keep != NULL, "cold: OOM keeping a restoring member's records on its stub");
     *keep = *m;
     memset(m, 0, sizeof *m);
-    m->reg = JS_UNDEFINED;
+    m->reg = m->fn = m->claim_fn = JS_UNDEFINED;
     f->restore = keep;
     flow_restore_stub(f);
     if (owed) flow_set_host_owed(f);
@@ -5330,9 +5363,19 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
     Flow *f = m->f;
 
     DCHECK(f->started && f->dyn_n == 0 && f->delta == NULL && f->pin_blob == NULL && flow_paid_n(f) == 0 &&
-               JS_IsUndefined(f->fn) && !f->orphan && f->cand_src == NULL && f->n_agents == 1 && !f->resume_armed &&
-               JS_IsUndefined(m->reg) && m->dec_blob == NULL,
+               JS_IsUndefined(f->fn) && JS_IsUndefined(f->orphan_claim_fn) && f->cand_src == NULL &&
+               f->n_agents == 1 && !f->resume_armed && JS_IsUndefined(m->reg) && m->dec_blob == NULL,
            "a restoring member was installed that its seed, a drive, a candidate or another arm already wrote");
+    /* The drive's function is the body of the last call it built, so it is held exactly when one was built. */
+    DCHECK(JS_IsUndefined(m->fn) == (f->orphan_claim_at == 0) &&
+               (JS_IsUndefined(m->fn) || JS_OrphanHash(ctx, m->fn) == f->orphan_hash) &&
+               (JS_IsUndefined(m->claim_fn) || (f->orphan_want && JS_OrphanHash(ctx, m->claim_fn) ==
+                                                                     f->orphan_chain[f->orphan_claim_at])),
+           "a restored drive's head holds a function its claim did not build, or a handed body its chain does not "
+           "wait for");
+    f->fn = m->fn;
+    f->orphan_claim_fn = m->claim_fn;
+    m->fn = m->claim_fn = JS_UNDEFINED;
     f->pin_blob = m->pin_blob ? m->pin_blob : concolic_pins_blob_empty();
     m->pin_blob = NULL;
     if (m->head) {
@@ -5398,6 +5441,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
     flow_resume_arm(f, &m->pc, true);
     f->pc = m->pc;
     engine_rows_restored(f);
+    if (f->orphan) engine_drive_restored(f);
     c->restored++;
     c->restored_parks += f->park_slots;
     park_member_free(ctx, m);
@@ -5487,7 +5531,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     ParkReplies replies = { 0 };
     /* The member whose records are being read, from its flow record to the next member's, and the parks the
        restored registers have renamed into this session's reply records. */
-    ParkMember m = { .reg = JS_UNDEFINED };
+    ParkMember m = { .reg = JS_UNDEFINED, .fn = JS_UNDEFINED, .claim_fn = JS_UNDEFINED };
     ParkPtrMap renamed = { 0 };
     /* The parked worlds the 'W' records named, and the next member's own parked world and gap set, read before its
        flow record. */
@@ -5924,7 +5968,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'o') {
             /* THE FUNCTION A DRIVEN ORPHAN WAS DRIVING, put back on the flow it belonged to — which is the flow
                written immediately before it, the same binding an unmade delivery uses and for the same reason.
-               THE FLOW IS NOT DRIVING IT YET, and cannot be: this document's own scripts have not run, so the
+               A REPLAYING MEMBER IS NOT DRIVING IT YET, and cannot be: its document's scripts have not run, so the
                closure does not exist in this heap at all. What is installed is the WAIT. The flow replays the
                document exactly as an 'f' does — which is what re-creates the closure and what consumes its
                recorded arms — and at the point its work runs out, which is the point the drive stood at in the
@@ -5943,16 +5987,20 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    "a park document holds an orphan locator before any flow — an 'o' record belongs to the flow "
                    "written immediately before it, so one at the head of the document names nothing and would "
                    "attach a drive to whichever flow happened to come next");
-            char *name;
+            char *name, *act = NULL;
+            const char *comma;
             uint32_t doc;
 
             DCHECK(end - q > 17 && q[16] == ',',
                    "a parked orphan locator is not sixteen hex digits and a document name — the name is fixed "
                    "width so a short one cannot be read as a valid name, so this document was not written by "
                    "this engine's park");
-            name = park_unhex(q + 17, end);
+            comma = memchr(q + 17, ',', (size_t)(end - (q + 17)));
+            CHECK(comma != NULL && comma + 1 < end, "cold: an 'o' record states no act field after its document");
+            name = park_unhex(q + 17, comma);
             doc = world_doc_intern(name);
             free(name);
+            if (!(comma + 2 == end && comma[1] == '-')) act = park_unhex(comma + 1, end);
             for (d = 0; d < 16; d++) {
                 int hv = park_hexval(q[d]);
                 DCHECK(hv >= 0,
@@ -5971,11 +6019,17 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             if (!last_flow->orphan) drives++;
             last_flow->orphan = 1;
             flow_observed_class_moved(last_flow);
-            last_flow->orphan_hash = 0;
-            last_flow->orphan_want = 1;
-            last_flow->orphan_claim_at = 0;
-            /* The act is read when the member's call is built; a repeated body is a listener driven again. */
-            flow_orphan_chain_push(last_flow, hash, NULL, doc, 1);
+            /* A restoring member's claim and call are its 'u' scalars, installed at its end (park_member_keep), and
+               it keeps each member's act. A replaying one waits for its first member's body and reads the act when
+               that call is built; a repeated body is a listener driven again. */
+            if (!m.restores) {
+                last_flow->orphan_hash = 0;
+                last_flow->orphan_want = 1;
+                last_flow->orphan_claim_at = 0;
+                free(act);
+                act = NULL;
+            }
+            flow_orphan_chain_push(last_flow, hash, act, doc, 1);
             c->orphans++;
         } else if (kind == 'j') {
             park_program(ctx, q, end, &programs, c);
