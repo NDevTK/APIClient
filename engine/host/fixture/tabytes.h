@@ -1,4 +1,4 @@
-/* THE TYPED-ARRAY BYTES DOCUMENT: element storage is an ArrayBuffer's bytes, captured per flow by the buffer's
+/* The typed-array bytes document: element storage is an ArrayBuffer's bytes, captured per flow by the buffer's
    byte entry, and read as ECMAScript §10.4.5.2 [[GetOwnProperty]] ( propertyKey )'s element descriptor.
    The baselines are minted before the first fork, so both `cfg.admin` arms share them. Each arm writes the
    shared bytes through different writers ([[Set]] and DataView in one; TypedArray.prototype.set,
