@@ -35,12 +35,12 @@ typedef struct {
    and stack below `__heap_base`. */
 void ram_limit_read(RamLimit *out, uint64_t heap_footprint);
 
-/* The platform refused to grow this instance's address space by `request` bytes, which the ceiling it states
-   allowed (a Chrome renderer's RLIMIT_DATA counts every private mapping in the process, so its wasm instances
-   meet it below their maximum linear memory). From then on ram_limit_read answers the address space mapped at the
-   last such refusal, or the larger size the platform has since let it reach, when that is below the stated
-   limit, with source RAM_LIMIT_GROWTH_REFUSED. A refusal the stated ceiling explains is no reading. Allocates
-   nothing, since it runs at the floor. */
+/* The platform refused to grow this instance's memory by `request` bytes, which the ceiling it states allowed (a
+   Chrome renderer's RLIMIT_DATA counts every private writable mapping in the process, so its wasm instances meet
+   it below their maximum linear memory). From then on ram_limit_read answers what the platform had granted at the
+   last such refusal (the wasm build's linear memory, natively the private writable mappings), or the more it has
+   granted since, when that leaves the heap less room than the stated limit, with source RAM_LIMIT_GROWTH_REFUSED.
+   A refusal the stated ceiling explains is no reading. Allocates nothing, since it runs at the floor. */
 void ram_limit_refused(uint64_t request);
 
 /* The sizes a refusal is read against, now, arming nothing: the address space mapped, the part of it resident,

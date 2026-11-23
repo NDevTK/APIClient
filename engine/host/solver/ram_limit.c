@@ -29,33 +29,35 @@ const char *ram_limit_source_json(RamLimitSource source)
     return "{\"none\":1}";
 }
 
-/* The address space mapped at the platform's last refusal of growth the stated ceiling allowed (ram_limit_refused),
-   0 before the first. */
+/* What the platform had granted at its last refusal of growth the stated ceiling allowed (ram_limit_refused), in
+   rl_granted's unit, 0 before the first. */
 static uint64_t g_rl_refused_at;
+
+/* What the platform has granted now, in the unit its refusal of growth below the stated ceiling is read in: the
+   wasm build's linear memory, or natively the private writable mappings (statm's data), which RLIMIT_DATA counts,
+   since a refusal RLIMIT_AS explains is no reading. Whether the stated ceiling explains a refusal of `request`. */
+static uint64_t rl_granted(void);
+static bool rl_ceiling_explains(uint64_t request);
 
 void ram_limit_refused(uint64_t request)
 {
-    RamSizes z;
-
-    ram_sizes_read(&z);
-    if (z.ceiling != 0 && (z.mapped > z.ceiling || request > z.ceiling - z.mapped)) return;
-    g_rl_refused_at = z.mapped;
+    if (!rl_ceiling_explains(request)) g_rl_refused_at = rl_granted();
 }
 
-/* The stated limit `out` lowered to the refusal reading, when one stands below it, with `nonheap` the part of the
-   address space mapped now (`mapped`) that no heap block uses. The platform has let the address space reach
-   `mapped` since the refusal, so the reading is at least that. */
-static void rl_refused_bound(RamLimit *out, uint64_t mapped, uint64_t nonheap)
+/* The stated limit `out` lowered to the refusal reading when that leaves the heap less room, with `granted` what
+   rl_granted answers now and `nonheap` the part of it no heap block uses. The platform has granted `granted` since
+   the refusal, so the reading is at least that. */
+static void rl_refused_bound(RamLimit *out, uint64_t granted, uint64_t nonheap)
 {
-    uint64_t at = mapped > g_rl_refused_at ? mapped : g_rl_refused_at;
+    uint64_t at = granted > g_rl_refused_at ? granted : g_rl_refused_at;
 
-    if (g_rl_refused_at == 0 || (out->source != RAM_LIMIT_NONE && at >= out->bytes)) return;
+    if (g_rl_refused_at == 0) return;
+    CHECK(nonheap < at, "the platform refused to grow an address space its non-heap part already fills, so no heap "
+                        "block could be allocated");
+    if (out->source != RAM_LIMIT_NONE && at - nonheap >= out->bytes - out->nonheap) return;
     out->source = RAM_LIMIT_GROWTH_REFUSED;
     out->bytes = at;
     out->nonheap = nonheap;
-    CHECK(out->nonheap < out->bytes,
-          "the platform refused to grow an address space its non-heap part already fills, so no heap block could "
-          "be allocated");
 }
 
 #if defined(__EMSCRIPTEN__)
@@ -71,7 +73,19 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
     out->ceiling = out->bytes;
     CHECK(out->nonheap < out->bytes,
           "the instance's static data and stack already fill its linear memory, so no heap block could be allocated");
-    rl_refused_bound(out, (uint64_t)emscripten_get_heap_size(), out->nonheap);
+    rl_refused_bound(out, rl_granted(), out->nonheap);
+}
+
+static uint64_t rl_granted(void)
+{
+    return (uint64_t)emscripten_get_heap_size();
+}
+
+static bool rl_ceiling_explains(uint64_t request)
+{
+    uint64_t now = rl_granted(), max = (uint64_t)emscripten_get_heap_max();
+
+    return now > max || request > max - now;
 }
 
 uint64_t ram_limit_host_ceiling(uint64_t bytes)
@@ -342,7 +356,23 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
         }
 #endif
     }
-    rl_refused_bound(out, sm.mapped, sm.mapped > heap_footprint ? sm.mapped - heap_footprint : 0);
+    rl_refused_bound(out, sm.data, sm.data > heap_footprint ? sm.data - heap_footprint : 0);
+}
+
+static uint64_t rl_granted(void)
+{
+    RlStatm sm;
+
+    rl_statm(&sm);
+    return sm.data;
+}
+
+static bool rl_ceiling_explains(uint64_t request)
+{
+    RamSizes z;
+
+    ram_sizes_read(&z);
+    return z.ceiling != 0 && (z.mapped > z.ceiling || request > z.ceiling - z.mapped);
 }
 
 #endif
