@@ -2697,7 +2697,7 @@ static int tree_steps_post_connection(JSContext *ctx, TreeStepBuf *b, JSStepHdr 
            element_post_connection_record above, so both DOM doors into §4.12.1.1's post-connection steps end
            at this one call and neither can run the page's code anywhere else. */
         html_script_prepare(dctx, el, /*parser_inserted*/false, &imm);
-        if (imm.text) {
+        if (html_script_immediate_owed(&imm)) {
             html_script_exec_begin(&b->exec, &imm);
             b->pcphase = TS_PC_EXECUTE;
             r = html_script_exec_run(dctx, &b->exec, h, JS_UNDEFINED, out_cb, out_argc);

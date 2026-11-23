@@ -43,7 +43,7 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
         return DOCUMENT_PARSE_ABORTED;
     }
     if (!document_load_ended(t->load)) {
-        ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
+        ScriptImmediate imm = SCRIPT_IMMEDIATE_EMPTY;
 
         /* "Perform a microtask checkpoint", then prepare: HTML §13.2.6.4.8's step 1 for a "script" end tag, whose
            condition (the execution context stack is empty) step_checkpoint_run asks, and HTML §14.2's end-tag step. It
@@ -52,7 +52,7 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
         if (document_load_at_script_end(t->load) && step_checkpoint_run(ctx, hdr) != 0)
             return DOCUMENT_PARSE_CHECKPOINT;
         document_load_step_to_script(ctx, t->load, &t->psnap, &t->pepoch, &imm);
-        if (imm.text) {
+        if (html_script_immediate_owed(&imm)) {
             html_script_exec_begin(&t->exec, &imm);
             return DOCUMENT_PARSE_PAUSED;
         }
@@ -125,7 +125,7 @@ typedef struct {
     X(ROOT_PARSE_ADOPT, "this timeline's arm of the open the host made on the baseline") \
     X(ROOT_PARSE_FILL, "HTML §7.5.2: fill the parser's input byte stream, one rest unit per entry, then §13.2.7") \
     X(ROOT_PARSE_RUN, "HTML §13.2.6.4.8 'The \"text\" insertion mode' (immediately execute the script element " \
-                      "the parser paused after)")
+                      "the parser paused after, or §13.2.7's execute the pending parsing-blocking scripts)")
 enum { ROOT_PARSE_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const ROOT_PARSE_STEPS[] = { ROOT_PARSE_STAGES(JS_STEP_STAGE_LABEL) NULL };
 

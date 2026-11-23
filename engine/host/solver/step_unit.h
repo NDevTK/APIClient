@@ -80,6 +80,12 @@
     X(RETIRE_MEASURED_CANDIDATE, "retire-a-candidate-its-measurement-emitted", ABOVE) \
     X(FORK_DECLINED_REQ,  "fork-over-a-declined-request", ABOVE)                  \
     X(FORK_REPLY_SUCCESS, "fork-the-success-of-a-reply-that-was-not-ok", ABOVE)   \
+    /* a parse parked on its pending parsing-blocking script: its reply clock    */ \
+    /* moves to the park's due point, the host owes the reply, or the zone      */ \
+    /* refused it (engine.c's NEXT_AWAIT_PARSER_SCRIPT)                         */ \
+    X(PARSER_SCRIPT_CLOCK_MOVE, "move-to-a-parsing-blocking-script-due-point", ABOVE) \
+    X(AWAIT_PARSER_SCRIPT, "await-a-parsing-blocking-script", ABOVE)              \
+    X(AWAIT_PARSER_SCRIPT_DECLINED, "await-a-refused-parsing-blocking-script", ABOVE) \
     X(RESUME_PARKED,      "resume-parked-continuation", ABOVE)                    \
     X(LINK_CONNECTED,     "link-connected-time", ABOVE)                           \
     X(PARSE_END,          "the-end-readiness-interactive", ABOVE)                 \

@@ -149,7 +149,17 @@ typedef struct {
     size_t             text_n;
     lxb_dom_element_t *el;
     ScriptType         type;   /* CLASSIC or IMPORTMAP — step 6's two arms with no position; NONE when empty */
+    /* The parser document's pending parsing-blocking script instead of inline text (step 35's last arm): its
+       encoding-parsed address (owned, NULL for inline text) and the park its fetch took
+       (engine_park_parser_script). The parser executes it once its result is ready (HTML §13.2.7's "execute the
+       pending parsing-blocking scripts"), so it is reported as the inline run is. */
+    char              *url;
+    int64_t            slot;
 } ScriptImmediate;
+#define SCRIPT_IMMEDIATE_EMPTY { NULL, 0, NULL, SCRIPT_TYPE_NONE, NULL, 0 }
+
+/* Whether the report names a script the parser executes before its next input character. */
+static inline bool html_script_immediate_owed(const ScriptImmediate *imm) { return imm->el != NULL; }
 
 /* Release what a report owns and leave it empty. Idempotent, so a caller that has already handed the text to
    the execution below may still call it. */
@@ -198,6 +208,11 @@ typedef struct {
     size_t              text_n;
     lxb_dom_element_t  *el;
     ScriptType          type;    /* step 6's arm: CLASSIC runs the program, IMPORTMAP registers the map */
+    /* A pending parsing-blocking script's: its address as a String (the created script's base URL), its park,
+       and the decoded body between the reply and the compile; undefined, 0 and NULL for inline text. */
+    JSValue             url;
+    int64_t             slot;
+    struct DynBody     *body;
     uint8_t             stage;   /* SX_* in html_script.c — which step of "execute the script element" */
     uint8_t             phase;   /* step_call_run's own cursor */
     JSValue             cb[SCRIPT_EXEC_CB_SLOTS];

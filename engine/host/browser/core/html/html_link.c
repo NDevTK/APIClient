@@ -2013,9 +2013,7 @@ static void link_stylesheet(JSContext *ctx, lxb_dom_element_t *el, bool by_parse
        render-blocking, then block rendering on el." A link of this type is implicitly potentially
        render-blocking when its node document's parser created it; the parser's own act stands at el. */
     if (link_parser_created(ctx, wrap) && link_media_matches(ctx, el))
-        render_blocking_block(el, by_parser ? lxb_dom_interface_node(el)
-                                            : render_blocking_parse_position(document_realm_of(
-                                                  lxb_dom_interface_node(el))));
+        render_blocking_block(el, by_parser ? lxb_dom_interface_node(el) : NULL);
     link_fetch_request(ctx, el, wrap, abs, "style", CSP_PARSER_METADATA_EMPTY,
                        cors_potential_request_credentials(cors_settings_attribute_state(el)),
                        cors_potential_request_mode(cors_settings_attribute_state(el)),

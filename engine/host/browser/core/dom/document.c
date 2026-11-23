@@ -3116,8 +3116,8 @@ static bool document_parse_ended(JSContext *realm)
            (!document_load_parser_standing(realm) && !document_open_stream_standing(realm, d->doc_obj));
 }
 
-/* The first document of this agent, in tree order, whose parse has ended with its readiness still "loading" and
-   no script row holding a parse position: §13.2.7 step 4 is owed to it. NULL when none. A read. */
+/* The first document of this agent, in tree order, whose parse has ended with its readiness still "loading":
+   §13.2.7 step 4 is owed to it. NULL when none. A read. */
 static JSContext *document_parse_end_owed(JSContext *ctx)
 {
     JSValue docs = navigable_tree_order(ctx), len;
@@ -3131,8 +3131,7 @@ static JSContext *document_parse_end_owed(JSContext *ctx)
         JSValue proxy = JS_GetPropertyUint32(ctx, docs, i);
         JSContext *realm = window_proxy_realm(ctx, proxy);
 
-        if (document_readiness(realm) == 0 && document_parse_ended(realm) &&
-            engine_document_parse_position(document_doc(realm)) == NULL)
+        if (document_readiness(realm) == 0 && document_parse_ended(realm))
             owed = realm;
         JS_FreeValue(ctx, proxy);
     }

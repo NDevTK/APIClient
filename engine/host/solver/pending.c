@@ -526,8 +526,11 @@ int pending_blocked(JSValueConst reg) { return pend_rv_owed(reg, PEND_RV_SYNC) >
    the answer away from it. */
 static int pend_deliverable(JSValueConst e)
 {
+    int kind = (int)pending_get_int(e, PEND_KIND);
+
+    /* A parsing-blocking script's reply is taken by the parse task that waits on it, never delivered. */
     return pending_get_int(e, PEND_HAVE_VALUE) != 0 && pending_get_int(e, PEND_DUE) == 0 &&
-           (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ || pending_get_int(e, PEND_ASYNC));
+           kind != FLOW_PENDING_PARSER_SCRIPT && (kind != FLOW_PENDING_HOSTREQ || pending_get_int(e, PEND_ASYNC));
 }
 
 /* WHICH ENTRY THE NEXT DELIVERY WILL TAKE — the ONE answer to that question in this engine, and the reason it
@@ -860,7 +863,7 @@ int pending_prov_compose(int kind, int path_forced, int parser_inserted)
            "\"Processing model\" makes it a BOOLEAN read off the element's `parser document`, and every "
            "caller states it from a `bool` of its own, so a third value is a caller that computed this "
            "somewhere else");
-    DCHECK(kind >= FLOW_PENDING_RESOLVE && kind <= FLOW_PENDING_BODY,
+    DCHECK(kind >= FLOW_PENDING_RESOLVE && kind <= FLOW_PENDING_PARSER_SCRIPT,
            "a park stated a kind this register does not define — the provenance's asserts name it, so an "
            "unknown kind is a caller this register has no entry for");
     /* A PARSER INSERTS `script` ELEMENTS AND NOTHING ELSE THIS REGISTER PARKS ON. §4.12.1.1 gives the flag to
@@ -869,7 +872,8 @@ int pending_prov_compose(int kind, int path_forced, int parser_inserted)
        algorithm's subresource are made by RUNNING CODE by construction. Asserted here rather than left to the
        call sites, because it is the one thing that could make a caller's `parser_inserted` a lie the grade
        would then report as `observed`. */
-    DCHECKF(!parser_inserted || kind == FLOW_PENDING_DOCSCRIPT || kind == FLOW_PENDING_SCRIPT,
+    DCHECKF(!parser_inserted || kind == FLOW_PENDING_DOCSCRIPT || kind == FLOW_PENDING_SCRIPT ||
+            kind == FLOW_PENDING_PARSER_SCRIPT,
             "a park of kind %d states that a parser inserted the element it is for — HTML §4.12.1.1 gives "
             "the "
             "`parser document` to `script` elements only, and this register's other kinds are parks no "
@@ -892,6 +896,7 @@ int pending_kind_is_program(int kind)
        promise with the SOURCE TEXT the compiler is handed. */
     case FLOW_PENDING_SCRIPT:
     case FLOW_PENDING_DOCSCRIPT:
+    case FLOW_PENDING_PARSER_SCRIPT:
     case FLOW_PENDING_MODULE:
         return 1;
     /* And the three that are not. A `fetch()` hands the page a Response; a synchronous cross-document read

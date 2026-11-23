@@ -25,6 +25,10 @@
 #include "core/idl_args.h"       /* the `async` attribute's setter, declared like every other IDL member's */
 #include "core/infra_json.h"   /* an import map's parse is Infra §6's call of %JSON.parse% */
 #include "core/loader/import_map.h"   /* HTML §8.1.5.3, "execute the script element"'s `importmap` arm */
+#include "core/loader/script_fetch.h"   /* §8.1.4.2 "fetch a classic script"'s ok-status test on a reply */
+#include "core/fetch/fetch.h"   /* the reply record a parsing-blocking script's park answers with */
+#include "solver/dyn_body.h"   /* the decoded source a parsing-blocking script is compiled from */
+#include <math.h>   /* INFINITY: a parsing-blocking script's suspension has no timeout */
 #include "core/url/url.h"        /* HTML §4.12.1.1's "encoding-parsing a URL given src, relative to el's node document" */
 #include "core/loader/document_scripts.h"   /* HTML §4.12.1.1's type-string steps, asked ONCE for both halves */
 #include "core/html/html_script.h"
@@ -463,7 +467,7 @@ void html_script_install(JSContext *ctx, JSValueConst proto)
    stands nowhere near one. The children changed steps below no longer come through here at all: they record. */
 static void script_post_connection(JSContext *ctx, lxb_dom_element_t *el, ScriptImmediate *imm)
 {
-    imm->text = NULL; imm->text_n = 0; imm->el = NULL; imm->type = SCRIPT_TYPE_NONE;
+    *imm = (ScriptImmediate)SCRIPT_IMMEDIATE_EMPTY;
     /* "The HTML element post-connection steps only run when the inserted element is still CONNECTED" — a
        script mutated while detached prepares when it is inserted, through the insertion half, and preparing it
        here as well would run one element's code twice. */
@@ -536,7 +540,7 @@ void html_script_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
                change steps saw a non-null value — which is the attribute already written, since §4.9's
                attribute change steps run after the write. So an element standing at step 36 here would be one
                that arrived without the attribute it was told about. */
-            DCHECK(imm.text == NULL,
+            DCHECK(!html_script_immediate_owed(&imm),
                    "§4.12.1.1's `src` attribute change steps prepared a script that owes step 36's immediate "
                    "execution — step 36 is reached only past step 35's \"el has a src attribute\", and this "
                    "door is entered only when that attribute was just set, so the element and the attribute "
@@ -658,7 +662,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
     DCHECK(imm != NULL, "§4.12.1.1 was prepared with nowhere to report step 36 — the record is mandatory because "
                         "the one destination it names is a nested run, and a caller with nowhere to put it is "
                         "a caller that would silently drop the page's own code");
-    imm->text = NULL; imm->text_n = 0; imm->el = NULL; imm->type = SCRIPT_TYPE_NONE;
+    *imm = (ScriptImmediate)SCRIPT_IMMEDIATE_EMPTY;
     if (!html_script_is(n)) return;
     /* HTML §4.12.1.1's `parser document`, RECORDED BEFORE STEP 1 AND THEREFORE ON EVERY PATH THROUGH THESE STEPS.
        The caller states it and this is the only place it is written. It goes ahead of step 1 rather than
@@ -950,23 +954,30 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
            not, and reaches the ordered list below when the `async` IDL setter cleared `force async` on an
            element no parser touched. */
         if (sched == SCRIPT_SCHED_ASAP) engine_pending_script_url(ctx, u, st, el, parser_inserted);
-        else {
-            /* …AND THE THREE ORDERED DESTINATIONS ARE ONE DESTINATION HERE, WHICH IS A STATEMENT ABOUT THIS
-               ENGINE'S ONE SEQUENCE AND NOT A COLLAPSE OF THREE SPEC STEPS INTO ONE. §4.12.1.1's `list of scripts
-               that will execute in order as soon as possible`, its `list of scripts that will execute when the
-               document has finished parsing` and its `pending parsing-blocking script` differ in WHEN §13.2.7
-               "The end" drains them relative to the document's OWN scripts — and a script reaching this line
-               was prepared while a flow is standing past every one of those, so all three name the same place:
-               the position this element holds against the other programs the flow has yet to run. That is what
-               engine_queue_docscript_url is (solver/engine.h: the element takes the slot and the flow stops
-               there until the reply fills it).
-               Named residual. Not covered: §13.2.6.4.8 pauses the tokenizer on a pending parsing-blocking
-               script; a write or a child navigable's load here tokenizes on, so the element runs after the
-               document's later inline scripts. Next diff builds: this destination pausing the parse as the
-               inline arm does, the driver's run stage awaiting the reply. Absence shows as: an inline script
-               calling what an earlier parser-blocking `<script src>` defines throws a ReferenceError. */
-            DCHECK(sched == SCRIPT_SCHED_IN_ORDER_ASAP || sched == SCRIPT_SCHED_PARSER_BLOCKING ||
-                   sched == SCRIPT_SCHED_WHEN_PARSED,
+        else if (sched == SCRIPT_SCHED_PARSER_BLOCKING) {
+            /* Step 35's last arm, "Set el's parser document's pending parsing-blocking script to el": the parser
+               that prepared it executes it once its result is ready (HTML §13.2.7's "execute the pending
+               parsing-blocking scripts"), before its next input character, so it is reported to that parser as
+               the inline run is and its fetch (step 33) is parked for it here.
+               Named residual. Not covered: the arm's "Block rendering on el" and "execute the script element"
+               step 3's unblock. Next diff builds: both through core/dom/render_blocking.h at this arm and at
+               the execution. Absence shows as: a rendering opportunity painting the document while a
+               parser-blocking script's fetch is outstanding. */
+            DCHECK(parser_inserted && st == SCRIPT_TYPE_CLASSIC,
+                   "a script that is not a parser-inserted classic script was scheduled as its parser document's "
+                   "pending parsing-blocking script — step 35 reaches that arm only past `defer`, `module` and "
+                   "\"not parser-inserted\"");
+            imm->slot = engine_park_parser_script(ctx, u, el);
+            imm->url = u;
+            imm->el = el;
+            imm->type = SCRIPT_TYPE_CLASSIC;
+            return;
+        } else {
+            /* The list of scripts that will execute in order as soon as possible and the list of scripts that
+               will execute when the document has finished parsing hold their elements in order and run after
+               the code standing in this flow: a row of the flow's sequence holds that position, and the flow
+               stops at it until the reply fills it (solver/engine.h's engine_queue_docscript_url). */
+            DCHECK(sched == SCRIPT_SCHED_IN_ORDER_ASAP || sched == SCRIPT_SCHED_WHEN_PARSED,
                    "an external script was scheduled somewhere other than the four destinations §4.12.1.1 has "
                    "for one — the fifth is `immediately execute the script element`, which the standard "
                    "reaches only for what falls past \"if el's type is `classic` and el has a src attribute\", "
@@ -1115,7 +1126,8 @@ void html_script_parser_prepare(lxb_dom_node_t *script, ScriptImmediate *imm)
        so moving it into a live document ran it — the launder a browser's step ordering forbids.
        A DOCUMENT NO REALM HAS EVER REACHED still returns, for html_script_end_of_file's reason and not for
        step 18's: there is no wrapper to write the flag on, and nothing can read it either. */
-    DCHECK(imm != NULL && imm->text == NULL, "a parser's script preparation was handed a report that is full");
+    DCHECK(imm != NULL && !html_script_immediate_owed(imm),
+           "a parser's script preparation was handed a report that is full");
     ctx = document_realm_of(script);
     if (!ctx) return;
     /* §13.2.6.4.4 'The "in head" insertion mode' sets the element's force async to false at its creation (HTML
@@ -1133,7 +1145,7 @@ void html_script_parser_prepare(lxb_dom_node_t *script, ScriptImmediate *imm)
 
 void html_script_parser_inserted(lxb_dom_node_t *script)
 {
-    ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
+    ScriptImmediate imm = SCRIPT_IMMEDIATE_EMPTY;
 
     html_script_parser_prepare(script, &imm);
     /* …and its last step, "immediately execute the script element el, even if other scripts are already
@@ -1142,7 +1154,7 @@ void html_script_parser_inserted(lxb_dom_node_t *script)
        with no flow base, so the parse pauses after this end tag and its caller runs the report before writing
        the rest (html_parse_document_write_to_script); the run is the request element.c's tree-steps machine
        makes for an inserted script. */
-    if (imm.text) html_parse_pause_at_script(script, &imm);
+    if (html_script_immediate_owed(&imm)) html_parse_pause_at_script(script, &imm);
 }
 
 /* ---- HTML §4.12.1.1's STEP 36, AND THE "execute the script element" IT REACHES ------------------------------
@@ -1153,16 +1165,16 @@ void html_script_immediate_free(ScriptImmediate *imm)
 {
     DCHECK(imm != NULL, "a §4.12.1.1 step 36 report was released through a null record");
     free(imm->text);
-    imm->text = NULL;
-    imm->text_n = 0;
-    imm->el = NULL;
-    imm->type = SCRIPT_TYPE_NONE;
+    free(imm->url);
+    *imm = (ScriptImmediate)SCRIPT_IMMEDIATE_EMPTY;
 }
 
 /* WHICH STEP OF "execute the script element" THE STATE IS AT. Declared rather than numbered ad hoc, because a
    cross-session resume reads this byte and a private numbering says nothing about the algorithm. */
 enum {
     SX_IDLE = 0,   /* nothing owed — the state a driving machine's buffer is built in and returns to */
+    SX_FETCH,      /* a pending parsing-blocking script's result is not ready: its park has not landed */
+    SX_DECODE,     /* its reply is in: HTML §8.1.4.2 "Fetching scripts"' classic decode, across rests */
     SX_RUN,        /* step 6's classic arm: the program is compiled, the bracket is open, the run is in flight */
     SX_IMPORTMAP,  /* step 6's importmap arm: the map's text is being parsed by a call of %JSON.parse% */
     SX_REPORT,     /* §8.1.4.4 "Calling scripts" step 8's third bullet, INSIDE the bracket step 4 will close */
@@ -1175,6 +1187,9 @@ void html_script_exec_init(ScriptExec *x)
     x->text_n = 0;
     x->el = NULL;
     x->type = SCRIPT_TYPE_NONE;
+    x->url = JS_UNDEFINED;
+    x->slot = 0;
+    x->body = NULL;
     x->stage = SX_IDLE;
     x->phase = 0;
     for (int k = 0; k < SCRIPT_EXEC_CB_SLOTS; k++) x->cb[k] = JS_UNDEFINED;
@@ -1193,18 +1208,31 @@ void html_script_exec_begin(ScriptExec *x, ScriptImmediate *imm)
            "a second §4.12.1.1 step 36 run was begun on a state that is still executing one — a machine holds "
            "one nested program at a time, and adopting another would drop whichever of the two the state stops "
            "naming, with §3.1.7's currentScript left holding its element");
-    DCHECK(imm->text != NULL && imm->el != NULL,
-           "§4.12.1.1 step 36's run was begun on an EMPTY report — an empty record is the positive statement "
-           "that this preparation owed no nested run, so beginning one means the caller did not look");
+    DCHECK(html_script_immediate_owed(imm) && (imm->text != NULL) != (imm->url != NULL),
+           "§4.12.1.1 step 36's run was begun on an EMPTY report, or on one holding both inline text and a "
+           "pending parsing-blocking script's address — an empty record is the positive statement that this "
+           "preparation owed no nested run, so beginning one means the caller did not look");
     DCHECK(imm->type == SCRIPT_TYPE_CLASSIC || imm->type == SCRIPT_TYPE_IMPORTMAP,
            "§4.12.1.1 step 36's report names a type \"execute the script element\" has no nested arm for — "
            "a module takes a position in the sequence instead");
+    DCHECK(imm->url == NULL || (imm->type == SCRIPT_TYPE_CLASSIC && imm->slot > 0),
+           "a pending parsing-blocking script was reported with no park or as an import map");
     x->text = imm->text;
     x->text_n = imm->text_n;
     x->el = imm->el;
     x->type = imm->type;
-    imm->text = NULL; imm->text_n = 0; imm->el = NULL; imm->type = SCRIPT_TYPE_NONE;
-    x->stage = SX_RUN;
+    if (imm->url) {
+        JSContext *ctx = document_realm_of(lxb_dom_interface_node(imm->el));
+
+        DCHECK(ctx != NULL, "a pending parsing-blocking script's element has no realm — its preparation parked "
+                            "its fetch in that realm");
+        x->url = JS_NewString(ctx, imm->url);
+        CHECK(!JS_IsException(x->url), "HTML §13.2.7: OOM holding a parsing-blocking script's address");
+        x->slot = imm->slot;
+        free(imm->url);
+    }
+    x->stage = imm->url ? SX_FETCH : SX_RUN;
+    *imm = (ScriptImmediate)SCRIPT_IMMEDIATE_EMPTY;
 }
 
 void html_script_exec_visit(JSContext *ctx, ScriptExec *x, JSStepVisit *v)
@@ -1219,6 +1247,8 @@ void html_script_exec_visit(JSContext *ctx, ScriptExec *x, JSStepVisit *v)
            "the same leg it reads it, so a buffer alive here has crossed a rest point that would hand one "
            "allocation to two forked arms");
     for (int k = 0; k < SCRIPT_EXEC_CB_SLOTS; k++) v->val(ctx, &x->cb[k]);
+    v->val(ctx, &x->url);
+    if (x->body) v->tree(ctx, (void **)&x->body, NULL, 0, &engine_dyn_body_step_ops);
     script_compile_visit(ctx, &x->sc, v);
     v->val(ctx, &x->old);
     v->val(ctx, &x->exc);
@@ -1236,11 +1266,26 @@ void html_script_exec_release(JSContext *ctx, ScriptExec *x)
    attribute to oldCurrentScript" — and the end of the algorithm. Reached from the normal completion and from
    the report of an abrupt one alike, because §8.1.4.4 "Calling scripts" step 8's third bullet is INSIDE "run
    the classic script", which is step 6's third sub-step: the report happens while the bracket is still open. */
+static void script_exec_idle(JSContext *ctx, ScriptExec *x)
+{
+    DCHECK(JS_IsUndefined(x->old) && x->body == NULL,
+           "\"execute the script element\" went idle holding an open bracket or a decoded body");
+    JS_FreeValue(ctx, x->url);
+    x->url = JS_UNDEFINED;
+    x->slot = 0;
+    x->el = NULL;
+    x->type = SCRIPT_TYPE_NONE;
+    x->stage = SX_IDLE;
+}
+
 static void script_exec_finish(JSContext *ctx, ScriptExec *x)
 {
     /* Only the classic arm opened the bracket. */
     if (x->type == SCRIPT_TYPE_CLASSIC) document_current_script_restore(ctx, x->el, x->old);
     x->old = JS_UNDEFINED;
+    JS_FreeValue(ctx, x->url);
+    x->url = JS_UNDEFINED;
+    x->slot = 0;
     x->el = NULL;
     x->type = SCRIPT_TYPE_NONE;
     x->stage = SX_IDLE;
@@ -1262,6 +1307,63 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
     if (x->stage == SX_CLEANUP) {
         DCHECK(JS_IsUndefined(in), "\"execute the script element\" resumed from its checkpoint carrying a value");
         goto cleanup;
+    }
+    /* HTML §13.2.7's "execute the pending parsing-blocking scripts", for the one script a parser holds: "If
+       parser's Document has a style sheet that is blocking scripts or the script's ready to be parser-executed
+       is false, then spin the event loop until …", and its result is ready when its fetch's reply has arrived
+       (§8.1.4.2 "fetch a classic script"). The wait is a suspension the flow lifts when the park lands
+       (solver/engine.h's engine_parser_script_take); this engine loads no style sheet that blocks scripts. */
+    if (x->stage == SX_FETCH) {
+        JSValue reply;
+        int taken;
+
+        DCHECK(JS_IsUndefined(in), "a parsing-blocking script's wait was re-entered carrying a value");
+        taken = engine_parser_script_take(ctx, x->slot, &reply);
+        if (taken == 0) {
+            JSValue rec = JS_NewSuspension(ctx, INFINITY);
+
+            r = step_suspend_run(ctx, hdr, rec);
+            JS_FreeValue(ctx, rec);
+            return r;
+        }
+        /* "If parser's aborted is true: … Return." HTML §7.5.11 "Aborting a document load" step 2 cancelled the
+           fetch with the parser, so nothing runs. */
+        if (taken < 0) {
+            script_exec_idle(ctx, x);
+            return 0;
+        }
+        /* §8.1.4.2 "fetch a classic script" step 5.2's null result, and "execute the script element" step 4: "If
+           el's result is null, then fire an event named error at el, and return."
+           Named residual. Not covered: step 4 fires synchronously, and this queues an element task (the row
+           arm's narrowing, solver/engine.c's NEXT_SCRIPT_LOAD_FAILED). Next diff builds: the fire as this
+           machine's request. Absence shows as: the parser's next inline script running before the failed
+           script's `onerror`, where a browser runs `onerror` first. */
+        if (JS_IsNull(reply) || !script_fetch_status_ok(fetch_reply_status(ctx, reply))) {
+            JS_FreeValue(ctx, reply);
+            html_script_queue_error(ctx, x->el);
+            script_exec_idle(ctx, x);
+            return 0;
+        }
+        x->body = engine_classic_script_source(ctx, reply, ctx);
+        JS_FreeValue(ctx, reply);
+        CHECK(x->body != NULL, "HTML §8.1.4.2: OOM holding a parsing-blocking script's source");
+        x->stage = SX_DECODE;
+    }
+    if (x->stage == SX_DECODE) {
+        const char *base;
+
+        if (!engine_classic_script_decode(x->body))
+            return JS_STEP_YIELD;
+        /* §8.1.4.2's created script is named by the response's URL, which a relative `import()` inside it
+           resolves against. */
+        base = JS_ToCString(ctx, x->url);
+        CHECK(base != NULL, "HTML §8.1.4.2: OOM reading a parsing-blocking script's address");
+        script_compile_begin(ctx, &x->sc, dyn_body_text(x->body), dyn_body_len(x->body), base);
+        JS_FreeCString(ctx, base);
+        dyn_body_unref(x->body);
+        x->body = NULL;
+        x->stage = SX_RUN;
+        x->phase = 0;
     }
     if (x->stage == SX_RUN) {
         JSValue out = JS_UNDEFINED;
@@ -1331,7 +1433,7 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
             x->text_n = 0;
         compile:
             /* The parse rests where the scheduler asks, and this stage is re-entered to continue it. */
-            r = script_compile_run(ctx, &x->sc, JS_EVAL_FLAG_INLINE_SCRIPT, &prog);
+            r = script_compile_run(ctx, &x->sc, JS_IsString(x->url) ? 0 : JS_EVAL_FLAG_INLINE_SCRIPT, &prog);
             if (r)
                 return r;
             /* STEP 6's CLASSIC ARM, STEPS 1-2 — "let oldCurrentScript be the value to which document's

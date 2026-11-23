@@ -4,8 +4,9 @@
  *
  * One fill is one rest unit of a §7.4.5 load (core/loader/document_load.h). A fill stops before a `script`
  * element's preparation, and the next fill begins with the microtask checkpoint the parser owes there; a fill
- * stops after a `script` end tag whose preparation owes §13.2.6.4.8's immediate execution, and the driver runs
- * that script before the next fill. The last fill and §13.2.7 "The end"'s EOF are one item, so no arm rests between them holding a token the
+ * stops after a `script` end tag whose preparation owes §13.2.6.4.8's immediate execution or made the Document's
+ * pending parsing-blocking script, and the driver runs that script before the next fill, waiting for the latter's
+ * fetch (HTML §13.2.7's "execute the pending parsing-blocking scripts"). The last fill and §13.2.7 "The end"'s EOF are one item, so no arm rests between them holding a token the
  * input ended inside. The two drivers are core/frame/navigable.c's §7.4 step 14 job, which opens the load at the
  * response, and the host-load job below, whose load the host opened on the baseline. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LOADER_DOCUMENT_PARSE_TASK_H

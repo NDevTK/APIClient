@@ -246,7 +246,8 @@ void document_load_arm_open(JSContext *ctx, DocumentLoad *load, JSValue *snap, u
 void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch,
                                   ScriptImmediate *script)
 {
-    DCHECK(load != NULL && script != NULL && script->text == NULL, "a load's pausable step was handed no report");
+    DCHECK(load != NULL && script != NULL && !html_script_immediate_owed(script),
+           "a load's pausable step was handed no report");
     DCHECK(!document_load_ended(load), "a load was stepped after its fill ended; document_load_ended is the test");
     if (load->arm == DOC_LOAD_XML) {
         xml_document_load_step_to_script(load->u.xml, script);   /* HTML §14.2's preparation at an end tag */

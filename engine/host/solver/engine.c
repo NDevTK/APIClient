@@ -1000,8 +1000,8 @@ void engine_pending_resource_url(JSContext *ctx, JSValueConst deliver, const Fet
    (`<script type=module src>` is how a bundle loads a chunk), and the element itself, which would otherwise be
    lost across the park: the classic arm sets §3.1.7's `currentScript` to it. The element crosses as its wrapper
    (solver/pending.h's `scriptEl`) because the record is made of JS values. */
-static void engine_pending_script_url_into(Flow *f, JSContext *ctx, const char *url, ScriptType stype,
-                                           lxb_dom_element_t *el, int parser_inserted) {
+static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char *url, ScriptType stype,
+                                   lxb_dom_element_t *el, int parser_inserted) {
     /* §8.1.4.2's fetch: the type decides the decode and the evaluation entry, not the request. The method is
        Fetch §2.2.5's `GET`, and the destination is `script` for both types: "fetch a classic script" creates the
        request with `script`, and "fetch an external module script graph" fetches a single module script with
@@ -1038,7 +1038,7 @@ static void engine_pending_script_url_into(Flow *f, JSContext *ctx, const char *
        el's referrerpolicy content attribute". */
     req.referrer = "client";
     req.referrer_policy = el ? referrer_policy_attribute_keyword(el) : "";
-    e = pending_push(&f->pending, FLOW_PENDING_SCRIPT, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
+    e = pending_push(&f->pending, kind, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
                      parser_inserted, flow_work_seq_next());
     pending_set_int(e, PEND_SCRIPT_TYPE, (int)stype);
     /* Which document's program the reply will be: the realm this chokepoint was entered with is the document
@@ -1055,14 +1055,29 @@ static void engine_pending_script_url_into(Flow *f, JSContext *ctx, const char *
        its type, document and element. */
     pending_park_request(ctx, f, e, &req);
     script_csp_meta_free(ctx, &meta);
-    JS_FreeValue(ctx, e);
+    return e;
 }
 
-/* The running flow's park; a document's seed names the flow it is building (engine_seed_scripts). */
 void engine_pending_script_url(JSContext *ctx, const char *url, ScriptType stype, lxb_dom_element_t *el,
                                int parser_inserted) {
-    engine_pending_script_url_into(flow_running(), ctx, url, stype, el, parser_inserted);
+    JS_FreeValue(ctx, script_element_park(flow_running(), ctx, FLOW_PENDING_SCRIPT, url, stype, el,
+                                          parser_inserted));
 }
+
+/* See engine.h. The park slot names the entry on every arm a fork makes of this flow, and a replay of the path
+   mints the same one. */
+int64_t engine_park_parser_script(JSContext *ctx, const char *url, lxb_dom_element_t *el) {
+    Flow *f = flow_running();
+    JSValue e = script_element_park(f, ctx, FLOW_PENDING_PARSER_SCRIPT, url, SCRIPT_TYPE_CLASSIC, el,
+                                    /*parser_inserted*/1);
+    int64_t slot = pending_get_int(e, PEND_SLOT);
+
+    JS_FreeValue(ctx, e);
+    DCHECK(slot > 0, "a parsing-blocking script's park holds no park slot — pending_park_request gives one to every "
+                     "park it takes");
+    return slot;
+}
+
 
 /* A peer holds a reference into this document (engine.h's engine_set_referenced). It belongs to the instance,
    not a session: raised by the host that provisioned the instance or by the document creating a navigable another
@@ -3404,15 +3419,20 @@ const PolicyContainer *engine_document_policy(uint32_t doc)
     return document_policy(doc_realm(doc));
 }
 
-/* A park that was a suspension (ECMA-262 §25.4.3.11 SuspendThisAgent, JS_TakeSuspension). Only an agent that can
-   block suspends, and a flow here runs its window agent alone, which cannot. */
-static void engine_refuse_suspension(JSContext *ctx)
+static int flow_parser_script_waits(const Flow *f, int64_t *due);
+
+/* A park that was a suspension (JS_TakeSuspension). A window agent cannot block (ECMA-262 §25.4.3.11
+   SuspendThisAgent), so the one machine that suspends here is a parse awaiting its pending parsing-blocking
+   script (engine_parser_script_take), whose wait the register states: the flow resumes it once that park's reply
+   lands (NEXT_AWAIT_PARSER_SCRIPT), and the record is not kept. */
+static void engine_take_suspension(JSContext *ctx, const Flow *f)
 {
     JSValue susp = JS_TakeSuspension(JS_GetRuntime(ctx));
 
-    DCHECK(JS_IsUndefined(susp),
-           "an agent of this flow suspended in Atomics.wait: its base is resumed only once JS_SuspensionWoken answers, "
-           "which is the agent selection flow_select_agent's residual names, built with the flow's second agent");
+    DCHECK(JS_IsUndefined(susp) || flow_parser_script_waits(f, &(int64_t){0}),
+           "an agent of this flow suspended on something other than a parsing-blocking script's park: an "
+           "Atomics.wait's base is resumed only once JS_SuspensionWoken answers, which is the agent selection "
+           "flow_select_agent's residual names, built with the flow's second agent");
     JS_FreeValue(ctx, susp);
 }
 
@@ -5776,6 +5796,58 @@ static void engine_queue_el_body(uint32_t doc, DynBody *body, DynKind kind, Scri
 #else
 #define ENGINE_DCHECK_PARSER_SCRIPT_BEFORE_DCL(p, doc) do { } while (0)
 #endif
+
+/* The register index of the running flow's parsing-blocking script park named `slot`, or -1. */
+static int parser_script_index(const Flow *f, int64_t slot) {
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        int hit = pending_get_int(e, PEND_KIND) == FLOW_PENDING_PARSER_SCRIPT && pending_get_int(e, PEND_SLOT) == slot;
+
+        JS_FreeValue(pending_ctx(), e);
+        if (hit) return i;
+    }
+    return -1;
+}
+
+/* See engine.h. Landed is the delivery arm's own test (answered, and its due point reached on this path). */
+int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply) {
+    Flow *f = flow_running();
+    int i;
+    JSValue e;
+
+    DCHECK(f != NULL && reply != NULL, "a parsing-blocking script's reply was taken with no flow or nowhere to put it");
+    *reply = JS_UNDEFINED;
+    if ((i = parser_script_index(f, slot)) < 0) return -1;
+    e = pending_entry(f->pending, i);
+    if (!pending_get_int(e, PEND_HAVE_VALUE) || pending_get_int(e, PEND_DUE) != 0) {
+        JS_FreeValue(ctx, e);
+        return 0;
+    }
+    ENGINE_DCHECK_PARSER_SCRIPT_BEFORE_DCL(e, (uint32_t)pending_get_int(e, PEND_DOC));
+    *reply = pending_get(e, PEND_VALUE);
+    DCHECK(JS_IsObject(*reply) || JS_IsNull(*reply),
+           "a parsing-blocking script's park was answered with something other than a reply record or a network "
+           "error's null");
+    if (JS_IsObject(*reply) && fetch_reply_attacker_served_is(ctx, *reply)) flow_attacker_program_served(ctx, e, *reply);
+    pending_remove(&f->pending, i);
+    JS_FreeValue(ctx, e);
+    return 1;
+}
+
+/* Whether the running flow's parked continuation waits on a parsing-blocking script park that has not landed,
+   and that park's due point. */
+static int flow_parser_script_waits(const Flow *f, int64_t *due) {
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        int hit = pending_get_int(e, PEND_KIND) == FLOW_PENDING_PARSER_SCRIPT &&
+                  (!pending_get_int(e, PEND_HAVE_VALUE) || pending_get_int(e, PEND_DUE) != 0);
+
+        if (hit) *due = pending_get_int(e, PEND_DUE);
+        JS_FreeValue(pending_ctx(), e);
+        if (hit) return 1;
+    }
+    return 0;
+}
 
 /* A fetch() reply whose bytes are JavaScript is a program: a fetch whose body is JavaScript is always fetched
    and executed (a lazy chunk reveals real endpoints), whether or not the page hands it to a `<script>`.
@@ -9785,17 +9857,6 @@ static int flow_row_parse_rank(const Flow *f, int k)
                                                        /*force_async*/false));
 }
 
-lxb_dom_element_t *engine_document_parse_position(uint32_t doc)
-{
-    const Flow *f = flow_running();
-
-    DCHECK(f != NULL, "a document's parse position was asked with no running flow to hold its rows");
-    for (int k = f->script_i; k < f->dyn_n; k++)
-        if (f->dyn_doc[k] == doc && flow_row_parse_rank(f, k) == 0)
-            return f->dyn_el[k];
-    return NULL;
-}
-
 /* See engine.h. A member of the set of scripts that will execute as soon as possible has no row until its reply
    arrives (engine_pending_script_url), so the register answers for it. */
 int engine_document_load_scripts_held(uint32_t doc)
@@ -9977,6 +10038,13 @@ void engine_queue_docscript_url(uint32_t doc, const char *url, ScriptType stype,
        flow_deliver_one_reply moves it into the address column then (engine_queue_into asserts against both). */
     DCHECK(el != NULL, "an external document script took its slot with no element — the row is that element's "
                        "program from the moment it takes the position");
+    /* A parser-inserted element here is a deferred one: its parser executes a pending parsing-blocking script
+       itself (engine_park_parser_script), and nothing else a parser inserts has a position. */
+    DCHECK(!parser_inserted ||
+           script_block_schedule(el, stype, /*parser_inserted*/true, /*force_async*/false) == SCRIPT_SCHED_WHEN_PARSED,
+           "a parser-inserted external script took a row of the flow's sequence outside the list of scripts that "
+           "will execute when the document has finished parsing — a pending parsing-blocking script is its "
+           "parse's to run before the next input character");
     /* Its length is its `strlen`: script_src_absolute serialized it (URL §4.5), through percent-encode sets
        containing U+0000 (URL §1.3), and flow_deliver_one_reply asserts the pair again where the body becomes a C
        string. */
@@ -11011,6 +11079,7 @@ static void flow_run_one_job(JSContext *ctx, Flow *f) {
     flow_acts_asked_release(f);            /* …and every act another party performs */
     g_jobs_run++;
     JSValue r = flow_job_run(ctx, job);    /* the reaction runs in this flow's timeline */
+    engine_take_suspension(ctx, f);
     /* A job that threw is a page error, as a script that threw is: a promise reaction, a queueMicrotask callback
        or a delivered message reports through §8.1.4.6 Runtime script errors' "report an exception", the same hook a
        script uses (core/events/report_exception.h). */
@@ -11388,6 +11457,30 @@ static int row_decode(DynBody *pb) {
         if (JS_FlowCompileOffer()) return 0;
     }
 }
+DynBody *engine_classic_script_source(JSContext *ctx, JSValueConst reply, JSContext *doc_ctx) {
+    DCHECK(JS_IsObject(reply) && doc_ctx != NULL,
+           "a parsing-blocking script's source was asked of no reply record or no document");
+    return reply_source_body(ctx, reply, SCRIPT_TYPE_CLASSIC, doc_ctx);
+}
+
+int engine_classic_script_decode(DynBody *b) {
+    DCHECK(b != NULL, "a parsing-blocking script's decode was stepped with no body");
+    return dyn_body_decoded(b) || row_decode(b);
+}
+
+static void *dyn_body_step_clone(JSContext *ctx, void *root, void **cursors[], int ncursors) {
+    (void)ctx; (void)cursors;
+    DCHECK(root != NULL && ncursors == 0, "a held body was cloned with no body, or with cursors into it");
+    return dyn_body_ref(root);
+}
+
+static void dyn_body_step_destroy(JSContext *ctx, void *root) {
+    (void)ctx;
+    dyn_body_unref(root);
+}
+
+const JSStepTreeOps engine_dyn_body_step_ops = { dyn_body_step_clone, dyn_body_step_destroy };
+
 /* The width of the byte total as a build failure: the runtime check in engine_step_unit_runs is a DCHECKF, compiled
    out in release, the build real pages are measured on. Both the accumulator and the field it is copied into, since
    narrowing either loses the run. */
@@ -11743,6 +11836,7 @@ typedef enum {
     NEXT_LEAVE_STANDBY,
     NEXT_FORK_DECLINED,
     NEXT_FORK_REPLY_SUCCESS,
+    NEXT_AWAIT_PARSER_SCRIPT,   /* the parked parse waits on its pending parsing-blocking script's reply */
     NEXT_RESUME_PARKED,
     NEXT_RESUME_PROGRAM,
     NEXT_LINK_CONNECTED,
@@ -11823,6 +11917,16 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     else if ((nu.index = flow_answer_standby_at(f)) >= 0) nu.arm = NEXT_LEAVE_STANDBY;
     else if ((nu.index = flow_decline_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_DECLINED;
     else if ((nu.index = flow_reply_success_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_REPLY_SUCCESS;
+    /* A parse suspended on its pending parsing-blocking script (engine_parser_script_take), parked or inside a
+       program's `document.write`, resumes once the park's reply has landed on this path; until then nothing else
+       of this flow runs.
+       Named residual. Not covered: HTML §13.2.7's "spin the event loop" runs other tasks (timers, other replies,
+       messages) while the script's fetch is outstanding; this flow runs none of them until the reply lands. Next
+       diff builds: the parse's await as a spin, the task rungs below asked while the parse stays parked. Absence
+       shows as: a timer an earlier inline script set with a zero delay firing after a slow parser-blocking script
+       has run, where a browser fires it while that script's bytes are in flight. */
+    else if ((JS_HasParkedFlow(JS_GetRuntime(ctx)) || flow_frame(f)) && flow_parser_script_waits(f, &(int64_t){0}))
+        nu.arm = NEXT_AWAIT_PARSER_SCRIPT;
     /* A continuation parked at a microtask checkpoint (JS_STEP_CHECKPOINT: HTML §8.1.4.4 clean up after running
        script step 3 inside a task) is resumed once its microtasks have run; until then they are the next unit, and
        nothing a task would begin can be. */
@@ -12015,7 +12119,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
            flow is in. A job mints its own at flow_run_one_job. */
         if (pass == 0 && nu.arm != NEXT_RESUME_PARKED && nu.arm != NEXT_RESUME_PROGRAM && nu.arm != NEXT_RETIRE &&
             nu.arm != NEXT_LEAVE_SOURCE_CUT && nu.arm != NEXT_FORK_PEER_ANSWER && nu.arm != NEXT_LEAVE_STANDBY &&
-            nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS)
+            nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS && nu.arm != NEXT_AWAIT_PARSER_SCRIPT)
             f->unit_seq = flow_work_seq_next();
         /* One arm per distinct answer, before anything else this flow could do: everything else consumes what the
            arm is made of. The arm clones the frame this flow is suspended in, and the first resume below takes the
@@ -12046,6 +12150,21 @@ static int flow_step(JSContext *ctx, Flow *f) {
         /* …and the success arm of a reply whose status is not ok, before that reply is delivered. */
         if (!turn_task_done) g_step_unit = STEP_UNIT_FORK_REPLY_SUCCESS;
         if (nu.arm == NEXT_FORK_REPLY_SUCCESS) { flow_reply_success_fork(ctx, f, nu.index); return 0; }
+        /* The parked parse's await: its clock moves to the reply's due point, and past it the flow waits on the
+           host, which lands the reply at a later step's entry. */
+        if (nu.arm == NEXT_AWAIT_PARSER_SCRIPT) {
+            int64_t due = 0, now = engine_reply_clock(f);
+
+            (void)flow_parser_script_waits(f, &due);
+            if (due > now) {
+                engine_reply_wait(f, due - now);
+                g_step_unit = STEP_UNIT_PARSER_SCRIPT_CLOCK_MOVE;
+                return 0;
+            }
+            g_step_unit = pending_host_outstanding(f->pending) ? STEP_UNIT_AWAIT_PARSER_SCRIPT
+                                                               : STEP_UNIT_AWAIT_PARSER_SCRIPT_DECLINED;
+            return FLOW_STEP_OWED;
+        }
         /* The parked continuation outranks everything else this flow could do: a forced preempt must be
            transparent to observable ordering, so the flow resumes before any job it has queued. Yielding after
            one resume keeps the scheduler in charge; a park that parks again rides the switch-out. */
@@ -12071,7 +12190,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
         if (nu.arm == NEXT_RESUME_PARKED) {
             JSValue pcv = JS_UNDEFINED;
             if (JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv)) {
-                engine_refuse_suspension(ctx);
+                engine_take_suspension(ctx, f);
                 if (JS_IsException(pcv)) {
                     JSValue e = JS_GetException(ctx);
                     result_page_error_value(ctx, e);
@@ -12374,17 +12493,13 @@ static int flow_step(JSContext *ctx, Flow *f) {
                                "removed without the row");
                     }
 #endif
-                    /* And the flow does not stop here; it spins the event loop. A parser-blocking script blocks the
-                       tokenizer and nothing else: HTML §13.2.6.4.8 The "text" insertion mode, "Block the tokenizer
-                       for this instance of the HTML parser, such that the event loop will not run tasks that invoke
-                       the tokenizer", reached by spinning the event loop, whose expansion in §8.1.7.3 ends "This
-                       causes the event loop's main set of steps or the perform a microtask checkpoint algorithm to
-                       continue" (HTML §14.2 Parsing XML documents says the same for XML). Queued callbacks,
-                       delivered messages, due timers and rendering opportunities still run. So the row is recorded
-                       as a wait (`seq_awaits`), `seq_compiles` stays 0, the cursor stays, and the ladder below is
-                       asked; if every source declines, the OWED arm reports the flow host-owed. `seq_awaits` also
-                       carries the step's name to that arm, so a member parked on a fetch is not reported under the
-                       previous arm's name. */
+                    /* And the flow does not stop here; it spins the event loop. HTML §13.2.7's "execute the deferred
+                       scripts" step 1.1 spins it until the first deferred script is ready, and the in-order list
+                       runs its members as each becomes ready, so queued callbacks, delivered messages, due timers
+                       and rendering opportunities still run. So the row is recorded as a wait (`seq_awaits`),
+                       `seq_compiles` stays 0, the cursor stays, and the ladder below is asked; if every source
+                       declines, the OWED arm reports the flow host-owed. `seq_awaits` also carries the step's name
+                       to that arm, so a member parked on a fetch is not reported under the previous arm's name. */
                     seq_awaits = 1;
                 }
                 /* HTML §4.12.1.1 Processing model, "execute the script element" step 4: "If el's result is null, then
@@ -13330,7 +13445,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
             if (!f->close_req) f->close_req_asked = 0;
             flow_acts_asked_release(f);   /* and every act's question, for the same reason (flow.h's acts_asked) */
             int r = JS_FlowResume(ctx, (JSValue *)flow_frame(f), &cv);
-            engine_refuse_suspension(ctx);
+            engine_take_suspension(ctx, f);
             /* HTML §6.10.1 Close requests' step 9, taken where a task's completion value is in hand: "Alternative
                processing: Otherwise, there was nothing watching for a close request. The user agent may instead
                interpret this interaction as some other action, instead of interpreting it as a close request."

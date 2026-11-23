@@ -106,6 +106,11 @@ void pend_recs_free(JSContext *ctx, PendRecs *l);
    park waits for; `resolve` is the stream's delivery closure (core/fetch/fetch.h's fetch_body_delivery). The
    record is answered by the engine from the source and never listed to a host. */
 #define FLOW_PENDING_BODY      6
+/* The parser's Document's pending parsing-blocking script (HTML §4.12.1.1 "Processing model" step 35's last
+   arm): a document's own `<script src>` the parse task waits on. It is never delivered: the parse task that
+   parked it takes the reply off this register by its park slot (engine_parser_script_take) and runs HTML
+   §13.2.7's "execute the pending parsing-blocking scripts" itself, so the parse resumes where it stopped. */
+#define FLOW_PENDING_PARSER_SCRIPT 7
 
 /* WHAT THIS REQUEST IS EVIDENCE OF — CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE's three provenances, recorded
  * on the record at the PUSH because a park is a work item and its provenance is one of the inputs it has to

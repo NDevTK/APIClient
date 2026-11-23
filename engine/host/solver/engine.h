@@ -32,8 +32,8 @@ struct Flow;
    - DYN_CROSS_AGENT_OP: the engine's own text (a compile failure is this engine's bug); its completion is the answer
      a peer's flow is parked on. DYN_CROSS_AGENT_REPLAY: that program re-performed by a replay from its path's record
      (flow.h's `op_log`); it answers nobody, the recording run having answered the peer (or handed it back unasked).
-   - DYN_SCRIPT_SRC: an external script's address, holding its program's position (HTML §4.12.1.1's order; §13.2.6.4.8
-     The "text" insertion mode blocks on a parser-blocking script); the flow waits at it, and the reply replaces the
+   - DYN_SCRIPT_SRC: an external script's address, holding its program's position (HTML §4.12.1.1's two ordered
+     lists; the pending parsing-blocking script is the parse's, engine_park_parser_script); the flow waits at it, and the reply replaces the
      address with source text and the kind with DYN_PAGE_SCRIPT (flow_deliver_one_reply).
    - DYN_SCRIPT_FAILED: an element whose §4.12.1.1 result is "null (representing an error)": it runs nothing, and
      "execute the script element" step 4 fires `error` at its position. Its body is the address whose load failed.
@@ -74,8 +74,9 @@ void engine_queue_fetched_script(uint32_t doc, const char *body, size_t body_n, 
 void engine_queue_element_script(uint32_t doc, const char *body, size_t body_n, ScriptType stype,
                                  lxb_dom_element_t *el);
 /* Hold an external `<script src>`'s position in the running flow's sequence. HTML §4.12.1.1 fixes its order
-   against its neighbours (a pending parsing-blocking script, §13.2.6.4.8; the list of scripts that execute
-   when parsing finishes, run in order by §13.2.7), so the row holds only the URL, the flow waits at it, and
+   against its neighbours (the list of scripts that will execute in order as soon as possible, and the list of
+   scripts that execute when parsing finishes, run in order by §13.2.7), so the row holds only the URL, the flow
+   waits at it, and
    the reply becomes the program in that slot. The request is issued by this call, not when the flow reaches
    the slot: §4.12.1.1 step 33 fetches at prepare time and step 35 only decides where the result runs. The
    as-soon-as-possible set has no position and uses engine_pending_script_url.
@@ -152,6 +153,27 @@ void engine_request_paint_every_world(void);
    comes here. */
 void engine_pending_script_url(JSContext *ctx, const char *url, ScriptType stype, lxb_dom_element_t *el,
                                int parser_inserted);
+/* HTML §4.12.1.1 "Processing model" step 33's fetch for an element step 35 makes its parser document's pending
+   parsing-blocking script: a classic `<script src>` the running flow's parse waits on, parked through the same
+   door, zone and egress policy as every script fetch. Answers the park slot that names it to
+   engine_parser_script_take. `url` is step 33's encoding-parsed address. */
+int64_t engine_park_parser_script(JSContext *ctx, const char *url, lxb_dom_element_t *el);
+/* The reply to the park `slot` names, once it has landed on the running flow's path: 1 with `*reply` the reply
+   record or a network error's null (owned) and the park gone from the register; 0 while it has not landed, and
+   the machine asking suspends (step_suspend_run) and is re-entered once it has; -1 when no such park is held,
+   which is HTML §7.5.11 "Aborting a document load" step 2 cancelling it. */
+int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply);
+struct DynBody;
+/* HTML §8.1.4.2 "Fetching scripts"' classic decode of `reply`'s body in `doc_ctx`'s encoding, as a shared body
+   (solver/dyn_body.h, owned) the decode below fills; NULL for no memory. */
+struct DynBody *engine_classic_script_source(JSContext *ctx, JSValueConst reply, JSContext *doc_ctx);
+/* One stint of that decode on the running flow, paid as a row's decode is: 1 when the text is whole, 0 when the
+   scheduler took the thread back and the caller rests and asks again. */
+int engine_classic_script_decode(struct DynBody *b);
+/* A step machine's declaration of a held body. A body is immutable text whose decode record every holder shares
+   (solver/dyn_body.h), so an arm's copy is one more reference and the destroy gives it back. */
+struct JSStepTreeOps;
+extern const struct JSStepTreeOps engine_dyn_body_step_ops;
 /* The event loop's timer step (timer.h), registered by the timer component and asked when a flow is idle. The
    browser components below register hooks for the same reason: the scheduler may not depend on the browser
    half. */
@@ -206,10 +228,6 @@ void engine_set_parse_end_hooks(int (*due)(JSContext *ctx), JSValue *(*step)(JSC
    it owes any script `load` waits for, adding step 9's two as-soon-as-possible lists. */
 int  engine_document_dcl_scripts_held(uint32_t doc);
 int  engine_document_load_scripts_held(uint32_t doc);
-/* Where document `doc`'s parser stands in the running flow: the element of the first row at or past the cursor
-   that holds a parse position (§13.2.7's rank 0, an inline or parser-blocking script the parser placed), or NULL
-   once no such row remains. Borrowed. core/dom/render_blocking.h is the reader. */
-lxb_dom_element_t *engine_document_parse_position(uint32_t doc);
 /* HTML §4.6.8.20 Link type "preload"'s browsing-context-connected time for the elements a parse produced
    (html_link.h). Asked ahead of everything else a flow could do: a browser connects them during tree
    construction, so their requests precede every script of the document. The baseline walk that finds them can

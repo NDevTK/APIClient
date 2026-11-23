@@ -5,10 +5,9 @@
  * The set is a per-realm record of element wrappers, so every write rides the running flow's COW delta.
  *
  * The parse position. §3.1.6's "the body element of document is null" is a question about how far the parser
- * has got. This engine parses a loaded document whole before any of its scripts run, so the tree cannot answer
- * it; the answer is asked at the parse position instead: the script element the parser stands at in the running
- * flow (solver/engine.h's engine_document_parse_position), or, for an act the parser performs itself, the element
- * it is acting on. NULL is a parse that has passed every script holding a position, where the tree answers. */
+ * has got. A load's parse runs a unit of input at a time (core/loader/document_parse_task.h), so the tree answers
+ * it, except for an act the parser performs itself inside a unit that may already hold a later `body`: that act
+ * is asked at the element it is acting on. NULL is the tree's answer. */
 #ifndef ENGINE_HOST_BROWSER_CORE_DOM_RENDER_BLOCKING_H
 #define ENGINE_HOST_BROWSER_CORE_DOM_RENDER_BLOCKING_H
 
@@ -19,9 +18,6 @@
 void render_blocking_init(JSContext *ctx);      /* the per-realm slot; declared from document_init */
 void render_blocking_install(JSContext *ctx);   /* this realm's empty set; from document_install_proto */
 void render_blocking_free(void);                /* from document_agent_free */
-
-/* Where the parser of `ctx`'s document stands in the running flow (see above). Requires a running flow. */
-const lxb_dom_node_t *render_blocking_parse_position(JSContext *ctx);
 
 /* §3.1.6 "allows adding render-blocking elements" for `doc`, with the parser at `at`. */
 bool render_blocking_allows_adding(const lxb_dom_node_t *doc, const lxb_dom_node_t *at);

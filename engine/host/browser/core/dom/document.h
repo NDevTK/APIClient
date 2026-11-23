@@ -192,8 +192,7 @@ void document_set_worker_environment(JSContext *ctx, JSContext *owner, const cha
    because a host that drives its own pump has the same lifecycle to run. */
 int document_lifecycle_step(JSContext *ctx);
 
-/* HTML §13.2.7 "The end" step 4 for ONE document of this agent whose parser has stopped — no row of the running
-   flow holds its parse position (solver/engine.h's engine_document_parse_position) — updating its readiness to
+/* HTML §13.2.7 "The end" step 4 for ONE document of this agent whose parser has stopped, updating its readiness to
    "interactive", which fires `readystatechange`. The due read answers whether such a document exists and writes
    nothing; the step is called only on that yes and returns the update as a call (owned) over that document's
    realm, written to `*realm`, which the flow runs before anything else, so the listener runs inside step 4.

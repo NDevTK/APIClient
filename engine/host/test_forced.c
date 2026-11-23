@@ -969,6 +969,15 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0"
     "\xf0\x1f\x00\x05\x00\x01\xff\x89\x99\x3d\x1d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 static const TfServed TF_SERVED[] = {
+    /* HTML_PARSEBLOCK's scripts (fixture/parseblock.h): the deferred one, the parsing-blocking one, which records
+       what it saw of the parse, and the XML page's parsing-blocking one. */
+    { "https://x.test/chunk/pbdefer.js", "text/javascript", "pbo.push('D');" },
+    { "https://x.test/chunk/pbslow.js", "text/javascript",
+      "pbo.push('B'); var pbSlow = 1; var pbCs = document.currentScript.getAttribute('src');"
+      "var pbRs = document.readyState;"
+      "var pbAfter = document.getElementById('pbafter') === null ? 'absent' : 'present';" },
+    { "https://x.test/chunk/pbxml.js", "text/javascript",
+      "var pbX = 1; var pbXAfter = document.getElementById('pbxafter') === null ? 'absent' : 'present';" },
     { "https://x.test/img/p.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
@@ -2453,6 +2462,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/childremoverest.h"
 #include "fixture/insertrecord.h"
 #include "fixture/parsecheckpoint.h"
+#include "fixture/parseblock.h"
 #include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/mixinrest.h"
@@ -3370,6 +3380,7 @@ TF_DOCS[] = {
     { "childremoverest", HTML_CHILDREMOVEREST },
     { "insertrecord", HTML_INSERTRECORD },
     { "parsecheckpoint", HTML_PARSECHECKPOINT },
+    { "parseblock", HTML_PARSEBLOCK },
     { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "mixinrest", HTML_MIXINREST },
@@ -11825,7 +11836,7 @@ static int hostreq_answer_all(JSContext *ctx)
                 if ((size_t)(end - asked) >= sizeof FIXTURE_CROSS_SITE - 1 &&
                     !memcmp(asked, FIXTURE_CROSS_SITE, sizeof FIXTURE_CROSS_SITE - 1))
                     g_docfetch_cross_site++;
-                bool cookie_doc = false, reject_doc = false, xml_doc = false;
+                bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
                 size_t ask_len = (size_t)(end - asked), ak;
                 bool own_doc = tf_own_document_at(asked, ask_len);
                 for (ak = 0; ak + 11 <= ask_len && !cookie_doc; ak++)
@@ -11834,21 +11845,23 @@ static int hostreq_answer_all(JSContext *ctx)
                     reject_doc = !memcmp(asked + ak, "/rejload", 8);
                 for (ak = 0; ak + 14 <= ask_len && !xml_doc; ak++)
                     xml_doc = !memcmp(asked + ak, "/xmlcheckpoint", 14);
+                for (ak = 0; ak + 14 <= ask_len && !xml_block_doc; ak++)
+                    xml_block_doc = !memcmp(asked + ak, "/xmlparseblock", 14);
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
                    status 200, no headers (the bytes come out of a string literal), the document's bytes, and a URL
                    list of the address asked, since this fixture follows no redirect. */
                 {
                     const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
-                                     : xml_doc ? PARSECHECKPOINT_XML : DOC;
+                                     : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
-                                : sizeof DOC - 1;
+                                : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
                     HeaderList none = { 0 };
 
                     CHECK(url != NULL, "the fixture could not copy a document load's address");
                     v = fetch_reply_new(ctx, 200, "OK", &none, docb, docn, (const char *const *)&url, 1,
-                                        xml_doc ? "application/xhtml+xml" : "text/html", "basic");
+                                        xml_doc || xml_block_doc ? "application/xhtml+xml" : "text/html", "basic");
                     free(url);
                 }
                 /* This fixture holds no response for a later provision record (`-`). */
@@ -20961,6 +20974,36 @@ TF_UNIT void probes_childremoverest(const char *js, Probe *tab, int *n) {
         { "childnode-remove-sibling-tree", kt, "crBox.remove()", SESS_EXPLORE, kwhy },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The rows of the `parseblock` document (fixture/parseblock.h): what its scripts reported on the page's own run,
+   every value Chrome 153.0.8010.12's. `key` is in the root document; the XML page is its iframe's. */
+TF_UNIT void probes_parseblock(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *at, *quoted, *key, *param, *want, *why; } R[] = {
+        { "parseblock-order", "/api/pborder", "\"/api/pborder\"", "/api/pborder", "seq", "I1.B.I2.F.I3.D.L",
+          "HTML §13.2.7's execute the pending parsing-blocking scripts runs each blocking script (B, F) before the "
+          "parser reads on, and execute the deferred scripts runs D after the parse and before DOMContentLoaded" },
+        { "parseblock-global", "/api/pbglobal", "\"/api/pbglobal\"", "/api/pbglobal", "g", "number",
+          "the inline script after a parsing-blocking script did not see the global that script defined" },
+        { "parseblock-current-script", "/api/pbglobal", "\"/api/pbglobal\"", "/api/pbglobal", "cs", "/chunk/pbslow.js",
+          "HTML §4.12.1.1's execute the script element did not set currentScript to the parsing-blocking script" },
+        { "parseblock-readiness", "/api/pbglobal", "\"/api/pbglobal\"", "/api/pbglobal", "rs", "loading",
+          "the parsing-blocking script ran after HTML §13.2.7 step 4 made the readiness interactive" },
+        { "parseblock-later-markup", "/api/pbglobal", "\"/api/pbglobal\"", "/api/pbglobal", "after", "absent",
+          "the markup after a parsing-blocking script was parsed before that script ran" },
+        { "parseblock-scheme-fetch", "/api/pbfast", "\"/api/pbfast\"", "/api/pbfast", "g", "fast",
+          "a `data:` parsing-blocking script answered at its park did not run before the next inline script" },
+        { "parseblock-xml", "/api/pbxml", "\"/api/pbxml\"", "/xmlparseblock", "after", "absent",
+          "HTML §14.2: the XML parser read the markup after its pending parsing-blocking script before running it" },
+    };
+
+    for (int i = 0; i < (int)COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, !!strstr(js, R[i].quoted), "NOT REACHED: the script that reports this made no request");
+        fold_row(&tt, &why, param_value_only_undriven(js, R[i].at, R[i].param, R[i].want), R[i].why);
+        const Probe row[] = { { R[i].row, tt, R[i].key, SESS_EXPLORE, why } };
+        probes_append(tab, n, row, 1);
+    }
 }
 
 /* The rows of the `parsecheckpoint` document (fixture/parsecheckpoint.h): what the second script of each page
@@ -38656,6 +38699,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_childremoverest);
     PROBES_DOC(probes_insertrecord);
     PROBES_DOC(probes_parsecheckpoint);
+    PROBES_DOC(probes_parseblock);
     PROBES_DOC(probes_callbackcheckpoint);
     PROBES_DOC(probes_fragrest);
     PROBES_DOC(probes_mixinrest);

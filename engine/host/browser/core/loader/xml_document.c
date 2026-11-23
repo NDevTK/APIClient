@@ -283,7 +283,7 @@ void xml_document_load_step(XmlDocumentLoad *load)
 
 void xml_document_load_step_to_script(XmlDocumentLoad *load, ScriptImmediate *script)
 {
-    DCHECK(script != NULL && script->text == NULL, "an XML load's pausable step was handed no empty report");
+    DCHECK(script != NULL && !html_script_immediate_owed(script), "an XML load's pausable step was handed no empty report");
     xml_document_load_item(load, script);
 }
 

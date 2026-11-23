@@ -9,7 +9,6 @@
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/dom/render_blocking.h"
-#include "solver/engine.h"
 
 static JSClassID g_set_slot = JS_INVALID_CLASS_ID;
 
@@ -73,15 +72,9 @@ static int64_t rb_index(JSContext *realm, JSValueConst set, const lxb_dom_node_t
     return -1;
 }
 
-const lxb_dom_node_t *render_blocking_parse_position(JSContext *ctx)
-{
-    return lxb_dom_interface_node(engine_document_parse_position(document_doc(ctx)));
-}
-
-/* "the body element of document is null", read at the parse position: the body element exists in this
-   engine's tree before the parser reaches it, so it counts as null while the parser stands at a node the body
-   element does not precede. A position no longer in the tree (a script the page removed before it ran) has
-   lost what it would say, and the tree as it stands answers. */
+/* "the body element of document is null", read at the parse position: a unit of the parse may have built the
+   body element before the parser's act at `at`, so it counts as null while `at` is a node the body element does
+   not precede. With no position, or one no longer in the tree, the tree as it stands answers. */
 static bool rb_body_null_at(const lxb_dom_node_t *doc, const lxb_dom_node_t *at)
 {
     lxb_dom_node_t *body = document_body_of(doc);
@@ -171,5 +164,5 @@ bool render_blocking_document_render_blocked(JSContext *ctx)
         JS_FreeValue(ctx, v);
     }
     JS_FreeValue(ctx, set);
-    return len > 0 || render_blocking_allows_adding(doc, render_blocking_parse_position(ctx));
+    return len > 0 || render_blocking_allows_adding(doc, NULL);
 }

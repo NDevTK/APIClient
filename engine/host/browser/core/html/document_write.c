@@ -371,7 +371,7 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
            written once that script has run, which is §13.2.6.4.8's insertion point "just before the next input
            character", so a nested write lands ahead of it. */
         const char *text = JS_ToCString(ctx, s->string);
-        ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
+        ScriptImmediate imm = SCRIPT_IMMEDIATE_EMPTY;
         size_t n;
 
         CHECK(text != NULL,
@@ -386,7 +386,13 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
         s->off += document_open_stream_write(ctx, hdr->this_val, dom, (const lxb_char_t *)text + s->off,
                                              n - s->off, &imm);
         JS_FreeCString(ctx, text);
-        if (!imm.text) return JS_STEP_DONE;
+        if (!html_script_immediate_owed(&imm)) return JS_STEP_DONE;
+        /* Named residual. Not covered: HTML §13.2.6.4.8's "If the script nesting level is not zero: Set the
+           parser pause flag to true", which returns from a write whose markup made a pending parsing-blocking
+           script and leaves that script to the outer parser; this write executes it before it returns. Next
+           diff builds: the written script handed to the parser's Document and run by the load's parse task
+           after the writing script, with the rest of `string` kept in the input stream. Absence shows as: code
+           after `document.write('<script src=…>')` in the same script seeing the written script's globals. */
         html_script_exec_begin(&s->exec, &imm);
         hdr->stage = DW_ST_RUN;
         STEP_JUMP(DW_ST_RUN);   /* entered with no completion: this stage freed the one it was handed */

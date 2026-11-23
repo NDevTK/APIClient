@@ -673,7 +673,7 @@ void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm)
 {
     lxb_dom_document_t *doc;
 
-    DCHECK(script != NULL && imm != NULL && imm->text != NULL && imm->el == lxb_dom_interface_element(script),
+    DCHECK(script != NULL && imm != NULL && html_script_immediate_owed(imm) && imm->el == lxb_dom_interface_element(script),
            "the parser was asked to pause for a script with no report, or for a report about another element");
     doc = script->owner_document;
     if (g_pausable != doc) {
@@ -683,13 +683,10 @@ void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm)
         html_script_immediate_free(imm);
         return;
     }
-    DCHECK(g_paused_script.text == NULL,
+    DCHECK(!html_script_immediate_owed(&g_paused_script),
            "a second script paused one parse — the tokenizer stops after the state that emitted the first");
     g_paused_script = *imm;
-    imm->text = NULL;
-    imm->text_n = 0;
-    imm->el = NULL;
-    imm->type = SCRIPT_TYPE_NONE;
+    *imm = (ScriptImmediate)SCRIPT_IMMEDIATE_EMPTY;
     ((lxb_html_parser_t *)doc->parser)->tkz->pause = true;
 }
 
@@ -702,8 +699,8 @@ static size_t html_parse_write_to_pause(lxb_html_document_t *document, const lxb
     lxb_html_tokenizer_t *tkz;
     size_t consumed;
 
-    DCHECK(script != NULL && script->text == NULL, "a pausable write was handed a report that is already full");
-    DCHECK(g_pausable == NULL && g_paused_script.text == NULL && g_checkpointing == NULL,
+    DCHECK(script != NULL && !html_script_immediate_owed(script), "a pausable write was handed a report that is already full");
+    DCHECK(g_pausable == NULL && !html_script_immediate_owed(&g_paused_script) && g_checkpointing == NULL,
            "a pausable write began inside another — a paused script runs after its write returns, never inside it");
     g_pausable = doc;
     g_checkpointing = at_script_end ? doc : NULL;
@@ -712,11 +709,11 @@ static size_t html_parse_write_to_pause(lxb_html_document_t *document, const lxb
     g_checkpointing = NULL;
     tkz = ((lxb_html_parser_t *)doc->parser)->tkz;
     if (!tkz->pause) {
-        DCHECK(g_paused_script.text == NULL && !g_stopped_at_script_end,
+        DCHECK(!html_script_immediate_owed(&g_paused_script) && !g_stopped_at_script_end,
                "a script paused the parse, or a `script` end tag stopped it, and the tokenizer did not stop");
         return size;
     }
-    DCHECK((g_paused_script.text != NULL) != g_stopped_at_script_end &&
+    DCHECK(html_script_immediate_owed(&g_paused_script) != g_stopped_at_script_end &&
            tkz->paused_at >= text && tkz->paused_at <= text + size,
            "the tokenizer stopped for neither a paused script nor a `script` end tag, or for both, or outside the "
            "bytes it was handed");
@@ -752,7 +749,7 @@ static void html_parse_script_end_resume(lxb_html_document_t *document, ScriptIm
     lxb_html_tokenizer_t *tkz = ((lxb_html_parser_t *)doc->parser)->tkz;
     lxb_html_token_t *token = tkz->token, *out;
 
-    DCHECK(g_pausable == NULL && g_paused_script.text == NULL && g_checkpointing == NULL,
+    DCHECK(g_pausable == NULL && !html_script_immediate_owed(&g_paused_script) && g_checkpointing == NULL,
            "a load's `script` end tag was resumed inside a pausable write");
     DCHECK(token->tag_id == LXB_TAG__UNDEF && token->attr_first == NULL && tkz->pos == tkz->start,
            "a load's `script` end tag was resumed with the tokenizer inside another token");
@@ -764,7 +761,7 @@ static void html_parse_script_end_resume(lxb_html_document_t *document, ScriptIm
     CHECK(out != NULL, "html-parse-oom: tree construction failed on a load's `script` end tag");
     tkz->token = out;
     lxb_html_token_clean(out);
-    DCHECK(tkz->pause == (g_paused_script.text != NULL),
+    DCHECK(tkz->pause == html_script_immediate_owed(&g_paused_script),
            "a `script` end tag's preparation paused the tokenizer with no report, or reported without pausing");
     if (tkz->pause) {
         *script = g_paused_script;
@@ -873,7 +870,7 @@ void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script)
     if (run->at_script_end) {
         run->at_script_end = false;
         html_parse_script_end_resume(run->document, script);
-        if (script->text != NULL || run->off == run->len) return;
+        if (html_script_immediate_owed(script) || run->off == run->len) return;
     }
     n = rest_unit_items(REST_UNIT_INPUT_BYTES);
     if (n > run->len - run->off)
