@@ -11495,7 +11495,7 @@ static int compile_paid_stint(DynBody *pb, JSContext *realm, const char *name, i
    pieces the record's stints read, then runs stints past it, and offers a rest after each piece but the last
    (the offer a compile's paid record makes, which asks the policy with no flow base), so its charges and rest
    points are the same whichever world decoded first. Answers 1 once the body has its text, 0 when the policy
-   took the thread. */
+   took the thread. Asked only while row_decode_owed holds. */
 static int row_decode(DynBody *pb) {
     uint64_t id = dyn_body_id(pb), unit = rest_unit_items(REST_UNIT_DECODE_BYTES);
     uint64_t paid = flow_running_paid(FLOW_PAID_DECODE_BYTES, id, 0);
@@ -11532,9 +11532,16 @@ DynBody *engine_classic_script_source(JSContext *ctx, JSValueConst reply, JSCont
     return reply_source_body(ctx, reply, SCRIPT_TYPE_CLASSIC, doc_ctx);
 }
 
+/* Whether the running flow still owes `pb`'s decode: the body has no text yet, or this flow has not paid the record
+   another world's stints decoded. The body is shared, so its being decoded says nothing about this flow's path. */
+static int row_decode_owed(const DynBody *pb) {
+    return !dyn_body_decoded(pb) ||
+           flow_running_paid(FLOW_PAID_DECODE_BYTES, dyn_body_id(pb), 0) < dyn_body_decode_done(pb);
+}
+
 int engine_classic_script_decode(DynBody *b) {
     DCHECK(b != NULL, "a parsing-blocking script's decode was stepped with no body");
-    return dyn_body_decoded(b) || row_decode(b);
+    return !row_decode_owed(b) || row_decode(b);
 }
 
 static void *dyn_body_step_clone(JSContext *ctx, void *root, void **cursors[], int ncursors) {
@@ -12068,9 +12075,9 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
             nu.arm = NEXT_PARSE_SPIN;
         } else {
             nu.arm = NEXT_START_PROGRAM;
-            /* A row still owed its reply's decode has no digest yet: it stands at its compile once the decode
-               ends (row_decode's caller). */
-            if (dyn_body_decoded(f->dyn[f->script_i])) {
+            /* A row whose decode this flow still owes stands at its compile once the decode ends (row_decode's
+               caller). */
+            if (!row_decode_owed(f->dyn[f->script_i])) {
                 nu.site_kind = FLOW_SITE_COMPILE;
                 nu.site = dyn_body_digest(f->dyn[f->script_i]);
             }
@@ -12539,7 +12546,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
 
                 /* HTML §8.1.4.2's decode of a `<script src>` reply, owed by the row (reply_source_body), runs when
                    the row starts and before its compile, resting between pieces. */
-                if (nu.arm == NEXT_START_PROGRAM && !dyn_body_decoded(rb)) {
+                if (nu.arm == NEXT_START_PROGRAM && row_decode_owed(rb)) {
                     if (!row_decode(rb)) {
                         g_step_unit = STEP_UNIT_DECODE_RESTED;
                         return 0;
