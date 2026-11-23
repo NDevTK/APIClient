@@ -57,7 +57,7 @@
  * which is the mirror of the read-with-no-writer defect and is what §NO STUBS forbids. THE RULE WAS RIGHT AND
  * ITS PREMISE WAS WRONG, WHICH IS WHY IT IS REWRITTEN HERE RATHER THAN DELETED — a reader who re-derives it
  * from the same sentence in css_rule.h will re-reach the same conclusion. The consumer EXISTED THE WHOLE TIME:
- * `css_style_sheet_create` and `css_style_sheet_set_rules_from_text` have built `<style>`'s sheets since that
+ * `css_style_sheet_create` and the rule build of HTML §4.2.6 have built `<style>`'s sheets since that
  * component landed, CSSOM §6.2's list takes one at creation, and the author cascade reads that list. What was
  * missing was never the sheet — it was the FETCH, the CSS Syntax 3 §3.2 decode between the bytes and the
  * rules, and HTML §4.2.4.1's media gate on the cascade so that a `media=print` sheet does not paint the screen.

@@ -19,13 +19,15 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/html/html_script.h"
+#include "core/html/html_style_element.h"   /* StyleBlockUpdate: the update a style block a fill rests inside */
 #include "core/loader/document_load.h"
 
 /* One arm's parse: its position in the load, its record of the shared parser (core/html/html_parser_snapshot.h),
    the characters document.write inserted ahead of the response that the tokenizer has not reached (an ArrayBuffer,
    or undefined), and the script it paused at. While that script runs, the record and the kept characters are the
    Document's (core/html/document_open.h's document_parser_load_publish) and these hold none. `load` is NULL once
-   §13.2.7 has run. */
+   §13.2.7 has run. `style` is HTML §4.2.6's update a style block for a `style` the parser popped, which the
+   fills after that pop step before the tokenizer reads on. */
 typedef struct {
     DocumentLoad        *load;
     lxb_html_document_t *dom;
@@ -33,10 +35,11 @@ typedef struct {
     uint64_t             pepoch;
     JSValue              kept;
     ScriptExec           exec;
+    StyleBlockUpdate     style;
 } DocumentParseTask;
 
 typedef enum {
-    DOCUMENT_PARSE_FILLED,   /* a unit was filled and bytes remain */
+    DOCUMENT_PARSE_FILLED,   /* a unit was filled, or of a popped `style`'s sheet built, and the parse goes on */
     DOCUMENT_PARSE_PAUSED,   /* a script is owed: document_parse_task_run until it answers 0 */
     DOCUMENT_PARSE_CHECKPOINT,   /* parked at a microtask checkpoint: return JS_STEP_CHECKPOINT, fill again */
     DOCUMENT_PARSE_ENDED,    /* §13.2.7 ran, then document_parsed */
@@ -45,8 +48,9 @@ typedef enum {
 
 /* Takes `load`, opened over `dom` by the caller, and records this arm's open. */
 void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_document_t *dom, DocumentLoad *load);
-/* One fill. `hdr` is the driving machine's header, at which the checkpoint before a `script` element's
-   preparation is asked (HTML §13.2.6.4.8, an end tag whose tag name is "script", step 1; §14.2). */
+/* One fill, or one rest unit of the owed update a style block. `hdr` is the driving machine's header, at which
+   the checkpoint before a `script` element's preparation is asked (HTML §13.2.6.4.8, an end tag whose tag name
+   is "script", step 1; §14.2). */
 DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t, JSStepHdr *hdr);
 /* html_script_exec_run's contract, in the paused script's realm. A driver declares catches_abrupt: the program's
    throw arrives here as JS_EXCEPTION and is reported (HTML §8.1.4.4 step 8, rethrow errors false), and the parse

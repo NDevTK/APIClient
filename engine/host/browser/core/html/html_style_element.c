@@ -27,6 +27,7 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/css/css_sheet_build.h"
 #include "core/css/css_style_sheet.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
@@ -96,15 +97,17 @@ static void style_set_sheet(JSContext *ctx, JSValueConst wrap, JSValue sheet)   
 
 /* ---- §4.2.6's "UPDATE A STYLE BLOCK" --------------------------------------------------------------------- */
 
-void html_style_element_update(lxb_dom_element_t *el)
+bool html_style_element_update_begin(lxb_dom_element_t *el, StyleBlockUpdate *u)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
     JSContext *realm;
     JSValue wrap, had, sheet;
     size_t tlen = 0;
     const lxb_char_t *type;
+    char *held;
 
-    if (!style_element_is(n)) return;
+    DCHECK(u != NULL && !u->owed, "update a style block began over a state that still owes one");
+    if (!style_element_is(n)) return false;
     DCHECK(g_ready, "§4.2.6's update a style block ran before html_style_element_init declared its members");
 
     /* §4.2.3's STEPS BELONG TO THE NODE'S DOCUMENT, NOT TO WHOEVER PERFORMED THE WRITE — two same-origin
@@ -133,7 +136,7 @@ void html_style_element_update(lxb_dom_element_t *el)
     JS_FreeValue(realm, had);
 
     /* STEP 3 — "if element is not connected, then return." */
-    if (!node_is_connected(n)) { JS_FreeValue(realm, wrap); return; }
+    if (!node_is_connected(n)) { JS_FreeValue(realm, wrap); return false; }
 
     /* STEP 4 — "if element's type attribute is present and its value is neither the empty string nor an ASCII
        case-insensitive match for text/css, then return." A value with parameters ("text/css; charset=utf-8")
@@ -143,11 +146,11 @@ void html_style_element_update(lxb_dom_element_t *el)
         static const char CSS[] = "text/css";
         size_t i;
 
-        if (tlen != sizeof(CSS) - 1) { JS_FreeValue(realm, wrap); return; }
+        if (tlen != sizeof(CSS) - 1) { JS_FreeValue(realm, wrap); return false; }
         for (i = 0; i < tlen; i++) {
             char c = (char)type[i];
             if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-            if (c != CSS[i]) { JS_FreeValue(realm, wrap); return; }
+            if (c != CSS[i]) { JS_FreeValue(realm, wrap); return false; }
         }
     }
 
@@ -172,7 +175,7 @@ void html_style_element_update(lxb_dom_element_t *el)
                                   (const char *)content, clen)) {
             if (content) lxb_dom_document_destroy_text(n->owner_document, content);
             JS_FreeValue(realm, wrap);
-            return;
+            return false;
         }
 
         /* STEP 6 — "create a CSS style sheet with the following properties". Every one of them is §4.2.6's own
@@ -206,24 +209,63 @@ void html_style_element_update(lxb_dom_element_t *el)
             if (content) lxb_dom_document_destroy_text(n->owner_document, content);
             JS_FreeValue(realm, sheet);
             JS_FreeValue(realm, wrap);
-            return;
+            return false;
         }
         /* THE CSS RULES, which §4.2.6's table leaves "uninitialized" and its own note says should presumably
            be the element's child text content (whatwg/html issue #2997). It has to be: §4.2.7 Interactions of
            styling and scripting requires that "the style rules must be immediately made available to script",
-           and every engine parses the child text content here. */
-        if (content) {
-            css_style_sheet_set_rules_from_text(realm, sheet, (const char *)content, clen);
-            lxb_dom_document_destroy_text(n->owner_document, content);
-        }
+           and every engine parses the child text content here. Built by update_step, from a copy the state
+           owns. */
+        held = js_malloc(realm, clen + 1);
+        CHECK(held != NULL, "html: OOM holding a <style> element's child text content");
+        if (clen) memcpy(held, content, clen);
+        held[clen] = '\0';
+        if (content) lxb_dom_document_destroy_text(n->owner_document, content);
+        css_sheet_build_init(&u->build, held, clen);
     }
-    style_set_sheet(realm, wrap, sheet);
-    JS_FreeValue(realm, wrap);
+    u->owed = true;
+    u->wrap = wrap;
+    u->sheet = sheet;
+    return true;
+}
 
+bool html_style_element_update_step(StyleBlockUpdate *u)
+{
+    DCHECK(u != NULL && u->owed, "update a style block was stepped with no update owed");
+    return css_sheet_build_step(document_realm_of(node_of(u->wrap)), &u->build, u->sheet);
+}
+
+void html_style_element_update_finish(StyleBlockUpdate *u)
+{
+    JSContext *realm;
+
+    DCHECK(u != NULL && u->owed, "update a style block was finished with no update owed");
+    realm = document_realm_of(node_of(u->wrap));
+    css_sheet_build_release(realm, &u->build);
+    style_set_sheet(realm, u->wrap, u->sheet);   /* CONSUMES the sheet */
+    JS_FreeValue(realm, u->wrap);
     /* STEPS 7-8 are the RENDER-BLOCKING half — "if element contributes a script-blocking style sheet, append
        element to its node document's script-blocking style sheet set", and the render-blocking of a matching
        `media`. Both are about when the document is allowed to paint, and this engine paints nothing; the sheet
        they would delay is already the one built above, so nothing observable is skipped. */
+    *u = (StyleBlockUpdate)STYLE_BLOCK_UPDATE_NONE;
+}
+
+void html_style_element_update_visit(JSContext *ctx, StyleBlockUpdate *u, JSStepVisit *v)
+{
+    if (!u->owed) return;
+    v->val(ctx, &u->wrap);
+    v->val(ctx, &u->sheet);
+    css_sheet_build_visit(ctx, &u->build, v);
+}
+
+void html_style_element_update(lxb_dom_element_t *el)
+{
+    StyleBlockUpdate u = STYLE_BLOCK_UPDATE_NONE;
+
+    if (!html_style_element_update_begin(el, &u)) return;
+    css_sheet_build_whole(document_realm_of(node_of(u.wrap)), &u.build, u.sheet);
+    html_style_element_update_finish(&u);
 }
 
 /* §4.2.3's children changed steps for a `<style>` — the standard's third trigger, and the only one that sees a
@@ -235,11 +277,15 @@ static void style_children_changed(JSContext *ctx, lxb_dom_node_t *parent)
     html_style_element_update(lxb_dom_interface_element(parent));
 }
 
-void html_style_element_parser_popped(lxb_dom_node_t *n)
+bool html_style_element_parser_pop_updates(lxb_dom_node_t *n)
 {
     DCHECK(n != NULL, "a parser popped no element");
-    if (!style_element_is(n) || !node_is_connected(n) || document_realm_of(n) == NULL) return;
-    html_style_element_update(lxb_dom_interface_element(n));
+    return style_element_is(n) && node_is_connected(n) && document_realm_of(n) != NULL;
+}
+
+void html_style_element_parser_popped(lxb_dom_node_t *n)
+{
+    if (html_style_element_parser_pop_updates(n)) html_style_element_update(lxb_dom_interface_element(n));
 }
 
 void html_style_element_parsed(JSContext *ctx, lxb_dom_node_t *root, bool popped)

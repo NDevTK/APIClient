@@ -105,23 +105,12 @@ lxb_dom_node_t *css_style_sheet_owner_node(JSValueConst sheet);
    sheet's owner node. BORROWED; NULL for a sheet no node owns (constructed, or removed by §6.2). */
 lxb_dom_document_t *css_style_sheet_node_document(JSValueConst sheet);
 
-/* CSS Syntax's "PARSE A STYLESHEET'S CONTENTS" over `text`, with the result becoming this sheet's CSS RULES.
-   IT IS AN APPEND INTO AN EMPTY LIST AND IT IS NOT WHAT §6.1.2's `replaceSync` RUNS — this line used to say it
-   was that operation "minus the constructed-flag check that member adds", and the member that then got built
-   shares no step with it: §6.1.2's algorithm parses into a list of its OWN (its step 2), drops the `@import`
-   rules (step 3) and SETS the sheet's rules to what is left (step 4), where this appends into a list its own
-   assert requires to be empty. What the two share is CSS Syntax's parse, which is `css_rule_build_sheet` and
-   is where the sharing belongs.
-   HTML §4.2.6 The style element's create-a-CSS-style-sheet table says the CSS rules are "left
-   uninitialized", and its own note says that "doesn't seem right. Presumably we should be using the element's
-   child text content?" (whatwg/html issue #2997). Every engine uses the child text content, and HTML §4.2.7
-   Interactions of styling and scripting REQUIRES it — "the style rules must be immediately made available to
-   script" — and a sheet whose rules were genuinely uninitialised would
-   make `document.styleSheets[0].cssRules` empty for every page. So this is what the creator calls. */
-void css_style_sheet_set_rules_from_text(JSContext *ctx, JSValueConst sheet, const char *text, size_t len);
-/* The same rules a rule at a time at any depth, over a run whose parse has ended (css_style_declaration.h's
-   CssomRulesRun), for a step machine that rests between them: false when no rule remained. `chain` and
-   `*pinput` are css_rule_build_sheet_step's. */
+/* CSS Syntax's parse a stylesheet's contents into this sheet's CSS rules, a rule at a time at any depth, over a
+   run whose parse has ended (css_style_declaration.h's CssomRulesRun), for a step machine that rests between
+   them (core/css/css_sheet_build.h): false when no rule remained. `chain` and `*pinput` are
+   css_rule_build_sheet_step's. HTML §4.2.6's table leaves the CSS rules "uninitialized" and its note says
+   "Presumably we should be using the element's child text content?" (whatwg/html issue #2997); every engine
+   does, and HTML §4.2.7 requires "the style rules must be immediately made available to script". */
 bool css_style_sheet_build_rules_step(JSContext *ctx, JSValueConst sheet, JSValueConst chain, CssomRulesRun *run,
                                       size_t *pinput);
 

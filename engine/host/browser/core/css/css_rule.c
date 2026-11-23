@@ -417,8 +417,8 @@ static CssRuleData *rule_for_write(JSValueConst v)
    record defect, which is what it is not.
    THE DISCRIMINATOR IS THE ONE THIS FILE ALREADY RECORDS AT `rule_text_copy`: not fatal-versus-recoverable, but
    WHO OWNS THE EXCEPTION CHANNEL. A rule record owns none, and the paths that fill one own none either — the
-   sheet parse is `css_style_sheet_set_rules_from_text` → `css_rule_build_sheet` → `build_run`, all of them
-   `void`, and its one driver `rule_built` folds `JS_IsException(rule) || JS_IsUndefined(rule)` into a single
+   sheet parse is `css_rule_build_sheet` → `build_run` or `css_rule_build_sheet_step` → `build_next`, none with
+   an exception channel, and its one driver `rule_built` folds `JS_IsException(rule) || JS_IsUndefined(rule)` into a single
    arm, which is CSS Syntax 3 §8 "CSS stylesheets"'s DROP. Propagating out of a creator therefore does not
    propagate: it is laundered into "this rule was invalid CSS" and the OOM is gone. That is check.h's
    "memory-allocation success", and it is the answer this file already gives at every neighbouring mint with no
@@ -2187,10 +2187,10 @@ static bool build_next(RuleBuild *b, CssomRulesRun *run)
 
 /* Run one parse into `b`, and answer how many TOP-LEVEL rules it produced OBJECTS for.
    Named residual. Not covered: the parse and the build run to their end inside one call for the callers that
-   cannot rest: a `<style>`'s sheet (HTML §4.2.6), replaceSync, insertRule and appendRule. Next diff: the
-   `<style>` update and replaceSync hold the run in a step machine's state and build through
-   css_rule_build_sheet_step, as core/html/html_link.c's process steps do. Its absence shows as a step
-   overrunning the slice on a page whose `<style>` holds more than a quantum of text. */
+   cannot rest: a `<style>`'s sheet outside a load's parse (core/html/html_style_element.h's residual),
+   replaceSync, insertRule and appendRule. Next diff: replaceSync holding the build in its step machine's state
+   (core/css/css_sheet_build.h), as a load's `<style>` and core/html/html_link.c's process steps do. Its absence
+   shows as a step overrunning the slice on a page whose script sets more than a quantum of sheet text. */
 static unsigned build_run(RuleBuild *b, const char *text, size_t len)
 {
     CssomRulesRun *run = cssom_rules_run_begin(text, len);

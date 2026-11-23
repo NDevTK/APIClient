@@ -473,9 +473,9 @@ static JSValue sheet_mint(JSContext *ctx, JSValueConst owner_node, JSValueConst 
     /* Not the title the sheet HAS — the slot the removal freezes the live read into. While there is an owner
        node this value is never consulted, which is what sheet_title_concept states from the other side. */
     s->title = JS_NewStringLen(ctx, "", 0);
-    /* §6.1's CSS rules start EMPTY and are filled by the creator — HTML §4.2.6's is
-       css_style_sheet_set_rules_from_text, below. The Array exists from the first instant so that `cssRules`
-       never has to mint one lazily inside a read. */
+    /* §6.1's CSS rules start EMPTY and are filled by the creator — HTML §4.2.6's through
+       css_style_sheet_build_rules_step, below. The Array exists from the first instant so that `cssRules` never
+       has to mint one lazily inside a read. */
     s->rules = JS_NewArray(ctx);
     CHECK(!JS_IsException(s->rules), "a CSS style sheet's rule list could not be allocated");
     s->rule_list = JS_UNDEFINED;
@@ -556,19 +556,6 @@ static uint32_t rules_len(JSContext *ctx, JSValueConst list)
     JS_ToUint32(ctx, &n, len);
     JS_FreeValue(ctx, len);
     return n;
-}
-
-void css_style_sheet_set_rules_from_text(JSContext *ctx, JSValueConst sheet, const char *text, size_t len)
-{
-    const CssStyleSheetData *s = sheet_of(sheet);
-
-    DCHECK(s != NULL, "a sheet's CSS rules were set on something that is not a CSS style sheet");
-    DCHECK(rules_len(ctx, s->rules) == 0,
-           "a CSS style sheet's rules were parsed into a list that is not empty — this is the operation "
-           "§6.1.2's replaceSync is stated over and it SETS the rules, so a second call would append to the "
-           "first instead of replacing it");
-    /* The parse inside charges its bytes (core/css/css_sheet_parse.c). */
-    css_rule_build_sheet(ctx, s->rules, sheet, text, len);
 }
 
 bool css_style_sheet_build_rules_step(JSContext *ctx, JSValueConst sheet, JSValueConst chain, CssomRulesRun *run,

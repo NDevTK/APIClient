@@ -57,6 +57,8 @@ STATIC_ACTIVATION static lxb_html_token_t *g_token_in_construction;
    pausable write names it for the span of one write), and whether its tokenizer stopped before one. */
 STATIC_ACTIVATION static lxb_dom_document_t *g_checkpointing;
 STATIC_ACTIVATION static bool g_stopped_at_script_end;
+/* The `style` that load parse popped, whose update a style block its driver steps (html_parse_run_take_popped_style). */
+STATIC_ACTIVATION static lxb_dom_node_t *g_popped_style;
 
 /* THE ADOPTION, WATCHED. `lxb_dom_element_attr_append` calls this AFTER `lxb_dom_attr_set_value_wo_copy` has
    already stored the token's own allocation in `attr->value->data`, and hands that exact pointer over as
@@ -391,8 +393,19 @@ static lxb_html_token_t *html_parse_token_done(lxb_html_tokenizer_t *tkz, lxb_ht
         if (token->tag_id == LXB_TAG__END_OF_FILE) html_script_end_of_file(script_node);
         else                                       html_script_parser_inserted(script_node);
     }
-    if (style_node != NULL && out != NULL && !lxb_html_tree_is_fragment(tree))
-        html_style_element_parser_popped(style_node);
+    /* HTML §4.2.6's first trigger. A load's driver rests inside update a style block, so its tokenizer stops
+       after this token and the driver steps the sheet's build; any other parse updates the block here. */
+    if (style_node != NULL && out != NULL && !lxb_html_tree_is_fragment(tree)) {
+        if (g_checkpointing == lxb_dom_interface_document(tree->document) &&
+            html_style_element_parser_pop_updates(style_node)) {
+            DCHECK(g_popped_style == NULL && !tkz->pause,
+                   "a load's tokenizer stopped for a `style` pop while already stopped for another reason");
+            g_popped_style = style_node;
+            tkz->pause = true;
+        } else {
+            html_style_element_parser_popped(style_node);
+        }
+    }
     return out;
 }
 
@@ -663,16 +676,18 @@ void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm)
 }
 
 /* The pausable write. `at_script_end` is NULL for a write inside running script (§8.4.3), and otherwise the
-   load run's flag, raised when the tokenizer stopped before a `script` end tag for the driver's checkpoint. */
+   load run's flag, raised when the tokenizer stopped before a `script` end tag for the driver's checkpoint;
+   `popped_style` is then the run's, set when it stopped after a `style` pop for the driver's sheet build. */
 static size_t html_parse_write_to_pause(lxb_html_document_t *document, const lxb_char_t *text, size_t size,
-                                        ScriptImmediate *script, bool *at_script_end)
+                                        ScriptImmediate *script, bool *at_script_end, lxb_dom_node_t **popped_style)
 {
     lxb_dom_document_t *doc = lxb_dom_interface_document(document);
     lxb_html_tokenizer_t *tkz;
     size_t consumed;
 
     DCHECK(script != NULL && !html_script_immediate_owed(script), "a pausable write was handed a report that is already full");
-    DCHECK(g_pausable == NULL && !html_script_immediate_owed(&g_paused_script) && g_checkpointing == NULL,
+    DCHECK(g_pausable == NULL && !html_script_immediate_owed(&g_paused_script) && g_checkpointing == NULL &&
+           g_popped_style == NULL && (at_script_end == NULL) == (popped_style == NULL),
            "a pausable write began inside another — a paused script runs after its write returns, never inside it");
     g_pausable = doc;
     g_checkpointing = at_script_end ? doc : NULL;
@@ -681,14 +696,15 @@ static size_t html_parse_write_to_pause(lxb_html_document_t *document, const lxb
     g_checkpointing = NULL;
     tkz = ((lxb_html_parser_t *)doc->parser)->tkz;
     if (!tkz->pause) {
-        DCHECK(!html_script_immediate_owed(&g_paused_script) && !g_stopped_at_script_end,
-               "a script paused the parse, or a `script` end tag stopped it, and the tokenizer did not stop");
+        DCHECK(!html_script_immediate_owed(&g_paused_script) && !g_stopped_at_script_end && g_popped_style == NULL,
+               "a script paused the parse, a `script` end tag or a `style` pop stopped it, and the tokenizer did "
+               "not stop");
         return size;
     }
-    DCHECK(html_script_immediate_owed(&g_paused_script) != g_stopped_at_script_end &&
-           tkz->paused_at >= text && tkz->paused_at <= text + size,
-           "the tokenizer stopped for neither a paused script nor a `script` end tag, or for both, or outside the "
-           "bytes it was handed");
+    DCHECK((int)html_script_immediate_owed(&g_paused_script) + (int)g_stopped_at_script_end +
+           (int)(g_popped_style != NULL) == 1 && tkz->paused_at >= text && tkz->paused_at <= text + size,
+           "the tokenizer stopped for none or more than one of a paused script, a `script` end tag and a `style` "
+           "pop, or outside the bytes it was handed");
     /* HTML §13.2.6.4.8's "just before the next input character" is a token boundary: the script end tag was the
        last token emitted, so the remainder resumes as a new chunk. */
     DCHECK(tkz->token->attr_first == NULL && tkz->pos == tkz->start,
@@ -697,6 +713,9 @@ static size_t html_parse_write_to_pause(lxb_html_document_t *document, const lxb
     if (g_stopped_at_script_end) {
         *at_script_end = true;
         g_stopped_at_script_end = false;
+    } else if (g_popped_style != NULL) {
+        *popped_style = g_popped_style;
+        g_popped_style = NULL;
     } else {
         *script = g_paused_script;
         memset(&g_paused_script, 0, sizeof g_paused_script);   /* SCRIPT_TYPE_NONE is 0: the empty report */
@@ -708,7 +727,7 @@ static size_t html_parse_write_to_pause(lxb_html_document_t *document, const lxb
 size_t html_parse_document_write_to_script(lxb_html_document_t *document, const lxb_char_t *text, size_t size,
                                            ScriptImmediate *script)
 {
-    return html_parse_write_to_pause(document, text, size, script, NULL);
+    return html_parse_write_to_pause(document, text, size, script, NULL, NULL);
 }
 
 /* §13.2.6.4.8's "script" end tag after its step 1: the token the tokenizer stopped before goes to tree
@@ -784,6 +803,7 @@ struct HtmlParseRun {
     size_t               len, off;
     lxb_status_t         st;
     bool                 at_script_end;   /* stopped before a `script` end tag, for the driver's checkpoint */
+    lxb_dom_node_t      *popped_style;    /* stopped after this `style`'s pop, for the driver's sheet build */
 };
 
 HtmlParseRun *html_parse_run_begin(lxb_html_document_t *document, DomParseRootKind root_kind,
@@ -802,6 +822,7 @@ HtmlParseRun *html_parse_run_begin(lxb_html_document_t *document, DomParseRootKi
     r->len = size;
     r->off = 0;
     r->at_script_end = false;
+    r->popped_style = NULL;
     /* The stream opens holding nothing; the bytes arrive through `step`. */
     r->st = html_parse_document_open(document, root_kind, scripting, allow_declarative_shadow_roots, html, 0);
     return r;
@@ -817,6 +838,16 @@ bool html_parse_run_at_script_end(const HtmlParseRun *run)
 {
     DCHECK(run != NULL, "html_parse_run_at_script_end was asked of no run");
     return run->at_script_end;
+}
+
+lxb_dom_node_t *html_parse_run_take_popped_style(HtmlParseRun *run)
+{
+    lxb_dom_node_t *n;
+
+    DCHECK(run != NULL, "html_parse_run_take_popped_style was asked of no run");
+    n = run->popped_style;
+    run->popped_style = NULL;
+    return n;
 }
 
 void html_parse_run_step(HtmlParseRun *run)
@@ -838,8 +869,9 @@ void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script)
 {
     size_t n;
 
-    DCHECK(run != NULL && !html_parse_run_ended(run),
-           "an HTML parse run was stepped after its input was filled; html_parse_run_ended is the driver's test");
+    DCHECK(run != NULL && !html_parse_run_ended(run) && run->popped_style == NULL,
+           "an HTML parse run was stepped after its input was filled, or before its driver took the `style` it "
+           "stopped after; html_parse_run_ended is the driver's test");
     if (run->at_script_end) {
         run->at_script_end = false;
         html_parse_script_end_resume(run->document, script);
@@ -848,7 +880,8 @@ void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script)
     n = rest_unit_items(REST_UNIT_INPUT_BYTES);
     if (n > run->len - run->off)
         n = run->len - run->off;
-    run->off += html_parse_write_to_pause(run->document, run->html + run->off, n, script, &run->at_script_end);
+    run->off += html_parse_write_to_pause(run->document, run->html + run->off, n, script, &run->at_script_end,
+                                          &run->popped_style);
 }
 
 size_t html_parse_run_step_input_to_script(HtmlParseRun *run, const lxb_char_t *text, size_t size,
@@ -856,8 +889,9 @@ size_t html_parse_run_step_input_to_script(HtmlParseRun *run, const lxb_char_t *
 {
     size_t n;
 
-    DCHECK(run != NULL && run->st == LXB_STATUS_OK && text != NULL && size > 0,
-           "a parse run was stepped over inserted characters with no open stream or no characters");
+    DCHECK(run != NULL && run->st == LXB_STATUS_OK && text != NULL && size > 0 && run->popped_style == NULL,
+           "a parse run was stepped over inserted characters with no open stream, no characters, or a `style` "
+           "its driver has not taken");
     if (run->at_script_end) {
         run->at_script_end = false;
         html_parse_script_end_resume(run->document, script);
@@ -866,15 +900,16 @@ size_t html_parse_run_step_input_to_script(HtmlParseRun *run, const lxb_char_t *
     n = rest_unit_items(REST_UNIT_INPUT_BYTES);
     if (n > size)
         n = size;
-    return html_parse_write_to_pause(run->document, text, n, script, &run->at_script_end);
+    return html_parse_write_to_pause(run->document, text, n, script, &run->at_script_end, &run->popped_style);
 }
 
 HtmlParseRun *html_parse_run_clone(const HtmlParseRun *run)
 {
     HtmlParseRun *c;
 
-    DCHECK(run != NULL && run->st == LXB_STATUS_OK,
-           "a fork copied an HTML parse run that is not filling an open stream");
+    DCHECK(run != NULL && run->st == LXB_STATUS_OK && run->popped_style == NULL,
+           "a fork copied an HTML parse run that is not filling an open stream, or that holds a `style` pop its "
+           "driver takes in the fill that stopped at it");
     c = lexbor_malloc(sizeof *c);
     CHECK(c != NULL, "html-parse-oom: a fork's copy of an HTML parse run could not be allocated");
     *c = *run;

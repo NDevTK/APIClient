@@ -16,6 +16,7 @@ void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_doc
     t->pepoch = 0;
     t->kept = JS_UNDEFINED;
     html_script_exec_init(&t->exec);
+    t->style = (StyleBlockUpdate)STYLE_BLOCK_UPDATE_NONE;
     document_load_arm_open(ctx, load, &t->psnap, &t->pepoch);
     document_load_parser_stand(document_realm_of(lxb_dom_interface_node(dom)), true);
 }
@@ -44,6 +45,12 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
            "a parse task was filled while the script it paused at is still owed — §13.2.6.4.8 runs that script "
            "with the insertion point before the next input character, so no byte is tokenized until it returns");
     realm = document_realm_of(lxb_dom_interface_node(t->dom));
+    /* HTML §4.2.6's update a style block for the `style` the last fill popped, a rest unit of its sheet's build
+       per item; the tokenizer reads on once the sheet is the element's. */
+    if (t->style.owed) {
+        if (!html_style_element_update_step(&t->style)) html_style_element_update_finish(&t->style);
+        return DOCUMENT_PARSE_FILLED;
+    }
     /* HTML §7.5.11 "Aborting a document load" step 4.2 aborted this parser since its last fill: abort a
        parser's steps 3 and 8 are this arm's, over its own record. The flag can name no other parser, since a
        load parses a Document §7.5.1 has just created.
@@ -82,6 +89,14 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
             t->kept = rest;
         } else {
             document_load_step_to_script(ctx, t->load, &t->psnap, &t->pepoch, &imm);
+        }
+        {
+            lxb_dom_node_t *popped = document_load_take_popped_style(t->load);
+
+            DCHECK(popped == NULL || !html_script_immediate_owed(&imm),
+                   "one fill stopped both after a `style` pop and after a script's preparation");
+            if (popped != NULL && html_style_element_update_begin(lxb_dom_interface_element(popped), &t->style))
+                return DOCUMENT_PARSE_FILLED;
         }
         if (html_script_immediate_owed(&imm)) {
             html_script_exec_begin(&t->exec, &imm);
@@ -142,6 +157,7 @@ void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit
     v->val(ctx, &t->psnap);
     v->val(ctx, &t->kept);
     html_script_exec_visit(ctx, &t->exec, v);
+    html_style_element_update_visit(ctx, &t->style, v);
 }
 
 void document_parse_task_fini(JSContext *ctx, DocumentParseTask *t)
@@ -210,6 +226,7 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
         s->parse.kept = JS_UNDEFINED;
     }
     html_script_exec_init(&s->parse.exec);
+    s->parse.style = (StyleBlockUpdate)STYLE_BLOCK_UPDATE_NONE;
     /* The parser stands from the baseline open (document_parse_task_new), so a timeline that has not reached its
        parse yet reads its Document mid-parse; only §7.5.11 lowers it before this arm's first fill. */
     DCHECK(document_load_parser_standing(ctx) || document_active_parser_was_aborted(ctx),

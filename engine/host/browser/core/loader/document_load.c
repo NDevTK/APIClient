@@ -302,6 +302,12 @@ bool document_load_at_script_end(const DocumentLoad *load)
     return false;
 }
 
+lxb_dom_node_t *document_load_take_popped_style(DocumentLoad *load)
+{
+    DCHECK(load != NULL, "document_load_take_popped_style was asked of no load");
+    return load->arm == DOC_LOAD_HTML ? html_parse_run_take_popped_style(load->u.html) : NULL;
+}
+
 lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch)
 {
     lxb_html_document_t *document;

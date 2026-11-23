@@ -152,6 +152,10 @@ bool document_load_is_html(const DocumentLoad *load);
    HTML §13.2.6.4.8 (an end tag whose tag name is "script", step 1) and §14.2 put first: the driver performs it
    before its next step_to_script. The text arm never does. */
 bool document_load_at_script_end(const DocumentLoad *load);
+/* The `style` element whose pop stopped the last step, or NULL, taken (html_parse.h's
+   html_parse_run_take_popped_style): the driver runs HTML §4.2.6's update a style block for it, resting
+   inside, before its next step. The HTML arm alone stops there. */
+lxb_dom_node_t *document_load_take_popped_style(DocumentLoad *load);
 lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
 /* HTML §13.2.7 "The end"'s abort a parser for this arm's parse, steps 3 and 8: the stream is stopped with no EOF
    and the load destroyed; an XML arm's copy of its parse stops where it stands. */

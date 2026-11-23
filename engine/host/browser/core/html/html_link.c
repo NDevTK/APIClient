@@ -31,7 +31,7 @@
 #include "solver/engine.h"       /* …so the PARSER's own elements are served as a work item — see below */
 #include "core/mime/mime_type.h"    /* §4.6.8.20's "a string type matches a preload destination" */
 #include "core/css/css_style_sheet.h" /* §4.6.8.23's create-a-CSS-style-sheet, which is CSSOM §6.2's */
-#include "core/css/css_style_declaration.h" /* …the parse a resting build of its rules steps */
+#include "core/css/css_sheet_build.h"   /* …whose rules are built a rest unit at a time */
 #include "solver/rest_unit.h"   /* the rest units the process steps rest at */
 #include "core/encoding/encoding.h" /* …and CSS Syntax 3 §3.2's decode of the bytes that become its rules */
 #include "core/loader/module_map.h"   /* §4.6.8.12 step 14 fetches into the document's module map */
@@ -1657,11 +1657,7 @@ static JSValue link_stylesheet_refused(JSContext *ctx, JSValueConst this_val, in
  * `<link rel=stylesheet disabled>` leaves the page unstyled, where a browser fetches the sheet at that
  * moment. */
 /* §4.6.8.23's process steps over a reply, as a machine, because step 4's sheet is the page's text: its parse
-   and its rule objects are work of the reply's size, so the machine rests at every CSS parse rest unit and at
-   every REST_UNIT_CSSOM_INPUT bytes of rule build input. Between two rests the flow is parked with this machine on top
-   of its chain, so no script of its world reads the partly built sheet.
-   The parse run is a cache over the text and the count of rules built: a fork or a cold park sheds it and the
-   next step parses the text again and passes over the rules already built. */
+   and its rule objects are work of the reply's size, built a rest unit at a time (core/css/css_sheet_build.h). */
 #define LINK_SHEET_STAGES(X) \
     X(LSP_RESPONSE, "HTML §4.6.8.23 Link type \"stylesheet\"'s process the linked resource steps 1-4 (success, " \
                     "the styling test, the old sheet removed, the new one created and its text decoded)") \
@@ -1672,30 +1668,12 @@ static JSValue link_stylesheet_refused(JSContext *ctx, JSValueConst this_val, in
 enum { LINK_SHEET_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const link_sheet_steps[] = { LINK_SHEET_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* The cache: a parse of the state's text, and how many of its rules it has passed. */
-typedef struct {
-    CssomRulesRun *run;
-    uint32_t       at;
-} LinkSheetRun;
-
 typedef struct {
     JSStepHdr     hdr;      /* FIRST — the driver writes the def and the operand bounds through it */
     uint8_t       started;
     JSValue       sheet;    /* step 4's CSS style sheet (owned) */
-    char         *text;     /* the decoded sheet text, js_malloc'd, `text_n + 1` bytes (owned) */
-    size_t        text_n;
-    uint32_t      built;    /* rules, at any depth, css_rule_build_sheet_step has built into the sheet */
-    JSValue       chain;    /* the build's enclosing-rule chain (css_rule.h), owned */
-    LinkSheetRun *pc;       /* re-derivable from `text` and `built` */
+    CssSheetBuild build;    /* its rules, from the decoded text */
 } LinkSheet;
-
-static void link_sheet_run_destroy(JSContext *ctx, void *p)
-{
-    LinkSheetRun *c = p;
-
-    cssom_rules_run_end(c->run);
-    js_free(ctx, c);
-}
 
 static void link_sheet_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
@@ -1705,9 +1683,7 @@ static void link_sheet_visit(JSContext *ctx, void *stp, JSStepVisit *v)
        first step places the fields. */
     if (!s->started) return;
     v->val(ctx, &s->sheet);
-    v->val(ctx, &s->chain);
-    v->buf(ctx, (void **)&s->text, s->text ? s->text_n + 1 : 0);
-    v->cache(ctx, (void **)&s->pc, link_sheet_run_destroy);
+    css_sheet_build_visit(ctx, &s->build, v);
 }
 
 static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -1734,9 +1710,7 @@ static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
 
         s->started = 1;
         s->sheet = JS_UNDEFINED;
-        s->chain = JS_UNDEFINED;
-        s->text = NULL;
-        s->pc = NULL;
+        s->build = (CssSheetBuild){ .chain = JS_UNDEFINED };
         DCHECK(s->hdr.argc >= 1, "a stylesheet reply was delivered with no response — the host calls this with "
                                  "the reply record or with null for a network error, and never with nothing");
         DCHECK(JS_IsObject(reply) || JS_IsNull(reply),
@@ -1831,20 +1805,22 @@ static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
         {
             int fallback = link_css_fallback_encoding(have_mime ? &mt : NULL, elem, lxb_dom_interface_node(elem)->owner_document,
                                                       bytes, bytes_n);
-            char *text;
+            char *text, *held;
+            size_t text_n = 0;
 
             DCHECK(fallback >= 0,
                    "CSS Syntax 3 §3.2's determine the fallback encoding answered no encoding at all — its "
                    "last step is \"Otherwise, return utf-8\" and the step before it is a document's character "
                    "encoding, which DOM §4.5 gives every document, so the algorithm cannot fail and a "
                    "negative here is a step that returned a failure sentinel as an answer");
-            text = encoding_decode((const char *)bytes, bytes_n, fallback, &s->text_n);
+            text = encoding_decode((const char *)bytes, bytes_n, fallback, &text_n);
             CHECK(text != NULL, "§4.6.8.23: OOM decoding a <link> element's stylesheet");
-            s->text = js_malloc(ctx, s->text_n + 1);
-            CHECK(s->text != NULL, "§4.6.8.23: OOM holding a <link> element's stylesheet text");
-            memcpy(s->text, text, s->text_n);
-            s->text[s->text_n] = '\0';
+            held = js_malloc(ctx, text_n + 1);
+            CHECK(held != NULL, "§4.6.8.23: OOM holding a <link> element's stylesheet text");
+            memcpy(held, text, text_n);
+            held[text_n] = '\0';
             free(text);
+            css_sheet_build_init(&s->build, held, text_n);
         }
         if (have_mime) mime_type_free(&mt);
         JS_FreeValue(ctx, body);
@@ -1853,50 +1829,8 @@ static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     }
 
     STEP_ARM(LSP_RULES);
-    {
-        size_t k, input = 0;
-        bool more = true;
-
-        if (s->pc == NULL) {
-            s->pc = js_malloc(ctx, sizeof *s->pc);
-            CHECK(s->pc != NULL, "§4.6.8.23: OOM holding a <link> element's stylesheet parse");
-            s->pc->run = cssom_rules_run_begin(s->text, s->text_n);
-            s->pc->at = 0;
-        }
-        if (!cssom_rules_run_parsed(s->pc->run)) {
-            bool more_text;
-
-            rest_unit_begin(REST_UNIT_CSS_PARSE_BYTES);
-            more_text = cssom_rules_run_parse_step(s->pc->run);
-            rest_unit_end();
-            if (more_text) return JS_STEP_YIELD;
-        }
-        /* A cache re-derived after a fork or a cold park passes over what this state already built. */
-        while (s->pc->at < s->built) {
-            bool had = cssom_rules_run_emit_next(s->pc->run, NULL, NULL);
-
-            DCHECK(had, "a re-derived stylesheet parse holds fewer rules than the build had already made from "
-                        "the same text — a parse is a function of its text, so the two cannot disagree");
-            s->pc->at++;
-        }
-        if (JS_IsUndefined(s->chain)) {
-            s->chain = JS_NewArray(ctx);
-            CHECK(!JS_IsException(s->chain), "§4.6.8.23: OOM holding a <link> element's rule build");
-        }
-        rest_unit_begin(REST_UNIT_CSSOM_INPUT);
-        for (k = 0; more && k < rest_unit_items(REST_UNIT_CSSOM_INPUT); k += input) {
-            more = css_style_sheet_build_rules_step(realm, s->sheet, s->chain, s->pc->run, &input);
-            if (more) {
-                s->built++;
-                s->pc->at++;
-            }
-        }
-        rest_unit_end();
-        if (more) return JS_STEP_YIELD;
-        link_sheet_run_destroy(ctx, s->pc);
-        s->pc = NULL;
-        s->hdr.stage = LSP_LOAD;
-    }
+    if (css_sheet_build_step(realm, &s->build, s->sheet)) return JS_STEP_YIELD;
+    s->hdr.stage = LSP_LOAD;
 
     STEP_ARM(LSP_LOAD);
     link_set_sheet(realm, el, s->sheet);   /* CONSUMES the sheet */

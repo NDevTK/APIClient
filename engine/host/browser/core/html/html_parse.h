@@ -270,7 +270,8 @@ void html_parse_run_step(HtmlParseRun *run);
    contract): the fill stops after a `script` end tag whose preparation owes an immediate execution, `script`
    (empty on entry) holds its report, and the next step writes the rest of the input once the script has run.
    The driver also performs §13.2.6.4.8's microtask checkpoint, so the fill first stops before each `script` end
-   tag's tree construction (html_parse_run_at_script_end), and the next step begins with that token. */
+   tag's tree construction (html_parse_run_at_script_end), and the next step begins with that token. It also
+   rests inside update a style block, so the fill stops after a `style` pop (html_parse_run_take_popped_style). */
 void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script);
 /* The same step over `text`, characters a document.write inserted that the tokenizer has not reached, which come
    before the run's own input (HTML §13.2.3.5's input stream): at most one rest unit of them is tokenized and the
@@ -279,6 +280,9 @@ size_t html_parse_run_step_input_to_script(HtmlParseRun *run, const lxb_char_t *
                                            ScriptImmediate *script);
 /* Whether the run stands before a `script` end tag whose checkpoint the driver owes before its next step. */
 bool html_parse_run_at_script_end(const HtmlParseRun *run);
+/* The `style` whose pop (HTML §4.2.6's first trigger) stopped the last step, or NULL, and the run no longer
+   holds it: the driver runs update a style block for it, resting inside, before its next step. */
+lxb_dom_node_t *html_parse_run_take_popped_style(HtmlParseRun *run);
 /* §13.2.7's EOF, and the record is freed. A run whose open failed closes nothing and answers its status. */
 lxb_status_t html_parse_run_finish(HtmlParseRun *run);
 /* The driver is gone: close what is open and free the record, leaving the partial tree to the Document's owner. */
