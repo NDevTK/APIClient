@@ -34450,15 +34450,25 @@ TF_UNIT void probes_intl(const char *js, Probe *tab, int *n) {
         { "/api/intlsvo", "tag", "Intl", "ECMA-402 §8.1.1: Intl's @@toStringTag is not Intl" },
         { "/api/intlsvo", "canon", "en-US", "ECMA-402 §8.3.1: getCanonicalLocales does not canonicalize and dedupe" },
         { "/api/intlsvo", "slo", "de", "ECMA-402 §16.2.2: supportedLocalesOf does not filter to available locales" },
+        /* Each measured in Chrome for Testing 155.0.8059.84 on Linux (TZ=UTC, --lang=en-US). */
+        { "/api/intldata", "ampm", "12u20AM", "Chrome 155's data: the en-US hour is not \"12 AM\" with an ASCII space" },
+        { "/api/intldata", "asu", "GMT-03:00", "Chrome 155's tz: America/Asuncion in July 2025 is not -03:00" },
+        { "/api/intldata", "alm", "GMTu2b05:00", "Chrome 155's tz: Asia/Almaty in June 2024 is not +05:00" },
+        { "/api/intldata", "slo", "de", "Chrome 155's locale filter: yue, ckb, mi or xh is available, or de is not" },
+        { "/api/intldata", "eur", "1.234.567,89ua0u20ac", "Chrome 155's data: de-DE's euro amount is not 1.234.567,89 €" },
+        { "/api/intldata", "kol", "Asia/Calcutta", "Chrome 155: Asia/Kolkata does not resolve to CLDR's Asia/Calcutta" },
+        { "/api/intldata", "ntz", "418", "Chrome 155: supportedValuesOf('timeZone') is not its 418 zones" },
     };
     static const char *const SVC[][2] = {
         { "/api/intlcol", "intl-collator" }, { "/api/intlnf", "intl-number-format" },
         { "/api/intldtf", "intl-date-time-format" }, { "/api/intlsvo", "intl-namespace" },
+        { "/api/intldata", "intl-chromium-data" },
     };
-    const char *svc_why[4] = { NULL, NULL, NULL, NULL }, *der_why = NULL;
-    int svc_tt[4] = { 1, 1, 1, 1 }, der_tt = 1, k;
+    const char *svc_why[COUNTOF(SVC)] = { NULL }, *der_why = NULL;
+    int svc_tt[COUNTOF(SVC)], der_tt = 1, k;
     char key[48];
-    for (k = 0; k < 4; k++) {
+    for (k = 0; k < (int)COUNTOF(SVC); k++) svc_tt[k] = 1;
+    for (k = 0; k < (int)COUNTOF(SVC); k++) {
         snprintf(key, sizeof key, "\"%s\"", SVC[k][0]);
         fold_row(&svc_tt[k], &svc_why[k], !!strstr(js, key),
                  "NOT REACHED: the service's record is absent — the Intl script threw before its fetch");
@@ -34478,6 +34488,7 @@ TF_UNIT void probes_intl(const char *js, Probe *tab, int *n) {
         { SVC[1][1], svc_tt[1], "/api/intlnf", SESS_EXPLORE, svc_why[1] },
         { SVC[2][1], svc_tt[2], "/api/intldtf", SESS_EXPLORE, svc_why[2] },
         { SVC[3][1], svc_tt[3], "/api/intlsvo", SESS_EXPLORE, svc_why[3] },
+        { SVC[4][1], svc_tt[4], "/api/intldata", SESS_EXPLORE, svc_why[4] },
         { "intl-derived", der_tt, "/api/intlder", SESS_EXPLORE, der_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

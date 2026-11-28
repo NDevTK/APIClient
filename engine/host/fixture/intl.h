@@ -1,8 +1,9 @@
 /* THE INTL DOCUMENT: the environment ECMAScript and ECMA-402 leave to the implementation, answered by the Intl
    host. Date's local time is the pinned system time zone (core/intl/intl_environment.h's UTC), whatever zone the
    operating system the engine runs on is set to; the three services and the namespace's functions answer
-   requests whose answers are stable across ICU and CLDR versions, so the native host and the WASM host's V8 agree
-   on them; the last is formatted under navigator.language, an environment value whose example is the default
+   requests whose answers are stable across ICU and CLDR versions; /api/intldata asks what only the data the
+   followed Chromium ships decides (its ICU, CLDR and tz release, and its locale filter), each value measured in
+   Chrome; the last is formatted under navigator.language, an environment value whose example is the default
    locale, so its record is derived. One of test_forced.c's exploring documents (TF_DOCS); it ends with
    TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_INTL_H
@@ -38,6 +39,16 @@ static const char HTML_INTL[] =
     " '&tag=' + Object.prototype.toString.call(Intl).slice(8, -1) +"
     " '&canon=' + Intl.getCanonicalLocales(['EN-us', 'en-US']).join('_') +"
     " '&slo=' + Intl.NumberFormat.supportedLocalesOf(['zz', 'de']).join('_'));"
+    "function cp(s) { return Array.from(s).map(function (c) {"
+    " return /[A-Za-z0-9:\\/.,-]/.test(c) ? c : 'u' + c.codePointAt(0).toString(16); }).join(''); }"
+    "function zn(z, t) { return new Intl.DateTimeFormat('en-US', { timeZone: z, timeZoneName: 'longOffset' })"
+    ".formatToParts(t).filter(function (p) { return p.type === 'timeZoneName'; })[0].value; }"
+    "fetch('/api/intldata?ampm=' + cp(new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', hour: 'numeric' }).format(0)) +"
+    " '&asu=' + cp(zn('America/Asuncion', Date.UTC(2025, 6, 1))) + '&alm=' + cp(zn('Asia/Almaty', Date.UTC(2024, 5, 1))) +"
+    " '&slo=' + Intl.DateTimeFormat.supportedLocalesOf(['zz', 'de', 'yue', 'ckb', 'mi', 'xh']).join('_') +"
+    " '&eur=' + cp(new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(1234567.891)) +"
+    " '&kol=' + new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata' }).resolvedOptions().timeZone +"
+    " '&ntz=' + Intl.supportedValuesOf('timeZone').length);"
     "fetch('/api/intlder?v=' + new Intl.NumberFormat(navigator.language).format(1234.5));"
     "</script>"
     TF_CANVAS_INK

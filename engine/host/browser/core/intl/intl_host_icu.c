@@ -1022,7 +1022,10 @@ static char *number_to_parts(const IntlHostRequest *req)
 
 /* ---- time zones ------------------------------------------------------------------------------------------ */
 
-/* §6.5.2 GetAvailableNamedTimeZoneIdentifier ( timeZoneIdentifier )'s [[PrimaryIdentifier]], or NULL. */
+/* §6.5.2 GetAvailableNamedTimeZoneIdentifier ( timeZoneIdentifier )'s [[PrimaryIdentifier]], or NULL, as Chromium
+   answers it: ICU's CLDR canonical ID, where the editors' text (§6.5.1 AvailableNamedTimeZoneIdentifiers) names
+   the IANA primary. Measured in Chrome for Testing 155.0.8059.84 on Linux: Asia/Kolkata resolves to Asia/Calcutta,
+   Europe/Kyiv to Europe/Kiev, EST to America/Panama, and Etc/Universal, Zulu and Etc/GMT0 to UTC. */
 static char *primary_time_zone(const char *tz, size_t len)
 {
     UErrorCode st = U_ZERO_ERROR;
@@ -1044,9 +1047,9 @@ static char *primary_time_zone(const char *tz, size_t len)
         int32_t n;
 
         st = U_ZERO_ERROR;
-        n = ucal_getIanaTimeZoneID(u, un, out, 128, &st);
+        n = ucal_getCanonicalTimeZoneID(u, un, out, 128, NULL, &st);
         free(u);
-        CHECKF(U_SUCCESS(st), "ICU could not name the IANA zone of %s: %s", match, u_errorName(st));
+        CHECKF(U_SUCCESS(st), "ICU could not name the canonical zone of %s: %s", match, u_errorName(st));
         free(match);
         match = to_u8(out, n);
     }
@@ -1515,13 +1518,14 @@ static char *supported_values(const IntlHostRequest *req)
         UEnumeration *e;
         const char *id;
 
+        /* As Chromium lists them: ICU's canonical location zones, without the "UTC" §6.5.1 makes Etc/UTC's primary.
+           Measured in Chrome for Testing 155.0.8059.84 on Linux: 418 zones, Asia/Calcutta and not Asia/Kolkata, and
+           no UTC. */
         DCHECKF(strcmp(key, "timeZone") == 0, "Intl.supportedValuesOf reached the host with the key %s", key);
         e = ucal_openTimeZoneIDEnumeration(UCAL_ZONE_TYPE_CANONICAL_LOCATION, NULL, NULL, &st);
         CHECKF(U_SUCCESS(st), "ICU could not list its zones: %s", u_errorName(st));
-        while ((id = uenum_next(e, NULL, &st)) != NULL && U_SUCCESS(st))
-            tags_add(&l, primary_time_zone(id, strlen(id)));
+        while ((id = uenum_next(e, NULL, &st)) != NULL && U_SUCCESS(st)) tags_add(&l, reclaim_strdup(id));
         uenum_close(e);
-        tags_add(&l, reclaim_strdup("UTC"));
     }
     CHECKF(U_SUCCESS(st), "ICU could not list the supported values of %s: %s", key, u_errorName(st));
     return sorted_answer(&l);
