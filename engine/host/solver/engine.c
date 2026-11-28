@@ -416,20 +416,43 @@ static void decline_log_answer(JSContext *ctx, Flow *f, JSValueConst e)
     pending_set(e, PEND_DECLINED, JS_NewString(ctx, f->decl_why[i]));
 }
 
-/* Whether the park field `field` of `e` holds the string `want`. */
-static int park_field_is(JSContext *ctx, JSValueConst e, int field, const char *want)
+#if APICLIENT_DEV
+/* The fields in which the replay's request `here` differs from the record's `rec`, each as `name `replay` against
+   `record``, joined into `out` (`n` bytes, truncated); empty when the two are one identity. The credentials mode
+   is compared only when `with_credentials`, since a park's record folds it over its line (engine_provide). */
+static void reply_key_differences(const ReplyRecordKey *here, const ReplyRecordKey *rec, int with_credentials,
+                                  char *out, size_t n)
 {
-    JSValue v = pending_get(e, field);
-    const char *s = JS_ToCString(ctx, v);
-    int is;
+    static const char HEX[] = "0123456789abcdef";
+    const char *names[] = { "method", "url", "mode", "referrer policy", "referrer", "credentials" };
+    const char *a[] = { here->method, here->url, here->mode, here->referrer_policy, here->referrer,
+                        here->credentials };
+    const char *b[] = { rec->method, rec->url, rec->mode, rec->referrer_policy, rec->referrer, rec->credentials };
+    size_t at = 0;
 
-    DCHECK(JS_IsString(v), "a park's request field was compared before the park wrote it");
-    CHECK(s != NULL, "engine: OOM reading a park's request field");
-    is = !strcmp(s, want);
-    JS_FreeCString(ctx, s);
-    JS_FreeValue(ctx, v);
-    return is;
+    DCHECK(n > 0, "a request identity's differences were written into no buffer");
+    out[0] = 0;
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        if (i == 5 && !with_credentials) continue;
+        DCHECKF(a[i] != NULL && b[i] != NULL, "a request identity was compared with no %s on one side", names[i]);
+        if (!strcmp(a[i], b[i]) || at >= n) continue;
+        at += (size_t)snprintf(out + at, n - at, "%s%s `%s` against `%s`", at ? ", " : "", names[i],
+                               a[i], b[i]);
+    }
+    if (at < n && (here->has_body != rec->has_body ||
+                   memcmp(here->body_digest, rec->body_digest, sizeof here->body_digest))) {
+        char da[2 * REPLY_BODY_DIGEST_LEN + 1], db[2 * REPLY_BODY_DIGEST_LEN + 1];
+
+        for (int i = 0; i < REPLY_BODY_DIGEST_LEN; i++) {
+            da[2 * i] = HEX[here->body_digest[i] >> 4]; da[2 * i + 1] = HEX[here->body_digest[i] & 15];
+            db[2 * i] = HEX[rec->body_digest[i] >> 4]; db[2 * i + 1] = HEX[rec->body_digest[i] & 15];
+        }
+        da[2 * REPLY_BODY_DIGEST_LEN] = db[2 * REPLY_BODY_DIGEST_LEN] = 0;
+        at += (size_t)snprintf(out + at, n - at, "%sbody `%s` against `%s`", at ? ", " : "",
+                               here->has_body ? da : "null", rec->has_body ? db : "null");
+    }
 }
+#endif
 
 /* The reply record `f`'s path took for the park `e`, which is about to state the address `url` and the method
    `method`, or 0. A member re-executing below its parked coordinate re-makes its path's parks at their slots, and
@@ -439,10 +462,11 @@ static int park_field_is(JSContext *ctx, JSValueConst e, int field, const char *
 static uint64_t reply_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, const char *method, const char *url)
 {
     ReplyRecordKey k, here = { 0 };
-    JSValue bv;
+    JSValue bv, mv, rpv, rv;
     size_t bn = 0;
     const uint8_t *bp;
     uint64_t id;
+    char diff[1024];
 
     const ReplyTrailRow *row;
 
@@ -458,23 +482,38 @@ static uint64_t reply_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, co
     /* The identity check, a second derivation a release build does not make, so it is no work of the path. */
     APICLIENT_UNPRICED_BLOCK {
         reply_record_key(reply_record_by_id(id), &k);
+        mv = pending_get(e, PEND_MODE);
+        rpv = pending_get(e, PEND_REFERRER_POLICY);
+        rv = pending_get(e, PEND_REFERRER);
+        DCHECK(JS_IsString(mv) && JS_IsString(rpv) && JS_IsString(rv),
+               "a park's mode or referrer was compared before pending_park_request wrote it");
+        here.method = method;
+        here.url = url;
+        here.mode = JS_ToCString(ctx, mv);
+        here.referrer_policy = JS_ToCString(ctx, rpv);
+        here.referrer = JS_ToCString(ctx, rv);
+        CHECK(here.mode != NULL && here.referrer_policy != NULL && here.referrer != NULL,
+              "engine: OOM reading a park's request identity");
         bv = pending_get(e, PEND_BODY);
         bp = JS_IsNull(bv) ? NULL : JS_GetArrayBuffer(ctx, &bn, bv);
         if (!JS_IsNull(bv) && bp == NULL) bp = (const uint8_t *)"";
         reply_record_key_body(&here, bp, bn);
         JS_FreeValue(ctx, bv);
-        /* The credentials mode is left out: the record folds it over the parks of its line (engine_provide). */
-        DCHECKF(!strcmp(k.method, method) && !strcmp(k.url, url) && park_field_is(ctx, e, PEND_MODE, k.mode) &&
-                    park_field_is(ctx, e, PEND_REFERRER_POLICY, k.referrer_policy) &&
-                    park_field_is(ctx, e, PEND_REFERRER, k.referrer) && here.has_body == k.has_body &&
-                    !memcmp(here.body_digest, k.body_digest, sizeof k.body_digest),
+        reply_key_differences(&here, &k, /*with_credentials*/0, diff, sizeof diff);
+        DCHECKF(!diff[0],
                 "a replay's park at slot %lld asks `%s %s` where its path's park was answered by record %llu for "
-                "`%s %s` (or the two differ in mode, referrer or body) — the replay below its parked coordinate "
-                "re-executes the recorded path, so the same slot makes the same request",
-                (long long)pending_get_int(e, PEND_SLOT), method, url, (unsigned long long)id, k.method, k.url);
+                "`%s %s`, and the replay's differs in %s — the replay below its parked coordinate re-executes the "
+                "recorded path, so the same slot makes the same request",
+                (long long)pending_get_int(e, PEND_SLOT), method, url, (unsigned long long)id, k.method, k.url,
+                diff);
+        JS_FreeCString(ctx, here.mode);
+        JS_FreeCString(ctx, here.referrer_policy);
+        JS_FreeCString(ctx, here.referrer);
+        JS_FreeValue(ctx, mv); JS_FreeValue(ctx, rpv); JS_FreeValue(ctx, rv);
     }
 #else
-    (void)k; (void)here; (void)bv; (void)bn; (void)bp; (void)method; (void)url;
+    (void)k; (void)here; (void)bv; (void)mv; (void)rpv; (void)rv; (void)bn; (void)bp; (void)method; (void)url;
+    (void)diff;
 #endif
     pending_set_int(e, PEND_REPLY_ID, (int64_t)id);
     return id;
@@ -1512,6 +1551,7 @@ static uint64_t host_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, con
     ReplyRecordKey k, here;
     const ReplyTrailRow *row;
     uint64_t id;
+    char diff[1024];
 
     if (!f->resume_armed) return 0;
     row = reply_trail_row_of(f->trail, pending_get_int(e, PEND_SLOT));
@@ -1526,19 +1566,17 @@ static uint64_t host_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, con
     APICLIENT_UNPRICED_BLOCK {
         reply_record_key(reply_record_by_id(id), &k);
         host_send_key(ctx, op, &here);
-        DCHECKF(!strcmp(k.method, here.method) && !strcmp(k.url, here.url) && !strcmp(k.mode, here.mode) &&
-                    !strcmp(k.referrer_policy, here.referrer_policy) && !strcmp(k.referrer, here.referrer) &&
-                    !strcmp(k.credentials, here.credentials) && k.has_body == here.has_body &&
-                    !memcmp(k.body_digest, here.body_digest, sizeof k.body_digest),
+        reply_key_differences(&here, &k, /*with_credentials*/1, diff, sizeof diff);
+        DCHECKF(!diff[0],
                 "a replay's send at slot %lld asks `%s %s` where its path's send was answered by record %llu for "
-                "`%s %s` (or the two differ in mode, referrer, credentials or body) — the replay below its parked "
-                "coordinate re-executes the recorded path, so the same slot makes the same request",
+                "`%s %s`, and the replay's differs in %s — the replay below its parked coordinate re-executes the "
+                "recorded path, so the same slot makes the same request",
                 (long long)pending_get_int(e, PEND_SLOT), here.method, here.url, (unsigned long long)id, k.method,
-                k.url);
+                k.url, diff);
         host_send_key_free(&here);
     }
 #else
-    (void)k; (void)here; (void)op; (void)ctx;
+    (void)k; (void)here; (void)op; (void)ctx; (void)diff;
 #endif
     pending_set_int(e, PEND_REPLY_ID, (int64_t)id);
     return id;
