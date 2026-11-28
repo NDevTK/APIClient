@@ -27,6 +27,10 @@ pub struct Slist {
 /// curl.h `curl_write_callback`, the shape of CURLOPT_WRITEFUNCTION and CURLOPT_HEADERFUNCTION.
 pub type WriteCallback = extern "C" fn(*const c_char, usize, usize, *mut c_void) -> usize;
 
+/// curl.h `curl_ssl_ctx_callback`, the shape of CURLOPT_SSL_CTX_FUNCTION: the handle, the connection's SSL_CTX
+/// (BoringSSL's here), and CURLOPT_SSL_CTX_DATA; answers a CURLcode.
+pub type SslCtxCallback = extern "C" fn(*mut Curl, *mut c_void, *mut c_void) -> c_int;
+
 unsafe extern "C" {
     pub fn curl_global_init(flags: c_long) -> c_int;
     pub fn curl_easy_init() -> *mut Curl;

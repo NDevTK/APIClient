@@ -2,10 +2,71 @@
 //! stream priority Chrome 155 (CfT 155.0.8059.84, testing/harness.js) sends. Each value is measured against that
 //! Chrome with testing/wire_native.mjs; a difference the stack cannot express is named at its option.
 
-use std::ffi::c_long;
+use std::ffi::{c_int, c_long, c_void};
+use std::sync::OnceLock;
 
 use crate::Partition;
+use crate::boringssl;
 use crate::curl::*;
+
+/// The trust anchor IDs Chrome 155 requests (draft-ietf-tls-trust-anchor-ids), in the order it sends them.
+const TRUST_ANCHORS: &str = "44947.2.1,44947.2.6,44947.2.13,44947.2.14,44947.2.15,44947.2.18,44947.2.19,44947.2.20,\
+    52580.200109.1.7,52580.200109.1.8,52580.200109.1.9,52580.200109.1.10,52580.200109.1.11,52580.200109.1.12,\
+    52580.200109.1.13,52580.200109.1.18,52580.200109.1.19,11129.9.1,11129.9.4,11129.9.5,11129.9.6,11129.9.7,\
+    11129.9.8,11129.9.10,11129.9.11,11129.9.12,11129.9.13,11129.9.15";
+
+/// `ids` as SSL_CTX_set1_requested_trust_anchors takes them: each ID a non-empty 8-bit-length-prefixed relative
+/// OID, its arcs in base 128 with the high bit set on every byte but an arc's last (X.690 §8.20 Encoding of a
+/// relative object identifier value).
+fn encode_trust_anchors(ids: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for id in ids.split(',') {
+        let mut enc: Vec<u8> = Vec::new();
+        for arc in id.split('.') {
+            let mut v: u32 = arc
+                .parse()
+                .expect("a trust anchor ID arc is a decimal number");
+            let mut bytes = vec![(v & 0x7f) as u8];
+            v >>= 7;
+            while v > 0 {
+                bytes.push((v & 0x7f) as u8 | 0x80);
+                v >>= 7;
+            }
+            enc.extend(bytes.iter().rev());
+        }
+        out.push(u8::try_from(enc.len()).expect("a trust anchor ID is at most 255 bytes"));
+        out.extend(enc);
+    }
+    out
+}
+
+/// Runs at each handshake's start, before BoringSSL writes the ClientHello: the server_padding request
+/// (extension 0x12e0) with 0 bytes, which BoringSSL sets only per SSL.
+extern "C" fn on_info(ssl: *const c_void, event: c_int, _value: c_int) {
+    if event == boringssl::SSL_CB_HANDSHAKE_START {
+        // SAFETY: BoringSSL passes the SSL whose handshake is starting, which it owns and keeps alive for the
+        // call; the setter writes that SSL's handshake configuration, which this callback is given to adjust.
+        unsafe { boringssl::SSL_set_server_padding_request(ssl.cast_mut(), 0) };
+    }
+}
+
+/// curl's CURLOPT_SSL_CTX_FUNCTION: runs on each connection's SSL_CTX after curl's own TLS options and before
+/// the SSL is made from it.
+extern "C" fn on_ssl_ctx(_h: *mut Curl, ctx: *mut c_void, _user: *mut c_void) -> c_int {
+    static IDS: OnceLock<Vec<u8>> = OnceLock::new();
+    let ids = IDS.get_or_init(|| encode_trust_anchors(TRUST_ANCHORS));
+    // SAFETY: `ctx` is the live SSL_CTX curl hands this callback for the duration of the call; BoringSSL
+    // copies the ID list, and the info callback is a static function.
+    unsafe {
+        boringssl::SSL_CTX_set_grease_sigalgs_enabled(ctx, 1);
+        assert!(
+            boringssl::SSL_CTX_set1_requested_trust_anchors(ctx, ids.as_ptr(), ids.len()) == 1,
+            "BoringSSL refused the trust anchor ID list"
+        );
+        boringssl::SSL_CTX_set_info_callback(ctx, Some(on_info));
+    }
+    code(CURLE_OK)
+}
 
 /// Applies the wire to `p`'s handle, which has no other TLS or HTTP/2 option set.
 pub(crate) fn apply(p: &Partition) {
@@ -26,10 +87,6 @@ pub(crate) fn apply(p: &Partition) {
     );
     p.set_static_str(CURLOPT_SSL_EC_CURVES, c"X25519MLKEM768:X25519:P-256:P-384");
     p.set_long(CURLOPT_TLS_KEY_SHARES_LIMIT, 2);
-    // Named residual. Not covered: Chrome 155 puts a GREASE value first in signature_algorithms, which BoringSSL
-    // does with SSL_CTX_set_grease_sigalgs_enabled and no curl option reaches. Next diff: a CURLOPT_SSL_CTX_FUNCTION
-    // callback that calls it. Its absence shows in testing/wire_native.mjs as the signature_algorithms extension
-    // differing by its first entry.
     p.set_static_str(
         CURLOPT_SSL_SIGNATURE_ALGORITHMS,
         c"mldsa44:mldsa65:mldsa87:ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:\
@@ -46,17 +103,9 @@ pub(crate) fn apply(p: &Partition) {
     p.set_long(CURLOPT_SSL_PERMUTE_EXTENSIONS, 1);
     // Chrome 155 sends no encrypted_client_hello GREASE (three captures).
     p.set_static_str(CURLOPT_ECH, c"false");
-    // Named residual. Not covered: Chrome 155's server_padding request (extension 0x12e0, BoringSSL's
-    // SSL_set_server_padding_request with 0 bytes) and its fixed trust anchor order, which curl-impersonate
-    // shuffles per connection. Next diff: both set per SSL from the stack's callbacks. Its absence shows in
-    // testing/wire_native.mjs as 0x12e0 only in Chrome and the trust_anchors extension differing in order.
-    p.set_static_str(
-        CURLOPT_TLS_TRUST_ANCHORS,
-        c"44947.2.1,44947.2.6,44947.2.13,44947.2.14,44947.2.15,44947.2.18,44947.2.19,44947.2.20,52580.200109.1.7,\
-          52580.200109.1.8,52580.200109.1.9,52580.200109.1.10,52580.200109.1.11,52580.200109.1.12,52580.200109.1.13,\
-          52580.200109.1.18,52580.200109.1.19,11129.9.1,11129.9.4,11129.9.5,11129.9.6,11129.9.7,11129.9.8,11129.9.10,\
-          11129.9.11,11129.9.12,11129.9.13,11129.9.15",
-    );
+    // GREASE in signature_algorithms, the server_padding request and the trust anchor order, which no
+    // curl-impersonate option reaches, are set on each connection's SSL_CTX.
+    p.set_ssl_ctx_callback(on_ssl_ctx);
     // HTTP/2 (RFC 9113 §3.4 HTTP/2 Connection Preface, §6.5 SETTINGS, §6.9 WINDOW_UPDATE): SETTINGS 1:65536
     // 2:0 4:6291456 6:262144, a connection WINDOW_UPDATE of 15663105, pseudo-headers :method :authority :scheme
     // :path, and an exclusive dependency on stream 0.
@@ -68,4 +117,21 @@ pub(crate) fn apply(p: &Partition) {
     p.set_long(CURLOPT_HTTP2_WINDOW_UPDATE, 15663105);
     p.set_static_str(CURLOPT_HTTP2_PSEUDO_HEADERS_ORDER, c"masp");
     p.set_long(CURLOPT_STREAM_EXCLUSIVE, 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_trust_anchors;
+
+    /// X.690 §8.20.5's example, {8571 3 2} as C2 7B 03 02, behind its length; and the 186-byte trust_anchors
+    /// extension Chrome 155 sends is these IDs behind its 2-byte list length.
+    #[test]
+    fn relative_oids() {
+        assert_eq!(encode_trust_anchors("8571.3.2"), [4, 0xc2, 0x7b, 3, 2]);
+        assert_eq!(
+            encode_trust_anchors("44947.2.1"),
+            [5, 0x82, 0xdf, 0x13, 2, 1]
+        );
+        assert_eq!(encode_trust_anchors(super::TRUST_ANCHORS).len() + 2, 186);
+    }
 }

@@ -6,6 +6,7 @@
 //! Named residual. Not covered: linking into apiclient-host, whose zone sends nothing yet. Next diff: the zone's
 //! egress decision calling `Partition::send`. Its absence shows as an apiclient-host that sends nothing.
 
+mod boringssl;
 mod chrome_wire;
 mod curl;
 
@@ -266,6 +267,20 @@ impl Partition {
         assert!(
             rc == curl::code(curl::CURLE_OK),
             "libcurl refused callback option {opt}: {rc}"
+        );
+    }
+
+    fn set_ssl_ctx_callback(&self, f: curl::SslCtxCallback) {
+        let opt = curl::CURLOPT_SSL_CTX_FUNCTION;
+        assert!(
+            (20000..30000).contains(&opt),
+            "curl option {opt} does not take a function pointer"
+        );
+        // SAFETY: `h` is live and CURLOPT_SSL_CTX_FUNCTION takes a function of curl_ssl_ctx_callback's shape.
+        let rc = unsafe { curl::curl_easy_setopt(self.h.as_ptr(), curl::code(opt), f) };
+        assert!(
+            rc == curl::code(curl::CURLE_OK),
+            "libcurl refused CURLOPT_SSL_CTX_FUNCTION: {rc}"
         );
     }
 
