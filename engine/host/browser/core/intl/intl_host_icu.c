@@ -1192,7 +1192,8 @@ static char *date_locale(const IntlHostRequest *req)
     return reclaim_strdup(buf);
 }
 
-/* Table 16's components, with each value's pattern letters. */
+/* Table 16's components, with each value's pattern letters. A list shorter than its array ends at a NULL; the
+   longest (timeZoneName's) fills it. */
 typedef struct { const char *prop; const char *values[6]; const char *letters[6]; } Component;
 static const Component COMPONENTS[] = {
     { "weekday", { "narrow", "short", "long" }, { "EEEEE", "EEE", "EEEE" } },
@@ -1250,7 +1251,7 @@ static char *best_pattern(const IntlHostRequest *req, const char *icu)
             int k;
 
             if (!v) continue;
-            for (k = 0; COMPONENTS[i].values[k]; k++)
+            for (k = 0; k < (int)COUNTOF(COMPONENTS[i].values) && COMPONENTS[i].values[k]; k++)
                 if (strcmp(v, COMPONENTS[i].values[k]) == 0) {
                     char letters[8];
 
