@@ -3125,16 +3125,6 @@ int dom_cow_head_values(const void *buf, int n, void (*take)(JSValue v, void *ar
     }
     return n * DOM_HEAD_ENTRY_VALUES;
 }
-void dom_cow_head_values_drop(void *buf, int n) {
-    DomUndo *b = buf;
-
-    DCHECK(g_cow_ctx != NULL && (n == 0 || (b != NULL && (void *)b != (void *)g_dom_undo)),
-           "a DOM head's values were dropped with no context, or from the running flow's head");
-    for (int i = 0; i < n; i++) {
-        JS_FreeValue(g_cow_ctx, b[i].sh_old); b[i].sh_old = JS_UNDEFINED;
-        JS_FreeValue(g_cow_ctx, b[i].sh_cur); b[i].sh_cur = JS_UNDEFINED;
-    }
-}
 int dom_cow_head_values_put(void *buf, int n, const JSValue *vals, int n_vals) {
     DomUndo *b = buf;
 
@@ -3215,15 +3205,20 @@ int dom_cow_seg_values_put(void *seg, const JSValue *vals, int n_vals)
     return dom_cow_head_values_put(s->e, s->n, vals, n_vals);
 }
 
-typedef struct { uint8_t *b; size_t n, cap; } DomXOut;
+/* `refusable`: a refused growth sets `refused` and writes nothing more (DomCowCross.refusable). */
+typedef struct { uint8_t *b; size_t n, cap; bool refusable, refused; } DomXOut;
 static void dx_put(DomXOut *o, const void *p, size_t k)
 {
+    if (o->refused) return;
     if (o->n + k > o->cap) {
         size_t cap = o->cap ? o->cap : 256;
+        uint8_t *b;
 
         while (cap < o->n + k) cap *= 2;
-        o->b = realloc(o->b, cap);
-        CHECK(o->b != NULL, "dom-cow: OOM writing a DOM delta's cross-session form");
+        b = realloc(o->b, cap);
+        if (b == NULL && o->refusable) { o->refused = true; return; }
+        CHECK(b != NULL, "dom-cow: OOM writing a DOM delta's cross-session form");
+        o->b = b;
         o->cap = cap;
     }
     if (k) memcpy(o->b + o->n, p, k);
@@ -3304,7 +3299,7 @@ static void dx_gap(DomXW *w, const char *kind)
    not describe it. */
 static void dx_node(DomXW *w, const lxb_dom_node_t *n)
 {
-    uint32_t v = n ? w->x->name(n, w->x->opaque) : 0;
+    uint64_t v = n ? w->x->name(n, w->x->opaque) : 0;
 
     if (w->survey) {
         if (n && !v && !dx_set_get(w, n)) dx_gap(w, "dom node unnamed");
@@ -3317,7 +3312,7 @@ static void dx_node(DomXW *w, const lxb_dom_node_t *n)
 static void dx_attr(DomXW *w, const lxb_dom_attr_t *a)
 {
     const lxb_dom_node_t *n = a ? lxb_dom_interface_node(a) : NULL;
-    uint32_t v = n ? w->x->name(n, w->x->opaque) : 0;
+    uint64_t v = n ? w->x->name(n, w->x->opaque) : 0;
     uint64_t i = 0;
 
     if (w->survey) {
@@ -3501,7 +3496,7 @@ static void dx_entry(DomXW *w, const DomUndo *u)
         DCHECK(u->kind != 2 || u->reinserted, "a DOM removal entry is applied while the document shows its baseline");
         DCHECK(u->kind != 0 || u->sh_owner == u->el, "an attribute entry's taint is keyed on another than its element");
         DCHECK(u->kind != 7 || u->sh_owner == u->node, "a detached attribute's taint is keyed on another than itself");
-        if (u->kind == 5) dx_gap(w, "dom created document");
+        if (u->kind == 5 && w->x->born) dx_gap(w, "dom created document");
     } else {
         dx_num(o, (uint64_t)u->kind);
         dx_num(o, (uint64_t)u->sited);
@@ -3546,8 +3541,12 @@ static void dx_entry(DomXW *w, const DomUndo *u)
         dx_node(w, lxb_dom_interface_node(u->index_doc));
         if (!w->survey) dx_num(o, u->sign > 0);
         break;
+    case 5:
+        /* a document is named, never described: only a write with no `born` reaches here unsurveyed */
+        dx_node(w, lxb_dom_interface_node(u->doc));
+        break;
     default:
-        DCHECK(u->kind == 5, "a DOM delta entry's kind is not one of the kinds dom_cow.c pushes");
+        DCHECK(false, "a DOM delta entry's kind is not one of the kinds dom_cow.c pushes");
         break;
     }
 }
@@ -3556,9 +3555,9 @@ static void dx_pass(DomXW *w, const DomUndo *e, int n, const DomSeg *seg)
 {
     uint64_t roots = 0;
 
-    for (int i = 0; i < n; i++) roots += (e[i].kind == 4 || e[i].kind == 6) && e[i].node;
+    for (int i = 0; i < n && w->x->born; i++) roots += (e[i].kind == 4 || e[i].kind == 6) && e[i].node;
     if (!w->survey) dx_num(&w->out, roots);
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n && w->x->born; i++)
         if ((e[i].kind == 4 || e[i].kind == 6) && e[i].node) dx_tree(w, e[i].node);
     if (!w->survey) dx_num(&w->out, (uint64_t)n);
     for (int i = 0; i < n; i++) dx_entry(w, &e[i]);
@@ -3568,16 +3567,27 @@ static void dx_pass(DomXW *w, const DomUndo *e, int n, const DomSeg *seg)
     dx_num(&w->out, seg->digest);
 }
 
+/* Whether the document shows `s`: it is on the chain installed from g_dom_installed down. */
+static bool dom_seg_shown(const DomSeg *s)
+{
+    for (const DomSeg *t = g_dom_installed; t; t = t->base)
+        if (t == s) return true;
+    return false;
+}
+
 uint8_t *dom_cow_cross_write(const void *seg, const void *head, int n, const DomCowCross *x, size_t *len)
 {
     const DomSeg *s = seg;
     const DomUndo *e = s ? s->e : head;
-    DomXW w = { .x = x, .survey = true };
+    DomXW w = { .x = x, .survey = true, .out = { .refusable = x && x->refusable } };
 
-    DCHECK(dom_cow_baseline_shown(),
-           "a DOM delta was written while the document shows a flow's writes — an entry's parked fields and a "
+    DCHECK(x && x->name, "a DOM delta's cross-session write was given no names to write it with");
+    DCHECK(!x->born || dom_cow_baseline_shown(),
+           "a DOM delta was described while the document shows a flow's writes — an entry's parked fields and a "
            "created node's shape are the baseline's only when every chain is unapplied");
-    DCHECK(x && x->name && x->born, "a DOM delta's cross-session write was given no names to write it with");
+    DCHECK(x->born || (s ? !dom_seg_shown(s) : e != g_dom_undo || n == 0),
+           "a DOM delta was written by its names while the document shows its entries — only unapplied entries "
+           "hold their parked fields");
     if (s) n = s->n;
     dx_pass(&w, e, n, s);
     if (!w.gap) {
@@ -3587,9 +3597,12 @@ uint8_t *dom_cow_cross_write(const void *seg, const void *head, int n, const Dom
     }
     free(w.born);
     free(w.set);
-    if (w.gap) { free(w.out.b); *len = 0; return NULL; }
+    if (w.gap || w.out.refused) { free(w.out.b); *len = 0; return NULL; }
     *len = w.out.n;
-    return w.out.b ? w.out.b : malloc(1);
+    if (w.out.b == NULL) w.out.b = malloc(1);
+    if (w.out.b == NULL && x->refusable) return NULL;
+    CHECK(w.out.b != NULL, "dom-cow: OOM writing an empty DOM delta's cross-session form");
+    return w.out.b;
 }
 
 /* ---- The read ---- */
@@ -3619,7 +3632,7 @@ static char *dxi_run(DomXIn *in, size_t *len)
     if (lead == 0) return NULL;
     CHECK(lead - 1 <= (uint64_t)(in->end - in->p), "dom-cow: a DOM delta's cross-session run is longer than its record");
     *len = (size_t)(lead - 1);
-    s = malloc(*len + 1);
+    s = reclaim_malloc(*len + 1);
     CHECK(s != NULL, "dom-cow: OOM reading a DOM delta's cross-session record");
     memcpy(s, in->p, *len);
     s[*len] = 0;
@@ -3632,8 +3645,7 @@ static lxb_dom_node_t *dxi_node(DomXIn *in, const DomCowCross *x)
     lxb_dom_node_t *n;
 
     if (v == 0) return NULL;
-    CHECK(v <= UINT32_MAX, "dom-cow: a DOM delta's cross-session record names a node past every name");
-    n = x->node((uint32_t)v, x->opaque);
+    n = x->node(v, x->opaque);
     CHECK(n != NULL, "dom-cow: a DOM delta's cross-session record names a node this session has no node for");
     return n;
 }
@@ -3820,13 +3832,14 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
 
     DCHECK(!g_dom_capture, "a DOM delta was read with capture on — its nodes would be recorded as a running "
                            "flow's creations");
-    DCHECK(x && x->node && x->built, "a DOM delta's cross-session read was given no names to read it with");
+    DCHECK(x && x->node, "a DOM delta's cross-session read was given no names to read it with");
     roots = dxi_num(&in);
+    CHECK(roots == 0 || x->built, "dom-cow: a DOM delta's record describes nodes to a read that builds none");
     for (uint64_t r = 0; r < roots; r++) dxi_tree(&in, x);
     count = dxi_num(&in);
     CHECK(count <= (uint64_t)INT32_MAX, "dom-cow: a DOM delta's cross-session record holds more entries than a delta");
     if (count) {
-        e = calloc((size_t)count, sizeof *e);
+        e = reclaim_calloc((size_t)count, sizeof *e);
         CHECK(e != NULL, "dom-cow: OOM reading a DOM delta's entries");
     }
     for (uint64_t i = 0; i < count; i++) {
@@ -3883,6 +3896,13 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
             u->index_doc = lxb_dom_interface_document(dxi_node(&in, x));
             u->sign = dxi_num(&in) ? 1 : -1;
             break;
+        case 5:
+            u->node = dxi_node(&in, x);
+            CHECK(u->node && u->node->type == LXB_DOM_NODE_TYPE_DOCUMENT,
+                  "dom-cow: a cross-session created-document entry names no document");
+            u->doc = lxb_html_interface_document(u->node);
+            u->node = NULL;
+            break;
         default:
             CHECK(0, "dom-cow: a cross-session record holds an entry of a kind the writer does not write");
         }
@@ -3894,14 +3914,14 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
         return e;
     }
     {
-        DomSeg *seg = calloc(1, sizeof *seg);
+        DomSeg *seg = reclaim_calloc(1, sizeof *seg);
         uint64_t k = dxi_num(&in);
 
         CHECK(seg != NULL, "dom-cow: OOM reading a frozen DOM segment");
         CHECK(k <= (uint64_t)INT32_MAX, "dom-cow: a frozen DOM segment introduces more site names than a segment holds");
         seg->n_newsites = (int)k;
         if (k) {
-            seg->newsites = malloc(sizeof *seg->newsites * (size_t)k);
+            seg->newsites = reclaim_malloc(sizeof *seg->newsites * (size_t)k);
             CHECK(seg->newsites != NULL, "dom-cow: OOM reading a frozen DOM segment's site names");
             for (uint64_t i = 0; i < k; i++) seg->newsites[i] = dxi_num(&in);
         }
@@ -3914,4 +3934,169 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
         *n = seg->n;
         return seg;
     }
+}
+
+/* ---- A sold member's delta, named by address (dom_cow.h) ---- */
+static uint64_t dx_addr_name(const lxb_dom_node_t *n, void *opaque)
+{
+    (void)opaque;
+    return (uint64_t)(uintptr_t)n;
+}
+static lxb_dom_node_t *dx_addr_node(uint64_t name, void *opaque)
+{
+    (void)opaque;
+    return (lxb_dom_node_t *)(uintptr_t)name;
+}
+static const DomCowCross DX_ADDR = { .name = dx_addr_name, .node = dx_addr_node, .refusable = true };
+
+int dom_cow_chain_private(const void *base)
+{
+    int k = 0;
+
+    for (const DomSeg *s = base; s && s->refcount == 1 && !dom_seg_shown(s); s = s->base) k++;
+    return k;
+}
+
+/* One creation a sold member's bytes own: its entry's kind and what it created. */
+typedef struct { int kind; void *p; } DomMade;
+
+/* Lists one block's creations in dom_release_created_all's order: attributes, nodes, documents. */
+static int dom_made_block(const DomUndo *e, int n, DomMade *out)
+{
+    static const int ORDER[3] = { 6, 4, 5 };
+    int k = 0;
+
+    for (int pass = 0; pass < 3; pass++)
+        for (int i = 0; i < n; i++) {
+            void *p = e[i].kind == 5 ? (void *)e[i].doc : (void *)e[i].node;
+
+            if (e[i].kind != ORDER[pass] || p == NULL) continue;
+            if (out) out[k] = (DomMade){ e[i].kind, p };
+            k++;
+        }
+    return k;
+}
+
+/* The layout: the segment count, then each block as a run (its length, its bytes), the lowest segment first, so
+   a read builds each over the one before it, and the head last. */
+uint8_t *dom_cow_sold_write(const void *head, int n, const void *base, int segs, size_t *len, void **made,
+                            int *n_made)
+{
+    const DomSeg **chain = malloc(sizeof *chain * (size_t)(segs + 1));
+    DomXOut out = { .refusable = true };
+    const DomSeg *s = base;
+    DomMade *m = NULL;
+    int nm;
+
+    DCHECK(segs >= 0 && segs <= dom_cow_chain_private(base),
+           "a sold member's DOM write was asked for segments its chain shares or the document shows");
+    if (chain == NULL) return NULL;
+    for (int i = 0; i < segs; i++, s = s->base) chain[i] = s;
+    nm = dom_made_block(head, n, NULL);
+    for (int i = 0; i < segs; i++) nm += dom_made_block(chain[i]->e, chain[i]->n, NULL);
+    if (nm && (m = malloc(sizeof *m * (size_t)nm)) == NULL) out.refused = true;
+    dx_num(&out, (uint64_t)segs);
+    for (int i = 0; i <= segs && !out.refused; i++) {
+        size_t bl = 0;
+        uint8_t *blk = i < segs ? dom_cow_cross_write(chain[segs - 1 - i], NULL, 0, &DX_ADDR, &bl)
+                                : dom_cow_cross_write(NULL, head, n, &DX_ADDR, &bl);
+
+        if (blk == NULL) out.refused = true;
+        else dx_run(&out, blk, bl, true);
+        free(blk);
+    }
+    if (!out.refused && m) {
+        int k = dom_made_block(head, n, m);
+
+        for (int i = 0; i < segs; i++) k += dom_made_block(chain[i]->e, chain[i]->n, m + k);
+        DCHECK(k == nm, "a sold member's creations were counted once and listed another number of times");
+    }
+    free(chain);
+    if (out.refused) { free(out.b); free(m); return NULL; }
+    *len = out.n;
+    *made = m;
+    *n_made = nm;
+    return out.b;
+}
+
+/* An entry moved into a sold member's bytes: its strings and values go, and its creation stays, owned by the
+   member's creation list (dom_cow_made_free). */
+static void dom_entry_moved(DomUndo *u)
+{
+    free(u->ns); free(u->prefix); free(u->name); free(u->old); free(u->cur);
+    if (g_cow_ctx) { JS_FreeValue(g_cow_ctx, u->sh_old); JS_FreeValue(g_cow_ctx, u->sh_cur); }
+}
+
+void *dom_cow_sold_release(void *head, int n, void *base, int segs)
+{
+    DomUndo *h = head;
+    DomSeg *s = base;
+
+    DCHECK(h != g_dom_undo || n == 0, "the running flow's DOM head was moved into a sold member's bytes");
+    for (int i = 0; i < n; i++) dom_entry_moved(&h[i]);
+    free(h);
+    for (int k = 0; k < segs; k++) {
+        DomSeg *below = s->base;
+
+        DCHECK(s->refcount == 1 && !dom_seg_shown(s),
+               "a frozen DOM segment another holder reaches, or the document shows, was moved into a sold "
+               "member's bytes");
+        g_dom_seg_live--; g_dom_seg_entries_live -= s->n;
+        cold_dom_seg_freed(s);
+        for (int i = 0; i < s->n; i++) dom_entry_moved(&s->e[i]);
+        free(s->e); free(s->newsites); free(s);
+        s = below;
+    }
+    return s;
+}
+
+void dom_cow_made_free(void *made, int n_made, bool destroy)
+{
+    DomMade *m = made;
+
+    for (int i = 0; i < n_made; i++) {
+        DomUndo u = { .kind = m[i].kind, .sh_old = JS_UNDEFINED, .sh_cur = JS_UNDEFINED };
+
+        if (!destroy) {
+            /* the read notes the claim of the entry that owns it again */
+            if (m[i].kind == 4) dom_claim_forget(m[i].p);
+            continue;
+        }
+        if (m[i].kind == 5) { dom_cow_destroy_document(m[i].p); continue; }
+        u.node = m[i].p;
+        if (m[i].kind == 6) dom_release_created_attr(&u);
+        else dom_release_created(&u);
+    }
+    free(m);
+}
+
+void *dom_cow_sold_read(const uint8_t *b, size_t len, void **base, int *n)
+{
+    DomXIn in = { b, b + len };
+    DomSeg *cur = *base;
+    uint64_t segs = dxi_num(&in);
+    void *head = NULL;
+
+    CHECK(segs <= (uint64_t)INT32_MAX, "dom-cow: a sold member's DOM bytes hold more segments than a chain");
+    for (uint64_t k = 0; k <= segs; k++) {
+        size_t bl;
+        const uint64_t lead = dxi_num(&in);
+        int got = 0;
+
+        CHECK(lead >= 1 && lead - 1 <= (uint64_t)(in.end - in.p), "dom-cow: a sold member's DOM block overruns its bytes");
+        bl = (size_t)(lead - 1);
+        if (k < segs) {
+            DomSeg *seg = dom_cow_cross_read(in.p, bl, true, cur, &DX_ADDR, &got);
+
+            /* the read took a reference on `cur`, which takes over the one its holder had */
+            if (cur) { DCHECK(cur->refcount >= 2, "a sold member's rebuilt segment stands on one nobody held"); cur->refcount--; }
+            cur = seg;
+        } else {
+            head = dom_cow_cross_read(in.p, bl, false, NULL, &DX_ADDR, n);
+        }
+        in.p += bl;
+    }
+    CHECK(in.p == in.end, "dom-cow: a sold member's DOM bytes hold more than its blocks");
+    *base = cur;
+    return head;
 }

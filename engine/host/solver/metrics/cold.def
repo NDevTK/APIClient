@@ -103,6 +103,12 @@ METRIC(sold_waits_other, "soldWaitsOther", LIFETIME, "member", PROCESS, "solver/
 METRIC(restored, "restored", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 METRIC(rebuilt, "rebuilt", LIFETIME, "member", PROCESS, "solver/flow.c", INT)
 METRIC(sold_spilled, "soldSpilled", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
+/* …and what written stubs' DOM bytes took (engine.h's EngineStats): entries and private segments moved, their
+   bytes, and the stubs left standing on a segment another holder reaches or the document shows. */
+METRIC(sold_dom_entries, "soldDomEntries", LIFETIME, "entry", PROCESS, "solver/engine.c", INT)
+METRIC(sold_dom_segs, "soldDomSegs", LIFETIME, "segment", PROCESS, "solver/engine.c", INT)
+METRIC(sold_dom_kib, "soldDomKiB", LIFETIME, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(sold_dom_kept, "soldDomKept", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 /* …and the written stubs on the disk tier whose snapshot the floor shed, after which a pick rebuilds them. */
 METRIC(snaps_shed, "snapsShed", LIFETIME, "member", PROCESS, "solver/flow.c", INT)
 METRIC(restored_spilled, "restoredSpilled", LIFETIME, "member", PROCESS, "solver/engine.c", INT)

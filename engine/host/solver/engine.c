@@ -15428,6 +15428,9 @@ static long g_sold_named;   /* objects and cells written stubs read back as them
 /* Written stubs whose bytes the pager moved to the disk tier at the floor (engine_sale_spill), and the picks that
    read them back from it. */
 static long g_sold_spilled, g_restored_spilled;
+/* What written stubs' DOM bytes took at their sales (engine.h's `sold_dom_*`). */
+static long g_sold_dom_entries, g_sold_dom_segs, g_sold_dom_kept;
+static int64_t g_sold_dom_bytes;
 
 /* The host's disk tier (engine.h). */
 static const EngineSpillStore *g_spill;
@@ -15455,20 +15458,21 @@ void engine_spill_drop(uint64_t key, size_t len) {
     g_spill->drop(key, len);
 }
 
-/* A written stub's bytes, moved to the disk tier: the graph's, its delta head's, its register's standing and the
-   graph's held arrays (JS_FlowGraphTakeHeld), whose references stay counted. They hold in-process pointers and
+/* A written stub's bytes, moved to the disk tier: the graph's, its delta head's, its register's standing, the
+   graph's held arrays (JS_FlowGraphTakeHeld), whose references stay counted, and its DOM delta's. They hold in-process pointers and
    are kept as they are, which is sound because they are read back only within this session, by this process.
    Answers 0 when the store refused them, which leaves the stub as it was.
    Its heap chain's segments no resident chain reaches move separately (engine_chain_spill); its constraint chain's
    move with its bytes (concolic_pins_chain_spill).
-   Named residual. Not covered: a stub's DOM base, DOM head entries and its pin blob's head, the strings only its
-   graph anchors, its cells and holds, the component bytes and records its moved segments' entries own, and
-   segments a resident chain also reaches stay resident. Next diff builds: the component blocks written beside
-   their segment's entries. Absence shows as: `pagedFloor` rising with `floorChainStubPodKiB`,
-   `floorChainStubRecKiB` and `floorStubHeldKiB` a large part of `floorLiveKiB`. */
+   Named residual. Not covered: the nodes its DOM entries name (kept at their addresses), the DOM segments
+   another holder reaches and its pin blob's head, the strings only its graph anchors, its cells and holds, the
+   component bytes and records its moved segments' entries own, and segments a resident chain also reaches stay
+   resident. Next diff builds: the component blocks written beside their segment's entries. Absence shows as:
+   `pagedFloor` rising with `floorChainStubPodKiB`, `floorChainStubRecKiB` and `floorStubHeldKiB` a large part
+   of `floorLiveKiB`. */
 static int engine_sale_spill(Flow *f) {
     FlowSold *s = f->sold;
-    EngineSpillPart parts[3 + JS_FLOW_GRAPH_HELD_N];
+    EngineSpillPart parts[4 + JS_FLOW_GRAPH_HELD_N];
     void *held[JS_FLOW_GRAPH_HELD_N];
     size_t gn = 0, lens[JS_FLOW_GRAPH_HELD_N], hn = 0;
     uint8_t *gb;
@@ -15489,7 +15493,8 @@ static int engine_sale_spill(Flow *f) {
         parts[3 + k] = (EngineSpillPart){ held[k], lens[k] };
         hn += lens[k];
     }
-    if (g_spill->write(parts, 3 + JS_FLOW_GRAPH_HELD_N, &s->spill_key) != 0) {
+    parts[3 + JS_FLOW_GRAPH_HELD_N] = (EngineSpillPart){ s->dom, s->dom_len };
+    if (g_spill->write(parts, 4 + JS_FLOW_GRAPH_HELD_N, &s->spill_key) != 0) {
         s->spill_key = 0;
         JS_FlowGraphPutBytes(s->g, gb, gn);
         JS_FlowGraphPutHeld(s->g, held);
@@ -15503,6 +15508,7 @@ static int engine_sale_spill(Flow *f) {
     for (int k = 0; k < JS_FLOW_GRAPH_HELD_N; k++) free(held[k]);
     free(s->head); s->head = NULL;
     free(s->track); s->track = NULL;
+    free(s->dom); s->dom = NULL;
     /* With the bytes given back, the frozen constraint segments only stubs stand on go too. */
     if (f->pin_blob) concolic_pins_chain_spill(f->pin_blob);
     return 1;
@@ -15642,10 +15648,12 @@ static void engine_owners_walk(EngineOwners *w) {
         DCHECK(f->delta != NULL, "a written stub stands on no delta — its restore reads its chain");
         w->stubs++;
         if (s->spill_key) w->spilled++;
-        else w->sold += (long)(JS_FlowGraphBytes(s->g, &b) + s->head_n + (size_t)s->track_n);
-        w->held += (long)(sizeof *s + JS_FlowGraphHeldBytes(s->g) + sizeof *s->cells * (size_t)s->n_cells);
+        else w->sold += (long)(JS_FlowGraphBytes(s->g, &b) + s->head_n + (size_t)s->track_n + s->dom_len);
+        w->held += (long)(sizeof *s + JS_FlowGraphHeldBytes(s->g) + sizeof *s->cells * (size_t)s->n_cells +
+                          c_alloc_block(s->dom_made));
         w->own[FLOOR_OWN_STUBS] += (long)(c_alloc_block(s) + c_alloc_block(s->head) + c_alloc_block(s->track) +
-                                          c_alloc_block(s->cells) + c_alloc_block(s->dom));
+                                          c_alloc_block(s->cells) + c_alloc_block(s->dom) +
+                                          c_alloc_block(s->dom_made));
         JS_FlowGraphBlocksAdd(s->g, c_alloc_block, &gb);
         cow_chain_split_stub(f->delta, &w->stub);
     }
@@ -15933,20 +15941,22 @@ static int engine_chain_spill(const Flow *keep) {
 
 /* A spilled stub's bytes, read back from the disk tier before its restore reads them. */
 static void engine_sale_fill(FlowSold *s) {
-    enum { N = 3 + JS_FLOW_GRAPH_HELD_N };
+    enum { N = 4 + JS_FLOW_GRAPH_HELD_N };
     uint8_t *bufs[N];
     void *held[JS_FLOW_GRAPH_HELD_N];
     size_t lens[N] = { s->g_n, s->head_n, (size_t)s->track_n }, all = 0;
 
     DCHECK(s->spill_key != 0 && g_spill != NULL, "a stub's bytes were read back that are not on the disk tier");
     JS_FlowGraphHeldLens(s->g, lens + 3);
+    lens[N - 1] = s->dom_len;
     for (int i = 0; i < N; i++) {
         bufs[i] = reclaim_malloc(lens[i] ? lens[i] : 1);
         CHECK(bufs[i] != NULL, "engine: OOM reading a written stub's bytes back from the disk tier");
         all += lens[i];
     }
-    DCHECKF(all == s->g_n + s->head_n + (size_t)s->track_n + s->held_n, "a spilled stub's parts measure %zu bytes "
-            "against the %zu its write stored", all, s->g_n + s->head_n + (size_t)s->track_n + s->held_n);
+    DCHECKF(all == s->g_n + s->head_n + (size_t)s->track_n + s->held_n + s->dom_len, "a spilled stub's parts "
+            "measure %zu bytes against the %zu its write stored", all,
+            s->g_n + s->head_n + (size_t)s->track_n + s->held_n + s->dom_len);
     CHECK(g_spill->read(s->spill_key, 0, bufs, lens, N) == 0,
           "the disk tier could not give back a written stub's bytes, which are the only copy of its state");
     g_spill->drop(s->spill_key, all);
@@ -15956,6 +15966,7 @@ static void engine_sale_fill(FlowSold *s) {
     if (!s->g_n) free(bufs[0]);
     s->head = bufs[1];
     s->track = bufs[2];
+    s->dom = bufs[N - 1];
     for (int k = 0; k < JS_FLOW_GRAPH_HELD_N; k++) {
         held[k] = lens[3 + k] ? bufs[3 + k] : NULL;
         if (!lens[3 + k]) free(bufs[3 + k]);
@@ -15983,13 +15994,14 @@ static void sale_tally_json(JsonBuf *b, const char *key, const SaleTally *t, int
 }
 /* The values a written member's bytes hold, each a reference the list owns: its function, its register, its
    drive's claim, its agent's jobs, its held closures (SALE_WRITE_FIXED), then its delta head's values in the order
-   cow_delta_head_write hands them, then its DOM head's (`n_dom` of them, dom_cow_head_values); and the head's
+   cow_delta_head_write hands them, then its DOM head's and its private DOM segments' from the top (`n_dom` of
+   them over `dom_segs` segments, dom_cow_head_values and dom_cow_seg_values); and the head's
    closure cells, likewise; and its activations, borrowed, which the graph writes as roots beside the values.
    Gathered inside the sale's funded block, so a refused growth is the sale's refusal (`refused`, answered by
    sale_write_gaps): the reference handed over is given back and nothing more is kept. */
 enum { SALE_WRITE_FIXED = 5 };
 typedef struct {
-    JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; int n_dom; int refused;
+    JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; int n_dom, dom_segs; int refused;
 } SaleVals;
 /* Grows one of the list's arrays to hold one more of `size` bytes each; 0, marking the list refused, if refused. */
 static int sale_vals_grow(SaleVals *l, void **arr, int n, int *cap, int first, size_t size) {
@@ -16094,6 +16106,13 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
         *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take,
                                        sale_act_take, vals, head);
     vals->n_dom = dom_cow_head_values(f->dom, f->dom_n, sale_val_take, vals);
+    vals->dom_segs = dom_cow_chain_private(f->dom_base);
+    {
+        const void *seg = f->dom_base;
+
+        for (int k = 0; k < vals->dom_segs; k++, seg = dom_cow_seg_below(seg))
+            vals->n_dom += dom_cow_seg_values(seg, sale_val_take, vals);
+    }
     if (vals->refused || (hg.n == 0 && f->delta && *head == NULL)) return -1;
     gr = (JSFlowGraphRoots){ .vals = vals->v, .frames = frames, .parked = parked, .acts = vals->a,
                              .n_vals = vals->n, .n_frames = frames[0] != NULL, .n_parked = parked[0] != NULL,
@@ -16142,13 +16161,21 @@ static FlowSold *sale_write(Flow *f, SaleVals *vals, uint8_t *head, size_t head_
     g = JS_FlowGraphWriteFlow(g_sess_ctx, &gr, cow_delta_fork_gen((const CowDelta *)f->delta));
     if (g == NULL) return NULL;
     s = calloc(1, sizeof *s);
-    if (s == NULL) {   /* refused as the write's own storage is */
+    if (s != NULL)
+        s->dom = dom_cow_sold_write(f->dom, f->dom_n, f->dom_base, vals->dom_segs, &s->dom_len, &s->dom_made,
+                                    &s->dom_made_n);
+    if (s == NULL || s->dom == NULL) {   /* refused as the write's own storage is */
+        free(s);
         JS_FlowGraphFree(g_sess_ctx, g);
         return NULL;
     }
     s->g = g;
     s->n_vals = vals->n;
-    s->dom_vals = vals->n_dom;   /* the DOM head's entries move to the stub at the bulk release */
+    s->dom_vals = vals->n_dom;   /* the DOM entries leave for the bytes at the bulk release */
+    s->dom_segs = vals->dom_segs;
+    g_sold_dom_segs += vals->dom_segs;
+    g_sold_dom_entries += vals->n_dom / DOM_COW_HEAD_ENTRY_VALUES;
+    g_sold_dom_bytes += (int64_t)s->dom_len;
     s->head = head;
     s->head_n = head_n;
     s->cells = vals->c;   /* the head's cells move to the stub */
@@ -16175,10 +16202,10 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     DCHECK(f->cold && s != NULL && s->n_vals >= SALE_WRITE_FIXED && f->n_agents == 1 && f->delta != NULL &&
                JS_IsUndefined(f->fn) && JS_IsUndefined(f->agents[0].jobs) && JS_IsUndefined(f->orphan_held) &&
                f->agents[0].frame == NULL &&
-               f->parked == NULL && f->dom == NULL && f->dom_n == 0 &&
-               s->dom_vals == s->dom_n * DOM_COW_HEAD_ENTRY_VALUES && s->n_vals >= SALE_WRITE_FIXED + s->dom_vals,
-           "a restore was asked of a member that is not a written stub holding no bulk, or whose kept DOM head "
-           "and its values disagree");
+               f->parked == NULL && f->dom == NULL && f->dom_n == 0 && s->dom_len > 0 &&
+               s->n_vals >= SALE_WRITE_FIXED + s->dom_vals,
+           "a restore was asked of a member that is not a written stub holding no bulk, or holding no DOM bytes "
+           "or fewer values than its DOM bytes name");
     flow_restore_begin(f);
     if (s->spill_key) engine_sale_fill(s);
     cow_chain_fill((CowDelta *)f->delta);
@@ -16201,10 +16228,28 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     s->n_cells = 0;   /* the head's entries took the cells' and the activations' references */
     CHECK(used == s->n_vals - SALE_WRITE_FIXED - s->dom_vals, "engine: a sold member's head took another number of "
                                                               "values than its write handed");
-    /* The DOM head the stub kept, its values back in its entries, attached at the switch-in as any parked one. */
-    dom_cow_head_values_put(s->dom, s->dom_n, vals + SALE_WRITE_FIXED + used, s->dom_vals);
-    f->dom = s->dom; f->dom_n = s->dom_n; f->dom_cap = s->dom_cap;
-    s->dom = NULL; s->dom_n = s->dom_cap = 0;
+    /* The DOM head and segments its bytes hold, rebuilt over the chain it kept, their values back in their
+       entries; the head is attached at the switch-in as any parked one. */
+    {
+        const JSValue *dv = vals + SALE_WRITE_FIXED + used;
+        const void *seg;
+        int off;
+
+        dom_cow_made_free(s->dom_made, s->dom_made_n, false);
+        s->dom_made = NULL;
+        s->dom_made_n = 0;
+        f->dom = dom_cow_sold_read(s->dom, s->dom_len, &f->dom_base, &f->dom_n);
+        f->dom_cap = f->dom_n;
+        off = dom_cow_head_values_put(f->dom, f->dom_n, dv, f->dom_n * DOM_COW_HEAD_ENTRY_VALUES);
+        seg = f->dom_base;
+        for (int k = 0; k < s->dom_segs; k++, seg = dom_cow_seg_below(seg))
+            off += dom_cow_seg_values_put((void *)seg, dv + off, dom_cow_seg_count(seg) * DOM_COW_HEAD_ENTRY_VALUES);
+        CHECK(off == s->dom_vals, "engine: a sold member's DOM bytes hold another number of entries than its "
+                                  "graph holds values for");
+        free(s->dom);
+        s->dom = NULL;
+        s->dom_len = 0;
+    }
     if (s->framed) f->agents[0].frame = frames[0];
     if (s->parked) f->parked = parked[0];
     pending_restore(f->pending, stand_ins, s->track, s->track_n);
@@ -16409,6 +16454,7 @@ static int engine_sale_release(Flow *tail) {
         if (funded)
             JS_GCReleaseScopeBegin(JS_GetRuntime(g_sess_ctx), tail->delta ? cow_delta_fork_gen(tail->delta) : 0);
         flow_release_bulk(g_sess_ctx, tail);
+        if (tail->sold && tail->dom_base) g_sold_dom_kept++;
         /* With the member's own references given back, what its bytes built that anything else still names is
            read back as itself (JS_FlowGraphSettle); the rest is let go inside the scope, which owes its cycles. */
         if (tail->sold) g_sold_named += JS_FlowGraphSettle(g_sess_ctx, tail->sold->g);
@@ -18683,6 +18729,10 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->restored = g_restored;
     out->sold_named = g_sold_named;
     out->sold_spilled = g_sold_spilled;
+    out->sold_dom_entries = g_sold_dom_entries;
+    out->sold_dom_segs = g_sold_dom_segs;
+    out->sold_dom_kib = (long)(g_sold_dom_bytes / 1024);
+    out->sold_dom_kept = g_sold_dom_kept;
     out->snaps_shed = flow_snaps_shed();
     out->restored_spilled = g_restored_spilled;
     out->sale_over_reserve = g_sale_over_reserve;

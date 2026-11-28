@@ -2307,7 +2307,7 @@ void cold_dom_seg_freed(const void *seg)
     park_map_del(&g_park_dom_segs, seg);
     park_map_del(&g_park_dom_fail, seg);
 }
-static uint32_t park_dom_name(const lxb_dom_node_t *n, void *opaque)
+static uint64_t park_dom_name(const lxb_dom_node_t *n, void *opaque)
 {
     (void)opaque;
     return dom_seal_name(n);
@@ -5342,10 +5342,11 @@ typedef struct {
     long head_id;
     bool has_head;
 } ParkDomIn;
-static lxb_dom_node_t *park_dom_node(uint32_t name, void *opaque)
+static lxb_dom_node_t *park_dom_node(uint64_t name, void *opaque)
 {
     (void)opaque;
-    return dom_seal_node(name);
+    CHECK(name <= UINT32_MAX, "cold: a DOM block names a node past every name the seal gives");
+    return dom_seal_node((uint32_t)name);
 }
 static void park_dom_built(lxb_dom_node_t *n, void *opaque)
 {

@@ -389,16 +389,30 @@ void *dom_buf_fit(void *buf, int n, int *cap);
    they are released). Call it BEFORE dom_base_release: a head node inserted under a segment's node is that
    node's child, and a child must be freed before the parent it hangs under is freed deep. */
 void dom_buf_free(void *buf, int n);
-/* A sold member's parked head kept for its restore within the session (solver/engine.c's sale): its entries stay
-   the C records they are, naming baseline and created nodes by pointer, and only their values (each entry's
-   baseline taint shadow, then its flow's) cross through the member's graph. `values` hands them to `take` in
-   entry order, each a reference the callee owns, and answers how many; `values_drop` gives the head's own
-   references back, leaving every value undefined; `values_put` hands the read-back values to the entries, taking
-   each reference, and answers how many it took. An entry holds DOM_COW_HEAD_ENTRY_VALUES of them. */
+/* A parked head's values (each entry's baseline taint shadow, then its flow's), which cross through a member's
+   graph apart from its entries' bytes. `values` hands them to `take` in entry order, each a reference the callee
+   owns, and answers how many; `values_put` hands read-back values to entries holding none, taking each
+   reference, and answers how many it took. An entry holds DOM_COW_HEAD_ENTRY_VALUES of them. */
 #define DOM_COW_HEAD_ENTRY_VALUES 2
 int  dom_cow_head_values(const void *buf, int n, void (*take)(JSValue v, void *arg), void *arg);
-void dom_cow_head_values_drop(void *buf, int n);
 int  dom_cow_head_values_put(void *buf, int n, const JSValue *vals, int n_vals);
+
+/* A sold member's DOM delta moved into its bytes for its restore within the session (solver/engine.c's sale):
+   its parked head and the top `segs` segments of its chain that dom_cow_chain_private finds, in
+   dom_cow_cross_write's form with every node named by its address. The nodes stay where they are, since a
+   node's address is its identity (core/dom/node_heap.h) and the member's heap bytes name nodes by it. `write`
+   also lists the entries' creations in their release order (`made`), which owns them while the entries are
+   bytes; it answers NULL, allocating nothing, when the allocator refuses its storage. `release` frees the head's
+   buffer and those segments, with their values, and none of their nodes, and answers the segment below them,
+   on which the caller now holds the reference the lowest of them held. `read` rebuilds both over `*base`,
+   taking that reference over, and answers the head; every value is undefined. `made_free` gives the list back:
+   `destroy`ing the creations for a stub released unread, or before a read, which owns them again. */
+int      dom_cow_chain_private(const void *base);
+uint8_t *dom_cow_sold_write(const void *head, int n, const void *base, int segs, size_t *len, void **made,
+                            int *n_made);
+void    *dom_cow_sold_release(void *head, int n, void *base, int segs);
+void    *dom_cow_sold_read(const uint8_t *b, size_t len, void **base, int *n);
+void     dom_cow_made_free(void *made, int n_made, bool destroy);
 
 /* Persistent-versioned-DOM fork (mirrors the heap's JS_CowFork): freeze the running flow's DOM head into a
    shared immutable base segment (refcount 2) a snapshot-forked sibling references in O(1). The base chain rides
@@ -520,15 +534,18 @@ void dom_cow_serial_census(const void *head, int n, const void *base, DomSerialC
    one neither names is a gap. A read builds the described nodes in the same order, giving each through `built`,
    and resolves the rest through `node`. An entry's two values (dom_cow_seg_values) cross apart from the bytes. */
 typedef struct {
-    uint32_t (*name)(const lxb_dom_node_t *n, void *opaque);   /* a node's name, 0 for none */
+    uint64_t (*name)(const lxb_dom_node_t *n, void *opaque);   /* a node's name, 0 for none */
     void (*born)(const lxb_dom_node_t *n, void *opaque);      /* the write describes `n` by content */
-    lxb_dom_node_t *(*node)(uint32_t name, void *opaque);     /* the read: the node named, NULL for none */
+    lxb_dom_node_t *(*node)(uint64_t name, void *opaque);     /* the read: the node named, NULL for none */
     void (*built)(lxb_dom_node_t *n, void *opaque);           /* the read built `n` from its description */
     void (*gap)(const char *kind, void *opaque);             /* a part with no cross-session form */
     void *opaque;
+    bool refusable;   /* a refused growth of the write's storage answers NULL, reporting no gap */
 } DomCowCross;
 /* The bytes of frozen segment `seg`, or (`seg` NULL) of the parked head `head` of `n` entries, malloc'd; NULL,
-   with each gap reported and nothing born, when a part has no cross-session form. */
+   with each gap reported and nothing born, when a part has no cross-session form. With no `born` the write
+   describes no node: `name` names every node, its entries' creations among them, and the entries need only be
+   unapplied, not the whole document showing its baseline. */
 uint8_t *dom_cow_cross_write(const void *seg, const void *head, int n, const DomCowCross *x, size_t *len);
 /* The read of what dom_cow_cross_write wrote: a frozen segment over `below` (NULL: the baseline) holding one
    reference, which dom_base_release gives back; or (`frozen` false) a parked head of `*n` entries, dom_buf_free's

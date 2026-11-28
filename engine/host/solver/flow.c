@@ -3791,12 +3791,14 @@ void flow_delta_attach(Flow *f, void *d) {
 }
 
 void flow_sold_free(JSContext *ctx, FlowSold *s) {
+    DCHECK(s->dom_made == NULL, "a written stub's record was freed still owning the creations its DOM bytes name");
     for (int i = 0; i < s->n_cells; i++) JS_VarRefUnref(ctx, s->cells[i]);
     free(s->cells);
     /* A spilled graph's held references are given back from the disk tier's copy, read before it is dropped. */
     if (s->g) JS_FlowGraphFreeHeldOut(ctx, s->g, s->spill_key ? flow_sold_held_read : NULL, s);
-    if (s->spill_key) engine_spill_drop(s->spill_key, s->g_n + s->head_n + (size_t)s->track_n + s->held_n);
-    if (s->dom) dom_buf_free(s->dom, s->dom_n);   /* before the stub's DOM base, as flow_release_bulk orders them */
+    if (s->spill_key)
+        engine_spill_drop(s->spill_key, s->g_n + s->head_n + (size_t)s->track_n + s->held_n + s->dom_len);
+    free(s->dom);
     free(s->head);
     free(s->track);
     free(s);
@@ -3805,6 +3807,10 @@ void flow_sold_free(JSContext *ctx, FlowSold *s) {
 /* A written stub's bytes and what it kept for its restore, given back: it leaves the pager's indexes, the record
    index and the written list, and keeps what an unwritten stub keeps (flow_sale_end's unwritten arm). */
 static void flow_sold_drop(JSContext *ctx, Flow *f) {
+    /* The creations its DOM bytes own, before its DOM base, as flow_release_bulk orders a head and its chain. */
+    dom_cow_made_free(f->sold->dom_made, f->sold->dom_made_n, true);
+    f->sold->dom_made = NULL;
+    f->sold->dom_made_n = 0;
     flow_sx_leave(f);
     if (f->holds) flow_holds_drop(f);
     flow_rest_unlink(f);
@@ -4145,6 +4151,15 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
     }
 }
 
+/* The DOM entries a written stub's bytes hold: its head's and those of the segments it moved. */
+static int flow_sold_dom_entries(const Flow *f) {
+    const void *seg = f->dom_base;
+    int n = f->dom_n;
+
+    for (int k = 0; k < f->sold->dom_segs; k++, seg = dom_cow_seg_below(seg)) n += dom_cow_seg_count(seg);
+    return n;
+}
+
 /* The part of a release a park record does not read (flow.h): the compile, the continuations and frames, the
    other agents' realms, the owed replies, the heap delta and the DOM head and base, and the pin blob. */
 void flow_release_bulk(JSContext *ctx, Flow *f) {
@@ -4196,18 +4211,15 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     /* So does a listener act walk; the flow's next ask, if it has one, walks again. */
     listener_act_walk_free(f->act_walk);
     f->act_walk = NULL;
-    /* A written stub keeps its frozen chain, its DOM base and its pin blob for its restore; its head is in the
-       bytes, and its DOM head's entries move to the stub with their values given back to the graph. The stub
-       appends to that head only after its restore loads it, so it keeps the entries and not the capacity its
-       pushes doubled. */
+    /* A written stub keeps its frozen heap chain, the part of its DOM chain another holder reaches, and its pin
+       blob for its restore; its heap head, its DOM head and its private DOM segments are in its bytes, their
+       values in its graph. */
     if (f->sold) {
-        DCHECK(f->delta != NULL && f->sold->dom == NULL &&
-                   f->sold->dom_vals == f->dom_n * DOM_COW_HEAD_ENTRY_VALUES,
-               "a written stub holds no delta, or its write took another DOM head's values");
+        DCHECK(f->delta != NULL && f->sold->dom != NULL &&
+                   f->sold->dom_vals == flow_sold_dom_entries(f) * DOM_COW_HEAD_ENTRY_VALUES,
+               "a written stub holds no delta or no DOM bytes, or its write took another DOM delta's values");
         cow_delta_head_drop(ctx, (CowDelta *)f->delta);
-        dom_cow_head_values_drop(f->dom, f->dom_n);
-        f->dom = dom_buf_fit(f->dom, f->dom_n, &f->dom_cap);
-        f->sold->dom = f->dom; f->sold->dom_n = f->dom_n; f->sold->dom_cap = f->dom_cap;
+        f->dom_base = dom_cow_sold_release(f->dom, f->dom_n, f->dom_base, f->sold->dom_segs);
     } else {
         if (f->delta && !f->cold) cow_delta_pin((CowDelta *)f->delta, -1);
         cow_delta_release(ctx, (CowDelta *)f->delta); f->delta = NULL;

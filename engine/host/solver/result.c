@@ -1642,6 +1642,10 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(restored, e.restored);
     METRIC_SET(rebuilt, flow_rebuilt_count());
     METRIC_SET(sold_spilled, e.sold_spilled);
+    METRIC_SET(sold_dom_entries, e.sold_dom_entries);
+    METRIC_SET(sold_dom_segs, e.sold_dom_segs);
+    METRIC_SET(sold_dom_kib, e.sold_dom_kib);
+    METRIC_SET(sold_dom_kept, e.sold_dom_kept);
     METRIC_SET(snaps_shed, e.snaps_shed);
     METRIC_SET(restored_spilled, e.restored_spilled);
     METRIC_SET(sold_pick_asks, flow_sold_pick_asks());

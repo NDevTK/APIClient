@@ -1493,6 +1493,10 @@ typedef struct {
     long sold_restores, sold_waits_unfunded, sold_waits_gap, sold_waits_other;
     long restored;            /* written stubs a pick read back */
     long sold_spilled;        /* written stubs whose bytes the pager moved to the disk tier at the floor */
+    /* What written stubs' DOM bytes took at their sales (flow.h's FlowSold `dom`), lifetime: the DOM entries and
+       private segments moved, their bytes in KiB, and the stubs left standing on a DOM segment another holder
+       reaches or the document shows. */
+    long sold_dom_entries, sold_dom_segs, sold_dom_kib, sold_dom_kept;
     long snaps_shed;          /* written stubs on the disk tier whose snapshot the floor shed (flow_sold_shed) */
     /* Frozen heap segments only written stubs stood on, whose entries the pager moved to the disk tier at the floor
        (cow.h's cow_chain_spill), lifetime; read back by a restore, lifetime; and on the tier now, with their
