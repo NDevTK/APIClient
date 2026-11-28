@@ -65,7 +65,11 @@ void cookie_jar_receive_http(JSContext *ctx, const UrlRecord *uri, const char *s
 
 /* cookie_jar_receive_http over each [URL, Set-Cookie field] pair of `list`, the trusted zone's record of the
    fields a fetch's responses (its redirect hops included) carried. The zone routes each pair to the jar of the
-   agent its URL's origin keys, so every URL is this agent's origin; that is asserted. `list` is BORROWED. */
+   agent its URL's origin keys, so every URL is this agent's origin; that is asserted. `list` is BORROWED.
+   Named residual. Not covered: the zone owning the jar, so the engine receives every Set-Cookie field,
+   HttpOnly ones included. Next diff: the zone stores each field in host/modules/cookie_jar's Jar for its
+   partition and hands this agent only that jar's non-HTTP retrieval for its documents' URLs. Its absence
+   shows as an HttpOnly cookie's value present in an engine instance's memory. */
 void cookie_jar_receive_http_pairs(JSContext *ctx, JSValueConst list);
 
 /* §5.7's cookie-attribute-list as §5.7 reads it: the last value of each attribute-name its steps ask for, in
