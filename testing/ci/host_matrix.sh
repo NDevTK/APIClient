@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# The native host's portability matrix on one runner: each step's command, exit status and output tail, written
+# to the result file named by $1. Steps are independent, so a red step does not hide the ones after it; the
+# job's own status is the count of red steps. The network process is excluded because its build.rs links the
+# libcurl-impersonate tree engine/curl_impersonate.mjs builds on Linux only.
+set -u
+out="$1"
+cd "$(dirname "$0")/../../host" || exit 2
+mkdir -p "$(dirname "$out")"
+: > "$out"
+red=0
+
+step() {
+  local name="$1"; shift
+  local log start end rc
+  log="$(mktemp)"
+  start=$(date +%s)
+  "$@" > "$log" 2>&1
+  rc=$?
+  end=$(date +%s)
+  [ "$rc" -eq 0 ] || red=$((red + 1))
+  {
+    echo "## $name"
+    echo "command: $*"
+    echo "exit: $rc"
+    echo "seconds: $((end - start))"
+    echo '```'
+    tail -n 80 "$log"
+    echo '```'
+    echo
+  } >> "$out"
+  rm -f "$log"
+}
+
+{
+  echo "# host matrix"
+  echo "runner: ${RUNNER_OS:-unknown} ${RUNNER_ARCH:-unknown} (${ImageOS:-unknown} ${ImageVersion:-})"
+  echo "revision: $(git rev-parse HEAD)"
+  echo "run: ${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-} attempt ${GITHUB_RUN_ATTEMPT:-}"
+  echo
+} >> "$out"
+
+PROFILE=(--locked --profile host-dev)
+EXCLUDE=(--workspace --exclude apiclient-net-process)
+step "toolchain" rustc -vV
+step "fmt" cargo fmt --check
+step "clippy" cargo clippy "${PROFILE[@]}" "${EXCLUDE[@]}" --all-targets -- -D warnings
+step "test" cargo test "${PROFILE[@]}" "${EXCLUDE[@]}"
+step "sandbox probe" cargo run "${PROFILE[@]}" -p apiclient-sandbox --example sandbox_probe
+
+echo "red steps: $red" >> "$out"
+exit "$red"

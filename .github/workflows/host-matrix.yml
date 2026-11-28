@@ -1,0 +1,75 @@
+# The native host's portability matrix (testing/ci/host_matrix.sh) on Linux, Windows and macOS. Started by hand
+# only, because the main branch takes many commits a day. Each runner's result file is committed to the
+# ci-results branch as ci/<revision>/<runner>.md, so a reader fetches that branch instead of the run's logs.
+name: host-matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to test (branch, tag or SHA)"
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.97.0
+      - name: Matrix
+        shell: bash
+        run: bash testing/ci/host_matrix.sh "$RUNNER_TEMP/result/${{ matrix.os }}.md"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.os }}
+          path: ${{ runner.temp }}/result/${{ matrix.os }}.md
+          if-no-files-found: error
+
+  publish:
+    needs: matrix
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          path: tested
+      - name: Revision
+        id: rev
+        run: echo "sha=$(git -C tested rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          merge-multiple: true
+          path: results
+      - name: Commit to ci-results
+        run: |
+          git init -q out && cd out
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if git fetch -q --depth 1 origin ci-results; then git checkout -q -b ci-results FETCH_HEAD; else git checkout -q --orphan ci-results; fi
+          dir="ci/${{ steps.rev.outputs.sha }}"
+          mkdir -p "$dir"
+          cp ../results/*.md "$dir/"
+          git add "$dir"
+          git -c user.name=host-matrix -c user.email=host-matrix@users.noreply.github.com \
+            commit -q -m "host-matrix: ${{ steps.rev.outputs.sha }} (run ${{ github.run_id }})"
+          git push -q origin HEAD:ci-results
