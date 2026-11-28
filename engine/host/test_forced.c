@@ -2529,6 +2529,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/openrest.h"
 #include "fixture/opensel.h"
 #include "fixture/tplowner.h"
+#include "fixture/fdfork.h"
 #include "fixture/shadowattachrest.h"
 #include "fixture/htmlbytesrest.h"
 #include "fixture/compilestrrest.h"
@@ -3512,6 +3513,7 @@ TF_DOCS[] = {
     { "openrest", HTML_OPENREST },
     { "opensel", HTML_OPENSEL },
     { "tplowner", HTML_TPLOWNER },
+    { "fdfork", HTML_FDFORK },
     { "shadowattachrest", HTML_SHADOWATTACHREST },
     { "htmlbytesrest", HTML_HTMLBYTESREST },
     { "compilestrrest", HTML_COMPILESTRREST },
@@ -22978,6 +22980,30 @@ TF_UNIT void probes_tplowner(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `fdfork` document (fixture/fdfork.h). formdata-fork-writer: the writing arm read the list its
+   append and set made. formdata-fork-sibling: the arm that never wrote the FormData read « (k, base) » in the boot
+   script and from a later task. */
+TF_UNIT void probes_fdfork(const char *js, Probe *tab, int *n) {
+    const char *why = NULL, *kwhy = NULL;
+    int tt = 1, kt = 1;
+
+    fold_row(&tt, &why, param_value_count(js, "/api/fd-arm", "t") > 0,
+             "NOT REACHED: no /api/fd-arm record, so the writing arm did not report");
+    fold_row(&tt, &why, param_value_count(js, "/api/fd-arm", "t") == param_value_count_of(js, "/api/fd-arm", "t", "1-arm-1"),
+             "XHR §5's append and set: the writing arm's list is not « (k, arm), (x, 1) »");
+    fold_row(&kt, &kwhy, param_value_count(js, "/api/fd-kept", "s") > 0,
+             "NOT REACHED: no /api/fd-kept record, so the arm that never writes the FormData did not report");
+    fold_row(&kt, &kwhy, param_value_count(js, "/api/fd-kept", "s") == param_value_count_of(js, "/api/fd-kept", "s", "1-base-0") &&
+                         param_value_count(js, "/api/fd-kept", "t") == param_value_count_of(js, "/api/fd-kept", "t", "1-base-0"),
+             "an arm that never wrote the FormData read another arm's entries: the entry list is shared C state "
+             "no flow's delta captures");
+    const Probe rows[] = {
+        { "formdata-fork-writer", tt, "fdRead", SESS_EXPLORE, why },
+        { "formdata-fork-sibling", kt, "fdRead", SESS_EXPLORE, kwhy },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `shadowattachrest` document (fixture/shadowattachrest.h). attachshadow-rests: the attaching
    arm's attachShadow over a declarative shadow root of 100,002 children rests inside the call
    (`sliceOverrunGapWork` under one quantum), and the arm then reads the same root returned and empty, the span
@@ -39216,6 +39242,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_openrest);
     PROBES_DOC(probes_opensel);
     PROBES_DOC(probes_tplowner);
+    PROBES_DOC(probes_fdfork);
     PROBES_DOC(probes_shadowattachrest);
     PROBES_DOC(probes_htmlbytesrest);
     PROBES_DOC(probes_compilerest);
