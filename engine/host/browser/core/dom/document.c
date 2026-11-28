@@ -148,6 +148,11 @@ typedef struct DocAddress {
 static const uint16_t DOC_ADDR_VALS[] = { (uint16_t)offsetof(DocAddress, value) };
 static const CowRecord DOC_ADDR_REC = { sizeof(DocAddress), DOC_ADDR_VALS, 1 };
 
+/* The Document's `selection` slot as a record of its own, one counted value: Selection API §2's replacement at HTML
+   §8.4.1's document open steps is a flow's write, so it is captured into that flow's delta. */
+static const uint16_t DOC_SELECTION_VALS[] = { 0 };
+static const CowRecord DOC_SELECTION_REC = { sizeof(JSValue), DOC_SELECTION_VALS, 1 };
+
 typedef struct Document {
     JSContext           *realm;    /* the realm this document belongs to — every document has exactly one */
     uint32_t             doc;      /* this document's handle in the world registry; its name is what crosses */
@@ -4715,8 +4720,9 @@ JSValue document_selection(JSContext *ctx, JSValueConst doc)
    gets replaced with a new object when Document.open() is called." Here, because `selection` is this record's field
    (core/dom/selection.c mints the object and core/html/document_open.c runs the algorithm). With no browsing context
    it returns rather than minting: `implementation.createHTMLDocument("")` has no selection and §8.4.1 is reachable on
-   it, and its `getSelection()` must stay null. The old object is freed: the engine holds the only reference, and a
-   page that kept its own keeps an object that is no longer the document's, which "replaced" means. */
+   it, and its `getSelection()` must stay null. The replacement is the running flow's (DOC_SELECTION_REC): a sibling
+   whose document was never opened keeps its selection, and the delta holds the old object for it. A page that kept
+   its own keeps an object that is no longer the document's, which "replaced" means. */
 void document_replace_selection(JSContext *ctx, JSValueConst doc)
 {
     Document *d = doc_receiver(ctx, doc);
@@ -4724,13 +4730,13 @@ void document_replace_selection(JSContext *ctx, JSValueConst doc)
 
     if (!d) return;
     if (JS_IsUndefined(d->selection)) return;   /* no browsing context: §4.1 answers null, and still will */
+    cow_capture_host_record(d->doc_obj, &d->selection, &DOC_SELECTION_REC);
     fresh = selection_new(ctx, doc);
     DCHECK(!JS_IsException(fresh),
            "Selection API §2's replacement could not mint the new selection — §8.4.1's steps have already "
            "emptied the tree by the time this runs, so leaving the old one would hold a Selection over a tree "
            "that no longer exists, which is the state this replacement exists to end");
-    JS_FreeValue(ctx, d->selection);
-    d->selection = fresh;
+    cow_record_set(ctx, d->doc_obj, &d->selection, &DOC_SELECTION_REC, &d->selection, fresh);
 }
 
 /* Document.prototype, and the Document as a real node: §4.4 `interface Document : Node`, so the document object is a
