@@ -20869,8 +20869,9 @@ TF_UNIT void probes_fragdialog(const char *js, Probe *tab, int *n) {
     /* `replaceChildren` removes an open dialog and inserts another: the removed one's close watcher is destroyed
        before the inserted one's is established, so with a second group allowed the inserted dialog's group is
        its own and the close request that closes it leaves `c` open. With one group allowed `c` and the inserted
-       dialog share it and close together, so `0open` is no page timeline's; the orphan drive of the never-called
-       `close` listener, which no mutation batch preceded, reports `0dopen`. */
+       dialog share it and close together, so `0open` is no world's: the arm and `c`'s state are the platform's
+       answers, which a drive reads as a page timeline does. Every record is driven, since the close request is
+       the tool's act; the orphan drive of the never-called `close` listener reports `0dopen` or `1dopen`. */
     const char *fragdialog_why = NULL;
  int fragdialog_tt = 1;
     fold_row(&fragdialog_tt, &fragdialog_why,
@@ -20883,11 +20884,10 @@ TF_UNIT void probes_fragdialog(const char *js, Probe *tab, int *n) {
              "the close request that closed the inserted dialog also closed `c` on the arm with two groups "
              "allowed — the inserted dialog's close watcher joined `c`'s group because the removed dialog's "
              "was destroyed after it was established, where DOM §4.2.3's replace all removes before it inserts");
-    fold_row(&fragdialog_tt, &fragdialog_why,
-             !emitted_record_has_both(js, "/api/fragdialog", "\"driven\":false", "\"0open\""),
-             "a timeline that ran the page's own code saw the inserted dialog close with `c` open on the arm with "
-             "one group allowed — HTML §6.10.2's establish appended the inserted dialog's close watcher to `c`'s "
-             "group, so one close request closes both");
+    fold_row(&fragdialog_tt, &fragdialog_why, !emitted_record_has(js, "/api/fragdialog", "\"0open\""),
+             "a world saw the inserted dialog close with `c` open on the arm with one group allowed — HTML "
+             "§6.10.2's establish appended the inserted dialog's close watcher to `c`'s group, so one close request "
+             "closes both");
     const Probe rows[] = {
         { "frag-dialog", fragdialog_tt, "/api/fragdialog", SESS_EXPLORE, fragdialog_why },
     };

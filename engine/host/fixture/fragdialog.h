@@ -5,11 +5,13 @@
    gained (File System Access's showSaveFilePicker runs the activation notification steps when it resolves)
    and the groups « old » « c », the inserted dialog gets a group of its own, so the next close request (§6.10.2's
    process close watchers takes the last group) closes it and leaves `c` open. Run in the other order it joins
-   `c`'s group and both close. The record says, on the arm that gained the allowance, whether `c`'s `open` went
-   in the same mutation observer batch as the inserted dialog's: a batch is what one task changed before its
-   microtask checkpoint, so a second close request, a task of its own, cannot read as the inserted dialog's
-   group closing both. A drive of the `close` listener with no batch before it reads `c` itself and says so
-   with a `d`. One of test_forced.c's exploring documents (its TF_DOCS table).
+   `c`'s group and both close. The record says whether the activation was gained (HTML §6.4.4's hasBeenActive,
+   read when the picker settles) and whether `c` was still open at the microtask checkpoint after the task that
+   closed the inserted dialog: a second close request is a task of its own, so it cannot read as the inserted
+   dialog's group closing both. Both are the platform's own answers, so a drive of an uncalled handler (the
+   settle handler the picker did not take, or the observer callback with unknown records) cannot claim an arm
+   its world did not reach. A drive of the `close` listener with no checkpoint before it reads `c` itself and
+   says so with a `d`. One of test_forced.c's exploring documents (its TF_DOCS table).
    It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FRAGDIALOG_H
 #define ENGINE_HOST_FIXTURE_FRAGDIALOG_H
@@ -31,13 +33,13 @@ static const char HTML_FRAGDIALOG[] =
     "var fdAct = 0, fdSeen = '';"
     "fdNew.addEventListener('close', function () {"
     " fetch('/api/fragdialog?s=' + fdAct + (fdSeen || 'd' + (fdC.open ? 'open' : 'shut'))); });"
-    "function fdRest() { fdC.show(); fdp.replaceChildren(fdNew);"
-    " var fdMo = new MutationObserver(function (rs) { if (fdSeen || fdNew.open) return;"
-    "  fdSeen = rs.some(function (r) { return r.target === fdC; }) ? 'shut' : 'open'; });"
-    " fdMo.observe(fdNew, { attributeFilter: ['open'] }); fdMo.observe(fdC, { attributeFilter: ['open'] });"
+    "function fdRest() { fdAct = navigator.userActivation.hasBeenActive ? 1 : 0;"
+    " fdC.show(); fdp.replaceChildren(fdNew);"
+    " var fdMo = new MutationObserver(function () { if (fdSeen || fdNew.open) return;"
+    "  fdSeen = fdC.open ? 'open' : 'shut'; });"
+    " fdMo.observe(fdNew, { attributeFilter: ['open'] });"
     " fetch('/api/fragdialogready?a=' + fdAct); }"
-    "showSaveFilePicker({ suggestedName: 'fd.txt' }).then(function () { fdAct = 1; fdRest(); },"
-    " function () { fdRest(); });"
+    "showSaveFilePicker({ suggestedName: 'fd.txt' }).then(function () { fdRest(); }, function () { fdRest(); });"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
