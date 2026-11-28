@@ -4,8 +4,7 @@
 //! address it hands back is checked against its own linear memory before the process reads through it.
 
 use wasmtime::{
-    Config, Engine, Extern, FuncType, Instance, Linker, Memory, Module, OptLevel, Store, Val,
-    ValType,
+    Config, Engine, Extern, FuncType, Instance, Linker, Memory, Module, Store, Val, ValType,
 };
 
 use super::abi::{EXPORTS, ExportTable};
@@ -41,20 +40,19 @@ pub struct EngineInstance {
     pub(super) exports: ExportTable,
 }
 
-/// The native stack wasm frames may take, on the thread `ENGINE_THREAD_STACK_BYTES` sizes. The engine's own
-/// calls trampoline onto its heap stack, so few C frames are live; but Cranelift without its optimizer and with
-/// its single-pass allocator gives JS_CallInternal a frame of tens of MiB, of which a call touches only what it
-/// uses, so the reservation is address space and the committed stack stays small. A frame past it traps, and
-/// the trap is reported as the instance failing.
-pub const WASM_STACK_BYTES: usize = 1 << 30;
-/// The thread an engine instance runs on: the wasm stack and room for the host's own frames beneath it.
+/// The native stack wasm frames may take. The engine's own calls trampoline onto its heap stack, so only the C
+/// frames a native callback re-enters are live at once; 8 MiB holds about 30 JS_CallInternal frames under
+/// Cranelift's default pipeline (host3 measured HOST_FIXTURE running at 512 KiB and trapping at 256 KiB in its
+/// second frame), and stays until real-site nesting is measured. A frame past it traps, and the trap is
+/// reported as the instance failing.
+pub const WASM_STACK_BYTES: usize = 8 << 20;
+/// The thread an engine instance runs on: wasm frames run on the native stack, so it holds the wasm stack and
+/// room for the host's own frames beneath it, which the process's main thread is not sized for.
 pub const ENGINE_THREAD_STACK_BYTES: usize = WASM_STACK_BYTES + (8 << 20);
 
 /// The link's target (engine/build.mjs's WASM_TARGET and WASM_SJLJ): Memory64 and the exception-handling
-/// proposal. Cranelift without its optimizer and with its single-pass register allocator: the engine's
-/// interpreter loop is one function of about 1.9 MB of wasm code (JS_CallInternal), and the default pipeline's
-/// memory on it grows past what a host shares with page instances. Winch is not an option, since it compiles no
-/// GC types and the setjmp lowering (fg_write) holds an exnref.
+/// proposal, under Cranelift's default optimizer and register allocator. Winch is not an option, since it
+/// compiles no GC types and the setjmp lowering (fg_write) holds an exnref.
 pub fn runtime_config() -> Config {
     let mut config = Config::new();
     config.max_wasm_stack(WASM_STACK_BYTES);
@@ -62,12 +60,6 @@ pub fn runtime_config() -> Config {
     config.async_stack_size(ENGINE_THREAD_STACK_BYTES);
     config.wasm_memory64(true);
     config.wasm_exceptions(true);
-    config.cranelift_opt_level(OptLevel::None);
-    // SAFETY: `regalloc_algorithm` is a Cranelift setting whose every value produces correct code; the flag
-    // changes compile time and register quality only.
-    unsafe {
-        config.cranelift_flag_set("regalloc_algorithm", "single_pass");
-    }
     config
 }
 
