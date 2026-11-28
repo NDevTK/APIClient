@@ -219,7 +219,7 @@ void html_image_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *
    over pointers that have been cleared. */
 void html_image_inserted(JSContext *ctx, lxb_dom_element_t *el);
 
-/* THE SAME MUTATION FOR THE ELEMENTS A PARSE CREATED WITH NO INSERTION STEPS: a document parsed before its
+/* The same mutation for the elements a parse created with no insertion steps: a document parsed before its
    realm existed (document_parsed_unstepped) and a DOMParser document. A stepped parse runs html_image_inserted
    at each insert (core/dom/node_insert.h's node_parser_insertion_steps), and a fragment's nodes reach it through
    the insert that places them. Costs a tag test per node and allocates for nothing else. */
