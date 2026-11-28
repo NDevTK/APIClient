@@ -1170,11 +1170,11 @@ static JSValue media_value_pred(JSContext *ctx, JSValueConst v, const char *op,
    only of a parse that is not failure. An unknown `v` answers the derivations url.c composes for the same
    algorithm — `URL.canParse(v, base)` and `new URL(v, base).href` — so the fork here and a page's own gate
    are one predicate. Owned.
-   Named residual. Not covered: the base is the document's now, where attribute mode step 2 and children mode
-   step 4 resolve "relative to the ... node document when the src attribute was last changed". Next diff
-   builds: the base URL recorded beside the value at §4.9's attribute change steps. How its absence shows: a
-   `<base href>` inserted between a `src` write and the selection's stable state moves currentSrc where a
-   browser keeps the base the write saw. */
+   Named residual. Not covered: the document is the node's current one, where §4.8.11.5's attribute mode step
+   2 and children mode step 4 resolve "relative to the media element's node document when the src attribute
+   was last changed". Next diff builds: that document recorded beside the value at DOM §4.9's attribute change
+   steps. How its absence shows: an element adopted into a document with another base URL after its `src` was
+   written reports a currentSrc resolved against the new document's base. */
 static JSValue media_url_parse(JSContext *ctx, const lxb_dom_node_t *node, JSValueConst v, bool serialize)
 {
     const char *base = document_base_url_of(node->owner_document);
