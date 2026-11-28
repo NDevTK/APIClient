@@ -9,6 +9,7 @@
 /* §7.1.1's one mutable component is per-flow state, so the one place it is written captures it — the browser
    owns the API, the solver owns the time travel. */
 #include "solver/cow.h"
+#include "solver/c_alloc.h"   /* c_alloc_record: the record arena the record guard watches */
 #include "solver/reclaim.h"
 #include "solver/static_guard.h"   /* STATIC_REGISTRY */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -40,7 +41,7 @@ struct Origin {
        Documents the spec gives separate tuple origins to must not become one record this setter changes for
        both, and two Documents it gives ONE record to must. */
     const UrlHost *domain;
-    char    *serialized;  /* §7.1.1's serialization, computed once — see origin_serialized */
+    char    *serialized;  /* §7.1.1's serialization, computed at the mint — see origin_serialized */
     uint32_t id;
     Origin  *next;
 };
@@ -68,12 +69,12 @@ STATIC_REGISTRY static uint32_t g_next_id = 1;      /* 0 is "no origin", so a ha
 STATIC_REGISTRY static uint64_t g_next_nonce = 1;   /* 0 is "this is a tuple origin", so a nonce is never zero */
 static const Origin *g_agent;
 
+/* A component record block (c_alloc_record), so the record guard sees a write to `domain` that skips its capture;
+   every other field is written here and by the mint that called it, before the record is handed out. */
 static Origin *origin_alloc(void)
 {
-    Origin *o = lexbor_calloc(1, sizeof *o);
+    Origin *o = c_alloc_record(sizeof *o);
 
-    CHECK(o != NULL, "origin: OOM minting an origin — every same-origin check in the engine compares one, so a "
-                     "document without one has no principal to be judged against");
     o->port = -1;
     o->id = g_next_id++;
     o->next = g_origins;
@@ -84,20 +85,23 @@ static Origin *origin_alloc(void)
 /* THE MINT — the standard's "return a NEW opaque origin", and the one place a nonce is created. Every caller
    of it is a spec step that says exactly those words: URL §4.7's `data:`/`file:`/unknown-scheme case,
    §7.3.2.1's steps 1 and 2, and Permissions Policy §7.2's declared origin steps 1 and 2. */
-const Origin *origin_opaque_new(void)
-{
-    Origin *o = origin_alloc();
-
-    o->nonce = g_next_nonce++;
-    return o;
-}
-
 static char *origin_strdup(const char *s)
 {
     char *c = reclaim_strdup(s);
 
     CHECK(c != NULL, "origin: OOM recording a tuple origin's component");
     return c;
+}
+
+static char *tuple_serialize(const char *scheme, const UrlHost *host, int port);
+
+const Origin *origin_opaque_new(void)
+{
+    Origin *o = origin_alloc();
+
+    o->nonce = g_next_nonce++;
+    o->serialized = origin_strdup("null");   /* §7.1.1's serialization step 1 */
+    return o;
 }
 
 /* §4.2's HOST, COPIED — the record owns its own, because the URL record it came from is a local of whoever
@@ -117,6 +121,7 @@ static const Origin *origin_tuple_new(const char *scheme, const UrlHost *host, i
     o->scheme = origin_strdup(scheme);
     origin_host_copy(&o->host, host);
     o->port = port;
+    o->serialized = tuple_serialize(o->scheme, &o->host, o->port);
     return o;
 }
 
@@ -268,8 +273,7 @@ void origin_set_domain(JSContext *ctx, JSValueConst owner, const Origin *o, cons
     /* THE SOLVER OWNS THE TIME TRAVEL — the same split every DOM write host-edge follows. The slot is shared
        baseline state (an origin lives for the agent and several Documents may hold this one record), so the
        running flow captures its BYTES before the write; without it, one forked arm's relaxation would decide
-       every sibling arm's `contentDocument`. Only the slot, never the whole record: `serialized` is a lazily
-       computed memo of an immutable value and reverting it would leak the string and recompute it. */
+       every sibling arm's `contentDocument`. Only the slot: the rest of the record is written once, at its mint. */
     cow_capture_host_state(ctx, owner, &m->domain, sizeof m->domain);
     m->domain = &d->host;
 }
@@ -277,7 +281,8 @@ void origin_set_domain(JSContext *ctx, JSValueConst owner, const Origin *o, cons
 /* §7.1.1's SERIALIZATION: "1. If origin is an opaque origin, then return `null`. 2. Otherwise, let result be
    origin's scheme. 3. Append `://` to result. 4. Append origin's host, serialized, to result. 5. If origin's
    port is non-null, append U+003A COLON and origin's port, serialized, to result. 6. Return result."
-   Computed once and kept, because the record is immutable and every caller wants BYTES to hand outwards. */
+   Computed at the mint and kept, because it is a function of components no algorithm changes (`domain` is not one
+   of them) and every caller wants bytes to hand outwards; so no flow writes it after the record is handed out. */
 static char *tuple_serialize(const char *scheme, const UrlHost *host, int port)
 {
     char *h = url_serialize_host(host), *s;
@@ -295,12 +300,9 @@ static char *tuple_serialize(const char *scheme, const UrlHost *host, int port)
 
 const char *origin_serialized(const Origin *o)
 {
-    DCHECK(o != NULL, "the serialization of a NULL origin was asked for");
-    if (!o->serialized) {
-        Origin *m = (Origin *)o;   /* a pure function of an immutable record, memoized */
-        m->serialized = o->nonce ? origin_strdup("null")                       /* step 1 */
-                                 : tuple_serialize(o->scheme, &o->host, o->port);
-    }
+    DCHECK(o != NULL && o->serialized != NULL,
+           "the serialization of a NULL origin, or of one no mint serialized, was asked for — origin_opaque_new "
+           "and origin_tuple_new are the two mints and each writes it");
     return o->serialized;
 }
 
@@ -492,7 +494,7 @@ void origin_release(void)
         free(o->scheme);
         url_host_free(&o->host);
         free(o->serialized);
-        free(o);
+        c_free_record(o);
         o = n;
     }
     /* The relaxed domains outlive the records that point at them by exactly nothing: both lists go together,

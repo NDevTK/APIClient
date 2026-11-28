@@ -127,8 +127,8 @@ bool origin_same_as_url(const Origin *o, const UrlRecord *u);
 void origin_set_domain(JSContext *ctx, JSValueConst owner, const Origin *o, const UrlHost *domain);
 
 /* §7.1.1's SERIALIZATION — "null" for an opaque origin, `scheme://host[:port]` otherwise. BORROWED and
-   computed once: it is a pure function of an immutable record, and every caller of it is producing BYTES that
-   leave this engine (`event.origin`, a create notice, a storage key). Nothing decides with it. */
+   computed at the mint: it is a function of components no algorithm changes, and every caller of it is producing
+   BYTES that leave this engine (`event.origin`, a create notice, a storage key). Nothing decides with it. */
 const char *origin_serialized(const Origin *o);
 
 /* THE ONE COMPARISON A SERIALIZATION CAN DECIDE — is `o` the TUPLE origin that `serialized` names? §9.4.4's
