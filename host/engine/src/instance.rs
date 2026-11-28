@@ -1,7 +1,7 @@
-//! One instance of the shipped engine: the Memory64 WASM build (the production ABI link, qjs.wasm), compiled and
-//! instantiated by wasmtime inside this host process. The instance is untrusted page code's sandbox: it reaches
-//! nothing but the imports `imports.rs` defines, and every address it hands back is checked against its own
-//! linear memory before the host reads through it.
+//! One instance of the shipped engine: the Memory64 WASM build (the production ABI link, qjs.wasm), compiled by
+//! the zone (`compile`) and instantiated by wasmtime inside a sandboxed engine process (engine_process.rs). The
+//! WASM sandbox is the instance's inner wall: it reaches nothing but the imports `imports.rs` defines, and every
+//! address it hands back is checked against its own linear memory before the process reads through it.
 
 use wasmtime::{
     Config, Engine, Extern, FuncType, Instance, Linker, Memory, Module, OptLevel, Store, Val,
@@ -29,8 +29,14 @@ pub fn spell(ty: &FuncType) -> String {
     format!("{}({})", list(&mut ty.results()), list(&mut ty.params()))
 }
 
+/// The engine process's side of an instance's output: where the bytes the instance writes to its stdout (1)
+/// and stderr (2) go.
+pub struct Host {
+    pub output: fn(u8, &[u8]),
+}
+
 pub struct EngineInstance {
-    pub(super) store: Store<()>,
+    pub(super) store: Store<Host>,
     pub(super) memory: Memory,
     pub(super) exports: ExportTable,
 }
@@ -49,7 +55,7 @@ pub const ENGINE_THREAD_STACK_BYTES: usize = WASM_STACK_BYTES + (8 << 20);
 /// interpreter loop is one function of about 1.9 MB of wasm code (JS_CallInternal), and the default pipeline's
 /// memory on it grows past what a host shares with page instances. Winch is not an option, since it compiles no
 /// GC types and the setjmp lowering (fg_write) holds an exnref.
-fn runtime_config() -> Config {
+pub fn runtime_config() -> Config {
     let mut config = Config::new();
     config.max_wasm_stack(WASM_STACK_BYTES);
     // Validated against max_wasm_stack even though this build runs no async stacks.
@@ -65,24 +71,41 @@ fn runtime_config() -> Config {
     config
 }
 
+fn engine() -> Engine {
+    Engine::new(&runtime_config())
+        .unwrap_or_else(|e| panic!("wasmtime refused its configuration: {e:?}"))
+}
+
+/// The zone's compile: the module at `wasm_path` compiled under `runtime_config` and serialized, which only an
+/// engine process of this same binary deserializes.
+pub fn compile(wasm_path: &str) -> Vec<u8> {
+    let bytes = std::fs::read(wasm_path)
+        .unwrap_or_else(|e| panic!("the engine module {wasm_path} could not be read: {e}"));
+    let module = Module::new(&engine(), &bytes).unwrap_or_else(|e| {
+        panic!("the shipped engine module did not compile under this host's runtime configuration: {e:?}")
+    });
+    module.serialize().unwrap_or_else(|e| {
+        panic!("wasmtime could not serialize the compiled engine module: {e:?}")
+    })
+}
+
 impl EngineInstance {
-    /// Named residual. Not covered: the instance runs inside this process, so the WASM sandbox is its only
-    /// wall. Next diff: a zone process that spawns one OS-sandboxed (seccomp-bpf and Landlock) engine process per
-    /// agent cluster and speaks the typed ABI below to it over IPC, with this constructor the child's entry.
-    /// Its absence shows as an engine instance's thread in the zone's own process (`apiclient-host` holds both).
-    ///
-    /// Compiles the module at `wasm_path`, defines every import it declares from `imports.rs` (refusing one the
-    /// host has no entry for, or one whose type differs), resolves every export the host calls against its
-    /// declared type, instantiates it and runs its constructors.
-    pub fn new(wasm_path: &str) -> EngineInstance {
-        let engine = Engine::new(&runtime_config())
-            .unwrap_or_else(|e| panic!("wasmtime refused its configuration: {e:?}"));
-        let bytes = std::fs::read(wasm_path)
-            .unwrap_or_else(|e| panic!("the engine module {wasm_path} could not be read: {e}"));
-        let module = Module::new(&engine, &bytes).unwrap_or_else(|e| {
-            panic!("the shipped engine module did not compile under this host's runtime configuration: {e:?}")
+    /// Deserializes the zone's compiled module, defines every import it declares from `imports.rs` (refusing one
+    /// the host has no entry for, or one whose type differs), resolves every export the host calls against its
+    /// declared type, instantiates it and runs its constructors. Only a locked-down engine process holds a
+    /// `Locked`, so no instance runs outside one.
+    pub fn new(
+        _sandbox: &apiclient_sandbox::Locked,
+        compiled: &[u8],
+        host: Host,
+    ) -> EngineInstance {
+        let engine = engine();
+        // SAFETY: `compiled` is `compile`'s output in a binary identical to this one, sent by the zone, the
+        // trusted side of the channel; wasmtime checks its header against this engine's configuration.
+        let module = unsafe { Module::deserialize(&engine, compiled) }.unwrap_or_else(|e| {
+            panic!("the zone's compiled engine module did not deserialize: {e:?}")
         });
-        let mut store = Store::new(&engine, ());
+        let mut store = Store::new(&engine, host);
         let mut linker = Linker::new(&engine);
         imports::define(&mut linker);
         for import in module.imports() {
@@ -122,8 +145,8 @@ impl EngineInstance {
     }
 
     /// Calls the export `name` with `args` into `results`. A trap is the engine instance failing: its message
-    /// and wasm backtrace are reported and the host process aborts, since this member hosts one instance and
-    /// has nothing left to run.
+    /// and wasm backtrace are reported and the engine process aborts, which the zone reads as the instance's
+    /// end.
     pub fn call(&mut self, name: &str, args: &[Val], results: &mut [Val]) {
         let f = self.exports.get(name);
         if let Err(e) = f.call(&mut self.store, args, results) {

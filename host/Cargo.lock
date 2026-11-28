@@ -32,6 +32,7 @@ name = "apiclient-engine"
 version = "0.0.0"
 dependencies = [
  "apiclient-check",
+ "apiclient-sandbox",
  "libc",
  "wasmtime",
 ]

@@ -41,7 +41,7 @@ pub struct ExportTable {
 impl ExportTable {
     pub fn resolve(
         instance: &Instance,
-        store: &mut Store<()>,
+        store: &mut Store<super::instance::Host>,
         table: &[(&'static str, &'static str)],
     ) -> ExportTable {
         let mut funcs = HashMap::new();

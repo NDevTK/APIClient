@@ -297,6 +297,17 @@ fn main() {
     if std::env::args().any(|a| a == "--abort") {
         std::process::abort();
     }
+    if let Some(role) = std::env::args().find_map(|a| match a.as_str() {
+        "--sealed-engine" => Some(Role::Engine),
+        "--sealed-network" => Some(Role::Network),
+        _ => None,
+    }) {
+        let sealed = lockdown(role, &[]).seal();
+        if std::env::args().any(|a| a == "--exec") {
+            sealed.attempt_exec_for_test();
+        }
+        std::process::exit(0);
+    }
     if std::env::args().any(|a| a == "--child") {
         child_facts();
         return;
@@ -364,6 +375,38 @@ fn main() {
         control_exit,
         aborted == Exit::Terminated(libc::SIGABRT) && control_exit == Exit::Code(0),
     ));
+    // Each role's seccomp allowlist, sealed: an exec dies by SIGSYS, and the same sealed process exiting is
+    // the control.
+    for (role, flag) in [
+        (Role::Engine, "--sealed-engine"),
+        (Role::Network, "--sealed-network"),
+    ] {
+        let sealed = |exec: bool| {
+            let mut args = vec![OsStr::new("sandbox_probe"), OsStr::new(flag)];
+            if exec {
+                args.push(OsStr::new("--exec"));
+            }
+            Sandboxed::spawn(Spec {
+                role,
+                program: &exe,
+                args: &args,
+                env: &[],
+                channel: channel().1,
+            })
+            .wait()
+        };
+        let (armed, control) = (sealed(true), sealed(false));
+        rows.push(row(
+            if role == Role::Engine {
+                "engine role sealed: exec"
+            } else {
+                "network role sealed: exec"
+            },
+            armed,
+            control,
+            armed == Exit::Terminated(libc::SIGSYS) && control == Exit::Code(0),
+        ));
+    }
     let mut ok = true;
     for r in &rows {
         println!(

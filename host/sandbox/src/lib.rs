@@ -25,6 +25,10 @@ use linux as backend;
 mod windows;
 #[cfg(windows)]
 use windows as backend;
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!(
+    "host/sandbox has a Linux and a Windows backend, the two targets the host ships for"
+);
 
 /// What a sandboxed process is for, which decides everything its backend grants it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

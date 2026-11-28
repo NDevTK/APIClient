@@ -6,6 +6,15 @@
 
 use std::io::Write;
 use std::panic::PanicHookInfo;
+use std::sync::OnceLock;
+
+/// Where this process's records go instead of stderr, once `route_records` names it.
+static SINK: OnceLock<fn(&[u8])> = OnceLock::new();
+
+/// Sends every later record to `sink`: a sandboxed process has no stderr, and hands its records to the zone.
+pub fn route_records(sink: fn(&[u8])) {
+    assert!(SINK.set(sink).is_ok(), "a process routes its records once");
+}
 
 /// RFC 8259 §7 Strings: `"`, `\` and every code point below U+0020 escaped, every other character as is.
 fn json_string(out: &mut String, s: &str) {
@@ -39,8 +48,12 @@ pub fn record(tag: &str, phase: &str, cond: &str, file: &str, line: u32, reason:
 }
 
 /// Writes `rec` to stderr in one call after flushing stdout, so the record follows every line the run printed
-/// before it. A failed write leaves nothing to report it through, so the process aborts.
+/// before it, or to the routed sink. A failed write leaves nothing to report it through, so the process aborts.
 pub fn emit(rec: &str) {
+    if let Some(sink) = SINK.get() {
+        sink(rec.as_bytes());
+        return;
+    }
     if std::io::stdout().flush().is_err() || std::io::stderr().write_all(rec.as_bytes()).is_err() {
         std::process::abort();
     }

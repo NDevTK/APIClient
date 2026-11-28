@@ -28,14 +28,12 @@ pub(super) fn files(role: Role) -> &'static [&'static str] {
     }
 }
 
-/// The rules every role shares: memory without PROT_EXEC, the runtime's signals, randomness, the clock, and
-/// abort(3), which raises SIGABRT on its own thread (a CHECK).
+/// The rules every role shares: the allocator's memory calls without PROT_EXEC, the runtime's signals,
+/// randomness, the clock, and abort(3), which raises SIGABRT on its own thread (a CHECK).
 fn common() -> Filter {
     let mut f = Filter::new();
     let no_exec = [ArgMask::clear(2, libc::PROT_EXEC as u64)];
     for nr in [
-        libc::SYS_read,
-        libc::SYS_write,
         libc::SYS_close,
         libc::SYS_brk,
         libc::SYS_munmap,
@@ -55,9 +53,12 @@ fn common() -> Filter {
     ] {
         f.allow(nr);
     }
+    // Rust's OwnedFd drop checks the descriptor is open with F_GETFD before it closes it where debug
+    // assertions are armed (the host-dev regime), which the probe's sealed engine role measured.
     f.allow_if(libc::SYS_mmap, &no_exec)
         .allow_if(libc::SYS_mprotect, &no_exec)
-        .allow_if(libc::SYS_tgkill, &[ArgMask::eq(2, libc::SIGABRT as u64)]);
+        .allow_if(libc::SYS_tgkill, &[ArgMask::eq(2, libc::SIGABRT as u64)])
+        .allow_if(libc::SYS_fcntl, &[ArgMask::eq(1, libc::F_GETFD as u64)]);
     f
 }
 
@@ -66,6 +67,8 @@ fn common() -> Filter {
 fn network_filter() -> Filter {
     let mut f = common();
     for nr in [
+        libc::SYS_read,
+        libc::SYS_write,
         libc::SYS_fstat,
         libc::SYS_newfstatat,
         libc::SYS_lseek,
@@ -92,16 +95,21 @@ fn network_filter() -> Filter {
     for family in [libc::AF_INET, libc::AF_INET6] {
         f.allow_if(libc::SYS_socket, &[ArgMask::eq(0, family as u64)]);
     }
-    for cmd in [libc::F_GETFL, libc::F_SETFL, libc::F_GETFD, libc::F_SETFD] {
+    for cmd in [libc::F_GETFL, libc::F_SETFL, libc::F_SETFD] {
         f.allow_if(libc::SYS_fcntl, &[ArgMask::eq(1, cmd as u64)]);
     }
     f
 }
 
-/// The engine process, traced over the native-host fixture after its instance existed: the channel and
-/// memory, nothing else.
+/// The engine process, traced over the native-host fixture after its instance existed (recvfrom, sendto,
+/// mprotect, munmap, madvise, sigaltstack, getrandom, rt_sigprocmask, close, exit, exit_group): its channel,
+/// which Rust's UnixStream reads and writes with recvfrom and sendto, on descriptor 3 alone, and memory.
 fn engine_filter() -> Filter {
-    common()
+    let mut f = common();
+    let channel = [ArgMask::eq(0, super::CHANNEL_FD as u64)];
+    f.allow_if(libc::SYS_sendto, &channel)
+        .allow_if(libc::SYS_recvfrom, &channel);
+    f
 }
 
 pub(super) fn filter(role: Role) -> Filter {

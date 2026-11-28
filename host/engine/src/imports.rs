@@ -3,11 +3,9 @@
 //! is a `dfail!` naming the import and what to build, with a trap as its release arm. Each entry's wasm type is
 //! the closure's own, so `instance.rs` compares the module's declared type against what wasmtime derived.
 
-use std::io::Write;
-
 use wasmtime::{Caller, Error, Extern, Linker, Memory, Result, WasmBacktrace};
 
-use super::instance::{guest_c_string, guest_range, guest_range_mut};
+use super::instance::{Host, guest_c_string, guest_range, guest_range_mut};
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES, the link's -sMAXIMUM_MEMORY: emscripten's getHeapMax under MEMORY64.
 const ENGINE_HEAP_MAX: u64 = 262_144 * 65_536;
@@ -18,7 +16,7 @@ const WASI_BADF: i32 = 8;
 const WASI_INVAL: i32 = 28;
 const WASI_SPIPE: i32 = 70;
 
-fn memory(caller: &mut Caller<'_, ()>) -> Memory {
+fn memory(caller: &mut Caller<'_, Host>) -> Memory {
     match caller.get_export("memory") {
         Some(Extern::Memory(m)) => m,
         _ => panic!("an engine import ran in an instance that exports no memory named `memory`"),
@@ -29,33 +27,29 @@ fn addr(v: i64, what: &str) -> u64 {
     u64::try_from(v).unwrap_or_else(|_| panic!("the engine instance passed a negative {what}"))
 }
 
-/// WASI fd_write over the two descriptors an engine with no filesystem writes: 1 and 2, through this process's
-/// stdio streams so the engine's lines and the host's own keep one order. An iovec is {u64 base, u64 len}.
-fn fd_write(mut caller: Caller<'_, ()>, fd: i32, iov: i64, iovcnt: i64, nwritten: i64) -> i32 {
+/// WASI fd_write over the two descriptors an engine with no filesystem writes: 1 and 2, each handed to the
+/// process's output (`Host::output`) in order, so the engine's lines and the zone's keep one order. An iovec is
+/// {u64 base, u64 len}.
+fn fd_write(mut caller: Caller<'_, Host>, fd: i32, iov: i64, iovcnt: i64, nwritten: i64) -> i32 {
     let (iov, iovcnt) = (addr(iov, "iovec address"), addr(iovcnt, "iovec count"));
-    let mem = memory(&mut caller);
-    let mut out: Box<dyn Write> = match fd {
-        1 => Box::new(std::io::stdout().lock()),
-        2 => Box::new(std::io::stderr().lock()),
+    let stream = match fd {
+        1 | 2 => fd as u8,
         _ => return WASI_BADF,
     };
+    let mem = memory(&mut caller);
     let len = iovcnt
         .checked_mul(16)
         .expect("fd_write's iovec count overflows its byte length");
+    let output = caller.data().output;
     let data = mem.data(&caller);
     let vecs = guest_range(data, iov, len, "an fd_write iovec");
     let mut written: u64 = 0;
     for v in vecs.chunks_exact(16) {
         let base = u64::from_le_bytes(v[..8].try_into().expect("an iovec half is 8 bytes"));
         let n = u64::from_le_bytes(v[8..].try_into().expect("an iovec half is 8 bytes"));
-        let bytes = guest_range(data, base, n, "an fd_write buffer");
-        out.write_all(bytes)
-            .unwrap_or_else(|e| panic!("the host could not write the engine's output: {e}"));
+        output(stream, guest_range(data, base, n, "an fd_write buffer"));
         written += n;
     }
-    out.flush()
-        .unwrap_or_else(|e| panic!("the host could not flush the engine's output: {e}"));
-    drop(out);
     let at = guest_range_mut(
         mem.data_mut(&mut caller),
         addr(nwritten, "fd_write count address"),
@@ -84,7 +78,7 @@ fn clock(id: libc::clockid_t) -> libc::timespec {
 /// WASI clock_time_get as emscripten's glue answers it (src/lib/libwasi.js): the four WASI clocks are valid,
 /// realtime (0) is the wall clock, and the other three, the CPU-time ones included, are the monotonic clock.
 /// The engine's pricing label (solver/quantum.c's quantum_measure) states that answer and checks it.
-fn clock_time_get(mut caller: Caller<'_, ()>, id: i32, _precision: i64, time: i64) -> i32 {
+fn clock_time_get(mut caller: Caller<'_, Host>, id: i32, _precision: i64, time: i64) -> i32 {
     let which = match id {
         0 => libc::CLOCK_REALTIME,
         1..=3 => libc::CLOCK_MONOTONIC,
@@ -112,7 +106,7 @@ fn date_now() -> f64 {
 /// emscripten's emscripten_resize_heap (src/lib/libcore.js) under this link's MEMORY_GROWTH_GEOMETRIC_STEP=0:
 /// the overgrowth term is the old size, so the new size is the request rounded up to the 64 KiB page, refused
 /// past getHeapMax; a refused grow answers false and malloc answers NULL (no ABORTING_MALLOC).
-fn resize_heap(mut caller: Caller<'_, ()>, want: i64) -> i32 {
+fn resize_heap(mut caller: Caller<'_, Host>, want: i64) -> i32 {
     let want = addr(want, "heap size");
     let mem = memory(&mut caller);
     let old = mem.data_size(&caller) as u64;
@@ -144,7 +138,7 @@ fn abort_js() -> Result<()> {
 /// emscripten's __assert_fail (src/lib/libcore.js): a C assert in the engine failed. The glue aborts with
 /// `Assertion failed: <cond>, at: <file>,<line>,<func>`; this host writes that line to stderr and traps.
 fn assert_fail(
-    mut caller: Caller<'_, ()>,
+    mut caller: Caller<'_, Host>,
     cond: i64,
     file: i64,
     line: i32,
@@ -171,7 +165,7 @@ fn assert_fail(
 }
 
 /// WASI random_get: the OS's randomness (the glue's crypto.getRandomValues).
-fn random_get(mut caller: Caller<'_, ()>, buf: i64, n: i64) -> i32 {
+fn random_get(mut caller: Caller<'_, Host>, buf: i64, n: i64) -> i32 {
     let mem = memory(&mut caller);
     let out = guest_range_mut(
         mem.data_mut(&mut caller),
@@ -199,7 +193,7 @@ fn random_get(mut caller: Caller<'_, ()>, buf: i64, n: i64) -> i32 {
 
 /// emscripten's _gmtime_js: a time_t's UTC broken-down time into a struct tm's first eight int fields, answering
 /// 1 where JS's Date cannot hold the instant (|ms| > 8.64e15, ECMA-262 §21.4.1.1 Time Values and Time Range).
-fn gmtime_js(mut caller: Caller<'_, ()>, t: i64, tm_at: i64) -> i32 {
+fn gmtime_js(mut caller: Caller<'_, Host>, t: i64, tm_at: i64) -> i32 {
     if !(-8_640_000_000_000..=8_640_000_000_000).contains(&t) {
         return 1;
     }
@@ -232,7 +226,7 @@ fn gmtime_js(mut caller: Caller<'_, ()>, t: i64, tm_at: i64) -> i32 {
 /// lowers to: the call site in the frame `level + 1` below the importing function, as a code offset into the
 /// module, which is what the glue's convertFrameToPC answers from a stack trace. 0 where no such frame is on the
 /// stack, as convertFrameToPC answers a frame it cannot read.
-fn return_address(caller: Caller<'_, ()>, level: i32) -> i64 {
+fn return_address(caller: Caller<'_, Host>, level: i32) -> i64 {
     let level = usize::try_from(level)
         .expect("__builtin_return_address takes a constant level of 0 or more");
     let trace = WasmBacktrace::capture(&caller);
@@ -263,14 +257,14 @@ const INTL: &str = "intl_host_v8_relay and intl_host_v8_take are unbuilt: build 
 const TZSET: &str = "_tzset_js is unbuilt: build the host's local time zone answer (offsets and names) the glue \
                      reads from Date in Chrome";
 
-fn define_or_die(r: Result<&mut Linker<()>>, m: &str, n: &str) {
+fn define_or_die(r: Result<&mut Linker<Host>>, m: &str, n: &str) {
     if let Err(e) = r {
         panic!("the linker refused the host's entry {m}.{n}: {e:?}");
     }
 }
 
 /// Exactly the imports of the production ABI link, read from its import section.
-pub fn define(l: &mut Linker<()>) {
+pub fn define(l: &mut Linker<Host>) {
     const ENV: &str = "env";
     const WASI: &str = "wasi_snapshot_preview1";
     define_or_die(

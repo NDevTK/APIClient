@@ -1,5 +1,6 @@
-//! The native host's first member: one engine instance of the shipped WASM build, seated at one document and
-//! stepped until its frontier is done, its result document printed as `@RESULT <json>`.
+//! The native host's first member: one engine instance of the shipped WASM build, in its own sandboxed engine
+//! process, seated at one document and stepped until its frontier is done, its result document printed as
+//! `@RESULT <json>`. The same binary is the engine process when started with `--type=engine`.
 //!
 //!   apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem>
 //!                  < one `document` record
@@ -16,7 +17,9 @@ use base64::engine::general_purpose::STANDARD;
 
 use apiclient_check::dfail;
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
-use apiclient_engine::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance};
+use apiclient_engine::engine_process;
+use apiclient_engine::instance::compile;
+use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::NetProcess;
 
 fn read_record() -> Vec<u8> {
@@ -67,7 +70,7 @@ impl<'a> Fields<'a> {
 }
 
 /// The test_forced.c abi_main order: init, load to completion, the peer reference and arrival, begin.
-fn seat(inst: &mut EngineInstance, rec: &[u8]) {
+fn seat(inst: &mut EngineProcess, rec: &[u8]) -> Result<(), EngineFailure> {
     let mut p = Fields { rest: Some(rec) };
     assert!(
         p.take("verb") == b"document",
@@ -114,72 +117,83 @@ fn seat(inst: &mut EngineInstance, rec: &[u8]) {
         "the peer reference `{}` is neither 0 nor 1",
         String::from_utf8_lossy(referenced)
     );
-    let r = inst.qjs_init(&html, &facts);
-    debug_assert!(r == 0, "qjs_init refused the document ({r})");
+    let r = inst.qjs_init(&html, &facts)?;
+    refuse_unless(r == 0, format!("qjs_init refused the document ({r})"))?;
     let r = loop {
-        let r = inst.qjs_load();
+        let r = inst.qjs_load()?;
         if r != 1 {
             break r;
         }
     };
-    debug_assert!(
+    refuse_unless(
         r == 0,
-        "qjs_load answered {r}, neither 1 (more) nor 0 (installed)"
-    );
-    inst.qjs_set_referenced(referenced == b"1");
-    inst.qjs_set_arrival(arrival);
-    inst.qjs_begin(b"", b"");
+        format!("qjs_load answered {r}, neither 1 (more) nor 0 (installed)"),
+    )?;
+    inst.qjs_set_referenced(referenced == b"1")?;
+    inst.qjs_set_arrival(arrival)?;
+    inst.qjs_begin(b"", b"")
+}
+
+/// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
+fn refuse_unless(ok: bool, why: String) -> Result<(), EngineFailure> {
+    if ok { Ok(()) } else { Err(EngineFailure(why)) }
 }
 
 /// Steps the frontier until it is done or stalls unpaid. This member pays no request yet (`_net` is the send it
 /// will pay through) and has no peer: a request the frontier owes or a cross-instance notice is a capability
 /// this host does not have yet.
-fn run(inst: &mut EngineInstance, _net: &mut NetProcess) {
+fn run(inst: &mut EngineProcess, _net: &mut NetProcess) -> Result<(), EngineFailure> {
     loop {
-        let step = inst.qjs_step();
-        if !inst.qjs_host_notices().is_empty() {
+        let step = inst.qjs_step()?;
+        if !inst.qjs_host_notices()?.is_empty() {
             dfail!(
                 "the engine posted a cross-instance notice and this host has no instance registry to route it; \
                  build the registry that holds one instance per agent cluster"
             );
-            return;
+            return Ok(());
         }
         if step == ENGINE_STEP_DONE {
-            return;
+            return Ok(());
         }
-        debug_assert!(
+        refuse_unless(
             step == ENGINE_STEP_YIELD || step == ENGINE_STEP_STALLED,
-            "qjs_step answered {step}"
-        );
-        if !inst.qjs_pending().is_empty() || !inst.qjs_host_requests().is_empty() {
+            format!("qjs_step answered {step}"),
+        )?;
+        if !inst.qjs_pending()?.is_empty() || !inst.qjs_host_requests()?.is_empty() {
             dfail!(
                 "the frontier owes a request and this host pays none; build the payment: the zone's egress \
                  decision over each pending request, NetProcess::send for one it allows, and qjs_provide or \
                  qjs_decline with the answer"
             );
-            return;
+            return Ok(());
         }
         if step == ENGINE_STEP_STALLED {
-            return;
+            return Ok(());
         }
     }
 }
 
 fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
+    if std::env::args().nth(1).as_deref() == Some(engine_process::SWITCH) {
+        engine_process::main();
+    }
     apiclient_check::install();
-    // The instance runs on a thread whose stack holds the wasm stack wasmtime is configured with.
-    let engine = std::thread::Builder::new()
-        .name(String::from("engine"))
-        .stack_size(ENGINE_THREAD_STACK_BYTES)
-        .spawn(host_main)
-        .expect("the OS refused the engine instance's thread");
-    if engine.join().is_err() {
-        panic!("the engine instance's thread ended in a panic");
+    if let Err(f) = host_main() {
+        // The engine failed and the zone did not: the failure is reported, and the run has no result.
+        apiclient_check::emit(&apiclient_check::record(
+            "@E",
+            "engine",
+            "EngineFailure",
+            file!(),
+            line!(),
+            &f.0,
+        ));
+        std::process::exit(1);
     }
 }
 
-fn host_main() {
+fn host_main() -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
     const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> < document-record";
     let arg = |name: &str| {
@@ -194,19 +208,20 @@ fn host_main() {
         Path::new(&arg("--net-process")),
         Path::new(&arg("--ca-bundle")),
     );
-    let mut inst = EngineInstance::new(&wasm);
+    // One engine process for the one agent cluster this member seats.
+    let mut inst = EngineProcess::spawn(&compile(&wasm))?;
     let rec = read_record();
-    seat(&mut inst, &rec);
-    run(&mut inst, &mut net);
+    seat(&mut inst, &rec)?;
+    run(&mut inst, &mut net)?;
     let mut out = std::io::stdout().lock();
     let mut put = |b: &[u8]| {
         out.write_all(b)
             .unwrap_or_else(|e| panic!("the result could not be written: {e}"))
     };
     put(b"@RESULT ");
-    put(&inst.qjs_result());
+    put(&inst.qjs_result()?);
     loop {
-        let page = inst.qjs_result_next();
+        let page = inst.qjs_result_next()?;
         if page.is_empty() {
             break;
         }
@@ -217,5 +232,5 @@ fn host_main() {
     std::io::stdout()
         .flush()
         .unwrap_or_else(|e| panic!("the result could not be flushed: {e}"));
-    inst.qjs_teardown();
+    inst.qjs_teardown()
 }

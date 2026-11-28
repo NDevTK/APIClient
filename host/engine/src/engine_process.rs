@@ -1,0 +1,150 @@
+//! The engine process: one sandboxed process per origin-keyed agent cluster, started by the zone
+//! (`process::EngineProcess::spawn`) as this host binary with `--type=engine`, in host/sandbox's engine role
+//! (its channel and nothing else: no file, no network, no capability). It receives the compiled module, makes
+//! its instance, seals itself, and answers the zone's calls (protocol.rs) until the zone tears it down or
+//! closes the channel. Its records and the instance's output reach the zone as `Output` events: the process
+//! has no stderr.
+
+use std::io::Write;
+use std::sync::OnceLock;
+
+use apiclient_sandbox::{Channel, Locked, Role, lockdown};
+
+use super::abi::InitFacts;
+use super::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance, Host};
+use super::protocol::{Call, Event, read_frame};
+
+/// The switch that makes the host binary an engine process (Chromium's `--type=renderer`).
+pub const SWITCH: &str = "--type=engine";
+
+/// The channel to the zone, shared by the instance's thread and the record sink a panic writes through.
+static CHANNEL: OnceLock<Channel> = OnceLock::new();
+
+/// Writes `e` whole to the zone. A write that fails means the zone is gone, and the process ends.
+fn send(e: &Event) {
+    let mut chan = CHANNEL
+        .get()
+        .expect("the channel is set before anything is sent");
+    if chan.write_all(&e.encode()).is_err() {
+        std::process::exit(1);
+    }
+}
+
+fn output(stream: u8, bytes: &[u8]) {
+    send(&Event::Output {
+        stream,
+        bytes: bytes.to_vec(),
+    });
+}
+
+fn record(rec: &[u8]) {
+    output(2, rec);
+}
+
+fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
+    Some(match call {
+        Call::Module(_) => panic!("the zone sent a second module"),
+        Call::Init { html, facts } => {
+            let f = |i: usize| facts[i].as_slice();
+            Event::I32(inst.qjs_init(
+                &html,
+                &InitFacts {
+                    url: f(0),
+                    doc_id: f(1),
+                    headers: f(2),
+                    top_level_url: f(3),
+                    inherited_csp: f(4),
+                    inherited_csp_report_only: f(5),
+                    inherited_csp_self_origin: f(6),
+                    inherited_coep: f(7),
+                    inherited_coep_endpoint: f(8),
+                    inherited_coep_report_only: f(9),
+                    inherited_coep_report_only_endpoint: f(10),
+                    inherited_referrer_policy: f(11),
+                    parent_navigable: f(12),
+                    opener_navigable: f(13),
+                    container_policy: f(14),
+                    ancestor_origins: f(15),
+                    frame_owner: f(16),
+                    creation_sandbox_flags: f(17),
+                },
+            ))
+        }
+        Call::Load => Event::I32(inst.qjs_load()),
+        Call::SetReferenced(r) => {
+            inst.qjs_set_referenced(r);
+            Event::Unit
+        }
+        Call::SetArrival(a) => {
+            inst.qjs_set_arrival(&a);
+            Event::Unit
+        }
+        Call::Begin { recipes, writer } => {
+            inst.qjs_begin(&recipes, &writer);
+            Event::Unit
+        }
+        Call::Step => Event::I32(inst.qjs_step()),
+        Call::Pending => Event::Bytes(inst.qjs_pending()),
+        Call::HostRequests => Event::Bytes(inst.qjs_host_requests()),
+        Call::HostNotices => Event::Bytes(inst.qjs_host_notices()),
+        Call::Result => Event::Bytes(inst.qjs_result()),
+        Call::ResultNext => Event::Bytes(inst.qjs_result_next()),
+        Call::Teardown => {
+            inst.qjs_teardown();
+            send(&Event::Unit);
+            return None;
+        }
+    })
+}
+
+/// The zone's frames, which this codebase computed: a frame that does not decode is a broken contract.
+fn next_call() -> Option<Call> {
+    let mut chan = CHANNEL
+        .get()
+        .expect("the channel is set before the first call");
+    let payload = read_frame(&mut chan, u64::MAX)
+        .unwrap_or_else(|e| panic!("the zone's channel is unreadable: {e}"))?
+        .unwrap_or_else(|m| panic!("the zone sent a malformed frame: {}", m.0));
+    Some(
+        Call::decode(&payload)
+            .unwrap_or_else(|m| panic!("the zone sent a malformed message: {}", m.0)),
+    )
+}
+
+fn serve(locked: Locked) {
+    let Some(Call::Module(compiled)) = next_call() else {
+        panic!("the zone's first message to an engine process is not its module");
+    };
+    let mut inst = EngineInstance::new(&locked, &compiled, Host { output });
+    drop(compiled);
+    let _sealed = locked.seal();
+    send(&Event::Ready);
+    while let Some(call) = next_call() {
+        match answer(&mut inst, call) {
+            Some(e) => send(&e),
+            None => break,
+        }
+    }
+}
+
+/// The engine process's main: never returns.
+pub fn main() -> ! {
+    let mut locked = lockdown(Role::Engine, &[]);
+    assert!(
+        CHANNEL.set(locked.channel()).is_ok(),
+        "the engine process's channel is set once"
+    );
+    apiclient_check::route_records(record);
+    // The instance runs on a thread whose stack holds the wasm stack wasmtime is configured with; the thread
+    // inherits the Landlock domain and the dropped capabilities.
+    let engine = std::thread::Builder::new()
+        .name(String::from("engine"))
+        .stack_size(ENGINE_THREAD_STACK_BYTES)
+        .spawn(move || serve(locked))
+        .expect("the OS refused the engine instance's thread");
+    assert!(
+        engine.join().is_ok(),
+        "the engine instance's thread ended in a panic"
+    );
+    std::process::exit(0);
+}
