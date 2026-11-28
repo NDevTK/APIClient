@@ -142,6 +142,9 @@ const char *fetch_mode_token(FetchMode m);
 
 /* Whether `p` is a Referrer Policy §3 referrer policy, the empty string included. */
 bool fetch_is_referrer_policy(const char *p);
+/* The static spelling of the Referrer Policy §3 referrer policy `p` (the empty string included), or NULL when `p`
+   is none: a pointer that lives for the program, so a flow's capture of it restores a live string. */
+const char *fetch_referrer_policy_static(const char *p);
 /* Referrer Policy §3 "Referrer Policies"' default referrer policy, which HTML §7.1.7 makes a new policy
    container's initial referrer policy. */
 #define FETCH_DEFAULT_REFERRER_POLICY "strict-origin-when-cross-origin"

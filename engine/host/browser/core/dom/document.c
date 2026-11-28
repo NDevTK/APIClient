@@ -3951,12 +3951,13 @@ static void document_install_members(JSContext *ctx, JSValueConst proto)
    to. A `<meta http-equiv>` policy is not here: HTML §4.2.5.3 "Pragma directives"' content security policy state
    runs when the element is inserted (document_meta_csp_inserted), so it appends to this list after creation. */
 PolicyContainer *document_policy_new(const char *csp, const char *csp_report_only, const Origin *self_origin,
-                                     SerializedEmbedderPolicy embedder, const char *integrity_policy)
+                                     SerializedEmbedderPolicy embedder, const char *integrity_policy,
+                                     const char *referrer_policy)
 {
     /* One self-origin for the list: CSP §3.3 delivers a meta policy inside the response this document came from,
        so §2.2.2's "response's URL's origin" is the same for both halves. §7.1.4's item passes through untouched,
        since a `<meta http-equiv>` delivers only a CSP policy. */
-    return policy_container_new(csp && *csp ? csp : NULL, csp_report_only, self_origin, NULL, embedder,
+    return policy_container_new(csp && *csp ? csp : NULL, csp_report_only, self_origin, referrer_policy, embedder,
                                 integrity_policy);
 }
 
@@ -4048,8 +4049,11 @@ void document_meta_referrer_changed(lxb_dom_element_t *el)
                "§7.1.7 policy container — document_install builds one for every such Document");
         return;
     }
-    /* Step 6: "set element's node document's policy container's referrer policy to policy". */
-    policy_container_set_referrer_policy(d->policy, policy);
+    /* Step 6: "set element's node document's policy container's referrer policy to policy". The `document` object
+       owns the record, and so the storage the flow's delta captures. */
+    DCHECK(JS_IsObject(d->doc_obj),
+           "a `<meta name=referrer>` set a Document's referrer policy before its `document` object existed");
+    policy_container_set_referrer_policy(d->realm, d->doc_obj, d->policy, policy);
 }
 
 SandboxFlags document_active_sandbox_flags(JSContext *ctx) { return doc_here(ctx)->sandbox_flags; }
@@ -5470,17 +5474,16 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
            "one cannot resolve `'self'` and would report every one of its own scripts as blocked by its own "
            "policy. §7.1.7's determine step answers this for every creating operation and always with a "
            "container, so an absence here is a caller that did not run it");
+    /* §7.1.7's referrer policy item is the creating operation's (NULL keeps the initial default); a
+       `<meta name=referrer>` reaches document_meta_referrer_changed when it is inserted. */
     d->policy = document_policy_new(policy.csp, policy.csp_report_only, origin_parse(policy.self_origin),
-                                    policy.embedder, policy.integrity_policy);
+                                    policy.embedder, policy.integrity_policy, policy.referrer_policy);
     /* §7.1.5's active sandboxing flag set, as the creating operation decided it: §7.2's creation flags for the
        initial about:blank, §7.4.5's final flag set for a navigated Document. Beside the policy container because
        §7.5.1 hands the Document both together, and not derived from it: the container contributes only the CSP
        `sandbox` directive, and which algorithm unions it in is a fact about the operation that no inspection of the
        container recovers. */
     d->sandbox_flags = sandbox_flags;
-    /* §7.1.7's referrer policy item as the creating operation stated it (NULL keeps the initial default). A
-       `<meta name=referrer>` reaches document_meta_referrer_changed when it is inserted. */
-    if (policy.referrer_policy) policy_container_set_referrer_policy(d->policy, policy.referrer_policy);
     /* The realm's active document from here on; §7.4 clones its policy for an about:blank child, which can be a
        boot script's first act. */
     JS_SetContextOpaque(ctx, d);

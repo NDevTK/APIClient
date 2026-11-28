@@ -231,7 +231,7 @@ const char *fetch_mode_token(FetchMode m)
 /* Referrer Policy §3 "Referrer Policies": the empty string, "no-referrer", "no-referrer-when-downgrade",
    "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", or
    "unsafe-url". */
-bool fetch_is_referrer_policy(const char *p)
+const char *fetch_referrer_policy_static(const char *p)
 {
     static const char *const POLICIES[] = {
         "", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin",
@@ -239,11 +239,13 @@ bool fetch_is_referrer_policy(const char *p)
     };
     size_t i;
 
-    if (!p) return false;
+    if (!p) return NULL;
     for (i = 0; i < sizeof POLICIES / sizeof *POLICIES; i++)
-        if (!strcmp(p, POLICIES[i])) return true;
-    return false;
+        if (!strcmp(p, POLICIES[i])) return POLICIES[i];
+    return NULL;
 }
+
+bool fetch_is_referrer_policy(const char *p) { return fetch_referrer_policy_static(p) != NULL; }
 
 char *fetch_referrer_policy_of_response(const HeaderList *headers)
 {

@@ -84,6 +84,7 @@
    in turns its CSP list's self-origin RECORD into the bytes that cross with it. */
 #include "core/url/origin.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include "solver/cow.h"   /* cow_capture_host_state: the referrer policy item is per-flow */
 #include "solver/reclaim.h"
 
 struct PolicyContainer {
@@ -97,7 +98,10 @@ struct PolicyContainer {
     /* §2.2's CSP LIST, parsed over `csp_text` and then `csp_report_text`. Every name and value token is a SLICE of it, so the two fields
        are one value with one lifetime: free them together and never reallocate the text under the list. */
     CspList  csp;
-    char    *referrer_policy;    /* §7.1.7's referrer policy (owned) */
+    /* §7.1.7's referrer policy, a static token (fetch_referrer_policy_static). HTML §4.2.5.1's meta `referrer` writes
+       it under a running flow, so the write captures the pointer into that flow's delta first, and a static target
+       is what lets the byte capture restore it. */
+    const char *referrer_policy;
     /* §7.1.7's EMBEDDER POLICY item (owned — both of §7.1.4's endpoint strings). THE OWNED FIELDS OF THIS
        STRUCT ARE AN OBLIGATION AT THREE SITES AND NOWHERE ELSE: the constructor fills them, the clone copies
        them, the free releases them. Adding a field here without visiting all three is the defect a clone-site
@@ -171,8 +175,11 @@ PolicyContainer *policy_container_new(const char *csp_text, const char *csp_repo
     }
     /* §7.1.7: "A referrer policy, which is a referrer policy. It is initially the default referrer policy".
        NULL is a creator that states none. */
-    p->referrer_policy = reclaim_strdup(referrer_policy ? referrer_policy : FETCH_DEFAULT_REFERRER_POLICY);
-    CHECK(p->referrer_policy != NULL, "policy container: OOM copying a referrer policy");
+    p->referrer_policy =
+        fetch_referrer_policy_static(referrer_policy ? referrer_policy : FETCH_DEFAULT_REFERRER_POLICY);
+    DCHECK(p->referrer_policy != NULL,
+           "a policy container was created with a referrer policy Referrer Policy §3 does not define — every "
+           "creator states a parsed `Referrer-Policy` header, a creator's item or none");
     /* §7.1.4's ITEM, TAKING ITS OWN COPY OF BOTH ENDPOINT STRINGS. The caller's bytes belong to the operation
        creating this Document — a response's header list that is freed the moment the Document is installed, or
        a `navigable.create` record — and a container outlives every one of them. */
@@ -338,7 +345,6 @@ void policy_container_free(PolicyContainer *p)
     csp_list_free(&p->csp);   /* frees the parse's arrays; the text it points into is freed next */
     free(p->csp_text);
     free(p->csp_report_text);
-    free(p->referrer_policy);
     /* §7.1.4's TWO ENDPOINT STRINGS — the other half of the obligation policy_container_new took on. This line
        and the adopt in the constructor are read together: an item owned by one and not released by the other
        is a leak that no gate names, because a container is freed once per Document and a document is not a
@@ -366,16 +372,15 @@ const char *policy_container_referrer_policy(const PolicyContainer *p)
     return p->referrer_policy;
 }
 
-void policy_container_set_referrer_policy(PolicyContainer *p, const char *policy)
+void policy_container_set_referrer_policy(JSContext *ctx, JSValueConst owner, PolicyContainer *p,
+                                         const char *policy)
 {
-    char *copy;
+    const char *token = fetch_referrer_policy_static(policy);
 
-    DCHECK(p != NULL && fetch_is_referrer_policy(policy),
+    DCHECK(p != NULL && token != NULL,
            "a referrer policy was set on no container, or as a token Referrer Policy §3 does not define");
-    copy = reclaim_strdup(policy);
-    CHECK(copy != NULL, "policy container: OOM copying a referrer policy");
-    free(p->referrer_policy);
-    p->referrer_policy = copy;
+    cow_capture_host_state(ctx, owner, &p->referrer_policy, sizeof p->referrer_policy);
+    p->referrer_policy = token;
 }
 
 const struct IntegrityPolicy *policy_container_integrity_policy(const PolicyContainer *p)

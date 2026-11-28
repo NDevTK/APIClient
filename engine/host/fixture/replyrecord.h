@@ -1,7 +1,12 @@
 /* The reply-record documents. `replyrec`: a page that asks for one reply and reports its length in a second
    request, so the store records two answered sends and the page's flow trails the first before it reads it.
-   `replynone`: a page that asks for nothing, the control. Two of test_forced.c's exploring documents
-   (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including this file. */
+   `replynone`: a page that asks for nothing, the control. `replyreferrer`: a parsing-blocking script in the head,
+   then a `<meta name=referrer>` (HTML §4.2.5.1) that changes the policy container's referrer policy, then
+   `salefloor`'s fork; at the bill listing /api/rr-rp-owed test_forced.c's provider sells every member but the one
+   switched in with the allocator at its floor, so the owing member is rebuilt by replay from the baseline and
+   re-makes the script's park at its slot under the policy its path had there. Three of test_forced.c's
+   exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including
+   this file. */
 #ifndef ENGINE_HOST_FIXTURE_REPLYRECORD_H
 #define ENGINE_HOST_FIXTURE_REPLYRECORD_H
 #ifndef TF_CANVAS_INK
@@ -14,6 +19,24 @@ static const char HTML_REPLYREC[] =
     "var rrTrail = 1;"
     "fetch('/api/rr-owed').then(function (r) { return r.text(); })"
     "  .then(function (t) { fetch('/api/rr-done?b=' + t.length); });"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+static const char HTML_REPLYREFERRER[] =
+    "<!doctype html><html><head>"
+    "<script src=\"/chunk/rrinit.js\"></script>"
+    "<meta name=\"referrer\" content=\"origin\">"
+    "</head><body>"
+    "<script>"
+    "var rrReferrer = location.hash === '#owe';"
+    "if (rrReferrer) {"
+    "  fetch('/api/rr-rp-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/rr-rp-done?b=' + t.length + '&i=' + rrInit); });"
+    "} else {"
+    "  var rrN = 0; for (var rrI = 0; rrI < 200000; rrI++) rrN += rrI & 1;"
+    "  fetch('/api/rr-rp-busy?n=' + rrN);"
+    "}"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

@@ -635,9 +635,11 @@ JSValue document_create_element_internal(JSContext *ctx, const char *local, size
 /* HTML §7.1.7's container a Document is created with: the response's policy (or the creator's clone), before any
    `<meta>` is inserted, since §4.2.5.3 appends a meta policy at its insertion (document_meta_csp_inserted).
    `csp` may be NULL; `self_origin` may not, because CSP §2.2 gives every list one. `embedder` is §7.1.4's item,
-   passed through. OWNED by the caller. */
+   passed through, and `referrer_policy` is the creating operation's item, NULL for the initial default. OWNED by
+   the caller. */
 PolicyContainer *document_policy_new(const char *csp, const char *csp_report_only, const Origin *self_origin,
-                                     SerializedEmbedderPolicy embedder, const char *integrity_policy);
+                                     SerializedEmbedderPolicy embedder, const char *integrity_policy,
+                                     const char *referrer_policy);
 
 /* THIS DOCUMENT'S POLICY CONTAINER — HTML §7.2.6, built at install from the above. Built at install rather
    than on demand because §7.4 clones it for an about:blank child at the moment that child is created, which

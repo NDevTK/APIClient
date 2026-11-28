@@ -27,14 +27,15 @@
 #include "core/frame/csp_violation.h"
 #include "core/frame/embedder_policy.h"
 #include "core/frame/sandboxing.h"
+#include "quickjs.h"
 
 typedef struct PolicyContainer PolicyContainer;
 
 /* From a document's own headers/meta. `csp_text` is a SERIALIZED CSP LIST — CSP §2.2, comma-delimited, which
    is how several policies travel in one header and how several `<meta>` elements compose. It is a list rather
    than a single policy because the policies are enforced INDEPENDENTLY: a resource must be allowed by every
-   one of them, so a second policy can only ever narrow. `csp_text` and `referrer_policy` are copied; either
-   may be NULL.
+   one of them, so a second policy can only ever narrow. `csp_text` is copied and `referrer_policy` is a
+   Referrer Policy §3 token; either may be NULL.
    `self_origin` IS THE SECOND HALF OF THE CSP LIST AND NOT AN EXTRA. CSP §2.2 makes a list a struct of
    policies AND a self-origin, and §2.2.2 states that origin from OUTSIDE the bytes — "self-origin is
    response's URL's origin" — so it cannot be recovered from `csp_text` at either end of a clone and has to be
@@ -150,13 +151,16 @@ const EmbedderPolicy *policy_container_embedder(const PolicyContainer *p);
 struct IntegrityPolicy;
 const struct IntegrityPolicy *policy_container_integrity_policy(const PolicyContainer *p);
 
-/* §7.1.7's referrer policy item, a Referrer Policy §3 referrer policy. BORROWED. */
+/* §7.1.7's referrer policy item, a Referrer Policy §3 referrer policy, as the running flow's world holds it.
+   Static storage. */
 const char *policy_container_referrer_policy(const PolicyContainer *p);
-/* Set that item: §7.1.7's create-a-policy-container-from-a-fetch-response ("Set result's referrer policy to the
-   result of parsing the `Referrer-Policy` header given response") and HTML §4.2.5.1's meta `referrer` ("set
-   element's node document's policy container's referrer policy"). `policy` is a Referrer Policy §3 token and
-   is copied. The meta write has the container's per-flow residual stated at policy_container_enforce_policy. */
-void policy_container_set_referrer_policy(PolicyContainer *p, const char *policy);
+/* HTML §4.2.5.1 Standard metadata names' `referrer` step 6: "set element's node document's policy container's
+   referrer policy to policy". The item is per-flow state: the write is captured into the running flow's delta
+   first, held by `owner`, the JS object whose record owns the container. A creation states the item to
+   policy_container_new instead, since a record's initialization is not a write. `policy` is a Referrer Policy §3
+   token. */
+void policy_container_set_referrer_policy(JSContext *ctx, JSValueConst owner, PolicyContainer *p,
+                                         const char *policy);
 
 /* ---- HTML §7.1.7 "Policy containers" — THE CONTAINER IN THE FORM IT CROSSES A SEAM -------------------------
  *
