@@ -342,32 +342,12 @@ impl FromProcess {
     }
 }
 
-/// Reads one frame's payload from `r`: None at a clean end of stream before a frame starts.
-pub fn read_frame(r: &mut impl std::io::Read) -> std::io::Result<Option<Vec<u8>>> {
-    let mut len = [0u8; 4];
-    let mut got = 0;
-    while got < 4 {
-        match r.read(&mut len[got..])? {
-            0 if got == 0 => return Ok(None),
-            0 => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "a frame length ends early",
-                ));
-            }
-            n => got += n,
-        }
-    }
-    let n = u32::from_le_bytes(len) as usize;
-    if n > MAX_PAYLOAD {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("a frame of {n} bytes"),
-        ));
-    }
-    let mut payload = vec![0u8; n];
-    r.read_exact(&mut payload)?;
-    Ok(Some(payload))
+/// The framing: a u32 length (apiclient_sandbox::frame).
+pub const LEN_BYTES: usize = 4;
+
+/// A reader of either side's frames, as they arrive or from a stream.
+pub fn frames() -> apiclient_sandbox::frame::FrameBuffer {
+    apiclient_sandbox::frame::FrameBuffer::new(LEN_BYTES, MAX_PAYLOAD as u64)
 }
 
 #[cfg(test)]

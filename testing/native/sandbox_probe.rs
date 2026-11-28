@@ -5,12 +5,219 @@
 //!   cargo run --profile host-dev -p apiclient-sandbox --example sandbox_probe
 //!
 //! Prints `<layer>\t<armed outcome>\t<control outcome>\t<verdict>` per row and exits 1 if any row is not
-//! `holds`. The namespace rows spawn this binary through `Sandboxed::spawn` in the engine role (armed) and the
-//! network role (control), as the zone spawns its processes.
+//! `holds`. The spawned rows start this binary through `Sandboxed::spawn` in the engine role (armed) and the
+//! network role (control), as the zone spawns its processes. The pump's and the sealed policy's rows run on
+//! every backend; the layer rows are each backend's own.
 
-/// The Linux backend's probe; the Windows backend is unbuilt (host/sandbox/src/lib.rs), so it has none.
+/// The rows every backend shares: the pump's bounds, and each role's sealed policy refusing another program.
+#[cfg(any(target_os = "linux", windows))]
+mod common {
+    use std::ffi::OsStr;
+    use std::io::Write;
+    use std::path::Path;
+
+    use apiclient_sandbox::pump::{PeerEvent, Pump};
+    use apiclient_sandbox::{
+        END_GRACE, Exit, Role, Sandboxed, Spec, channel, lockdown, policy_kill,
+    };
+
+    pub struct Row {
+        layer: &'static str,
+        armed: String,
+        control: String,
+        holds: bool,
+    }
+
+    pub fn row(
+        layer: &'static str,
+        armed: impl std::fmt::Debug,
+        control: impl std::fmt::Debug,
+        holds: bool,
+    ) -> Row {
+        Row {
+            layer,
+            armed: format!("{armed:?}"),
+            control: format!("{control:?}"),
+            holds,
+        }
+    }
+
+    /// Spawns this binary in the engine role with `mode` and hands it to `pump`.
+    fn peer(pump: &Pump, mode: &str) -> apiclient_sandbox::pump::Peer {
+        let (zone, child) = channel();
+        let exe = std::env::current_exe().expect("this binary's path");
+        let s = Sandboxed::spawn(Spec {
+            role: Role::Engine,
+            program: &exe,
+            args: &[
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--peer"),
+                OsStr::new(mode),
+            ],
+            env: &[],
+            channel: child,
+        })
+        .unwrap_or_else(|r| panic!("{}", r.0));
+        pump.add(s, zone)
+    }
+
+    /// A peer's events up to its Ended, its bytes joined into one event.
+    fn conversation(p: &mut apiclient_sandbox::pump::Peer) -> Vec<PeerEvent> {
+        let mut out: Vec<PeerEvent> = Vec::new();
+        loop {
+            let ev = p.next_event();
+            let last = matches!(ev, PeerEvent::Ended(_));
+            match (out.last_mut(), ev) {
+                (Some(PeerEvent::Bytes(have)), PeerEvent::Bytes(more)) => have.extend(more),
+                (_, ev) => out.push(ev),
+            }
+            if last {
+                return out;
+            }
+        }
+    }
+
+    /// The peer modes: a program that closes its channel and then exits or sleeps, one that never reads or
+    /// writes it, and one that says hello and exits.
+    fn peer_main(mode: &str) -> ! {
+        let mut locked = lockdown(Role::Engine, &[]);
+        let mut chan = locked.channel();
+        match mode {
+            "close-exit" => {
+                chan.close();
+                std::process::exit(0);
+            }
+            "close-sleep" => {
+                chan.close();
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
+            "silent" => std::thread::sleep(std::time::Duration::from_secs(3600)),
+            "hello" => {
+                chan.write_all(b"hello").expect("the hello");
+                std::process::exit(0);
+            }
+            m => panic!("no peer mode {m}"),
+        }
+        panic!("a peer slept an hour");
+    }
+
+    /// A peer that closes its channel and sleeps is killed once its grace runs out; one that exits after
+    /// closing reports its own exit.
+    fn probe_closed_peer() -> Row {
+        let pump = Pump::new();
+        let armed = conversation(&mut peer(&pump, "close-sleep"));
+        let control = conversation(&mut peer(&pump, "close-exit"));
+        row(
+            "pump: a peer that closed its channel and sleeps is killed after its grace",
+            &armed,
+            &control,
+            armed == [PeerEvent::Closed, PeerEvent::Ended(Exit::Killed)]
+                && control == [PeerEvent::Closed, PeerEvent::Ended(Exit::Code(0))],
+        )
+    }
+
+    /// A peer that neither reads nor writes, with 16 MiB queued for it, does not hold another peer's
+    /// conversation; the control is that conversation with no silent peer beside it.
+    fn probe_silent_peer() -> Row {
+        let pump = Pump::new();
+        let silent = peer(&pump, "silent");
+        silent.send(vec![0u8; 16 << 20]);
+        let armed = conversation(&mut peer(&pump, "hello"));
+        let silent_end = silent.end_and_reap(std::time::Duration::ZERO);
+        let control = conversation(&mut peer(&Pump::new(), "hello"));
+        let want = [
+            PeerEvent::Bytes(b"hello".to_vec()),
+            PeerEvent::Closed,
+            PeerEvent::Ended(Exit::Code(0)),
+        ];
+        row(
+            "pump: a silent peer holds no other peer",
+            (&armed, silent_end),
+            &control,
+            armed == want && control == want && silent_end == Exit::Killed,
+        )
+    }
+
+    /// The modes a spawned probe runs in, which never return; anything else returns to the probe's main.
+    pub fn enter_mode() {
+        let args: Vec<String> = std::env::args().collect();
+        if args.len() == 3 && args[1] == "--peer" {
+            peer_main(&args[2]);
+        }
+        if let Some(role) = args.iter().find_map(|a| match a.as_str() {
+            "--sealed-engine" => Some(Role::Engine),
+            "--sealed-network" => Some(Role::Network),
+            _ => None,
+        }) {
+            let sealed = lockdown(role, &[]).seal();
+            if args.iter().any(|a| a == "--exec") {
+                sealed.attempt_exec_for_test();
+            }
+            std::process::exit(0);
+        }
+    }
+
+    /// Each role's final policy, sealed: running another program ends the process as the backend's refusal
+    /// does (SIGSYS on Linux, the job's process limit on Windows), and the same sealed process exiting is the
+    /// control.
+    pub fn rows(exe: &Path) -> Vec<Row> {
+        let mut rows = vec![probe_closed_peer(), probe_silent_peer()];
+        for (role, flag) in [
+            (Role::Engine, "--sealed-engine"),
+            (Role::Network, "--sealed-network"),
+        ] {
+            let sealed = |exec: bool| {
+                let mut args = vec![OsStr::new("sandbox_probe"), OsStr::new(flag)];
+                if exec {
+                    args.push(OsStr::new("--exec"));
+                }
+                Sandboxed::spawn(Spec {
+                    role,
+                    program: exe,
+                    args: &args,
+                    env: &[],
+                    channel: channel().1,
+                })
+                .unwrap_or_else(|r| panic!("{}", r.0))
+                .end(END_GRACE)
+            };
+            let (armed, control) = (sealed(true), sealed(false));
+            rows.push(row(
+                if role == Role::Engine {
+                    "engine role sealed: exec"
+                } else {
+                    "network role sealed: exec"
+                },
+                armed,
+                control,
+                armed == policy_kill() && control == Exit::Code(0),
+            ));
+        }
+        rows
+    }
+
+    /// Prints the rows and exits 1 unless every one holds.
+    pub fn report(rows: &[Row]) -> ! {
+        let mut ok = true;
+        for r in rows {
+            println!(
+                "{}\t{}\t{}\t{}",
+                r.layer,
+                r.armed,
+                r.control,
+                if r.holds { "holds" } else { "REFUSED" }
+            );
+            ok &= r.holds;
+        }
+        std::io::stdout().flush().expect("stdout");
+        std::process::exit(i32::from(!ok));
+    }
+}
+
+/// The Linux backend's rows: each kernel layer alone, then the spawned sandbox.
 #[cfg(target_os = "linux")]
 mod probe {
+    use super::common::{self, Row, row};
     use std::ffi::OsStr;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -19,7 +226,7 @@ mod probe {
     use apiclient_sandbox::linux::landlock::{self, Grants};
     use apiclient_sandbox::linux::seccomp::{ArgMask, Filter};
     use apiclient_sandbox::{
-        Exit, Role, Sandboxed, Spec, channel, enter_reaper_if_requested, lockdown,
+        END_GRACE, Exit, Role, Sandboxed, Spec, channel, enter_reaper_if_requested, lockdown,
     };
 
     /// How a forked case ended.
@@ -59,27 +266,6 @@ mod probe {
         match std::fs::File::open(p) {
             Ok(_) => 0,
             Err(e) => e.raw_os_error().unwrap_or(-1),
-        }
-    }
-
-    struct Row {
-        layer: &'static str,
-        armed: String,
-        control: String,
-        holds: bool,
-    }
-
-    fn row(
-        layer: &'static str,
-        armed: impl std::fmt::Debug,
-        control: impl std::fmt::Debug,
-        holds: bool,
-    ) -> Row {
-        Row {
-            layer,
-            armed: format!("{armed:?}"),
-            control: format!("{control:?}"),
-            holds,
         }
     }
 
@@ -288,11 +474,12 @@ mod probe {
             args: &args,
             env: &[],
             channel: child,
-        });
+        })
+        .unwrap_or_else(|r| panic!("{}", r.0));
         write!(zone, "{port}").expect("the port");
         let mut out = String::new();
         zone.read_to_string(&mut out).expect("the report");
-        (out.trim().to_owned(), s.wait())
+        (out.trim().to_owned(), s.end(END_GRACE))
     }
 
     pub fn main() {
@@ -301,17 +488,7 @@ mod probe {
         if std::env::args().any(|a| a == "--abort") {
             std::process::abort();
         }
-        if let Some(role) = std::env::args().find_map(|a| match a.as_str() {
-            "--sealed-engine" => Some(Role::Engine),
-            "--sealed-network" => Some(Role::Network),
-            _ => None,
-        }) {
-            let sealed = lockdown(role, &[]).seal();
-            if std::env::args().any(|a| a == "--exec") {
-                sealed.attempt_exec_for_test();
-            }
-            std::process::exit(0);
-        }
+        common::enter_mode();
         if std::env::args().any(|a| a == "--child") {
             child_facts();
             return;
@@ -326,6 +503,7 @@ mod probe {
             probe_landlock_tcp(),
             probe_landlock_signal(),
         ];
+        rows.extend(common::rows(&me));
         let l = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
         let port = l.local_addr().expect("its address").port();
         // Armed: no network granted and an empty root. Control: the network granted and /etc/hostname granted.
@@ -372,66 +550,92 @@ mod probe {
             env: &[],
             channel: channel().1,
         })
-        .wait();
+        .unwrap_or_else(|r| panic!("{}", r.0))
+        .end(END_GRACE);
         rows.push(row(
             "init reports the program's signal",
             aborted,
             control_exit,
             aborted == Exit::Terminated(libc::SIGABRT) && control_exit == Exit::Code(0),
         ));
-        // Each role's seccomp allowlist, sealed: an exec dies by SIGSYS, and the same sealed process exiting is
-        // the control.
-        for (role, flag) in [
-            (Role::Engine, "--sealed-engine"),
-            (Role::Network, "--sealed-network"),
-        ] {
-            let sealed = |exec: bool| {
-                let mut args = vec![OsStr::new("sandbox_probe"), OsStr::new(flag)];
-                if exec {
-                    args.push(OsStr::new("--exec"));
-                }
-                Sandboxed::spawn(Spec {
-                    role,
-                    program: &exe,
-                    args: &args,
-                    env: &[],
-                    channel: channel().1,
-                })
-                .wait()
-            };
-            let (armed, control) = (sealed(true), sealed(false));
-            rows.push(row(
-                if role == Role::Engine {
-                    "engine role sealed: exec"
-                } else {
-                    "network role sealed: exec"
-                },
-                armed,
-                control,
-                armed == Exit::Terminated(libc::SIGSYS) && control == Exit::Code(0),
-            ));
+        common::report(&rows);
+    }
+}
+
+/// The Windows backend's rows: the restricted token refuses a file only the user may read, and the job's
+/// process limit and low integrity hold, beside the shared rows.
+#[cfg(windows)]
+mod probe {
+    use std::ffi::OsStr;
+    use std::io::{Read, Write};
+
+    use super::common::{self, row};
+    use apiclient_sandbox::{END_GRACE, Role, Sandboxed, Spec, channel, lockdown};
+
+    /// A child that opens the file named on its command line and reports the OS error, 0 for success.
+    fn open_child(path: &str) -> ! {
+        let mut locked = lockdown(Role::Engine, &[]);
+        let mut chan = locked.channel();
+        let code = match std::fs::File::open(path) {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        };
+        write!(chan, "{code}").expect("the report");
+        std::process::exit(0);
+    }
+
+    pub fn main() {
+        apiclient_sandbox::enter_reaper_if_requested();
+        apiclient_check::install();
+        common::enter_mode();
+        let args: Vec<String> = std::env::args().collect();
+        if args.len() == 3 && args[1] == "--open" {
+            open_child(&args[2]);
         }
-        let mut ok = true;
-        for r in &rows {
-            println!(
-                "{}\t{}\t{}\t{}",
-                r.layer,
-                r.armed,
-                r.control,
-                if r.holds { "holds" } else { "REFUSED" }
-            );
-            ok &= r.holds;
-        }
-        std::io::stdout().flush().expect("stdout");
-        std::process::exit(i32::from(!ok));
+        let me = std::env::current_exe().expect("this binary's path");
+        let mut rows = common::rows(&me);
+        // A file in the user's own temporary directory, whose ACL grants the user and administrators and not
+        // Everyone or Users: the restricted token's second check refuses it (ERROR_ACCESS_DENIED, 5); the
+        // probe itself reading it is the control.
+        let file = std::env::temp_dir().join(format!("apiclient-probe-{}.txt", std::process::id()));
+        std::fs::write(&file, b"probe").expect("the probe's file");
+        let control = match std::fs::File::open(&file) {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        };
+        let (mut zone, child) = channel();
+        let f = file.to_string_lossy().into_owned();
+        let s = Sandboxed::spawn(Spec {
+            role: Role::Engine,
+            program: &me,
+            args: &[
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--open"),
+                OsStr::new(&f),
+            ],
+            env: &[],
+            channel: child,
+        })
+        .unwrap_or_else(|r| panic!("{}", r.0));
+        let mut out = String::new();
+        zone.read_to_string(&mut out).expect("the report");
+        let exit = s.end(END_GRACE);
+        std::fs::remove_file(&file).expect("removing the probe's file");
+        rows.push(row(
+            "restricted token: a file only the user may read",
+            (&out, exit),
+            control,
+            out == "5" && control == 0,
+        ));
+        common::report(&rows);
     }
 }
 
 fn main() {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     probe::main();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     panic!(
-        "the sandbox probe has a Linux backend only; the Windows backend is unbuilt (host/sandbox/src/lib.rs)"
+        "the sandbox probe has a Linux and a Windows backend; this target has no sandbox backend"
     );
 }

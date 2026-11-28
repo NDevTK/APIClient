@@ -9,7 +9,7 @@
 //! and suspends on, never a blocking request on this channel. The process asserts on the zone's frames, which
 //! this codebase computed; the zone refuses the process's frames as input, since the process runs page code.
 
-use std::io::{ErrorKind, Read};
+use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
 pub const VERSION: u16 = 2;
@@ -459,43 +459,12 @@ impl Event {
     }
 }
 
-/// One frame's payload from `r`, None at a clean end before a frame starts. A length over `max` is refused
-/// before anything is allocated, and the payload is read as it arrives, so a peer cannot make this side
-/// reserve memory for bytes it never sends.
-pub fn read_frame(
-    r: &mut impl Read,
-    max: u64,
-) -> std::io::Result<Option<Result<Vec<u8>, Malformed>>> {
-    let mut len = [0u8; 8];
-    let mut got = 0;
-    while got < 8 {
-        match r.read(&mut len[got..]) {
-            Ok(0) if got == 0 => return Ok(None),
-            Ok(0) => {
-                return Ok(Some(Err(Malformed(
-                    "the stream ended inside a frame's length".to_owned(),
-                ))));
-            }
-            Ok(n) => got += n,
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    let n = u64::from_le_bytes(len);
-    if n > max {
-        return Ok(Some(Err(Malformed(format!(
-            "a frame of {n} bytes, over the {max} its sender can hold"
-        )))));
-    }
-    let mut payload = Vec::new();
-    let read = r.take(n).read_to_end(&mut payload)?;
-    if read as u64 != n {
-        return Ok(Some(Err(Malformed(format!(
-            "the stream ended {} bytes into a {n}-byte frame",
-            read
-        )))));
-    }
-    Ok(Some(Ok(payload)))
+/// The framing: a u64 length (apiclient_sandbox::frame).
+pub const LEN_BYTES: usize = 8;
+
+/// The zone's reader of the engine's frames as the pump delivers their bytes.
+pub fn frames_from_engine() -> FrameBuffer {
+    FrameBuffer::new(LEN_BYTES, MAX_FROM_ENGINE)
 }
 
 #[cfg(test)]
@@ -503,10 +472,11 @@ mod tests {
     use super::*;
 
     fn payload(frame: &[u8]) -> Vec<u8> {
-        read_frame(&mut &frame[..], u64::MAX)
-            .expect("a slice reads")
-            .expect("a frame")
-            .expect("well formed")
+        let mut b = frames_from_engine();
+        b.push(frame);
+        let p = b.take().expect("a frame").expect("well formed");
+        assert_eq!(b.finish(), Ok(()), "one frame");
+        p
     }
 
     #[test]
@@ -607,24 +577,12 @@ mod tests {
         ] {
             assert!(Event::decode(p).is_err(), "{p:?} decoded");
         }
-        // A length over what the sender can hold is refused before anything is read or reserved.
-        let huge = (MAX_FROM_ENGINE + 1).to_le_bytes();
-        assert!(matches!(
-            read_frame(&mut &huge[..], MAX_FROM_ENGINE),
-            Ok(Some(Err(_)))
-        ));
-        // A stream that ends inside a frame is refused; one that ends between frames is the end.
-        assert!(matches!(
-            read_frame(&mut &[5u8, 0, 0, 0, 0, 0, 0, 0, 1][..], MAX_FROM_ENGINE),
-            Ok(Some(Err(_)))
-        ));
-        assert!(matches!(
-            read_frame(&mut &[1u8, 0][..], MAX_FROM_ENGINE),
-            Ok(Some(Err(_)))
-        ));
-        assert!(matches!(
-            read_frame(&mut &[][..], MAX_FROM_ENGINE),
-            Ok(None)
-        ));
+        // A length over what the sender can hold is refused before its payload arrives.
+        let mut huge = frames_from_engine();
+        huge.push(&(MAX_FROM_ENGINE + 1).to_le_bytes());
+        assert!(matches!(huge.take(), Some(Err(_))));
+        let mut largest = frames_from_engine();
+        largest.push(&MAX_FROM_ENGINE.to_le_bytes());
+        assert_eq!(largest.take(), None);
     }
 }

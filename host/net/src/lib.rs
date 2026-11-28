@@ -7,10 +7,12 @@
 pub mod protocol;
 
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
-use apiclient_sandbox::{Channel, Role, Sandboxed, Spec};
+use apiclient_sandbox::frame::FrameBuffer;
+use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
+use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use protocol::{FromProcess, ToProcess};
 
@@ -74,37 +76,40 @@ pub enum SendError {
     Network(String),
 }
 
-/// The running network process and the pipe to it. Requests are answered one at a time, in order.
+/// The running network process, held in the zone's pump. Requests are answered one at a time, in order.
 pub struct NetProcess {
-    /// The sandboxed process; Drop waits for it.
-    child: Option<Sandboxed>,
-    /// The channel to the process; Drop closes it, which the process reads as the end of its work.
-    chan: Option<Channel>,
+    /// The process and its channel; None once it broke or ended.
+    peer: Option<Peer>,
+    frames: FrameBuffer,
     next_id: u64,
     /// Why the process is no longer trusted to answer, once it broke the protocol or ended.
     broken: Option<String>,
 }
 
 impl NetProcess {
-    /// Starts the network process `binary`, which verifies servers against the CA bundle `ca_bundle`. A
-    /// process that cannot be started is fatal: the zone has no other way to send.
-    pub fn spawn(binary: &Path, ca_bundle: &Path) -> NetProcess {
-        NetProcess::start(binary, ca_bundle, &[])
+    /// Starts the network process `binary` in `pump`, which verifies servers against the CA bundle
+    /// `ca_bundle`, or answers why the system cannot sandbox it; the zone sends nothing without it.
+    pub fn spawn(pump: &Pump, binary: &Path, ca_bundle: &Path) -> Result<NetProcess, Refused> {
+        NetProcess::start(pump, binary, ca_bundle, &[])
     }
 
-    /// Test only: the sandbox's armed control. Starts the process with `--sandbox-control exec`, which attempts
-    /// execve(2) once sealed, closes its pipe, and answers how it ended (SIGSYS where the sandbox holds).
-    pub fn sandbox_control_for_test(binary: &Path, ca_bundle: &Path) -> apiclient_sandbox::Exit {
-        let mut p = NetProcess::start(
-            binary,
-            ca_bundle,
-            &[OsStr::new("--sandbox-control"), OsStr::new("exec")],
-        );
-        drop(p.chan.take());
-        p.child.take().expect("the process was just started").wait()
+    /// Test only: the process started with `extra` after its CA bundle. `--sandbox-control exec` is the
+    /// sandbox's armed control: once sealed, the process attempts execve(2) (SIGSYS where the sandbox holds).
+    pub fn spawn_with_args_for_test(
+        pump: &Pump,
+        binary: &Path,
+        ca_bundle: &Path,
+        extra: &[&OsStr],
+    ) -> Result<NetProcess, Refused> {
+        NetProcess::start(pump, binary, ca_bundle, extra)
     }
 
-    fn start(binary: &Path, ca_bundle: &Path, extra: &[&OsStr]) -> NetProcess {
+    fn start(
+        pump: &Pump,
+        binary: &Path,
+        ca_bundle: &Path,
+        extra: &[&OsStr],
+    ) -> Result<NetProcess, Refused> {
         let (chan, child_end) = apiclient_sandbox::channel();
         let env = proxy_env();
         let env_refs: Vec<&OsStr> = env.iter().map(OsString::as_os_str).collect();
@@ -120,12 +125,49 @@ impl NetProcess {
             args: &args,
             env: &env_refs,
             channel: child_end,
-        });
-        NetProcess {
-            child: Some(child),
-            chan: Some(chan),
+        })?;
+        Ok(NetProcess {
+            peer: Some(pump.add(child, chan)),
+            frames: protocol::frames(),
             next_id: 1,
             broken: None,
+        })
+    }
+
+    /// Closes the channel, which ends the process's loop, and answers how it ended within the pump's grace.
+    pub fn finish(mut self) -> Exit {
+        match self.peer.take() {
+            Some(p) => p.end_and_reap(END_GRACE),
+            None => panic!(
+                "the network process broke ({:?}) and was ended",
+                self.broken
+            ),
+        }
+    }
+
+    /// The next frame's payload from the process. Err once its channel closed, with the grace a process that
+    /// closed its channel has to end itself, or at once for a frame that breaks the framing.
+    fn frame(&mut self) -> Result<Vec<u8>, (String, Duration)> {
+        loop {
+            if let Some(f) = self.frames.take() {
+                return f.map_err(|e| {
+                    (
+                        format!("the network process broke the framing: {}", e.0),
+                        Duration::ZERO,
+                    )
+                });
+            }
+            let peer = self.peer.as_mut().expect("a live process has its peer");
+            match peer.next_event() {
+                PeerEvent::Bytes(b) => self.frames.push(&b),
+                PeerEvent::Closed | PeerEvent::Ended(_) => {
+                    let why = match self.frames.finish() {
+                        Ok(()) => "the network process ended".to_owned(),
+                        Err(e) => format!("the network process ended inside a frame: {}", e.0),
+                    };
+                    return Err((why, END_GRACE));
+                }
+            }
         }
     }
 
@@ -136,38 +178,35 @@ impl NetProcess {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let frame = m(id).encode();
-        let mut chan = self.chan.as_ref().expect("the channel is open until Drop");
-        let answer = chan
-            .write_all(&frame)
-            .and_then(|()| chan.flush())
-            .and_then(|()| protocol::read_frame(&mut chan))
-            .map_err(|e| format!("the channel to the network process failed: {e}"))
-            .and_then(|p| p.ok_or_else(|| "the network process ended".to_owned()))
-            .and_then(|p| {
-                FromProcess::decode(&p)
-                    .map_err(|e| format!("the network process broke the protocol: {}", e.0))
-            })
-            .and_then(|a| {
-                if a.id() == id {
-                    Ok(a)
-                } else {
-                    Err(format!(
-                        "the network process answered id {} for {id}",
-                        a.id()
-                    ))
-                }
-            });
-        answer.map_err(|why| self.break_with(why))
+        self.peer
+            .as_ref()
+            .expect("a live process has its peer")
+            .send(m(id).encode());
+        let answer = self.frame().and_then(|p| {
+            let broke = |why: String| (why, Duration::ZERO);
+            let a = FromProcess::decode(&p)
+                .map_err(|e| broke(format!("the network process broke the protocol: {}", e.0)))?;
+            if a.id() == id {
+                Ok(a)
+            } else {
+                Err(broke(format!(
+                    "the network process answered id {} for {id}",
+                    a.id()
+                )))
+            }
+        });
+        answer.map_err(|(why, grace)| self.break_with(why, grace))
     }
 
-    /// Stops trusting the process: it is killed, and every later send answers `why`. The kill's own failure
-    /// means the process had already exited, which is the state this establishes.
-    fn break_with(&mut self, why: String) -> SendError {
-        self.child
-            .as_ref()
-            .expect("the process is held until Drop")
-            .kill();
+    /// Stops trusting the process: it has `grace` to end itself, is then killed and reaped, and every later
+    /// send answers `why` with how it ended.
+    fn break_with(&mut self, why: String, grace: Duration) -> SendError {
+        let exit = self
+            .peer
+            .take()
+            .expect("the process is held until it breaks")
+            .end_and_reap(grace);
+        let why = format!("{why} (the network process ended: {exit:?})");
         self.broken = Some(why.clone());
         SendError::Network(why)
     }
@@ -187,6 +226,7 @@ impl NetProcess {
             FromProcess::TestEndpointSet { .. } => Err(self.break_with(
                 "the network process answered a send with a test endpoint's acknowledgement"
                     .to_owned(),
+                Duration::ZERO,
             )),
         }
     }
@@ -203,21 +243,6 @@ impl NetProcess {
         assert!(
             matches!(a, Ok(FromProcess::TestEndpointSet { .. })),
             "the network process did not acknowledge a test endpoint: {a:?}"
-        );
-    }
-}
-
-impl Drop for NetProcess {
-    /// Closing the pipe ends the process's loop; it is then reaped.
-    fn drop(&mut self) {
-        drop(self.chan.take());
-        let Some(child) = self.child.take() else {
-            return;
-        };
-        let exit = child.wait();
-        debug_assert!(
-            self.broken.is_some() || exit == apiclient_sandbox::Exit::Code(0),
-            "the network process ended with {exit:?} at the end of its work"
         );
     }
 }

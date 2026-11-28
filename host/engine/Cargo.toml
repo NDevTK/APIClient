@@ -11,7 +11,19 @@ apiclient-check.workspace = true
 apiclient-sandbox.workspace = true
 wasmtime.workspace = true
 sha2.workspace = true
-libc.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+apiclient-check.workspace = true
+
+# The C library's gmtime_r, the oracle utc_fields is checked against.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc.workspace = true
+
+# Engine processes that break the conversation, against the zone's pump.
+[[test]]
+name = "engine_process_ends"
+path = "../../testing/native/engine_process_ends.rs"
+harness = false

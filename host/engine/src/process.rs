@@ -1,114 +1,178 @@
-//! The zone's side of one engine process: it spawns the process in host/sandbox's engine role, hands it the
-//! compiled module, and calls the production ABI over the protocol (protocol.rs), one call at a time. Every
-//! frame from the process is input: one that is malformed, of the wrong type for the call, or out of turn
-//! ends the process and answers `EngineFailure`, and so does the process ending, so nothing an engine sends
-//! panics the zone. The process's `Output` is written to this process's stdout or stderr as it arrives.
+//! The zone's side of one engine process: it spawns the process in host/sandbox's engine role, hands it to the
+//! zone's pump, sends it the compiled module, and calls the production ABI over the protocol (protocol.rs),
+//! one call at a time. Every frame from the process is input: one that is oversized, malformed, of the wrong
+//! type for the call, or out of turn kills the process at once and answers `EngineFailure`. A process that
+//! closes its channel has the pump's grace to end itself and is then killed, so its own status is reported
+//! when it has one and nothing it does holds the zone. The process's `Output` is written to this process's
+//! stdout or stderr as it is read.
 
 use std::ffi::OsStr;
 use std::io::Write;
+use std::path::Path;
+use std::time::Duration;
 
-use apiclient_sandbox::{Channel, Exit, Role, Sandboxed, Spec};
+use apiclient_sandbox::frame::FrameBuffer;
+use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
+use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::SWITCH;
-use super::protocol::{Call, Event, IDENTITY, MAX_FROM_ENGINE, read_frame};
+use super::protocol::{AnswerType, Call, Event, IDENTITY, frames_from_engine};
 
 /// Why an engine process can answer nothing more: it broke the protocol or ended. The process is gone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineFailure(pub String);
 
 pub struct EngineProcess {
-    child: Option<Sandboxed>,
-    chan: Option<Channel>,
+    peer: Option<Peer>,
+    frames: FrameBuffer,
+    /// The answer the process owes for the call that is out.
+    owed: Option<AnswerType>,
     broken: Option<EngineFailure>,
 }
 
 impl EngineProcess {
-    /// Starts an engine process of this binary and hands it `compiled` (module_cache::compiled's answer),
-    /// answering once its instance exists and it is sealed.
-    pub fn spawn(compiled: &[u8]) -> Result<EngineProcess, EngineFailure> {
-        let (chan, child_end) = apiclient_sandbox::channel();
+    /// Starts an engine process of this binary in `pump` and sends it `compiled` (module_cache::compiled's
+    /// answer). It returns at once; the first call takes the process's `Ready` before its own answer, so
+    /// several processes load their modules together.
+    pub fn spawn(pump: &Pump, compiled: &[u8]) -> Result<EngineProcess, Refused> {
         let me = std::env::current_exe().unwrap_or_else(|e| {
             panic!("this binary's path, which an engine process runs, is unknown: {e}")
         });
+        EngineProcess::start(
+            pump,
+            &me,
+            &[OsStr::new("apiclient-engine"), OsStr::new(SWITCH)],
+            compiled,
+        )
+    }
+
+    /// Test only: an engine process of `program`, a stand-in that speaks (or breaks) the protocol.
+    pub fn spawn_program_for_test(
+        pump: &Pump,
+        program: &Path,
+        args: &[&OsStr],
+        compiled: &[u8],
+    ) -> Result<EngineProcess, Refused> {
+        EngineProcess::start(pump, program, args, compiled)
+    }
+
+    fn start(
+        pump: &Pump,
+        program: &Path,
+        args: &[&OsStr],
+        compiled: &[u8],
+    ) -> Result<EngineProcess, Refused> {
+        let (chan, child_end) = apiclient_sandbox::channel();
         let child = Sandboxed::spawn(Spec {
             role: Role::Engine,
-            program: &me,
-            args: &[OsStr::new("apiclient-engine"), OsStr::new(SWITCH)],
+            program,
+            args,
             env: &[],
             channel: child_end,
-        });
-        let mut p = EngineProcess {
-            child: Some(child),
-            chan: Some(chan),
+        })?;
+        let module = Call::Module(compiled.to_vec());
+        let p = EngineProcess {
+            peer: Some(pump.add(child, chan)),
+            frames: frames_from_engine(),
+            owed: Some(module.answer_type()),
             broken: None,
         };
-        p.call(Call::Module(compiled.to_vec()))?;
+        p.peer
+            .as_ref()
+            .expect("a new process has its peer")
+            .send(module.encode());
         Ok(p)
     }
 
-    /// Ends the process and records `why`; every later call answers it. A process that closed its channel is
-    /// ending and is waited for, so its own status is reported; one that broke the protocol is killed first.
-    fn fail(&mut self, why: String, ended: bool) -> EngineFailure {
-        drop(self.chan.take());
-        let exit = self.child.take().map(|c| {
-            if !ended {
-                c.kill();
-            }
-            c.wait()
-        });
-        let f = EngineFailure(match exit {
-            Some(e) => format!("{why} (the engine process ended: {e:?})"),
-            None => why,
-        });
+    /// Ends the process, letting it end itself for `grace`, and records `why` with how it ended; every later
+    /// call answers it.
+    fn fail(&mut self, why: String, grace: Duration) -> EngineFailure {
+        let exit = self
+            .peer
+            .take()
+            .expect("a process that has not failed has its peer")
+            .end_and_reap(grace);
+        let f = EngineFailure(format!("{why} (the engine process ended: {exit:?})"));
         self.broken = Some(f.clone());
         f
     }
 
-    /// One call: its frame out, then every event up to the call's answer, which is checked as input.
-    fn call(&mut self, call: Call) -> Result<Event, EngineFailure> {
-        if let Some(f) = &self.broken {
-            return Err(f.clone());
-        }
-        let want = call.answer_type();
-        let mut chan = self
-            .chan
-            .as_ref()
-            .expect("the channel is open until the process fails");
-        if let Err(e) = chan.write_all(&call.encode()) {
-            return Err(self.fail(
-                format!("the channel to the engine process failed: {e}"),
-                false,
-            ));
-        }
+    /// The answer the process owes, after every `Output` before it, checked as input.
+    fn answer(&mut self) -> Result<Event, EngineFailure> {
+        let want = self
+            .owed
+            .expect("an answer is taken only while one is owed");
         loop {
-            let event = match read_frame(&mut chan, MAX_FROM_ENGINE) {
-                Err(e) => Err(format!("the channel to the engine process failed: {e}")),
-                Ok(None) => {
-                    return Err(self.fail("the engine process closed its channel".to_owned(), true));
+            let frame = match self.frames.take() {
+                Some(f) => f,
+                None => {
+                    let ev = self
+                        .peer
+                        .as_mut()
+                        .expect("a process that has not failed has its peer")
+                        .next_event();
+                    match ev {
+                        PeerEvent::Bytes(b) => {
+                            self.frames.push(&b);
+                            continue;
+                        }
+                        PeerEvent::Closed | PeerEvent::Ended(_) => {
+                            let why = match self.frames.finish() {
+                                Ok(()) => "the engine process closed its channel".to_owned(),
+                                Err(e) => format!("the engine process closed its channel: {}", e.0),
+                            };
+                            if let PeerEvent::Ended(exit) = ev {
+                                let f = EngineFailure(format!(
+                                    "{why} (the engine process ended: {exit:?})"
+                                ));
+                                drop(self.peer.take());
+                                self.broken = Some(f.clone());
+                                return Err(f);
+                            }
+                            return Err(self.fail(why, END_GRACE));
+                        }
+                    }
                 }
-                Ok(Some(Err(m))) => Err(format!(
-                    "the engine process sent a malformed frame: {}",
-                    m.0
-                )),
-                Ok(Some(Ok(p))) => Event::decode(&p)
-                    .map_err(|m| format!("the engine process sent a malformed message: {}", m.0)),
             };
-            let event = match event {
-                Ok(e) => e,
-                Err(why) => return Err(self.fail(why, false)),
-            };
+            let event = frame
+                .map_err(|m| format!("the engine process sent a malformed frame: {}", m.0))
+                .and_then(|p| {
+                    Event::decode(&p).map_err(|m| {
+                        format!("the engine process sent a malformed message: {}", m.0)
+                    })
+                });
             match event {
-                Event::Output { stream, bytes } => relay(stream, &bytes),
-                e if e.answer_type() == Some(want) => return Ok(e),
-                e => {
+                Err(why) => return Err(self.fail(why, Duration::ZERO)),
+                Ok(Event::Output { stream, bytes }) => relay(stream, &bytes),
+                Ok(e) if e.answer_type() == Some(want) => {
+                    self.owed = None;
+                    return Ok(e);
+                }
+                Ok(e) => {
                     return Err(self.fail(
                         format!("the engine process answered {e:?} to a call answered by {want:?}"),
-                        false,
+                        Duration::ZERO,
                     ));
                 }
             }
         }
+    }
+
+    /// One call: the answer still owed (the module's `Ready`) first, then the call's frame out and its answer.
+    fn call(&mut self, call: Call) -> Result<Event, EngineFailure> {
+        if let Some(f) = &self.broken {
+            return Err(f.clone());
+        }
+        if self.owed.is_some() {
+            self.answer()?;
+        }
+        self.owed = Some(call.answer_type());
+        self.peer
+            .as_ref()
+            .expect("a process that has not failed has its peer")
+            .send(call.encode());
+        self.answer()
     }
 
     fn i32_call(&mut self, call: Call) -> Result<i32, EngineFailure> {
@@ -243,30 +307,19 @@ impl EngineProcess {
         self.bytes_call(Call::ResultNext)
     }
 
-    /// qjs_teardown, then the process's own end, which must be a clean exit.
+    /// qjs_teardown, then the process's own end, which must be a clean exit within the pump's grace.
     pub fn qjs_teardown(mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::Teardown)?;
-        drop(self.chan.take());
         match self
-            .child
+            .peer
             .take()
-            .expect("a live process has its child")
-            .wait()
+            .expect("a live process has its peer")
+            .end_and_reap(END_GRACE)
         {
             Exit::Code(0) => Ok(()),
             e => Err(EngineFailure(format!(
                 "the engine process ended with {e:?} after its teardown"
             ))),
-        }
-    }
-}
-
-impl Drop for EngineProcess {
-    fn drop(&mut self) {
-        drop(self.chan.take());
-        if let Some(c) = self.child.take() {
-            c.kill();
-            c.wait();
         }
     }
 }

@@ -1,0 +1,15 @@
+# The AppArmor profile that lets the host create the user namespaces its Linux sandbox is built on, where the
+# system restricts unprivileged ones (kernel.apparmor_restrict_unprivileged_userns=1, Ubuntu 23.10 and later),
+# as Ubuntu's /etc/apparmor.d/chrome lets Chrome. It grants `userns` and confines nothing else: the sandbox
+# itself (namespaces, Landlock, seccomp-bpf) is the confinement. install.sh sets @{APICLIENT_HOST} to the paths
+# of the binaries that start sandboxes and installs it as /etc/apparmor.d/apiclient-host.
+abi <abi/4.0>,
+include <tunables/global>
+
+@{APICLIENT_HOST}=/opt/apiclient/apiclient-host
+
+profile apiclient-host @{APICLIENT_HOST} flags=(unconfined) {
+  userns,
+
+  include if exists <local/apiclient-host>
+}

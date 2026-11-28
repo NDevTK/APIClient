@@ -45,27 +45,9 @@ fn tree_name(wasm: &[u8]) -> String {
     format!("{TREE_PREFIX}{}", &hex(&h.0.finalize())[..32])
 }
 
-/// obj_store.mjs's owner token: `<pid>@<boot id's first 8 hex>.<start time>`, the start time being field 22 of
-/// /proc/self/stat, so a reused pid is a different owner.
+/// obj_store.mjs's owner token, which the platform layer states for this process.
 fn owner() -> String {
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .unwrap_or_else(|e| panic!("the boot id is unreadable: {e}"));
-    let boot: String = boot.trim().replace('-', "").chars().take(8).collect();
-    let stat = std::fs::read_to_string("/proc/self/stat")
-        .unwrap_or_else(|e| panic!("/proc/self/stat is unreadable: {e}"));
-    let after = &stat[stat
-        .rfind(')')
-        .expect("a stat line names its command in parentheses")
-        + 2..];
-    let start = after
-        .split(' ')
-        .nth(19)
-        .expect("/proc/self/stat has field 22");
-    assert!(
-        boot.len() == 8 && start.bytes().all(|b| b.is_ascii_digit()),
-        "the owner token's parts read {boot:?} and {start:?}"
-    );
-    format!("{}@{boot}.{start}", std::process::id())
+    apiclient_sandbox::platform::owner_token()
 }
 
 fn touch(p: &Path) {

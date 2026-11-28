@@ -3,7 +3,9 @@
 
 pub mod landlock;
 mod lockdown;
+pub(crate) mod platform;
 mod policy;
+mod pump;
 pub mod seccomp;
 mod spawn;
 
@@ -12,6 +14,7 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
+pub(crate) use pump::Pump;
 pub(crate) use spawn::{Process, enter_reaper_if_requested};
 
 use crate::Role;
@@ -47,20 +50,31 @@ fn kept(role: Role) -> &'static [RawFd] {
     }
 }
 
-pub(crate) fn spawn(spec: crate::Spec<'_>) -> Process {
+/// Why the sandbox cannot start where unprivileged user namespaces are refused, which Chromium's Linux sandbox
+/// answers the same way ("No usable sandbox!") and Ubuntu answers for Chrome with /etc/apparmor.d/chrome.
+const NO_USER_NAMESPACES: &str = "this system refuses unprivileged user namespaces, which the Linux sandbox's \
+    namespaces are built on (Ubuntu 23.10 and later restrict them through AppArmor, \
+    kernel.apparmor_restrict_unprivileged_userns=1). Install host/sandbox/apparmor/apiclient-host as \
+    /etc/apparmor.d/apiclient-host with APICLIENT_HOST set to this binary's path and reload AppArmor \
+    (host/sandbox/apparmor/install.sh does both), as Ubuntu's /etc/apparmor.d/chrome grants Chrome";
+
+pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
+    if !spawn::user_namespaces_usable() {
+        return Err(crate::Refused(NO_USER_NAMESPACES.to_owned()));
+    }
     let chan = spec.channel.0;
     let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
     if kept(spec.role).contains(&STDERR_FD) {
         fds.push((STDERR_FD, STDERR_FD));
     }
     let args: Vec<&OsStr> = spec.args.to_vec();
-    Process::spawn(&spawn::Launch {
+    Ok(Process::spawn(&spawn::Launch {
         program: spec.program,
         args: &args,
         env: spec.env,
         fds: &fds,
         network: policy::network(spec.role),
-    })
+    }))
 }
 
 pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {

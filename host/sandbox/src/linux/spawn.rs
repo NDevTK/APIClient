@@ -11,6 +11,7 @@ use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_long};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The switch that makes a host binary the init of a sandbox's PID namespace.
 pub const REAPER_SWITCH: &str = "--type=sandbox-init";
@@ -208,6 +209,73 @@ fn child(p: &Prepared) -> ! {
     unreachable!("exit_group returned")
 }
 
+/// Whether this process may create a user namespace and map its own ids in it, answered once by a child that
+/// tries, as Chromium's Credentials::CanCreateProcessInNewUserNS (sandbox/linux/services/credentials.cc) does.
+pub fn user_namespaces_usable() -> bool {
+    static USABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *USABLE.get_or_init(|| {
+        // SAFETY: getuid and getgid cannot fail.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let uid_map = CString::new(format!("0 {uid} 1\n")).expect("no NUL");
+        let gid_map = CString::new(format!("0 {gid} 1\n")).expect("no NUL");
+        // SAFETY: clone with no stack behaves as fork; the child makes raw syscalls over values made before
+        // it and exits.
+        let pid = unsafe {
+            libc::syscall(
+                libc::SYS_clone,
+                (libc::CLONE_NEWUSER | libc::SIGCHLD) as c_long,
+                0usize,
+                0usize,
+                0usize,
+                0usize,
+            )
+        };
+        if pid == 0 {
+            let ok = try_write(c"/proc/self/setgroups", b"deny")
+                && try_write(c"/proc/self/uid_map", uid_map.as_bytes())
+                && try_write(c"/proc/self/gid_map", gid_map.as_bytes());
+            // SAFETY: exit_group does not return.
+            unsafe { libc::syscall(libc::SYS_exit_group, c_int::from(!ok)) };
+            unreachable!("exit_group returned");
+        }
+        if pid < 0 {
+            return false;
+        }
+        let mut status: c_int = 0;
+        let r = loop {
+            // SAFETY: `status` is writable; the pid is this process's own child.
+            let r = unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) };
+            if r >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                break r;
+            }
+        };
+        assert!(
+            r == pid as libc::pid_t && libc::WIFEXITED(status),
+            "the user namespace check's child neither exited nor was reaped"
+        );
+        libc::WEXITSTATUS(status) == 0
+    })
+}
+
+/// write(2) of `bytes` to `path`, answering whether all of it was written. Raw syscalls only, for a cloned child.
+fn try_write(path: &CStr, bytes: &[u8]) -> bool {
+    // SAFETY: raw syscalls over a NUL-terminated path and a live buffer.
+    unsafe {
+        let fd = libc::syscall(
+            libc::SYS_openat,
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::O_WRONLY | libc::O_CLOEXEC,
+        );
+        if fd < 0 {
+            return false;
+        }
+        let n = libc::syscall(libc::SYS_write, fd, bytes.as_ptr(), bytes.len());
+        libc::syscall(libc::SYS_close, fd);
+        n == bytes.len() as c_long
+    }
+}
+
 impl Process {
     /// Starts `spec.program` in a sandbox. A step the kernel refuses is fatal: nothing runs unsandboxed.
     pub fn spawn(spec: &Launch<'_>) -> Process {
@@ -307,40 +375,103 @@ impl Process {
         );
     }
 
-    /// Waits for the sandbox to end and answers how its program ended.
-    pub fn wait(mut self) -> crate::Exit {
+    /// The descriptor that becomes readable once the sandbox's init has ended (pidfd_open(2)).
+    pub fn pidfd(&self) -> RawFd {
+        self.pidfd.as_raw_fd()
+    }
+
+    /// Reaps the init if it has ended, answering how the program ended; None while it runs. Never blocks.
+    pub fn try_reap(&mut self) -> Option<crate::Exit> {
+        assert!(!self.reaped, "a sandbox's init is reaped once");
         let mut status: c_int = 0;
         let r = loop {
             // SAFETY: `status` is writable; the pid is this process's own child.
-            let r = unsafe { libc::waitpid(self.pid, &mut status, 0) };
+            let r = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
             if r >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
                 break r;
             }
         };
+        if r == 0 {
+            return None;
+        }
         assert!(
             r == self.pid,
             "waitpid on a sandbox's init failed: {}",
             std::io::Error::last_os_error()
         );
         self.reaped = true;
-        if libc::WIFSIGNALED(status) {
-            // Only SIGKILL from outside the namespace ends its init.
-            return crate::Exit::Terminated(libc::WTERMSIG(status));
+        Some(exit_of(status))
+    }
+
+    /// Whether the init ends within `within` (None: however long that takes), by poll(2) on its pidfd.
+    fn ends_within(&self, within: Option<Duration>) -> bool {
+        let until = within.map(|d| Instant::now() + d);
+        loop {
+            let ms = match until {
+                None => -1,
+                Some(t) => remaining_ms(t),
+            };
+            let mut p = libc::pollfd {
+                fd: self.pidfd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one live pollfd.
+            let r = unsafe { libc::poll(&mut p, 1, ms) };
+            if r > 0 {
+                return true;
+            }
+            if r == 0 {
+                return false;
+            }
+            let e = std::io::Error::last_os_error();
+            assert!(
+                e.raw_os_error() == Some(libc::EINTR),
+                "poll on a sandbox's pidfd failed: {e}"
+            );
         }
-        assert!(
-            libc::WIFEXITED(status),
-            "a reaped init either exited or was signaled"
-        );
-        match libc::WEXITSTATUS(status) {
-            STATUS_NOT_STARTED => crate::Exit::NotStarted,
-            s if s > STATUS_SIGNAL_BASE => crate::Exit::Terminated(s - STATUS_SIGNAL_BASE),
-            s => crate::Exit::Code(s),
+    }
+
+    /// Lets the program end itself for at most `grace`, then kills the sandbox, and reaps it. The wait after
+    /// the kill is the kernel's teardown of the namespace, which no process in it can delay.
+    pub fn end(mut self, grace: Duration) -> crate::Exit {
+        if !self.ends_within(Some(grace)) {
+            self.kill();
+            assert!(
+                self.ends_within(None),
+                "a killed sandbox's pidfd became readable"
+            );
         }
+        self.try_reap()
+            .expect("a sandbox whose pidfd is readable has ended")
+    }
+}
+
+/// The milliseconds poll(2) waits until `t`, rounded up so a wait never ends before it.
+pub(crate) fn remaining_ms(t: Instant) -> c_int {
+    let left = t.saturating_duration_since(Instant::now());
+    c_int::try_from(left.as_micros().div_ceil(1000)).unwrap_or(c_int::MAX)
+}
+
+/// How the program ended, from its init's wait status.
+fn exit_of(status: c_int) -> crate::Exit {
+    if libc::WIFSIGNALED(status) {
+        // A signal from outside the namespace is the only one that reaches its init.
+        return crate::Exit::Killed;
+    }
+    assert!(
+        libc::WIFEXITED(status),
+        "a reaped init either exited or was signaled"
+    );
+    match libc::WEXITSTATUS(status) {
+        STATUS_NOT_STARTED => crate::Exit::NotStarted,
+        s if s > STATUS_SIGNAL_BASE => crate::Exit::Terminated(s - STATUS_SIGNAL_BASE),
+        s => crate::Exit::Code(s),
     }
 }
 
 impl Drop for Process {
-    /// A sandbox nobody waited for is killed and reaped, so no namespace outlives its owner.
+    /// A sandbox nobody reaped is killed and reaped, so no namespace outlives its owner.
     fn drop(&mut self) {
         if !self.reaped {
             self.kill();

@@ -79,6 +79,15 @@ pub fn install() {
     std::panic::set_hook(Box::new(panic_record));
 }
 
+/// `install`, then abort(3) once the record is written, so a panic ends the process even where the build
+/// unwinds (a test target): for a sandboxed process, whose panic is a crash its spawner reports.
+pub fn install_fatal() {
+    std::panic::set_hook(Box::new(|info| {
+        panic_record(info);
+        std::process::abort();
+    }));
+}
+
 /// Release DFAIL: one `@GAP` record per crossing, naming the construct's site and message.
 pub fn gap_reached(file: &str, line: u32, msg: &str) {
     emit(&record("@GAP", "gap", "unreachable", file, line, msg));

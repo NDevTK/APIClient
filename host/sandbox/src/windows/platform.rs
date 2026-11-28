@@ -1,0 +1,32 @@
+//! The Windows arms of crate::platform.
+
+use windows_sys::Win32::Security::Cryptography::ProcessPrng;
+use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+
+/// QueryPerformanceCounter, the monotonic clock, in nanoseconds since boot.
+pub(crate) fn monotonic_ns() -> u64 {
+    let (mut count, mut freq) = (0i64, 0i64);
+    // SAFETY: both pointers name live locals; neither call fails on Windows XP or later.
+    let ok = unsafe {
+        QueryPerformanceCounter(&mut count) != 0 && QueryPerformanceFrequency(&mut freq) != 0
+    };
+    assert!(
+        ok && freq > 0 && count >= 0,
+        "the performance counter failed"
+    );
+    u64::try_from(count as u128 * 1_000_000_000 / freq as u128)
+        .expect("the monotonic clock's nanoseconds fit a u64")
+}
+
+/// bcryptprimitives!ProcessPrng, which Chromium's base/rand_util_win.cc reads: the process's per-CPU RNG,
+/// which needs no handle and is documented never to fail.
+pub(crate) fn fill_random(out: &mut [u8]) {
+    // SAFETY: `out` is a live, writable buffer of its length.
+    let ok = unsafe { ProcessPrng(out.as_mut_ptr(), out.len()) };
+    assert!(ok != 0, "ProcessPrng failed");
+}
+
+/// engine/obj_store.mjs's token for a system without /proc: `<pid>@pid`.
+pub(crate) fn owner_token() -> String {
+    format!("{}@pid", std::process::id())
+}

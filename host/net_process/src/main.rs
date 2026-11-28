@@ -38,16 +38,21 @@ fn main() {
         apiclient_sandbox::Role::Network,
         &[std::path::Path::new(&args[2])],
     );
-    let mut chan = locked.channel();
+    let chan = locked.channel();
     let sealed = locked.seal();
     if control {
         sealed.attempt_exec_for_test();
     }
     let mut partitions: HashMap<String, stack::Partition> = HashMap::new();
     // The zone is the trusted side, so a frame that does not decode is a broken contract and fatal here.
-    while let Some(payload) =
-        protocol::read_frame(&mut chan).expect("the zone's channel is readable")
-    {
+    let mut frames = apiclient_sandbox::frame::FrameReader::new(
+        &chan,
+        protocol::LEN_BYTES,
+        protocol::MAX_PAYLOAD as u64,
+    );
+    while let Some(payload) = frames.read_frame().expect("the zone's channel is readable") {
+        let payload =
+            payload.unwrap_or_else(|e| panic!("the zone sent a malformed frame: {}", e.0));
         let message = ToProcess::decode(&payload)
             .unwrap_or_else(|e| panic!("the zone sent a malformed message: {}", e.0));
         let answer = match message {
@@ -76,8 +81,9 @@ fn main() {
                 FromProcess::TestEndpointSet { id }
             }
         };
-        chan.write_all(&answer.encode())
-            .and_then(|()| chan.flush())
+        (&chan)
+            .write_all(&answer.encode())
+            .and_then(|()| (&chan).flush())
             .expect("the zone's channel is writable");
     }
 }

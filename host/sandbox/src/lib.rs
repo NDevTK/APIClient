@@ -2,20 +2,24 @@
 //! instance in an OS-sandboxed process, WASM an added wall), and the channel the zone speaks to it over. The
 //! API names no OS type: a process is spawned for a `Role`, and each backend turns the role into its own
 //! policy (on Linux namespaces, an empty root, no capabilities, Landlock and a seccomp-bpf allowlist; on
-//! Windows Chromium's restricted token, job object, low integrity or AppContainer, alternate desktop and
-//! mitigation policies).
+//! Windows Chromium's restricted token, job object, low integrity, and mitigation policies). Every other target gets unsupported.rs, whose every entry is a CHECK: the host ships
+//! for Linux and Windows only, and the rest of the workspace still builds and tests there.
 //!
-//! Named residual. Not covered: the Windows backend (windows.rs), whose every entry is a CHECK naming that.
-//! Next diff: windows.rs built to Chromium's sandbox/win model for the three roles. Its absence shows as a
-//! Windows build of the host ending at the first spawn.
+//! The Windows backend (windows/) states its own residual: the parts of Chromium's model it does not build yet.
 //!
-//! The spawner calls `channel` and `Sandboxed::spawn`; the program calls `lockdown` first in main, takes its
+//! The spawner calls `channel` and `Sandboxed::spawn`, and holds the process and its channel in a `Pump`
+//! (pump.rs) or ends it with `Sandboxed::end`; the program calls `lockdown` first in main, takes its
 //! end with `Locked::channel`, and calls `Locked::seal` once its threads and mappings exist; every binary that
 //! spawns calls `enter_reaper_if_requested` first in main.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::time::Duration;
+
+pub mod frame;
+pub mod platform;
+pub mod pump;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -26,9 +30,9 @@ mod windows;
 #[cfg(windows)]
 use windows as backend;
 #[cfg(not(any(target_os = "linux", windows)))]
-compile_error!(
-    "host/sandbox has a Linux and a Windows backend, the two targets the host ships for"
-);
+mod unsupported;
+#[cfg(not(any(target_os = "linux", windows)))]
+use unsupported as backend;
 
 /// What a sandboxed process is for, which decides everything its backend grants it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +47,11 @@ pub enum Role {
 
 /// One end of a bidirectional byte stream between the zone and a sandboxed process.
 pub struct Channel(backend::Stream);
+
+impl Channel {
+    /// Closes this end; the peer reads the end of the stream.
+    pub fn close(self) {}
+}
 
 /// The end a spawned process receives, handed to `Spec`.
 pub struct ChildEnd(backend::Stream);
@@ -97,8 +106,11 @@ pub struct Spec<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
     Code(i32),
-    /// The OS ended it: a signal's number on Linux.
+    /// The OS ended the program: a signal's number on Linux.
     Terminated(i32),
+    /// The sandbox was ended from outside: its spawner killed it (`Sandboxed::end` or the pump, once a grace
+    /// ran out or at once), or another party did.
+    Killed,
     /// A sandbox step failed before the program ran; the backend reported which on the spawner's stderr.
     NotStarted,
 }
@@ -108,23 +120,28 @@ pub fn policy_kill() -> Exit {
     backend::policy_kill()
 }
 
-/// A running sandboxed process. Dropping one that was not waited for kills and reaps it.
+/// How long a process whose conversation ended may take to end itself before its sandbox is killed: the two
+/// seconds Chromium's EnsureProcessTerminated (base/process/kill_posix.cc) gives a child.
+pub const END_GRACE: Duration = Duration::from_secs(2);
+
+/// Why this system cannot start a sandbox, naming what would let it; nothing is started unsandboxed instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused(pub String);
+
+/// A running sandboxed process. Dropping one that was not ended kills and reaps it.
 pub struct Sandboxed(backend::Process);
 
 impl Sandboxed {
-    /// Starts `spec.program` in `spec.role`'s sandbox. A step the OS refuses is fatal: nothing runs
-    /// unsandboxed.
-    pub fn spawn(spec: Spec<'_>) -> Sandboxed {
-        Sandboxed(backend::spawn(spec))
+    /// Starts `spec.program` in `spec.role`'s sandbox, or refuses where the system withholds what the sandbox
+    /// is built on. Any other step the OS refuses is fatal: nothing runs unsandboxed.
+    pub fn spawn(spec: Spec<'_>) -> Result<Sandboxed, Refused> {
+        backend::spawn(spec).map(Sandboxed)
     }
 
-    /// Ends the sandbox and every process in it.
-    pub fn kill(&self) {
-        self.0.kill();
-    }
-
-    pub fn wait(self) -> Exit {
-        self.0.wait()
+    /// Lets the program end itself for at most `grace`, then kills the sandbox and every process in it, and
+    /// answers how it ended. This thread waits; a zone serving other peers ends one through its `Pump`.
+    pub fn end(self, grace: Duration) -> Exit {
+        self.0.end(grace)
     }
 }
 

@@ -11,29 +11,45 @@
 //!
 //! Each send answers `reply <status> <protocol> <body bytes>`, or `error <message>`.
 
+use std::ffi::OsStr;
 use std::io::{BufRead, Write};
 use std::path::Path;
 
 use apiclient_net::{Header, NetProcess, Request};
+use apiclient_sandbox::Exit;
+use apiclient_sandbox::pump::Pump;
 
 fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     apiclient_check::install();
     let args: Vec<String> = std::env::args().collect();
+    let pump = Pump::new();
     if args.len() == 4 && args[1] == "--sandbox-control" {
         // The armed control, then the same process given no work as its control.
-        let armed = NetProcess::sandbox_control_for_test(Path::new(&args[2]), Path::new(&args[3]));
-        let idle = NetProcess::spawn(Path::new(&args[2]), Path::new(&args[3]));
-        drop(idle);
-        println!("sandbox control\texec {armed:?}\tidle Code(0)");
-        std::process::exit(i32::from(armed != apiclient_sandbox::policy_kill()));
+        let (bin, ca) = (Path::new(&args[2]), Path::new(&args[3]));
+        let armed = NetProcess::spawn_with_args_for_test(
+            &pump,
+            bin,
+            ca,
+            &[OsStr::new("--sandbox-control"), OsStr::new("exec")],
+        )
+        .unwrap_or_else(|r| panic!("{}", r.0))
+        .finish();
+        let idle = NetProcess::spawn(&pump, bin, ca)
+            .unwrap_or_else(|r| panic!("{}", r.0))
+            .finish();
+        println!("sandbox control\texec {armed:?}\tidle {idle:?}");
+        std::process::exit(i32::from(
+            armed != apiclient_sandbox::policy_kill() || idle != Exit::Code(0),
+        ));
     }
     assert!(
         args.len() == 4,
         "usage: net_send_replay <network process> <ca pem> <top-level site>, or --sandbox-control <network \
          process> <ca pem>"
     );
-    let mut net = NetProcess::spawn(Path::new(&args[1]), Path::new(&args[2]));
+    let mut net = NetProcess::spawn(&pump, Path::new(&args[1]), Path::new(&args[2]))
+        .unwrap_or_else(|r| panic!("{}", r.0));
     let partition = &args[3];
     let mut request: Option<Request> = None;
     let stdout = std::io::stdout();
@@ -81,4 +97,9 @@ fn main() {
             v => panic!("net_send_replay: an unknown statement {v:?}"),
         }
     }
+    let end = net.finish();
+    assert!(
+        end == Exit::Code(0),
+        "the network process ended with {end:?} at the end of its work"
+    );
 }

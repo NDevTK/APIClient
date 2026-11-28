@@ -8,11 +8,12 @@
 use std::io::Write;
 use std::sync::OnceLock;
 
+use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::{Channel, Locked, Role, lockdown};
 
 use super::abi::{InitFacts, RequestIdentity};
 use super::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance, Host};
-use super::protocol::{Call, Event, IDENTITY, read_frame};
+use super::protocol::{Call, Event, IDENTITY, LEN_BYTES};
 
 /// The switch that makes the host binary an engine process (Chromium's `--type=renderer`).
 pub const SWITCH: &str = "--type=engine";
@@ -140,12 +141,12 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
     })
 }
 
+type Calls = FrameReader<&'static Channel>;
+
 /// The zone's frames, which this codebase computed: a frame that does not decode is a broken contract.
-fn next_call() -> Option<Call> {
-    let mut chan = CHANNEL
-        .get()
-        .expect("the channel is set before the first call");
-    let payload = read_frame(&mut chan, u64::MAX)
+fn next_call(calls: &mut Calls) -> Option<Call> {
+    let payload = calls
+        .read_frame()
         .unwrap_or_else(|e| panic!("the zone's channel is unreadable: {e}"))?
         .unwrap_or_else(|m| panic!("the zone sent a malformed frame: {}", m.0));
     Some(
@@ -155,14 +156,18 @@ fn next_call() -> Option<Call> {
 }
 
 fn serve(locked: Locked) {
-    let Some(Call::Module(compiled)) = next_call() else {
+    let chan = CHANNEL
+        .get()
+        .expect("the channel is set before the first call");
+    let mut calls = FrameReader::new(chan, LEN_BYTES, u64::MAX);
+    let Some(Call::Module(compiled)) = next_call(&mut calls) else {
         panic!("the zone's first message to an engine process is not its module");
     };
     let mut inst = EngineInstance::new(&locked, &compiled, Host { output });
     drop(compiled);
     let _sealed = locked.seal();
     send(&Event::Ready);
-    while let Some(call) = next_call() {
+    while let Some(call) = next_call(&mut calls) {
         match answer(&mut inst, call) {
             Some(e) => send(&e),
             None => break,
@@ -170,14 +175,23 @@ fn serve(locked: Locked) {
     }
 }
 
-/// The engine process's main: never returns.
-pub fn main() -> ! {
+/// The engine process's first act: its sandbox's lockdown, its channel taken, and its records, a panic's
+/// among them, routed to the zone over that channel, since the process has no stderr and the sealed engine
+/// role writes nothing but its channel.
+pub fn enter() -> Locked {
     let mut locked = lockdown(Role::Engine, &[]);
     assert!(
         CHANNEL.set(locked.channel()).is_ok(),
         "the engine process's channel is set once"
     );
     apiclient_check::route_records(record);
+    apiclient_check::install_fatal();
+    locked
+}
+
+/// The engine process's main: never returns.
+pub fn main() -> ! {
+    let locked = enter();
     // The instance runs on a thread whose stack holds the wasm stack wasmtime is configured with; the thread
     // inherits the Landlock domain and the dropped capabilities.
     let engine = std::thread::Builder::new()

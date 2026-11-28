@@ -86,8 +86,10 @@ fn check_rc(rc: c_long, what: &str) {
 
 /// Restricts the calling thread, and every thread and process it later creates, to `grants`. Must run before
 /// the process creates the threads it confines. A kernel below `REQUIRED_ABI` is fatal: the process does not
-/// run with a weaker wall than its policy states.
+/// run with a weaker wall than its policy states. landlock_restrict_self(2) refuses a thread without
+/// no_new_privs unless it holds CAP_SYS_ADMIN, so it is set here, as seccomp's install sets it.
 pub fn restrict(grants: &Grants<'_>) {
+    super::no_new_privs();
     let abi = abi().unwrap_or(0);
     assert!(
         abi >= REQUIRED_ABI,

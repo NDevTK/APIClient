@@ -27,6 +27,8 @@ use apiclient_engine::engine_process;
 use apiclient_engine::module_cache;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::NetProcess;
+use apiclient_sandbox::Refused;
+use apiclient_sandbox::pump::Pump;
 use sha2::{Digest, Sha256};
 
 use fetch::DocumentRecord;
@@ -314,6 +316,19 @@ fn main() {
     }
 }
 
+/// The system cannot sandbox a process the zone needs: the refusal is reported and nothing runs unsandboxed.
+fn refused(r: &Refused) -> ! {
+    apiclient_check::emit(&apiclient_check::record(
+        "@E",
+        "sandbox",
+        "Refused",
+        file!(),
+        line!(),
+        &r.0,
+    ));
+    std::process::exit(1);
+}
+
 fn host_main() -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
     const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> --store <object store> (--seed <url> | < document-record)";
@@ -324,14 +339,21 @@ fn host_main() -> Result<(), EngineFailure> {
             .expect(USAGE)
     };
     let wasm = arg("--engine");
+    // The zone's one event loop over its sandboxed processes.
+    let pump = Pump::new();
     // The network process, the zone's only route to the network, runs for the host's lifetime.
     let mut net = NetProcess::spawn(
+        &pump,
         Path::new(&arg("--net-process")),
         Path::new(&arg("--ca-bundle")),
-    );
+    )
+    .unwrap_or_else(|r| refused(&r));
     // One engine process for the one agent cluster this member seats.
-    let mut inst =
-        EngineProcess::spawn(&module_cache::compiled(&wasm, Path::new(&arg("--store"))))?;
+    let mut inst = EngineProcess::spawn(
+        &pump,
+        &module_cache::compiled(&wasm, Path::new(&arg("--store"))),
+    )
+    .unwrap_or_else(|r| refused(&r));
     // The zone's statement of which module the instance runs: SHA-256 of its bytes, lower-case hex.
     let bytes = std::fs::read(&wasm)
         .unwrap_or_else(|e| panic!("the engine module {wasm} could not be read: {e}"));

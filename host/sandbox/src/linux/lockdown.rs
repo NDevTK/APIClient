@@ -1,7 +1,7 @@
 //! The sandboxed program's side: what it does first in main, before it reads a byte it did not make. In order:
 //! the descriptor table is checked to be exactly the one the spawner placed; for a program granted no file, the
 //! root becomes an empty read-only tmpfs; core dumps and ptrace attachment are refused; every capability is
-//! dropped and cannot be regained; no_new_privs is set; Landlock confines the process to its grants. The
+//! dropped and cannot be regained; Landlock, which sets no_new_privs first, confines the process to its grants. The
 //! seccomp filter comes last (`crate::Locked::seal`), once the program has made the threads and mappings it needs.
 
 use std::ffi::CStr;
@@ -214,6 +214,5 @@ pub fn lockdown(kept: &[RawFd], grants: &Grants<'_>) {
         );
     }
     drop_capabilities(last_cap);
-    super::no_new_privs();
     landlock::restrict(grants);
 }

@@ -1,0 +1,494 @@
+//! Starting a sandboxed process on Windows: the spawner's side. The program is created suspended under its
+//! restricted, low-integrity token with the creation mitigation policies, holding exactly the handles its
+//! spec names (the channel as standard input, and for the network role the spawner's stderr), placed in a new
+//! job object, and resumed.
+
+use std::cell::Cell;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{
+    HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, STILL_ACTIVE, SetHandleInformation,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows_sys::Win32::Security::{
+    CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, GetSidSubAuthority,
+    GetSidSubAuthorityCount, GetTokenInformation, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+    SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_GROUPS,
+    TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenGroups, TokenIntegrityLevel, WELL_KNOWN_SID_TYPE,
+    WinBuiltinUsersSid, WinLowLabelSid, WinRestrictedCodeSid, WinWorldSid,
+};
+use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+    JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    TerminateJobObject,
+};
+use windows_sys::Win32::System::SystemServices::{
+    JOB_OBJECT_UILIMIT_ALL, SE_GROUP_INTEGRITY, SE_GROUP_LOGON_ID,
+};
+use windows_sys::Win32::System::Threading::{
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    OpenProcessToken, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+    PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    UpdateProcThreadAttribute, WaitForSingleObject,
+};
+
+use super::{KILLED, last_error, wide};
+use crate::{Exit, Role};
+
+/// winbase.h's creation mitigation flags, as Chromium's sandbox/win/src/process_mitigations.cc applies them:
+/// heap corruption terminates, bottom-up and high-entropy ASLR, strict handle checks, no legacy extension
+/// points, and no image loaded from a remote share or carrying the low mandatory label.
+const MITIGATIONS: u64 =
+    (1 << 12) | (1 << 16) | (1 << 20) | (1 << 24) | (1 << 32) | (1 << 52) | (1 << 56);
+
+/// winnt.h's SECURITY_MANDATORY_LOW_RID.
+const LOW_RID: u32 = 0x1000;
+
+fn check(ok: i32, what: &str) {
+    assert!(ok != 0, "{what} failed: {}", last_error());
+}
+
+fn owned(h: HANDLE, what: &str) -> OwnedHandle {
+    assert!(
+        !h.is_null() && h != INVALID_HANDLE_VALUE,
+        "{what} failed: {}",
+        last_error()
+    );
+    // SAFETY: a new handle the caller owns from here.
+    unsafe { OwnedHandle::from_raw_handle(h) }
+}
+
+fn raw(h: &OwnedHandle) -> HANDLE {
+    h.as_raw_handle() as HANDLE
+}
+
+fn well_known(kind: WELL_KNOWN_SID_TYPE) -> Vec<u8> {
+    let mut sid = vec![0u8; SECURITY_MAX_SID_SIZE as usize];
+    let mut n = sid.len() as u32;
+    // SAFETY: `sid` is writable for `n` bytes.
+    let r =
+        unsafe { CreateWellKnownSid(kind, std::ptr::null_mut(), sid.as_mut_ptr().cast(), &mut n) };
+    check(r, "CreateWellKnownSid");
+    sid.truncate(n as usize);
+    sid
+}
+
+/// GetTokenInformation's answer for `class`, in a buffer of the size it asks for.
+fn token_info(token: HANDLE, class: i32) -> Vec<u64> {
+    let mut n = 0u32;
+    // SAFETY: a size query writes only `n`.
+    unsafe { GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut n) };
+    let mut buf = vec![0u64; (n as usize).div_ceil(8)];
+    // SAFETY: `buf` is writable for at least `n` bytes and 8-aligned.
+    let r = unsafe { GetTokenInformation(token, class, buf.as_mut_ptr().cast(), n, &mut n) };
+    check(r, "GetTokenInformation");
+    buf
+}
+
+/// The program's primary token: this process's token with every privilege removed, its access checked a second
+/// time against Everyone, Users, RESTRICTED and the logon session alone (Chromium's USER_LIMITED), at low
+/// integrity.
+fn restricted_token() -> OwnedHandle {
+    let mut own: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo-handle of this process and a writable handle slot.
+    let r = unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+            &mut own,
+        )
+    };
+    check(r, "OpenProcessToken");
+    let own = owned(own, "OpenProcessToken");
+    let groups = token_info(raw(&own), TokenGroups);
+    // SAFETY: GetTokenInformation(TokenGroups) wrote a TOKEN_GROUPS and its array at the buffer's start.
+    let logon: PSID = unsafe {
+        let g = &*(groups.as_ptr() as *const TOKEN_GROUPS);
+        let all = std::slice::from_raw_parts(g.Groups.as_ptr(), g.GroupCount as usize);
+        all.iter()
+            .find(|s| (s.Attributes as i32 & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)
+            .map(|s| s.Sid)
+            .expect("this process's token names its logon session")
+    };
+    let mut sids = [
+        well_known(WinWorldSid),
+        well_known(WinBuiltinUsersSid),
+        well_known(WinRestrictedCodeSid),
+    ];
+    let mut restrict: Vec<SID_AND_ATTRIBUTES> = sids
+        .iter_mut()
+        .map(|s| SID_AND_ATTRIBUTES {
+            Sid: s.as_mut_ptr().cast(),
+            Attributes: 0,
+        })
+        .collect();
+    restrict.push(SID_AND_ATTRIBUTES {
+        Sid: logon,
+        Attributes: 0,
+    });
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: every SID pointer names a live buffer (`sids`, `groups`) for the call.
+    let r = unsafe {
+        CreateRestrictedToken(
+            raw(&own),
+            DISABLE_MAX_PRIVILEGE,
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            restrict.len() as u32,
+            restrict.as_ptr(),
+            &mut token,
+        )
+    };
+    check(r, "CreateRestrictedToken");
+    let token = owned(token, "CreateRestrictedToken");
+    let mut low = well_known(WinLowLabelSid);
+    let label = TOKEN_MANDATORY_LABEL {
+        Label: SID_AND_ATTRIBUTES {
+            Sid: low.as_mut_ptr().cast(),
+            Attributes: SE_GROUP_INTEGRITY as u32,
+        },
+    };
+    // SAFETY: `label` and the SID it names are live for the call.
+    let r = unsafe {
+        SetTokenInformation(
+            raw(&token),
+            TokenIntegrityLevel,
+            (&label as *const TOKEN_MANDATORY_LABEL).cast(),
+            (size_of::<TOKEN_MANDATORY_LABEL>() + low.len()) as u32,
+        )
+    };
+    check(r, "setting the token's low integrity");
+    token
+}
+
+/// CHECKs that this process runs at low integrity or below: the program's side of `restricted_token`.
+pub(super) fn assert_low_integrity() {
+    let mut own: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo-handle of this process and a writable handle slot.
+    check(
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut own) },
+        "OpenProcessToken",
+    );
+    let own = owned(own, "OpenProcessToken");
+    let label = token_info(raw(&own), TokenIntegrityLevel);
+    // SAFETY: the buffer holds a TOKEN_MANDATORY_LABEL whose SID it also holds.
+    let rid = unsafe {
+        let l = &*(label.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+        let n = *GetSidSubAuthorityCount(l.Label.Sid);
+        *GetSidSubAuthority(l.Label.Sid, u32::from(n) - 1)
+    };
+    assert!(
+        rid <= LOW_RID,
+        "a sandboxed program runs at integrity {rid:#x}, above low"
+    );
+}
+
+/// The job: killed when the zone's handle closes, one process and no breakaway, an unhandled exception ending
+/// it, and every USER restriction.
+fn job() -> OwnedHandle {
+    // SAFETY: an unnamed job with default security.
+    let job = owned(
+        unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) },
+        "CreateJobObjectW",
+    );
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+        | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+    limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    // SAFETY: a live struct of the size passed.
+    check(
+        unsafe {
+            SetInformationJobObject(
+                raw(&job),
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        },
+        "the job's limits",
+    );
+    let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
+        UIRestrictionsClass: JOB_OBJECT_UILIMIT_ALL,
+    };
+    // SAFETY: as above.
+    check(
+        unsafe {
+            SetInformationJobObject(
+                raw(&job),
+                JobObjectBasicUIRestrictions,
+                (&ui as *const JOBOBJECT_BASIC_UI_RESTRICTIONS).cast(),
+                size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
+            )
+        },
+        "the job's UI restrictions",
+    );
+    job
+}
+
+/// `args` as one command line by the C runtime's parsing rules (CommandLineToArgvW's inverse): an argument
+/// holding a space, a tab or a quote is quoted, and a backslash run is doubled where a quote follows it.
+fn command_line(args: &[&std::ffi::OsStr]) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut out: Vec<u16> = Vec::new();
+    for (i, a) in args.iter().enumerate() {
+        if i > 0 {
+            out.push(u16::from(b' '));
+        }
+        let a: Vec<u16> = a.encode_wide().collect();
+        let plain = !a.is_empty()
+            && !a
+                .iter()
+                .any(|&c| c == u16::from(b' ') || c == u16::from(b'\t') || c == u16::from(b'"'));
+        if plain {
+            out.extend(a);
+            continue;
+        }
+        out.push(u16::from(b'"'));
+        let mut slashes = 0;
+        for c in a {
+            if c == u16::from(b'\\') {
+                slashes += 1;
+                continue;
+            }
+            let n = if c == u16::from(b'"') {
+                2 * slashes + 1
+            } else {
+                slashes
+            };
+            out.extend(std::iter::repeat_n(u16::from(b'\\'), n));
+            out.push(c);
+            slashes = 0;
+        }
+        out.extend(std::iter::repeat_n(u16::from(b'\\'), 2 * slashes));
+        out.push(u16::from(b'"'));
+    }
+    out.push(0);
+    out
+}
+
+/// The environment block: each `NAME=value` NUL-terminated, then a final NUL.
+fn environment(env: &[&std::ffi::OsStr]) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut out: Vec<u16> = Vec::new();
+    for e in env {
+        out.extend(e.encode_wide());
+        out.push(0);
+    }
+    if env.is_empty() {
+        out.push(0);
+    }
+    out.push(0);
+    out
+}
+
+pub(crate) struct Process {
+    process: OwnedHandle,
+    job: OwnedHandle,
+    killed: Cell<bool>,
+    reaped: bool,
+}
+
+pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
+    let chan = spec.channel.0;
+    let token = restricted_token();
+    let job = job();
+    // The network role keeps the spawner's stderr, which the zone does not relay; a duplicate is inherited.
+    let stderr = if spec.role == Role::Network {
+        // SAFETY: reading a standard handle slot.
+        let h = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+        (!h.is_null() && h != INVALID_HANDLE_VALUE).then(|| {
+            let mut dup: HANDLE = std::ptr::null_mut();
+            // SAFETY: duplicating this process's own handle into this process.
+            let r = unsafe {
+                windows_sys::Win32::Foundation::DuplicateHandle(
+                    GetCurrentProcess(),
+                    h,
+                    GetCurrentProcess(),
+                    &mut dup,
+                    0,
+                    1,
+                    windows_sys::Win32::Foundation::DUPLICATE_SAME_ACCESS,
+                )
+            };
+            check(r, "duplicating stderr");
+            owned(dup, "duplicating stderr")
+        })
+    } else {
+        None
+    };
+    // SAFETY: the channel's child end is this function's to mark inheritable.
+    check(
+        unsafe { SetHandleInformation(chan.handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) },
+        "marking the channel inheritable",
+    );
+    let mut handles = vec![chan.handle()];
+    if let Some(e) = &stderr {
+        handles.push(raw(e));
+    }
+    let mut size = 0usize;
+    // SAFETY: a size query.
+    unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut size) };
+    let mut attrs = vec![0u64; size.div_ceil(8)];
+    let list: LPPROC_THREAD_ATTRIBUTE_LIST = attrs.as_mut_ptr().cast();
+    // SAFETY: `attrs` is writable for `size` bytes and outlives the list's use.
+    check(
+        unsafe { InitializeProcThreadAttributeList(list, 2, 0, &mut size) },
+        "InitializeProcThreadAttributeList",
+    );
+    let mitigations = MITIGATIONS;
+    // SAFETY: `handles` and `mitigations` outlive CreateProcessAsUserW, which reads them.
+    unsafe {
+        check(
+            UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                handles.as_ptr().cast(),
+                handles.len() * size_of::<HANDLE>(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            ),
+            "the inherited handle list",
+        );
+        check(
+            UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY as usize,
+                (&mitigations as *const u64).cast(),
+                size_of::<u64>(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            ),
+            "the mitigation policies",
+        );
+    }
+    let mut si = STARTUPINFOEXW::default();
+    si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = chan.handle();
+    si.StartupInfo.hStdError = stderr.as_ref().map_or(std::ptr::null_mut(), raw);
+    si.lpAttributeList = list;
+    let app = wide(spec.program.as_os_str());
+    let mut cmd = command_line(spec.args);
+    let env = environment(spec.env);
+    let mut pi = PROCESS_INFORMATION::default();
+    // SAFETY: every pointer names a live buffer; the process starts suspended, in no job yet.
+    let r = unsafe {
+        CreateProcessAsUserW(
+            raw(&token),
+            app.as_ptr(),
+            cmd.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            env.as_ptr().cast(),
+            std::ptr::null(),
+            &si.StartupInfo,
+            &mut pi,
+        )
+    };
+    // SAFETY: the list was initialized above.
+    unsafe { DeleteProcThreadAttributeList(list) };
+    check(r, "CreateProcessAsUserW");
+    let process = owned(pi.hProcess, "CreateProcessAsUserW's process");
+    let thread = owned(pi.hThread, "CreateProcessAsUserW's thread");
+    // SAFETY: a suspended process this function created.
+    check(
+        unsafe { AssignProcessToJobObject(raw(&job), raw(&process)) },
+        "AssignProcessToJobObject",
+    );
+    // SAFETY: the suspended main thread; u32::MAX is the failure answer.
+    let resumed = unsafe { ResumeThread(raw(&thread)) };
+    assert!(resumed != u32::MAX, "ResumeThread failed: {}", last_error());
+    Ok(Process {
+        process,
+        job,
+        killed: Cell::new(false),
+        reaped: false,
+    })
+}
+
+impl Process {
+    pub(crate) fn process(&self) -> HANDLE {
+        raw(&self.process)
+    }
+
+    pub(crate) fn job(&self) -> HANDLE {
+        raw(&self.job)
+    }
+
+    /// Ends the job and every process in it.
+    pub(crate) fn kill(&self) {
+        self.killed.set(true);
+        // SAFETY: the job handle this process owns.
+        check(
+            unsafe { TerminateJobObject(self.job(), KILLED) },
+            "TerminateJobObject",
+        );
+    }
+
+    /// How the program ended, once it has; None while it runs. Never blocks.
+    pub(crate) fn try_reap(&mut self) -> Option<Exit> {
+        assert!(!self.reaped, "a sandbox is reaped once");
+        // SAFETY: a process handle this process owns.
+        match unsafe { WaitForSingleObject(self.process(), 0) } {
+            WAIT_TIMEOUT => return None,
+            WAIT_OBJECT_0 => {}
+            w => panic!(
+                "waiting on a sandboxed process answered {w}: {}",
+                last_error()
+            ),
+        }
+        let mut code = 0u32;
+        // SAFETY: a writable exit code.
+        check(
+            unsafe { GetExitCodeProcess(self.process(), &mut code) },
+            "GetExitCodeProcess",
+        );
+        assert!(
+            code != STILL_ACTIVE as u32,
+            "a signaled process reports itself active"
+        );
+        self.reaped = true;
+        Some(if self.killed.get() && code == KILLED {
+            Exit::Killed
+        } else if code >= 0xC000_0000 {
+            Exit::Terminated(code as i32)
+        } else {
+            Exit::Code(code as i32)
+        })
+    }
+
+    pub(crate) fn end(mut self, grace: Duration) -> Exit {
+        let ms = u32::try_from(grace.as_millis()).unwrap_or(INFINITE - 1);
+        // SAFETY: a process handle this process owns.
+        if unsafe { WaitForSingleObject(self.process(), ms) } != WAIT_OBJECT_0 {
+            self.kill();
+            // SAFETY: as above; a terminated job's process ends.
+            unsafe { WaitForSingleObject(self.process(), INFINITE) };
+        }
+        self.try_reap()
+            .expect("a process whose handle is signaled has ended")
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if !self.reaped {
+            self.kill();
+            // SAFETY: a process handle this process owns.
+            unsafe { WaitForSingleObject(self.process(), INFINITE) };
+        }
+    }
+}

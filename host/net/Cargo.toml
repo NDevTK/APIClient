@@ -20,5 +20,11 @@ apiclient-check.workspace = true
 name = "net_send_replay"
 path = "../../testing/native/net_send_replay.rs"
 
+# Network processes that break the conversation, against the zone's pump.
+[[test]]
+name = "net_process_ends"
+path = "../../testing/native/net_process_ends.rs"
+harness = false
+
 [lints]
 workspace = true

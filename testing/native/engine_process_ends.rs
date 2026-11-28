@@ -1,0 +1,198 @@
+//! The zone against engine processes that break the conversation: one that closes its channel and spins, one
+//! that sends an oversized frame and one that sends a malformed frame each fail the call that was out and end
+//! within the pump's bound, and one that never answers holds no other instance. The control is an honest
+//! stand-in that answers its module, one step and its teardown. A sealed engine process that DFAILs delivers
+//! its `@E` record to the zone and ends by SIGABRT, beside a stand-in that seals without routing its records,
+//! which the engine role's allowlist kills by SIGSYS when the panic writes to stderr. The stand-ins are this
+//! binary, started in the engine role.
+//!
+//!   cargo test --profile host-dev -p apiclient-engine --test engine_process_ends
+
+use std::ffi::OsStr;
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+use apiclient_engine::process::{EngineFailure, EngineProcess};
+use apiclient_engine::protocol::{Call, Event, LEN_BYTES, MAX_FROM_ENGINE, frames_from_engine};
+use apiclient_sandbox::frame::FrameReader;
+use apiclient_sandbox::pump::{PeerEvent, Pump};
+use apiclient_sandbox::{END_GRACE, Exit, Role, Sandboxed, Spec, lockdown};
+
+/// SIGABRT's number, which abort(3) raises: 6 on every Linux architecture (signal(7)). The DFAIL rows read
+/// Linux's ending of a process; on another backend they read that backend's.
+const SIGABRT: i32 = 6;
+
+const MODE: &str = "--stand-in";
+
+fn stand_in(mode: &str) -> ! {
+    match mode {
+        "dfail-sealed" => {
+            let _sealed = apiclient_engine::engine_process::enter().seal();
+            apiclient_check::dfail!("a sealed stand-in's DFAIL");
+            std::process::exit(0);
+        }
+        "dfail-unrouted" => {
+            let _sealed = lockdown(Role::Engine, &[]).seal();
+            apiclient_check::dfail!("an unrouted stand-in's DFAIL");
+            std::process::exit(0);
+        }
+        _ => {}
+    }
+    let mut locked = lockdown(Role::Engine, &[]);
+    let chan = locked.channel();
+    let mut calls = FrameReader::new(&chan, LEN_BYTES, u64::MAX);
+    let mut call = || {
+        let p = calls
+            .read_frame()
+            .expect("the zone's channel reads")
+            .expect("a call")
+            .expect("well formed");
+        Call::decode(&p).expect("a call decodes")
+    };
+    let put = |b: &[u8]| (&chan).write_all(b).expect("the zone's channel writes");
+    match mode {
+        "close-spin" => {
+            chan.close();
+            loop {
+                std::hint::spin_loop();
+            }
+        }
+        "oversized" => put(&(MAX_FROM_ENGINE + 1).to_le_bytes()),
+        "malformed" => put(&[4, 0, 0, 0, 0, 0, 0, 0, b'X', b'X', b'X', b'X']),
+        "silent" => {}
+        "honest" => {
+            assert!(matches!(call(), Call::Module(_)));
+            put(&Event::Ready.encode());
+            assert_eq!(call(), Call::Step);
+            put(&Event::Output {
+                stream: 2,
+                bytes: b"stand-in output\n".to_vec(),
+            }
+            .encode());
+            put(&Event::I32(7).encode());
+            assert_eq!(call(), Call::Teardown);
+            put(&Event::Unit.encode());
+            std::process::exit(0);
+        }
+        m => panic!("no stand-in mode {m}"),
+    }
+    std::thread::sleep(Duration::from_secs(3600));
+    panic!("a stand-in slept an hour");
+}
+
+fn spawn(pump: &Pump, mode: &str) -> EngineProcess {
+    let me = std::env::current_exe().expect("this binary's path");
+    EngineProcess::spawn_program_for_test(
+        pump,
+        &me,
+        &[
+            OsStr::new("engine_process_ends"),
+            OsStr::new(MODE),
+            OsStr::new(mode),
+        ],
+        b"not a module",
+    )
+    .unwrap_or_else(|r| panic!("{}", r.0))
+}
+
+/// A stand-in's conversation read straight from the pump: its `Output` records' bytes, and how it ended.
+fn records_and_end(pump: &Pump, mode: &str) -> (String, Exit) {
+    let (zone, child) = apiclient_sandbox::channel();
+    let me = std::env::current_exe().expect("this binary's path");
+    let s = Sandboxed::spawn(Spec {
+        role: Role::Engine,
+        program: &me,
+        args: &[
+            OsStr::new("engine_process_ends"),
+            OsStr::new(MODE),
+            OsStr::new(mode),
+        ],
+        env: &[],
+        channel: child,
+    })
+    .unwrap_or_else(|r| panic!("{}", r.0));
+    let mut peer = pump.add(s, zone);
+    let mut frames = frames_from_engine();
+    let mut out = String::new();
+    loop {
+        match peer.next_event() {
+            PeerEvent::Bytes(b) => frames.push(&b),
+            PeerEvent::Closed => {}
+            PeerEvent::Ended(exit) => return (out, exit),
+        }
+        while let Some(f) = frames.take() {
+            match Event::decode(&f.expect("a stand-in's frame")).expect("a stand-in's event") {
+                Event::Output { bytes, .. } => out.push_str(&String::from_utf8_lossy(&bytes)),
+                e => panic!("a DFAIL stand-in sent {e:?}"),
+            }
+        }
+    }
+}
+
+fn failure(r: Result<i32, EngineFailure>) -> String {
+    match r {
+        Err(EngineFailure(why)) => why,
+        Ok(v) => panic!("a broken stand-in answered {v}"),
+    }
+}
+
+fn main() {
+    apiclient_sandbox::enter_reaper_if_requested();
+    apiclient_check::install();
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() == 3 && args[1] == MODE {
+        stand_in(&args[2]);
+    }
+    let pump = Pump::new();
+
+    // The control: an honest stand-in's step and teardown.
+    let mut honest = spawn(&pump, "honest");
+    assert_eq!(honest.qjs_step(), Ok(7));
+    assert_eq!(honest.qjs_teardown(), Ok(()));
+
+    // A process that closed its channel and spins is killed once its grace runs out.
+    let t = Instant::now();
+    let why = failure(spawn(&pump, "close-spin").qjs_step());
+    assert!(
+        why.contains("closed its channel") && why.ends_with("(the engine process ended: Killed)"),
+        "{why}"
+    );
+    assert!(t.elapsed() >= END_GRACE, "killed before its grace: {why}");
+
+    // An oversized or malformed frame kills the process at once, without the grace.
+    for (mode, what) in [
+        ("oversized", "over the"),
+        ("malformed", "malformed message"),
+    ] {
+        let t = Instant::now();
+        let why = failure(spawn(&pump, mode).qjs_step());
+        assert!(
+            why.contains(what) && why.ends_with("(the engine process ended: Killed)"),
+            "{mode}: {why}"
+        );
+        assert!(t.elapsed() < END_GRACE, "{mode} waited for a grace: {why}");
+    }
+
+    // A process that never answers its module holds no other instance.
+    let silent = spawn(&pump, "silent");
+    let mut honest = spawn(&pump, "honest");
+    assert_eq!(honest.qjs_step(), Ok(7));
+    assert_eq!(honest.qjs_teardown(), Ok(()));
+    drop(silent);
+
+    // A sealed engine process's DFAIL reaches the zone as its record and ends as the abort it is. The
+    // control, a process that sealed without routing its records, shows what the row would read otherwise.
+    let (armed, armed_end) = records_and_end(&pump, "dfail-sealed");
+    assert!(
+        armed.contains("\"phase\":\"assert\"") && armed.contains("a sealed stand-in's DFAIL"),
+        "the sealed DFAIL's record did not reach the zone: {armed:?}"
+    );
+    assert_eq!(armed_end, Exit::Terminated(SIGABRT), "{armed}");
+    let (control, control_end) = records_and_end(&pump, "dfail-unrouted");
+    assert!(
+        control.is_empty(),
+        "an unrouted DFAIL reached the zone: {control:?}"
+    );
+    assert_eq!(control_end, apiclient_sandbox::policy_kill(), "{control}");
+    println!("engine_process_ends: every row holds");
+}

@@ -60,32 +60,23 @@ fn fd_write(mut caller: Caller<'_, Host>, fd: i32, iov: i64, iovcnt: i64, nwritt
     0
 }
 
-fn clock(id: libc::clockid_t) -> libc::timespec {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `ts` is a valid, writable timespec for the call's duration.
-    let rc = unsafe { libc::clock_gettime(id, &mut ts) };
-    assert!(
-        rc == 0,
-        "the host's clock failed: {}",
-        std::io::Error::last_os_error()
-    );
-    ts
+/// The wall clock, nanoseconds since the Unix epoch.
+fn wall_ns() -> u64 {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_else(|e| panic!("the host's wall clock reads before the Unix epoch: {e}"));
+    u64::try_from(since.as_nanos()).expect("the wall clock's nanoseconds fit a u64 until 2554")
 }
 
 /// WASI clock_time_get as emscripten's glue answers it (src/lib/libwasi.js): the four WASI clocks are valid,
 /// realtime (0) is the wall clock, and the other three, the CPU-time ones included, are the monotonic clock.
 /// The engine's pricing label (solver/quantum.c's quantum_measure) states that answer and checks it.
 fn clock_time_get(mut caller: Caller<'_, Host>, id: i32, _precision: i64, time: i64) -> i32 {
-    let which = match id {
-        0 => libc::CLOCK_REALTIME,
-        1..=3 => libc::CLOCK_MONOTONIC,
+    let ns = match id {
+        0 => wall_ns(),
+        1..=3 => apiclient_sandbox::platform::monotonic_ns(),
         _ => return WASI_INVAL,
     };
-    let ts = clock(which);
-    let ns = (ts.tv_sec as u64) * 1_000_000_000 + ts.tv_nsec as u64;
     let mem = memory(&mut caller);
     guest_range_mut(
         mem.data_mut(&mut caller),
@@ -99,8 +90,8 @@ fn clock_time_get(mut caller: Caller<'_, Host>, id: i32, _precision: i64, time: 
 
 /// emscripten's emscripten_date_now: Date.now(), wall milliseconds since the epoch.
 fn date_now() -> f64 {
-    let ts = clock(libc::CLOCK_REALTIME);
-    ts.tv_sec as f64 * 1e3 + ts.tv_nsec as f64 / 1e6
+    let ns = wall_ns();
+    (ns / 1_000_000_000) as f64 * 1e3 + (ns % 1_000_000_000) as f64 / 1e6
 }
 
 /// emscripten's emscripten_resize_heap (src/lib/libcore.js) under this link's MEMORY_GROWTH_GEOMETRIC_STEP=0:
@@ -173,22 +164,43 @@ fn random_get(mut caller: Caller<'_, Host>, buf: i64, n: i64) -> i32 {
         addr(n, "random_get length"),
         "random_get's buffer",
     );
-    let mut got = 0;
-    while got < out.len() {
-        let rest = &mut out[got..];
-        // SAFETY: `rest` is a valid, writable region of `rest.len()` bytes for the call's duration.
-        let k = unsafe { libc::getrandom(rest.as_mut_ptr().cast(), rest.len(), 0) };
-        if k > 0 {
-            got += k as usize;
-            continue;
-        }
-        let err = std::io::Error::last_os_error();
-        assert!(
-            err.kind() == std::io::ErrorKind::Interrupted,
-            "the OS refused randomness: {err}"
-        );
-    }
+    apiclient_sandbox::platform::fill_random(out);
     0
+}
+
+/// gmtime(3)'s first eight struct tm fields for the time_t `t` (seconds since the epoch, UTC): tm_sec, tm_min,
+/// tm_hour, tm_mday, tm_mon (0-11), tm_year (since 1900), tm_wday (0 is Sunday) and tm_yday (0-365). The date
+/// is the proleptic Gregorian calendar's, by Howard Hinnant's civil_from_days, which holds for every day JS's
+/// time range reaches.
+fn utc_fields(t: i64) -> [i32; 8] {
+    let days = t.div_euclid(86_400);
+    let secs = t.rem_euclid(86_400);
+    // civil_from_days: eras of 400 years from 0000-03-01.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy_march = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy_march + 2) / 153;
+    let mday = doy_march - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    const BEFORE_MONTH: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    let yday = BEFORE_MONTH[(month - 1) as usize] + mday - 1 + i64::from(leap && month > 2);
+    // 1970-01-01 was a Thursday (4).
+    let wday = (days + 4).rem_euclid(7);
+    let f = |v: i64| i32::try_from(v).expect("a broken-down field in JS's time range fits an int");
+    [
+        f(secs % 60),
+        f(secs / 60 % 60),
+        f(secs / 3600),
+        f(mday),
+        f(month - 1),
+        f(year - 1900),
+        f(wday),
+        f(yday),
+    ]
 }
 
 /// emscripten's _gmtime_js: a time_t's UTC broken-down time into a struct tm's first eight int fields, answering
@@ -197,18 +209,7 @@ fn gmtime_js(mut caller: Caller<'_, Host>, t: i64, tm_at: i64) -> i32 {
     if !(-8_640_000_000_000..=8_640_000_000_000).contains(&t) {
         return 1;
     }
-    // SAFETY: an all-zero `tm` is a valid value of the C struct (integers and a null zone pointer).
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let tt: libc::time_t = t;
-    // SAFETY: both pointers name valid locals for the call's duration; gmtime_r writes only `tm`.
-    let r = unsafe { libc::gmtime_r(&tt, &mut tm) };
-    assert!(
-        !r.is_null(),
-        "gmtime_r refused an instant inside JS's time range"
-    );
-    let fields = [
-        tm.tm_sec, tm.tm_min, tm.tm_hour, tm.tm_mday, tm.tm_mon, tm.tm_year, tm.tm_wday, tm.tm_yday,
-    ];
+    let fields = utc_fields(t);
     let mem = memory(&mut caller);
     let at = guest_range_mut(
         mem.data_mut(&mut caller),
@@ -397,4 +398,46 @@ pub fn define(l: &mut Linker<Host>) {
         ENV,
         "emscripten_resize_heap",
     );
+}
+
+#[cfg(test)]
+mod tests {
+    /// utc_fields against the C library's gmtime_r, the oracle the import answered from before, over the
+    /// edges of JS's time range, the epoch, leap days and century years, and a spread between.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn utc_fields_agree_with_gmtime_r() {
+        let mut ts: Vec<i64> = vec![
+            -8_640_000_000_000,
+            8_640_000_000_000,
+            0,
+            -1,
+            86_399,
+            86_400,
+            951_782_400,     // 2000-02-29
+            951_868_800,     // 2000-03-01
+            4_107_542_400,   // 2100-03-01
+            -2_208_988_800,  // 1900-01-01
+            -62_135_596_800, // 0001-01-01
+        ];
+        let mut x: i64 = 0x2545_f491_4f6c_dd1d;
+        for _ in 0..200_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            ts.push(x.rem_euclid(17_280_000_000_001) - 8_640_000_000_000);
+        }
+        for t in ts {
+            // SAFETY: an all-zero `tm` is a valid value of the C struct.
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            // SAFETY: both pointers name valid locals for the call's duration.
+            let r = unsafe { libc::gmtime_r(&t, &mut tm) };
+            assert!(!r.is_null(), "gmtime_r refused {t}");
+            let want = [
+                tm.tm_sec, tm.tm_min, tm.tm_hour, tm.tm_mday, tm.tm_mon, tm.tm_year, tm.tm_wday,
+                tm.tm_yday,
+            ];
+            assert_eq!(super::utc_fields(t), want, "at {t}");
+        }
+    }
 }

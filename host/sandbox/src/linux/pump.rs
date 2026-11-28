@@ -1,0 +1,393 @@
+//! The Linux pump: one epoll(7) set over every peer's channel and pidfd. Channels are non-blocking; a read
+//! takes what has arrived, a write what the peer's buffer takes, and the rest waits for EPOLLOUT. A pidfd is
+//! readable once its sandbox's init has ended, and the peer's channel is drained before its ending is
+//! reported, so no byte the program wrote is lost behind its exit.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+use super::spawn::{Process, remaining_ms};
+use crate::pump::PeerEvent;
+
+/// The epoll data of a peer's channel and of its pidfd.
+fn key(id: u64, pidfd: bool) -> u64 {
+    (id << 1) | u64::from(pidfd)
+}
+
+struct Entry {
+    chan: Option<UnixStream>,
+    process: Option<Process>,
+    /// Frames queued for the channel, the first `out_off` bytes of the front one written.
+    out: VecDeque<Vec<u8>>,
+    out_off: usize,
+    writing: bool,
+    inbox: VecDeque<PeerEvent>,
+    /// When the program's grace to end itself runs out; set once its conversation is over.
+    deadline: Option<Instant>,
+    /// The owner dropped its handle: nothing is delivered, and the entry goes once its sandbox is reaped.
+    abandoned: bool,
+}
+
+pub(crate) struct Pump {
+    epoll: OwnedFd,
+    peers: BTreeMap<u64, Entry>,
+    next_id: u64,
+    /// The peer `next_any` served last, so every peer with an event is served in turn.
+    last_served: u64,
+}
+
+fn ctl(epoll: &OwnedFd, op: libc::c_int, fd: RawFd, events: u32, data: u64) {
+    let mut ev = libc::epoll_event { events, u64: data };
+    // SAFETY: a live epoll descriptor and event.
+    let r = unsafe { libc::epoll_ctl(epoll.as_raw_fd(), op, fd, &mut ev) };
+    assert!(
+        r == 0,
+        "epoll_ctl({op}) on descriptor {fd} failed: {}",
+        std::io::Error::last_os_error()
+    );
+}
+
+const READ: u32 = (libc::EPOLLIN | libc::EPOLLRDHUP) as u32;
+const WRITE: u32 = libc::EPOLLOUT as u32;
+
+impl Pump {
+    pub(crate) fn new() -> Pump {
+        // SAFETY: integer arguments only.
+        let fd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
+        assert!(
+            fd >= 0,
+            "epoll_create1 failed: {}",
+            std::io::Error::last_os_error()
+        );
+        Pump {
+            // SAFETY: a new descriptor this pump owns.
+            epoll: unsafe { OwnedFd::from_raw_fd(fd) },
+            peers: BTreeMap::new(),
+            next_id: 0,
+            last_served: u64::MAX,
+        }
+    }
+
+    pub(crate) fn add(&mut self, process: Process, chan: UnixStream) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        chan.set_nonblocking(true)
+            .unwrap_or_else(|e| panic!("a channel could not be made non-blocking: {e}"));
+        ctl(
+            &self.epoll,
+            libc::EPOLL_CTL_ADD,
+            chan.as_raw_fd(),
+            READ,
+            key(id, false),
+        );
+        ctl(
+            &self.epoll,
+            libc::EPOLL_CTL_ADD,
+            process.pidfd(),
+            libc::EPOLLIN as u32,
+            key(id, true),
+        );
+        self.peers.insert(
+            id,
+            Entry {
+                chan: Some(chan),
+                process: Some(process),
+                out: VecDeque::new(),
+                out_off: 0,
+                writing: false,
+                inbox: VecDeque::new(),
+                deadline: None,
+                abandoned: false,
+            },
+        );
+        id
+    }
+
+    fn entry(&mut self, id: u64) -> &mut Entry {
+        self.peers
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("peer {id} is not in this pump"))
+    }
+
+    pub(crate) fn send(&mut self, id: u64, frame: Vec<u8>) {
+        let e = self.entry(id);
+        if e.chan.is_none() {
+            // The conversation is over; the owner learns it from the peer's Closed or Ended.
+            return;
+        }
+        e.out.push_back(frame);
+        self.flush(id);
+    }
+
+    /// The owner's end of the conversation: the channel closes, and the program has `grace` to end itself.
+    pub(crate) fn end(&mut self, id: u64, grace: Duration) {
+        self.close(id, false);
+        let e = self.entry(id);
+        let at = Instant::now() + grace;
+        if e.process.is_some() && e.deadline.is_none_or(|d| at < d) {
+            e.deadline = Some(at);
+        }
+        self.enforce(id);
+    }
+
+    pub(crate) fn abandon(&mut self, id: u64) {
+        self.end(id, Duration::ZERO);
+        let e = self.entry(id);
+        e.abandoned = true;
+        e.inbox.clear();
+        if e.process.is_none() {
+            self.peers.remove(&id);
+        }
+    }
+
+    /// Closes the channel; `seen` when the peer closed it, which is reported and starts its grace.
+    fn close(&mut self, id: u64, seen: bool) {
+        let epoll = &self.epoll;
+        let e = self
+            .peers
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("peer {id} is not in this pump"));
+        let Some(chan) = e.chan.take() else { return };
+        ctl(epoll, libc::EPOLL_CTL_DEL, chan.as_raw_fd(), 0, 0);
+        e.out.clear();
+        e.out_off = 0;
+        if seen && !e.abandoned {
+            e.inbox.push_back(PeerEvent::Closed);
+        }
+        if seen && e.process.is_some() {
+            e.deadline.get_or_insert(Instant::now() + crate::END_GRACE);
+        }
+    }
+
+    /// Writes what the channel takes now, and asks for EPOLLOUT while anything is left.
+    fn flush(&mut self, id: u64) {
+        let mut broken = false;
+        {
+            let e = self.entry(id);
+            let Some(chan) = &e.chan else { return };
+            let fd = chan.as_raw_fd();
+            while let Some(front) = e.out.front() {
+                let rest = &front[e.out_off..];
+                // SAFETY: a live buffer; MSG_NOSIGNAL answers EPIPE instead of raising SIGPIPE.
+                let n = unsafe {
+                    libc::send(
+                        fd,
+                        rest.as_ptr().cast(),
+                        rest.len(),
+                        libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT,
+                    )
+                };
+                if n < 0 {
+                    let err = std::io::Error::last_os_error();
+                    match err.raw_os_error() {
+                        Some(libc::EAGAIN) => break,
+                        Some(libc::EINTR) => continue,
+                        // The peer closed its end; the read side reports it.
+                        _ => {
+                            broken = true;
+                            break;
+                        }
+                    }
+                }
+                e.out_off += n as usize;
+                if e.out_off == front.len() {
+                    e.out.pop_front();
+                    e.out_off = 0;
+                }
+            }
+        }
+        if broken {
+            self.close(id, true);
+            return;
+        }
+        let epoll = &self.epoll;
+        let e = self.peers.get_mut(&id).expect("the peer was just flushed");
+        let want = !e.out.is_empty();
+        if want != e.writing {
+            let chan = e.chan.as_ref().expect("an open channel was just flushed");
+            let events = if want { READ | WRITE } else { READ };
+            ctl(
+                epoll,
+                libc::EPOLL_CTL_MOD,
+                chan.as_raw_fd(),
+                events,
+                key(id, false),
+            );
+            e.writing = want;
+        }
+    }
+
+    /// Reads everything that has arrived; the end of the stream or a read error closes the channel.
+    fn drain(&mut self, id: u64) {
+        let mut buf = vec![0u8; 1 << 16];
+        let closed = loop {
+            let e = self.entry(id);
+            let Some(chan) = &e.chan else { return };
+            // SAFETY: a live, writable buffer.
+            let n = unsafe {
+                libc::recv(
+                    chan.as_raw_fd(),
+                    buf.as_mut_ptr().cast(),
+                    buf.len(),
+                    libc::MSG_DONTWAIT,
+                )
+            };
+            if n > 0 {
+                if !e.abandoned {
+                    e.inbox
+                        .push_back(PeerEvent::Bytes(buf[..n as usize].to_vec()));
+                }
+                continue;
+            }
+            if n == 0 {
+                break true;
+            }
+            match std::io::Error::last_os_error().raw_os_error() {
+                Some(libc::EAGAIN) => break false,
+                Some(libc::EINTR) => {}
+                _ => break true,
+            }
+        };
+        if closed {
+            self.close(id, true);
+        }
+    }
+
+    /// The sandbox's init has ended: what it wrote is read, then it is reaped and its ending reported.
+    fn exited(&mut self, id: u64) {
+        self.drain(id);
+        self.close(id, true);
+        let epoll = &self.epoll;
+        let e = self
+            .peers
+            .get_mut(&id)
+            .expect("an ended peer is in the pump");
+        let Some(p) = e.process.as_mut() else { return };
+        let Some(exit) = p.try_reap() else { return };
+        ctl(epoll, libc::EPOLL_CTL_DEL, p.pidfd(), 0, 0);
+        e.process = None;
+        e.deadline = None;
+        if e.abandoned {
+            self.peers.remove(&id);
+        } else {
+            e.inbox.push_back(PeerEvent::Ended(exit));
+        }
+    }
+
+    /// Kills the sandbox if its grace ran out.
+    fn enforce(&mut self, id: u64) {
+        let e = self.entry(id);
+        if let (Some(d), Some(p)) = (e.deadline, &e.process)
+            && Instant::now() >= d
+        {
+            p.kill();
+            e.deadline = None;
+        }
+    }
+
+    /// One wait for the epoll set, at most until the nearest grace runs out (or not at all with `block`
+    /// false), and the handling of what it reports.
+    fn turn(&mut self, block: bool) {
+        let nearest = self.peers.values().filter_map(|e| e.deadline).min();
+        let ms = match (block, nearest) {
+            (false, _) => 0,
+            (true, None) => -1,
+            (true, Some(t)) => remaining_ms(t),
+        };
+        let mut events = [libc::epoll_event { events: 0, u64: 0 }; 64];
+        // SAFETY: a live epoll descriptor and a writable array of its length.
+        let n = unsafe {
+            libc::epoll_wait(
+                self.epoll.as_raw_fd(),
+                events.as_mut_ptr(),
+                events.len() as i32,
+                ms,
+            )
+        };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            assert!(
+                err.raw_os_error() == Some(libc::EINTR),
+                "epoll_wait failed: {err}"
+            );
+        }
+        for ev in &events[..n.max(0) as usize] {
+            let (id, pidfd) = (ev.u64 >> 1, ev.u64 & 1 == 1);
+            if !self.peers.contains_key(&id) {
+                continue;
+            }
+            if pidfd {
+                self.exited(id);
+                continue;
+            }
+            if ev.events & WRITE != 0 {
+                self.flush(id);
+            }
+            if ev.events & !WRITE != 0 {
+                self.drain(id);
+            }
+        }
+        let ids: Vec<u64> = self.peers.keys().copied().collect();
+        for id in ids {
+            self.enforce(id);
+        }
+    }
+
+    /// The peer's next event, waiting for one while every other peer is served.
+    pub(crate) fn next(&mut self, id: u64) -> PeerEvent {
+        loop {
+            let e = self.entry(id);
+            assert!(!e.abandoned, "an abandoned peer is not read");
+            if let Some(ev) = e.inbox.pop_front() {
+                return ev;
+            }
+            assert!(
+                e.process.is_some(),
+                "peer {id} was read after its Ended, which is its last event"
+            );
+            self.turn(true);
+        }
+    }
+
+    /// The next event of any peer, each peer with an event served in turn; None when the pump holds no peer
+    /// that can have one.
+    pub(crate) fn next_any(&mut self) -> Option<(u64, PeerEvent)> {
+        loop {
+            let after = self.peers.range(self.last_served.wrapping_add(1)..);
+            let before = self.peers.range(..=self.last_served);
+            let ready = after
+                .chain(before)
+                .find(|(_, e)| !e.inbox.is_empty())
+                .map(|(&id, _)| id);
+            if let Some(id) = ready {
+                self.last_served = id;
+                let ev = self.entry(id).inbox.pop_front().expect("found non-empty");
+                return Some((id, ev));
+            }
+            if !self
+                .peers
+                .values()
+                .any(|e| !e.abandoned && e.process.is_some())
+            {
+                return None;
+            }
+            self.turn(true);
+        }
+    }
+
+    /// Serves every peer once without waiting.
+    pub(crate) fn poll(&mut self) {
+        self.turn(false);
+    }
+
+    pub(crate) fn forget(&mut self, id: u64) {
+        let e = self.entry(id);
+        assert!(
+            e.process.is_none(),
+            "peer {id} is forgotten only after its Ended"
+        );
+        self.peers.remove(&id);
+    }
+}
