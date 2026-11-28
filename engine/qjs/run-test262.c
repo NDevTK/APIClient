@@ -688,8 +688,6 @@ static JSValue js_detachArrayBuffer(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-static JSValue fork_preempt_eval(JSContext *ctx, const char *buf, size_t buf_len,
-                                 const char *filename, int eval_flags);
 static JSValue fork_preempt_run_program(JSContext *ctx, const char *buf, size_t buf_len,
                                         const char *filename, int eval_flags);
 
@@ -708,8 +706,10 @@ static JSValue js_evalScript_262(JSContext *ctx, JSValueConst this_val,
        run their assertions inside it), so running it off the flow machinery meant its loops preempted in a C
        activation with no flow base and the whole annexB tree aborted. It is a NESTED flow: the outer flow is
        suspended in this C frame while the host pumps the inner one to its completion, which is the host
-       boundary a synchronous eval API requires, not a second scheduler inside the engine. */
-    ret = fork_preempt_eval(ctx, str, len, "<evalScript>", JS_EVAL_TYPE_GLOBAL);
+       boundary a synchronous eval API requires, not a second scheduler inside the engine. It runs under the
+       hooks the outer run armed: the caller is test code, so a flow's code stands, and an engine-wide hook
+       installed there is one no flow's delta captures (js_hook_install_check refuses it). */
+    ret = fork_preempt_run_program(ctx, str, len, "<evalScript>", JS_EVAL_TYPE_GLOBAL);
     JS_FreeCString(ctx, str);
     return ret;
 }
