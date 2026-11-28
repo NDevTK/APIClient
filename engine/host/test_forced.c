@@ -2820,6 +2820,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/uspreckey.h"
 #include "fixture/msglang.h"
 #include "fixture/fpaselect.h"
+#include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
 #include "fixture/fileparseworker.h"
 #include "fixture/workererror.h"
@@ -3820,6 +3821,7 @@ TF_DOCS[] = {
     { "uspreckey", HTML_USPRECKEY },
     { "msglang", HTML_MSGLANG },
     { "fpaselect", HTML_FPASELECT },
+    { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },
     { "fileparse-worker", HTML_FILEPARSE_WORKER },
     { "fileparse-worker-copy", HTML_FILEPARSE_WORKER_COPY },
@@ -33336,6 +33338,22 @@ TF_UNIT void probes_msglang(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `uasticky` document (fixture/uasticky.h): a Window this engine activated answers HTML §6.4.1's
+   has sticky activation true after the clock became unknown, and no world reads it false. */
+TF_UNIT void probes_uasticky(const char *js, Probe *tab, int *n) {
+    const char *s_why = NULL; int s_tt = 1;
+    fold_row(&s_tt, &s_why, param_value_is(js, "/api/uas-read", "sticky", "true"),
+             "NOT REACHED: no /api/uas-read?sticky=true record, so no arm read hasBeenActive after the picker "
+             "settled and the clock became unknown");
+    fold_row(&s_tt, &s_why, !param_value_is(js, "/api/uas-read", "sticky", "false"),
+             "HTML §6.4.1: a /api/uas-read?sticky=false record: a world read has sticky activation false for a "
+             "Window whose activation notification steps this engine performed");
+    const Probe rows[] = {
+        { "ua-sticky-after-notify", s_tt, "/api/uas-read", SESS_EXPLORE, s_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `fpaselect` document (fixture/fpaselect.h): the prompt's filter over the record's unknown suffix
    takes the world where it equals the saved file's `.txt`, which the page then reads back, and the world where
    no key or suffix admits the file. */
@@ -39480,6 +39498,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_uspreckey);
     PROBES_DOC(probes_msglang);
     PROBES_DOC(probes_fpaselect);
+    PROBES_DOC(probes_uasticky);
     PROBES_DOC(probes_fileparse_drop);
     PROBES_DOC(probes_fileparse_worker);
     PROBES_DOC(probes_fileparse_worker_copy);
