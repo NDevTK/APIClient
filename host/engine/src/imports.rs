@@ -223,6 +223,22 @@ fn gmtime_js(mut caller: Caller<'_, Host>, t: i64, tm_at: i64) -> i32 {
     0
 }
 
+/// WASI environ_sizes_get over the instance's process environment, which is empty: the engine takes every
+/// environment value it reads (the locale, the time zone, navigator's fields) from its pins and the ABI, so no
+/// variable of the host's own process reaches it. emscripten's libc asks it once to build `environ`; a count and
+/// a size are size_t, 8 bytes under Memory64. environ_get then has nothing to write.
+fn environ_sizes_get(mut caller: Caller<'_, Host>, count_at: i64, size_at: i64) -> i32 {
+    let mem = memory(&mut caller);
+    for (at, what) in [
+        (count_at, "environ_sizes_get's count"),
+        (size_at, "environ_sizes_get's size"),
+    ] {
+        guest_range_mut(mem.data_mut(&mut caller), addr(at, what), 8, what)
+            .copy_from_slice(&0u64.to_le_bytes());
+    }
+    0
+}
+
 /// emscripten's emscripten_return_address (src/lib/libstack_trace.js), which `__builtin_return_address(level)`
 /// lowers to: the call site in the frame `level + 1` below the importing function, as a code offset into the
 /// module, which is what the glue's convertFrameToPC answers from a stack trace. 0 where no such frame is on the
@@ -253,6 +269,9 @@ const PLATFORM_ROOM: &str = "rl_platform_room_js is unbuilt: build the host's an
                              native ram_limit reads, and state it through rl_platform_room_stated";
 const SPILL: &str =
     "the spill tier's imports are unbuilt: build the host's disk store for the spill tier";
+const LOCALTIME: &str = "_localtime_js was asked: a C caller read the operating system's local time, which the \
+                         engine answers from INTL_SYSTEM_TIME_ZONE and never from the host (ICU's default zone is \
+                         adopted in intl_host_init before any service opens)";
 const TZSET: &str = "_tzset_js is unbuilt: build the host's local time zone answer (offsets and names) the glue \
                      reads from Date in Chrome";
 
@@ -377,6 +396,23 @@ pub fn define(l: &mut Linker<Host>) {
         "emscripten_return_address",
     );
     define_or_die(l.func_wrap(ENV, "_gmtime_js", gmtime_js), ENV, "_gmtime_js");
+    define_or_die(
+        l.func_wrap(ENV, "_localtime_js", |_: i64, _: i64| {
+            unbuilt::<i32>(LOCALTIME)
+        }),
+        ENV,
+        "_localtime_js",
+    );
+    define_or_die(
+        l.func_wrap(WASI, "environ_sizes_get", environ_sizes_get),
+        WASI,
+        "environ_sizes_get",
+    );
+    define_or_die(
+        l.func_wrap(WASI, "environ_get", |_: i64, _: i64| 0i32),
+        WASI,
+        "environ_get",
+    );
     define_or_die(
         l.func_wrap(ENV, "emscripten_resize_heap", resize_heap),
         ENV,
