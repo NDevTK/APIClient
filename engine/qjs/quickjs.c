@@ -70769,19 +70769,20 @@ static int get_label_pos(JSFunctionDef *s, int label)
 
 /* convert global variable accesses to local variables or closure
    variables when necessary */
-/* Ends pass 2 over `s` with its output `bc_out` holding everything before `pos`: the input from `pos` on is
-   copied through unchanged, so every atom has exactly one owner and the definition's teardown releases them. */
-static void resolve_variables_abandon(JSFunctionDef *s, DynBuf *bc_out, int pos)
+/* Ends pass 2 over `s` with its output `bc_out` holding everything before `pos`: each atom is released from the
+   one buffer that owns it (the output, or the input from `pos` on) and both are freed, so the abandon asks the
+   allocator for nothing and the definition's teardown finds empty bytecode. */
+static void resolve_variables_abandon(JSContext *ctx, JSFunctionDef *s, DynBuf *bc_out, int pos)
 {
-    const uint8_t *bc_buf = s->byte_code.buf;
-    int bc_len = s->byte_code.size, len;
-
-    for (; pos < bc_len; pos += len) {
-        len = opcode_info[bc_buf[pos]].size;
-        dbuf_put(bc_out, bc_buf + pos, len);
-    }
+    DCHECKF(!s->use_short_opcodes && pos >= 0 && pos <= (int)s->byte_code.size,
+            "pass 2 abandoned at byte %d of its %zu-byte input, short opcodes %d; pass 2 reads long opcodes "
+            "within its input", pos, s->byte_code.size, (int)s->use_short_opcodes);
+    free_bytecode_atoms(ctx->rt, bc_out->buf, bc_out->size, false);
+    dbuf_free(bc_out);
+    js_dbuf_init(ctx, bc_out);
+    free_bytecode_atoms(ctx->rt, s->byte_code.buf + pos, s->byte_code.size - pos, false);
     dbuf_free(&s->byte_code);
-    s->byte_code = *bc_out;
+    js_dbuf_init(ctx, &s->byte_code);
 }
 
 /* Pass 2: resolves every scope-addressed variable access to its storage, expands scope entry and exit, and
@@ -71231,7 +71232,8 @@ static __exception int resolve_variables(JSContext *ctx, JSFunctionDef *s, JSCod
     return 0;
  fail:
     cg->begun = false;
-    resolve_variables_abandon(s, &bc_out, pos);
+    resolve_variables_abandon(ctx, s, &bc_out, pos);
+    js_dbuf_init(ctx, &cg->out);
     return -1;
 }
 
@@ -72963,8 +72965,7 @@ static void js_codegen_abandon_pass(JSContext *ctx, JSFunctionDef *fd, JSCodegen
     case CG_PASS_VARS:
         if (cg->begun) {
             g_codegen_vars_abandoned++;
-            resolve_variables_abandon(fd, &cg->out, cg->pos);
-            js_dbuf_init(ctx, &cg->out);
+            resolve_variables_abandon(ctx, fd, &cg->out, cg->pos);
         }
         break;
     case CG_PASS_LABELS:
