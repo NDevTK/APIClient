@@ -27169,14 +27169,14 @@ static inline JSTrampBodyEntry tramp_body_entry(JSValueConst func) {
 /* Expanded at each operand shape; `first` is tramp_first (-1 plain [f,args] / -2 method [this,f,args]). Falls
    THROUGH (no jump) only for TBE_NONE, which is the caller's "this callee has no body" continuation. */
 #define TRAMP_BODY_DISPATCH(first, tail)                                                              \
-    switch (tramp_body_entry(call_argv[-1])) {                                                        \
+    switch (tramp_body_entry(ir.call_argv[-1])) {                                                        \
     case TBE_NONE:  break;                                                                            \
-    case TBE_PLAIN: tramp_first = (first); tramp_is_tail = (tail); goto do_tramp_call;                 \
-    case TBE_ASYNC: tramp_first = (first); tramp_is_tail = (tail); goto do_async_tramp_call;           \
+    case TBE_PLAIN: ir.tramp_first = (first); ir.tramp_is_tail = (tail); goto do_tramp_call;                 \
+    case TBE_ASYNC: ir.tramp_first = (first); ir.tramp_is_tail = (tail); goto do_async_tramp_call;           \
     case TBE_ASYNC_RESUME:                                                                            \
-                    tramp_first = (first); tramp_is_tail = (tail); goto do_async_resume_tramp;         \
-    case TBE_GEN:   tramp_first = (first); tramp_is_tail = (tail); goto do_generator_create_tramp;     \
-    case TBE_AGEN:  tramp_first = (first); tramp_is_tail = (tail); goto do_agen_create_tramp;          \
+                    ir.tramp_first = (first); ir.tramp_is_tail = (tail); goto do_async_resume_tramp;         \
+    case TBE_GEN:   ir.tramp_first = (first); ir.tramp_is_tail = (tail); goto do_generator_create_tramp;     \
+    case TBE_AGEN:  ir.tramp_first = (first); ir.tramp_is_tail = (tail); goto do_agen_create_tramp;          \
     }
 /* A COROUTINE CREATE keeps do_tramp_call's operand model, because it IS a call: the caller's sp does not move,
    the declared shape is RECORDED on the frame, and the settle drops [first, argc) exactly where a returning
@@ -27186,9 +27186,9 @@ static inline JSTrampBodyEntry tramp_body_entry(JSValueConst func) {
    only thing the create still owes here is the OWNED reshaped list (a bound unwrap, a proxy resolve, a
    sequence's copy), which do_tramp_call also frees itself once async_func_init has dup'd out of it. */
 #define CREATE_RELEASE_OPERANDS() do {                                                       \
-    if (call_args_owned) {                                                                   \
-        free_arg_list(ctx, call_args_owned, call_args_owned_n);                              \
-        call_args_owned = NULL; call_args_owned_n = 0;                                       \
+    if (ir.call_args_owned) {                                                                   \
+        free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);                              \
+        ir.call_args_owned = NULL; ir.call_args_owned_n = 0;                                       \
     }                                                                                        \
 } while (0)
 
@@ -27334,24 +27334,24 @@ static bool tramp_unwrap_iter_next(JSValueConst *piter, JSValueConst *pnext) {
             JSIteratorHelperData *dh_ = JS_VALUE_GET_OBJ(diter)->u.iterator_helper_data;                 \
             dh_->executing = 1; dh_->resume_pc = ITHP_START;                                             \
             dh_->drive_mode = ITH_CONSUME; dh_->consumer = (statep); dh_->consumer_kind = (kindc);        \
-            cont_st = dh_;                                                                                \
+            ir.cont_st = dh_;                                                                                \
             ret_val = JS_UNINITIALIZED;                                                                   \
             goto do_iter_helper_step;                                                                     \
         }                                                                                                 \
         if (tramp_gen_method_magic((dnext), (diter)) == GEN_MAGIC_NEXT) {                                \
-            tramp_cont_state = (statep); tramp_cont_kind = (kindc);                                      \
-            tramp_gen_cont_iter = (diter); tramp_gen_cont_consume = 1;                                   \
-            tramp_gen_cont_arg = JS_IsUninitialized(darg) ? JS_UNDEFINED : (darg);                       \
-            tramp_gen_magic = GEN_MAGIC_NEXT;                                                            \
+            ir.tramp_cont_state = (statep); ir.tramp_cont_kind = (kindc);                                      \
+            ir.tramp_gen_cont_iter = (diter); ir.tramp_gen_cont_consume = 1;                                   \
+            ir.tramp_gen_cont_arg = JS_IsUninitialized(darg) ? JS_UNDEFINED : (darg);                       \
+            ir.tramp_gen_magic = GEN_MAGIC_NEXT;                                                            \
             goto do_generator_tramp;                                                                      \
         }                                                                                                 \
         DCHECK(sp + 3 <= TRAMP_SP_LIMIT(sf),                                                             \
                "iterator .next() drive: operand push exceeds the frame's compiled stack_size");           \
         *sp++ = js_dup(diter);                                                                            \
         *sp++ = js_dup(dnext);                                                                            \
-        call_argv = sp; call_argc = 0; tramp_first = -2; tramp_is_tail = 0;                              \
-        if (!JS_IsUninitialized(darg)) { *sp++ = js_dup(darg); call_argc = 1; }                          \
-        tramp_cont_state = (statep); tramp_cont_kind = (kindc);                                          \
+        ir.call_argv = sp; ir.call_argc = 0; ir.tramp_first = -2; ir.tramp_is_tail = 0;                              \
+        if (!JS_IsUninitialized(darg)) { *sp++ = js_dup(darg); ir.call_argc = 1; }                          \
+        ir.tramp_cont_state = (statep); ir.tramp_cont_kind = (kindc);                                          \
         /* set HERE, not at the site: the three arms above never reach a delivery (a helper re-enters its own    \
            step, a generator settles through do_generator_settle), so a flag raised before them would still be   \
            standing when the machine's NEXT call — a callback — was delivered. */                                \
@@ -28879,12 +28879,12 @@ static void js_call_shape_idle_fail(JSContext *ctx, JSFunctionBytecode *b, uint3
 }
 /* A statement, never an expression — see SP_LEVEL_CHECK above for the defect that rule exists for. */
 #define CALL_SHAPE_IDLE_CHECK() do {                                                            \
-        if (unlikely(call_cargc != -1 || call_args_owned != NULL                                 \
-                     || tramp_cont_kind != CONT_NONE || con_cargc != -1))                        \
+        if (unlikely(ir.call_cargc != -1 || ir.call_args_owned != NULL                                 \
+                     || ir.tramp_cont_kind != CONT_NONE || ir.con_cargc != -1))                        \
             js_call_shape_idle_fail(ctx, b,                                                      \
                                     (uint32_t)(b ? (pc - b->byte_code_buf) : 0),                 \
-                                    call_cargc, call_cfirst, call_args_owned_n,                  \
-                                    (int)tramp_cont_kind, con_cargc);                            \
+                                    ir.call_cargc, ir.call_cfirst, ir.call_args_owned_n,                  \
+                                    (int)ir.tramp_cont_kind, ir.con_cargc);                            \
     } while (0)
 #else
 #define SP_LEVEL_CHECK() do { } while (0)
@@ -28939,6 +28939,304 @@ static void tramp_chain_stamp_base(JSAsyncFunctionState *s);
                    "chain's reference into the other's slot");                                              \
         }                                                                                                    \
     } while (0)
+/* The interpreter's continuation registers: the operands a `goto` hands to a label of JS_CallInternal (a call's
+   shape, a construct or property-operation request, a coroutine drive, a consumer's iterator), set before the
+   jump and read and reset at the label. Each C activation of the interpreter owns one, starting idle.
+   They are kept in memory rather than in locals because a label's operand is live across every dispatch edge
+   of the interpreter loop: as SSA values, every edge into the dispatch carries a copy of each of them, which a
+   wasm backend emits as local moves and a frame slot apiece. */
+static inline void js_keep_in_memory(const void *p)
+{
+    /* The asm takes the address and clobbers memory, so the object escapes: the compiler cannot promote its
+       fields to SSA values, and every access stays a load or store. */
+    __asm__ volatile("" : : "r"(p) : "memory");
+}
+typedef struct JSInterpRegs {
+    int tramp_first; uint8_t tramp_is_tail;            /* set before goto do_tramp_call */
+    JSValue *call_argv; int call_argc;   /* the current call's operands; function-scope so the flow-base entry can
+                                            set up a call-root step base before `restart:` (see FLOW_BASE_STEP_ROOT) */
+    /* constructor trampoline (do_construct_tramp): con_func/con_ntgt/con_args/con_argc + con_from_super are set
+       by OP_call_constructor (new C()) or OP_init_ctor (super()) before the goto. */
+    JSValueConst con_func, con_ntgt;
+    void *con_outer;                                    /* non-NULL = this construct was requested by a state machine; its step receives the object (read+reset in do_construct_tramp) */
+    uint8_t con_outer_kind;                             /* CONT_* of con_outer */
+    /* CONT_* of the requester in cont_st at do_construct_requester_deliver / _abrupt. It names no ownership —
+       the two labels read and reset it in the same breath — which is why it is not con_outer_kind: that one
+       carries a teardown obligation the `exception` label discharges, and a requester already handed to a
+       delivery must not be abandoned a second time. */
+    uint8_t con_deliver_kind;
+    JSValueConst *con_args; int con_argc;
+    /* An ARGUMENT-VECTOR construct: con_args is a malloc'd block this label owns rather than a window onto a
+       frame that outlives the callee. A flattened bound chain is the case that needs it — its arguments come
+       from several bound objects and the caller's stack, so they are contiguous nowhere, and so does an argument
+       LIST (Reflect.construct), which build_arg_list already produces as a block. It also forces the COPY path:
+       the borrow below is sound only for slots someone else frees. ONE ownership rule — the block AND every
+       element belong to it, released with free_arg_list — because two would be a rule to get wrong at each of
+       the label's five exits. */
+    JSValue *con_args_owned;
+    /* the CALLER's operand count, when it differs from the callee's argument count — which it does exactly when
+       the vector supplies more arguments than the call site pushed. -1 = they are the same, the usual case.
+       do_apply_tramp has always kept these apart (ap_cargc vs the array's length); this label conflated them
+       because until a bound chain was flattened here they could not differ. */
+    int con_cargc;
+    uint8_t con_from_super; JSValue con_super_ref;
+    /* 10.1.13 step 2's answer, delivered by CONT_CTOR_PROTO. UNINITIALIZED = the read has not happened yet, which
+       is what makes do_construct_tramp issue it; read+reset there, so a re-entry cannot re-read and a second
+       construct on this frame cannot inherit the first one's prototype. */
+    JSValue con_proto;
+    /* the prototype the promise arm's own suspension delivered, consumed by do_promise_exec_tramp */
+    JSValue pe_proto;
+    /* Promise-executor trampoline (do_promise_exec_tramp): the SAME builtin is reached by two entry shapes, so both
+       set these before the goto — `new Promise(fn)` (OP_call_constructor: operands on the caller stack, popped at
+       finish) and `super(fn)` from a Promise subclass (OP_init_ctor: args are the derived frame's argv, nothing to
+       pop, and the parent-class ref is owned). Hooking only the first would leave `new (class extends Promise)`
+       driving its executor to completion — the same builtin suspending on one path and not the other. */
+    JSValueConst pe_ntgt, pe_executor;
+    int pe_cfirst, pe_cargc; JSValue pe_super_ref;
+    void *pe_outer; uint8_t pe_outer_kind;                      /* the machine that requested this Construct, if any */
+    JSValueConst smc_ntgt, smc_items;                                 /* new Map/Set(iterable): the two
+                                                                        entry shapes, ctor and super() */
+    int smc_cfirst, smc_cargc; JSValue smc_super_ref;
+    void *smc_outer; uint8_t smc_outer_kind;                      /* the machine that requested this Construct, if any */
+    JSValue pe_executor_own;                  /* owned executor for the Reflect.construct spelling */
+    /* The heap argument LIST a spread / .apply shape built, handed to whichever consumer arm runs so the state
+       can own it for the whole consume. NULL = the arguments are caller operands. */
+    JSValue *smc_args_own; int smc_args_own_n;
+    JSValue *tac_args_own; int tac_args_own_n;
+    JSPromiseExec *pexec_finish_state;          /* set by whichever dispatch shape reaches do_promise_exec_finish */
+    JSPromiseTry *ptry_finish_state;            /* set by the CONT_PROMISE_TRY return that reaches do_promise_try_finish */
+    /* apply/spread trampoline (do_apply_tramp): set by the .apply method call or the OP_apply spread before goto.
+       ap_cfirst/ap_cargc parameterize do_return's operand cleanup for the two operand shapes. */
+    JSValueConst ap_func, ap_this, ap_array;
+    int ap_cfirst, ap_cargc;
+    /* 7.3.19's answer, delivered by CONT_ARG_LIST. ap_list_n < 0 = the list has not been built yet, which is
+       what makes do_apply_tramp issue the sequence; read+reset there, so a second apply on this frame cannot
+       inherit the first one's arguments. */
+    JSValue *ap_list; int ap_list_n;
+    /* A continuation-holding builtin's state is handed to the callback frame that do_tramp_call pushes, so its
+       do_return re-enters that builtin's step instead of returning to bytecode. */
+    void *tramp_cont_state, *cont_st;
+    /* the operands do_cont_deliver reads: WHO asked for a call result, in WHAT shape, and whether the requester
+       was itself in tail position. A returning bytecode frame fills them from its TrampFrame; a coroutine create
+       requested by a call fills them from the requester it took at its own label. */
+    /* the coroutine-create requester a gen/agen unwind took off its frame, discharged AFTER the pop because a
+       keyed property operation's teardown is a label that unwinds through the restored caller stack. */
+    void *gen_unwind_seq_req; uint8_t gen_unwind_seq_kind;
+    void *dlv_cs; uint8_t dlv_ck;
+    int dlv_cfirst, dlv_cargc, dlv_forof; uint8_t dlv_itail;
+    uint8_t tramp_cont_kind;
+    int tramp_gen_magic;                                /* set before goto do_generator_tramp */
+    /* ASYNC-GENERATOR DRIVE (do_agen_drive_tramp/_enter/_finish). tramp_agen_magic is the request kind, set before
+       the goto. The other four carry the drive ACROSS the pre/enter/settle loop, and are live only between one of
+       those labels and the frame push that follows it — the frame is what holds the drive while the body runs, so
+       a nested `ag.next()` inside the body cannot observe them. */
+    int tramp_agen_magic;
+    /* §27.10.5.3 Await's completion KIND, read by the async-generator await resume — 0 = onFulfilled,
+       1 = onRejected. Set before the goto, like tramp_agen_magic, and read+reset once at the label. */
+    uint8_t tramp_agen_reject;
+    void *agen_cont; uint8_t agen_ck;                     /* where the drive's settlement promise is delivered */
+    JSAsyncGeneratorData *agen_s;                       /* the machine being driven */
+    JSValue agen_prom;                                  /* its settlement promise: the drive's synchronous result */
+    JSValue agen_hold;                                  /* the generator object, held across the body run */
+    JSObject *gp_ta_site;                               /* the typed array a keyed write's coercion belongs to,
+                                                           resolved by ta_atom_write_needs_toprim (borrowed) */
+    JSValue agen_await_val;                             /* the value do_agen_await_ret_start awaits (owned) */
+    uint8_t agen_await_is_await;                        /* 0 = 27.9.3.9 AsyncGeneratorAwaitReturn, 1 = 27.10.5.3 Await */
+    JSValue agen_settle_fn;                             /* §27.9.3.5 AsyncGeneratorCompleteStep's Call, handed out by the pump: */
+    JSValue agen_settle_val;                            /* the capability's resolving function and the completion (both owned) */
+    uint8_t agen_settle_after;                          /* 0 = finish the drive after it, 1 = ask the pump again */
+    JSValue *agen_caller_sp;                            /* the caller's sp with the drive's operands already freed */
+    uint8_t agen_tail;                                  /* `return ag.next()`: the promise IS the caller's return */
+    void *tramp_step_outer;                             /* non-NULL = the step about to be pushed delivers its result to this machine's step, not to the operand stack (read+reset in do_step_tramp) */
+    uint8_t tramp_step_outer_kind;
+    /* The work position at the dispatch of an opcode whose unknown key js_key_partition forks over, which the
+       clone re-runs from. Function scope because the key's ToPrimitive resumes below the opcode's own block; an
+       unknown is its own primitive (do_toprim_step), so no opcode runs between the dispatch and the read. */
+    uint64_t key_op_at;
+    int tp_slot;                                        /* do_toprim_tramp inputs. OPERAND mode: the operand's offset from sp, plus tp_op_byte and a tp_resume_at naming where to continue. MACHINE mode: tp_outer is set and the primitive is delivered to that step instead. */
+    int tp_hint;
+    const uint8_t *tp_op_byte;
+    int tp_resume_at;                                   /* TPR_*: where an operand coercion continues; 0 = the legacy retry */
+    JSValueConst tp_value;                              /* MACHINE mode: the value to coerce (borrowed) */
+    void *tp_outer;
+    JSValueConst gp_obj;                                /* do_getprop_tramp inputs: the receiver, the key, WHICH */
+    JSAtom gp_atom;                                     /* keyed operation ([[Get]]/[[HasProperty]]/[[Set]]), and */
+    uint8_t gp_op;                                      /* the result is delivered to. */
+    JSValueConst gp_recv;                               /* [[Get]]/[[Set]] receiver; UNINITIALIZED = the object itself. read+reset at do_getprop_tramp */
+    int gp_no_throw;                                    /* 1 = a [[Set]]/[[Delete]] yields its boolean instead of throwing on false. read+reset there */
+    JSDescFacts *gp_desc_out;                           /* non-NULL = a GP_GETOWNPROP answers into that record, not with the descriptor object. read+reset there */
+    int gp_al_phase;                                    /* WHICH coercion algorithm do_array_len_start builds: 10.4.2.4's `length` pair or 10.4.5.16's single TypedArray element one. read+reset there */
+    int forof_unpack_off;                               /* do_forof_unpack's inputs: the enum_rec's offset from sp, */
+    uint8_t forof_unpack_mode;                          /* and which placement the pair takes */
+    uint8_t forof_enumrec_wrap;                         /* do_forof_enumrec's input: `for await`'s SYNC branch, whose
+                                                           acquired iterator gets the async-from-sync wrap before
+                                                           the enum_rec is built. read+reset there. */
+    uint8_t itercall_noarg;                             /* do_itercall_have_method's input: the flags&2 form. The
+                                                           read that produced the method cannot re-derive it (the
+                                                           opcode byte is long gone), so the GET's KIND carries it
+                                                           across the suspension and each delivery hands it here. */
+    JSValueConst gp_val;                                /* GP_SET / GP_DEFINE: the value to write (borrowed from the machine) */
+    /* GP_DEFINE's remaining descriptor fields. The request expressed only CreateDataProperty's shape — a data
+       descriptor with all three attributes true — hardcoded at THREE sites (the in-place define, the trap's
+       descriptor object, and the invariant that runs on the trap's result). Object.defineProperty needs an
+       arbitrary one, so the shape became operands: a machine that wants CreateDataProperty says so by leaving
+       these at their defaults, which is what step code 10 does. read+reset at do_getprop_tramp. */
+    JSValueConst gp_getter, gp_setter;
+    int gp_dflags;
+    JSTrapGet *gp_trapst;                               /* set ONLY between a trap read's delivery and the operation's next exit: the
+                                                           operation it belongs to, holding the method and re-supplying the request's
+                                                           operands. It never spans a suspension — the exits free it — which is why the
+                                                           operands can be borrowed from it. */
+    void *gp_outer;
+    uint8_t gp_outer_kind;
+    void *cd_outer;                                     /* do_cont_dispatch: the sequence awaiting the call's result */
+    uint8_t cd_outer_kind;
+    uint8_t tp_outer_kind;
+    /* NewPromiseCapability in flight: the ctor to construct, the machine waiting, and the [promise, resolve,
+       reject] the delivery hands it. Registers rather than a state field because the request is issued and
+       consumed at one point each, exactly like the consume-acquire's. */
+    JSObject *tramp_px;          /* tramp_proto_proxy's answer, consumed by the request it is found for */
+    JSValueConst tramp_cap_ctor;
+    void *tramp_cap_outer; uint8_t tramp_cap_kind;
+    JSValue tramp_cap_promise;
+    /* the PromiseHook's parent for the capability being requested (OWNED), UNDEFINED when there is none */
+    JSValue tramp_cap_parent;
+    JSValue tramp_cap_funcs[2];
+    uint8_t tramp_forawait_wrap;                        /* the acquire about to run is `for await`'s SYNC branch: its iterator gets CreateAsyncFromSyncIterator before the enum_rec */
+    int tramp_cont_forof;                               /* CONT_FOROF_NEXT: the enum_rec stack offset for the .next() drive about to be pushed. Rides the frame's forof_off (read+reset in do_tramp_call) so no per-iteration heap state is allocated for what is one int. */
+    int tramp_gen_iternext;                             /* 1 = OP_iterator_next drive (yield* / destructuring): iterator at sp[-4], arg at sp[-1], result OBJECT replaces sp[-1] */
+    int tramp_gen_close;                                /* 1 = OP_iterator_close drive (.return() on an unconsumed generator iterator at sp[-1]): body runs finally on the tramp, result DISCARDED */
+    int tramp_gen_close_exc;                            /* 1 = the close is happening DURING exception unwind (JS_IteratorClose(iter,true)): after the finally runs, restore the in-flight exception and continue unwinding (goto exception), never overwrite it */
+    JSValueConst tramp_gen_close_slot_gen;                    /* close mode: the generator to close comes from the ctx->pending_close_iters drain (an IfAbruptCloseIterator deferral), NOT sp[-1]; caller_sp stays put (nothing on the stack). read+reset in do_generator_tramp */
+    JSValue tramp_gen_close_deliver;                     /* close-then-deliver (helper .return()): after the source generator closes, PUSH this pre-built {value,done:true} as the helper.return() result instead of discarding. read+reset in do_generator_tramp */
+    JSValue tramp_iter_getiter;                         /* the @@iterator method the recognition probed (owned, callable); do_consume_acquire_iterator CALLS it to get the iterator */
+    JSValueConst tramp_consume_iterable;                /* the iterable being consumed — the `this` of the @@iterator call */
+    void *tramp_consume_state;                          /* the consumer state awaiting the iterator (JSIterConsume / JSPromiseAll) */
+    uint8_t tramp_consume_kind;                         /* CONT_* of tramp_consume_state: CONT_ITER_CONSUME / CONT_PROMISE_ALL */
+    JSValue tramp_consume_acquired;                     /* the acquired iterator handed to do_consume_deliver_iterator (JS_EXCEPTION if GetIterator threw) */
+    int tramp_afs_mode;                                 /* which entry opcode is entering do_async_from_sync_tramp (AFS_DELIVER_*): it decides where the wrapper is on the stack and where its promise goes. read+reset there */
+    int tramp_afs_magic;                                /* AFS_DELIVER_ITERCALL: which of the wrapper's methods is running (GEN_MAGIC_RETURN / GEN_MAGIC_THROW). read+reset in do_async_from_sync_tramp */
+    int tramp_afs_noarg;                                /* AFS_DELIVER_ITERCALL: 1 = the NO-ARGUMENT form (OP_iterator_call flags&2, yield*'s return() delegation) — forward nothing to syncGen.return/throw. read+reset there */
+    int tramp_gen_cont_consume;                         /* 1 = this do_generator_tramp drive is a CONSUMER (Array.from / Promise.all) driving a generator held in the consumer state; caller_sp stays put; the direct-mode settle re-enters the consumer's step (by cont_kind) instead of pushing the result */
+    JSValueConst tramp_gen_cont_iter;                   /* the generator the consumer step wants driven (set before goto do_generator_tramp) */
+    JSValueConst tramp_gen_cont_arg;                    /* the RESUME arg a consumer drive forwards to gen.next(v) (async-from-sync .next(v)); UNDEFINED for Array.from/Promise.all. read+reset in do_generator_tramp so it never leaks to the next drive */
+    int smc_magic;                                      /* new Set(gen)/new Map(gen) recognition: 0 = Map, MAGIC_SET = Set (read at OP_call_constructor, consumed by do_setmap_consume_tramp) */
+    int ta_classid;                                     /* new TypedArray(gen) recognition: the TA class (read at the construct dispatch, consumed by do_ta_consume_tramp) */
+    /* do_ta_consume_tramp's OPERAND SHAPE, set by whichever site jumps to it — the arm never reads the stack, so
+       one arm serves `new TA(x)` (operands on the caller stack), `TA.from(x)` (a method call) and `super(x)` from
+       a subclass (the derived frame's argv, nothing on the stack to pop). Written out per site, the arm would drift
+       the way OP_init_ctor's partial copy of this chain already had: it knew Map/Set and String but not
+       TypedArray, so `class S extends Int8Array {}` reached the C entry. */
+    JSValueConst *tac_args; int tac_argc, tac_cfirst, tac_cargc;
+    void *tac_outer; uint8_t tac_outer_kind;                      /* the machine that requested this Construct, if any */
+    /* The CALL shape's operand-pop count and heap argument list, the mirror of con_cargc / con_args_owned on the
+       construct side. An .apply / spread CALL pushes the fixed [f, thisArg, array] triple and takes its arguments
+       from the array, so the count it pops is NOT call_argc. -1 / NULL = the arguments ARE the operands. Both are
+       CONSUMED by whichever arm runs: leaving either set makes the next call on this frame pop the wrong count. */
+    int call_cargc;
+    int call_pop, call_first_r;           /* scratch for TAKE_CALL_SHAPE */
+    int call_cfirst;       /* the operand FIRST that goes with call_cargc */
+    /* the RECEIVER for the consumer chain, resolved from the operand shape once: a plain -1 call has no receiver
+       operand, and reading call_argv[-2] there is reading past the arguments. */
+    JSValueConst crecv;
+    JSValue *call_args_owned; int call_args_owned_n;
+    JSValueConst tac_ntgt;
+    JSValue tac_super_ref;                  /* the super() entry's owned parent-class ref; the state frees it */
+    uint8_t setop_kind;                                 /* s.union/symmetricDifference recognition: SETOP_* (consumed by do_setop_consume_tramp) */
+    uint8_t groupby_kind;                               /* Object.groupBy / Map.groupBy: GROUPBY_* (consumed by do_groupby_consume_tramp) */
+    uint8_t icons_sink;                                 /* which builtin do_iter_consume_tramp is serving: ITERCONS_FROM (Array.from) or ITERCONS_SUMPRECISE (Math.sumPrecise) */
+    /* APPLY-mode body entry: f.apply(this,arr) / Reflect.apply(f,this,arr) / f(...spread). The args come from the
+       ARRAY into the callee's OWN frame (never the caller stack, whose compiled size the array length could
+       overflow), so the body-entry labels take them from here instead of from call_argv. Shared by ALL THREE
+       coroutine entries (do_async_tramp_call / do_generator_create_tramp / do_agen_create_tramp): it was
+       generator-only (`gc_apply_*`), which is why `agen(...spread)` and `asyncFn.apply(o,a)` had no route and fell
+       to js_call_*_function's drive-to-completion. NULL argv = not in apply mode. */
+    JSValueConst tramp_apply_func;
+    JSValueConst tramp_apply_this;
+    JSValue *tramp_apply_argv;
+    uint32_t tramp_apply_argc;
+    uint8_t iterterm_kind;                              /* Iterator.prototype terminal recognition: ITERTERM_* (consumed by do_iterterm_tramp) */
+    int ta_from;                                        /* 1 = TypedArray.from(gen) (OP_call_method): new_target is this_val at call_argv[-2], not call_argv[-1] */
+    int pa_magic;                                       /* Promise.all/allSettled(gen) recognition: the PROMISE_MAGIC (read at OP_call_method, consumed by do_promise_all_consume_tramp) */
+    int pa_keyed;                                       /* …and which SOURCE: the iterator protocol, or allKeyed's own-key walk */
+} JSInterpRegs;
+/* The registers with no request in flight. */
+#define JS_INTERP_REGS_IDLE {                                                      \
+    .tramp_first = -1,                                                             \
+    .con_func = JS_UNDEFINED,                                                      \
+    .con_ntgt = JS_UNDEFINED,                                                      \
+    .con_outer_kind = CONT_NONE,                                                   \
+    .con_deliver_kind = CONT_NONE,                                                 \
+    .con_cargc = -1,                                                               \
+    .con_super_ref = JS_UNDEFINED,                                                 \
+    .con_proto = JS_UNINITIALIZED,                                                 \
+    .pe_proto = JS_UNINITIALIZED,                                                  \
+    .pe_ntgt = JS_UNDEFINED,                                                       \
+    .pe_executor = JS_UNDEFINED,                                                   \
+    .pe_super_ref = JS_UNDEFINED,                                                  \
+    .pe_outer_kind = CONT_NONE,                                                    \
+    .smc_ntgt = JS_UNDEFINED,                                                      \
+    .smc_items = JS_UNDEFINED,                                                     \
+    .smc_cfirst = -2,                                                              \
+    .smc_super_ref = JS_UNDEFINED,                                                 \
+    .smc_outer_kind = CONT_NONE,                                                   \
+    .pe_executor_own = JS_UNDEFINED,                                               \
+    .ap_func = JS_UNDEFINED,                                                       \
+    .ap_this = JS_UNDEFINED,                                                       \
+    .ap_array = JS_UNDEFINED,                                                      \
+    .ap_cfirst = -2,                                                               \
+    .ap_list_n = -1,                                                               \
+    .gen_unwind_seq_kind = CONT_NONE,                                              \
+    .dlv_ck = CONT_NONE,                                                           \
+    .tramp_cont_kind = CONT_NONE,                                                  \
+    .agen_ck = CONT_NONE,                                                          \
+    .agen_prom = JS_UNDEFINED,                                                     \
+    .agen_hold = JS_UNDEFINED,                                                     \
+    .agen_await_val = JS_UNDEFINED,                                                \
+    .agen_settle_fn = JS_UNDEFINED,                                                \
+    .agen_settle_val = JS_UNDEFINED,                                               \
+    .tramp_step_outer_kind = CONT_NONE,                                            \
+    .tp_hint = HINT_NONE,                                                          \
+    .tp_value = JS_UNDEFINED,                                                      \
+    .gp_obj = JS_UNDEFINED,                                                        \
+    .gp_atom = JS_ATOM_NULL,                                                       \
+    .gp_op = GP_GET,                                                               \
+    .gp_recv = JS_UNINITIALIZED,                                                   \
+    .gp_al_phase = AL_UINT32,                                                      \
+    .forof_unpack_mode = FOU_FOROF,                                                \
+    .gp_val = JS_UNDEFINED,                                                        \
+    .gp_getter = JS_UNDEFINED,                                                     \
+    .gp_setter = JS_UNDEFINED,                                                     \
+    .gp_dflags = JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE \
+               | JS_PROP_HAS_CONFIGURABLE | JS_PROP_C_W_E,                         \
+    .gp_outer_kind = CONT_NONE,                                                    \
+    .cd_outer_kind = CONT_NONE,                                                    \
+    .tp_outer_kind = CONT_NONE,                                                    \
+    .tramp_cap_ctor = JS_UNDEFINED,                                                \
+    .tramp_cap_kind = CONT_NONE,                                                   \
+    .tramp_cap_promise = JS_UNDEFINED,                                             \
+    .tramp_cap_parent = JS_UNDEFINED,                                              \
+    .tramp_cap_funcs = { JS_UNDEFINED, JS_UNDEFINED },                             \
+    .tramp_gen_close_slot_gen = JS_UNINITIALIZED,                                  \
+    .tramp_gen_close_deliver = JS_UNINITIALIZED,                                   \
+    .tramp_iter_getiter = JS_UNDEFINED,                                            \
+    .tramp_consume_iterable = JS_UNDEFINED,                                        \
+    .tramp_consume_acquired = JS_UNDEFINED,                                        \
+    .tramp_afs_mode = AFS_DELIVER_CALL,                                            \
+    .tramp_afs_magic = GEN_MAGIC_NEXT,                                             \
+    .tramp_gen_cont_iter = JS_UNDEFINED,                                           \
+    .tramp_gen_cont_arg = JS_UNDEFINED,                                            \
+    .tac_cfirst = -2,                                                              \
+    .tac_cargc = -1,                                                               \
+    .tac_outer_kind = CONT_NONE,                                                   \
+    .call_cargc = -1,                                                              \
+    .crecv = JS_UNDEFINED,                                                         \
+    .tac_ntgt = JS_UNDEFINED,                                                      \
+    .tac_super_ref = JS_UNDEFINED,                                                 \
+    .icons_sink = ITERCONS_FROM,                                                   \
+    .tramp_apply_func = JS_UNDEFINED,                                              \
+    .tramp_apply_this = JS_UNDEFINED                                               \
+}
 static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                JSValueConst this_obj, JSValueConst new_target,
                                int argc, JSValueConst *argv, int flags)
@@ -28954,230 +29252,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     JSVarRef **var_refs;
     size_t alloca_size;
     TrampFrame *tf_top = NULL;         /* heap stack of trampolined NORMAL callees (this activation's base = C stack) */
-    int tramp_first = -1; uint8_t tramp_is_tail = 0;   /* set before goto do_tramp_call */
-    JSValue *call_argv; int call_argc;   /* the current call's operands; function-scope so the flow-base entry can
-                                            set up a call-root step base before `restart:` (see FLOW_BASE_STEP_ROOT) */
-    /* THE CALL OPCODE'S OWN ADDRESS, so a call can be a SUSPEND POINT. A straight-line program offers neither
-       of the points that existed — no loop back-edge, and once its decisions are pinned no fork — so a page's
-       top-level bundle ran seconds at a time with the scheduler unable to park it (measured: 5084 ms with 4
-       points offered, all in the first instants). Calls are where such a program spends itself.
-       Parking at the opcode's START is what makes it sound: nothing has been consumed, the operands sit on the
-       stack exactly as the opcode expects, so the resume re-executes the call from scratch — the shape the
-       OP_if fork snapshot already uses when it captures with the condition still on the stack. */
-    /* constructor trampoline (do_construct_tramp): con_func/con_ntgt/con_args/con_argc + con_from_super are set
-       by OP_call_constructor (new C()) or OP_init_ctor (super()) before the goto. */
-    JSValueConst con_func = JS_UNDEFINED, con_ntgt = JS_UNDEFINED;
-    void *con_outer = NULL;                             /* non-NULL = this construct was requested by a state machine; its step receives the object (read+reset in do_construct_tramp) */
-    uint8_t con_outer_kind = CONT_NONE;                 /* CONT_* of con_outer */
-    /* CONT_* of the requester in cont_st at do_construct_requester_deliver / _abrupt. It names no ownership —
-       the two labels read and reset it in the same breath — which is why it is not con_outer_kind: that one
-       carries a teardown obligation the `exception` label discharges, and a requester already handed to a
-       delivery must not be abandoned a second time. */
-    uint8_t con_deliver_kind = CONT_NONE;
-    JSValueConst *con_args = NULL; int con_argc = 0;
-    /* An ARGUMENT-VECTOR construct: con_args is a malloc'd block this label owns rather than a window onto a
-       frame that outlives the callee. A flattened bound chain is the case that needs it — its arguments come
-       from several bound objects and the caller's stack, so they are contiguous nowhere, and so does an argument
-       LIST (Reflect.construct), which build_arg_list already produces as a block. It also forces the COPY path:
-       the borrow below is sound only for slots someone else frees. ONE ownership rule — the block AND every
-       element belong to it, released with free_arg_list — because two would be a rule to get wrong at each of
-       the label's five exits. */
-    JSValue *con_args_owned = NULL;
-    /* the CALLER's operand count, when it differs from the callee's argument count — which it does exactly when
-       the vector supplies more arguments than the call site pushed. -1 = they are the same, the usual case.
-       do_apply_tramp has always kept these apart (ap_cargc vs the array's length); this label conflated them
-       because until a bound chain was flattened here they could not differ. */
-    int con_cargc = -1;
-    uint8_t con_from_super = 0; JSValue con_super_ref = JS_UNDEFINED;
-    /* 10.1.13 step 2's answer, delivered by CONT_CTOR_PROTO. UNINITIALIZED = the read has not happened yet, which
-       is what makes do_construct_tramp issue it; read+reset there, so a re-entry cannot re-read and a second
-       construct on this frame cannot inherit the first one's prototype. */
-    JSValue con_proto = JS_UNINITIALIZED;
-    /* the prototype the promise arm's own suspension delivered, consumed by do_promise_exec_tramp */
-    JSValue pe_proto = JS_UNINITIALIZED;
-    /* Promise-executor trampoline (do_promise_exec_tramp): the SAME builtin is reached by two entry shapes, so both
-       set these before the goto — `new Promise(fn)` (OP_call_constructor: operands on the caller stack, popped at
-       finish) and `super(fn)` from a Promise subclass (OP_init_ctor: args are the derived frame's argv, nothing to
-       pop, and the parent-class ref is owned). Hooking only the first would leave `new (class extends Promise)`
-       driving its executor to completion — the same builtin suspending on one path and not the other. */
-    JSValueConst pe_ntgt = JS_UNDEFINED, pe_executor = JS_UNDEFINED;
-    int pe_cfirst = 0, pe_cargc = 0; JSValue pe_super_ref = JS_UNDEFINED;
-    void *pe_outer = NULL; uint8_t pe_outer_kind = CONT_NONE;   /* the machine that requested this Construct, if any */
-    JSValueConst smc_ntgt = JS_UNDEFINED, smc_items = JS_UNDEFINED;   /* new Map/Set(iterable): the two
-                                                                        entry shapes, ctor and super() */
-    int smc_cfirst = -2, smc_cargc = 0; JSValue smc_super_ref = JS_UNDEFINED;
-    void *smc_outer = NULL; uint8_t smc_outer_kind = CONT_NONE;   /* the machine that requested this Construct, if any */
-    JSValue pe_executor_own = JS_UNDEFINED;   /* owned executor for the Reflect.construct spelling */
-    /* The heap argument LIST a spread / .apply shape built, handed to whichever consumer arm runs so the state
-       can own it for the whole consume. NULL = the arguments are caller operands. */
-    JSValue *smc_args_own = NULL; int smc_args_own_n = 0;
-    JSValue *tac_args_own = NULL; int tac_args_own_n = 0;
-    JSPromiseExec *pexec_finish_state = NULL;   /* set by whichever dispatch shape reaches do_promise_exec_finish */
-    JSPromiseTry *ptry_finish_state = NULL;     /* set by the CONT_PROMISE_TRY return that reaches do_promise_try_finish */
-    uint8_t rerep_direct = 0;                           /* 1 = re[@@replace](str,fn) shape, 0 = str.replace(re,fn) */
-    int srep_is_all = 0;                                /* str.replace vs replaceAll (the builtin's magic), read at OP_call_method */
-    /* apply/spread trampoline (do_apply_tramp): set by the .apply method call or the OP_apply spread before goto.
-       ap_cfirst/ap_cargc parameterize do_return's operand cleanup for the two operand shapes. */
-    JSValueConst ap_func = JS_UNDEFINED, ap_this = JS_UNDEFINED, ap_array = JS_UNDEFINED;
-    int ap_cfirst = -2, ap_cargc = 0;
-    /* 7.3.19's answer, delivered by CONT_ARG_LIST. ap_list_n < 0 = the list has not been built yet, which is
-       what makes do_apply_tramp issue the sequence; read+reset there, so a second apply on this frame cannot
-       inherit the first one's arguments. */
-    JSValue *ap_list = NULL; int ap_list_n = -1;
-    /* A continuation-holding builtin's state is handed to the callback frame that do_tramp_call pushes, so its
-       do_return re-enters that builtin's step instead of returning to bytecode. */
-    void *tramp_cont_state = NULL, *cont_st = NULL;
-    /* the operands do_cont_deliver reads: WHO asked for a call result, in WHAT shape, and whether the requester
-       was itself in tail position. A returning bytecode frame fills them from its TrampFrame; a coroutine create
-       requested by a call fills them from the requester it took at its own label. */
-    /* the coroutine-create requester a gen/agen unwind took off its frame, discharged AFTER the pop because a
-       keyed property operation's teardown is a label that unwinds through the restored caller stack. */
-    void *gen_unwind_seq_req = NULL; uint8_t gen_unwind_seq_kind = CONT_NONE;
-    void *dlv_cs = NULL; uint8_t dlv_ck = CONT_NONE;
-    int dlv_cfirst = 0, dlv_cargc = 0, dlv_forof = 0; uint8_t dlv_itail = 0;
-    uint8_t tramp_cont_kind = CONT_NONE;
-    int tramp_gen_magic = 0;                            /* set before goto do_generator_tramp */
-    /* ASYNC-GENERATOR DRIVE (do_agen_drive_tramp/_enter/_finish). tramp_agen_magic is the request kind, set before
-       the goto. The other four carry the drive ACROSS the pre/enter/settle loop, and are live only between one of
-       those labels and the frame push that follows it — the frame is what holds the drive while the body runs, so
-       a nested `ag.next()` inside the body cannot observe them. */
-    int tramp_agen_magic = 0;
-    /* §27.10.5.3 Await's completion KIND, read by the async-generator await resume — 0 = onFulfilled,
-       1 = onRejected. Set before the goto, like tramp_agen_magic, and read+reset once at the label. */
-    uint8_t tramp_agen_reject = 0;
-    void *agen_cont = NULL; uint8_t agen_ck = CONT_NONE;  /* where the drive's settlement promise is delivered */
-    JSAsyncGeneratorData *agen_s = NULL;                /* the machine being driven */
-    JSValue agen_prom = JS_UNDEFINED;                   /* its settlement promise: the drive's synchronous result */
-    JSValue agen_hold = JS_UNDEFINED;                   /* the generator object, held across the body run */
-    JSObject *gp_ta_site = NULL;                        /* the typed array a keyed write's coercion belongs to,
-                                                           resolved by ta_atom_write_needs_toprim (borrowed) */
-    JSValue agen_await_val = JS_UNDEFINED;              /* the value do_agen_await_ret_start awaits (owned) */
-    uint8_t agen_await_is_await = 0;                    /* 0 = 27.9.3.9 AsyncGeneratorAwaitReturn, 1 = 27.10.5.3 Await */
-    JSValue agen_settle_fn = JS_UNDEFINED;              /* §27.9.3.5 AsyncGeneratorCompleteStep's Call, handed out by the pump: */
-    JSValue agen_settle_val = JS_UNDEFINED;             /* the capability's resolving function and the completion (both owned) */
-    uint8_t agen_settle_after = 0;                      /* 0 = finish the drive after it, 1 = ask the pump again */
-    JSValue *agen_caller_sp = NULL;                     /* the caller's sp with the drive's operands already freed */
-    uint8_t agen_tail = 0;                              /* `return ag.next()`: the promise IS the caller's return */
-    void *tramp_step_outer = NULL;                      /* non-NULL = the step about to be pushed delivers its result to this machine's step, not to the operand stack (read+reset in do_step_tramp) */
-    uint8_t tramp_step_outer_kind = CONT_NONE;
-    /* The work position at the dispatch of an opcode whose unknown key js_key_partition forks over, which the
-       clone re-runs from. Function scope because the key's ToPrimitive resumes below the opcode's own block; an
-       unknown is its own primitive (do_toprim_step), so no opcode runs between the dispatch and the read. */
-    uint64_t key_op_at = 0;
-    int tp_slot = 0;                                    /* do_toprim_tramp inputs. OPERAND mode: the operand's offset from sp, plus tp_op_byte and a tp_resume_at naming where to continue. MACHINE mode: tp_outer is set and the primitive is delivered to that step instead. */
-    int tp_hint = HINT_NONE;
-    const uint8_t *tp_op_byte = NULL;
-    int tp_resume_at = 0;                               /* TPR_*: where an operand coercion continues; 0 = the legacy retry */
-    JSValueConst tp_value = JS_UNDEFINED;               /* MACHINE mode: the value to coerce (borrowed) */
-    void *tp_outer = NULL;
-    JSValueConst gp_obj = JS_UNDEFINED;                 /* do_getprop_tramp inputs: the receiver, the key, WHICH */
-    JSAtom gp_atom = JS_ATOM_NULL;                      /* keyed operation ([[Get]]/[[HasProperty]]/[[Set]]), and */
-    uint8_t gp_op = GP_GET;                             /* the result is delivered to. */
-    JSValueConst gp_recv = JS_UNINITIALIZED;            /* [[Get]]/[[Set]] receiver; UNINITIALIZED = the object itself. read+reset at do_getprop_tramp */
-    int gp_no_throw = 0;                                /* 1 = a [[Set]]/[[Delete]] yields its boolean instead of throwing on false. read+reset there */
-    JSDescFacts *gp_desc_out = NULL;                    /* non-NULL = a GP_GETOWNPROP answers into that record, not with the descriptor object. read+reset there */
-    int gp_al_phase = AL_UINT32;                        /* WHICH coercion algorithm do_array_len_start builds: 10.4.2.4's `length` pair or 10.4.5.16's single TypedArray element one. read+reset there */
-    int forof_unpack_off = 0;                           /* do_forof_unpack's inputs: the enum_rec's offset from sp, */
-    uint8_t forof_unpack_mode = FOU_FOROF;              /* and which placement the pair takes */
-    uint8_t forof_enumrec_wrap = 0;                     /* do_forof_enumrec's input: `for await`'s SYNC branch, whose
-                                                           acquired iterator gets the async-from-sync wrap before
-                                                           the enum_rec is built. read+reset there. */
-    uint8_t itercall_noarg = 0;                         /* do_itercall_have_method's input: the flags&2 form. The
-                                                           read that produced the method cannot re-derive it (the
-                                                           opcode byte is long gone), so the GET's KIND carries it
-                                                           across the suspension and each delivery hands it here. */
-    JSValueConst gp_val = JS_UNDEFINED;                 /* GP_SET / GP_DEFINE: the value to write (borrowed from the machine) */
-    /* GP_DEFINE's remaining descriptor fields. The request expressed only CreateDataProperty's shape — a data
-       descriptor with all three attributes true — hardcoded at THREE sites (the in-place define, the trap's
-       descriptor object, and the invariant that runs on the trap's result). Object.defineProperty needs an
-       arbitrary one, so the shape became operands: a machine that wants CreateDataProperty says so by leaving
-       these at their defaults, which is what step code 10 does. read+reset at do_getprop_tramp. */
-    JSValueConst gp_getter = JS_UNDEFINED, gp_setter = JS_UNDEFINED;
-    int gp_dflags = JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE
-                  | JS_PROP_HAS_CONFIGURABLE | JS_PROP_C_W_E;
-    JSTrapGet *gp_trapst = NULL;                        /* set ONLY between a trap read's delivery and the operation's next exit: the
-                                                           operation it belongs to, holding the method and re-supplying the request's
-                                                           operands. It never spans a suspension — the exits free it — which is why the
-                                                           operands can be borrowed from it. */
-    void *gp_outer = NULL;
-    uint8_t gp_outer_kind = CONT_NONE;
-    void *cd_outer = NULL;                              /* do_cont_dispatch: the sequence awaiting the call's result */
-    uint8_t cd_outer_kind = CONT_NONE;
-    uint8_t tp_outer_kind = CONT_NONE;
-    /* NewPromiseCapability in flight: the ctor to construct, the machine waiting, and the [promise, resolve,
-       reject] the delivery hands it. Registers rather than a state field because the request is issued and
-       consumed at one point each, exactly like the consume-acquire's. */
-    JSObject *tramp_px = NULL;   /* tramp_proto_proxy's answer, consumed by the request it is found for */
-    JSValueConst tramp_cap_ctor = JS_UNDEFINED;
-    void *tramp_cap_outer = NULL; uint8_t tramp_cap_kind = CONT_NONE;
-    JSValue tramp_cap_promise = JS_UNDEFINED;
-    /* the PromiseHook's parent for the capability being requested (OWNED), UNDEFINED when there is none */
-    JSValue tramp_cap_parent = JS_UNDEFINED;
-    JSValue tramp_cap_funcs[2] = { JS_UNDEFINED, JS_UNDEFINED };
-    uint8_t tramp_forawait_wrap = 0;                    /* the acquire about to run is `for await`'s SYNC branch: its iterator gets CreateAsyncFromSyncIterator before the enum_rec */
-    int tramp_cont_forof = 0;                           /* CONT_FOROF_NEXT: the enum_rec stack offset for the .next() drive about to be pushed. Rides the frame's forof_off (read+reset in do_tramp_call) so no per-iteration heap state is allocated for what is one int. */
-    int tramp_gen_iternext = 0;                         /* 1 = OP_iterator_next drive (yield* / destructuring): iterator at sp[-4], arg at sp[-1], result OBJECT replaces sp[-1] */
-    int tramp_gen_close = 0;                            /* 1 = OP_iterator_close drive (.return() on an unconsumed generator iterator at sp[-1]): body runs finally on the tramp, result DISCARDED */
-    int tramp_gen_close_exc = 0;                        /* 1 = the close is happening DURING exception unwind (JS_IteratorClose(iter,true)): after the finally runs, restore the in-flight exception and continue unwinding (goto exception), never overwrite it */
-    JSValueConst tramp_gen_close_slot_gen = JS_UNINITIALIZED; /* close mode: the generator to close comes from the ctx->pending_close_iters drain (an IfAbruptCloseIterator deferral), NOT sp[-1]; caller_sp stays put (nothing on the stack). read+reset in do_generator_tramp */
-    JSValue tramp_gen_close_deliver = JS_UNINITIALIZED;  /* close-then-deliver (helper .return()): after the source generator closes, PUSH this pre-built {value,done:true} as the helper.return() result instead of discarding. read+reset in do_generator_tramp */
-    JSValue tramp_iter_getiter = JS_UNDEFINED;          /* the @@iterator method the recognition probed (owned, callable); do_consume_acquire_iterator CALLS it to get the iterator */
-    JSValueConst tramp_consume_iterable = JS_UNDEFINED; /* the iterable being consumed — the `this` of the @@iterator call */
-    void *tramp_consume_state = NULL;                   /* the consumer state awaiting the iterator (JSIterConsume / JSPromiseAll) */
-    uint8_t tramp_consume_kind = 0;                     /* CONT_* of tramp_consume_state: CONT_ITER_CONSUME / CONT_PROMISE_ALL */
-    JSValue tramp_consume_acquired = JS_UNDEFINED;      /* the acquired iterator handed to do_consume_deliver_iterator (JS_EXCEPTION if GetIterator threw) */
-    int tramp_afs_mode = AFS_DELIVER_CALL;              /* which entry opcode is entering do_async_from_sync_tramp (AFS_DELIVER_*): it decides where the wrapper is on the stack and where its promise goes. read+reset there */
-    int tramp_afs_magic = GEN_MAGIC_NEXT;               /* AFS_DELIVER_ITERCALL: which of the wrapper's methods is running (GEN_MAGIC_RETURN / GEN_MAGIC_THROW). read+reset in do_async_from_sync_tramp */
-    int tramp_afs_noarg = 0;                            /* AFS_DELIVER_ITERCALL: 1 = the NO-ARGUMENT form (OP_iterator_call flags&2, yield*'s return() delegation) — forward nothing to syncGen.return/throw. read+reset there */
-    int tramp_gen_cont_consume = 0;                     /* 1 = this do_generator_tramp drive is a CONSUMER (Array.from / Promise.all) driving a generator held in the consumer state; caller_sp stays put; the direct-mode settle re-enters the consumer's step (by cont_kind) instead of pushing the result */
-    JSValueConst tramp_gen_cont_iter = JS_UNDEFINED;    /* the generator the consumer step wants driven (set before goto do_generator_tramp) */
-    JSValueConst tramp_gen_cont_arg = JS_UNDEFINED;     /* the RESUME arg a consumer drive forwards to gen.next(v) (async-from-sync .next(v)); UNDEFINED for Array.from/Promise.all. read+reset in do_generator_tramp so it never leaks to the next drive */
-    int smc_magic = 0;                                  /* new Set(gen)/new Map(gen) recognition: 0 = Map, MAGIC_SET = Set (read at OP_call_constructor, consumed by do_setmap_consume_tramp) */
-    int ta_classid = 0;                                 /* new TypedArray(gen) recognition: the TA class (read at the construct dispatch, consumed by do_ta_consume_tramp) */
-    /* do_ta_consume_tramp's OPERAND SHAPE, set by whichever site jumps to it — the arm never reads the stack, so
-       one arm serves `new TA(x)` (operands on the caller stack), `TA.from(x)` (a method call) and `super(x)` from
-       a subclass (the derived frame's argv, nothing on the stack to pop). Written out per site, the arm would drift
-       the way OP_init_ctor's partial copy of this chain already had: it knew Map/Set and String but not
-       TypedArray, so `class S extends Int8Array {}` reached the C entry. */
-    JSValueConst *tac_args = NULL; int tac_argc = 0, tac_cfirst = -2, tac_cargc = -1;
-    void *tac_outer = NULL; uint8_t tac_outer_kind = CONT_NONE;   /* the machine that requested this Construct, if any */
-    /* The CALL shape's operand-pop count and heap argument list, the mirror of con_cargc / con_args_owned on the
-       construct side. An .apply / spread CALL pushes the fixed [f, thisArg, array] triple and takes its arguments
-       from the array, so the count it pops is NOT call_argc. -1 / NULL = the arguments ARE the operands. Both are
-       CONSUMED by whichever arm runs: leaving either set makes the next call on this frame pop the wrong count. */
-    int call_cargc = -1;
+    JSInterpRegs ir = JS_INTERP_REGS_IDLE;
 /* READ-AND-CONSUME, at the point of use. A derived-once variable carried across the arms goes stale the moment
    one arm forwards to another that does not record a shape (a bound bytecode target), and the next call on this
    frame then pops the previous one's count — the construct side's con_cargc lost a day to exactly that. Written
    as a macro so "resolve it" and "consume it" cannot be separated. */
-    int call_pop = 0, call_first_r = 0;   /* scratch for TAKE_CALL_SHAPE */
-    int call_cfirst = 0;   /* the operand FIRST that goes with call_cargc */
-    /* the RECEIVER for the consumer chain, resolved from the operand shape once: a plain -1 call has no receiver
-       operand, and reading call_argv[-2] there is reading past the arguments. */
-    JSValueConst crecv = JS_UNDEFINED;
 /* It resolves a PAIR because a rewrite changes tramp_first: .apply, the spread and the bound flattening all move
    the callee and receiver into a heap list (method layout, tramp_first -2) while the CALLER's operands keep
    whatever shape they were pushed in. Resolving only the count left the first wrong by one slot. */
-#define TAKE_CALL_SHAPE() (call_first_r = (call_cargc >= 0) ? call_cfirst : tramp_first, \
-                           call_pop     = (call_cargc >= 0) ? call_cargc  : call_argc,   \
-                           call_cargc = -1)
-#define TAKE_CALL_POP()   (TAKE_CALL_SHAPE(), call_pop)
-    JSValue *call_args_owned = NULL; int call_args_owned_n = 0;
-    JSValueConst tac_ntgt = JS_UNDEFINED;
-    JSValue tac_super_ref = JS_UNDEFINED;   /* the super() entry's owned parent-class ref; the state frees it */
-    uint8_t setop_kind = 0;                             /* s.union/symmetricDifference recognition: SETOP_* (consumed by do_setop_consume_tramp) */
-    uint8_t groupby_kind = 0;                           /* Object.groupBy / Map.groupBy: GROUPBY_* (consumed by do_groupby_consume_tramp) */
-    uint8_t icons_sink = ITERCONS_FROM;                 /* which builtin do_iter_consume_tramp is serving: ITERCONS_FROM (Array.from) or ITERCONS_SUMPRECISE (Math.sumPrecise) */
-    /* APPLY-mode body entry: f.apply(this,arr) / Reflect.apply(f,this,arr) / f(...spread). The args come from the
-       ARRAY into the callee's OWN frame (never the caller stack, whose compiled size the array length could
-       overflow), so the body-entry labels take them from here instead of from call_argv. Shared by ALL THREE
-       coroutine entries (do_async_tramp_call / do_generator_create_tramp / do_agen_create_tramp): it was
-       generator-only (`gc_apply_*`), which is why `agen(...spread)` and `asyncFn.apply(o,a)` had no route and fell
-       to js_call_*_function's drive-to-completion. NULL argv = not in apply mode. */
-    JSValueConst tramp_apply_func = JS_UNDEFINED;
-    JSValueConst tramp_apply_this = JS_UNDEFINED;
-    JSValue *tramp_apply_argv = NULL;
-    uint32_t tramp_apply_argc = 0;
+#define TAKE_CALL_SHAPE() (ir.call_first_r = (ir.call_cargc >= 0) ? ir.call_cfirst : ir.tramp_first, \
+                           ir.call_pop     = (ir.call_cargc >= 0) ? ir.call_cargc  : ir.call_argc,   \
+                           ir.call_cargc = -1)
+#define TAKE_CALL_POP()   (TAKE_CALL_SHAPE(), ir.call_pop)
     /* Drop the vector + LEAVE apply mode. Every body entry calls this the moment async_func_init returns (which
        dups func/this/args), success or failure — a later release leaks the whole argument list on a throwing
        create, and a missed reset would silently feed this call's args to the NEXT create. */
@@ -29185,12 +29271,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        base — its own RESULT slot, since do_return lands the trap's one value where `this` sat — and a different set
        of operands to release first, but the placement is identical, so it lives here once. */
     #define TRAMP_APPLY_RELEASE() do {                                                   \
-        for (uint32_t ar_ = 0; ar_ < tramp_apply_argc; ar_++) JS_FreeValue(ctx, tramp_apply_argv[ar_]); \
-        js_free(ctx, tramp_apply_argv);                                                  \
-        tramp_apply_argv = NULL; tramp_apply_argc = 0;                                   \
-        tramp_apply_func = JS_UNDEFINED; tramp_apply_this = JS_UNDEFINED;                \
+        for (uint32_t ar_ = 0; ar_ < ir.tramp_apply_argc; ar_++) JS_FreeValue(ctx, ir.tramp_apply_argv[ar_]); \
+        js_free(ctx, ir.tramp_apply_argv);                                                  \
+        ir.tramp_apply_argv = NULL; ir.tramp_apply_argc = 0;                                   \
+        ir.tramp_apply_func = JS_UNDEFINED; ir.tramp_apply_this = JS_UNDEFINED;                \
     } while (0)
-
 /* A consume machine's operand shape AND its requester, in one place, because they are one decision. A CALL that
    came from a SEQUENCE (a step machine's request) carries its operands in the sequence's OWN buffer and names the
    sequence in tramp_cont_state — so the consume owes its result to that machine, not to a caller stack it does
@@ -29198,19 +29283,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
    without it `Reflect.apply(Array.from, null, [gen])` had the sequence consumed by the machine's first .next()
    drive and pushed its array onto a stack belonging to someone else. */
 #define CONSUME_ADOPT_SHAPE(st_) do {                                                   \
-    void *cq_ = (tramp_cont_kind == CONT_STEP) ? tramp_cont_state : NULL;               \
+    void *cq_ = (ir.tramp_cont_kind == CONT_STEP) ? ir.tramp_cont_state : NULL;               \
     TAKE_CALL_SHAPE();                                                                  \
     (st_)->outer = cq_; (st_)->outer_kind = cq_ ? CONT_STEP : CONT_NONE;                \
-    (st_)->orig_cfirst  = cq_ ? 0 : call_first_r;                                       \
-    (st_)->orig_cargc   = cq_ ? 0 : call_pop;                                           \
-    (st_)->orig_is_tail = cq_ ? 0 : tramp_is_tail;                                      \
-    if (cq_) { tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE; }                  \
+    (st_)->orig_cfirst  = cq_ ? 0 : ir.call_first_r;                                       \
+    (st_)->orig_cargc   = cq_ ? 0 : ir.call_pop;                                           \
+    (st_)->orig_is_tail = cq_ ? 0 : ir.tramp_is_tail;                                      \
+    if (cq_) { ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE; }                  \
 } while (0)
-    uint8_t iterterm_kind = 0;                          /* Iterator.prototype terminal recognition: ITERTERM_* (consumed by do_iterterm_tramp) */
-    int ta_from = 0;                                    /* 1 = TypedArray.from(gen) (OP_call_method): new_target is this_val at call_argv[-2], not call_argv[-1] */
-    int pa_magic = 0;                                   /* Promise.all/allSettled(gen) recognition: the PROMISE_MAGIC (read at OP_call_method, consumed by do_promise_all_consume_tramp) */
-    int pa_keyed = 0;                                   /* …and which SOURCE: the iterator protocol, or allKeyed's own-key walk */
     JSAsyncFunctionState *gen_state = NULL;   /* the generator/async base state IF this activation is preemptible */
+    js_keep_in_memory(&ir);
 
 #ifdef ENABLE_DUMPS // JS_DUMP_BYTECODE_STEP
 #define DUMP_BYTECODE_OR_DONT(pc) \
@@ -29319,8 +29401,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 sf->prev_frame = rt->current_stack_frame;
                 rt->current_stack_frame = sf;
                 gen_state = s;
-                call_argc = sf->arg_count; call_argv = sp - call_argc;
-                tramp_first = -2; tramp_is_tail = 1;
+                ir.call_argc = sf->arg_count; ir.call_argv = sp - ir.call_argc;
+                ir.tramp_first = -2; ir.tramp_is_tail = 1;
                 /* the CONVERGENCE POINT, not do_step_tramp: a call root's callee is whatever the capability
                    holds — a step-machine closure (a Promise reaction), a native resolving function, a subclass's
                    BYTECODE resolve, a bound or proxied one. Asking the kind here is the same question every
@@ -29398,11 +29480,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                "a flow resumed into a parked keyed property operation with a completion already "
                                "live in the runtime — the exception slot is shared, so this one belongs to "
                                "another flow");
-                        gp_obj = pk->obj; gp_atom = pk->atom; gp_op = pk->op; gp_val = pk->val;
-                        gp_recv = pk->recv; gp_no_throw = pk->no_throw; gp_desc_out = pk->desc_out;
-                        gp_getter = pk->getter; gp_setter = pk->setter; gp_dflags = pk->dflags;
-                        gp_outer = pk->outer; gp_outer_kind = pk->outer_kind;
-                        gp_trapst = pk;
+                        ir.gp_obj = pk->obj; ir.gp_atom = pk->atom; ir.gp_op = pk->op; ir.gp_val = pk->val;
+                        ir.gp_recv = pk->recv; ir.gp_no_throw = pk->no_throw; ir.gp_desc_out = pk->desc_out;
+                        ir.gp_getter = pk->getter; ir.gp_setter = pk->setter; ir.gp_dflags = pk->dflags;
+                        ir.gp_outer = pk->outer; ir.gp_outer_kind = pk->outer_kind;
+                        ir.gp_trapst = pk;
                         goto do_getprop_run;
                     }
                     if (ykind == CONT_ARRAY_LEN_YIELD) {
@@ -29424,7 +29506,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                "an Array-length ANCHOR resumed in a CONCRETE phase — this frame is only ever "
                                "built by the unknown-input chain, so a concrete phase means some other "
                                "suspension borrowed the anchor and its coercion is about to be skipped");
-                        cont_st = ystt;
+                        ir.cont_st = ystt;
                         goto do_array_len_step;
                     }
                     if (ykind == CONT_ARG_LIST_YIELD) {
@@ -29443,10 +29525,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                "chain's — this frame is only ever built by that chain, so any other phase "
                                "means some other suspension borrowed the anchor and a `length` read, its "
                                "coercion or an element read is about to be skipped");
-                        cont_st = ystt;
+                        ir.cont_st = ystt;
                         goto do_arg_list_step;
                     }
-                    cont_st = ystt;
+                    ir.cont_st = ystt;
                     /* WHAT THE DRIVER OWED IT, TAKEN BACK — the delivery it parked holding and the completion
                        that was live in the context then. This is what makes the resume byte-identical: the
                        machine re-enters at the call site that parked on its request, with that request's answer
@@ -29844,7 +29926,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
                 obj = sp[-1];
                 js_get_value_base(ctx, obj);
-                if (unlikely((tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
+                if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     /* `x.length` is the SAME [[Get]] as `x.f`, and this opcode had no route for it at all: a
                        Proxy anywhere on the chain reached js_proxy_get from JS_GetPropertyInternal with no flow
                        base, which is what `new Proxy(new Proxy(t, {}), {}).length` aborted on. One keyed entry,
@@ -29855,10 +29937,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(!ok)) { JS_ThrowOutOfMemory(ctx); goto exception; }
                     CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 1; ok->push = 1;
                     ok->op = (uint8_t)opcode;
-                    gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px); gp_atom = ok->atom;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                    gp_recv = obj; gp_no_throw = 0;   /* the RECEIVER stays the original base */
-                    gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                    ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                    ir.gp_recv = obj; ir.gp_no_throw = 0;   /* the RECEIVER stays the original base */
+                    ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                     goto do_getprop_tramp;
                 }
                 if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
@@ -29901,8 +29983,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JSObject *g = tramp_accessor_getter(ctx, sp[-1], atom);
                         if (g) {   /* a bytecode `get length()` -> 0-arg method call on THIS chain */
                             *sp++ = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));   /* stack: [receiver][getter] */
-                            call_argv = sp; call_argc = 0;
-                            tramp_first = -2; tramp_is_tail = 0;
+                            ir.call_argv = sp; ir.call_argc = 0;
+                            ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             goto do_generic_callee;
                         }
                     }
@@ -30191,44 +30273,44 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CASE(OP_call1):
         CASE(OP_call2):
         CASE(OP_call3):
-            call_argc = opcode - OP_call0;
+            ir.call_argc = opcode - OP_call0;
             goto has_call_argc;
         CASE(OP_call):
         CASE(OP_tail_call):
             {
-                call_argc = get_u16(pc);
+                ir.call_argc = get_u16(pc);
                 pc += 2;
                 goto has_call_argc;
             has_call_argc:
                 CALL_YIELD_REQUEST();
-                call_argv = sp - call_argc;
+                ir.call_argv = sp - ir.call_argc;
                 sf->cur_pc = pc;
                 TRAMP_BODY_DISPATCH(-1, opcode == OP_tail_call);   /* f() with a bytecode body -> that body on THIS chain */
                 /* the BOUND-function reshape is asked at do_generic_callee, which this opcode converges on: a bound
                    function has no bytecode body of its own, so every call shape reaches that one point. Asking it
                    here instead is what left `o.m()` (a bound method) driving its target to completion while
                    `m()` parked — the OP_call_method chain never grew the copy. */
-                tramp_first = -1; tramp_is_tail = (opcode == OP_tail_call);
+                ir.tramp_first = -1; ir.tramp_is_tail = (opcode == OP_tail_call);
                 goto do_consumer_dispatch;
             }
             BREAK;
         CASE(OP_call_constructor):
             {
-                call_argc = get_u16(pc);
+                ir.call_argc = get_u16(pc);
                 pc += 2;
                 CALL_YIELD_REQUEST();
-                call_argv = sp - call_argc;
+                ir.call_argv = sp - ir.call_argc;
                 sf->cur_pc = pc;
-                con_func = call_argv[-2]; con_ntgt = call_argv[-1];
-                con_args = vc(call_argv); con_argc = call_argc;
-                con_from_super = 0; con_super_ref = JS_UNDEFINED;
-                tramp_first = -2; tramp_is_tail = 0;
+                ir.con_func = ir.call_argv[-2]; ir.con_ntgt = ir.call_argv[-1];
+                ir.con_args = vc(ir.call_argv); ir.con_argc = ir.call_argc;
+                ir.con_from_super = 0; ir.con_super_ref = JS_UNDEFINED;
+                ir.tramp_first = -2; ir.tramp_is_tail = 0;
                 goto do_construct_dispatch;
             }
         CASE(OP_call_method):
         CASE(OP_tail_call_method):
             {
-                call_argc = get_u16(pc);
+                ir.call_argc = get_u16(pc);
                 pc += 2;
             has_method_call_argc:
                 CALL_YIELD_REQUEST();
@@ -30238,18 +30320,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    the iterable consumers and finally do_generic_callee, and a second site that reimplements part of
                    it is one builtin answering differently depending on which opcode called it — a bound dispose
                    method drove its target to completion for exactly that reason. */
-                call_argv = sp - call_argc;
+                ir.call_argv = sp - ir.call_argc;
                 sf->cur_pc = pc;
                 TRAMP_BODY_DISPATCH(-2, opcode == OP_tail_call_method);   /* o.m() with a bytecode body -> that body here */
                 /* the iterable-consuming builtins (Array.from / Object.fromEntries / Iterator.from / it.* / s.union /
                    TypedArray.from / Promise.all|allSettled|any|race) are recognized in ONE place, do_consumer_dispatch,
                    which this opcode's convergence (goto do_generic_callee below) passes through — see that label. */
-                if (tramp_is_function_call(call_argv[-1]) ||   /* f.call(thisArg,...) -> reslice + dispatch f here */
-                    tramp_concolic_example_is(ctx, call_argv[-1], tramp_is_function_call)) {
-                    tramp_is_tail = (opcode == OP_tail_call_method); goto do_forward_call;
+                if (tramp_is_function_call(ir.call_argv[-1]) ||   /* f.call(thisArg,...) -> reslice + dispatch f here */
+                    tramp_concolic_example_is(ctx, ir.call_argv[-1], tramp_is_function_call)) {
+                    ir.tramp_is_tail = (opcode == OP_tail_call_method); goto do_forward_call;
                 }
-                if (tramp_is_function_apply(call_argv[-1]) ||   /* target kind is NOT a call-site question */
-                    tramp_concolic_example_is(ctx, call_argv[-1], tramp_is_function_apply)) {
+                if (tramp_is_function_apply(ir.call_argv[-1]) ||   /* target kind is NOT a call-site question */
+                    tramp_concolic_example_is(ctx, ir.call_argv[-1], tramp_is_function_apply)) {
                     /* only when arr is undefined/null (0 args) or an object (array-like); a primitive arr is
                        19.2.3.1 step 2's TypeError, which the opcode's residue below raises in spec order.
                        THIS ROUTE IS THE INTENDED DESIGN, not a debt: `.apply` is CALL-SITE-RESOLVED, so the
@@ -30260,7 +30342,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        so an array-like whose `length` or element getter loops now suspends here exactly as it does
                        in the machine, and the two spellings no longer differ. A comment that keeps advertising a
                        fixed defect sends the next reader to delete the wrong thing. */
-                    JSValueConst aa = (call_argc >= 2) ? call_argv[1] : JS_UNDEFINED;
+                    JSValueConst aa = (ir.call_argc >= 2) ? ir.call_argv[1] : JS_UNDEFINED;
                     int atag = JS_VALUE_GET_TAG(aa);
                     if (atag == JS_TAG_UNDEFINED || atag == JS_TAG_NULL || atag == JS_TAG_OBJECT) {
                         /* 20.2.3.1 step 1, BEFORE step 3's CreateListFromArrayLike. The step machine that answers
@@ -30268,12 +30350,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            so the same call read `argArray.length` — the page's getter — for a target that was
                            never callable. The spread below has no such step (ArgumentListEvaluation precedes
                            EvaluateCall's IsCallable), which is why this lives here and not at the shared label. */
-                        if (check_function(ctx, call_argv[-2]))
+                        if (check_function(ctx, ir.call_argv[-2]))
                             goto exception;
-                        ap_func = call_argv[-2];
-                        ap_this = (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED;
-                        ap_array = aa; ap_cfirst = -2; ap_cargc = call_argc;
-                        tramp_is_tail = (opcode == OP_tail_call_method); goto do_apply_tramp;
+                        ir.ap_func = ir.call_argv[-2];
+                        ir.ap_this = (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED;
+                        ir.ap_array = aa; ir.ap_cfirst = -2; ir.ap_cargc = ir.call_argc;
+                        ir.tramp_is_tail = (opcode == OP_tail_call_method); goto do_apply_tramp;
                     }
                 }
                 /* DELETED: the Reflect.apply trapless-proxy collapse. It read the `apply` trap from C to walk
@@ -30281,17 +30363,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    anyway now: [[Call]] on a proxy is a machine whose trapless arm issues a CALL request against
                    the target, and the driver re-dispatches that at the one convergence point — where the
                    generator, agen and consumer questions are asked. */
-                if (tramp_is_reflect_apply(call_argv[-1]) && call_argc >= 3
-                    && JS_VALUE_GET_TAG(call_argv[2]) == JS_TAG_OBJECT) {   /* Reflect.apply(target, this, argsList) */
+                if (tramp_is_reflect_apply(ir.call_argv[-1]) && ir.call_argc >= 3
+                    && JS_VALUE_GET_TAG(ir.call_argv[2]) == JS_TAG_OBJECT) {   /* Reflect.apply(target, this, argsList) */
                     /* The same call-site resolution as `.apply` above, for the same reason and through the same
                        label — one operand shape apart. It is not the machine's twin: the machine answers the VALUE
                        spelling (a bound Reflect.apply, a callback), this answers the operator, and both read their
                        list through CONT_ARG_LIST. */
-                    if (check_function(ctx, call_argv[0]))   /* 28.1.1 step 1, before step 2's list build */
+                    if (check_function(ctx, ir.call_argv[0]))   /* 28.1.1 step 1, before step 2's list build */
                         goto exception;
-                    ap_func = call_argv[0]; ap_this = call_argv[1]; ap_array = call_argv[2];
-                    ap_cfirst = -2; ap_cargc = call_argc;   /* operands [Reflect, apply, target, this, argsList] */
-                    tramp_is_tail = (opcode == OP_tail_call_method); goto do_apply_tramp;
+                    ir.ap_func = ir.call_argv[0]; ir.ap_this = ir.call_argv[1]; ir.ap_array = ir.call_argv[2];
+                    ir.ap_cfirst = -2; ir.ap_cargc = ir.call_argc;   /* operands [Reflect, apply, target, this, argsList] */
+                    ir.tramp_is_tail = (opcode == OP_tail_call_method); goto do_apply_tramp;
                 }
                 /* DELETED: the two generator-via-APPLY reshapes (`g.next.apply(gen, args)` and
                    `Reflect.apply(g.next, gen, args)`). They were UNREACHABLE: the general `.apply` and
@@ -30301,17 +30383,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    C, which is what made them worth finding: dead code that would run the page's element getters
                    with no flow base if anything ever reached it. They existed because deleting the general routes
                    used to break a generator target; the general routes stayed, so these became residue instead. */
-                tramp_first = -2; tramp_is_tail = (opcode == OP_tail_call_method);
+                ir.tramp_first = -2; ir.tramp_is_tail = (opcode == OP_tail_call_method);
                 goto do_consumer_dispatch;   /* consumers, then fall to do_generic_callee */
             }
             BREAK;
         CASE(OP_array_from):
             {
-                call_argc = get_u16(pc);
+                ir.call_argc = get_u16(pc);
                 pc += 2;
-                call_argv = sp - call_argc;
-                ret_val = JS_NewArrayFrom(ctx, call_argc, call_argv);
-                sp -= call_argc;
+                ir.call_argv = sp - ir.call_argc;
+                ret_val = JS_NewArrayFrom(ctx, ir.call_argc, ir.call_argv);
+                sp -= ir.call_argc;
                 if (unlikely(JS_IsException(ret_val)))
                     goto exception;
                 /* A GRANT OF INJECTION-CHANNEL MEMBERSHIP — the LIST half, and see js_document_container_grant
@@ -30337,9 +30419,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (magic == 0) {   /* target kind is NOT a call-site question */   /* f(...arr) / f.apply-spread, f NORMAL -> body on THIS chain */
                     int atag = JS_VALUE_GET_TAG(sp[-1]);   /* the spread array */
                     if (atag == JS_TAG_UNDEFINED || atag == JS_TAG_NULL || atag == JS_TAG_OBJECT) {
-                        ap_func = sp[-3]; ap_this = sp[-2]; ap_array = sp[-1];
-                        ap_cfirst = -2; ap_cargc = 1;   /* caller_sp=sp; do_return frees [func,this,array]=sp[-3..-1], pushes result */
-                        tramp_is_tail = 0; goto do_apply_tramp;
+                        ir.ap_func = sp[-3]; ir.ap_this = sp[-2]; ir.ap_array = sp[-1];
+                        ir.ap_cfirst = -2; ir.ap_cargc = 1;   /* caller_sp=sp; do_return frees [func,this,array]=sp[-3..-1], pushes result */
+                        ir.tramp_is_tail = 0; goto do_apply_tramp;
                     }
                 }
                 if (magic == 1) {
@@ -30371,7 +30453,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             agl->cfirst = -2; agl->cargc = 1;   /* the caller pushed the triple, not the list */
                             agl->is_tail = 0;
                             sf->cur_pc = pc;
-                            cont_st = agl;
+                            ir.cont_st = agl;
                             goto do_arg_list_step;
                         }
                         if (atag == JS_TAG_OBJECT) {
@@ -30382,12 +30464,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* WHAT the target is stays the dispatch's question, not this site's: asking it here is
                            the per-construct-shape predicate the ratchet bans, and every arm the site failed to
                            name (Map/Set, TypedArray, Promise) is one that keeps reaching its C entry. */
-                        con_func = cf; con_ntgt = cnt;
-                        con_args = (JSValueConst *)atab7; con_argc = (int)alen7; con_args_owned = atab7;
-                        con_cargc = 1;   /* the caller pushed the apply triple, not the list */
-                        con_from_super = 0; con_super_ref = JS_UNDEFINED;
-                        con_outer = NULL; con_outer_kind = CONT_NONE;
-                        tramp_first = -2; tramp_is_tail = 0;
+                        ir.con_func = cf; ir.con_ntgt = cnt;
+                        ir.con_args = (JSValueConst *)atab7; ir.con_argc = (int)alen7; ir.con_args_owned = atab7;
+                        ir.con_cargc = 1;   /* the caller pushed the apply triple, not the list */
+                        ir.con_from_super = 0; ir.con_super_ref = JS_UNDEFINED;
+                        ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
+                        ir.tramp_first = -2; ir.tramp_is_tail = 0;
                         goto do_construct_dispatch;
                     }
                 }
@@ -30413,10 +30495,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         do_tramp_call:
             /* push a HEAP frame for a NORMAL bytecode callee and continue in-place (no C recursion). */
             {
-                JSValueConst nfunc = call_argv[-1];
+                JSValueConst nfunc = ir.call_argv[-1];
                 JSObject *np = JS_VALUE_GET_OBJ(nfunc);
                 JSFunctionBytecode *nb = np->u.func.function_bytecode;
-                int eff_argc = call_argc;
+                int eff_argc = ir.call_argc;
                 /* narg_alloc 0 = BORROW the args in place. That is only sound when the borrowed slots are the
                    caller's operand stack, which the caller frees. A C-builtin CALLBACK borrows from the step
                    state's own cb_args buffer instead, and a callee with a REST parameter builds its rest array
@@ -30424,7 +30506,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    (forEach/map/sort/reduce/find, and not getters, proxy traps, .call or .apply, which borrow from
                    the stack). A callback frame therefore OWNS its arguments. */
                 int narg_alloc = (eff_argc < nb->arg_count) ? nb->arg_count : 0;
-                if ((tramp_cont_kind != CONT_NONE || call_args_owned) && eff_argc > narg_alloc)
+                if ((ir.tramp_cont_kind != CONT_NONE || ir.call_args_owned) && eff_argc > narg_alloc)
                     narg_alloc = eff_argc;
                 size_t asize = sizeof(JSValue) * TRAMP_FRAME_SLOTS(narg_alloc, nb)
                              + sizeof(JSVarRef *) * nb->var_ref_count;
@@ -30443,7 +30525,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ntf->caller_arg_allocated_size = arg_allocated_size;
                 ntf->caller_sp = sp;
                 TAKE_CALL_SHAPE();
-                ntf->call_first = call_first_r; ntf->call_argc = call_pop; ntf->is_tail = tramp_is_tail;
+                ntf->call_first = ir.call_first_r; ntf->call_argc = ir.call_pop; ntf->is_tail = ir.tramp_is_tail;
                 ntf->b = nb; ntf->ctx = nb->realm; ntf->local_buf = nlb;
                 ntf->local_slots = TRAMP_FRAME_SLOTS(narg_alloc, nb);   /* the layout law, applied ONCE, here */
                 nsf = &ntf->sf;
@@ -30456,13 +30538,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    call shape leaves the callee on the caller's operand stack, which owns it for the whole call.
                    So on that one path the frame takes its own reference; borrowing left sf->cur_func dangling
                    for the rest of the call, and the frame rebuild read np->u.func.var_refs out of freed memory. */
-                ntf->owns_func = (call_args_owned != NULL);
+                ntf->owns_func = (ir.call_args_owned != NULL);
                 nsf->cur_func = ntf->owns_func ? js_dup(nfunc) : unsafe_unconst(nfunc);
                 nsf->arg_count = eff_argc;
                 if (narg_alloc) {
                     int n = min_int(eff_argc, narg_alloc);
                     narg_buf = nlb;
-                    for (k = 0; k < n; k++) narg_buf[k] = js_dup(call_argv[k]);
+                    for (k = 0; k < n; k++) narg_buf[k] = js_dup(ir.call_argv[k]);
                     for (; k < narg_alloc; k++) narg_buf[k] = JS_UNDEFINED;
                     nsf->arg_count = narg_alloc;
                 } else {
@@ -30487,8 +30569,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* An empty list borrows nothing: a zero-length view would name the caller's buffer as it
                        stood at the call, which a fork that shares or copies that dormant buffer never repoints
                        (tramp_arg_frame), and the flow graph's writer could not place it. */
-                    narg_buf = (call_args_owned || tramp_cont_kind != CONT_NONE || eff_argc == 0)
-                             ? NULL : (JSValue *)call_argv;   /* else: the caller's stack (borrowed) */
+                    narg_buf = (ir.call_args_owned || ir.tramp_cont_kind != CONT_NONE || eff_argc == 0)
+                             ? NULL : (JSValue *)ir.call_argv;   /* else: the caller's stack (borrowed) */
                     /* THE ASSERT NAMES THE TWO DEREFERENCES, NOT THE FORMULA THAT MAKES THEM SAFE TODAY.
                        `OP_get_arg idx` indexes arg_buf[idx] for idx in [0, arg_count) — the DECLARED parameter
                        count — while OP_rest and both OP_special_object arguments builds index argv[0, argc),
@@ -30512,10 +30594,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    read into a local up here for exactly that reason. The frame BORROWS this receiver
                    (ntf->this_val is JSValueConst and nothing frees it); what keeps it alive is what keeps the
                    callee alive — the caller's own operand, which this call never touches. */
-                this_obj = (tramp_first == -2) ? call_argv[-2] : JS_UNDEFINED;
-                if (call_args_owned) {   /* copied into the callee's own arg_buf above */
-                    free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = NULL; call_args_owned_n = 0;
+                this_obj = (ir.tramp_first == -2) ? ir.call_argv[-2] : JS_UNDEFINED;
+                if (ir.call_args_owned) {   /* copied into the callee's own arg_buf above */
+                    free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 }
                 nvar_buf = nlb + narg_alloc;
                 for (k = 0; k < nb->var_count; k++) nvar_buf[k] = JS_UNDEFINED;
@@ -30537,12 +30619,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* A CONT_STEP continuation means a step machine is driving this call — record the builtin so
                    the frame can name it. Read BEFORE the reset below, which is why it is here and not beside
                    the other frame fields. */
-                if (tramp_cont_kind == CONT_STEP && tramp_cont_state) {
-                    nsf->step_func = ((JSStepHdr *)tramp_cont_state)->func_obj;
-                    nsf->step_this = ((JSStepHdr *)tramp_cont_state)->this_val;
+                if (ir.tramp_cont_kind == CONT_STEP && ir.tramp_cont_state) {
+                    nsf->step_func = ((JSStepHdr *)ir.tramp_cont_state)->func_obj;
+                    nsf->step_this = ((JSStepHdr *)ir.tramp_cont_state)->this_val;
                 }
-                ntf->cont_state = tramp_cont_state; ntf->cont_kind = tramp_cont_kind; tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;   /* NORMAL frame; iter_state set only for an array-iteration callback */
-                ntf->forof_off = tramp_cont_forof; tramp_cont_forof = 0;   /* CONT_FOROF_NEXT's enum_rec offset; 0 (never a valid offset) otherwise */
+                ntf->cont_state = ir.tramp_cont_state; ntf->cont_kind = ir.tramp_cont_kind; ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;   /* NORMAL frame; iter_state set only for an array-iteration callback */
+                ntf->forof_off = ir.tramp_cont_forof; ir.tramp_cont_forof = 0;   /* CONT_FOROF_NEXT's enum_rec offset; 0 (never a valid offset) otherwise */
                 sf = nsf; b = nb; ctx = nb->realm;
                 arg_buf = narg_buf; var_buf = nvar_buf; stack_buf = nstack_buf;
                 var_refs = np->u.func.var_refs;
@@ -30564,11 +30646,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* step 3 is ALREADY DONE — the arm suspended on it and resumed past its own predicate. 10.1.13
                    step 3's fallback takes the CONSTRUCTOR's realm, not the running one. */
                 {
-                    JSValue pproto = pe_proto; pe_proto = JS_UNINITIALIZED;
+                    JSValue pproto = ir.pe_proto; ir.pe_proto = JS_UNINITIALIZED;
                     DCHECK(!JS_IsUninitialized(pproto),
                            "the promise executor arm ran without its prototype read — it must suspend for it");
                     if (!JS_IsObject(pproto)) {
-                        JSContext *prealm = JS_GetFunctionRealm(ctx, pe_ntgt);
+                        JSContext *prealm = JS_GetFunctionRealm(ctx, ir.pe_ntgt);
                         JS_FreeValue(ctx, pproto);
                         if (unlikely(!prealm)) goto promise_exec_abort;
                         pproto = js_dup(prealm->class_proto[JS_CLASS_PROMISE]);
@@ -30588,21 +30670,21 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 s->resolving_funcs[0] = rfuncs[0];
                 s->resolving_funcs[1] = rfuncs[1];
                 /* ownership moves to the continuation */
-                CONT_OWN_MOVE(&s->super_ref, pe_super_ref);
-                pe_super_ref = JS_UNDEFINED;
-                CONT_OWN_MOVE(&s->executor_own, pe_executor_own); pe_executor_own = JS_UNDEFINED;
-                s->outer = pe_outer; s->outer_kind = pe_outer_kind;
+                CONT_OWN_MOVE(&s->super_ref, ir.pe_super_ref);
+                ir.pe_super_ref = JS_UNDEFINED;
+                CONT_OWN_MOVE(&s->executor_own, ir.pe_executor_own); ir.pe_executor_own = JS_UNDEFINED;
+                s->outer = ir.pe_outer; s->outer_kind = ir.pe_outer_kind;
                 /* a machine's own Construct borrows ITS buffer: nothing on the stack to pop */
-                s->orig_cfirst = pe_outer ? 0 : pe_cfirst;
-                s->orig_cargc  = pe_outer ? 0 : pe_cargc;
-                s->orig_is_tail = pe_outer ? 0 : tramp_is_tail;
-                pe_outer = NULL; pe_outer_kind = CONT_NONE;
+                s->orig_cfirst = ir.pe_outer ? 0 : ir.pe_cfirst;
+                s->orig_cargc  = ir.pe_outer ? 0 : ir.pe_cargc;
+                s->orig_is_tail = ir.pe_outer ? 0 : ir.tramp_is_tail;
+                ir.pe_outer = NULL; ir.pe_outer_kind = CONT_NONE;
                 s->cb_args[0] = JS_UNDEFINED;          /* step 9: thisArgument is undefined */
-                s->cb_args[1] = pe_executor;           /* the executor (borrowed: a ctor operand / the derived argv) */
+                s->cb_args[1] = ir.pe_executor;           /* the executor (borrowed: a ctor operand / the derived argv) */
                 s->cb_args[2] = s->resolving_funcs[0]; /* borrowed views of the owned pair */
                 s->cb_args[3] = s->resolving_funcs[1];
-                call_argv = (JSValueConst *)&s->cb_args[2];
-                call_argc = 2; tramp_first = -2; tramp_is_tail = 0;
+                ir.call_argv = (JSValueConst *)&s->cb_args[2];
+                ir.call_argc = 2; ir.tramp_first = -2; ir.tramp_is_tail = 0;
                 /* 27.5.3.1 step 9's Call, for ANY executor. This asked whether it had a bytecode body and ran
                    everything else with JS_Call right here — and "a C/bound executor has no preemptible body" was
                    false for the bound and proxied cases, whose ULTIMATE target is a bytecode body: `new
@@ -30619,13 +30701,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     el[1] = js_dup(s->cb_args[1]);             /* the executor */
                     el[2] = js_dup(s->cb_args[2]);
                     el[3] = js_dup(s->cb_args[3]);
-                    if (call_args_owned) free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = el; call_args_owned_n = 4;
-                    call_argv = (JSValueConst *)&el[2]; call_argc = 2;
+                    if (ir.call_args_owned) free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = el; ir.call_args_owned_n = 4;
+                    ir.call_argv = (JSValueConst *)&el[2]; ir.call_argc = 2;
                 }
-                tramp_cont_state = s; tramp_cont_kind = CONT_PROMISE_EXEC;
-                tramp_first = -2; tramp_is_tail = 0;
-                call_cfirst = 0; call_cargc = 0;   /* the arguments are an owned list: the caller's stack is untouched */
+                ir.tramp_cont_state = s; ir.tramp_cont_kind = CONT_PROMISE_EXEC;
+                ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                ir.call_cfirst = 0; ir.call_cargc = 0;   /* the arguments are an owned list: the caller's stack is untouched */
                 goto do_generic_callee;
 
             promise_exec_abort:
@@ -30635,8 +30717,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    `Reflect.construct(Promise, [fn], badNewTarget)` leaked that executor, and with its closure the
                    whole realm: 360 objects on the one test whose `prototype` getter throws. */
                 {
-                    JS_FreeValue(ctx, pe_super_ref);    pe_super_ref = JS_UNDEFINED;
-                    JS_FreeValue(ctx, pe_executor_own); pe_executor_own = JS_UNDEFINED;
+                    JS_FreeValue(ctx, ir.pe_super_ref);    ir.pe_super_ref = JS_UNDEFINED;
+                    JS_FreeValue(ctx, ir.pe_executor_own); ir.pe_executor_own = JS_UNDEFINED;
                     goto exception;
                 }
             }
@@ -30649,13 +30731,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                to a rejected promise, it does not raise. Having both callers land here is the point: a second copy
                of this is how the executor's two dispatch shapes would drift apart. */
             {
-                JSPromiseExec *ps = pexec_finish_state;
+                JSPromiseExec *ps = ir.pexec_finish_state;
                 JSValue r = ps->promise;
                 int cfirst = ps->orig_cfirst, cargc = ps->orig_cargc;
                 uint8_t itail = ps->orig_is_tail;
                 void *pe_fin_outer = ps->outer; uint8_t pe_fin_outer_kind = ps->outer_kind;
                 JSValue *cargv = sp - cargc;
-                pexec_finish_state = NULL;
+                ir.pexec_finish_state = NULL;
                 if (unlikely(JS_IsException(ret_val))) {
                     JSValue err = JS_GetException(ctx), rr;
                     rr = js_promise_settle_native(ctx, ps->resolving_funcs[1], vc(&err));
@@ -30668,7 +30750,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             /* The construct threw, so the machine that asked for it takes the throw by its own
                                rule. `exception` cannot do it: pe_outer moved onto the state at the arm and is
                                NULL there, so this requester was the one construct requester nothing released. */
-                            cont_st = pe_fin_outer; con_deliver_kind = pe_fin_outer_kind;
+                            ir.cont_st = pe_fin_outer; ir.con_deliver_kind = pe_fin_outer_kind;
                             ret_val = JS_EXCEPTION;
                             goto do_construct_requester_abrupt;
                         }
@@ -30686,7 +30768,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (pe_fin_outer) {
                     /* §27.5.3.1 Promise ( executor ) step 11's promise IS this construct's result, so it goes to
                        the requester through the one delivery every other construct completion uses. */
-                    cont_st = pe_fin_outer; con_deliver_kind = pe_fin_outer_kind;
+                    ir.cont_st = pe_fin_outer; ir.con_deliver_kind = pe_fin_outer_kind;
                     ret_val = r;
                     goto do_construct_requester_deliver;
                 }
@@ -30708,9 +30790,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                do_promise_cap_tramp is per-realm; tramp_native_machine_of is not.
                Inputs: cont_st = the requester, con_deliver_kind = its CONT_*, ret_val = the object. */
             {
-                uint8_t rk = con_deliver_kind;
-                con_deliver_kind = CONT_NONE;
-                DCHECK(cont_st != NULL, "a construct result was delivered to no requester at all");
+                uint8_t rk = ir.con_deliver_kind;
+                ir.con_deliver_kind = CONT_NONE;
+                DCHECK(ir.cont_st != NULL, "a construct result was delivered to no requester at all");
                 if (rk == CONT_PROMISE_CAP) goto do_promise_cap_ctor_deliver;
                 if (rk == CONT_FROM_CTOR) goto do_from_ctor_deliver;
                 if (rk == CONT_ITER_CONSUME) goto do_iter_consume_step;
@@ -30724,26 +30806,26 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                declaration decides delivery-or-demolition there; the other three can never run again, so each goes
                through its own teardown and the throw propagates. */
             {
-                uint8_t rk = con_deliver_kind;
-                con_deliver_kind = CONT_NONE;
-                DCHECK(cont_st != NULL, "a construct's abrupt completion was delivered to no requester at all");
+                uint8_t rk = ir.con_deliver_kind;
+                ir.con_deliver_kind = CONT_NONE;
+                DCHECK(ir.cont_st != NULL, "a construct's abrupt completion was delivered to no requester at all");
                 DCHECK(JS_IsException(ret_val),
                        "the construct abrupt delivery was entered with a value rather than a throw");
                 if (rk == CONT_PROMISE_CAP) {
                     /* the capability's OWN requester takes the throw — js_promise_cap_abandon is the teardown
                        (it unwinds the promise hook's parent link and frees `parent`, which a hand-copied
                        executor+ctor pair here did not). */
-                    JSPromiseCap *pc9 = cont_st;
-                    tramp_cap_outer = pc9->outer; tramp_cap_kind = pc9->outer_kind;
+                    JSPromiseCap *pc9 = ir.cont_st;
+                    ir.tramp_cap_outer = pc9->outer; ir.tramp_cap_kind = pc9->outer_kind;
                     js_promise_cap_abandon(ctx, pc9);
-                    cont_st = NULL;
+                    ir.cont_st = NULL;
                     goto do_promise_cap_abrupt;
                 }
                 if (rk == CONT_FROM_CTOR) {
-                    js_from_ctor_abandon(ctx, cont_st); cont_st = NULL; goto exception;
+                    js_from_ctor_abandon(ctx, ir.cont_st); ir.cont_st = NULL; goto exception;
                 }
                 if (rk == CONT_ITER_CONSUME) {
-                    js_iter_consume_abandon(ctx, cont_st); cont_st = NULL; goto exception;
+                    js_iter_consume_abandon(ctx, ir.cont_st); ir.cont_st = NULL; goto exception;
                 }
                 DCHECK(rk == CONT_STEP, "construct outer continuation: unknown machine kind");
                 goto step_request_abrupt;
@@ -30756,20 +30838,20 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                made every capability consumer unsuspendable. Inputs: tramp_cap_ctor (borrowed), tramp_cap_outer /
                _kind naming the machine that will receive [promise, resolve, reject]. */
             {
-                JSValueConst capc = tramp_cap_ctor;
-                JSValue capparent = tramp_cap_parent;
+                JSValueConst capc = ir.tramp_cap_ctor;
+                JSValue capparent = ir.tramp_cap_parent;
                 JSPromiseCap *pc;
-                tramp_cap_parent = JS_UNDEFINED;
+                ir.tramp_cap_parent = JS_UNDEFINED;
                 if (JS_IsUndefined(capc) || js_same_value(ctx, capc, ctx->promise_ctor)) {
                     /* the NATIVE promise: creation is immediate, so the hook's parent link is a bracket around
                        exactly one call, which is what it was on the C stack. */
                     JSValueLink nlink;
                     bool nlinked = rt->promise_hook && !JS_IsUndefined(capparent);
                     if (nlinked) { nlink = (JSValueLink){rt->parent_promise, capparent}; rt->parent_promise = &nlink; }
-                    tramp_cap_promise = js_promise_new(ctx, JS_UNDEFINED, tramp_cap_funcs);
+                    ir.tramp_cap_promise = js_promise_new(ctx, JS_UNDEFINED, ir.tramp_cap_funcs);
                     if (nlinked) rt->parent_promise = nlink.next;
                     JS_FreeValue(ctx, capparent);
-                    if (unlikely(JS_IsException(tramp_cap_promise))) goto do_promise_cap_abrupt;
+                    if (unlikely(JS_IsException(ir.tramp_cap_promise))) goto do_promise_cap_abrupt;
                     goto do_promise_cap_deliver;
                 }
                 pc = js_malloc_rt(rt, sizeof(*pc));
@@ -30777,7 +30859,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc->executor = js_promise_executor_new(ctx);
                 if (unlikely(JS_IsException(pc->executor))) { JS_FreeValue(ctx, capparent); js_free_rt(rt, pc); goto do_promise_cap_abrupt; }
                 pc->ctor = js_dup(capc);
-                pc->outer = tramp_cap_outer; pc->outer_kind = tramp_cap_kind;
+                pc->outer = ir.tramp_cap_outer; pc->outer_kind = ir.tramp_cap_kind;
                 pc->parent = capparent;
                 pc->linked = 0;
                 if (rt->promise_hook && !JS_IsUndefined(pc->parent)) {
@@ -30786,13 +30868,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     rt->parent_promise = &pc->link;
                     pc->linked = 1;
                 }
-                tramp_cap_ctor = JS_UNDEFINED; tramp_cap_outer = NULL; tramp_cap_kind = CONT_NONE;
-                con_func = pc->ctor; con_ntgt = pc->ctor;
-                con_args = (JSValueConst *)&pc->executor; con_argc = 1; con_cargc = 0;   /* the caller's stack is untouched */
-                con_from_super = 0; con_super_ref = JS_UNDEFINED;
-                con_outer = pc; con_outer_kind = CONT_PROMISE_CAP;
-                tramp_first = 0; tramp_is_tail = 0;
-                cont_st = pc;   /* the abandon paths read it */
+                ir.tramp_cap_ctor = JS_UNDEFINED; ir.tramp_cap_outer = NULL; ir.tramp_cap_kind = CONT_NONE;
+                ir.con_func = pc->ctor; ir.con_ntgt = pc->ctor;
+                ir.con_args = (JSValueConst *)&pc->executor; ir.con_argc = 1; ir.con_cargc = 0;   /* the caller's stack is untouched */
+                ir.con_from_super = 0; ir.con_super_ref = JS_UNDEFINED;
+                ir.con_outer = pc; ir.con_outer_kind = CONT_PROMISE_CAP;
+                ir.tramp_first = 0; ir.tramp_is_tail = 0;
+                ir.cont_st = pc;   /* the abandon paths read it */
                 goto do_construct_dispatch;
             }
 
@@ -30800,34 +30882,34 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* the subclass constructor returned (ret_val). 27.5.1.5 steps 4-5: both resolving functions the
                executor captured must be callable. */
             {
-                JSPromiseCap *pc = cont_st;
+                JSPromiseCap *pc = ir.cont_st;
                 JSCFunctionDataRecord *cd = JS_GetOpaque(pc->executor, JS_CLASS_C_FUNCTION_DATA);
-                tramp_cap_outer = pc->outer; tramp_cap_kind = pc->outer_kind;
+                ir.tramp_cap_outer = pc->outer; ir.tramp_cap_kind = pc->outer_kind;
                 if (unlikely(check_function(ctx, cd->data[0]) || check_function(ctx, cd->data[1]))) {
                     JS_FreeValue(ctx, ret_val);
                     js_promise_cap_abandon(ctx, pc);
-                    cont_st = NULL;
+                    ir.cont_st = NULL;
                     goto do_promise_cap_abrupt;
                 }
-                tramp_cap_funcs[0] = js_dup(cd->data[0]);
-                tramp_cap_funcs[1] = js_dup(cd->data[1]);
-                tramp_cap_promise = ret_val;
+                ir.tramp_cap_funcs[0] = js_dup(cd->data[0]);
+                ir.tramp_cap_funcs[1] = js_dup(cd->data[1]);
+                ir.tramp_cap_promise = ret_val;
                 ret_val = JS_UNDEFINED;
                 js_promise_cap_abandon(ctx, pc);
-                cont_st = NULL;
+                ir.cont_st = NULL;
             }
             /* fall through */
         do_promise_cap_deliver:
             /* the capability exists: tramp_cap_promise + tramp_cap_funcs, and tramp_cap_outer/_kind say who asked.
                Reached identically whether the Construct ran user code or there was none to run. */
-            if (tramp_cap_kind == CONT_PROMISE_ALL) goto do_promise_all_have_cap;
-            if (tramp_cap_kind == CONT_PROMISE_ALL_RECAP) goto do_promise_all_recap;
-            if (tramp_cap_kind == CONT_STEP) {
+            if (ir.tramp_cap_kind == CONT_PROMISE_ALL) goto do_promise_all_have_cap;
+            if (ir.tramp_cap_kind == CONT_PROMISE_ALL_RECAP) goto do_promise_all_recap;
+            if (ir.tramp_cap_kind == CONT_STEP) {
                 /* a step machine asked: the record goes on its header (which owns it) and the machine is
                    re-entered with UNDEFINED as its step result — the capability is not a value it returns. */
-                JSStepHdr *ch = tramp_cap_outer;
-                cont_st = tramp_cap_outer;
-                tramp_cap_outer = NULL; tramp_cap_kind = CONT_NONE;
+                JSStepHdr *ch = ir.tramp_cap_outer;
+                ir.cont_st = ir.tramp_cap_outer;
+                ir.tramp_cap_outer = NULL; ir.tramp_cap_kind = CONT_NONE;
                 /* THE HEADER HOLDS ONE CAPABILITY. A machine that asks for a second has already consumed the
                    first — by TAKING the record out of these slots, which is what every consumer does. Storing
                    over a live one leaked a promise and its two resolving functions per request, and a leaked
@@ -30837,13 +30919,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        && JS_IsUndefined(ch->cap_funcs[1]),
                        "a promise capability is already on this machine's header — the requester must TAKE the "
                        "record it asked for before asking for another");
-                ch->cap_promise = tramp_cap_promise; tramp_cap_promise = JS_UNDEFINED;
-                ch->cap_funcs[0] = tramp_cap_funcs[0]; tramp_cap_funcs[0] = JS_UNDEFINED;
-                ch->cap_funcs[1] = tramp_cap_funcs[1]; tramp_cap_funcs[1] = JS_UNDEFINED;
+                ch->cap_promise = ir.tramp_cap_promise; ir.tramp_cap_promise = JS_UNDEFINED;
+                ch->cap_funcs[0] = ir.tramp_cap_funcs[0]; ir.tramp_cap_funcs[0] = JS_UNDEFINED;
+                ch->cap_funcs[1] = ir.tramp_cap_funcs[1]; ir.tramp_cap_funcs[1] = JS_UNDEFINED;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             }
-            DCHECK(tramp_cap_kind == CONT_PROMISE_TRY,
+            DCHECK(ir.tramp_cap_kind == CONT_PROMISE_TRY,
                    "promise-capability requester: unknown machine kind");
             goto do_promise_try_have_cap;
 
@@ -30851,10 +30933,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* the capability could not be built (the constructor threw, a resolving function is not callable, OOM).
                The machine that asked can never run, so it goes with the throw — through its own teardown. */
             {
-                void *cq = tramp_cap_outer; uint8_t ck9 = tramp_cap_kind;
-                tramp_cap_outer = NULL; tramp_cap_kind = CONT_NONE;
-                tramp_cap_ctor = JS_UNDEFINED;
-                JS_FreeValue(ctx, tramp_cap_parent); tramp_cap_parent = JS_UNDEFINED;
+                void *cq = ir.tramp_cap_outer; uint8_t ck9 = ir.tramp_cap_kind;
+                ir.tramp_cap_outer = NULL; ir.tramp_cap_kind = CONT_NONE;
+                ir.tramp_cap_ctor = JS_UNDEFINED;
+                JS_FreeValue(ctx, ir.tramp_cap_parent); ir.tramp_cap_parent = JS_UNDEFINED;
                 if (cq) {
                     if (ck9 == CONT_PROMISE_ALL || ck9 == CONT_PROMISE_ALL_RECAP) {
                         /* the AGGREGATE's own capability could not be built, so there is no promise to reject with
@@ -30865,7 +30947,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         js_promise_all_end(ctx, (JSPromiseAll *)cq); js_free_rt(rt, cq);
                         goto exception;
                     }
-                    if (ck9 == CONT_STEP) { cont_st = cq; goto step_abandon; }
+                    if (ck9 == CONT_STEP) { ir.cont_st = cq; goto step_abandon; }
                     DCHECK(ck9 == CONT_PROMISE_TRY, "promise-capability requester: unknown machine kind");
                     js_promise_try_abandon(ctx, cq);
                 }
@@ -30879,7 +30961,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                finish to pop. The state is built FIRST and the capability request names it, because the Construct
                can suspend — nothing that must survive it may sit in an interpreter local. */
             {
-                JSValueConst thisv = crecv;
+                JSValueConst thisv = ir.crecv;
                 /* 27.5.4.6 step 2 (`If C is not an Object, throw`) is VALIDATION — no user code in it — so it
                    belongs in the prologue, ahead of the capability. It used to be a condition of the recognizer,
                    which meant `var t = Promise.try; t(fn)` was DECLINED and the whole algorithm ran again in C. */
@@ -30894,37 +30976,37 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    CAUGHT by step 5 and rejects the capability — it is not a raise, so it cannot be a decline
                    either. undefined reaches the convergence point like any other callee and the CONT_PROMISE_TRY
                    unwind arm turns its TypeError into the rejection. */
-                fn = call_argc >= 1 ? call_argv[0] : JS_UNDEFINED;
-                nargs = call_argc >= 1 ? call_argc - 1 : 0;
+                fn = ir.call_argc >= 1 ? ir.call_argv[0] : JS_UNDEFINED;
+                nargs = ir.call_argc >= 1 ? ir.call_argc - 1 : 0;
                 s = js_malloc_rt(rt, sizeof(*s) + (size_t)(nargs + 2) * sizeof(JSValue));
                 if (unlikely(!s)) { JS_ThrowOutOfMemory(ctx); goto exception; }
                 s->promise = JS_UNDEFINED;
                 s->resolving_funcs[0] = JS_UNDEFINED; s->resolving_funcs[1] = JS_UNDEFINED;
                 s->nargs = nargs;
-                TAKE_CALL_SHAPE(); s->orig_cfirst = call_first_r; s->orig_cargc = call_pop; s->orig_is_tail = tramp_is_tail;
+                TAKE_CALL_SHAPE(); s->orig_cfirst = ir.call_first_r; s->orig_cargc = ir.call_pop; s->orig_is_tail = ir.tramp_is_tail;
                 s->cb_args[0] = JS_UNDEFINED;          /* thisArgument for fn is undefined */
                 s->cb_args[1] = js_dup(fn);
-                for (i = 0; i < nargs; i++) s->cb_args[2 + i] = js_dup(call_argv[1 + i]);
+                for (i = 0; i < nargs; i++) s->cb_args[2 + i] = js_dup(ir.call_argv[1 + i]);
                 /* everything this state keeps is dup'd above, so an .apply/spread list is done with here */
-                if (call_args_owned) {
-                    free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = NULL; call_args_owned_n = 0;
+                if (ir.call_args_owned) {
+                    free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 }
-                tramp_cap_ctor = thisv; tramp_cap_outer = s; tramp_cap_kind = CONT_PROMISE_TRY;
+                ir.tramp_cap_ctor = thisv; ir.tramp_cap_outer = s; ir.tramp_cap_kind = CONT_PROMISE_TRY;
                 goto do_promise_cap_tramp;
             }
 
         do_promise_try_have_cap:
             {
-                JSPromiseTry *s = tramp_cap_outer;
-                tramp_cap_outer = NULL; tramp_cap_kind = CONT_NONE;
-                s->promise = tramp_cap_promise; tramp_cap_promise = JS_UNDEFINED;
-                s->resolving_funcs[0] = tramp_cap_funcs[0]; tramp_cap_funcs[0] = JS_UNDEFINED;
-                s->resolving_funcs[1] = tramp_cap_funcs[1]; tramp_cap_funcs[1] = JS_UNDEFINED;
-                call_argv = (JSValueConst *)&s->cb_args[2]; call_argc = s->nargs;
-                tramp_first = -2; tramp_is_tail = 0;
-                call_cfirst = 0; call_cargc = 0;   /* the arguments are the state's own buffer */
-                tramp_cont_state = s; tramp_cont_kind = CONT_PROMISE_TRY;
+                JSPromiseTry *s = ir.tramp_cap_outer;
+                ir.tramp_cap_outer = NULL; ir.tramp_cap_kind = CONT_NONE;
+                s->promise = ir.tramp_cap_promise; ir.tramp_cap_promise = JS_UNDEFINED;
+                s->resolving_funcs[0] = ir.tramp_cap_funcs[0]; ir.tramp_cap_funcs[0] = JS_UNDEFINED;
+                s->resolving_funcs[1] = ir.tramp_cap_funcs[1]; ir.tramp_cap_funcs[1] = JS_UNDEFINED;
+                ir.call_argv = (JSValueConst *)&s->cb_args[2]; ir.call_argc = s->nargs;
+                ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                ir.call_cfirst = 0; ir.call_cargc = 0;   /* the arguments are the state's own buffer */
+                ir.tramp_cont_state = s; ir.tramp_cont_kind = CONT_PROMISE_TRY;
                 goto do_generic_callee;   /* fn of ANY kind: which one is the convergence point's question */
             }
 
@@ -30940,7 +31022,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                original Promise.try operands, which the settle's delivery pops afterwards. A throwing resolve DOES
                propagate (Call is a ? step), which is what the frame unwind's CONT_PROMISE_TRY_SETTLE arm owes. */
             {
-                JSPromiseTry *ps = ptry_finish_state;
+                JSPromiseTry *ps = ir.ptry_finish_state;
                 int is_reject = JS_IsException(ret_val);
                 /* THE fn CALL'S OPERANDS DROP HERE, from the shape its caller resolved into call_first_r/call_pop.
                    Each entry used to be responsible for its own drop and none of them did it, which was invisible
@@ -30948,18 +31030,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    five real operands on the caller stack, so `Promise.try(new Proxy(fn, {apply}))` left sp five
                    high, and the next Promise.try in the frame then popped its own operands out from under it. One
                    site, because a drop split across three arms is three chances to skip it. */
-                JSValue *fcargv = sp - call_pop;
-                ptry_finish_state = NULL;
-                for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, fcargv[i]);
-                sp += call_first_r - call_pop;
+                JSValue *fcargv = sp - ir.call_pop;
+                ir.ptry_finish_state = NULL;
+                for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, fcargv[i]);
+                sp += ir.call_first_r - ir.call_pop;
                 DCHECK(sp + 3 <= TRAMP_SP_LIMIT(sf),
                        "Promise.try settle: operand push exceeds the frame's compiled stack_size");
                 *sp++ = JS_UNDEFINED;                       /* this */
                 *sp++ = js_dup(ps->resolving_funcs[is_reject]);
                 if (is_reject) ret_val = JS_GetException(ctx);
                 *sp++ = ret_val; ret_val = JS_UNDEFINED;    /* the value (owned, transferred) */
-                call_argv = sp - 1; call_argc = 1; tramp_first = -2; tramp_is_tail = 0;
-                tramp_cont_state = ps; tramp_cont_kind = CONT_PROMISE_TRY_SETTLE;
+                ir.call_argv = sp - 1; ir.call_argc = 1; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                ir.tramp_cont_state = ps; ir.tramp_cont_kind = CONT_PROMISE_TRY_SETTLE;
                 goto do_generic_callee;
             }
 
@@ -30973,7 +31055,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                original combinator operands are still on the caller's stack and the settle's three go above them.
                A throwing reject propagates (IfAbruptRejectPromise's Call is a ? step), which the unwind arm owes. */
             {
-                JSPromiseAll *ps = (JSPromiseAll *)cont_st;
+                JSPromiseAll *ps = (JSPromiseAll *)ir.cont_st;
                 JSValue err = JS_GetException(ctx);
                 if (unlikely(ps->cap_owed)) {   /* a sibling rejects before its first step asked for it */
                     DCHECK(JS_IsUninitialized(ps->owed_res),
@@ -30981,7 +31063,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     CONT_OWN_MOVE(&ps->owed_res, err);
                     ps->owed_entry = PA_OWED_SETTLE;
                     ps->cap_owed = 0;
-                    tramp_cap_ctor = ps->this_val; tramp_cap_outer = ps; tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
+                    ir.tramp_cap_ctor = ps->this_val; ir.tramp_cap_outer = ps; ir.tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
                     goto do_promise_cap_tramp;
                 }
                 DCHECK(sp + 3 <= TRAMP_SP_LIMIT(sf),
@@ -30989,8 +31071,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 *sp++ = JS_UNDEFINED;                          /* this */
                 *sp++ = js_dup(ps->resolving_funcs[1]);
                 *sp++ = err;                                   /* the reason (owned, transferred) */
-                call_argv = sp - 1; call_argc = 1; tramp_first = -2; tramp_is_tail = 0;
-                tramp_cont_state = ps; tramp_cont_kind = CONT_PROMISE_ALL_SETTLE;
+                ir.call_argv = sp - 1; ir.call_argc = 1; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                ir.tramp_cont_state = ps; ir.tramp_cont_kind = CONT_PROMISE_ALL_SETTLE;
                 goto do_generic_callee;
             }
 
@@ -30998,12 +31080,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* reject returned (its result is discarded): release the state and yield the AGGREGATE, popping the
                original combinator operands. The settle call's own were dropped by whichever delivery got here. */
             {
-                JSPromiseAll *ps = (JSPromiseAll *)cont_st;
+                JSPromiseAll *ps = (JSPromiseAll *)ir.cont_st;
                 JSValue r = js_dup(ps->result_promise);
                 int cfirst = ps->orig_cfirst, cargc = ps->orig_cargc;
                 uint8_t itail = ps->orig_is_tail;
                 JSValue *cargv;
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 JS_FreeValue(ctx, ret_val);
                 js_promise_all_end(ctx, ps); js_free_rt(rt, ps);
                 cargv = sp - cargc;
@@ -31019,11 +31101,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                ORIGINAL Promise.try operands. ret_val is resolve's result and `sp` is already back to those
                operands — the settle call's own were dropped by whichever delivery got here. */
             {
-                JSPromiseTry *ps = cont_st;
+                JSPromiseTry *ps = ir.cont_st;
                 JSValue r = ps->promise;
                 int cfirst = ps->orig_cfirst, cargc = ps->orig_cargc; uint8_t itail = ps->orig_is_tail;
                 JSValue *cargv = sp - cargc;
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 JS_FreeValue(ctx, ret_val);
                 for (i = 0; i < ps->nargs + 2; i++) JS_FreeValue(ctx, ps->cb_args[i]);
                 JS_FreeValue(ctx, ps->resolving_funcs[0]); JS_FreeValue(ctx, ps->resolving_funcs[1]);
@@ -31054,9 +31136,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    for real makes the reset this block's job. Leaving it set made the NEXT construct on the frame
                    pop the spread's operand count instead of its own, which corrupted the caller's stack and
                    surfaced far away as a class constructor being invoked without `new`. */
-                int con_cargc_in = con_cargc;
-                int con_pop = tramp_first ? (con_cargc_in >= 0 ? con_cargc_in : con_argc) : 0;
-                con_cargc = -1;
+                int con_cargc_in = ir.con_cargc;
+                int con_pop = ir.tramp_first ? (con_cargc_in >= 0 ? con_cargc_in : ir.con_argc) : 0;
+                ir.con_cargc = -1;
                 /* Proxy [[Construct]] is answered by the step-constructor question below: a Proxy DECLARES
                    itself a construct machine (10.5.13 reads the `construct` trap off the handler, the page's
                    [[Get]]). What stood here read that trap with JS_GetProperty from C — so a proxied handler
@@ -31064,8 +31146,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    chain in a loop, and carried step 9's must-return-an-object check on its own continuation
                    kind. The machine's forward arm is a CONSTRUCT request the driver re-dispatches, and step 9
                    is its completion stage, so all three of those went with it. */
-                if (JS_VALUE_GET_TAG(con_func) == JS_TAG_OBJECT
-                    && JS_VALUE_GET_OBJ(con_func)->class_id == JS_CLASS_BOUND_FUNCTION) {
+                if (JS_VALUE_GET_TAG(ir.con_func) == JS_TAG_OBJECT
+                    && JS_VALUE_GET_OBJ(ir.con_func)->class_id == JS_CLASS_BOUND_FUNCTION) {
                     /* 10.4.1.2: a bound function's [[Construct]] constructs the ULTIMATE target with the
                        flattened bound args, retargeting new_target when it is the bound function itself. Like the
                        trapless proxy above this is a REWRITE, not an arm: it produces a new (target, arguments,
@@ -31075,28 +31157,28 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        The flattened arguments come from several bound objects and the caller's stack, so they are
                        contiguous nowhere: they become an OWNED list, which is the shape the dispatch already has. */
                     int nb8 = 0, k8, n8;
-                    JSValueConst tgt8 = tramp_bound_target(con_func, NULL, &nb8);
-                    JSValueConst ntgt8 = tramp_bound_newtarget(con_func, con_ntgt);
+                    JSValueConst tgt8 = tramp_bound_target(ir.con_func, NULL, &nb8);
+                    JSValueConst ntgt8 = tramp_bound_newtarget(ir.con_func, ir.con_ntgt);
                     JSValue *ab8;
-                    n8 = nb8 + con_argc;
+                    n8 = nb8 + ir.con_argc;
                     ab8 = js_malloc(ctx, sizeof(JSValue) * (size_t)(n8 > 0 ? n8 : 1));
                     if (unlikely(!ab8)) goto exception;
-                    tramp_bound_args(con_func, (JSValueConst *)ab8, nb8);
+                    tramp_bound_args(ir.con_func, (JSValueConst *)ab8, nb8);
                     for (k8 = 0; k8 < nb8; k8++) ab8[k8] = js_dup(ab8[k8]);
-                    for (k8 = 0; k8 < con_argc; k8++) ab8[nb8 + k8] = js_dup(con_args[k8]);
-                    if (con_args_owned) { free_arg_list(ctx, con_args_owned, con_argc); }
+                    for (k8 = 0; k8 < ir.con_argc; k8++) ab8[nb8 + k8] = js_dup(ir.con_args[k8]);
+                    if (ir.con_args_owned) { free_arg_list(ctx, ir.con_args_owned, ir.con_argc); }
                     /* The target needs NO reference of its own: it is reachable through the bound object, and
                        whatever already keeps THAT alive keeps it alive too — the callee operand for a stack
                        shape, con_super_ref for super(), the machine's own buffer for a Construct request. Giving
                        it one anyway is how the first attempt leaked: the -2 arms free the operands, not
                        con_super_ref. */
-                    con_func = tgt8; con_ntgt = ntgt8;
-                    con_args = (JSValueConst *)ab8; con_argc = n8; con_args_owned = ab8;
-                    con_cargc = con_pop;   /* the OPERANDS are unchanged; only the arguments were rewritten */
+                    ir.con_func = tgt8; ir.con_ntgt = ntgt8;
+                    ir.con_args = (JSValueConst *)ab8; ir.con_argc = n8; ir.con_args_owned = ab8;
+                    ir.con_cargc = con_pop;   /* the OPERANDS are unchanged; only the arguments were rewritten */
                     goto do_construct_dispatch;
                 }
-                if (tramp_can_construct(con_func)) {
-                    con_cargc = con_cargc_in;                 /* the body entry reads and resets it itself */
+                if (tramp_can_construct(ir.con_func)) {
+                    ir.con_cargc = con_cargc_in;                 /* the body entry reads and resets it itself */
                     goto do_construct_tramp;                  /* a bytecode ctor: its body runs on this chain */
                 }
                 /* ONE question: WHICH MACHINE does this constructor declare? It was three identity tests in a
@@ -31106,75 +31188,75 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    about the ARGUMENT, never the callee: 24.1.1.1 step 2, 23.2.5.1 step 6.a and 27.5.3.1 step 2
                    each select a DIFFERENT algorithm — an empty collection, a length, a TypeError — and none of
                    them iterates. */
-                const int cmach = tramp_native_machine_of(con_func);
+                const int cmach = tramp_native_machine_of(ir.con_func);
                 if (cmach >= ITERCONS_SETMAP_CTOR_BASE && cmach < ITERCONS_SETMAP_CTOR_BASE + 4
-                    && setmap_consume_ready(ctx, con_args, con_argc, &tramp_iter_getiter)) {
-                    smc_magic = cmach - ITERCONS_SETMAP_CTOR_BASE;
-                    smc_outer = con_outer; smc_outer_kind = con_outer_kind;
-                    con_outer = NULL; con_outer_kind = CONT_NONE;
-                    smc_ntgt = con_ntgt; smc_items = (con_argc > 0) ? con_args[0] : JS_UNDEFINED;
+                    && setmap_consume_ready(ctx, ir.con_args, ir.con_argc, &ir.tramp_iter_getiter)) {
+                    ir.smc_magic = cmach - ITERCONS_SETMAP_CTOR_BASE;
+                    ir.smc_outer = ir.con_outer; ir.smc_outer_kind = ir.con_outer_kind;
+                    ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
+                    ir.smc_ntgt = ir.con_ntgt; ir.smc_items = (ir.con_argc > 0) ? ir.con_args[0] : JS_UNDEFINED;
                     /* the source outlives this arm — it is the `this` of the @@iterator call and then of every
                        .next() — so the LIST it lives in moves onto the consumer state */
-                    smc_args_own = con_args_owned; smc_args_own_n = con_args_owned ? con_argc : 0;
-                    con_args_owned = NULL;
-                    smc_cfirst = tramp_first; smc_cargc = con_pop;
-                    smc_super_ref = con_super_ref; con_super_ref = JS_UNDEFINED;
+                    ir.smc_args_own = ir.con_args_owned; ir.smc_args_own_n = ir.con_args_owned ? ir.con_argc : 0;
+                    ir.con_args_owned = NULL;
+                    ir.smc_cfirst = ir.tramp_first; ir.smc_cargc = con_pop;
+                    ir.smc_super_ref = ir.con_super_ref; ir.con_super_ref = JS_UNDEFINED;
                     goto do_setmap_consume_tramp;
                 }
                 if (cmach >= ITERCONS_TA_CTOR_BASE
                     && cmach < ITERCONS_TA_CTOR_BASE + JS_TYPED_ARRAY_COUNT
-                    && ta_consume_ready(ctx, con_args, con_argc, &tramp_iter_getiter)) {
-                    ta_classid = cmach - ITERCONS_TA_CTOR_BASE + JS_CLASS_UINT8C_ARRAY;
-                    tac_outer = con_outer; tac_outer_kind = con_outer_kind;
-                    con_outer = NULL; con_outer_kind = CONT_NONE;
-                    tac_args = con_args; tac_argc = con_argc; tac_ntgt = con_ntgt; tac_cfirst = tramp_first;
-                    tac_cargc = con_pop;
-                    tac_args_own = con_args_owned; tac_args_own_n = con_args_owned ? con_argc : 0;
-                    con_args_owned = NULL;   /* same as Map/Set: the state owns it for the whole consume */
-                    tac_super_ref = con_super_ref; con_super_ref = JS_UNDEFINED;
+                    && ta_consume_ready(ctx, ir.con_args, ir.con_argc, &ir.tramp_iter_getiter)) {
+                    ir.ta_classid = cmach - ITERCONS_TA_CTOR_BASE + JS_CLASS_UINT8C_ARRAY;
+                    ir.tac_outer = ir.con_outer; ir.tac_outer_kind = ir.con_outer_kind;
+                    ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
+                    ir.tac_args = ir.con_args; ir.tac_argc = ir.con_argc; ir.tac_ntgt = ir.con_ntgt; ir.tac_cfirst = ir.tramp_first;
+                    ir.tac_cargc = con_pop;
+                    ir.tac_args_own = ir.con_args_owned; ir.tac_args_own_n = ir.con_args_owned ? ir.con_argc : 0;
+                    ir.con_args_owned = NULL;   /* same as Map/Set: the state owns it for the whole consume */
+                    ir.tac_super_ref = ir.con_super_ref; ir.con_super_ref = JS_UNDEFINED;
                     goto do_ta_consume_tramp;
                 }
                 if (cmach >= ITERCONS_TA_CTOR_BASE
                     && cmach < ITERCONS_TA_CTOR_BASE + JS_TYPED_ARRAY_COUNT
-                    && ta_buffer_ctor_ready(ctx, con_args, con_argc)) {
+                    && ta_buffer_ctor_ready(ctx, ir.con_args, ir.con_argc)) {
                     /* The SECOND entry under the same declaration: 23.2.5.1 step 6.b's view-over-a-buffer form,
                        whose byteOffset and length are ToIndex'd — the page's code. The walk above declined it, so
                        the branch test the spec already makes is what chose between them. */
                     const JSTrampStepDef *bsd = &js_ta_ctor_defs[cmach - ITERCONS_TA_CTOR_BASE];
-                    void *bstt = tramp_step_state_new(ctx, bsd, con_ntgt, con_argc, con_args, con_func);
-                    if (con_args_owned) {
-                        free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; con_args = NULL;
+                    void *bstt = tramp_step_state_new(ctx, bsd, ir.con_ntgt, ir.con_argc, ir.con_args, ir.con_func);
+                    if (ir.con_args_owned) {
+                        free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; ir.con_args = NULL;
                     }
-                    JS_FreeValue(ctx, con_super_ref); con_super_ref = JS_UNDEFINED;
+                    JS_FreeValue(ctx, ir.con_super_ref); ir.con_super_ref = JS_UNDEFINED;
                     if (unlikely(!bstt)) goto exception;
-                    ((JSStepHdr *)bstt)->outer = con_outer;
-                    ((JSStepHdr *)bstt)->outer_kind = con_outer_kind;
-                    ((JSStepHdr *)bstt)->orig_cfirst = con_outer ? 0 : tramp_first;
-                    ((JSStepHdr *)bstt)->orig_cargc = con_outer ? 0 : con_pop;
-                    ((JSStepHdr *)bstt)->orig_is_tail = con_outer ? 0 : tramp_is_tail;
-                    con_outer = NULL; con_outer_kind = CONT_NONE;
-                    cont_st = bstt;
+                    ((JSStepHdr *)bstt)->outer = ir.con_outer;
+                    ((JSStepHdr *)bstt)->outer_kind = ir.con_outer_kind;
+                    ((JSStepHdr *)bstt)->orig_cfirst = ir.con_outer ? 0 : ir.tramp_first;
+                    ((JSStepHdr *)bstt)->orig_cargc = ir.con_outer ? 0 : con_pop;
+                    ((JSStepHdr *)bstt)->orig_is_tail = ir.con_outer ? 0 : ir.tramp_is_tail;
+                    ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
+                    ir.cont_st = bstt;
                     ret_val = JS_UNDEFINED;
                     goto do_step_step;
                 }
-                if (cmach == NATIVE_PROMISE_EXEC && promise_exec_ready(ctx, con_args, con_argc)) {
+                if (cmach == NATIVE_PROMISE_EXEC && promise_exec_ready(ctx, ir.con_args, ir.con_argc)) {
                     /* 27.5.3.1 step 3, the same hoist do_construct_tramp uses: the read happens BEFORE the
                        arm's body, and the delivery resumes at do_promise_exec_arm past this — the arm was
                        chosen before the read and is never re-tested after it. ASSERTED rather than branched
                        on: con_proto is written only by the two CONT_CTOR_PROTO deliveries, and each of them
                        jumps PAST this dispatch, so the alternative was an `else` no execution can reach, and
                        it read the block local below out of a scope its own resume had skipped. */
-                    DCHECK(JS_IsUninitialized(con_proto),
+                    DCHECK(JS_IsUninitialized(ir.con_proto),
                            "the promise-executor arm was re-entered with a prototype already in hand — the "
                            "delivery lands at do_promise_exec_arm, past this dispatch, so the read is issued "
                            "exactly once and this arm is never chosen twice for one construct");
                     JSCtorProto *cp = js_mallocz(ctx, sizeof(*cp));
-                    if (unlikely(!cp)) { free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL;
-                                         JS_FreeValue(ctx, con_super_ref); JS_ThrowOutOfMemory(ctx); goto exception; }
-                    cp->func = con_func; cp->ntgt = con_ntgt;   /* borrowed; see JSCtorProto */
-                    CONT_OWN_MOVE(&cp->super_ref, con_super_ref);   con_super_ref = JS_UNDEFINED;
-                    cp->args = con_args; cp->argc = con_argc;
-                    cp->args_owned = con_args_owned; con_args_owned = NULL;
+                    if (unlikely(!cp)) { free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL;
+                                         JS_FreeValue(ctx, ir.con_super_ref); JS_ThrowOutOfMemory(ctx); goto exception; }
+                    cp->func = ir.con_func; cp->ntgt = ir.con_ntgt;   /* borrowed; see JSCtorProto */
+                    CONT_OWN_MOVE(&cp->super_ref, ir.con_super_ref);   ir.con_super_ref = JS_UNDEFINED;
+                    cp->args = ir.con_args; cp->argc = ir.con_argc;
+                    cp->args_owned = ir.con_args_owned; ir.con_args_owned = NULL;
                     /* THE POP THE ARM OWES, PARKED — not con_cargc, which this dispatch consumed and reset a
                        few lines above and which is therefore always -1 here. do_promise_exec_arm is reached
                        ONLY from the delivery, which is a `goto` INTO this block from another label: the block
@@ -31184,15 +31266,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        under no obligation to keep it — the shape a suspended construct must carry belongs on
                        the RECORD that carries everything else it needs, which is what this field is. */
                     cp->cargc = con_pop;
-                    cp->from_super = con_from_super;
-                    cp->first = (int8_t)tramp_first; cp->is_tail = tramp_is_tail;
-                    cp->outer = con_outer; cp->outer_kind = con_outer_kind;
-                    con_outer = NULL; con_outer_kind = CONT_NONE;
+                    cp->from_super = ir.con_from_super;
+                    cp->first = (int8_t)ir.tramp_first; cp->is_tail = ir.tramp_is_tail;
+                    cp->outer = ir.con_outer; cp->outer_kind = ir.con_outer_kind;
+                    ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
                     cp->resume_arm = CTOR_RESUME_PROMISE_EXEC;
                     sf->cur_pc = pc;
-                    gp_outer = cp; gp_outer_kind = CONT_CTOR_PROTO;
-                    gp_obj = cp->ntgt; gp_atom = JS_ATOM_prototype;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = cp; ir.gp_outer_kind = CONT_CTOR_PROTO;
+                    ir.gp_obj = cp->ntgt; ir.gp_atom = JS_ATOM_prototype;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 /* THE DECLARED CONSTRUCTOR MACHINE is asked AFTER the arms above, not before them, and the
@@ -31210,22 +31292,22 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        state takes callee, new_target and args EXPLICITLY, which is what lets both construct operand
                        shapes reach it without any reshape: -2 pops [func, new_target, args] off the caller stack,
                        0 (super(), and a machine's own cb buffer) pops nothing. */
-                    const JSTrampStepDef *csd = tramp_step_ctor_def_of(con_func);
+                    const JSTrampStepDef *csd = tramp_step_ctor_def_of(ir.con_func);
                     if (csd) {
-                        void *cstt = tramp_step_state_new(ctx, csd, con_ntgt, con_argc, con_args, con_func);
-                        if (con_args_owned) {   /* the state dup'd what it keeps */
-                            free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; con_args = NULL;
+                        void *cstt = tramp_step_state_new(ctx, csd, ir.con_ntgt, ir.con_argc, ir.con_args, ir.con_func);
+                        if (ir.con_args_owned) {   /* the state dup'd what it keeps */
+                            free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; ir.con_args = NULL;
                         }
-                        JS_FreeValue(ctx, con_super_ref); con_super_ref = JS_UNDEFINED;
+                        JS_FreeValue(ctx, ir.con_super_ref); ir.con_super_ref = JS_UNDEFINED;
                         if (unlikely(!cstt)) goto exception;
-                        ((JSStepHdr *)cstt)->outer = con_outer;
-                        ((JSStepHdr *)cstt)->outer_kind = con_outer_kind;
+                        ((JSStepHdr *)cstt)->outer = ir.con_outer;
+                        ((JSStepHdr *)cstt)->outer_kind = ir.con_outer_kind;
                         /* a machine's own Construct borrows ITS buffer, so there is nothing on the stack to pop */
-                        ((JSStepHdr *)cstt)->orig_cfirst = con_outer ? 0 : tramp_first;
-                        ((JSStepHdr *)cstt)->orig_cargc = con_outer ? 0 : con_pop;
-                        ((JSStepHdr *)cstt)->orig_is_tail = con_outer ? 0 : tramp_is_tail;
-                        con_outer = NULL; con_outer_kind = CONT_NONE;
-                        cont_st = cstt;
+                        ((JSStepHdr *)cstt)->orig_cfirst = ir.con_outer ? 0 : ir.tramp_first;
+                        ((JSStepHdr *)cstt)->orig_cargc = ir.con_outer ? 0 : con_pop;
+                        ((JSStepHdr *)cstt)->orig_is_tail = ir.con_outer ? 0 : ir.tramp_is_tail;
+                        ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
+                        ir.cont_st = cstt;
                         ret_val = JS_UNDEFINED;
                         goto do_step_step;
                     }
@@ -31233,25 +31315,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 goto do_construct_no_arm;
             do_promise_exec_arm:
                 {
-                    pe_outer = con_outer; pe_outer_kind = con_outer_kind;
-                    con_outer = NULL; con_outer_kind = CONT_NONE;
-                    pe_ntgt = con_ntgt; pe_executor = con_args[0];
-                    pe_executor_own = JS_UNDEFINED;
-                    if (con_args_owned) {
-                        pe_executor_own = js_dup(pe_executor);   /* the state owns it: no operand to borrow */
-                        free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; con_args = NULL;
-                        pe_executor = pe_executor_own;
+                    ir.pe_outer = ir.con_outer; ir.pe_outer_kind = ir.con_outer_kind;
+                    ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
+                    ir.pe_ntgt = ir.con_ntgt; ir.pe_executor = ir.con_args[0];
+                    ir.pe_executor_own = JS_UNDEFINED;
+                    if (ir.con_args_owned) {
+                        ir.pe_executor_own = js_dup(ir.pe_executor);   /* the state owns it: no operand to borrow */
+                        free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; ir.con_args = NULL;
+                        ir.pe_executor = ir.pe_executor_own;
                     }
                     /* the pop the DELIVERY restored into the construct shape register — read+reset, as every
                        other consumer of it does. It is not con_pop: this label is entered by a `goto` from the
                        CONT_CTOR_PROTO delivery, which enters the enclosing block past its own declarations. */
-                    pe_cfirst = tramp_first;
-                    DCHECK(con_cargc >= 0,
+                    ir.pe_cfirst = ir.tramp_first;
+                    DCHECK(ir.con_cargc >= 0,
                            "the promise-executor arm was entered with no parked operand count — its only entry "
                            "is the prototype delivery, which restores the count the dispatch parked");
-                    pe_cargc = con_cargc; con_cargc = -1;
-                    pe_super_ref = con_super_ref; con_super_ref = JS_UNDEFINED;
-                    pe_proto = con_proto; con_proto = JS_UNINITIALIZED;   /* read+reset, as the dispatch does */
+                    ir.pe_cargc = ir.con_cargc; ir.con_cargc = -1;
+                    ir.pe_super_ref = ir.con_super_ref; ir.con_super_ref = JS_UNDEFINED;
+                    ir.pe_proto = ir.con_proto; ir.con_proto = JS_UNINITIALIZED;   /* read+reset, as the dispatch does */
                     goto do_promise_exec_tramp;
                 }
             do_construct_no_arm:
@@ -31263,42 +31345,42 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    re-entry where a loop in the constructor drives to completion. The recognizer ratchet counts
                    these two sites as C-side Constructs, and this is what retires them from suspicion: the claim
                    that made them safe is now checked on every construct the interpreter performs. */
-                DCHECK(!tramp_can_construct(con_func),
+                DCHECK(!tramp_can_construct(ir.con_func),
                        "a BYTECODE constructor reached the interpreter's no-arm construct — its body would run on "
                        "the C stack with no flow base, and do_construct_tramp exists to take exactly this");
-                if (tramp_first == -2) {
+                if (ir.tramp_first == -2) {
                     JSValue *cargv = sp - con_pop;   /* the OPERANDS, which are not con_args when those are a list */
-                    DCHECK(!con_outer, "a step machine's Construct never puts operands on the caller stack");
-                    ret_val = JS_CallConstructorInternal(ctx, con_func, con_ntgt, con_argc, con_args, 0);
-                    if (con_args_owned) {
-                        free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; con_args = NULL;
+                    DCHECK(!ir.con_outer, "a step machine's Construct never puts operands on the caller stack");
+                    ret_val = JS_CallConstructorInternal(ctx, ir.con_func, ir.con_ntgt, ir.con_argc, ir.con_args, 0);
+                    if (ir.con_args_owned) {
+                        free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; ir.con_args = NULL;
                     }
                     if (unlikely(JS_IsException(ret_val))) goto exception;   /* operands freed by the unwind */
                     for (i = -2; i < con_pop; i++) JS_FreeValue(ctx, cargv[i]);
                     sp -= con_pop + 2;
-                    if (tramp_is_tail) goto do_return;   /* the operands are already popped, as the step DONE does */
+                    if (ir.tramp_is_tail) goto do_return;   /* the operands are already popped, as the step DONE does */
                 } else {
-                    DCHECK(tramp_first == 0, "a construct shape with no stack operands cannot also pop them");
-                    ret_val = JS_CallConstructor2(ctx, con_func, con_ntgt, con_argc, con_args);
+                    DCHECK(ir.tramp_first == 0, "a construct shape with no stack operands cannot also pop them");
+                    ret_val = JS_CallConstructor2(ctx, ir.con_func, ir.con_ntgt, ir.con_argc, ir.con_args);
                     /* A shapeless construct CAN own its argument list. It could not while the only two were
                        super() and a machine borrowing its own cb buffer, and this asserted that — but a consume
                        machine's TypedArrayCreateFromConstructor builds a one-element list precisely because the
                        `goto` leaves the scope its operand would otherwise live in. The list is freed here for the
                        same reason the -2 branch frees its own, and the assert that said it could not exist is
                        deleted rather than worked around: the state it forbade is now correct. */
-                    if (con_args_owned) {
-                        free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; con_args = NULL;
+                    if (ir.con_args_owned) {
+                        free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; ir.con_args = NULL;
                     }
-                    JS_FreeValue(ctx, con_super_ref); con_super_ref = JS_UNDEFINED;
-                    if (con_outer) {
+                    JS_FreeValue(ctx, ir.con_super_ref); ir.con_super_ref = JS_UNDEFINED;
+                    if (ir.con_outer) {
                         /* the machine that ASKED for this construct takes the object; a C constructor has no body
                            to suspend, so it ran in place and the machine is still parked and resumable. Which
                            machine, and what an abrupt one means to it, is the shared delivery's question — a
                            CONSUME machine asking for §23.2.2.1 %TypedArray%.from step 5.c's
                            §23.2.4.1 TypedArrayCreateFromConstructor is answered here exactly as the bytecode
                            settle answers it. */
-                        cont_st = con_outer; con_deliver_kind = con_outer_kind;
-                        con_outer = NULL; con_outer_kind = CONT_NONE;
+                        ir.cont_st = ir.con_outer; ir.con_deliver_kind = ir.con_outer_kind;
+                        ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
                         if (unlikely(JS_IsException(ret_val))) goto do_construct_requester_abrupt;
                         goto do_construct_requester_deliver;
                     }
@@ -31316,25 +31398,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                while every line above the read stayed pure, which is not a property anyone can maintain. The
                resume now lands at do_construct_have_proto, past this, and the purity check that guarded the
                replay is deleted with it — the state it asserted about can no longer arise. */
-            if (JS_IsUninitialized(con_proto)) {
-                JSObject *pf0 = JS_VALUE_GET_OBJ(con_func);
+            if (JS_IsUninitialized(ir.con_proto)) {
+                JSObject *pf0 = JS_VALUE_GET_OBJ(ir.con_func);
                 if (!pf0->u.func.function_bytecode->is_derived_class_constructor) {
                     /* a derived constructor binds `this` via super() and is never handed a prototype */
                     JSCtorProto *cp = js_mallocz(ctx, sizeof(*cp));
-                    if (unlikely(!cp)) { free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; JS_FreeValue(ctx, con_super_ref); JS_ThrowOutOfMemory(ctx); goto exception; }
-                    cp->func = con_func; cp->ntgt = con_ntgt;   /* borrowed; see JSCtorProto */
-                    CONT_OWN_MOVE(&cp->super_ref, con_super_ref);   con_super_ref = JS_UNDEFINED;
-                    cp->args = con_args; cp->argc = con_argc;
-                    cp->args_owned = con_args_owned; con_args_owned = NULL;
-                    cp->cargc = con_cargc; con_cargc = -1;
-                    cp->from_super = con_from_super;
-                    cp->first = (int8_t)tramp_first; cp->is_tail = tramp_is_tail;
-                    cp->outer = con_outer; cp->outer_kind = con_outer_kind;
-                    con_outer = NULL; con_outer_kind = CONT_NONE;
+                    if (unlikely(!cp)) { free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; JS_FreeValue(ctx, ir.con_super_ref); JS_ThrowOutOfMemory(ctx); goto exception; }
+                    cp->func = ir.con_func; cp->ntgt = ir.con_ntgt;   /* borrowed; see JSCtorProto */
+                    CONT_OWN_MOVE(&cp->super_ref, ir.con_super_ref);   ir.con_super_ref = JS_UNDEFINED;
+                    cp->args = ir.con_args; cp->argc = ir.con_argc;
+                    cp->args_owned = ir.con_args_owned; ir.con_args_owned = NULL;
+                    cp->cargc = ir.con_cargc; ir.con_cargc = -1;
+                    cp->from_super = ir.con_from_super;
+                    cp->first = (int8_t)ir.tramp_first; cp->is_tail = ir.tramp_is_tail;
+                    cp->outer = ir.con_outer; cp->outer_kind = ir.con_outer_kind;
+                    ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
                     sf->cur_pc = pc;
-                    gp_outer = cp; gp_outer_kind = CONT_CTOR_PROTO;
-                    gp_obj = cp->ntgt; gp_atom = JS_ATOM_prototype;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = cp; ir.gp_outer_kind = CONT_CTOR_PROTO;
+                    ir.gp_obj = cp->ntgt; ir.gp_atom = JS_ATOM_prototype;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
             }
@@ -31348,12 +31430,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                The created obj rides a CONT_CONSTRUCT continuation and is substituted at do_return when the body
                returns a non-object. Layout otherwise mirrors do_tramp_call. */
             {
-                JSValueConst nfunc = con_func;
-                JSValueConst ntgt = con_ntgt;
+                JSValueConst nfunc = ir.con_func;
+                JSValueConst ntgt = ir.con_ntgt;
                 JSObject *np = JS_VALUE_GET_OBJ(nfunc);
                 JSFunctionBytecode *nb = np->u.func.function_bytecode;
                 struct JSConstruct *cs; JSValue cthis;
-                int eff_argc = con_argc;
+                int eff_argc = ir.con_argc;
                 /* narg_alloc 0 = BORROW the args in place, which is only sound when the borrowed slots belong to a
                    frame that outlives this one and frees them: the caller's operand stack for `new C()`, the
                    derived frame's argv for super(). A construct requested BY A STEP MACHINE borrows the machine's
@@ -31361,44 +31443,44 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    got the clause. `class C extends TA { constructor(...p) { super(...p); } }` as a species
                    constructor leaked the whole graph on every TypedArray.prototype.slice, throwing or not. */
                 int narg_alloc = (eff_argc < nb->arg_count) ? nb->arg_count : 0;
-                if ((con_outer || con_args_owned) && eff_argc > narg_alloc)
+                if ((ir.con_outer || ir.con_args_owned) && eff_argc > narg_alloc)
                     narg_alloc = eff_argc;
                 size_t asize = sizeof(JSValue) * TRAMP_FRAME_SLOTS(narg_alloc, nb)
                              + sizeof(JSVarRef *) * nb->var_ref_count;
                 TrampFrame *ntf; JSValue *nlb, *narg_buf, *nvar_buf, *nstack_buf; JSStackFrame *nsf; int k;
                 if (nb->is_derived_class_constructor) {
                     cthis = JS_UNDEFINED;   /* bound by super(); body returns the object itself */
-                    DCHECK(JS_IsUninitialized(con_proto),
+                    DCHECK(JS_IsUninitialized(ir.con_proto),
                            "a derived constructor was handed a prototype: its `this` comes from super()");
                 } else {
-                    DCHECK(!JS_IsUninitialized(con_proto),
+                    DCHECK(!JS_IsUninitialized(ir.con_proto),
                            "a base constructor reached the frame setup with no prototype — the read is hoisted "
                            "above this block precisely so it cannot");
                     /* 10.1.13 step 3: a non-object `prototype` falls back to the CONSTRUCTOR'S REALM intrinsic,
                        which is read off the function without invoking it. */
-                    JSValue cproto = con_proto; con_proto = JS_UNINITIALIZED;
+                    JSValue cproto = ir.con_proto; ir.con_proto = JS_UNINITIALIZED;
                     if (!JS_IsObject(cproto)) {
                         JSContext *crealm;
                         JS_FreeValue(ctx, cproto);
                         crealm = JS_GetFunctionRealm(ctx, ntgt);
-                        if (unlikely(!crealm)) { free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; JS_FreeValue(ctx, con_super_ref); goto exception; }
+                        if (unlikely(!crealm)) { free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; JS_FreeValue(ctx, ir.con_super_ref); goto exception; }
                         cproto = js_dup(crealm->class_proto[JS_CLASS_OBJECT]);
                     }
                     cthis = JS_NewObjectProtoClass(ctx, cproto, JS_CLASS_OBJECT);
                     JS_FreeValue(ctx, cproto);
-                    if (unlikely(JS_IsException(cthis))) { free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; JS_FreeValue(ctx, con_super_ref); goto exception; }
+                    if (unlikely(JS_IsException(cthis))) { free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; JS_FreeValue(ctx, ir.con_super_ref); goto exception; }
                 }
                 cs = js_mallocz_rt(rt, sizeof(*cs));
-                if (unlikely(!cs)) { free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; JS_FreeValue(ctx, cthis); JS_FreeValue(ctx, con_super_ref); JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!cs)) { free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; JS_FreeValue(ctx, cthis); JS_FreeValue(ctx, ir.con_super_ref); JS_ThrowOutOfMemory(ctx); goto exception; }
                 /* owned here; substituted or freed at do_return / exception unwind */
                 CONT_OWN_MOVE(&cs->created_obj, cthis);
-                CONT_OWN_MOVE(&cs->super_ref, con_super_ref); cs->from_super = con_from_super;
-                cs->outer = con_outer; cs->outer_kind = con_outer_kind;
-                con_outer = NULL; con_outer_kind = CONT_NONE;   /* read + reset: never leak onto the body's own constructs */
+                CONT_OWN_MOVE(&cs->super_ref, ir.con_super_ref); cs->from_super = ir.con_from_super;
+                cs->outer = ir.con_outer; cs->outer_kind = ir.con_outer_kind;
+                ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;   /* read + reset: never leak onto the body's own constructs */
                 ntf = tramp_frame_new(rt);
-                if (unlikely(!ntf)) { free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; JS_FreeValue(ctx, cthis); JS_FreeValue(ctx, con_super_ref); js_free_rt(rt, cs); JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!ntf)) { free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; JS_FreeValue(ctx, cthis); JS_FreeValue(ctx, ir.con_super_ref); js_free_rt(rt, cs); JS_ThrowOutOfMemory(ctx); goto exception; }
                 nlb = tramp_buf_new(rt, asize);
-                if (unlikely(!nlb)) { free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; JS_FreeValue(ctx, cthis); JS_FreeValue(ctx, con_super_ref); js_free_rt(rt, cs); tramp_frame_free(rt, ntf); JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!nlb)) { free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; JS_FreeValue(ctx, cthis); JS_FreeValue(ctx, ir.con_super_ref); js_free_rt(rt, cs); tramp_frame_free(rt, ntf); JS_ThrowOutOfMemory(ctx); goto exception; }
                 ntf->up = tf_top;
                 ntf->caller_sf = sf; ntf->caller_b = b; ntf->caller_ctx = ctx;
                 ntf->caller_local_buf = local_buf; ntf->caller_stack_buf = stack_buf;
@@ -31412,10 +31494,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    operands), but a construct requested by a state machine pushes NO operands and takes its
                    arguments from the machine's own buffer — recording con_argc there made do_return free and pop
                    a live caller operand, which showed up as a misaligned argument list at the NEXT call. */
-                ntf->call_first = cs->outer ? 0 : tramp_first;
-                ntf->call_argc = cs->outer ? 0 : (con_cargc >= 0 ? con_cargc : con_argc);
-                con_cargc = -1;   /* read + reset: never leak the shape onto the body's own constructs */
-                ntf->is_tail = cs->outer ? 0 : tramp_is_tail;
+                ntf->call_first = cs->outer ? 0 : ir.tramp_first;
+                ntf->call_argc = cs->outer ? 0 : (ir.con_cargc >= 0 ? ir.con_cargc : ir.con_argc);
+                ir.con_cargc = -1;   /* read + reset: never leak the shape onto the body's own constructs */
+                ntf->is_tail = cs->outer ? 0 : ir.tramp_is_tail;
                 ntf->b = nb; ntf->ctx = nb->realm; ntf->local_buf = nlb;
                 ntf->local_slots = TRAMP_FRAME_SLOTS(narg_alloc, nb);   /* the layout law, applied ONCE, here */
                 nsf = &ntf->sf;
@@ -31429,7 +31511,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (narg_alloc) {
                     int n = min_int(eff_argc, narg_alloc);
                     narg_buf = nlb;
-                    for (k = 0; k < n; k++) narg_buf[k] = js_dup(con_args[k]);
+                    for (k = 0; k < n; k++) narg_buf[k] = js_dup(ir.con_args[k]);
                     for (; k < narg_alloc; k++) narg_buf[k] = JS_UNDEFINED;
                     nsf->arg_count = narg_alloc;
                 } else {
@@ -31438,7 +31520,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        (cs->outer non-NULL — con_outer has already moved onto the construct by here). Every
                        other construct borrows the caller's operand stack or the derived frame's argv, which is
                        the ordinary `new C(a,b)` and must keep its buffer. */
-                    narg_buf = (con_args_owned || cs->outer || eff_argc == 0) ? NULL : (JSValue *)con_args;
+                    narg_buf = (ir.con_args_owned || cs->outer || eff_argc == 0) ? NULL : (JSValue *)ir.con_args;
                     /* BOTH COUNTS, for the reason do_tramp_call's twin states: arg_buf[idx] is indexed over the
                        DECLARED arg_count and argv[0, argc) over eff_argc, and eff_argc alone was true only via
                        the narg_alloc formula rather than of the dereferences themselves. */
@@ -31448,7 +31530,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            "own Construct, and the clause above allocates for those the moment there is one "
                            "argument, so this body is about to index through NULL for every parameter");
                 }
-                if (con_args_owned) { free_arg_list(ctx, con_args_owned, con_argc); con_args_owned = NULL; con_args = NULL; }
+                if (ir.con_args_owned) { free_arg_list(ctx, ir.con_args_owned, ir.con_argc); ir.con_args_owned = NULL; ir.con_args = NULL; }
                 nvar_buf = nlb + narg_alloc;
                 for (k = 0; k < nb->var_count; k++) nvar_buf[k] = JS_UNDEFINED;
                 nstack_buf = nvar_buf + nb->var_count;
@@ -31486,30 +31568,30 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                every method call uses. The .call object itself is dropped here; what it MEANS lives in one place,
                the step machine that runs when .call is reached with no operands to reslice. */
             {
-                JSValue fv = (JSValue)call_argv[-2];                               /* the target f */
-                JSValue tv = (call_argc >= 1) ? (JSValue)call_argv[0] : JS_UNDEFINED;  /* the new this */
-                int n = (call_argc >= 1) ? call_argc - 1 : 0;
-                JS_FreeValue(ctx, (JSValue)call_argv[-1]);   /* Function.prototype.call itself: done with it */
-                if (call_argc >= 1) {
-                    memmove((JSValue *)&call_argv[0], (JSValue *)&call_argv[1], n * sizeof(JSValue));
+                JSValue fv = (JSValue)ir.call_argv[-2];                               /* the target f */
+                JSValue tv = (ir.call_argc >= 1) ? (JSValue)ir.call_argv[0] : JS_UNDEFINED;  /* the new this */
+                int n = (ir.call_argc >= 1) ? ir.call_argc - 1 : 0;
+                JS_FreeValue(ctx, (JSValue)ir.call_argv[-1]);   /* Function.prototype.call itself: done with it */
+                if (ir.call_argc >= 1) {
+                    memmove((JSValue *)&ir.call_argv[0], (JSValue *)&ir.call_argv[1], n * sizeof(JSValue));
                     sp--;                                     /* the thisArg slot is consumed by the reshape */
                 }
-                ((JSValue *)call_argv)[-2] = tv;
-                ((JSValue *)call_argv)[-1] = fv;
-                call_argc = n;
-                tramp_first = -2;
+                ((JSValue *)ir.call_argv)[-2] = tv;
+                ((JSValue *)ir.call_argv)[-1] = fv;
+                ir.call_argc = n;
+                ir.tramp_first = -2;
             }
         do_forward_dispatch:
             /* operands are now the method-call shape [this, f, a0..]: dispatch f on THIS chain. */
             {
-                TRAMP_BODY_DISPATCH(-2, tramp_is_tail);   /* the reshape already produced the method shape */
+                TRAMP_BODY_DISPATCH(-2, ir.tramp_is_tail);   /* the reshape already produced the method shape */
                 /* The forwarded shape is identical to the direct one, so it must ask the SAME questions. The
                    consumer recognizers used to be copied here and fell behind the OP_call_method list by five
                    (promise_all, promise_race, ta_from, ...), which is why replace.call(123,"2",fn) and
                    Promise.any.call(P,iter) reached the C entry — same builtin, different answer by spelling. They
                    now live once at do_consumer_dispatch, which this block's convergence passes through. */
                 /* no bytecode body: converge through the consumer recognizers, then do_generic_callee (shape -2) */
-                tramp_first = -2;
+                ir.tramp_first = -2;
                 goto do_consumer_dispatch;
             }
 
@@ -31521,27 +31603,27 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                exactly like a method call. The callee's arg_count comes from the ARRAY (callee_argc), decoupled
                from the operand count (call_argc). */
             {
-                JSValueConst nfunc = ap_func;
-                JSValueConst thisArg = ap_this;
-                JSValueConst arrayArg = ap_array;
+                JSValueConst nfunc = ir.ap_func;
+                JSValueConst thisArg = ir.ap_this;
+                JSValueConst arrayArg = ir.ap_array;
                 JSObject *np;
                 JSValue *ap_tab; int ap_tab_n;
                 JSTrampBodyEntry ap_tbe;
-                if (ap_list_n < 0) {
+                if (ir.ap_list_n < 0) {
                     /* 7.3.19 CreateListFromArrayLike, ONCE and BEFORE the target's kind is asked — which is why
                        it is here and not at each of the three arms below, where build_arg_list used to sit three
                        times. Its `length` read and every element read are the page's code, so the whole apply
                        parks on them unless the operand is a fast array, for which the reads invoke nothing. */
                     uint32_t fastlen = 0;
                     if (JS_IsUndefined(arrayArg) || JS_IsNull(arrayArg)) {
-                        ap_list = NULL; ap_list_n = 0;   /* `f.apply(t)`: no list at all */
+                        ir.ap_list = NULL; ir.ap_list_n = 0;   /* `f.apply(t)`: no list at all */
                     } else if (JS_VALUE_GET_TAG(arrayArg) != JS_TAG_OBJECT) {
                         JS_ThrowTypeError(ctx, "not a object");   /* 19.2.3.1 step 2 */
                         goto exception;
                     } else if (arg_list_is_fast(ctx, arrayArg, &fastlen)) {
-                        ap_list = arg_list_fast_build(ctx, arrayArg, fastlen);
-                        if (unlikely(!ap_list)) goto exception;
-                        ap_list_n = (int)fastlen;
+                        ir.ap_list = arg_list_fast_build(ctx, arrayArg, fastlen);
+                        if (unlikely(!ir.ap_list)) goto exception;
+                        ir.ap_list_n = (int)fastlen;
                     } else {
                         JSArgList *agl = js_mallocz(ctx, sizeof(*agl));
                         if (unlikely(!agl)) { JS_ThrowOutOfMemory(ctx); goto exception; }
@@ -31552,14 +31634,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         CONT_OWN_SET(ctx, &agl->func, nfunc);
                         CONT_OWN_SET(ctx, &agl->this_arg, thisArg);
                         CONT_OWN_SET(ctx, &agl->src, arrayArg);
-                        agl->cfirst = ap_cfirst; agl->cargc = ap_cargc; agl->is_tail = tramp_is_tail;
+                        agl->cfirst = ir.ap_cfirst; agl->cargc = ir.ap_cargc; agl->is_tail = ir.tramp_is_tail;
                         sf->cur_pc = pc;
-                        cont_st = agl;
+                        ir.cont_st = agl;
                         goto do_arg_list_step;
                     }
                 }
-                ap_tab = ap_list; ap_tab_n = ap_list_n;   /* read + reset: one list per apply */
-                ap_list = NULL; ap_list_n = -1;
+                ap_tab = ir.ap_list; ap_tab_n = ir.ap_list_n;   /* read + reset: one list per apply */
+                ir.ap_list = NULL; ir.ap_list_n = -1;
                 ap_tbe = tramp_body_entry(nfunc);
                 if (ap_tbe != TBE_NONE && ap_tbe != TBE_PLAIN) {
                     /* A COROUTINE target reached through an apply-shaped call. Asking only `tramp_can_call` here
@@ -31574,9 +31656,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         atab4 = js_malloc(ctx, sizeof(JSValue));   /* never NULL: NULL is the not-in-apply-mode sentinel */
                         if (unlikely(!atab4)) goto exception;
                     }
-                    tramp_apply_argv = atab4; tramp_apply_argc = alen4;
-                    tramp_apply_func = nfunc; tramp_apply_this = thisArg;
-                    call_argv = (JSValueConst *)sp - ap_cargc; call_argc = ap_cargc; tramp_first = ap_cfirst;
+                    ir.tramp_apply_argv = atab4; ir.tramp_apply_argc = alen4;
+                    ir.tramp_apply_func = nfunc; ir.tramp_apply_this = thisArg;
+                    ir.call_argv = (JSValueConst *)sp - ir.ap_cargc; ir.call_argc = ir.ap_cargc; ir.tramp_first = ir.ap_cfirst;
                     if (ap_tbe == TBE_ASYNC) goto do_async_tramp_call;
                     if (ap_tbe == TBE_ASYNC_RESUME) goto do_async_resume_tramp;
                     if (ap_tbe == TBE_GEN)   goto do_generator_create_tramp;
@@ -31602,12 +31684,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     pre3[1] = js_dup(nfunc);
                     for (k3 = 0; k3 < alen3; k3++) pre3[2 + k3] = atab3[k3];   /* values MOVE; only the array goes */
                     js_free(ctx, atab3);
-                    call_args_owned = pre3; call_args_owned_n = (int)alen3 + 2;
-                    call_argv = (JSValueConst *)&pre3[2]; call_argc = (int)alen3;
+                    ir.call_args_owned = pre3; ir.call_args_owned_n = (int)alen3 + 2;
+                    ir.call_argv = (JSValueConst *)&pre3[2]; ir.call_argc = (int)alen3;
                     /* BOTH halves of the caller's shape: the reshape moves tramp_first to the method layout, so
                        the first no longer travels with it. Setting only the count left `bf.apply(...)` popping
                        from one slot too high once the bound rewrite re-entered. */
-                    tramp_first = -2; call_cfirst = ap_cfirst; call_cargc = ap_cargc;
+                    ir.tramp_first = -2; ir.call_cfirst = ir.ap_cfirst; ir.call_cargc = ir.ap_cargc;
                     goto do_consumer_dispatch;
                 }
                 np = JS_VALUE_GET_OBJ(nfunc);
@@ -31632,7 +31714,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ntf->caller_argc = argc; ntf->caller_argv = argv;
                 ntf->caller_arg_allocated_size = arg_allocated_size;
                 ntf->caller_sp = sp;
-                ntf->call_first = ap_cfirst; ntf->call_argc = ap_cargc; ntf->is_tail = tramp_is_tail;
+                ntf->call_first = ir.ap_cfirst; ntf->call_argc = ir.ap_cargc; ntf->is_tail = ir.tramp_is_tail;
                 ntf->b = nb; ntf->ctx = nb->realm; ntf->local_buf = nlb;
                 ntf->local_slots = TRAMP_FRAME_SLOTS(narg_alloc, nb);   /* the layout law, applied ONCE, here */
                 nsf = &ntf->sf;
@@ -31672,9 +31754,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    a call the APPLY entry resolved, its continuation would be dropped exactly as the async frame's
                    was — silently, and with the result pushed onto a stack expecting nothing. Adopting costs
                    nothing and removes the question. */
-                ntf->cont_state = tramp_cont_state; ntf->cont_kind = tramp_cont_kind;
-                tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;
-                ntf->forof_off = tramp_cont_forof; tramp_cont_forof = 0;
+                ntf->cont_state = ir.tramp_cont_state; ntf->cont_kind = ir.tramp_cont_kind;
+                ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
+                ntf->forof_off = ir.tramp_cont_forof; ir.tramp_cont_forof = 0;
                 sf = nsf; b = nb; ctx = nb->realm;
                 arg_buf = narg_buf; var_buf = nvar_buf; stack_buf = nstack_buf;
                 var_refs = np->u.func.var_refs;
@@ -31699,14 +31781,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                the last spelling gap on this side: `var f = Array.from; f(gen)` reached the C entry while
                `Array.from(gen)` did not. */
             {
-                crecv = (tramp_first == -2) ? call_argv[-2] : JS_UNDEFINED;
+                ir.crecv = (ir.tramp_first == -2) ? ir.call_argv[-2] : JS_UNDEFINED;
                 {   /* THE DECLARED-CAPABILITY ARM, and now the WHOLE of this dispatch. A builtin with no C body
                        names its machine at its own definition (JS_CFUNC_CONSUME_DEF) and carries the id, so this
                        asks ONE question for all of them instead of one identity test per builtin. Below it there
                        used to stand the recognizers whose legacy body still existed to be chosen against, and
                        the comment here promised that each conversion would move one up; the last two (the
                        promise combinators and Promise.try) are in the chain below and NOTHING follows it. */
-                    int csink = tramp_consume_sink_of(call_argv[-1]);
+                    int csink = tramp_consume_sink_of(ir.call_argv[-1]);
                     if (csink >= 0) {
                         /* THE @@ITERATOR PROBE BELONGS ONLY TO THE WALKS THAT ACQUIRE ONE, which is why the
                            arms are ordered around it rather than by id. A set-operation takes its iterator from
@@ -31732,25 +31814,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                body whose whole remaining job was to throw this. An Object that is not a
                                constructor still routes: do_promise_cap_tramp's Construct is what rejects it,
                                and that is one implementation rather than a second copy of IsConstructor. */
-                            if (JS_VALUE_GET_TAG(crecv) != JS_TAG_OBJECT) {
+                            if (JS_VALUE_GET_TAG(ir.crecv) != JS_TAG_OBJECT) {
                                 JS_ThrowTypeErrorNotAnObject(ctx);
                                 goto exception;
                             }
-                            pa_keyed = (csink >= ITERCONS_PROMISE_KEYED_BASE);
-                            pa_magic = csink - (pa_keyed ? ITERCONS_PROMISE_KEYED_BASE
+                            ir.pa_keyed = (csink >= ITERCONS_PROMISE_KEYED_BASE);
+                            ir.pa_magic = csink - (ir.pa_keyed ? ITERCONS_PROMISE_KEYED_BASE
                                                          : ITERCONS_PROMISE_ALL_BASE);
-                            DCHECK(pa_magic >= 0 &&
-                                   (pa_keyed ? pa_magic <= PROMISE_MAGIC_allSettled
-                                             : pa_magic <= PROMISE_MAGIC_race),
+                            DCHECK(ir.pa_magic >= 0 &&
+                                   (ir.pa_keyed ? ir.pa_magic <= PROMISE_MAGIC_allSettled
+                                             : ir.pa_magic <= PROMISE_MAGIC_race),
                                    "a promise-combinator consume id names a settlement rule its base does not "
                                    "have — the id and the walk's rules are declared together");
                             /* the probe belongs to the ITERATOR source alone: the keyed walk never acquires one.
                                It only INSPECTS the @@iterator descriptor, and 27.5.4.1 reads `.resolve` before
                                @@iterator, so doing it here is unobservable — the observable GetMethod happens
                                later, in do_consume_acquire_iterator. */
-                            if (!pa_keyed)
-                                iter_data_at_iterator(ctx, (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED,
-                                                      &tramp_iter_getiter);
+                            if (!ir.pa_keyed)
+                                iter_data_at_iterator(ctx, (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED,
+                                                      &ir.tramp_iter_getiter);
                             goto do_promise_all_consume_tramp;
                         }
                         if (csink >= ITERCONS_SETOP_BASE) {
@@ -31763,16 +31845,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                The recognizer declined them AND declined call_argc != 1 — but arity is not a spec
                                condition at all: `s.union(a, b)` ignores b, and that decline sent an ordinary call
                                to a C body whose loop is a DFAIL, so it ABORTED. */
-                            if (JS_VALUE_GET_TAG(crecv) != JS_TAG_OBJECT ||
-                                JS_VALUE_GET_OBJ(crecv)->class_id != JS_CLASS_SET) {
+                            if (JS_VALUE_GET_TAG(ir.crecv) != JS_TAG_OBJECT ||
+                                JS_VALUE_GET_OBJ(ir.crecv)->class_id != JS_CLASS_SET) {
                                 JS_ThrowTypeErrorInvalidClass(ctx, JS_CLASS_SET);
                                 goto exception;
                             }
-                            if (call_argc < 1 || JS_VALUE_GET_TAG(call_argv[0]) != JS_TAG_OBJECT) {
+                            if (ir.call_argc < 1 || JS_VALUE_GET_TAG(ir.call_argv[0]) != JS_TAG_OBJECT) {
                                 JS_ThrowTypeErrorNotAnObject(ctx);
                                 goto exception;
                             }
-                            setop_kind = (uint8_t)(csink - ITERCONS_SETOP_BASE);
+                            ir.setop_kind = (uint8_t)(csink - ITERCONS_SETOP_BASE);
                             goto do_setop_consume_tramp;
                         }
                         if (csink == ITERCONS_GROUPBY_BASE + GROUPBY_PROPERTY
@@ -31782,9 +31864,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                means a throw here cannot strand the probed @@iterator. The acquire then performs
                                the whole of GetIterator, which is what the probe was only ever an optimisation
                                for. */
-                            if (check_function(ctx, (call_argc >= 2) ? call_argv[1] : JS_UNDEFINED))
+                            if (check_function(ctx, (ir.call_argc >= 2) ? ir.call_argv[1] : JS_UNDEFINED))
                                 goto exception;
-                            groupby_kind = (uint8_t)(csink - ITERCONS_GROUPBY_BASE);
+                            ir.groupby_kind = (uint8_t)(csink - ITERCONS_GROUPBY_BASE);
                             goto do_groupby_consume_tramp;
                         }
                         if (csink >= ITERCONS_ITERTERM_BASE) {
@@ -31793,50 +31875,50 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                throw, which is one silent fallback per narrowing condition. The CALLBACK check
                                stays in the arm below, because an invalid callback still owes the iterator an
                                IfAbruptCloseIterator close and only that arm can route a generator's. */
-                            if (!JS_IsObject(crecv)) {
+                            if (!JS_IsObject(ir.crecv)) {
                                 JS_ThrowTypeErrorNotAnObject(ctx);
                                 goto exception;
                             }
-                            iterterm_kind = (uint8_t)(csink - ITERCONS_ITERTERM_BASE);
+                            ir.iterterm_kind = (uint8_t)(csink - ITERCONS_ITERTERM_BASE);
                             goto do_iterterm_tramp;
                         }
                         /* the probe is an OPTIMISATION, not a gate: when @@iterator is already readable
                            side-effect-free the acquire skips re-reading it, and otherwise the acquire performs
                            the whole of GetIterator on the tramp. It runs nothing, so doing it before a walk's
                            own validation cannot be observed. */
-                        tramp_iter_getiter = JS_UNDEFINED;
-                        if (call_argc >= 1 &&
-                            iter_data_at_iterator(ctx, call_argv[0], &tramp_iter_getiter) == ITERAT_ABSENT &&
+                        ir.tramp_iter_getiter = JS_UNDEFINED;
+                        if (ir.call_argc >= 1 &&
+                            iter_data_at_iterator(ctx, ir.call_argv[0], &ir.tramp_iter_getiter) == ITERAT_ABSENT &&
                             csink == ITERCONS_FROM)
                             csink = ITERCONS_FROMLIKE;   /* no @@iterator at all: length + indices, a different walk */
                         if (csink == ITERCONS_OBJENTRIES) goto do_objentries_consume_tramp;
                         if (csink == ITERCONS_ITERFROM)   goto do_iterfrom_tramp;
-                        if (csink == ITERCONS_FROMLIKE)   { icons_sink = csink; goto do_from_like_tramp; }
+                        if (csink == ITERCONS_FROMLIKE)   { ir.icons_sink = csink; goto do_from_like_tramp; }
                         if (csink == ITERCONS_TA_FROM || csink == ITERCONS_TA_OF) {
                             /* 23.2.2.1 step 3: an uncallable mapfn throws BEFORE @@iterator is read — the same
                                validation Array.from's prologue owns, in the same place in the order. `of` takes
                                no mapfn at all, so it never asks. */
-                            if (csink == ITERCONS_TA_FROM && call_argc >= 2 &&
-                                !JS_IsUndefined(call_argv[1]) && check_function(ctx, call_argv[1])) {
-                                JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                            if (csink == ITERCONS_TA_FROM && ir.call_argc >= 2 &&
+                                !JS_IsUndefined(ir.call_argv[1]) && check_function(ctx, ir.call_argv[1])) {
+                                JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                                 goto exception;
                             }
-                            ta_classid = (csink == ITERCONS_TA_OF) ? -1 : 0;
-                            tac_args = vc(call_argv); tac_argc = call_argc; tac_ntgt = crecv;
+                            ir.ta_classid = (csink == ITERCONS_TA_OF) ? -1 : 0;
+                            ir.tac_args = vc(ir.call_argv); ir.tac_argc = ir.call_argc; ir.tac_ntgt = ir.crecv;
                             /* this arm records its shape LATER, in do_ta_consume_tramp, so it is the one that has
                                to carry the resolved PAIR and the list rather than recording them here */
-                            TAKE_CALL_SHAPE(); tac_cfirst = call_first_r; tac_cargc = call_pop;
-                            tac_args_own = call_args_owned; tac_args_own_n = call_args_owned_n;
-                            call_args_owned = NULL; call_args_owned_n = 0;
+                            TAKE_CALL_SHAPE(); ir.tac_cfirst = ir.call_first_r; ir.tac_cargc = ir.call_pop;
+                            ir.tac_args_own = ir.call_args_owned; ir.tac_args_own_n = ir.call_args_owned_n;
+                            ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                             /* the arm records the shape it was given; forcing non-tail made
                                `return Int8Array.of(1,2)` push its result and then run off the end of the
                                tail-call opcode */
-                            ta_from = 1;
+                            ir.ta_from = 1;
                             goto do_ta_consume_tramp;
                         }
                         DCHECK(csink == ITERCONS_FROM || csink == ITERCONS_SUMPRECISE,
                                "a builtin declared a consume sink the dispatch does not route yet");
-                        icons_sink = csink;
+                        ir.icons_sink = csink;
                         goto do_iter_consume_tramp;
                     }
                 }
@@ -31863,9 +31945,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                an ordinary C call that then resumed off the chain: the drive-to-completion DFAIL, at seven sites,
                each of which would have needed a fifth body kind added correctly. A site now declares its shape and
                jumps; it cannot answer this differently from any other site because it does not answer it. */
-            TRAMP_BODY_DISPATCH(tramp_first, tramp_is_tail);
+            TRAMP_BODY_DISPATCH(ir.tramp_first, ir.tramp_is_tail);
             {
-                JSValueConst gthis = (tramp_first == -2) ? call_argv[-2] : JS_UNDEFINED;
+                JSValueConst gthis = (ir.tramp_first == -2) ? ir.call_argv[-2] : JS_UNDEFINED;
                 /* Proxy [[Call]] is answered by the step question immediately below: a Proxy DECLARES
                    itself a machine (10.5.12 reads the `apply` trap off the handler, which is the page's
                    [[Get]]), so it routes through the one step entry like every other machine. What stood
@@ -31873,7 +31955,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    why a proxied handler aborted at js_proxy_get's DFAIL — and walked a trapless chain in a
                    loop; the machine's trapless arm is a CALL request against the target, so the driver
                    re-dispatches each hop and the walk has nothing left to do. */
-                if (tramp_step_def_of(call_argv[-1]))
+                if (tramp_step_def_of(ir.call_argv[-1]))
                     goto do_step_tramp;
                 {   /* a lazy Iterator HELPER's own .next(): its drive runs the source on this chain, and calling
                        it in place is js_call_c_function's iterdrive DCHECK. Asked here and nowhere else. Its
@@ -31884,38 +31966,38 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        has no receiver slot, and reading one is a read BEFORE the operand block — the
                        heap-buffer-overflow ASan caught the moment this question moved off OP_call_method, whose
                        shape is always the method one. */
-                    if (iter_helper_drive_ready(call_argv[-1], gthis))
+                    if (iter_helper_drive_ready(ir.call_argv[-1], gthis))
                         goto do_iter_helper_tramp;
                 }
                 {   /* ag.next()/.throw()/.return(): the body runs on THIS chain, so a loop in it preempts the base
                        flow. Asked here and nowhere else — a bound or proxied `ag.next` re-enters this label after
                        its rewrite, so every spelling reaches the same driver. */
-                    int agmag = tramp_agen_method_magic(call_argv[-1], gthis);
-                    if (agmag >= 0) { tramp_agen_magic = agmag; goto do_agen_drive_tramp; }
+                    int agmag = tramp_agen_method_magic(ir.call_argv[-1], gthis);
+                    if (agmag >= 0) { ir.tramp_agen_magic = agmag; goto do_agen_drive_tramp; }
                 }
                 {   /* §27.10.5.3 Await's continuation for an async generator BODY: re-enter the SUSPENDED body
                        on THIS chain, so a loop after the await is an ordinary deep park of the running flow.
                        Asked here and nowhere else, for the same reason the drive above is — the question is
                        about the CALLEE, and every spelling of a call converges here. */
-                    int agres = tramp_agen_resume_kind(call_argv[-1]);
-                    if (agres >= 0) { tramp_agen_reject = (uint8_t)agres; goto do_agen_resume_tramp; }
+                    int agres = tramp_agen_resume_kind(ir.call_argv[-1]);
+                    if (agres >= 0) { ir.tramp_agen_reject = (uint8_t)agres; goto do_agen_resume_tramp; }
                 }
                 {   /* the SYNC generator's .next()/.throw()/.return(), for the same reason and in the same place.
                        Two per-call-site copies used to answer it (OP_call_method and the forward reshape), so
                        every spelling they did not cover — `g.next.bind(g)()`, `new Proxy(g.next,{}).call(g)`, and
                        7.4.9's close of a generator reached as an ordinary call — fell to js_generator_next's
                        drive-to-completion DFAIL. */
-                    int gmag2 = tramp_gen_method_magic(call_argv[-1], gthis);
-                    if (gmag2 >= 0) { tramp_gen_magic = gmag2; goto do_generator_tramp; }
+                    int gmag2 = tramp_gen_method_magic(ir.call_argv[-1], gthis);
+                    if (gmag2 >= 0) { ir.tramp_gen_magic = gmag2; goto do_generator_tramp; }
                 }
-                if (tramp_first == -2 && JS_VALUE_GET_TAG(call_argv[-1]) == JS_TAG_OBJECT
+                if (ir.tramp_first == -2 && JS_VALUE_GET_TAG(ir.call_argv[-1]) == JS_TAG_OBJECT
                     && JS_VALUE_GET_TAG(gthis) == JS_TAG_OBJECT) {
                     /* the async-from-sync wrapper's .next(): it drives the WRAPPED iterator's .next() and wraps
                        the {value,done} in a promise, and js_async_from_sync_iterator_next does that drive with
                        JS_IteratorNext2 -> JS_Call from C. The question is about the CALLEE, so it is asked HERE
                        and nowhere else: at OP_call_method it answered only that spelling, and every other one —
                        .call, .apply, spread, bound, a `yield*` delegation's own invoke — reached the C entry. */
-                    JSObject *mp = JS_VALUE_GET_OBJ(call_argv[-1]);
+                    JSObject *mp = JS_VALUE_GET_OBJ(ir.call_argv[-1]);
                     JSObject *wp = JS_VALUE_GET_OBJ(gthis);
                     if (mp->class_id == JS_CLASS_C_FUNCTION && mp->u.cfunc.cproto == JS_CFUNC_generic_magic
                         && mp->u.cfunc.c_function.generic_magic == js_async_from_sync_iterator_next
@@ -31937,23 +32019,23 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            crosses a boundary for that check to test. It is asked here instead, at the entry
                            that depends on it — the same medicine the construct shape's five silent entries
                            needed, applied where the silence is. */
-                        DCHECK(tramp_afs_mode == AFS_DELIVER_CALL,
+                        DCHECK(ir.tramp_afs_mode == AFS_DELIVER_CALL,
                                "a plain CALL of an async-from-sync wrapper method reached the drive with an "
                                "OPCODE entry's delivery mode still standing — this entry sets no mode and "
                                "takes the caller's operand shape, so the settle will pop the shape the other "
                                "entry declared, which is nothing. FIX THE SITE THAT LEFT THE MODE");
-                        DCHECK(tramp_afs_magic == GEN_MAGIC_NEXT,
+                        DCHECK(ir.tramp_afs_magic == GEN_MAGIC_NEXT,
                                "an async-from-sync CALL entry found a method magic already standing — it is "
                                "about to overwrite it, so the site that set it never reached its own drive");
-                        DCHECK(tramp_afs_noarg == 0,
+                        DCHECK(ir.tramp_afs_noarg == 0,
                                "an async-from-sync CALL entry found the no-argument flag already standing — "
                                "it is about to overwrite it, so the site that set it never reached its drive");
-                        tramp_afs_magic = mp->u.cfunc.magic;
-                        tramp_afs_noarg = (call_argc == 0);
+                        ir.tramp_afs_magic = mp->u.cfunc.magic;
+                        ir.tramp_afs_noarg = (ir.call_argc == 0);
                         goto do_async_from_sync_tramp;
                     }
                 }
-                if (tramp_first == -2) {
+                if (ir.tramp_first == -2) {
                     /* WrapForValidIterator's .next FORWARDS VERBATIM — 27.1.3.2.2.1.1 is
                        `Return ? Call([[NextMethod]], [[Iterator]])`, with no arguments passed and nothing after
                        the call. That makes it a REWRITE like the bound arm below, not an arm of its own: produce
@@ -31965,24 +32047,24 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        Reached through js_iterator_wrap_next instead, it recursed JS_IteratorNext -> JS_Call into a
                        C activation with no flow base, AND re-wrapped the forwarded result into a fresh
                        iterator-result object after requiring it to be one — neither of which step 4 does. */
-                    JSValueConst uiter = gthis, unext = call_argv[-1];
+                    JSValueConst uiter = gthis, unext = ir.call_argv[-1];
                     if (tramp_unwrap_iter_next(&uiter, &unext)) {
                         JSValue *wl = js_malloc(ctx, sizeof(JSValue) * 2);
                         if (unlikely(!wl)) goto exception;
                         wl[0] = js_dup(uiter);
                         wl[1] = js_dup(unext);
                         TAKE_CALL_SHAPE();
-                        call_cfirst = call_first_r; call_cargc = call_pop;   /* the caller's operands are unchanged */
-                        if (call_args_owned) free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                        call_args_owned = wl; call_args_owned_n = 2;
-                        call_argv = (JSValueConst *)&wl[2]; call_argc = 0;
-                        tramp_first = -2;
-                        TRAMP_BODY_DISPATCH(-2, tramp_is_tail);
+                        ir.call_cfirst = ir.call_first_r; ir.call_cargc = ir.call_pop;   /* the caller's operands are unchanged */
+                        if (ir.call_args_owned) free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                        ir.call_args_owned = wl; ir.call_args_owned_n = 2;
+                        ir.call_argv = (JSValueConst *)&wl[2]; ir.call_argc = 0;
+                        ir.tramp_first = -2;
+                        TRAMP_BODY_DISPATCH(-2, ir.tramp_is_tail);
                         goto do_consumer_dispatch;
                     }
                 }
-                if (JS_VALUE_GET_TAG(call_argv[-1]) == JS_TAG_OBJECT
-                    && JS_VALUE_GET_OBJ(call_argv[-1])->class_id == JS_CLASS_BOUND_FUNCTION) {
+                if (JS_VALUE_GET_TAG(ir.call_argv[-1]) == JS_TAG_OBJECT
+                    && JS_VALUE_GET_OBJ(ir.call_argv[-1])->class_id == JS_CLASS_BOUND_FUNCTION) {
                     /* 10.4.1.1: a bound function's [[Call]] calls its ULTIMATE target with the flattened bound
                        arguments and the bound `this`. Like the trapless proxy above and the construct side's
                        bound arm, this is a REWRITE rather than an arm: it produces a new (receiver, callee,
@@ -31996,17 +32078,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        own operands are untouched, which is what call_cfirst/call_cargc state. */
                     int nb5 = 0, k5, n5;
                     JSValueConst bthis5;
-                    JSValueConst tgt5 = tramp_bound_target(call_argv[-1], &bthis5, &nb5);
+                    JSValueConst tgt5 = tramp_bound_target(ir.call_argv[-1], &bthis5, &nb5);
                     JSValue *bl5;
-                    n5 = nb5 + call_argc;
+                    n5 = nb5 + ir.call_argc;
                     bl5 = js_malloc(ctx, sizeof(JSValue) * (size_t)(n5 + 2));
                     if (unlikely(!bl5)) goto exception;
                     /* a bound CALL is never a construct, so a constructor step sees new_target UNDEFINED rather
                        than the bound `this` — do_step_tramp forces that for every step_ctor reached by a call,
                        which is why the receiver here needs no special case. */
-                    tramp_bound_args(call_argv[-1], (JSValueConst *)&bl5[2], nb5);   /* borrowed; dup below */
+                    tramp_bound_args(ir.call_argv[-1], (JSValueConst *)&bl5[2], nb5);   /* borrowed; dup below */
                     for (k5 = 0; k5 < nb5; k5++) bl5[2 + k5] = js_dup(bl5[2 + k5]);
-                    for (k5 = 0; k5 < call_argc; k5++) bl5[2 + nb5 + k5] = js_dup(call_argv[k5]);
+                    for (k5 = 0; k5 < ir.call_argc; k5++) bl5[2 + nb5 + k5] = js_dup(ir.call_argv[k5]);
                     TAKE_CALL_SHAPE();
                     {
                         JSTrampBodyEntry tbe5 = tramp_body_entry(tgt5);
@@ -32018,14 +32100,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                `tgt5` and `bthis5` stay borrowed: the bound object holding them is still the
                                callee operand, which the create entry frees after async_func_init has dup'd. */
                             memmove(bl5, bl5 + 2, (size_t)n5 * sizeof(JSValue));
-                            tramp_apply_argv = bl5; tramp_apply_argc = (uint32_t)n5;
-                            tramp_apply_func = tgt5; tramp_apply_this = bthis5;
-                            if (call_args_owned) {
-                                free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                                call_args_owned = NULL; call_args_owned_n = 0;
+                            ir.tramp_apply_argv = bl5; ir.tramp_apply_argc = (uint32_t)n5;
+                            ir.tramp_apply_func = tgt5; ir.tramp_apply_this = bthis5;
+                            if (ir.call_args_owned) {
+                                free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                                ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                             }
-                            call_argv = (JSValueConst *)(sp - call_pop);
-                            call_argc = call_pop; tramp_first = call_first_r;
+                            ir.call_argv = (JSValueConst *)(sp - ir.call_pop);
+                            ir.call_argc = ir.call_pop; ir.tramp_first = ir.call_first_r;
                             if (tbe5 == TBE_ASYNC) goto do_async_tramp_call;
                             if (tbe5 == TBE_ASYNC_RESUME) goto do_async_resume_tramp;
                             if (tbe5 == TBE_GEN)   goto do_generator_create_tramp;
@@ -32035,12 +32117,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     bl5[0] = js_dup(bthis5);
                     bl5[1] = js_dup(tgt5);
-                    call_cfirst = call_first_r; call_cargc = call_pop;   /* the caller's operands are unchanged */
-                    if (call_args_owned) free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = bl5; call_args_owned_n = n5 + 2;
-                    call_argv = (JSValueConst *)&bl5[2]; call_argc = n5;
-                    tramp_first = -2;
-                    TRAMP_BODY_DISPATCH(-2, tramp_is_tail);
+                    ir.call_cfirst = ir.call_first_r; ir.call_cargc = ir.call_pop;   /* the caller's operands are unchanged */
+                    if (ir.call_args_owned) free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = bl5; ir.call_args_owned_n = n5 + 2;
+                    ir.call_argv = (JSValueConst *)&bl5[2]; ir.call_argc = n5;
+                    ir.tramp_first = -2;
+                    TRAMP_BODY_DISPATCH(-2, ir.tramp_is_tail);
                     goto do_consumer_dispatch;
                 }
                 {   /* A callee that gets NO heap frame returns HERE, so this is where its continuation has to
@@ -32049,10 +32131,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        only a bytecode callee could carry one. The call is synchronous by construction (a body
                        that could suspend went to do_tramp_call or do_step_tramp), so the delivery is immediate
                        rather than parked. */
-                    uint8_t dck = tramp_cont_kind;
-                    int dfof = tramp_cont_forof;
-                    void *dcs = tramp_cont_state;
-                    tramp_cont_kind = CONT_NONE; tramp_cont_state = NULL; tramp_cont_forof = 0;
+                    uint8_t dck = ir.tramp_cont_kind;
+                    int dfof = ir.tramp_cont_forof;
+                    void *dcs = ir.tramp_cont_state;
+                    ir.tramp_cont_kind = CONT_NONE; ir.tramp_cont_state = NULL; ir.tramp_cont_forof = 0;
                     /* A CALLEE THAT IS NOT CALLABLE IS REFUSED HERE AND NOT INSIDE THE CALL, because THIS is the
                        only place that holds the site: the caller's body, the call's own pc, its argument count,
                        the operand slot the callee occupies and — for a method call — the receiver.
@@ -32064,22 +32146,22 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        call (bound unwrap, apply list, proxy resolve) holds them in an owned heap list — so it is
                        not assumed, it is CHECKED against sp, and -1 says "this body's operand depth cannot
                        address this callee" rather than handing the recovery an index into the wrong memory. */
-                    if (unlikely(!js_callee_has_call(rt, call_argv[-1]))) {
-                        bool cal_on_stack = (b && !call_args_owned && call_argv == sp - call_argc
-                                             && call_argv - 1 >= stack_buf);
-                        js_throw_callee_not_a_function(ctx, b, sf->cur_pc, call_argv[-1], gthis, call_argc,
-                                                       cal_on_stack ? (int)((call_argv - 1) - stack_buf) : -1,
-                                                       tramp_first == -2);
+                    if (unlikely(!js_callee_has_call(rt, ir.call_argv[-1]))) {
+                        bool cal_on_stack = (b && !ir.call_args_owned && ir.call_argv == sp - ir.call_argc
+                                             && ir.call_argv - 1 >= stack_buf);
+                        js_throw_callee_not_a_function(ctx, b, sf->cur_pc, ir.call_argv[-1], gthis, ir.call_argc,
+                                                       cal_on_stack ? (int)((ir.call_argv - 1) - stack_buf) : -1,
+                                                       ir.tramp_first == -2);
                         ret_val = JS_EXCEPTION;
                     } else {
-                        ret_val = JS_CallInternal(ctx, call_argv[-1], gthis, JS_UNDEFINED,
-                                                  call_argc, vc(call_argv), JS_CALL_FLAG_LEAF_DISPATCH);
+                        ret_val = JS_CallInternal(ctx, ir.call_argv[-1], gthis, JS_UNDEFINED,
+                                                  ir.call_argc, vc(ir.call_argv), JS_CALL_FLAG_LEAF_DISPATCH);
                     }
                     /* the arguments were read; an apply shape's list is done with HERE, before either exit — the
                        tail exit below never reaches the cleanup block, which is where it leaked. */
-                    if (call_args_owned) {
-                        free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                        call_args_owned = NULL; call_args_owned_n = 0;
+                    if (ir.call_args_owned) {
+                        free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                        ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                     }
                     if (dck == CONT_ITER_CONSUME) {
                         /* a consume machine's CALLBACK — an iterterm predicate, a collection's adder — whose
@@ -32087,23 +32169,23 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            arm, which is the fallback shape: a BOUND or PROXIED or step-machine callback drove
                            from C there while a plain one parked. */
                         TAKE_CALL_SHAPE();
-                        cont_st = dcs;
+                        ir.cont_st = dcs;
                         goto do_consume_deliver;
                     }
                     if (dck == CONT_ITER_HELPER) {
                         /* a lazy helper's map/filter callback with no bytecode body — same story. */
                         TAKE_CALL_SHAPE();
-                        cont_st = dcs;
+                        ir.cont_st = dcs;
                         goto do_helper_deliver;
                     }
                     if (dck == CONT_PROMISE_ALL) {
                         TAKE_CALL_SHAPE();
-                        cont_st = dcs;
+                        ir.cont_st = dcs;
                         goto do_promise_all_deliver;
                     }
                     if (dck == CONT_ASYNC_FROM_SYNC) {
                         TAKE_CALL_SHAPE();
-                        cont_st = dcs;
+                        ir.cont_st = dcs;
                         goto do_afs_deliver;
                     }
                     if (dck == CONT_STEP || dck == CONT_TOPRIM) {
@@ -32111,11 +32193,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            live in the sequence's own buffer, never on the caller's stack, so there is nothing to
                            drop here; the frame-pop path delivers these two the same way. */
                         TAKE_CALL_SHAPE();   /* consume the shape so it cannot leak onto this frame's next call */
-                        DCHECK(call_pop == 0 && call_first_r == 0,
+                        DCHECK(ir.call_pop == 0 && ir.call_first_r == 0,
                                "a sequence's call declared caller-stack operands it does not own");
-                        cont_st = dcs;
+                        ir.cont_st = dcs;
                         if (dck == CONT_TOPRIM) {
-                            if (unlikely(JS_IsException(ret_val))) { js_toprim_abandon(ctx, cont_st); goto exception; }
+                            if (unlikely(JS_IsException(ret_val))) { js_toprim_abandon(ctx, ir.cont_st); goto exception; }
                             goto do_toprim_step;
                         }
                         /* THE IN-PLACE HALF OF THE ABRUPT DELIVERY: the callee was a C builtin, so nothing
@@ -32126,7 +32208,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     if (dck == CONT_ITER_CLOSE_CALL) {
                         TAKE_CALL_SHAPE();
-                        cont_st = dcs;
+                        ir.cont_st = dcs;
                         goto do_iter_close_deliver;
                     }
                     if (dck == CONT_GETPROP) {
@@ -32134,24 +32216,24 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            that is itself a step machine. Its arguments are the continuation's own buffer, so the
                            shape it declared is empty and the delivery is the same one a returned heap frame gets. */
                         TAKE_CALL_SHAPE();
-                        cont_st = dcs;
+                        ir.cont_st = dcs;
                         goto do_getprop_deliver;
                     }
                     if (dck == CONT_FOROF_NEXT) {
                         JSValue *cargv;
                         int pop, first;
-                        TAKE_CALL_SHAPE(); pop = call_pop; first = call_first_r;
+                        TAKE_CALL_SHAPE(); pop = ir.call_pop; first = ir.call_first_r;
                         cargv = sp - pop;
                         for (i = first; i < pop; i++) JS_FreeValue(ctx, cargv[i]);
                         sp += first - pop;
                         if (unlikely(JS_IsException(ret_val))) goto exception;
-                        forof_unpack_off = dfof;
+                        ir.forof_unpack_off = dfof;
                         goto do_forof_unpack;
                     }
                     if (dck == CONT_ITER_NEXT_OP || dck == CONT_ITER_CALL) {
                         JSValue *cargv;
                         int pop, first;
-                        TAKE_CALL_SHAPE(); pop = call_pop; first = call_first_r;
+                        TAKE_CALL_SHAPE(); pop = ir.call_pop; first = ir.call_first_r;
                         cargv = sp - pop;
                         for (i = first; i < pop; i++) JS_FreeValue(ctx, cargv[i]);
                         sp += first - pop;
@@ -32166,9 +32248,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            frame-return path also reaches — the result is discarded and the promise is yielded,
                            or the abrupt value rejects it. */
                         TAKE_CALL_SHAPE();
-                        DCHECK(call_pop == 0 && call_first_r == 0,
+                        DCHECK(ir.call_pop == 0 && ir.call_first_r == 0,
                                "the promise executor's arguments are its continuation's own buffer");
-                        pexec_finish_state = dcs;
+                        ir.pexec_finish_state = dcs;
                         goto do_promise_exec_finish;
                     }
                     if (dck == CONT_FOROF_ACQUIRE || dck == CONT_FORAWAIT_WRAP) {
@@ -32177,13 +32259,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         bool want_wrap = (dck == CONT_FORAWAIT_WRAP);
                         JSValue *cargv;
                         int pop, first;
-                        TAKE_CALL_SHAPE(); pop = call_pop; first = call_first_r;
+                        TAKE_CALL_SHAPE(); pop = ir.call_pop; first = ir.call_first_r;
                         DCHECK(pop >= first, "for-of acquire records operands ending below where they start");
                         cargv = sp - pop;
                         for (i = first; i < pop; i++) JS_FreeValue(ctx, cargv[i]);
                         sp += first - pop;
                         if (unlikely(JS_IsException(ret_val))) goto exception;
-                        forof_enumrec_wrap = want_wrap;
+                        ir.forof_enumrec_wrap = want_wrap;
                         goto do_forof_enumrec;
                     }
                     if (dck == CONT_CONSUME_GETITER) {
@@ -32194,7 +32276,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JSConsumeGetIter *gi = dcs;
                         JSValue *cargv;
                         int pop, first;
-                        TAKE_CALL_SHAPE(); pop = call_pop; first = call_first_r;
+                        TAKE_CALL_SHAPE(); pop = ir.call_pop; first = ir.call_first_r;
                         DCHECK(pop >= first, "consume getiter call records operands ending below where they start");
                         cargv = sp - pop;
                         for (i = first; i < pop; i++) JS_FreeValue(ctx, cargv[i]);
@@ -32204,9 +32286,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JS_ThrowTypeErrorNotAnObject(ctx);
                             ret_val = JS_EXCEPTION;
                         }
-                        tramp_consume_state = gi->consumer; tramp_consume_kind = gi->consumer_kind;
+                        ir.tramp_consume_state = gi->consumer; ir.tramp_consume_kind = gi->consumer_kind;
                         js_free_rt(rt, gi);
-                        tramp_consume_acquired = ret_val;
+                        ir.tramp_consume_acquired = ret_val;
                         ret_val = JS_UNDEFINED;
                         goto do_consume_deliver_iterator;
                     }
@@ -32216,7 +32298,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            `instanceof` expects it; the frame-return arm does exactly this. */
                         JSValue *cargv;
                         int pop, first;
-                        TAKE_CALL_SHAPE(); pop = call_pop; first = call_first_r;
+                        TAKE_CALL_SHAPE(); pop = ir.call_pop; first = ir.call_first_r;
                         if (unlikely(JS_IsException(ret_val))) {
                             cargv = sp - pop;
                             for (i = first; i < pop; i++) JS_FreeValue(ctx, cargv[i]);
@@ -32239,7 +32321,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            DISCARDED — a write pushes nothing, which is what the frame-return arm does too. */
                         JSValue *cargv;
                         int pop, first;
-                        TAKE_CALL_SHAPE(); pop = call_pop; first = call_first_r;
+                        TAKE_CALL_SHAPE(); pop = ir.call_pop; first = ir.call_first_r;
                         cargv = sp - pop;
                         for (i = first; i < pop; i++) JS_FreeValue(ctx, cargv[i]);
                         sp += first - pop;
@@ -32258,7 +32340,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            the state's own cb_args, so the declared shape pops nothing and sp already stands at the
                            original Promise.try operands — exactly where the settle expects it. */
                         TAKE_CALL_SHAPE();   /* the finish drops them */
-                        ptry_finish_state = dcs;
+                        ir.ptry_finish_state = dcs;
                         goto do_promise_try_finish;
                     }
                     DCHECK(dck == CONT_NONE,
@@ -32266,7 +32348,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 if (unlikely(JS_IsException(ret_val)))
                     goto exception;
-                if (tramp_is_tail) {
+                if (ir.tramp_is_tail) {
                     (void)TAKE_CALL_POP();   /* the frame unwind pops; the shape must not outlive this call */
                     goto do_return;   /* NOT `done`: a trampolined caller must UNWIND its tramp chain (do_return
                                          pops it, or falls to `done` at the base) — `goto done` would abandon
@@ -32275,11 +32357,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 {
                     JSValue *cargv;
                     int pop, first;
-                    TAKE_CALL_SHAPE(); pop = call_pop; first = call_first_r;
+                    TAKE_CALL_SHAPE(); pop = ir.call_pop; first = ir.call_first_r;
                     cargv = sp - pop;   /* the OPERANDS, which are not call_argv for an apply shape */
-                    if (call_args_owned) {
-                        free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                        call_args_owned = NULL; call_args_owned_n = 0;
+                    if (ir.call_args_owned) {
+                        free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                        ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                     }
                     for (i = first; i < pop; i++)
                         JS_FreeValue(ctx, cargv[i]);
@@ -32386,7 +32468,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* ONE generic entry for every builtin DEFINED as a step machine. Nothing here names a builtin: the
                callee carries its own size/step/fini, so this path never grows an entry per builtin. */
             {
-                const JSTrampStepDef *sd = tramp_step_def_of(call_argv[-1]);
+                const JSTrampStepDef *sd = tramp_step_def_of(ir.call_argv[-1]);
                 JSStepHdr *h;
                 void *stt;
                 DCHECK(sd != NULL, "do_step_tramp reached for a callee with no step definition");
@@ -32398,15 +32480,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    through do_construct_dispatch's one step arm or Reflect.construct's list resolution — so a
                    constructor step arriving here is a plain call and must see UNDEFINED: `globalThis.String(x)`
                    would otherwise hand globalThis to the machine as new_target and build a wrapper. */
-                { JSObject *fo5 = JS_VALUE_GET_OBJ(call_argv[-1]);
-                  JSValueConst recv5 = (tramp_first == -2) ? call_argv[-2] : JS_UNDEFINED;
+                { JSObject *fo5 = JS_VALUE_GET_OBJ(ir.call_argv[-1]);
+                  JSValueConst recv5 = (ir.tramp_first == -2) ? ir.call_argv[-2] : JS_UNDEFINED;
                   /* cproto lives in the u.cfunc arm of the object union; a CLOSURE step machine (a Promise
                      reaction) uses u.c_function_data_record, so reading cproto unconditionally read whatever
                      that record's first words happen to be. */
                   if (fo5->class_id == JS_CLASS_C_FUNCTION &&
                       fo5->u.cfunc.cproto == JS_CFUNC_step_ctor)
                       recv5 = JS_UNDEFINED;
-                  stt = tramp_step_state_new(ctx, sd, recv5, call_argc, vc(call_argv), call_argv[-1]); }
+                  stt = tramp_step_state_new(ctx, sd, recv5, ir.call_argc, vc(ir.call_argv), ir.call_argv[-1]); }
                 if (unlikely(!stt)) goto exception;
                 h = stt;
                 /* the operand cleanup at DONE frees call_argv[orig_cfirst .. orig_cargc); it MUST match how this
@@ -32424,12 +32506,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    set. An INNER machine differs only in where its arguments live (the outer state's buffer, never
                    the stack), so the empty operand shape keys on that, not on "has an outer". */
                 {
-                    int inner5 = (tramp_step_outer != NULL);
-                    DCHECK(!inner5 || tramp_cont_kind == CONT_NONE,
+                    int inner5 = (ir.tramp_step_outer != NULL);
+                    DCHECK(!inner5 || ir.tramp_cont_kind == CONT_NONE,
                            "a step machine was handed both a sequence outer and a call continuation");
-                    h->outer = inner5 ? tramp_step_outer
-                                      : (tramp_cont_kind != CONT_NONE ? tramp_cont_state : NULL);
-                    h->outer_kind = inner5 ? tramp_step_outer_kind : tramp_cont_kind;
+                    h->outer = inner5 ? ir.tramp_step_outer
+                                      : (ir.tramp_cont_kind != CONT_NONE ? ir.tramp_cont_state : NULL);
+                    h->outer_kind = inner5 ? ir.tramp_step_outer_kind : ir.tramp_cont_kind;
                     /* THE PAIR IS ONE DECLARATION, ASSERTED WHERE IT IS RECORDED. Every delivery of this
                        machine's result — DONE, UNKNOWN and ABRUPT alike — reads (outer, outer_kind) together,
                        and a kind whose state is legitimately NULL is listed in js_cont_state_optional. So a
@@ -32444,19 +32526,19 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            "fix the call site that set tramp_cont_kind without tramp_cont_state, or DECLARE "
                            "the kind in js_cont_state_optional so every delivery routes it by kind instead of "
                            "testing the pointer");
-                    h->outer_forof = inner5 ? 0 : tramp_cont_forof;
+                    h->outer_forof = inner5 ? 0 : ir.tramp_cont_forof;
                     TAKE_CALL_SHAPE();
-                    h->orig_cfirst = inner5 ? 0 : call_first_r;
-                    h->orig_cargc = inner5 ? 0 : call_pop;
-                    h->orig_is_tail = inner5 ? 0 : tramp_is_tail;
-                    tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE; tramp_cont_forof = 0;
+                    h->orig_cfirst = inner5 ? 0 : ir.call_first_r;
+                    h->orig_cargc = inner5 ? 0 : ir.call_pop;
+                    h->orig_is_tail = inner5 ? 0 : ir.tramp_is_tail;
+                    ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE; ir.tramp_cont_forof = 0;
                 }
-                if (call_args_owned) {   /* the state captured the invocation */
-                    free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = NULL; call_args_owned_n = 0;
+                if (ir.call_args_owned) {   /* the state captured the invocation */
+                    free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 }
-                tramp_step_outer = NULL; tramp_step_outer_kind = CONT_NONE;   /* read + reset */
-                cont_st = stt;
+                ir.tramp_step_outer = NULL; ir.tramp_step_outer_kind = CONT_NONE;   /* read + reset */
+                ir.cont_st = stt;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             }
@@ -32495,7 +32577,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
         do_step_run:
             {
-                void *stt = cont_st;
+                void *stt = ir.cont_st;
                 JSStepHdr *h = stt;
                 JSValue *cb = NULL; int cbn = 0;
                 TrampFrame *prev_chain = g_step_chain;
@@ -32594,8 +32676,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                "kind declared in js_cont_state_optional may arrive here with a NULL one");
                         h->outer = NULL; h->outer_kind = CONT_NONE;
                         tramp_step_abrupt_free(ctx, stt);
-                        ret_val = JS_EXCEPTION; cont_st = souter0;
-                        call_first_r = cfirst0; call_pop = cargc0;
+                        ret_val = JS_EXCEPTION; ir.cont_st = souter0;
+                        ir.call_first_r = cfirst0; ir.call_pop = cargc0;
                         if (sk0 == CONT_ITER_CONSUME) goto do_consume_deliver;
                         if (sk0 == CONT_ITER_HELPER)  goto do_helper_deliver;
                         if (sk0 == CONT_ASYNC_FROM_SYNC) goto do_afs_deliver;
@@ -32647,7 +32729,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            close): step 7's IfAbruptRejectPromise, with the exception still live. */
                         h->outer = NULL; h->outer_kind = CONT_NONE;
                         tramp_step_abrupt_free(ctx, stt);
-                        cont_st = souter0;
+                        ir.cont_st = souter0;
                         goto do_async_from_sync_abrupt;
                     }
                     if (sk0 == CONT_FOROF_ACQUIRE || sk0 == CONT_FORAWAIT_WRAP) {
@@ -32676,9 +32758,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         gcargv = sp - cargc0;
                         for (i = cfirst0; i < cargc0; i++) JS_FreeValue(ctx, gcargv[i]);
                         sp += cfirst0 - cargc0;
-                        tramp_consume_state = gi0->consumer; tramp_consume_kind = gi0->consumer_kind;
+                        ir.tramp_consume_state = gi0->consumer; ir.tramp_consume_kind = gi0->consumer_kind;
                         js_free_rt(rt, gi0);
-                        tramp_consume_acquired = JS_EXCEPTION;
+                        ir.tramp_consume_acquired = JS_EXCEPTION;
                         ret_val = JS_UNDEFINED;
                         goto do_consume_deliver_iterator;
                     }
@@ -32688,7 +32770,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            acquisition failure), and it must not be walked as a step chain — gp is not one. */
                         h->outer = NULL; h->outer_kind = CONT_NONE;
                         tramp_step_abrupt_free(ctx, stt);
-                        cont_st = souter0;
+                        ir.cont_st = souter0;
                         goto do_getprop_abandon;
                     }
                     if (souter0 && sk0 == CONT_STEP && ((JSStepHdr *)souter0)->def->catches_abrupt) {
@@ -32711,7 +32793,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         scargv = sp - cargc2;
                         for (i = cfirst2; i < cargc2; i++) JS_FreeValue(ctx, scargv[i]);
                         sp += cfirst2 - cargc2;
-                        ret_val = JS_EXCEPTION; cont_st = souter0;
+                        ret_val = JS_EXCEPTION; ir.cont_st = souter0;
                         goto do_step_step;
                     }
                     tramp_step_chain_free(ctx, stt);   /* and the machines waiting on it */
@@ -32770,7 +32852,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         DCHECK(foff <= -3, "a for-of .next() step machine carries no enum_rec offset");
                         for (i = cfirst; i < cargc; i++) JS_FreeValue(ctx, fcargv[i]);
                         sp += cfirst - cargc;
-                        forof_unpack_off = foff;
+                        ir.forof_unpack_off = foff;
                         ret_val = r;
                         goto do_forof_unpack;
                     }
@@ -32800,7 +32882,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         sp += cfirst - cargc;
                         ret_val = r;
                         if (unlikely(JS_IsException(ret_val))) goto exception;
-                        forof_enumrec_wrap = want_wrap;
+                        ir.forof_enumrec_wrap = want_wrap;
                         goto do_forof_enumrec;
                     }
                     if (souter && souter_kind == CONT_CONSUME_GETITER) {
@@ -32818,9 +32900,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JS_ThrowTypeErrorNotAnObject(ctx);
                             r = JS_EXCEPTION;
                         }
-                        tramp_consume_state = gi->consumer; tramp_consume_kind = gi->consumer_kind;
+                        ir.tramp_consume_state = gi->consumer; ir.tramp_consume_kind = gi->consumer_kind;
                         js_free_rt(rt, gi);
-                        tramp_consume_acquired = r;
+                        ir.tramp_consume_acquired = r;
                         ret_val = JS_UNDEFINED;
                         goto do_consume_deliver_iterator;
                     }
@@ -32840,8 +32922,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         DCHECK(souter != NULL || js_cont_state_optional(souter_kind),
                                "a sequence's call completed and the sequence it belongs to has no state — only "
                                "a kind declared in js_cont_state_optional may arrive here with a NULL one");
-                        ret_val = r; cont_st = souter;
-                        call_first_r = cfirst; call_pop = cargc;
+                        ret_val = r; ir.cont_st = souter;
+                        ir.call_first_r = cfirst; ir.call_pop = cargc;
                         if (souter_kind == CONT_ITER_HELPER) goto do_helper_deliver;
                         if (souter_kind == CONT_ITER_CLOSE_CALL) goto do_iter_close_deliver;
                         if (souter_kind == CONT_ASYNC_FROM_SYNC) goto do_afs_deliver;
@@ -32863,20 +32945,20 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        why it looked like a scratch-size problem and is not one. */
                     if (idiscard || souter_kind == CONT_SETTER) { JS_FreeValue(ctx, r); BREAK; }
                     if (souter) {   /* something is waiting on this machine's result */
-                        ret_val = r; cont_st = souter;
+                        ret_val = r; ir.cont_st = souter;
                         if (souter_kind == CONT_TOPRIM)
                             goto do_toprim_step;   /* the machine WAS a coercion method */
                         if (souter_kind == CONT_FROM_CTOR)
                             goto do_from_ctor_deliver;   /* the machine WAS a step constructor */
                         if (souter_kind == CONT_GETPROP) {
-                            call_first_r = 0; call_pop = 0;   /* this arm already dropped them */
+                            ir.call_first_r = 0; ir.call_pop = 0;   /* this arm already dropped them */
                             goto do_getprop_deliver;          /* the machine WAS a proxy trap */
                         }
                         if (souter_kind == CONT_PROMISE_TRY) {
                             /* the machine WAS Promise.try's fn — `Promise.try([].sort.bind(a))`. This arm has
                                already dropped the operands, so the finish has none left to drop. */
-                            call_first_r = 0; call_pop = 0;
-                            ptry_finish_state = souter;
+                            ir.call_first_r = 0; ir.call_pop = 0;
+                            ir.ptry_finish_state = souter;
                             goto do_promise_try_finish;
                         }
                         if (souter_kind == CONT_ITER_FROM) {
@@ -32889,7 +32971,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                still owed, with the exception live for its saved completion. */
                             bool needs_close = JS_ToBool(ctx, r);
                             JS_FreeValue(ctx, r);
-                            cont_st = souter;
+                            ir.cont_st = souter;
                             if (needs_close) goto do_afs_park_close;
                             goto do_afs_cont_done;
                         }
@@ -32897,7 +32979,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             /* the machine WAS AsyncGeneratorAwaitReturn; it answers nothing and has already
                                registered its own continuation, so only the drive's outcome is left to place. */
                             JS_FreeValue(ctx, r);
-                            cont_st = souter;
+                            ir.cont_st = souter;
                             goto do_agen_await_ret_done;
                         }
                         if (souter_kind == CONT_ASYNC_AWAIT) {
@@ -32905,21 +32987,21 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                outcome is left to place — which is exactly what the settled label does with an
                                empty post. */
                             ret_val = r;
-                            cont_st = souter;
+                            ir.cont_st = souter;
                             goto do_async_settled;
                         }
                         if (souter_kind == CONT_ASYNC_SETTLE) {
                             /* the resolving function WAS a step machine — the native one is. This arm already
                                dropped the settle's operands, which is what the placement expects. */
                             ret_val = r;
-                            cont_st = souter;
+                            ir.cont_st = souter;
                             goto do_async_settled;
                         }
                         if (souter_kind == CONT_PROMISE_ALL_SETTLE) {
                             /* the machine WAS the aggregate capability's reject — the native resolving function
                                is one. Its operands are already dropped, which is what the settled label expects. */
                             ret_val = r;
-                            cont_st = souter;
+                            ir.cont_st = souter;
                             goto do_promise_all_settled;
                         }
                         if (souter_kind == CONT_PROMISE_TRY_SETTLE) {
@@ -32928,7 +33010,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                reached by every plain `Promise.try(fn)` — it is not a subclass-only path. The
                                settle's operands are already dropped, which is what the settled label expects. */
                             ret_val = r;
-                            cont_st = souter;
+                            ir.cont_st = souter;
                             goto do_promise_try_settled;
                         }
                         if (souter_kind == CONT_PROMISE_EXEC) {
@@ -32940,7 +33022,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                yielded, or an abrupt value rejects it and the promise is yielded anyway. The
                                operands are already gone, which is what the finish label expects. */
                             ret_val = r;
-                            pexec_finish_state = souter;
+                            ir.pexec_finish_state = souter;
                             goto do_promise_exec_finish;
                         }
                         DCHECK(souter_kind == CONT_STEP, "step outer continuation: unknown sequence kind");
@@ -32972,37 +33054,37 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        both are spec operands, not conveniences: the RECEIVER is given rather than implied, and a
                        [[Set]]/[[Delete]] YIELDS its boolean rather than throwing on false. Only Reflect needs
                        them, which is exactly why they could not be requests before. */
-                    gp_outer = stt; gp_outer_kind = CONT_STEP;
-                    gp_obj = cb[0]; gp_atom = (JSAtom)cbn;
-                    gp_op = (st == 13) ? GP_GET : (st == 14) ? GP_SET : GP_DELETE;
-                    gp_recv = (st == 15) ? JS_UNINITIALIZED : cb[1];
-                    gp_val = (st == 14) ? cb[2] : JS_UNDEFINED;
-                    gp_no_throw = 1;
+                    ir.gp_outer = stt; ir.gp_outer_kind = CONT_STEP;
+                    ir.gp_obj = cb[0]; ir.gp_atom = (JSAtom)cbn;
+                    ir.gp_op = (st == 13) ? GP_GET : (st == 14) ? GP_SET : GP_DELETE;
+                    ir.gp_recv = (st == 15) ? JS_UNINITIALIZED : cb[1];
+                    ir.gp_val = (st == 14) ? cb[2] : JS_UNDEFINED;
+                    ir.gp_no_throw = 1;
                     goto do_getprop_tramp;
                 }
                 if (st == 12) {
                     /* GETOWNPROP: *out_cb is [obj] and *out_argc is the ATOM, like the keyed reads. A machine
                        that wants the RECORD says so on its header, and that is read and reset here. */
-                    gp_outer = stt; gp_outer_kind = CONT_STEP;
-                    gp_obj = cb[0]; gp_atom = (JSAtom)cbn;
-                    gp_op = GP_GETOWNPROP; gp_val = JS_UNDEFINED;
-                    gp_desc_out = h->desc_facts; h->desc_facts = NULL;
+                    ir.gp_outer = stt; ir.gp_outer_kind = CONT_STEP;
+                    ir.gp_obj = cb[0]; ir.gp_atom = (JSAtom)cbn;
+                    ir.gp_op = GP_GETOWNPROP; ir.gp_val = JS_UNDEFINED;
+                    ir.gp_desc_out = h->desc_facts; h->desc_facts = NULL;
                     goto do_getprop_tramp;
                 }
                 if (st == 21) {
                     /* SETPROTO: *out_cb is [obj, proto]. The one object-level op with an operand, which rides the
                        same `value` slot a write's does. */
-                    gp_outer = stt; gp_outer_kind = CONT_STEP;
-                    gp_obj = cb[0]; gp_atom = JS_ATOM_NULL;
-                    gp_op = GP_SETPROTO; gp_val = cb[1];
+                    ir.gp_outer = stt; ir.gp_outer_kind = CONT_STEP;
+                    ir.gp_obj = cb[0]; ir.gp_atom = JS_ATOM_NULL;
+                    ir.gp_op = GP_SETPROTO; ir.gp_val = cb[1];
                     goto do_getprop_tramp;
                 }
                 if (st == 19 || st == 20) {
                     /* ISEXT / PREVEXT: *out_cb is [obj], no key. The same entry for the same reason GETPROTO
                        takes it, and the invariant rides the same continuation. */
-                    gp_outer = stt; gp_outer_kind = CONT_STEP;
-                    gp_obj = cb[0]; gp_atom = JS_ATOM_NULL;
-                    gp_op = (st == 19) ? GP_ISEXT : GP_PREVEXT; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = stt; ir.gp_outer_kind = CONT_STEP;
+                    ir.gp_obj = cb[0]; ir.gp_atom = JS_ATOM_NULL;
+                    ir.gp_op = (st == 19) ? GP_ISEXT : GP_PREVEXT; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (st == 18) {
@@ -33010,9 +33092,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        alone and its answer IS the result. Same entry for the same reason: the shapes it has to
                        tell apart (an ordinary object, a trapless proxy, a C/bound trap, a bytecode trap) are the
                        same ones, and 10.5.1's invariant rides the same continuation. */
-                    gp_outer = stt; gp_outer_kind = CONT_STEP;
-                    gp_obj = cb[0]; gp_atom = JS_ATOM_NULL;
-                    gp_op = GP_GETPROTO; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = stt; ir.gp_outer_kind = CONT_STEP;
+                    ir.gp_obj = cb[0]; ir.gp_atom = JS_ATOM_NULL;
+                    ir.gp_op = GP_GETPROTO; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (st == 11) {
@@ -33020,9 +33102,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        *out_argc is 0 rather than an atom. The one keyed-operation entry answers it because the
                        shapes it has to tell apart are the same ones (an ordinary object, a trapless proxy, a
                        C/bound trap, a bytecode trap) and the invariant rides the same continuation. */
-                    gp_outer = stt; gp_outer_kind = CONT_STEP;
-                    gp_obj = cb[0]; gp_atom = JS_ATOM_NULL;
-                    gp_op = GP_OWNKEYS; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = stt; ir.gp_outer_kind = CONT_STEP;
+                    ir.gp_obj = cb[0]; ir.gp_atom = JS_ATOM_NULL;
+                    ir.gp_op = GP_OWNKEYS; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (st == 6 || st == 7 || st == 8 || st == 9 || st == 10) {
@@ -33031,19 +33113,19 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        `length`, `constructor`, `@@species`; a search loop asks whether index k is present; a copy
                        writes each key it read; every one of those can be an accessor or a proxy trap, which is user
                        code the machine must not drive itself. */
-                    gp_outer = stt; gp_outer_kind = CONT_STEP;
-                    gp_obj = cb[0]; gp_atom = (JSAtom)cbn;
-                    gp_op = (st == 7) ? GP_HAS : (st == 8) ? GP_SET : (st == 9) ? GP_DELETE
+                    ir.gp_outer = stt; ir.gp_outer_kind = CONT_STEP;
+                    ir.gp_obj = cb[0]; ir.gp_atom = (JSAtom)cbn;
+                    ir.gp_op = (st == 7) ? GP_HAS : (st == 8) ? GP_SET : (st == 9) ? GP_DELETE
                           : (st == 10) ? GP_DEFINE : GP_GET;
-                    gp_val = (st == 8 || st == 10) ? cb[1] : JS_UNDEFINED;
+                    ir.gp_val = (st == 8 || st == 10) ? cb[1] : JS_UNDEFINED;
                     if (st == 10 && h->desc_flags) {
                         /* the machine asked for a descriptor other than CreateDataProperty's. Read and CLEARED
                            here like every other request input, so a shape applies to this request and no other.
                            The two values are BORROWED — the machine holds them across the request, exactly as it
                            holds cb[0] — and the request dups whatever it keeps. */
-                        gp_getter = h->desc_get; gp_setter = h->desc_set;
-                        gp_dflags = h->desc_flags;
-                        gp_no_throw = !(h->desc_flags & JS_PROP_THROW);
+                        ir.gp_getter = h->desc_get; ir.gp_setter = h->desc_set;
+                        ir.gp_dflags = h->desc_flags;
+                        ir.gp_no_throw = !(h->desc_flags & JS_PROP_THROW);
                         h->desc_get = JS_UNDEFINED; h->desc_set = JS_UNDEFINED; h->desc_flags = 0;
                     }
                     goto do_getprop_tramp;
@@ -33053,9 +33135,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        arguments (String.prototype.concat, and the whole ToString/ToNumber family) reaches user
                        valueOf/toString/@@toPrimitive through JS_ToPrimitiveFree's JS_CallFree — from C. The
                        coercion runs on the tramp instead and its primitive returns as the next step's result. */
-                    tp_outer = stt; tp_outer_kind = CONT_STEP;
-                    tp_value = cb[0]; tp_hint = cbn;
-                    tp_slot = 0;
+                    ir.tp_outer = stt; ir.tp_outer_kind = CONT_STEP;
+                    ir.tp_value = cb[0]; ir.tp_hint = cbn;
+                    ir.tp_slot = 0;
                     goto do_toprim_tramp;
                 }
                 if (st == JS_STEP_CONSTRUCT) {
@@ -33064,18 +33146,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        C, which drives a bytecode constructor to completion. With JSConstruct's outer continuation
                        the object comes back to THIS step instead. A C constructor has no body to suspend and is
                        constructed in place, the same split every callback drive makes. */
-                    con_func = cb[0];
+                    ir.con_func = cb[0];
                     /* the NEW TARGET is an OPERAND of the request. Every builtin's Construct passes the
                        constructor itself, which is what UNINITIALIZED means; Reflect.construct passes a distinct
                        one, and hardcoding it to cb[0] is why that form could not be expressed as a request at
                        all — the same thing the receiver was to [[Get]]. It rides the header, which owns it. */
-                    con_ntgt = JS_IsUninitialized(((JSStepHdr *)stt)->ctor_ntgt) ? cb[0]
+                    ir.con_ntgt = JS_IsUninitialized(((JSStepHdr *)stt)->ctor_ntgt) ? cb[0]
                                                                                  : ((JSStepHdr *)stt)->ctor_ntgt;
-                    con_args = (JSValueConst *)&cb[1]; con_argc = cbn;
-                    con_from_super = 0; con_super_ref = JS_UNDEFINED;
-                    con_outer = stt; con_outer_kind = CONT_STEP;
-                    tramp_first = 0; tramp_is_tail = 0;
-                    cont_st = stt;   /* step_abandon reads it if the construct throws in place */
+                    ir.con_args = (JSValueConst *)&cb[1]; ir.con_argc = cbn;
+                    ir.con_from_super = 0; ir.con_super_ref = JS_UNDEFINED;
+                    ir.con_outer = stt; ir.con_outer_kind = CONT_STEP;
+                    ir.tramp_first = 0; ir.tramp_is_tail = 0;
+                    ir.cont_st = stt;   /* step_abandon reads it if the construct throws in place */
                     goto do_construct_dispatch;
                 }
                 if (st == 16) {
@@ -33083,8 +33165,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        header. One request, one implementation: the operation's native-ctor shortcut, executor,
                        Construct and callable checks all live at do_promise_cap_tramp and a machine borrows them
                        rather than restating them as its own GETPROP/CONSTRUCT sequence. */
-                    tramp_cap_ctor = cb[0];
-                    tramp_cap_outer = stt; tramp_cap_kind = CONT_STEP;
+                    ir.tramp_cap_ctor = cb[0];
+                    ir.tramp_cap_outer = stt; ir.tramp_cap_kind = CONT_STEP;
                     goto do_promise_cap_tramp;
                 }
                 if (st == JS_STEP_CHECKPOINT) {
@@ -33233,7 +33315,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             /* do_step_park is the shared label and it names the machine by cont_st, which every
                                other way in already sets. This arm is inside the step body, where the machine is
                                `stt`; they are the same one and the assignment says so rather than relying on it. */
-                            cont_st = stt;
+                            ir.cont_st = stt;
                             ret_val = JS_UNDEFINED;
                             goto do_step_park;
                         }
@@ -33251,7 +33333,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     h->delegate = NULL;
                     DCHECK(ih != NULL, "a DELEGATE step produced no inner machine");
                     ih->outer = stt; ih->outer_kind = CONT_STEP;
-                    cont_st = ih;
+                    ir.cont_st = ih;
                     ret_val = JS_UNDEFINED;
                     goto do_step_step;
                 }
@@ -33275,9 +33357,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         (h->def != NULL && h->def->algorithm != NULL)
                             ? h->def->algorithm : "(a step def that declares no algorithm)",
                         st, (unsigned)h->stage);
-                call_argv = (JSValueConst *)&cb[2];
-                call_argc = cbn; tramp_first = -2; tramp_is_tail = 0;
-                cd_outer = stt; cd_outer_kind = CONT_STEP;
+                ir.call_argv = (JSValueConst *)&cb[2];
+                ir.call_argc = cbn; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                ir.cd_outer = stt; ir.cd_outer_kind = CONT_STEP;
                 goto do_cont_dispatch;
 
             step_request_abrupt:
@@ -33300,7 +33382,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 DCHECK(JS_IsException(ret_val),
                        "the in-place abrupt delivery was entered with a value rather than a throw — a machine that "
                        "catches abrupt completions would read this one as its request's answer");
-                if (((JSStepHdr *)cont_st)->def->catches_abrupt)
+                if (((JSStepHdr *)ir.cont_st)->def->catches_abrupt)
                     goto do_step_step;
                 /* fall through */
             step_abandon:
@@ -33308,7 +33390,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    never be reached again, and neither can the machines waiting on IT. The machine is `cont_st`,
                    which is the ONE variable every arm that jumps here agrees on — reading it from a local that only
                    the CALL arm set left the CONSTRUCT arm freeing a machine that was already gone. */
-                tramp_step_chain_free(ctx, cont_st);
+                tramp_step_chain_free(ctx, ir.cont_st);
                 goto exception;
             }
 
@@ -33320,7 +33402,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                every way in already agrees on (step_abandon says the same thing for the same reason). */
             {
                 TrampFrame *ytf;
-                void *stt = cont_st;
+                void *stt = ir.cont_st;
                 JSStepHdr *ph = stt;
                 /* WHAT THE DRIVER OWES THE MACHINE GOES ON THE HEAP HERE, and here is the only place it does —
                    an anchor and a parked delivery are one event. `ret_val` is an interpreter local, which is
@@ -33349,40 +33431,40 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                invoked it. Entered with call_argv/call_argc/tramp_first set and cd_outer/cd_outer_kind naming the
                sequence. */
             {
-                if (tramp_step_def_of(call_argv[-1])) {
+                if (tramp_step_def_of(ir.call_argv[-1])) {
                     /* the callee IS a step machine (`arr.map(String)`, `{valueOf: [].sort}`): drive it through the
                        one step entry with this sequence as its outer continuation, never in place — in place is
                        js_call_c_function's DFAIL. */
-                    tramp_step_outer = cd_outer; tramp_step_outer_kind = cd_outer_kind;
-                    cd_outer = NULL; cd_outer_kind = CONT_NONE;
+                    ir.tramp_step_outer = ir.cd_outer; ir.tramp_step_outer_kind = ir.cd_outer_kind;
+                    ir.cd_outer = NULL; ir.cd_outer_kind = CONT_NONE;
                     goto do_step_tramp;
                 }
-                if (iter_helper_drive_ready(call_argv[-1], call_argv[-2])) {
+                if (iter_helper_drive_ready(ir.call_argv[-1], ir.call_argv[-2])) {
                     /* the callee is a lazy Iterator HELPER's own .next(): it IS a machine of a different kind,
                        driven by do_iter_helper_step, and calling it in place is the iterdrive DCHECK.
                        The same question the ONE .next() drive asks — a sequence asks it too, because a sequence
                        can hold an iterator (AggregateError's errors walk) exactly as a consumer can. */
-                    JSIteratorHelperData *dh = JS_VALUE_GET_OBJ(call_argv[-2])->u.iterator_helper_data;
+                    JSIteratorHelperData *dh = JS_VALUE_GET_OBJ(ir.call_argv[-2])->u.iterator_helper_data;
                     dh->executing = 1; dh->resume_pc = ITHP_START;
-                    dh->drive_mode = ITH_CONSUME; dh->consumer = cd_outer; dh->consumer_kind = cd_outer_kind;
-                    cd_outer = NULL; cd_outer_kind = CONT_NONE;
-                    cont_st = dh;
+                    dh->drive_mode = ITH_CONSUME; dh->consumer = ir.cd_outer; dh->consumer_kind = ir.cd_outer_kind;
+                    ir.cd_outer = NULL; ir.cd_outer_kind = CONT_NONE;
+                    ir.cont_st = dh;
                     ret_val = JS_UNINITIALIZED;
                     goto do_iter_helper_step;
                 }
                 {
-                    int gmag = tramp_gen_method_magic(call_argv[-1], call_argv[-2]);
+                    int gmag = tramp_gen_method_magic(ir.call_argv[-1], ir.call_argv[-2]);
                     if (gmag >= 0) {
                         /* the callee is a GENERATOR's own .next/.return/.throw: the body is a coroutine that must
                            run on THIS chain so a loop or a `finally` in it suspends. Calling it in place is
                            js_generator_next's DFAIL. cont_consume mode is the exact fit — it leaves the caller
                            stack untouched and takes the generator from the state, which is where a sequence's
                            operands already live. */
-                        tramp_cont_state = cd_outer; tramp_cont_kind = cd_outer_kind;
-                        tramp_gen_cont_iter = call_argv[-2];
-                        tramp_gen_cont_arg = (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED;
-                        tramp_gen_cont_consume = 1; tramp_gen_magic = gmag;
-                        cd_outer = NULL; cd_outer_kind = CONT_NONE;
+                        ir.tramp_cont_state = ir.cd_outer; ir.tramp_cont_kind = ir.cd_outer_kind;
+                        ir.tramp_gen_cont_iter = ir.call_argv[-2];
+                        ir.tramp_gen_cont_arg = (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED;
+                        ir.tramp_gen_cont_consume = 1; ir.tramp_gen_magic = gmag;
+                        ir.cd_outer = NULL; ir.cd_outer_kind = CONT_NONE;
                         goto do_generator_tramp;
                     }
                 }
@@ -33401,16 +33483,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    same [this, f, args...] list the bound arm builds; the caller's stack stays untouched, which is
                    what the empty shape states. */
                 {
-                    int n7 = call_argc, k7;
+                    int n7 = ir.call_argc, k7;
                     JSValue *bl7 = js_malloc(ctx, sizeof(JSValue) * (size_t)(n7 + 2));
                     if (unlikely(!bl7)) goto exception;
-                    bl7[0] = js_dup(call_argv[-2]);
-                    bl7[1] = js_dup(call_argv[-1]);
-                    for (k7 = 0; k7 < n7; k7++) bl7[2 + k7] = js_dup(call_argv[k7]);
-                    if (call_args_owned) free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = bl7; call_args_owned_n = n7 + 2;
-                    call_argv = (JSValueConst *)&bl7[2];
-                    tramp_first = -2;
+                    bl7[0] = js_dup(ir.call_argv[-2]);
+                    bl7[1] = js_dup(ir.call_argv[-1]);
+                    for (k7 = 0; k7 < n7; k7++) bl7[2 + k7] = js_dup(ir.call_argv[k7]);
+                    if (ir.call_args_owned) free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = bl7; ir.call_args_owned_n = n7 + 2;
+                    ir.call_argv = (JSValueConst *)&bl7[2];
+                    ir.tramp_first = -2;
                 }
                 /* The two arms that used to sit here — one for a generator function in the callback slot, one
                    for an async generator — are gone, and their deletion is the point. They named the coroutine
@@ -33418,10 +33500,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    over specially; now the create takes a CALL requester of any kind out of tramp_cont_state,
                    which is where this fall-through already puts it. A sequence's coroutine callback is not a case,
                    it is the ordinary path. */
-                tramp_cont_state = cd_outer; tramp_cont_kind = cd_outer_kind;
-                cd_outer = NULL; cd_outer_kind = CONT_NONE;
-                call_cfirst = 0; call_cargc = 0;
-                tramp_is_tail = 0;
+                ir.tramp_cont_state = ir.cd_outer; ir.tramp_cont_kind = ir.cd_outer_kind;
+                ir.cd_outer = NULL; ir.cd_outer_kind = CONT_NONE;
+                ir.call_cfirst = 0; ir.call_cargc = 0;
+                ir.tramp_is_tail = 0;
                 /* through the CONSUMER recognizers, not past them. An opcode's call reaches them because
                    OP_call/OP_call_method converge on do_consumer_dispatch, and this label jumped straight to
                    do_generic_callee — so a sequence's call was the one spelling that never asked, and
@@ -33435,17 +33517,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                here has to survive a suspension. */
             {
                 void *fl_stt = tramp_step_state_new(ctx, tramp_step_def_by_id(STEPDEF_ARRAY_FROMLIKE),
-                                                    crecv, call_argc, vc(call_argv), call_argv[-1]);
+                                                    ir.crecv, ir.call_argc, vc(ir.call_argv), ir.call_argv[-1]);
                 if (unlikely(!fl_stt)) goto exception;
                 TAKE_CALL_SHAPE();
-                ((JSStepHdr *)fl_stt)->orig_cfirst = call_first_r;
-                ((JSStepHdr *)fl_stt)->orig_cargc = call_pop;
-                if (call_args_owned) {   /* the state captured the invocation */
-                    free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = NULL; call_args_owned_n = 0;
+                ((JSStepHdr *)fl_stt)->orig_cfirst = ir.call_first_r;
+                ((JSStepHdr *)fl_stt)->orig_cargc = ir.call_pop;
+                if (ir.call_args_owned) {   /* the state captured the invocation */
+                    free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 }
-                ((JSStepHdr *)fl_stt)->orig_is_tail = tramp_is_tail;
-                cont_st = fl_stt;
+                ((JSStepHdr *)fl_stt)->orig_is_tail = ir.tramp_is_tail;
+                ir.cont_st = fl_stt;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             }
@@ -33456,42 +33538,42 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                recognition accepted only when the iterator will be a GENERATOR (generator-function @@iterator, created
                here on the tramp) or the source is a direct generator/helper (its @@iterator returns itself). */
             {
-                JSValueConst thisv = crecv;
-                uint8_t sink0 = icons_sink; icons_sink = ITERCONS_FROM;   /* read + reset */
+                JSValueConst thisv = ir.crecv;
+                uint8_t sink0 = ir.icons_sink; ir.icons_sink = ITERCONS_FROM;   /* read + reset */
                 JSIterConsume *s;
                 /* 23.1.2.1 step 2: a mapfn that is present and not callable is a TypeError, raised BEFORE step
                    4's GetMethod — `Array.from({get [Symbol.iterator](){throw}}, 1)` must be that TypeError with
                    the getter never read. The recognizer used to DECLINE this case and let the C body throw it,
                    which is one silent fallback per narrowing condition; it is the machine's own prologue. */
-                if (sink0 == ITERCONS_FROM && call_argc >= 2 && !JS_IsUndefined(call_argv[1]) &&
-                    check_function(ctx, call_argv[1])) {
-                    JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                if (sink0 == ITERCONS_FROM && ir.call_argc >= 2 && !JS_IsUndefined(ir.call_argv[1]) &&
+                    check_function(ctx, ir.call_argv[1])) {
+                    JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                     goto exception;
                 }
                 /* the result object is NOT created here: 23.1.2.1 orders step 3's GetMethod before step 4.a's
                    Construct(C), and GetMethod can now run a getter. It is created at the deliver arm, once the
                    acquire has decided there IS an iterator — see from_owes_result. */
                 s = js_iter_consume_new(ctx);
-                if (unlikely(!s)) { JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!s)) { JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
                 /* Array.from(items, mapfn, thisArg): dup the mapfn + thisArg (recognition checked mapfn callable).
                    sumPrecise takes no callback at all. */
-                CONT_OWN_MOVE(&s->mapfn, (sink0 == ITERCONS_FROM && call_argc >= 2) ? js_dup(call_argv[1])
+                CONT_OWN_MOVE(&s->mapfn, (sink0 == ITERCONS_FROM && ir.call_argc >= 2) ? js_dup(ir.call_argv[1])
                                                                             : JS_UNDEFINED);
-                CONT_OWN_MOVE(&s->mapfn_this, (sink0 == ITERCONS_FROM && call_argc >= 3) ? js_dup(call_argv[2])
+                CONT_OWN_MOVE(&s->mapfn_this, (sink0 == ITERCONS_FROM && ir.call_argc >= 3) ? js_dup(ir.call_argv[2])
                                                                                  : JS_UNDEFINED);
                 s->k = 0;
                 s->sink = sink0;
-                s->realm = js_callee_realm(ctx, call_argv[-1]);
+                s->realm = js_callee_realm(ctx, ir.call_argv[-1]);
                 CONT_OWN_MOVE(&s->from_ctor, (sink0 == ITERCONS_FROM) ? js_dup(thisv) : JS_UNDEFINED);
                 s->from_owes_result = (sink0 == ITERCONS_FROM);
                 if (sink0 == ITERCONS_SUMPRECISE) sum_precise_init(&s->sum);
                 CONSUME_ADOPT_SHAPE(s);
-                s->args_own = call_args_owned; s->args_own_n = call_args_owned_n;
-                call_args_owned = NULL; call_args_owned_n = 0;
+                s->args_own = ir.call_args_owned; s->args_own_n = ir.call_args_owned_n;
+                ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 /* argc 0 is not a refusal either: `Array.from()` is GetMethod(undefined)'s TypeError, which the
                    acquire raises like any other. Refusing it sent it to a C body that no longer has one. */
-                tramp_consume_iterable = (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED;
-                tramp_consume_state = s; tramp_consume_kind = CONT_ITER_CONSUME;
+                ir.tramp_consume_iterable = (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED;
+                ir.tramp_consume_state = s; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                 goto do_consume_acquire_iterator;
             }
 
@@ -33499,23 +33581,23 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* Iterator.prototype eager terminal: validate the callback, GetIteratorDirect(this) — `this` IS the
                iterator, so NO @@iterator call — and consume it on this chain. call_argv[-2] = the iterator. */
             {
-                JSValueConst iterobj = crecv;
+                JSValueConst iterobj = ir.crecv;
                 JSIterConsume *s;
                 JSValue nextm, acc;
                 /* the METHOD's realm, not the caller's: 27.1.3.3.x's TypeError and toArray's Array both belong to
                    the function being invoked, which is what js_call_c_function would have switched to for a C
                    body and what step_realm gives every step machine. */
-                JSContext *mrealm = js_callee_realm(ctx, call_argv[-1]);
-                if (iterterm_kind != ITERTERM_TOARRAY
-                    && check_function(mrealm, (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED)) {
+                JSContext *mrealm = js_callee_realm(ctx, ir.call_argv[-1]);
+                if (ir.iterterm_kind != ITERTERM_TOARRAY
+                    && check_function(mrealm, (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED)) {
                     /* IfAbruptCloseIterator: an invalid callback still closes the underlying iterator, and the
                        page's `return` runs on the tramp — park it for the exception label, which owns the routing. */
                     iter_close_defer(ctx, iterobj);
                     goto exception;
                 }
-                if (iterterm_kind == ITERTERM_TOARRAY) acc = JS_NewArray(mrealm);
-                else if (iterterm_kind == ITERTERM_REDUCE)
-                    acc = (call_argc >= 2) ? js_dup(call_argv[1]) : JS_UNINITIALIZED;   /* UNINITIALIZED = seed from the first element */
+                if (ir.iterterm_kind == ITERTERM_TOARRAY) acc = JS_NewArray(mrealm);
+                else if (ir.iterterm_kind == ITERTERM_REDUCE)
+                    acc = (ir.call_argc >= 2) ? js_dup(ir.call_argv[1]) : JS_UNINITIALIZED;   /* UNINITIALIZED = seed from the first element */
                 else acc = JS_UNDEFINED;
                 if (JS_IsException(acc)) goto exception;
                 s = js_iter_consume_new(ctx);
@@ -33525,15 +33607,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* GetIteratorDirect's nextMethod is a READ on the page's iterator — an accessor or a Proxy — and
                    it was a plain JS_GetProperty here. It is the same request the consumer's own acquire issues,
                    so the machine is built first and the read fills it in. */
-                CONT_OWN_MOVE(&s->mapfn, (call_argc >= 1) ? js_dup(call_argv[0]) : JS_UNDEFINED);
+                CONT_OWN_MOVE(&s->mapfn, (ir.call_argc >= 1) ? js_dup(ir.call_argv[0]) : JS_UNDEFINED);
                 s->k = 0;
                 s->sink = ITERCONS_ITERTERM;
-                s->setop = iterterm_kind;
+                s->setop = ir.iterterm_kind;
                 CONSUME_ADOPT_SHAPE(s);
-                s->args_own = call_args_owned; s->args_own_n = call_args_owned_n;
-                call_args_owned = NULL; call_args_owned_n = 0;
-                gp_outer = s; gp_outer_kind = CONT_CONSUME_NEXT_GET;
-                gp_obj = s->iter; gp_atom = JS_ATOM_next; gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                s->args_own = ir.call_args_owned; s->args_own_n = ir.call_args_owned_n;
+                ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
+                ir.gp_outer = s; ir.gp_outer_kind = CONT_CONSUME_NEXT_GET;
+                ir.gp_obj = s->iter; ir.gp_atom = JS_ATOM_next; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                 goto do_getprop_tramp;
             }
 
@@ -33556,8 +33638,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                has-walk and its per-element `has` is a one-argument callback step; this arm covers the second
                branch for all of them. */
             {
-                JSValueConst thisset = crecv;
-                JSValueConst setlike = call_argv[0];
+                JSValueConst thisset = ir.crecv;
+                JSValueConst setlike = ir.call_argv[0];
                 JSMapState *ls = JS_GetOpaque(setlike, JS_CLASS_SET);
                 JSIterConsume *s;
                 DCHECK(JS_GetOpaque(thisset, JS_CLASS_SET) != NULL,
@@ -33569,17 +33651,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 CONT_OWN_SET(ctx, &s->setlike, setlike);
                 s->k = 1;                     /* isSupersetOf: found-so-far = true (unused by the other two) */
                 s->sink = ITERCONS_SETOP;
-                s->setop = setop_kind;
+                s->setop = ir.setop_kind;
                 CONSUME_ADOPT_SHAPE(s);
-                s->args_own = call_args_owned; s->args_own_n = call_args_owned_n;
-                call_args_owned = NULL; call_args_owned_n = 0;
+                s->args_own = ir.call_args_owned; s->args_own_n = ir.call_args_owned_n;
+                ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 /* A real Set answers `size` from its own record count with no read at all — the spec's own
                    short-circuit, not an optimisation — so that phase is skipped; `has` and `keys` are still read
                    off it, because a subclass may override them. */
                 s->setrec_pending = 1;
                 if (ls) { s->setrec_size = ls->record_count; s->setrec_ph = 2; }
                 else     { s->setrec_ph = 0; }
-                cont_st = s;
+                ir.cont_st = s;
                 ret_val = JS_UNINITIALIZED;   /* nothing delivered yet: the machine issues the first read */
                 goto do_iter_consume_step;
             }
@@ -33589,9 +33671,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                All that is left here is handing `keys` to the shared acquire, which CALLS it on setlike and puts a
                generator `*keys()` on the tramp. */
             {
-                JSIterConsume *s = (JSIterConsume *)cont_st;
-                tramp_iter_getiter = CONT_OWN_TAKE(&s->setrec_keys);
-                tramp_consume_iterable = s->setlike; tramp_consume_state = s; tramp_consume_kind = CONT_ITER_CONSUME;
+                JSIterConsume *s = (JSIterConsume *)ir.cont_st;
+                ir.tramp_iter_getiter = CONT_OWN_TAKE(&s->setrec_keys);
+                ir.tramp_consume_iterable = s->setlike; ir.tramp_consume_state = s; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                 goto do_consume_acquire_iterator;
             }
 
@@ -33606,17 +33688,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                @@iterator, so `Iterator.from(gen)` returned gen without ever calling its @@iterator — observable
                whenever @@iterator is overridden. The spec tests the ACQUIRED iterator, not O. */
             {
-                JSValueConst obj = (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED;
+                JSValueConst obj = (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED;
                 JSIterFrom *s;
                 if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT && !JS_IsString(obj)) {
                     /* GetIteratorFlattenable step 1: a non-Object that is not a String (iterate-string-primitives
                        is the only primitive handling Iterator.from allows). */
-                    JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                    JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                     JS_ThrowTypeError(ctx, "Iterator.from called on non-object");
                     goto exception;
                 }
                 s = js_mallocz(ctx, sizeof(*s));
-                if (unlikely(!s)) { JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                if (unlikely(!s)) { JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                                     JS_ThrowOutOfMemory(ctx); goto exception; }
                 /* Iterator.from's state is a JSIterFrom, not a consume — it has its own finish, so it does not
                    take the shared adoption yet. A sequence's Iterator.from is the next one to convert. */
@@ -33624,11 +33706,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    field is initialised explicitly or its teardown frees a bogus value. */
                 s->acq = JS_UNDEFINED;
                 s->nextm = JS_UNDEFINED;
-                s->realm = js_callee_realm(ctx, call_argv[-1]);
-                TAKE_CALL_SHAPE(); s->orig_cfirst = call_first_r; s->orig_cargc = call_pop; s->orig_is_tail = tramp_is_tail;
-                s->args_own = call_args_owned; s->args_own_n = call_args_owned_n;
-                call_args_owned = NULL; call_args_owned_n = 0;
-                tramp_consume_iterable = obj; tramp_consume_state = s; tramp_consume_kind = CONT_ITER_FROM;
+                s->realm = js_callee_realm(ctx, ir.call_argv[-1]);
+                TAKE_CALL_SHAPE(); s->orig_cfirst = ir.call_first_r; s->orig_cargc = ir.call_pop; s->orig_is_tail = ir.tramp_is_tail;
+                s->args_own = ir.call_args_owned; s->args_own_n = ir.call_args_owned_n;
+                ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
+                ir.tramp_consume_iterable = obj; ir.tramp_consume_state = s; ir.tramp_consume_kind = CONT_ITER_FROM;
                 goto do_consume_acquire_iterator;
             }
 
@@ -33644,25 +33726,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSToPrim *tp = js_mallocz(ctx, sizeof(*tp));
                 if (unlikely(!tp)) { JS_ThrowOutOfMemory(ctx); goto exception; }
-                tp->outer = tp_outer; tp->outer_kind = tp_outer_kind;
-                CONT_OWN_SET(ctx, &tp->obj, tp_outer ? tp_value : sp[tp_slot]);
-                DCHECK(tp_outer != NULL || tp_op_byte != NULL,
+                tp->outer = ir.tp_outer; tp->outer_kind = ir.tp_outer_kind;
+                CONT_OWN_SET(ctx, &tp->obj, ir.tp_outer ? ir.tp_value : sp[ir.tp_slot]);
+                DCHECK(ir.tp_outer != NULL || ir.tp_op_byte != NULL,
                        "an operand-mode ToPrimitive reached the tramp with no opcode byte — the site must set "
                        "tp_op_byte, which is what the delivery restores `opcode` from");
-                tp->op_byte = tp_op_byte;
-                tp_op_byte = NULL;   /* read + reset: a site that forgets to set it DCHECKs above rather than
+                tp->op_byte = ir.tp_op_byte;
+                ir.tp_op_byte = NULL;   /* read + reset: a site that forgets to set it DCHECKs above rather than
                                          inheriting the previous coercion's opcode, which is a wild jump */
-                tp->resume_at = (uint8_t)tp_resume_at; tp_resume_at = TPR_NONE;
-                tp->slot = tp_slot;
-                { int th = tp_hint & ~HINT_FORCE_ORDINARY;
+                tp->resume_at = (uint8_t)ir.tp_resume_at; ir.tp_resume_at = TPR_NONE;
+                tp->slot = ir.tp_slot;
+                { int th = ir.tp_hint & ~HINT_FORCE_ORDINARY;
                   tp->hint = (th == HINT_STRING) ? HINT_STRING : HINT_NUMBER;   /* NONE uses the NUMBER order */
                   tp->hint_none = (th == HINT_NONE);
                   /* 7.1.1.1 OrdinaryToPrimitive is the SAME walk with step 2 skipped, which is what
                      Date.prototype[@@toPrimitive] performs on itself — entering at stage 2 is the whole
                      difference, so the two are one sequence rather than a second implementation. */
-                  tp->stage = (tp_hint & HINT_FORCE_ORDINARY) ? 2 : 0; }
-                tp_outer = NULL; tp_outer_kind = CONT_NONE; tp_value = JS_UNDEFINED;   /* read + reset */
-                cont_st = tp;
+                  tp->stage = (ir.tp_hint & HINT_FORCE_ORDINARY) ? 2 : 0; }
+                ir.tp_outer = NULL; ir.tp_outer_kind = CONT_NONE; ir.tp_value = JS_UNDEFINED;   /* read + reset */
+                ir.cont_st = tp;
                 ret_val = JS_UNINITIALIZED;
                 goto do_toprim_step;
             }
@@ -33672,7 +33754,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                sequence is done (a primitive lands in the slot and the opcode re-runs) or the next method is
                driven. */
             {
-                JSToPrim *tp = (JSToPrim *)cont_st;
+                JSToPrim *tp = (JSToPrim *)ir.cont_st;
                 JSValue method;
                 JSAtom mname;
                 js_toprim_free_cb(ctx, tp);   /* the call that produced ret_val is finished with its operands */
@@ -33734,15 +33816,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    each element name of methodNames, do" — and a flat count of the <li>s promotes each nested
                    list's items to peers, which is exactly how a sub-step number drifts. `tp` is re-derived at
                    the label because a goto into this block skips the declaration's initialiser. */
-                tp = (JSToPrim *)cont_st;
+                tp = (JSToPrim *)ir.cont_st;
                 for (;;) {
                     if (tp->stage == 0) {
                         tp->stage = 1;
                         tp->reading = 1;
-                        gp_obj = tp->obj; gp_atom = JS_ATOM_Symbol_toPrimitive;
-                        gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_outer = tp; gp_outer_kind = CONT_TOPRIM_GET;
+                        ir.gp_obj = tp->obj; ir.gp_atom = JS_ATOM_Symbol_toPrimitive;
+                        ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_outer = tp; ir.gp_outer_kind = CONT_TOPRIM_GET;
                         goto do_getprop_tramp;
                     }
                     if (tp->stage >= 4) {   /* both ordinary methods returned objects */
@@ -33754,16 +33836,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     mname = ((tp->stage - 2) ^ tp->hint) == 0 ? JS_ATOM_toString : JS_ATOM_valueOf;
                     tp->stage++;
                     tp->reading = 1;
-                    gp_obj = tp->obj; gp_atom = mname;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                    gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                    gp_outer = tp; gp_outer_kind = CONT_TOPRIM_GET;
+                    ir.gp_obj = tp->obj; ir.gp_atom = mname;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                    ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                    ir.gp_outer = tp; ir.gp_outer_kind = CONT_TOPRIM_GET;
                     goto do_getprop_tramp;
                 }
             do_toprim_have_method:
                 /* ret_val = the method the read produced. Which read it answers is the STAGE, already advanced
                    past the one that asked. */
-                tp = (JSToPrim *)cont_st;
+                tp = (JSToPrim *)ir.cont_st;
                 DCHECK(tp->reading, "a ToPrimitive method arrived with no read in flight");
                 tp->reading = 0;
                 method = ret_val;
@@ -33778,8 +33860,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         tp->cb[0] = js_dup(tp->obj);   /* this */
                         tp->cb[1] = method;            /* the method (owned, transferred) */
                         tp->cb[2] = harg;              /* the hint string */
-                        call_argv = (JSValueConst *)&tp->cb[2]; call_argc = 1;
-                        tramp_first = -2; tramp_is_tail = 0;
+                        ir.call_argv = (JSValueConst *)&tp->cb[2]; ir.call_argc = 1;
+                        ir.tramp_first = -2; ir.tramp_is_tail = 0;
                         goto toprim_dispatch;
                     }
                     JS_FreeValue(ctx, method);
@@ -33789,11 +33871,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (!JS_IsFunction(ctx, method)) { JS_FreeValue(ctx, method); goto toprim_walk; }
                 tp->cb[0] = js_dup(tp->obj);
                 tp->cb[1] = method;
-                call_argv = (JSValueConst *)&tp->cb[2]; call_argc = 0;
-                tramp_first = -2; tramp_is_tail = 0;
+                ir.call_argv = (JSValueConst *)&tp->cb[2]; ir.call_argc = 0;
+                ir.tramp_first = -2; ir.tramp_is_tail = 0;
                 goto toprim_dispatch;
             toprim_dispatch:
-                cd_outer = tp; cd_outer_kind = CONT_TOPRIM;
+                ir.cd_outer = tp; ir.cd_outer_kind = CONT_TOPRIM;
                 goto do_cont_dispatch;
             toprim_deliver:
                 {
@@ -33813,7 +33895,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (touter) {
                         /* MACHINE mode: a coercing BUILTIN asked for this primitive; it comes back as that step's
                            result, exactly as a callback's would. */
-                        cont_st = touter;
+                        ir.cont_st = touter;
                         if (touter_kind == CONT_ARG_LIST) {
                             /* the arg list's `length` coercion answered. */
                             goto do_arg_list_step;
@@ -33823,7 +33905,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                coercion, which is the capability this kind exists to add. */
                             goto do_array_len_step;
                         }
-                        if (touter_kind == CONT_ITER_CONSUME) { cont_st = touter; goto do_iter_consume_step; }
+                        if (touter_kind == CONT_ITER_CONSUME) { ir.cont_st = touter; goto do_iter_consume_step; }
                         DCHECK(touter_kind == CONT_STEP, "ToPrimitive outer continuation: unknown machine kind");
                         goto do_step_step;
                     }
@@ -33930,9 +34012,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        "another — one flow walks one iterator one candidate at a time, so the continuation that "
                        "was to consume the parked candidate never ran");
                 fit->pending = JS_DupAtom(ctx, fprop);
-                gp_obj = fit->obj; gp_atom = fit->pending; gp_op = GP_HAS; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = NULL; gp_outer_kind = CONT_FOR_IN_HAS;
+                ir.gp_obj = fit->obj; ir.gp_atom = fit->pending; ir.gp_op = GP_HAS; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = NULL; ir.gp_outer_kind = CONT_FOR_IN_HAS;
                 goto do_getprop_tramp;
             }
 
@@ -33965,7 +34047,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                ON TOP of the internal method goes here too: `delete` in strict code turns a false [[Delete]] into
                13.5.1.2 step 6's TypeError, which is the operator's step, not the object's. */
             {
-                JSOpKeyed *ok = cont_st;
+                JSOpKeyed *ok = ir.cont_st;
                 int npop = ok->pop, npush = ok->push;
                 /* The INVARIANT can throw after the trap returned normally — 10.5.10 step 12 on a
                    `deleteProperty` that claimed to remove a non-configurable property — and that arrives here as
@@ -33994,7 +34076,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     js_absent_note_has(ctx, sp[-1], ok->atom, ret_val, JS_CONCOLIC_ABSENT_IN);
                 }
                 JS_FreeAtom(ctx, ok->atom); js_free_rt(rt, ok);
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 if (unlikely(refused || JS_IsException(ret_val))) {
                     /* the operands stay for the frame's own catch-search, as for any throwing operator */
                     JS_FreeValue(ctx, ret_val);
@@ -34016,38 +34098,38 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                the enum_rec offset stays valid over a suspension. */
             {
                 JSForOfUnpack *fu;
-                uint8_t fmode = forof_unpack_mode;
-                forof_unpack_mode = FOU_FOROF;   /* read+reset, like every other request input */
-                DCHECK(fmode != FOU_FOROF || forof_unpack_off <= -3,
+                uint8_t fmode = ir.forof_unpack_mode;
+                ir.forof_unpack_mode = FOU_FOROF;   /* read+reset, like every other request input */
+                DCHECK(fmode != FOU_FOROF || ir.forof_unpack_off <= -3,
                        "the for-of protocol tail was given no enum_rec offset");
                 if (unlikely(!JS_IsObject(ret_val))) {
                     JS_FreeValue(ctx, ret_val);
                     JS_ThrowTypeError(ctx, "iterator must return an object");
-                    if (fmode == FOU_FOROF) { JS_FreeValue(ctx, sp[forof_unpack_off]); sp[forof_unpack_off] = JS_UNDEFINED; }
+                    if (fmode == FOU_FOROF) { JS_FreeValue(ctx, sp[ir.forof_unpack_off]); sp[ir.forof_unpack_off] = JS_UNDEFINED; }
                     goto exception;
                 }
                 fu = js_mallocz_rt(rt, sizeof(*fu));
                 if (unlikely(!fu)) { JS_FreeValue(ctx, ret_val); JS_ThrowOutOfMemory(ctx); goto exception; }
                 CONT_OWN_MOVE(&fu->res, ret_val); ret_val = JS_UNDEFINED;
-                fu->rfof = forof_unpack_off;
+                fu->rfof = ir.forof_unpack_off;
                 fu->ph = 1;
                 fu->mode = fmode;
-                cont_st = fu;
+                ir.cont_st = fu;
             }
             /* fall through */
         do_forof_unpack_read:
             {
-                JSForOfUnpack *fu = (JSForOfUnpack *)cont_st;
-                gp_outer = fu; gp_outer_kind = CONT_FOROF_UNPACK;
-                gp_obj = fu->res; gp_atom = (fu->ph == 1) ? JS_ATOM_done : JS_ATOM_value;
-                gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                JSForOfUnpack *fu = (JSForOfUnpack *)ir.cont_st;
+                ir.gp_outer = fu; ir.gp_outer_kind = CONT_FOROF_UNPACK;
+                ir.gp_obj = fu->res; ir.gp_atom = (fu->ph == 1) ? JS_ATOM_done : JS_ATOM_value;
+                ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                 goto do_getprop_tramp;
             }
 
         do_forof_unpack_step:
             /* ret_val = whichever read just answered; the phase says which. */
             {
-                JSForOfUnpack *fu = (JSForOfUnpack *)cont_st;
+                JSForOfUnpack *fu = (JSForOfUnpack *)ir.cont_st;
                 JSValue *slot = (fu->mode == FOU_VALUE_DONE) ? sp - 1 : sp;
                 if (fu->ph == 1) {
                     if (!JS_ToBoolFree(ctx, ret_val)) { fu->ph = 2; goto do_forof_unpack_read; }
@@ -34058,7 +34140,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     slot[1] = JS_FALSE;
                 }
                 ret_val = JS_UNDEFINED;
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 JS_FreeValue(ctx, fu->res);
                 sp += (fu->mode == FOU_VALUE_DONE) ? 1 : 2;
                 js_free_rt(rt, fu);
@@ -34070,16 +34152,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                entry). One body: the two operations differ in what they ANSWER and what their message says, not
                in what they check. */
             {
-                JSKeyedInv *ki = (JSKeyedInv *)cont_st;
-                cont_st = NULL;
+                JSKeyedInv *ki = (JSKeyedInv *)ir.cont_st;
+                ir.cont_st = NULL;
                 for (;;) {
                     if (ki->phase == KI_DESC) {
                         ki->phase = KI_DESC_GOT;
-                        gp_obj = ki->target; gp_atom = ki->atom;
-                        gp_op = GP_GETOWNPROP; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_desc_out = &ki->facts;   /* the check wants the RECORD, not a descriptor object */
-                        gp_outer = ki; gp_outer_kind = CONT_KEYED_INV;
+                        ir.gp_obj = ki->target; ir.gp_atom = ki->atom;
+                        ir.gp_op = GP_GETOWNPROP; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_desc_out = &ki->facts;   /* the check wants the RECORD, not a descriptor object */
+                        ir.gp_outer = ki; ir.gp_outer_kind = CONT_KEYED_INV;
                         goto do_getprop_tramp;
                     }
                     if (ki->phase == KI_DESC_GOT) {
@@ -34115,10 +34197,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     if (ki->phase == KI_EXT) {
                         ki->phase = KI_EXT_GOT;
-                        gp_obj = ki->target; gp_atom = JS_ATOM_NULL;
-                        gp_op = GP_ISEXT; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_outer = ki; gp_outer_kind = CONT_KEYED_INV;
+                        ir.gp_obj = ki->target; ir.gp_atom = JS_ATOM_NULL;
+                        ir.gp_op = GP_ISEXT; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_outer = ki; ir.gp_outer_kind = CONT_KEYED_INV;
                         goto do_getprop_tramp;
                     }
                     DCHECK(ki->phase == KI_EXT_GOT, "a keyed proxy invariant resumed in no phase");
@@ -34157,14 +34239,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         goto ki_fail_thrown;
                     }
                 }
-                gp_outer = ki->outer; gp_outer_kind = ki->outer_kind;
+                ir.gp_outer = ki->outer; ir.gp_outer_kind = ki->outer_kind;
                 js_keyed_inv_free(ctx, ki);
                 goto do_getprop_complete;
             ki_fail:
                 JS_ThrowTypeError(ctx, (ki->op == GP_HAS) ? "proxy: inconsistent has"
                                                           : "proxy: inconsistent deleteProperty");
             ki_fail_thrown:
-                gp_outer = ki->outer; gp_outer_kind = ki->outer_kind;
+                ir.gp_outer = ki->outer; ir.gp_outer_kind = ki->outer_kind;
                 js_keyed_inv_free(ctx, ki);
                 goto getprop_throw;
             }
@@ -34173,15 +34255,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* 10.5.1 steps 7-11 / 10.5.2 steps 8-12 / 10.5.3 steps 7-8 / 10.5.4 steps 7-8, whichever this is.
                `ret_val` is the previous request's answer (UNINITIALIZED on entry). */
             {
-                JSProxyInv *pv = (JSProxyInv *)cont_st;
-                cont_st = NULL;
+                JSProxyInv *pv = (JSProxyInv *)ir.cont_st;
+                ir.cont_st = NULL;
                 for (;;) {
                     if (pv->phase == PI_EXT) {
                         pv->phase = PI_EXT_GOT;
-                        gp_obj = pv->target; gp_atom = JS_ATOM_NULL;
-                        gp_op = GP_ISEXT; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_outer = pv; gp_outer_kind = CONT_PROXY_INV;
+                        ir.gp_obj = pv->target; ir.gp_atom = JS_ATOM_NULL;
+                        ir.gp_op = GP_ISEXT; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_outer = pv; ir.gp_outer_kind = CONT_PROXY_INV;
                         goto do_getprop_tramp;
                     }
                     if (pv->phase == PI_EXT_GOT) {
@@ -34216,10 +34298,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     if (pv->phase == PI_PROTO) {
                         pv->phase = PI_PROTO_GOT;
-                        gp_obj = pv->target; gp_atom = JS_ATOM_NULL;
-                        gp_op = GP_GETPROTO; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_outer = pv; gp_outer_kind = CONT_PROXY_INV;
+                        ir.gp_obj = pv->target; ir.gp_atom = JS_ATOM_NULL;
+                        ir.gp_op = GP_GETPROTO; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_outer = pv; ir.gp_outer_kind = CONT_PROXY_INV;
                         goto do_getprop_tramp;
                     }
                     DCHECK(pv->phase == PI_PROTO_GOT, "an object-level proxy invariant resumed in no phase");
@@ -34239,11 +34321,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                 }
             pi_done:
-                gp_outer = pv->outer; gp_outer_kind = pv->outer_kind;
+                ir.gp_outer = pv->outer; ir.gp_outer_kind = pv->outer_kind;
                 js_proxy_inv_free(ctx, pv);
                 goto do_getprop_complete;
             pi_throw:
-                gp_outer = pv->outer; gp_outer_kind = pv->outer_kind;
+                ir.gp_outer = pv->outer; ir.gp_outer_kind = pv->outer_kind;
                 js_proxy_inv_free(ctx, pv);
                 goto getprop_throw;
             }
@@ -34254,8 +34336,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                methods on the TARGET, which for a Proxy target are its traps. When it finishes, the operation
                waiting on it is handed the ARRAY CreateArrayFromList builds from the validated keys. */
             {
-                JSOwnKeysChk *ok = (JSOwnKeysChk *)cont_st;
-                cont_st = NULL;
+                JSOwnKeysChk *ok = (JSOwnKeysChk *)ir.cont_st;
+                ir.cont_st = NULL;
                 for (;;) {
                     if (ok->phase == OKC_LEN) {
                         /* 7.3.19 CreateListFromArrayLike ( obj [ , validElementTypes ] ) step 2: "If obj is not
@@ -34271,10 +34353,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             goto okc_throw;
                         }
                         ok->phase = OKC_LEN_GOT;
-                        gp_obj = ok->trap_res; gp_atom = JS_ATOM_length;
-                        gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_outer = ok; gp_outer_kind = CONT_OWNKEYS_CHK;
+                        ir.gp_obj = ok->trap_res; ir.gp_atom = JS_ATOM_length;
+                        ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OWNKEYS_CHK;
                         goto do_getprop_tramp;
                     }
                     if (ok->phase == OKC_LEN_GOT) {
@@ -34299,11 +34381,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                "the ownKeys trap's result is being indexed as an array-like without having "
                                "passed 7.3.19 step 2 — a primitive walked here yields keys the spec forbids");
                         ok->phase = OKC_ELEM_GOT;
-                        gp_obj = ok->trap_res; gp_atom = JS_NewAtomInt64(ctx, (int64_t)ok->i);
-                        if (gp_atom == JS_ATOM_NULL) goto okc_throw;
-                        gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_outer = ok; gp_outer_kind = CONT_OWNKEYS_CHK;
+                        ir.gp_obj = ok->trap_res; ir.gp_atom = JS_NewAtomInt64(ctx, (int64_t)ok->i);
+                        if (ir.gp_atom == JS_ATOM_NULL) goto okc_throw;
+                        ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OWNKEYS_CHK;
                         goto do_getprop_tramp;
                     }
                     if (ok->phase == OKC_ELEM_GOT) {
@@ -34333,10 +34415,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             goto okc_throw;
                         }
                         ok->phase = OKC_EXT_GOT;
-                        gp_obj = ok->target; gp_atom = JS_ATOM_NULL;
-                        gp_op = GP_ISEXT; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_outer = ok; gp_outer_kind = CONT_OWNKEYS_CHK;
+                        ir.gp_obj = ok->target; ir.gp_atom = JS_ATOM_NULL;
+                        ir.gp_op = GP_ISEXT; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OWNKEYS_CHK;
                         goto do_getprop_tramp;
                     }
                     if (ok->phase == OKC_EXT_GOT) {
@@ -34346,10 +34428,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     if (ok->phase == OKC_TKEYS) {
                         ok->phase = OKC_TKEYS_GOT;
-                        gp_obj = ok->target; gp_atom = JS_ATOM_NULL;
-                        gp_op = GP_OWNKEYS; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_outer = ok; gp_outer_kind = CONT_OWNKEYS_CHK;
+                        ir.gp_obj = ok->target; ir.gp_atom = JS_ATOM_NULL;
+                        ir.gp_op = GP_OWNKEYS; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OWNKEYS_CHK;
                         goto do_getprop_tramp;
                     }
                     if (ok->phase == OKC_TKEYS_GOT) {
@@ -34379,19 +34461,19 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                     }
                                 }
                             }
-                            gp_outer = ok->outer; gp_outer_kind = ok->outer_kind;
+                            ir.gp_outer = ok->outer; ir.gp_outer_kind = ok->outer_kind;
                             js_ownkeys_chk_free(ctx, ok);
                             if (JS_IsException(res)) goto getprop_throw;
                             ret_val = res;
                             goto do_getprop_complete;
                         }
                         ok->phase = OKC_TDESC_GOT;
-                        gp_obj = ok->target; gp_atom = ok->tab2[ok->i].atom;
-                        gp_op = GP_GETOWNPROP; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
+                        ir.gp_obj = ok->target; ir.gp_atom = ok->tab2[ok->i].atom;
+                        ir.gp_op = GP_GETOWNPROP; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
                         js_desc_facts_free(ctx, &ok->facts);   /* the previous key's, before the next answer */
-                        gp_desc_out = &ok->facts;
-                        gp_outer = ok; gp_outer_kind = CONT_OWNKEYS_CHK;
+                        ir.gp_desc_out = &ok->facts;
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OWNKEYS_CHK;
                         goto do_getprop_tramp;
                     }
                     DCHECK(ok->phase == OKC_TDESC_GOT, "the ownKeys invariant resumed in no phase");
@@ -34407,7 +34489,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                 }
             okc_throw:
-                gp_outer = ok->outer; gp_outer_kind = ok->outer_kind;
+                ir.gp_outer = ok->outer; ir.gp_outer_kind = ok->outer_kind;
                 js_ownkeys_chk_free(ctx, ok);
                 goto getprop_throw;
             }
@@ -34417,10 +34499,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                (UNINITIALIZED on entry). When the walk finishes, steps 14-17 run on the parsed descriptor and the
                [[GetOwnProperty]] the walk was parked inside delivers its result. */
             {
-                JSGopdDesc *gd = (JSGopdDesc *)cont_st;
+                JSGopdDesc *gd = (JSGopdDesc *)ir.cont_st;
                 JSValue *dcb = NULL; int dargc = 0;
                 int dr;
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 if (gd->phase != GD_WALK) {
                     /* STEPS 10 AND 12, as requests on the TARGET. Each is an internal method, so a Proxy target
                        answers with its own trap on this chain — the case js_proxy_gopd_pre could only reach from
@@ -34429,11 +34511,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        and shared with the C hook. */
                     if (gd->phase == GD_TARGET) {
                         gd->phase = GD_TARGET_GOT;
-                        gp_obj = gd->target; gp_atom = gd->atom;
-                        gp_op = GP_GETOWNPROP; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_desc_out = &gd->facts;              /* the invariant wants the RECORD, not an object */
-                        gp_outer = gd; gp_outer_kind = CONT_GOPD_DESC;
+                        ir.gp_obj = gd->target; ir.gp_atom = gd->atom;
+                        ir.gp_op = GP_GETOWNPROP; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_desc_out = &gd->facts;              /* the invariant wants the RECORD, not an object */
+                        ir.gp_outer = gd; ir.gp_outer_kind = CONT_GOPD_DESC;
                         goto do_getprop_tramp;
                     }
                     if (gd->phase == GD_TARGET_GOT) {
@@ -34450,7 +34532,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                EVERY field is read BEFORE the free: js_gopd_desc_free owns the block. */
                             int ar = js_proxy_gopd_absent(ctx, &gd->facts, 1);
                             JSDescFacts *wf0 = gd->desc_out;
-                            gp_outer = gd->outer; gp_outer_kind = gd->outer_kind;
+                            ir.gp_outer = gd->outer; ir.gp_outer_kind = gd->outer_kind;
                             js_gopd_desc_free(ctx, gd);
                             if (ar < 0) goto getprop_throw;
                             ret_val = JS_UNDEFINED;   /* absent: wf0's record already reads -1 */
@@ -34458,10 +34540,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             goto do_getprop_complete;
                         }
                         gd->phase = GD_EXT_GOT;
-                        gp_obj = gd->target; gp_atom = JS_ATOM_NULL;
-                        gp_op = GP_ISEXT; gp_val = JS_UNDEFINED;
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                        gp_outer = gd; gp_outer_kind = CONT_GOPD_DESC;
+                        ir.gp_obj = gd->target; ir.gp_atom = JS_ATOM_NULL;
+                        ir.gp_op = GP_ISEXT; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                        ir.gp_outer = gd; ir.gp_outer_kind = CONT_GOPD_DESC;
                         goto do_getprop_tramp;
                     }
                     DCHECK(gd->phase == GD_EXT_GOT, "the [[GetOwnProperty]] invariant resumed in no phase");
@@ -34470,7 +34552,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (JS_IsUndefined(gd->trap_res)) {
                         int ar = js_proxy_gopd_absent(ctx, &gd->facts, gd->extensible);
                         JSDescFacts *wf1 = gd->desc_out;   /* read BEFORE the free — the block is fini's */
-                        gp_outer = gd->outer; gp_outer_kind = gd->outer_kind;
+                        ir.gp_outer = gd->outer; ir.gp_outer_kind = gd->outer_kind;
                         js_gopd_desc_free(ctx, gd);
                         if (ar < 0) goto getprop_throw;
                         ret_val = JS_UNDEFINED;   /* absent: wf1's record already reads -1 */
@@ -34486,16 +34568,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ret_val = JS_UNDEFINED;
                 if (dr > 0) {
                     DCHECK(dr == 6 || dr == 7, "the descriptor walk asked for something that is not a keyed read");
-                    gp_obj = gd->cur.cb[0]; gp_atom = (JSAtom)dargc;
-                    gp_op = (dr == 7) ? GP_HAS : GP_GET;
-                    gp_val = JS_UNDEFINED; gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                    gp_outer = gd; gp_outer_kind = CONT_GOPD_DESC;
+                    ir.gp_obj = gd->cur.cb[0]; ir.gp_atom = (JSAtom)dargc;
+                    ir.gp_op = (dr == 7) ? GP_HAS : GP_GET;
+                    ir.gp_val = JS_UNDEFINED; ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                    ir.gp_outer = gd; ir.gp_outer_kind = CONT_GOPD_DESC;
                     goto do_getprop_tramp;
                 }
                 {
                     JSPropertyDescriptor rd, od;
                     int pres;
-                    gp_outer = gd->outer; gp_outer_kind = gd->outer_kind;
+                    ir.gp_outer = gd->outer; ir.gp_outer_kind = gd->outer_kind;
                     if (dr < 0) {   /* a field read or the walk's own validation threw */
                         js_gopd_desc_free(ctx, gd);
                         goto getprop_throw;
@@ -34526,7 +34608,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                request just answered. The whole apply shape rides the state, so the resume re-enters
                do_apply_tramp with the list already built. */
             {
-                JSArgList *al = (JSArgList *)cont_st;
+                JSArgList *al = (JSArgList *)ir.cont_st;
                 /* THE UNKNOWN-LENGTH CHAIN'S ENTRY sets this phase below and the RESUME lands here with it
                    already set, its fork_phase saying where in the ask/answer pair it stands. Both ways in are
                    this one test, for do_array_len_step's reason: a resume that had to guess where in the pair
@@ -34536,9 +34618,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (al->phase == ARGL_LEN) {
                     /* step 3's `? Get(obj, "length")` — an accessor or a Proxy trap. */
                     al->phase = ARGL_LEN_PRIM;
-                    gp_outer = al; gp_outer_kind = CONT_ARG_LIST;
-                    gp_obj = al->src; gp_atom = JS_ATOM_length;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = al; ir.gp_outer_kind = CONT_ARG_LIST;
+                    ir.gp_obj = al->src; ir.gp_atom = JS_ATOM_length;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (al->phase == ARGL_LEN_PRIM) {
@@ -34587,9 +34669,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                "taken, so a second object here means some other request was delivered to this "
                                "machine's phase");
                         CONT_OWN_MOVE(&al->coerce, ret_val); ret_val = JS_UNDEFINED;
-                        tp_outer = al; tp_outer_kind = CONT_ARG_LIST;
-                        tp_value = al->coerce; tp_hint = HINT_NUMBER;
-                        tp_slot = 0;
+                        ir.tp_outer = al; ir.tp_outer_kind = CONT_ARG_LIST;
+                        ir.tp_value = al->coerce; ir.tp_hint = HINT_NUMBER;
+                        ir.tp_slot = 0;
                         goto do_toprim_tramp;
                     }
                     CONT_OWN_CLEAR(ctx, &al->coerce);
@@ -34613,9 +34695,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        reader to the wrong step reads as authoritative and is worse than none.) */
                     CONT_OWN_MOVE_ATOM(&al->idx, JS_NewAtomInt64(ctx, al->i));
                     if (unlikely(al->idx == JS_ATOM_NULL)) goto do_arg_list_throw;
-                    gp_outer = al; gp_outer_kind = CONT_ARG_LIST;
-                    gp_obj = al->src; gp_atom = al->idx;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = al; ir.gp_outer_kind = CONT_ARG_LIST;
+                    ir.gp_obj = al->src; ir.gp_atom = al->idx;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 /* the list is complete: hand it to whoever asked and re-enter there. */
@@ -34624,21 +34706,21 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* `new C(...arr)` / `super(...args)`: the arguments are the LIST and the operands are the
                        fixed [func, new_target, array] triple, which is what con_cargc says. WHAT the target is
                        stays the dispatch's question. */
-                    con_func = al->func; con_ntgt = al->this_arg;
-                    con_args = (JSValueConst *)al->tab; con_argc = (int)al->n; con_args_owned = al->tab;
+                    ir.con_func = al->func; ir.con_ntgt = al->this_arg;
+                    ir.con_args = (JSValueConst *)al->tab; ir.con_argc = (int)al->n; ir.con_args_owned = al->tab;
                     al->tab = NULL; al->n = 0; al->tab_cap = 0;
-                    con_cargc = al->cargc;
-                    con_from_super = 0; con_super_ref = JS_UNDEFINED;
-                    con_outer = NULL; con_outer_kind = CONT_NONE;
-                    tramp_first = (int)al->cfirst; tramp_is_tail = al->is_tail;
+                    ir.con_cargc = al->cargc;
+                    ir.con_from_super = 0; ir.con_super_ref = JS_UNDEFINED;
+                    ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
+                    ir.tramp_first = (int)al->cfirst; ir.tramp_is_tail = al->is_tail;
                     js_arg_list_free(ctx, al);
                     goto do_construct_dispatch;
                 }
                 DCHECK(al->resume == ARGL_TO_APPLY, "the arg list finished with no resumption point");
-                ap_list = al->tab; ap_list_n = (int)al->n;
+                ir.ap_list = al->tab; ir.ap_list_n = (int)al->n;
                 al->tab = NULL; al->n = 0; al->tab_cap = 0;
-                ap_func = al->func; ap_this = al->this_arg; ap_array = al->src;
-                ap_cfirst = al->cfirst; ap_cargc = al->cargc; tramp_is_tail = al->is_tail;
+                ir.ap_func = al->func; ir.ap_this = al->this_arg; ir.ap_array = al->src;
+                ir.ap_cfirst = al->cfirst; ir.ap_cargc = al->cargc; ir.tramp_is_tail = al->is_tail;
                 js_arg_list_free(ctx, al);
                 goto do_apply_tramp;
 
@@ -34794,7 +34876,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     atf->cont_state = al; atf->cont_kind = CONT_ARG_LIST_YIELD;
                     /* read + reset the register the record now carries: the next thing this frame does is
                        RETURN to the scheduler, and an operand left standing applies to whatever runs next. */
-                    cont_st = NULL;
+                    ir.cont_st = NULL;
                     tf_top = atf;
                     goto do_preempt;
                 }
@@ -34810,7 +34892,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* 10.4.2.4 steps 3-5, ONE label with a phase because both coercions are of the SAME value and only
                the phase distinguishes which primitive has arrived. */
             {
-                JSArrayLen *al = (JSArrayLen *)cont_st;
+                JSArrayLen *al = (JSArrayLen *)ir.cont_st;
                 uint32_t len1;
                 /* AN ARRAY'S LENGTH SET TO UNKNOWN EXTERNAL INPUT — ANSWERED BEFORE THE FIRST COERCION IS EVEN
                    ASKED FOR, the same shape step_tostring_run gives its own arm, because §7.1.1 ToPrimitive
@@ -34869,9 +34951,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     goto do_array_len_unknown;
                 if (al->phase == AL_UINT32) {
                     al->phase = AL_NUMBER;
-                    tp_outer = al; tp_outer_kind = CONT_ARRAY_LEN;
-                    tp_value = al->val; tp_hint = HINT_NUMBER;
-                    tp_slot = 0;
+                    ir.tp_outer = al; ir.tp_outer_kind = CONT_ARRAY_LEN;
+                    ir.tp_value = al->val; ir.tp_hint = HINT_NUMBER;
+                    ir.tp_slot = 0;
                     goto do_toprim_tramp;
                 }
                 /* THE SAME ANSWER FOR THE OTHER ALGORITHM IN THIS CARRIER, and it is a SHARPER case rather than
@@ -34989,15 +35071,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* BOTH SPELLINGS SUCCEED, exactly as the coerced path below: 10.4.5.5 returns true and
                        10.4.5.3 step 1.g returns true. */
                     ret_val = al->no_throw ? JS_TRUE : JS_UNDEFINED;
-                    gp_outer = al->outer; gp_outer_kind = al->outer_kind;
+                    ir.gp_outer = al->outer; ir.gp_outer_kind = al->outer_kind;
                     js_array_len_free(ctx, al);
                     goto do_getprop_complete;
                 }
                 if (al->phase == AL_TA_PRIM) {
                     al->phase = AL_TA_WRITE;
-                    tp_outer = al; tp_outer_kind = CONT_ARRAY_LEN;
-                    tp_value = al->val; tp_hint = HINT_NUMBER;
-                    tp_slot = 0;
+                    ir.tp_outer = al; ir.tp_outer_kind = CONT_ARRAY_LEN;
+                    ir.tp_value = al->val; ir.tp_hint = HINT_NUMBER;
+                    ir.tp_slot = 0;
                     goto do_toprim_tramp;
                 }
                 if (al->phase == AL_TA_WRITE) {
@@ -35020,7 +35102,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(wres < 0)) goto do_array_len_throw;
                     /* both spellings SUCCEED: 10.4.5.5 returns true and 10.4.5.3 step 1.g returns true. */
                     ret_val = al->no_throw ? JS_TRUE : JS_UNDEFINED;
-                    gp_outer = al->outer; gp_outer_kind = al->outer_kind;
+                    ir.gp_outer = al->outer; ir.gp_outer_kind = al->outer_kind;
                     js_array_len_free(ctx, al);
                     goto do_getprop_complete;
                 }
@@ -35032,9 +35114,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     JS_FreeValue(ctx, ret_val); ret_val = JS_UNDEFINED;
                     al->phase = AL_COMPARE;
-                    tp_outer = al; tp_outer_kind = CONT_ARRAY_LEN;
-                    tp_value = al->val; tp_hint = HINT_NUMBER;
-                    tp_slot = 0;
+                    ir.tp_outer = al; ir.tp_outer_kind = CONT_ARRAY_LEN;
+                    ir.tp_value = al->val; ir.tp_hint = HINT_NUMBER;
+                    ir.tp_slot = 0;
                     goto do_toprim_tramp;
                 }
                 DCHECK(al->phase == AL_COMPARE, "the Array length coercion resumed in no phase");
@@ -35078,7 +35160,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         ret_val = al->no_throw ? js_bool(wres) : JS_UNDEFINED;
                     }
                 }
-                gp_outer = al->outer; gp_outer_kind = al->outer_kind;
+                ir.gp_outer = al->outer; ir.gp_outer_kind = al->outer_kind;
                 js_array_len_free(ctx, al);
                 goto do_getprop_complete;
 
@@ -35212,13 +35294,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     atf->cont_state = al; atf->cont_kind = CONT_ARRAY_LEN_YIELD;
                     /* read + reset the register the record now carries: the next thing this frame does is
                        RETURN to the scheduler, and an operand left standing applies to whatever runs next. */
-                    cont_st = NULL;
+                    ir.cont_st = NULL;
                     tf_top = atf;
                     goto do_preempt;
                 }
 
             do_array_len_throw:
-                gp_outer = al->outer; gp_outer_kind = al->outer_kind;
+                ir.gp_outer = al->outer; ir.gp_outer_kind = al->outer_kind;
                 js_array_len_free(ctx, al);
                 goto getprop_throw;
             }
@@ -35228,10 +35310,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                requests on the RECEIVER, so a Proxy answers each with a trap on this chain and a loop inside
                either parks — which is the whole reason this is not the tail of JS_SetPropertyInternal2. */
             {
-                JSSetRecv *sr = (JSSetRecv *)cont_st;
+                JSSetRecv *sr = (JSSetRecv *)ir.cont_st;
                 int sflags;
                 bool ok;
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 if (sr->phase == SR_REFUSED) {
                     ok = false;
                     goto do_set_recv_answer;
@@ -35241,11 +35323,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        3.c tests, so it is asked for as a record — building a descriptor object for 3.c to take
                        apart again would be twelve more reads of what was never lost. */
                     sr->phase = SR_GOPD_GOT;
-                    gp_obj = sr->recv; gp_atom = sr->atom;
-                    gp_op = GP_GETOWNPROP; gp_val = JS_UNDEFINED;
-                    gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                    gp_desc_out = &sr->facts;
-                    gp_outer = sr; gp_outer_kind = CONT_SET_RECV;
+                    ir.gp_obj = sr->recv; ir.gp_atom = sr->atom;
+                    ir.gp_op = GP_GETOWNPROP; ir.gp_val = JS_UNDEFINED;
+                    ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                    ir.gp_desc_out = &sr->facts;
+                    ir.gp_outer = sr; ir.gp_outer_kind = CONT_SET_RECV;
                     goto do_getprop_tramp;
                 }
                 if (sr->phase == SR_GOPD_GOT) {
@@ -35260,18 +35342,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         goto do_set_recv_answer;
                     }
                     sr->phase = SR_DEFINE_GOT;
-                    gp_obj = sr->recv; gp_atom = sr->atom;
-                    gp_op = GP_DEFINE; gp_val = sr->val;
-                    gp_getter = JS_UNDEFINED; gp_setter = JS_UNDEFINED;
+                    ir.gp_obj = sr->recv; ir.gp_atom = sr->atom;
+                    ir.gp_op = GP_DEFINE; ir.gp_val = sr->val;
+                    ir.gp_getter = JS_UNDEFINED; ir.gp_setter = JS_UNDEFINED;
                     /* 3.e defines ONLY [[Value]] over the property that is already there; 3.f is
                        CreateDataProperty, whose descriptor is the full writable/enumerable/configurable one. */
-                    gp_dflags = (sflags >= 0)
+                    ir.gp_dflags = (sflags >= 0)
                         ? JS_PROP_HAS_VALUE
                         : (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE
                            | JS_PROP_HAS_CONFIGURABLE | JS_PROP_C_W_E);
-                    gp_recv = JS_UNINITIALIZED;
-                    gp_no_throw = 1;   /* the BARE [[DefineOwnProperty]]: its boolean IS step 3's answer */
-                    gp_outer = sr; gp_outer_kind = CONT_SET_RECV;
+                    ir.gp_recv = JS_UNINITIALIZED;
+                    ir.gp_no_throw = 1;   /* the BARE [[DefineOwnProperty]]: its boolean IS step 3's answer */
+                    ir.gp_outer = sr; ir.gp_outer_kind = CONT_SET_RECV;
                     goto do_getprop_tramp;
                 }
                 DCHECK(sr->phase == SR_DEFINE_GOT, "the [[Set]] receiver completion resumed in no phase");
@@ -35282,7 +35364,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 {
                     bool sr_nothrow = sr->no_throw;
                     JSAtom sr_atom = JS_DupAtom(ctx, sr->atom);
-                    gp_outer = sr->outer; gp_outer_kind = sr->outer_kind;
+                    ir.gp_outer = sr->outer; ir.gp_outer_kind = sr->outer_kind;
                     js_set_recv_free(ctx, sr);
                     if (sr_nothrow) {
                         ret_val = js_bool(ok);       /* the bare [[Set]] reports it */
@@ -35320,7 +35402,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    trap read has just been delivered (gp_trapst set, method in hand) is re-entering this label
                    with its operands ALREADY on the heap, so the park keeps the record it is standing on. That
                    is not an optimisation: two records would both be freed by the operation's one exit. */
-                pk = gp_trapst;
+                pk = ir.gp_trapst;
                 if (!pk) {
                     pk = js_mallocz(ctx, sizeof(*pk));
                     if (unlikely(!pk)) {
@@ -35328,19 +35410,19 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JS_ThrowOutOfMemory(ctx);
                         goto getprop_throw;
                     }
-                    CONT_OWN_SET(ctx, &pk->obj, gp_obj);
-                    CONT_OWN_SET(ctx, &pk->val, gp_val);
+                    CONT_OWN_SET(ctx, &pk->obj, ir.gp_obj);
+                    CONT_OWN_SET(ctx, &pk->val, ir.gp_val);
                     /* RESOLVED, exactly as the trap read resolves it: "the object itself" is a spelling of the
                        receiver and not a third state, and every consumer past this label reads gp_recv_r. */
-                    CONT_OWN_SET(ctx, &pk->recv, JS_IsUninitialized(gp_recv) ? gp_obj : gp_recv);
+                    CONT_OWN_SET(ctx, &pk->recv, JS_IsUninitialized(ir.gp_recv) ? ir.gp_obj : ir.gp_recv);
                     /* no trap read has happened: this record is the operands */
                     CONT_OWN_MOVE(&pk->method, JS_UNINITIALIZED);
-                    CONT_OWN_SET(ctx, &pk->getter, gp_getter); CONT_OWN_SET(ctx, &pk->setter, gp_setter);
-                    pk->dflags = gp_dflags;
-                    CONT_OWN_SET_ATOM(ctx, &pk->atom, gp_atom);
-                    pk->outer = gp_outer; pk->outer_kind = gp_outer_kind;
-                    pk->op = gp_op; pk->no_throw = (uint8_t)gp_no_throw;
-                    pk->desc_out = gp_desc_out;
+                    CONT_OWN_SET(ctx, &pk->getter, ir.gp_getter); CONT_OWN_SET(ctx, &pk->setter, ir.gp_setter);
+                    pk->dflags = ir.gp_dflags;
+                    CONT_OWN_SET_ATOM(ctx, &pk->atom, ir.gp_atom);
+                    pk->outer = ir.gp_outer; pk->outer_kind = ir.gp_outer_kind;
+                    pk->op = ir.gp_op; pk->no_throw = (uint8_t)ir.gp_no_throw;
+                    pk->desc_out = ir.gp_desc_out;
                 }
                 /* WHAT do_step_park CARRIES AND THIS DOES NOT. A step machine parks holding a DELIVERY and the
                    completion that was live when it parked; a keyed operation is being ISSUED, so it holds
@@ -35358,13 +35440,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* read + reset every register the record now carries, for the reason every other request input
                    is read and reset: an operand left standing applies to whatever this frame requests next, and
                    the next thing this frame does is RETURN to the scheduler. */
-                gp_trapst = NULL;
-                gp_obj = JS_UNDEFINED; gp_atom = JS_ATOM_NULL; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0; gp_desc_out = NULL;
-                gp_getter = gp_setter = JS_UNDEFINED;
-                gp_dflags = JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE
+                ir.gp_trapst = NULL;
+                ir.gp_obj = JS_UNDEFINED; ir.gp_atom = JS_ATOM_NULL; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0; ir.gp_desc_out = NULL;
+                ir.gp_getter = ir.gp_setter = JS_UNDEFINED;
+                ir.gp_dflags = JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE
                           | JS_PROP_HAS_CONFIGURABLE | JS_PROP_C_W_E;
-                gp_outer = NULL; gp_outer_kind = CONT_NONE;
+                ir.gp_outer = NULL; ir.gp_outer_kind = CONT_NONE;
                 ktf->cont_state = pk; ktf->cont_kind = CONT_GETPROP_YIELD;
                 tf_top = ktf;
                 goto do_preempt;
@@ -35424,23 +35506,23 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* read + reset, like every other input: a receiver or a no-throw left standing would apply to
                    whatever this frame requests next. UNINITIALIZED receiver means "the object itself", which is
                    what every builtin's Get/Set performs and what the spec's default receiver is. */
-                JSValueConst gp_recv_r = JS_IsUninitialized(gp_recv) ? gp_obj : gp_recv;
-                int gp_nothrow_r = gp_no_throw;
-                JSDescFacts *gp_descout_r = gp_desc_out;
-                JSValueConst gp_getter_r = gp_getter, gp_setter_r = gp_setter;
-                int gp_dflags_r = gp_dflags;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0; gp_desc_out = NULL;
-                gp_getter = gp_setter = JS_UNDEFINED;
-                gp_dflags = JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE
+                JSValueConst gp_recv_r = JS_IsUninitialized(ir.gp_recv) ? ir.gp_obj : ir.gp_recv;
+                int gp_nothrow_r = ir.gp_no_throw;
+                JSDescFacts *gp_descout_r = ir.gp_desc_out;
+                JSValueConst gp_getter_r = ir.gp_getter, gp_setter_r = ir.gp_setter;
+                int gp_dflags_r = ir.gp_dflags;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0; ir.gp_desc_out = NULL;
+                ir.gp_getter = ir.gp_setter = JS_UNDEFINED;
+                ir.gp_dflags = JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE
                           | JS_PROP_HAS_CONFIGURABLE | JS_PROP_C_W_E;
                 /* A record whose `method` is still the empty slot is not a delivery at all — it is this
                    operation's own operands, PARKED at this label and handed back by the resume, and its object
                    is whatever the operation was on. Only a record carrying a method is a trap read, and only a
                    Proxy has a trap. Asking about the method rather than about `gp_trapst` being set is what
                    keeps the assert exact instead of merely quiet. */
-                DCHECK(!gp_trapst || JS_IsUninitialized(gp_trapst->method)
-                       || (JS_VALUE_GET_TAG(gp_obj) == JS_TAG_OBJECT
-                           && JS_VALUE_GET_OBJ(gp_obj)->class_id == JS_CLASS_PROXY),
+                DCHECK(!ir.gp_trapst || JS_IsUninitialized(ir.gp_trapst->method)
+                       || (JS_VALUE_GET_TAG(ir.gp_obj) == JS_TAG_OBJECT
+                           && JS_VALUE_GET_OBJ(ir.gp_obj)->class_id == JS_CLASS_PROXY),
                        "a trap read was delivered to an operation whose object is not a Proxy");
                 /* a TRAPLESS proxy forwards to its target, and this label does that forward ITSELF: re-entering
                    the proxy's own [[Get]]/[[Set]]/[[Has]]/[[Delete]] would look the trap up a SECOND time, which
@@ -35448,25 +35530,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    and counted the extra `set`. JS_UNINITIALIZED = not a trapless proxy (JS_UNDEFINED is a real
                    target). */
                 JSValueConst gp_fwd = JS_UNINITIALIZED;
-                if (gp_op == GP_KEYDOMAIN) {
+                if (ir.gp_op == GP_KEYDOMAIN) {
                     /* The walk from this link: a miss or an answer in place completes the read; a link whose
                        class answers by a step is asked below as a step [[GetOwnProperty]] is, in a fresh
                        record naming that link, and its delivery walks on from the link's prototype. */
-                    JSObject *klink = JS_VALUE_GET_OBJ(gp_obj);
+                    JSObject *klink = JS_VALUE_GET_OBJ(ir.gp_obj);
                     int kw;
 
-                    DCHECK(JS_VALUE_GET_TAG(gp_obj) == JS_TAG_OBJECT && g_concolic.is(gp_val)
-                           && gp_atom == JS_ATOM_NULL && gp_outer != NULL,
+                    DCHECK(JS_VALUE_GET_TAG(ir.gp_obj) == JS_TAG_OBJECT && g_concolic.is(ir.gp_val)
+                           && ir.gp_atom == JS_ATOM_NULL && ir.gp_outer != NULL,
                            "an unknown key's domain read reached the keyed entry with no Object link, no unknown "
                            "key or no requester");
-                    kw = js_key_domain_walk(ctx, &klink, gp_val);
+                    kw = js_key_domain_walk(ctx, &klink, ir.gp_val);
                     if (kw == JS_CHAIN_KEYS_ALL) {
-                        g_concolic.key_domain_missed(ctx, gp_val);
+                        g_concolic.key_domain_missed(ctx, ir.gp_val);
                         ret_val = JS_UNDEFINED;
                         goto do_getprop_complete;
                     }
                     if (kw != JS_CHAIN_KEYS_STEP) {
-                        ret_val = g_concolic.key_read(ctx, gp_recv_r, gp_val);
+                        ret_val = g_concolic.key_read(ctx, gp_recv_r, ir.gp_val);
                         DCHECK(!JS_IsUninitialized(ret_val), "key_read refused an unknown key it was handed");
                         if (unlikely(JS_IsException(ret_val))) goto getprop_throw;
                         goto do_getprop_complete;
@@ -35475,31 +35557,31 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JSTrapGet *ktg = js_mallocz(ctx, sizeof(*ktg));
                         if (unlikely(!ktg)) { JS_ThrowOutOfMemory(ctx); goto getprop_throw; }
                         CONT_OWN_SET(ctx, &ktg->obj, JS_MKPTR(JS_TAG_OBJECT, klink));
-                        CONT_OWN_SET(ctx, &ktg->val, gp_val);
+                        CONT_OWN_SET(ctx, &ktg->val, ir.gp_val);
                         CONT_OWN_SET(ctx, &ktg->recv, gp_recv_r);
                         CONT_OWN_MOVE(&ktg->method, JS_UNINITIALIZED);
-                        ktg->outer = gp_outer; ktg->outer_kind = gp_outer_kind;
+                        ktg->outer = ir.gp_outer; ktg->outer_kind = ir.gp_outer_kind;
                         CONT_OWN_MOVE(&ktg->getter, JS_UNDEFINED);
                         CONT_OWN_MOVE(&ktg->setter, JS_UNDEFINED);
                         ktg->op = GP_KEYDOMAIN;
                         /* the registers borrowed from a parked record until here; the fresh one holds them now */
-                        if (gp_trapst) js_trapget_free(ctx, gp_trapst);
-                        gp_trapst = ktg;
-                        gp_obj = ktg->obj; gp_val = ktg->val; gp_recv_r = ktg->recv;
+                        if (ir.gp_trapst) js_trapget_free(ctx, ir.gp_trapst);
+                        ir.gp_trapst = ktg;
+                        ir.gp_obj = ktg->obj; ir.gp_val = ktg->val; gp_recv_r = ktg->recv;
                         step_gop = true;
                     }
-                } else if (JS_VALUE_GET_TAG(gp_obj) == JS_TAG_OBJECT) {
-                    JSObject *po = JS_VALUE_GET_OBJ(gp_obj);
+                } else if (JS_VALUE_GET_TAG(ir.gp_obj) == JS_TAG_OBJECT) {
+                    JSObject *po = JS_VALUE_GET_OBJ(ir.gp_obj);
                     if (po->class_id == JS_CLASS_PROXY) {
-                        JSProxyData *pd = JS_GetOpaque(gp_obj, JS_CLASS_PROXY);
+                        JSProxyData *pd = JS_GetOpaque(ir.gp_obj, JS_CLASS_PROXY);
                         /* No trap is handed a private name: ECMAScript's private elements are read and written
                            by PrivateGet and PrivateSet, which call no internal method, and a host's internal-slot
                            key (JS_NewPrivateSymbol) handed to page code would read that slot on every object. */
-                        DCHECK(gp_op > GP_GETOWNPROP || gp_op == GP_OWNKEYS || gp_atom == JS_ATOM_NULL ||
-                               JS_AtomGetKind(ctx, gp_atom) != JS_ATOM_KIND_PRIVATE,
+                        DCHECK(ir.gp_op > GP_GETOWNPROP || ir.gp_op == GP_OWNKEYS || ir.gp_atom == JS_ATOM_NULL ||
+                               JS_AtomGetKind(ctx, ir.gp_atom) != JS_ATOM_KIND_PRIVATE,
                                "a keyed operation carried a private name to a Proxy's trap — a private name keys an "
                                "internal slot, which a Proxy does not hold, so its requester must not route it here");
-                        if (!gp_trapst || JS_IsUninitialized(gp_trapst->method)) {
+                        if (!ir.gp_trapst || JS_IsUninitialized(ir.gp_trapst->method)) {
                             /* GetMethod(handler, trap) has not run yet, and it is the PAGE'S CODE — the handler
                                may define the trap as an accessor, or be a Proxy itself. It is an ordinary [[Get]]
                                on the handler, so it is REQUESTED through this very entry rather than performed
@@ -35509,58 +35591,58 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                after, which is why the revoked test is here and not on the delivery path: a
                                handler getter that revokes its own proxy still gets its trap called, against the
                                target step 4 captured (revoke leaves both values intact for exactly this). */
-                            JSAtom trap = gp_op == GP_HAS ? JS_ATOM_has :
-                                          gp_op == GP_SET ? JS_ATOM_set :
-                                          gp_op == GP_DELETE ? JS_ATOM_deleteProperty :
-                                          gp_op == GP_DEFINE ? JS_ATOM_defineProperty :
-                                          gp_op == GP_OWNKEYS ? JS_ATOM_ownKeys :
-                                          gp_op == GP_GETPROTO ? JS_ATOM_getPrototypeOf :
-                                          gp_op == GP_ISEXT ? JS_ATOM_isExtensible :
-                                          gp_op == GP_SETPROTO ? JS_ATOM_setPrototypeOf :
-                                          gp_op == GP_PREVEXT ? JS_ATOM_preventExtensions :
-                                          gp_op == GP_GETOWNPROP ? JS_ATOM_getOwnPropertyDescriptor
+                            JSAtom trap = ir.gp_op == GP_HAS ? JS_ATOM_has :
+                                          ir.gp_op == GP_SET ? JS_ATOM_set :
+                                          ir.gp_op == GP_DELETE ? JS_ATOM_deleteProperty :
+                                          ir.gp_op == GP_DEFINE ? JS_ATOM_defineProperty :
+                                          ir.gp_op == GP_OWNKEYS ? JS_ATOM_ownKeys :
+                                          ir.gp_op == GP_GETPROTO ? JS_ATOM_getPrototypeOf :
+                                          ir.gp_op == GP_ISEXT ? JS_ATOM_isExtensible :
+                                          ir.gp_op == GP_SETPROTO ? JS_ATOM_setPrototypeOf :
+                                          ir.gp_op == GP_PREVEXT ? JS_ATOM_preventExtensions :
+                                          ir.gp_op == GP_GETOWNPROP ? JS_ATOM_getOwnPropertyDescriptor
                                                                  : JS_ATOM_get;
                             /* A PARKED OPERATION IS ADOPTED, NEVER COPIED. gp_trapst here is a record this very
                                operation was suspended in (its method is the empty slot), and it already holds
                                exactly the operands this read has to park — building a second one would dup
                                every value out of it and leave the original to be freed by an exit that is no
                                longer taken. */
-                            JSTrapGet *tg = gp_trapst;
+                            JSTrapGet *tg = ir.gp_trapst;
                             if (pd->is_revoked) { JS_ThrowTypeErrorRevokedProxy(ctx); goto getprop_throw; }
                             if (!tg) {
                                 tg = js_mallocz(ctx, sizeof(*tg));
                                 if (unlikely(!tg)) { JS_ThrowOutOfMemory(ctx); goto getprop_throw; }
-                                CONT_OWN_SET(ctx, &tg->obj, gp_obj);
-                                CONT_OWN_SET(ctx, &tg->val, gp_val);
+                                CONT_OWN_SET(ctx, &tg->obj, ir.gp_obj);
+                                CONT_OWN_SET(ctx, &tg->val, ir.gp_val);
                                 CONT_OWN_SET(ctx, &tg->recv, gp_recv_r);
                                 CONT_OWN_MOVE(&tg->method, JS_UNINITIALIZED);
                                 CONT_OWN_SET(ctx, &tg->getter, gp_getter_r);
                                 CONT_OWN_SET(ctx, &tg->setter, gp_setter_r);
                                 tg->dflags = gp_dflags_r;
-                                CONT_OWN_SET_ATOM(ctx, &tg->atom, gp_atom);
-                                tg->outer = gp_outer; tg->outer_kind = gp_outer_kind;
-                                tg->op = gp_op; tg->no_throw = (uint8_t)gp_nothrow_r;
+                                CONT_OWN_SET_ATOM(ctx, &tg->atom, ir.gp_atom);
+                                tg->outer = ir.gp_outer; tg->outer_kind = ir.gp_outer_kind;
+                                tg->op = ir.gp_op; tg->no_throw = (uint8_t)gp_nothrow_r;
                                 tg->desc_out = gp_descout_r;
                             }
                             /* the OPERATION is now waiting on the read, so it is no longer the entry's parked
                                record: it is the read's `outer`, and the read owns it from here. */
-                            gp_trapst = NULL;
-                            gp_obj = pd->handler;   /* borrowed: the proxy tg holds is what keeps it alive */
-                            gp_atom = trap;
-                            gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                            gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                            gp_outer = tg; gp_outer_kind = CONT_TRAP_GET;
+                            ir.gp_trapst = NULL;
+                            ir.gp_obj = pd->handler;   /* borrowed: the proxy tg holds is what keeps it alive */
+                            ir.gp_atom = trap;
+                            ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                            ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                            ir.gp_outer = tg; ir.gp_outer_kind = CONT_TRAP_GET;
                             goto do_getprop_tramp;
                         }
                         /* the read produced it. GetMethod maps null onto undefined; a non-callable trap is the
                            convergence point's TypeError, since nothing observable happens in between. */
-                        method = CONT_OWN_TAKE(&gp_trapst->method);
+                        method = CONT_OWN_TAKE(&ir.gp_trapst->method);
                         if (JS_IsNull(method)) { JS_FreeValue(ctx, method); method = JS_UNDEFINED; }
                         if (JS_IsUndefined(method)
                             && JS_VALUE_GET_TAG(pd->target) == JS_TAG_OBJECT
                             && (JS_VALUE_GET_OBJ(pd->target)->class_id == JS_CLASS_PROXY
-                                || gp_op == GP_GET || gp_op == GP_SET || gp_op == GP_HAS
-                                || gp_op == GP_GETOWNPROP)) {
+                                || ir.gp_op == GP_GET || ir.gp_op == GP_SET || ir.gp_op == GP_HAS
+                                || ir.gp_op == GP_GETOWNPROP)) {
                             /* NO TRAP. ECMA-262 §10.5.8 [[Get]] ( propertyKey, receiver ), §10.5.9 [[Set]] (
                                propertyKey, value, receiver ), §10.5.7 [[HasProperty]] ( propertyKey ) and §10.5.5
                                [[GetOwnProperty]] ( propertyKey ) each forward at step 6 to the same internal
@@ -35571,18 +35653,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                does not change across a forward. The other operations spell their forward out
                                below, since their C entries do more than re-dispatch (a trapless [[Delete]]
                                reports false where the direct one throws). */
-                            gp_obj = pd->target;
-                            gp_recv = gp_recv_r;
-                            gp_no_throw = gp_nothrow_r;
-                            gp_getter = gp_getter_r; gp_setter = gp_setter_r; gp_dflags = gp_dflags_r;
+                            ir.gp_obj = pd->target;
+                            ir.gp_recv = gp_recv_r;
+                            ir.gp_no_throw = gp_nothrow_r;
+                            ir.gp_getter = gp_getter_r; ir.gp_setter = gp_setter_r; ir.gp_dflags = gp_dflags_r;
                             /* the ANSWER SHAPE is an operand too, and this loop is one of the places the request
                                is parked: dropping it made a forwarded [[GetOwnProperty]] build a descriptor
                                OBJECT for a requester that had named a record, which then read the object as if
                                it were the record's flags. Every operand of the request stands except the
                                object — this one was missed because no requester asked for a record THROUGH a
                                trapless proxy until the [[Set]] receiver completion did. */
-                            gp_desc_out = gp_descout_r;
-                            if (gp_trapst) { js_trapget_free(ctx, gp_trapst); gp_trapst = NULL; }
+                            ir.gp_desc_out = gp_descout_r;
+                            if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
                             goto do_getprop_tramp;
                         }
                         if (JS_IsUndefined(method)) {
@@ -35595,15 +35677,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                drove one from C: `new Proxy(t, {ownKeys: Object.getOwnPropertyNames})` reached
                                js_call_c_function's DFAIL. Which KIND of callee it is, is the convergence point's
                                question, not this one's. */
-                            if (gp_op != GP_OWNKEYS && gp_op != GP_GETPROTO && gp_op != GP_ISEXT
-                                && gp_op != GP_PREVEXT && gp_op != GP_SETPROTO) {   /* none takes a key */
-                                keyval = JS_AtomToValue(ctx, gp_atom);
+                            if (ir.gp_op != GP_OWNKEYS && ir.gp_op != GP_GETPROTO && ir.gp_op != GP_ISEXT
+                                && ir.gp_op != GP_PREVEXT && ir.gp_op != GP_SETPROTO) {   /* none takes a key */
+                                keyval = JS_AtomToValue(ctx, ir.gp_atom);
                                 if (JS_IsException(keyval)) { JS_FreeValue(ctx, method); goto getprop_throw; }
                             }
                             tgt = js_dup(pd->target);
                             handler = js_dup(pd->handler);
                         }
-                    } else if (gp_op == GP_GET || gp_op == GP_SET) {
+                    } else if (ir.gp_op == GP_GET || ir.gp_op == GP_SET) {
                         /* the object is ordinary, but a PROXY can stand above it: §10.1.8.1 OrdinaryGet ( obj,
                            propertyKey, receiver ) step 2 / §10.1.9.2 OrdinarySetWithOwnDescriptor ( obj,
                            propertyKey, value, receiver, ownDesc ) step 1 each hand the operation to
@@ -35614,33 +35696,33 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            JS_GetPropertyInternal / JS_SetPropertyInternal2 below and reached the trap from C with
                            no flow base. The two answers are mutually exclusive by construction: the proxy is
                            exotic and carries no own slot, so a walk that reaches it found no accessor first. */
-                        tramp_px = gp_op == GP_GET ? tramp_proto_keyed_read(ctx, JS_MKPTR(JS_TAG_OBJECT, po), gp_atom)
-                                                   : tramp_proto_keyed_write(ctx, JS_MKPTR(JS_TAG_OBJECT, po), gp_atom);
-                        if (tramp_px == po) {
+                        ir.tramp_px = ir.gp_op == GP_GET ? tramp_proto_keyed_read(ctx, JS_MKPTR(JS_TAG_OBJECT, po), ir.gp_atom)
+                                                   : tramp_proto_keyed_write(ctx, JS_MKPTR(JS_TAG_OBJECT, po), ir.gp_atom);
+                        if (ir.tramp_px == po) {
                             /* this object's own [[GetOwnProperty]] forks over the key, so its step function
                                answers the read from here on (JSClassExoticMethods.get_own_property_step) */
                             step_gop = true;
-                        } else if (tramp_px) {
-                            gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px);
-                            gp_recv = gp_recv_r; gp_no_throw = gp_nothrow_r;
-                            if (gp_trapst) { js_trapget_free(ctx, gp_trapst); gp_trapst = NULL; }
+                        } else if (ir.tramp_px) {
+                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px);
+                            ir.gp_recv = gp_recv_r; ir.gp_no_throw = gp_nothrow_r;
+                            if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
                             goto do_getprop_tramp;
                         }
                         /* a HasProperty never invokes a getter, which is why GP_HAS is not in this arm */
                         if (!step_gop)
-                            accessor = gp_op == GP_GET
-                                       ? tramp_accessor_getter(ctx, JS_MKPTR(JS_TAG_OBJECT, po), gp_atom)
-                                       : tramp_accessor_setter(ctx, JS_MKPTR(JS_TAG_OBJECT, po), gp_atom);
-                    } else if ((gp_op == GP_HAS || gp_op == GP_GETOWNPROP) && !find_own_property1(po, gp_atom) &&
-                               tramp_step_exotic(ctx, po, gp_atom)) {
+                            accessor = ir.gp_op == GP_GET
+                                       ? tramp_accessor_getter(ctx, JS_MKPTR(JS_TAG_OBJECT, po), ir.gp_atom)
+                                       : tramp_accessor_setter(ctx, JS_MKPTR(JS_TAG_OBJECT, po), ir.gp_atom);
+                    } else if ((ir.gp_op == GP_HAS || ir.gp_op == GP_GETOWNPROP) && !find_own_property1(po, ir.gp_atom) &&
+                               tramp_step_exotic(ctx, po, ir.gp_atom)) {
                         /* §10.1.7.1 OrdinaryHasProperty step 1's [[GetOwnProperty]], or the internal method
                            itself, answered by the class's step */
                         step_gop = true;
-                    } else if (gp_op == GP_OWNKEYS && tramp_ownkeys_step(ctx, po)) {
+                    } else if (ir.gp_op == GP_OWNKEYS && tramp_ownkeys_step(ctx, po)) {
                         /* the internal method's class part answered by the class's step */
                         step_gop = true;
                     }
-                } else if (gp_op == GP_GET || gp_op == GP_SET) {
+                } else if (ir.gp_op == GP_GET || ir.gp_op == GP_SET) {
                     /* a PRIMITIVE base. 10.1.8.1 walks the primitive's INTRINSIC prototype, and a page can put an
                        accessor there — `Object.defineProperty(BigInt.prototype, "toJSON", {get(){…}})` is a
                        test262 case — so the read is the page's code exactly as it is on an object, with the
@@ -35648,36 +35730,36 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        "is it an object" test, so every one of these fell to JS_GetPropertyInternal /
                        JS_SetPropertyInternal2 and ran the body from C: JSON.stringify's toJSON read off a BigInt
                        is what named it. */
-                    JSValueConst pproto = JS_GetPrototypePrimitive(ctx, gp_obj);
+                    JSValueConst pproto = JS_GetPrototypePrimitive(ctx, ir.gp_obj);
                     if (JS_VALUE_GET_TAG(pproto) == JS_TAG_OBJECT) {
                         /* a Proxy or a step-answering link above the primitive takes the request, the primitive
                            its receiver, exactly as above an object (tramp_walk_base answers its own keys) */
-                        tramp_px = gp_op == GP_GET ? tramp_proto_keyed_read(ctx, gp_obj, gp_atom)
-                                                   : tramp_proto_keyed_write(ctx, gp_obj, gp_atom);
-                        if (tramp_px) {
-                            gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px);
-                            gp_recv = gp_recv_r; gp_no_throw = gp_nothrow_r;
-                            if (gp_trapst) { js_trapget_free(ctx, gp_trapst); gp_trapst = NULL; }
+                        ir.tramp_px = ir.gp_op == GP_GET ? tramp_proto_keyed_read(ctx, ir.gp_obj, ir.gp_atom)
+                                                   : tramp_proto_keyed_write(ctx, ir.gp_obj, ir.gp_atom);
+                        if (ir.tramp_px) {
+                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px);
+                            ir.gp_recv = gp_recv_r; ir.gp_no_throw = gp_nothrow_r;
+                            if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
                             goto do_getprop_tramp;
                         }
-                        accessor = gp_op == GP_GET ? tramp_accessor_getter(ctx, pproto, gp_atom)
-                                                   : tramp_accessor_setter(ctx, pproto, gp_atom);
+                        accessor = ir.gp_op == GP_GET ? tramp_accessor_getter(ctx, pproto, ir.gp_atom)
+                                                   : tramp_accessor_setter(ctx, pproto, ir.gp_atom);
                     }
                 }
                 if (step_gop) {
                     /* the class's step function, called f(obj, key, receiver, op) below; no target, so no trap
                        invariant runs on its answer. The operation parks in a JSTrapGet marked `gop_step`, and the
                        delivery either answers it or walks on to the prototype with its own operands. */
-                    const JSClassExoticMethods *sem = rt->class_array[JS_VALUE_GET_OBJ(gp_obj)->class_id].exotic;
-                    JSTrapGet *tg = gp_trapst;
-                    method = gp_op == GP_KEYDOMAIN ? sem->key_domain_step(ctx, gp_obj)
-                           : gp_op == GP_OWNKEYS  ? sem->get_own_property_names_step(ctx, gp_obj)
-                                                  : sem->get_own_property_step(ctx, gp_obj, gp_atom);
+                    const JSClassExoticMethods *sem = rt->class_array[JS_VALUE_GET_OBJ(ir.gp_obj)->class_id].exotic;
+                    JSTrapGet *tg = ir.gp_trapst;
+                    method = ir.gp_op == GP_KEYDOMAIN ? sem->key_domain_step(ctx, ir.gp_obj)
+                           : ir.gp_op == GP_OWNKEYS  ? sem->get_own_property_names_step(ctx, ir.gp_obj)
+                                                  : sem->get_own_property_step(ctx, ir.gp_obj, ir.gp_atom);
                     DCHECK(JS_VALUE_GET_TAG(method) == JS_TAG_OBJECT,
                            "a step [[GetOwnProperty]] answered a function to the walk and not to the call one ask "
                            "later, with nothing run between");
-                    keyval = gp_op == GP_KEYDOMAIN ? js_dup(gp_val)
-                           : gp_op == GP_OWNKEYS  ? JS_UNDEFINED : JS_AtomToValue(ctx, gp_atom);
+                    keyval = ir.gp_op == GP_KEYDOMAIN ? js_dup(ir.gp_val)
+                           : ir.gp_op == GP_OWNKEYS  ? JS_UNDEFINED : JS_AtomToValue(ctx, ir.gp_atom);
                     if (JS_IsException(keyval)) { JS_FreeValue(ctx, method); goto getprop_throw; }
                     if (!tg) {
                         tg = js_mallocz(ctx, sizeof(*tg));
@@ -35685,22 +35767,22 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JS_FreeValue(ctx, method); JS_FreeValue(ctx, keyval);
                             JS_ThrowOutOfMemory(ctx); goto getprop_throw;
                         }
-                        CONT_OWN_SET(ctx, &tg->obj, gp_obj);
-                        CONT_OWN_SET(ctx, &tg->val, gp_val);
+                        CONT_OWN_SET(ctx, &tg->obj, ir.gp_obj);
+                        CONT_OWN_SET(ctx, &tg->val, ir.gp_val);
                         CONT_OWN_SET(ctx, &tg->recv, gp_recv_r);
                         CONT_OWN_MOVE(&tg->method, JS_UNINITIALIZED);
                         CONT_OWN_SET(ctx, &tg->getter, gp_getter_r);
                         CONT_OWN_SET(ctx, &tg->setter, gp_setter_r);
                         tg->dflags = gp_dflags_r;
-                        CONT_OWN_SET_ATOM(ctx, &tg->atom, gp_atom);
-                        tg->outer = gp_outer; tg->outer_kind = gp_outer_kind;
-                        tg->op = gp_op; tg->no_throw = (uint8_t)gp_nothrow_r;
+                        CONT_OWN_SET_ATOM(ctx, &tg->atom, ir.gp_atom);
+                        tg->outer = ir.gp_outer; tg->outer_kind = ir.gp_outer_kind;
+                        tg->op = ir.gp_op; tg->no_throw = (uint8_t)gp_nothrow_r;
                         tg->desc_out = gp_descout_r;
                     }
                     DCHECK(JS_IsUninitialized(tg->method), "a step [[GetOwnProperty]] adopted a trap read's record");
                     tg->gop_step = 1;
-                    gp_trapst = NULL;
-                    gp_outer = tg; gp_outer_kind = CONT_TRAP_GET;
+                    ir.gp_trapst = NULL;
+                    ir.gp_outer = tg; ir.gp_outer_kind = CONT_TRAP_GET;
                     handler = js_dup(tg->obj);
                 }
                 if (JS_IsUndefined(method) && !accessor) {
@@ -35708,7 +35790,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        trapless proxy's forward is spelled out — the RECEIVER stays the proxy, exactly as
                        js_proxy_get / _set / _has / _delete_property spell it — so the trap is looked up once. */
                     bool fwd = !JS_IsUninitialized(gp_fwd);
-                    if (gp_op == GP_HAS) {
+                    if (ir.gp_op == GP_HAS) {
                         /* 10.1.7 OrdinaryHasProperty, ONE PROTO LEVEL AT A TIME. The object here is not a Proxy —
                            that branch is above — so its [[GetOwnProperty]] and [[GetPrototypeOf]] invoke nothing,
                            whatever exotic class it is. The PARENT can be a Proxy though, and step 4's
@@ -35716,7 +35798,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            chain from C and reached that trap there, so `"k" in Object.create(proxy)` ran a
                            looping trap with no flow base. Re-entering this very entry with the parent makes the
                            trap the operand of a request, exactly as it is when the proxy is the object itself. */
-                        JSValueConst hobj = fwd ? gp_fwd : gp_obj;
+                        JSValueConst hobj = fwd ? gp_fwd : ir.gp_obj;
                         JSPropertyDescriptor hd;
                         JSObject *hp = JS_VALUE_GET_OBJ(hobj);
                         const JSClassExoticMethods *hem = hp->is_exotic ? rt->class_array[hp->class_id].exotic : NULL;
@@ -35729,7 +35811,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                [[Exports]] (10.4.6.4) and must not read the binding, which is what makes an
                                uninitialized export report `true` instead of throwing its TDZ ReferenceError.
                                Its own algorithm, so it stops here rather than walking. */
-                            hres = hem->has_property(ctx, hobj, gp_atom);
+                            hres = hem->has_property(ctx, hobj, ir.gp_atom);
                             if (unlikely(hres < 0)) goto getprop_throw;
                             ret_val = js_bool(hres);
                             goto do_has_answered;
@@ -35737,13 +35819,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         DCHECK(hp->class_id != JS_CLASS_PROXY,
                                "the routed [[HasProperty]] answered a Proxy in place — the proxy arm is above "
                                "this and must have taken it");
-                        hres = JS_GetOwnPropertyInternal(ctx, &hd, hp, gp_atom);
+                        hres = JS_GetOwnPropertyInternal(ctx, &hd, hp, ir.gp_atom);
                         if (unlikely(hres < 0)) goto getprop_throw;
                         if (hres) {
                             js_free_desc(ctx, &hd);
                             ret_val = JS_TRUE;
                         } else if (is_typed_array(hp->class_id)
-                                   && (hres = JS_AtomIsNumericIndex(ctx, gp_atom)) != 0) {
+                                   && (hres = JS_AtomIsNumericIndex(ctx, ir.gp_atom)) != 0) {
                             /* 10.4.5.2: an INTEGER-INDEXED exotic object's [[HasProperty]] is NOT
                                OrdinaryHasProperty — for a canonical numeric index the answer IS
                                IsValidIntegerIndex and the prototype chain is never consulted. A different
@@ -35754,26 +35836,26 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             /* the next link as every ordinary walk takes it (js_walk_proto): a WindowProxy's
                                is its class's (HTML §7.2.3.1 [[GetPrototypeOf]] ( ), W's prototype), not its
                                stored one */
-                            gp_obj = JS_MKPTR(JS_TAG_OBJECT, hnext);
-                            gp_recv = gp_recv_r; gp_no_throw = gp_nothrow_r;
-                            if (gp_trapst) { js_trapget_free(ctx, gp_trapst); gp_trapst = NULL; }
+                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, hnext);
+                            ir.gp_recv = gp_recv_r; ir.gp_no_throw = gp_nothrow_r;
+                            if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
                             goto do_getprop_tramp;
                         } else {
                             ret_val = JS_FALSE;
                         }
                     do_has_answered: ;
-                    } else if (gp_op == GP_DELETE && gp_nothrow_r) {
+                    } else if (ir.gp_op == GP_DELETE && gp_nothrow_r) {
                         /* the bare [[Delete]]: its boolean IS the answer. */
-                        int dres = JS_DeleteProperty(ctx, fwd ? gp_fwd : gp_obj, gp_atom, 0);
+                        int dres = JS_DeleteProperty(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, 0);
                         if (unlikely(dres < 0)) goto getprop_throw;
                         ret_val = js_bool(dres);
-                    } else if ((gp_ta_site = ta_atom_write_needs_toprim(ctx, fwd ? gp_fwd : gp_obj,
-                                                          gp_op == GP_DEFINE ? JS_UNINITIALIZED : gp_recv_r,
-                                                          gp_atom, gp_val, gp_op == GP_SET)) != NULL
-                               && (gp_op == GP_SET
-                                   || (gp_op == GP_DEFINE && (gp_dflags_r & JS_PROP_HAS_VALUE)
+                    } else if ((ir.gp_ta_site = ta_atom_write_needs_toprim(ctx, fwd ? gp_fwd : ir.gp_obj,
+                                                          ir.gp_op == GP_DEFINE ? JS_UNINITIALIZED : gp_recv_r,
+                                                          ir.gp_atom, ir.gp_val, ir.gp_op == GP_SET)) != NULL
+                               && (ir.gp_op == GP_SET
+                                   || (ir.gp_op == GP_DEFINE && (gp_dflags_r & JS_PROP_HAS_VALUE)
                                        && ta_define_reaches_set(gp_dflags_r, gp_getter_r, gp_setter_r)
-                                       && js_ta_index_is_valid(ctx, fwd ? gp_fwd : gp_obj, gp_atom)))) {
+                                       && js_ta_index_is_valid(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom)))) {
                         /* 10.4.5.18 TypedArraySetElement ( obj, index, value ) steps 1-2: the element write
                            coerces V with ToNumber (ToBigInt for the 64-bit classes, which is why it is two
                            steps and not one) BEFORE the bounds test, and for an OBJECT V that is
@@ -35782,81 +35864,81 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            `[0].fill({valueOf(){ while(x){} }})` on a TypedArray receiver and the TypedArray
                            constructors' element stores all ran a user body from C. One arm here answers for all
                            of them. */
-                        if (fwd) gp_obj = gp_fwd;
+                        if (fwd) ir.gp_obj = gp_fwd;
                         /* the write belongs to the TYPED ARRAY the predicate resolved, which for a [[Set]] may be
                            a PROTOTYPE of the object the request named (10.1.9.2 step 3). The coercion's re-issue
                            has to target IT: re-issuing against the original object would run 10.4.5.5 step i
                            with that object as the receiver, fail SameValue, and skip the store. */
-                        gp_obj = JS_MKPTR(JS_TAG_OBJECT, gp_ta_site);
-                        gp_al_phase = AL_TA_PRIM;
+                        ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.gp_ta_site);
+                        ir.gp_al_phase = AL_TA_PRIM;
                         goto do_array_len_start;
-                    } else if (arr_len_write_needs_toprim(fwd ? gp_fwd : gp_obj, gp_atom, gp_val)
-                               && (gp_op == GP_SET || (gp_op == GP_DEFINE && (gp_dflags_r & JS_PROP_HAS_VALUE)))) {
+                    } else if (arr_len_write_needs_toprim(fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, ir.gp_val)
+                               && (ir.gp_op == GP_SET || (ir.gp_op == GP_DEFINE && (gp_dflags_r & JS_PROP_HAS_VALUE)))) {
                         /* 10.4.2.4's two coercions of V are the page's code, and this arm established that the
                            walk itself invokes nothing — so the ONLY user code in the write is them. Both
                            spellings that reach here (Reflect.set / a routed assignment, and
                            Object.defineProperty) hand them to the same sequence. */
-                        if (fwd) gp_obj = gp_fwd;
+                        if (fwd) ir.gp_obj = gp_fwd;
                         goto do_array_len_start;
-                    } else if (gp_op == GP_SET && gp_nothrow_r) {
+                    } else if (ir.gp_op == GP_SET && gp_nothrow_r) {
                         /* the bare [[Set]]: likewise, and with the receiver the operation was given. The WALK is
                            C — it invokes nothing, which is what this arm established — but 10.1.9.2 step 3 runs
                            on the RECEIVER, and a Proxy receiver answers it with two traps. Those come back here
                            as a machine rather than being performed down there. */
                         bool recv_pending = false;
-                        int sres = JS_SetPropertyInternal2(ctx, fwd ? gp_fwd : gp_obj, gp_atom, js_dup(gp_val),
+                        int sres = JS_SetPropertyInternal2(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, js_dup(ir.gp_val),
                                                            gp_recv_r, 0, &recv_pending);
                         if (unlikely(recv_pending)) goto do_set_recv_start;
                         if (unlikely(sres < 0)) goto getprop_throw;
                         ret_val = js_bool(sres);
-                    } else if (gp_op == GP_DELETE) {
+                    } else if (ir.gp_op == GP_DELETE) {
                         /* DeletePropertyOrThrow(O, P): like the write, it yields nothing but its throw. A
                            trapless proxy's own delete passes NO throw flag and reports false, which its caller
                            turns into the TypeError — so the forward keeps that split. */
                         if (fwd) {
-                            int dres = JS_DeleteProperty(ctx, gp_fwd, gp_atom, 0);
+                            int dres = JS_DeleteProperty(ctx, gp_fwd, ir.gp_atom, 0);
                             if (unlikely(dres < 0)) goto getprop_throw;
                             if (!dres) {
-                                JS_ThrowTypeErrorAtom(ctx, "could not delete property '%s'", gp_atom);
+                                JS_ThrowTypeErrorAtom(ctx, "could not delete property '%s'", ir.gp_atom);
                                 goto getprop_throw;
                             }
-                        } else if (unlikely(JS_DeleteProperty(ctx, gp_obj, gp_atom, JS_PROP_THROW) < 0)) {
+                        } else if (unlikely(JS_DeleteProperty(ctx, ir.gp_obj, ir.gp_atom, JS_PROP_THROW) < 0)) {
                             goto getprop_throw;
                         }
                         ret_val = JS_UNDEFINED;
-                    } else if (gp_op == GP_SET) {
+                    } else if (ir.gp_op == GP_SET) {
                         /* Set(O, P, V, true): the write yields nothing to the machine, only its throw. Same
                            receiver completion as the bare form, and the machine carries which of the two it is
                            finishing — 7.3.4 turns a false into the TypeError, where the bare one reports it. */
                         bool recv_pending = false;
-                        int wres = JS_SetPropertyInternal2(ctx, fwd ? gp_fwd : gp_obj, gp_atom, js_dup(gp_val),
+                        int wres = JS_SetPropertyInternal2(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, js_dup(ir.gp_val),
                                                           gp_recv_r, JS_PROP_THROW, &recv_pending);
                         if (unlikely(recv_pending)) goto do_set_recv_start;
                         if (unlikely(wres < 0))
                             goto getprop_throw;
                         ret_val = JS_UNDEFINED;
-                    } else if (gp_op == GP_DEFINE) {
+                    } else if (ir.gp_op == GP_DEFINE) {
                         /* [[DefineOwnProperty]] with the descriptor the request carries. A trapless proxy's own
                            define forwards to the TARGET, with no receiver in the operation at all. no_throw makes
                            it the BARE internal method (Reflect.defineProperty's boolean); otherwise it is
                            DefinePropertyOrThrow and yields nothing but its throw. */
-                        int dfres = JS_DefineProperty(ctx, fwd ? gp_fwd : gp_obj, gp_atom, gp_val,
+                        int dfres = JS_DefineProperty(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, ir.gp_val,
                                                       gp_getter_r, gp_setter_r,
                                                       gp_dflags_r | (gp_nothrow_r ? 0 : JS_PROP_THROW));
                         if (unlikely(dfres < 0)) goto getprop_throw;
                         ret_val = gp_nothrow_r ? js_bool(dfres) : JS_UNDEFINED;
-                    } else if (gp_op == GP_GETOWNPROP) {
+                    } else if (ir.gp_op == GP_GETOWNPROP) {
                         /* [[GetOwnProperty]] with nothing user-written in it: an ordinary object, a trapless
                            proxy (JS_GetOwnPropertyInternal spells that forward itself), or a C/bound trap. */
                         JSPropertyDescriptor gd;
                         /* a trapless proxy's forward is spelled out, exactly as js_proxy_get_own_property does:
                            re-entering the proxy's own hook would look the handler up a SECOND time, which
                            property-traps-order-with-proxied-array counts. */
-                        DCHECK(JS_VALUE_GET_OBJ(fwd ? gp_fwd : gp_obj)->class_id != JS_CLASS_PROXY,
+                        DCHECK(JS_VALUE_GET_OBJ(fwd ? gp_fwd : ir.gp_obj)->class_id != JS_CLASS_PROXY,
                                "the routed [[GetOwnProperty]] answered a Proxy in place — a trapless forward "
                                "names the TARGET, so a proxy here means the arm above did not take it");
                         int gres = JS_GetOwnPropertyInternal(ctx, &gd,
-                                                             JS_VALUE_GET_OBJ(fwd ? gp_fwd : gp_obj), gp_atom);
+                                                             JS_VALUE_GET_OBJ(fwd ? gp_fwd : ir.gp_obj), ir.gp_atom);
                         if (unlikely(gres < 0)) goto getprop_throw;
                         if (gp_descout_r) {
                             /* the requester named a record, and the descriptor is right here — so it MOVES into
@@ -35872,33 +35954,33 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             ret_val = gres ? js_desc_to_object(ctx, &gd) : JS_UNDEFINED;
                             if (unlikely(JS_IsException(ret_val))) goto getprop_throw;
                         }
-                    } else if (gp_op == GP_SETPROTO) {
+                    } else if (ir.gp_op == GP_SETPROTO) {
                         /* with nothing user-written in it: an ordinary object, a trapless proxy (which forwards),
                            or a C/bound trap with no body to suspend. The bare internal method's boolean is the
                            answer; DEFINE-style throwing is the consumer's job, as it is for GP_SET. */
-                        int sr = JS_SetPrototypeInternal(ctx, fwd ? gp_fwd : gp_obj, gp_val, false);
+                        int sr = JS_SetPrototypeInternal(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_val, false);
                         if (unlikely(sr < 0)) goto getprop_throw;
                         ret_val = js_bool(sr);
-                    } else if (gp_op == GP_ISEXT || gp_op == GP_PREVEXT) {
+                    } else if (ir.gp_op == GP_ISEXT || ir.gp_op == GP_PREVEXT) {
                         /* with nothing user-written in it: an ordinary object (a flag), a trapless proxy (which
                            forwards), or a C/bound trap with no body to suspend. */
-                        int xr = (gp_op == GP_ISEXT) ? JS_IsExtensible(ctx, fwd ? gp_fwd : gp_obj)
-                                                     : JS_PreventExtensions(ctx, fwd ? gp_fwd : gp_obj);
+                        int xr = (ir.gp_op == GP_ISEXT) ? JS_IsExtensible(ctx, fwd ? gp_fwd : ir.gp_obj)
+                                                     : JS_PreventExtensions(ctx, fwd ? gp_fwd : ir.gp_obj);
                         if (unlikely(xr < 0)) goto getprop_throw;
                         ret_val = js_bool(xr);
-                    } else if (gp_op == GP_GETPROTO) {
+                    } else if (ir.gp_op == GP_GETPROTO) {
                         /* [[GetPrototypeOf]] with nothing user-written in it: an ordinary object (a slot read), a
                            trapless proxy (JS_GetPrototype forwards), or a C/bound trap with no body to suspend. */
-                        ret_val = JS_GetPrototype(ctx, fwd ? gp_fwd : gp_obj);
+                        ret_val = JS_GetPrototype(ctx, fwd ? gp_fwd : ir.gp_obj);
                         if (unlikely(JS_IsException(ret_val))) goto getprop_throw;
-                    } else if (gp_op == GP_OWNKEYS) {
+                    } else if (ir.gp_op == GP_OWNKEYS) {
                         /* [[OwnPropertyKeys]] with nothing user-written in it: an ordinary object (a slot walk),
                            a trapless proxy (which forwards, and JS_GetOwnPropertyNamesInternal spells that
                            forward itself), or a C/bound trap with no body to suspend. The result is the ARRAY the
                            spec's CreateArrayFromList builds, which is what every consumer of this request wants. */
                         JSPropertyEnum *ktab = NULL; uint32_t klen = 0, ki;
                         if (unlikely(JS_GetOwnPropertyNamesInternal(ctx, &ktab, &klen,
-                                                                    JS_VALUE_GET_OBJ(fwd ? gp_fwd : gp_obj),
+                                                                    JS_VALUE_GET_OBJ(fwd ? gp_fwd : ir.gp_obj),
                                                                     JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK)))
                             goto getprop_throw;
                         ret_val = JS_NewArray(ctx);
@@ -35912,7 +35994,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         js_free_prop_enum(ctx, ktab, klen);
                         if (unlikely(JS_IsException(ret_val))) goto getprop_throw;
                     } else {
-                        ret_val = JS_GetPropertyInternal(ctx, fwd ? gp_fwd : gp_obj, gp_atom, gp_recv_r, false,
+                        ret_val = JS_GetPropertyInternal(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, gp_recv_r, false,
                                                          js_read_site_routed, __LINE__);
                         if (unlikely(JS_IsException(ret_val))) goto getprop_throw;
                     }
@@ -35920,41 +36002,41 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* THE ONE delivery of a completed keyed OPERATION to whatever was waiting on it. Reached
                        in-place (nothing suspended) and from the descriptor walk, whose twelve requests finish an
                        operation that suspended long before. */
-                    cont_st = gp_outer;
-                    { uint8_t gk = gp_outer_kind;
-                      void *gouter0 = gp_outer;
-                      gp_outer = NULL; gp_outer_kind = CONT_NONE; gp_atom = JS_ATOM_NULL;
-                      gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.cont_st = ir.gp_outer;
+                    { uint8_t gk = ir.gp_outer_kind;
+                      void *gouter0 = ir.gp_outer;
+                      ir.gp_outer = NULL; ir.gp_outer_kind = CONT_NONE; ir.gp_atom = JS_ATOM_NULL;
+                      ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                       /* every request input the entry reads and resets, since a delivery that loaded them from
                          its parked record (a step [[GetOwnProperty]]'s hit) completes without re-entering: a
                          receiver left standing would be the next request's, which names none of its own. */
-                      gp_recv = JS_UNINITIALIZED; gp_no_throw = 0; gp_desc_out = NULL;
-                      gp_getter = gp_setter = JS_UNDEFINED;
-                      gp_dflags = JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE
+                      ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0; ir.gp_desc_out = NULL;
+                      ir.gp_getter = ir.gp_setter = JS_UNDEFINED;
+                      ir.gp_dflags = JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE
                                 | JS_PROP_HAS_CONFIGURABLE | JS_PROP_C_W_E;
                       /* the operation just completed owns its trap read no longer; its operands were borrowed
                          from it and are done being read. */
-                      if (gp_trapst) { js_trapget_free(ctx, gp_trapst); gp_trapst = NULL; }
+                      if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
                       if (gk == CONT_GOPD_DESC) {
                           /* a descriptor field read that invoked nothing — the ordinary shape, since most trap
                              results are plain objects. Back into the walk with the answer. */
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_gopd_desc_step;
                       }
                       if (gk == CONT_SET_RECV) {
                           /* one of the receiver completion's two internal methods, answered with nothing
                              suspended — a trapless proxy receiver, a C trap. The phase says which. */
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_set_recv_step;
                       }
                       if (gk == CONT_TOPRIM_GET) {
                           /* a coercion method read that invoked nothing — a data property, which is the
                              ordinary case and used to be the ONLY one this handled. */
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_toprim_have_method;
                       }
                       if (gk == CONT_ARG_LIST) {
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_arg_list_step;
                       }
                       if (gk == CONT_SETMAP_CTOR) {
@@ -35980,9 +36062,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                               }
                               /* 24.1.1.1 step 5: `? Get(map, "add"/"set")`, the page's code for a subclass. */
                               sc->phase = SMC_ADDER;
-                              gp_outer = sc; gp_outer_kind = CONT_SETMAP_CTOR;
-                              gp_obj = scs->r; gp_atom = (sc->magic & MAGIC_SET) ? JS_ATOM_add : JS_ATOM_set;
-                              gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                              ir.gp_outer = sc; ir.gp_outer_kind = CONT_SETMAP_CTOR;
+                              ir.gp_obj = scs->r; ir.gp_atom = (sc->magic & MAGIC_SET) ? JS_ATOM_add : JS_ATOM_set;
+                              ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                               goto do_getprop_tramp;
                           }
                           DCHECK(sc->phase == SMC_ADDER, "the Set/Map construct sequence resumed in no phase");
@@ -35994,9 +36076,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                               goto exception;
                           }
                           CONT_OWN_MOVE(&scs->adder, rv);
-                          tramp_iter_getiter = CONT_OWN_TAKE(&sc->getiter);
-                          tramp_consume_iterable = sc->iterable;
-                          tramp_consume_state = scs; tramp_consume_kind = CONT_ITER_CONSUME;
+                          ir.tramp_iter_getiter = CONT_OWN_TAKE(&sc->getiter);
+                          ir.tramp_consume_iterable = sc->iterable;
+                          ir.tramp_consume_state = scs; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                           sc->consume = NULL;   /* the machine is the acquire's now */
                           js_setmap_ctor_free(ctx, sc);
                           goto do_consume_acquire_iterator;
@@ -36021,9 +36103,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                               js_ta_target_free(ctx, tt);
                               goto exception;
                           }
-                          tramp_iter_getiter = CONT_OWN_TAKE(&tt->getiter);
-                          tramp_consume_iterable = tt->iterable;
-                          tramp_consume_state = tcs; tramp_consume_kind = CONT_ITER_CONSUME;
+                          ir.tramp_iter_getiter = CONT_OWN_TAKE(&tt->getiter);
+                          ir.tramp_consume_iterable = tt->iterable;
+                          ir.tramp_consume_state = tcs; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                           tt->consume = NULL;   /* the machine is the acquire's now, not this state's */
                           js_ta_target_free(ctx, tt);
                           goto do_consume_acquire_iterator;
@@ -36031,14 +36113,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                       if (gk == CONT_CTOR_PROTO) {
                           /* the new.target's `prototype` is in hand: restore the parked CONSTRUCT and run it. */
                           JSCtorProto *cp = gouter0;
-                          con_func = cp->func; con_ntgt = cp->ntgt;
-                          con_super_ref = CONT_OWN_TAKE(&cp->super_ref);
-                          con_args = cp->args; con_argc = cp->argc;
-                          con_args_owned = cp->args_owned; cp->args_owned = NULL;
-                          con_cargc = cp->cargc; con_from_super = cp->from_super;
-                          tramp_first = cp->first; tramp_is_tail = cp->is_tail;
-                          con_outer = cp->outer; con_outer_kind = cp->outer_kind;
-                          con_proto = ret_val; ret_val = JS_UNDEFINED;
+                          ir.con_func = cp->func; ir.con_ntgt = cp->ntgt;
+                          ir.con_super_ref = CONT_OWN_TAKE(&cp->super_ref);
+                          ir.con_args = cp->args; ir.con_argc = cp->argc;
+                          ir.con_args_owned = cp->args_owned; cp->args_owned = NULL;
+                          ir.con_cargc = cp->cargc; ir.con_from_super = cp->from_super;
+                          ir.tramp_first = cp->first; ir.tramp_is_tail = cp->is_tail;
+                          ir.con_outer = cp->outer; ir.con_outer_kind = cp->outer_kind;
+                          ir.con_proto = ret_val; ret_val = JS_UNDEFINED;
                           {   uint8_t ra = cp->resume_arm;
                               js_ctor_proto_free(ctx, cp);
                               if (ra == CTOR_RESUME_PROMISE_EXEC) goto do_promise_exec_arm;
@@ -36051,7 +36133,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                       if (gk == CONT_DEFINE_CLASS) {
                           /* the heritage's `prototype` was a plain data property, which is every ordinary
                              `class C extends D`. */
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_define_class_deliver;
                       }
                       if (gk == CONT_TRAP_GET) {
@@ -36060,38 +36142,38 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                              method in hand, the SAME arm the suspended read resumes into. */
                           JSTrapGet *tg = gouter0;
                           CONT_OWN_MOVE(&tg->method, ret_val);
-                          gp_obj = tg->obj; gp_atom = tg->atom; gp_op = tg->op; gp_val = tg->val;
-                          gp_recv = tg->recv; gp_no_throw = tg->no_throw; gp_desc_out = tg->desc_out;
-                          gp_getter = tg->getter; gp_setter = tg->setter; gp_dflags = tg->dflags;
-                          gp_outer = tg->outer; gp_outer_kind = tg->outer_kind;
-                          gp_trapst = tg;
+                          ir.gp_obj = tg->obj; ir.gp_atom = tg->atom; ir.gp_op = tg->op; ir.gp_val = tg->val;
+                          ir.gp_recv = tg->recv; ir.gp_no_throw = tg->no_throw; ir.gp_desc_out = tg->desc_out;
+                          ir.gp_getter = tg->getter; ir.gp_setter = tg->setter; ir.gp_dflags = tg->dflags;
+                          ir.gp_outer = tg->outer; ir.gp_outer_kind = tg->outer_kind;
+                          ir.gp_trapst = tg;
                           goto do_getprop_tramp;
                       }
                       if (gk == CONT_OP_KEYED) {
                           /* a bytecode OPERATOR's keyed operation, answered with nothing suspended. */
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_opkeyed_place;
                       }
                       if (gk == CONT_WITH_HAS) {
                           /* HasBinding's HasProperty, answered with nothing suspended — every ordinary base. */
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_with_has_deliver;
                       }
                       if (gk == CONT_KEYED_INV) {
                           /* the keyed invariant's own request, answered with nothing suspended. */
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_keyed_inv_step;
                       }
                       if (gk == CONT_PROXY_INV) {
                           /* an object-level invariant's own request, answered with nothing suspended — every
                              ordinary target. Back into the machine at the phase that asked. */
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_proxy_inv_step;
                       }
                       if (gk == CONT_OWNKEYS_CHK) {
                           /* the [[OwnPropertyKeys]] invariant's own request, answered with nothing suspended —
                              every ordinary target. Back into the machine at the phase that asked. */
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           goto do_ownkeys_chk_step;
                       }
                       if (gk == CONT_FOR_IN_HAS) {
@@ -36104,33 +36186,33 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                              TypeError went to getprop_throw): re-enter the acquire with the method in hand, the
                              SAME arm the suspended read resumes into. */
                           JSAcquireGet *ag = gouter0;
-                          tramp_consume_state = ag->consumer;
-                          tramp_consume_kind = ag->consumer_kind;
-                          tramp_consume_iterable = ag->iterable;
+                          ir.tramp_consume_state = ag->consumer;
+                          ir.tramp_consume_kind = ag->consumer_kind;
+                          ir.tramp_consume_iterable = ag->iterable;
                           js_free_rt(rt, ag);
-                          tramp_iter_getiter = ret_val;
+                          ir.tramp_iter_getiter = ret_val;
                           goto do_consume_acquire_have_method;
                       }
                       if (gk == CONT_FOROF_ENUMREC_GET || gk == CONT_FOROF_ENUMREC_WRAP) {
-                          forof_enumrec_wrap = (gk == CONT_FOROF_ENUMREC_WRAP);
+                          ir.forof_enumrec_wrap = (gk == CONT_FOROF_ENUMREC_WRAP);
                           goto do_forof_enumrec_have_next;   /* the read invoked nothing */
                       }
                       if (gk == CONT_ITER_CALL_GET || gk == CONT_ITER_CALL_GET_NOARG) {
-                          itercall_noarg = (gk == CONT_ITER_CALL_GET_NOARG);
+                          ir.itercall_noarg = (gk == CONT_ITER_CALL_GET_NOARG);
                           goto do_itercall_have_method;   /* the read invoked nothing */
                       }
                       if (gk == CONT_FOROF_GET) goto do_forof_have_method;   /* the read invoked nothing */
                       if (gk == CONT_FORAWAIT_GET) goto do_forawait_have_async_method;
                       if (gk == CONT_FORAWAIT_SYNC_GET) goto do_forawait_have_sync_method;
-                      if (gk == CONT_CONSUME_NEXT_GET) { cont_st = gouter0; goto do_consume_have_next; }
-                      if (gk == CONT_PROMISE_ALL_NEXT_GET) { cont_st = gouter0; goto do_promise_all_have_next; }
-                      if (gk == CONT_ITER_FROM_NEXT_GET) { cont_st = gouter0; goto do_iter_from_have_next; }
+                      if (gk == CONT_CONSUME_NEXT_GET) { ir.cont_st = gouter0; goto do_consume_have_next; }
+                      if (gk == CONT_PROMISE_ALL_NEXT_GET) { ir.cont_st = gouter0; goto do_promise_all_have_next; }
+                      if (gk == CONT_ITER_FROM_NEXT_GET) { ir.cont_st = gouter0; goto do_iter_from_have_next; }
                       if (gk == CONT_ITER_CONSUME) goto do_iter_consume_step;
-                      if (gk == CONT_ITER_CLOSE) { cont_st = gouter0; goto do_iter_close_method; }
-                      if (gk == CONT_PROMISE_ALL_RESOLVE) { cont_st = gouter0; goto do_promise_all_have_resolve; }
-                      if (gk == CONT_PROMISE_ALL_THEN) { cont_st = gouter0; goto do_promise_all_attach_call; }
+                      if (gk == CONT_ITER_CLOSE) { ir.cont_st = gouter0; goto do_iter_close_method; }
+                      if (gk == CONT_PROMISE_ALL_RESOLVE) { ir.cont_st = gouter0; goto do_promise_all_have_resolve; }
+                      if (gk == CONT_PROMISE_ALL_THEN) { ir.cont_st = gouter0; goto do_promise_all_attach_call; }
                       if (gk == CONT_AFS_GET) {
-                          cont_st = gouter0;
+                          ir.cont_st = gouter0;
                           /* 27.1.5.2.2/.2.3's GetMethod continues INSIDE the entry block, not at the step: the rest
                              of that operation pushes the drive's operands onto THIS frame's stack, and the step
                              label is a different point in the loop. Resuming there ran those pushes against a
@@ -36139,9 +36221,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                           if (((JSAsyncFromSync *)gouter0)->res_ph == 3) goto do_afs_itercall_method;
                           goto do_async_from_sync_step;
                       }
-                      if (gk == CONT_ITER_HELPER_GET) { cont_st = gouter0; goto do_iter_helper_step; }
-                      if (gk == CONT_PROMISE_ALL_GET) { cont_st = gouter0; goto do_promise_all_step; }
-                      if (gk == CONT_FOROF_UNPACK) { cont_st = gouter0; goto do_forof_unpack_step; }
+                      if (gk == CONT_ITER_HELPER_GET) { ir.cont_st = gouter0; goto do_iter_helper_step; }
+                      if (gk == CONT_PROMISE_ALL_GET) { ir.cont_st = gouter0; goto do_promise_all_step; }
+                      if (gk == CONT_FOROF_UNPACK) { ir.cont_st = gouter0; goto do_forof_unpack_step; }
                       DCHECK(gk == CONT_STEP, "property-get outer continuation: unknown machine kind"); }
                     goto do_step_step;
                 }
@@ -36156,27 +36238,27 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* GP_OWNKEYS's invariant is stated over the PROXY, not just its target: 10.5.11 re-reads
                    [[IsRevoked]] between the trap and the check, so the check needs the proxy object. The `value`
                    slot is the write's operand and is otherwise unused, so it carries it. */
-                CONT_OWN_MOVE(&gp->value, (gp_op == GP_SET || gp_op == GP_DEFINE || gp_op == GP_SETPROTO)
-                              ? js_dup(gp_val)
-                              : (gp_op == GP_OWNKEYS || gp_op == GP_GETOWNPROP || gp_op == GP_GETPROTO
-                                 || gp_op == GP_ISEXT || gp_op == GP_PREVEXT)
-                                ? js_dup(gp_obj) : JS_UNDEFINED);
-                CONT_OWN_MOVE(&gp->getter, (gp_op == GP_DEFINE) ? js_dup(gp_getter_r) : JS_UNDEFINED);
-                CONT_OWN_MOVE(&gp->setter, (gp_op == GP_DEFINE) ? js_dup(gp_setter_r) : JS_UNDEFINED);
+                CONT_OWN_MOVE(&gp->value, (ir.gp_op == GP_SET || ir.gp_op == GP_DEFINE || ir.gp_op == GP_SETPROTO)
+                              ? js_dup(ir.gp_val)
+                              : (ir.gp_op == GP_OWNKEYS || ir.gp_op == GP_GETOWNPROP || ir.gp_op == GP_GETPROTO
+                                 || ir.gp_op == GP_ISEXT || ir.gp_op == GP_PREVEXT)
+                                ? js_dup(ir.gp_obj) : JS_UNDEFINED);
+                CONT_OWN_MOVE(&gp->getter, (ir.gp_op == GP_DEFINE) ? js_dup(gp_getter_r) : JS_UNDEFINED);
+                CONT_OWN_MOVE(&gp->setter, (ir.gp_op == GP_DEFINE) ? js_dup(gp_setter_r) : JS_UNDEFINED);
                 gp->dflags = gp_dflags_r;
-                CONT_OWN_SET_ATOM(ctx, &gp->atom, gp_atom);
-                gp->outer = gp_outer; gp->outer_kind = gp_outer_kind;
-                gp->op = gp_op;
+                CONT_OWN_SET_ATOM(ctx, &gp->atom, ir.gp_atom);
+                gp->outer = ir.gp_outer; gp->outer_kind = ir.gp_outer_kind;
+                gp->op = ir.gp_op;
                 gp->no_throw = (uint8_t)gp_nothrow_r;
                 gp->desc_out = gp_descout_r;
-                CONT_OWN_MOVE(&gp->recv, (JS_VALUE_GET_OBJ(gp_recv_r) == JS_VALUE_GET_OBJ(gp_obj)
-                                          && JS_VALUE_GET_TAG(gp_recv_r) == JS_VALUE_GET_TAG(gp_obj))
+                CONT_OWN_MOVE(&gp->recv, (JS_VALUE_GET_OBJ(gp_recv_r) == JS_VALUE_GET_OBJ(ir.gp_obj)
+                                          && JS_VALUE_GET_TAG(gp_recv_r) == JS_VALUE_GET_TAG(ir.gp_obj))
                                          ? JS_UNINITIALIZED : js_dup(gp_recv_r));
                 if (accessor) {
                     gp->cb[0] = js_dup(gp_recv_r);                           /* this = the receiver */
                     gp->cb[1] = js_dup(JS_MKPTR(JS_TAG_OBJECT, accessor));   /* the accessor */
-                    if (gp_op == GP_SET) {
-                        gp->cb[2] = js_dup(gp_val);                          /* set x(v): one argument */
+                    if (ir.gp_op == GP_SET) {
+                        gp->cb[2] = js_dup(ir.gp_val);                          /* set x(v): one argument */
                         gp->nargs = 1;
                     } else {
                         gp->nargs = 0;
@@ -36188,24 +36270,24 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     gp->cb[3] = keyval;
                     /* has(target, key) takes two; get(target, key, receiver) three; set(target, key, value,
                        receiver) four. */
-                    if (gp_op == GP_SETPROTO) {
-                        gp->cb[3] = js_dup(gp_val);   /* setPrototypeOf(target, proto) — the operand, not a key */
+                    if (ir.gp_op == GP_SETPROTO) {
+                        gp->cb[3] = js_dup(ir.gp_val);   /* setPrototypeOf(target, proto) — the operand, not a key */
                         gp->nargs = 2;
-                    } else if (gp_op == GP_OWNKEYS || gp_op == GP_GETPROTO
-                        || gp_op == GP_ISEXT || gp_op == GP_PREVEXT) {
+                    } else if (ir.gp_op == GP_OWNKEYS || ir.gp_op == GP_GETPROTO
+                        || ir.gp_op == GP_ISEXT || ir.gp_op == GP_PREVEXT) {
                         gp->nargs = 1;   /* ownKeys / getPrototypeOf / isExtensible / preventExtensions (target) */
-                    } else if (gp_op == GP_HAS || gp_op == GP_DELETE || gp_op == GP_GETOWNPROP
-                               || gp_op == GP_KEYDOMAIN) {
+                    } else if (ir.gp_op == GP_HAS || ir.gp_op == GP_DELETE || ir.gp_op == GP_GETOWNPROP
+                               || ir.gp_op == GP_KEYDOMAIN) {
                         gp->nargs = 2;   /* has / deleteProperty / getOwnPropertyDescriptor (target, key) */
-                    } else if (gp_op == GP_DEFINE) {
+                    } else if (ir.gp_op == GP_DEFINE) {
                         /* defineProperty(target, key, descriptor). FromPropertyDescriptor builds the descriptor
                            OBJECT the trap sees, out of the shape the request carries. */
-                        JSValue d5 = js_create_desc(ctx, gp_val, gp_getter_r, gp_setter_r, gp_dflags_r);
+                        JSValue d5 = js_create_desc(ctx, ir.gp_val, gp_getter_r, gp_setter_r, gp_dflags_r);
                         if (unlikely(JS_IsException(d5))) { js_getprop_free(ctx, gp); goto getprop_throw; }
                         gp->cb[4] = d5;
                         gp->nargs = 3;
-                    } else if (gp_op == GP_SET) {
-                        gp->cb[4] = js_dup(gp_val);
+                    } else if (ir.gp_op == GP_SET) {
+                        gp->cb[4] = js_dup(ir.gp_val);
                         gp->cb[5] = js_dup(gp_recv_r);                       /* 10.5.9 step 9: the RECEIVER */
                         gp->nargs = 4;
                     } else {
@@ -36218,26 +36300,26 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            [[OwnPropertyKeys]], which takes no key */
                         JS_FreeValue(ctx, gp->cb[2]);
                         gp->cb[2] = js_dup(gp->cb[0]);
-                        if (gp_op == GP_SET) { JS_FreeValue(ctx, gp->cb[4]); JS_FreeValue(ctx, gp->cb[5]); }
-                        if (gp_op != GP_GET) gp->cb[4] = JS_UNDEFINED;
-                        if (gp_op == GP_OWNKEYS) gp->cb[3] = JS_UNDEFINED;
-                        gp->cb[5] = js_int32(gp_op == GP_GET ? 0 : gp_op == GP_HAS ? 1 : gp_op == GP_KEYDOMAIN ? 3
-                                             : gp_op == GP_OWNKEYS ? 4 : 2);
+                        if (ir.gp_op == GP_SET) { JS_FreeValue(ctx, gp->cb[4]); JS_FreeValue(ctx, gp->cb[5]); }
+                        if (ir.gp_op != GP_GET) gp->cb[4] = JS_UNDEFINED;
+                        if (ir.gp_op == GP_OWNKEYS) gp->cb[3] = JS_UNDEFINED;
+                        gp->cb[5] = js_int32(ir.gp_op == GP_GET ? 0 : ir.gp_op == GP_HAS ? 1 : ir.gp_op == GP_KEYDOMAIN ? 3
+                                             : ir.gp_op == GP_OWNKEYS ? 4 : 2);
                         gp->nargs = 4;
                     }
                 }
-                gp_outer = NULL; gp_outer_kind = CONT_NONE; gp_atom = JS_ATOM_NULL;
-                gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                ir.gp_outer = NULL; ir.gp_outer_kind = CONT_NONE; ir.gp_atom = JS_ATOM_NULL;
+                ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                 /* everything the request needs is now in gp, so the trap read's state is released HERE — which
                    is what lets its operands be borrowed: it never spans the suspension that follows. */
-                if (gp_trapst) { js_trapget_free(ctx, gp_trapst); gp_trapst = NULL; }
-                call_argv = (JSValueConst *)&gp->cb[2];
-                call_argc = gp->nargs; tramp_first = -2; tramp_is_tail = 0;
-                tramp_cont_state = gp; tramp_cont_kind = CONT_GETPROP;
+                if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
+                ir.call_argv = (JSValueConst *)&gp->cb[2];
+                ir.call_argc = gp->nargs; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                ir.tramp_cont_state = gp; ir.tramp_cont_kind = CONT_GETPROP;
                 /* the arguments are the continuation's OWN buffer, never the caller's stack, so the shape both
                    dispatches record is EMPTY — and it has to be stated, because the frame otherwise records
                    [-2, nargs] and the delivery would drop that many of the CALLER's operands. */
-                call_cfirst = 0; call_cargc = 0;
+                ir.call_cfirst = 0; ir.call_cargc = 0;
                 /* a bytecode body, a coroutine function, a step machine, a bound function, a proxied trap, a
                    plain C one: the convergence point answers all of them, and the request buffer is the
                    continuation's OWN — which is what the empty shape states, and what lets its arms rewrite the
@@ -36271,24 +36353,24 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            and only this one lacked it — so the arm below had to invent a teardown for a register
                            that should never have reached it holding anything. */
                         ret_val = JS_UNDEFINED;
-                        CONT_OWN_SET(ctx, &al->obj, gp_obj);
-                        CONT_OWN_SET(ctx, &al->val, gp_val);
+                        CONT_OWN_SET(ctx, &al->obj, ir.gp_obj);
+                        CONT_OWN_SET(ctx, &al->val, ir.gp_val);
                         CONT_OWN_SET(ctx, &al->recv, gp_recv_r);
-                        CONT_OWN_SET_ATOM(ctx, &al->atom, gp_atom);
-                        al->op = (uint8_t)gp_op;
+                        CONT_OWN_SET_ATOM(ctx, &al->atom, ir.gp_atom);
+                        al->op = (uint8_t)ir.gp_op;
                         al->no_throw = (uint8_t)gp_nothrow_r;
                         CONT_OWN_SET(ctx, &al->getter, gp_getter_r);
                         CONT_OWN_SET(ctx, &al->setter, gp_setter_r);
                         al->dflags = gp_dflags_r;
-                        DCHECK(gp_al_phase == AL_UINT32 || gp_al_phase == AL_TA_PRIM,
+                        DCHECK(ir.gp_al_phase == AL_UINT32 || ir.gp_al_phase == AL_TA_PRIM,
                                "a keyed write parked across a coercion with no algorithm selected");
-                        al->phase = (uint8_t)gp_al_phase;
-                        gp_al_phase = AL_UINT32;   /* read + reset */
+                        al->phase = (uint8_t)ir.gp_al_phase;
+                        ir.gp_al_phase = AL_UINT32;   /* read + reset */
                         al->coerced = JS_UNDEFINED;
-                        al->outer = gp_outer; al->outer_kind = gp_outer_kind;
-                        gp_outer = NULL; gp_outer_kind = CONT_NONE;
-                        if (gp_trapst) { js_trapget_free(ctx, gp_trapst); gp_trapst = NULL; }
-                        cont_st = al;
+                        al->outer = ir.gp_outer; al->outer_kind = ir.gp_outer_kind;
+                        ir.gp_outer = NULL; ir.gp_outer_kind = CONT_NONE;
+                        if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
+                        ir.cont_st = al;
                         goto do_array_len_step;
                     }
 
@@ -36301,17 +36383,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JSSetRecv *sr = js_mallocz(ctx, sizeof(*sr));
                         if (unlikely(!sr)) { JS_ThrowOutOfMemory(ctx); goto getprop_throw; }
                         CONT_OWN_SET(ctx, &sr->recv, gp_recv_r);
-                        CONT_OWN_SET(ctx, &sr->val, gp_val);
-                        CONT_OWN_SET_ATOM(ctx, &sr->atom, gp_atom);
+                        CONT_OWN_SET(ctx, &sr->val, ir.gp_val);
+                        CONT_OWN_SET_ATOM(ctx, &sr->atom, ir.gp_atom);
                         sr->no_throw = (uint8_t)gp_nothrow_r;
                         sr->phase = SR_GOPD;
                         js_desc_facts_init(&sr->facts);
-                        sr->outer = gp_outer; sr->outer_kind = gp_outer_kind;
-                        gp_outer = NULL; gp_outer_kind = CONT_NONE;
+                        sr->outer = ir.gp_outer; sr->outer_kind = ir.gp_outer_kind;
+                        ir.gp_outer = NULL; ir.gp_outer_kind = CONT_NONE;
                         /* the OPERATION owns its trap read no longer: the walk is over and the completion issues
                            requests of its own, which must not resume into this one's handler lookup. */
-                        if (gp_trapst) { js_trapget_free(ctx, gp_trapst); gp_trapst = NULL; }
-                        cont_st = sr;
+                        if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
+                        ir.cont_st = sr;
                         ret_val = JS_UNDEFINED;
                         goto do_set_recv_step;
                     }
@@ -36321,17 +36403,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* the read threw before anything suspended — the machine waiting on the value goes with it, and
                    so do the machines waiting on IT. */
                 {
-                    void *gouter = gp_outer;
-                    uint8_t gk3 = gp_outer_kind;
-                    gp_outer = NULL; gp_outer_kind = CONT_NONE; gp_atom = JS_ATOM_NULL;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                    if (gp_trapst) { js_trapget_free(ctx, gp_trapst); gp_trapst = NULL; }
+                    void *gouter = ir.gp_outer;
+                    uint8_t gk3 = ir.gp_outer_kind;
+                    ir.gp_outer = NULL; ir.gp_outer_kind = CONT_NONE; ir.gp_atom = JS_ATOM_NULL;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                    if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
                     if (gk3 == CONT_GOPD_DESC) {
                         /* a descriptor field read threw in place. The operation the walk is parked inside can
                            never finish, so the throw unwinds one level and this very label handles it for
                            whatever was waiting on that operation. */
                         JSGopdDesc *gd = gouter;
-                        gp_outer = gd->outer; gp_outer_kind = gd->outer_kind;
+                        ir.gp_outer = gd->outer; ir.gp_outer_kind = gd->outer_kind;
                         js_gopd_desc_free(ctx, gd);
                         goto getprop_throw;
                     }
@@ -36356,7 +36438,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* the read threw in place (a revoked proxy, a poisoned C accessor): same unwind as the
                            suspended arm — the requester is a CONSTRUCT requester, which the exception label owns. */
                         JSCtorProto *cpt = gouter;
-                        con_outer = cpt->outer; con_outer_kind = cpt->outer_kind;
+                        ir.con_outer = cpt->outer; ir.con_outer_kind = cpt->outer_kind;
                         cpt->outer = NULL; cpt->outer_kind = CONT_NONE;
                         js_ctor_proto_free(ctx, cpt);
                         goto exception;
@@ -36364,7 +36446,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (gk3 == CONT_ARRAY_LEN) {
                         /* the re-issued write threw in place: unwrap and let the throw reach the same waiter. */
                         JSArrayLen *alt = gouter;
-                        gp_outer = alt->outer; gp_outer_kind = alt->outer_kind;
+                        ir.gp_outer = alt->outer; ir.gp_outer_kind = alt->outer_kind;
                         js_array_len_free(ctx, alt);
                         goto getprop_throw;
                     }
@@ -36385,7 +36467,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            is parked inside can never finish, so the throw unwinds one level and this very label
                            handles it for whatever was waiting on the WRITE. */
                         JSSetRecv *srt = gouter;
-                        gp_outer = srt->outer; gp_outer_kind = srt->outer_kind;
+                        ir.gp_outer = srt->outer; ir.gp_outer_kind = srt->outer_kind;
                         js_set_recv_free(ctx, srt);
                         goto getprop_throw;
                     }
@@ -36399,7 +36481,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* the keyed invariant's own read threw in place: the operation it is parked inside can
                            never finish, so the throw unwinds one level. */
                         JSKeyedInv *kit = gouter;
-                        gp_outer = kit->outer; gp_outer_kind = kit->outer_kind;
+                        ir.gp_outer = kit->outer; ir.gp_outer_kind = kit->outer_kind;
                         js_keyed_inv_free(ctx, kit);
                         goto getprop_throw;
                     }
@@ -36407,7 +36489,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* the invariant's own read threw in place — a revoked target, a poisoned C trap. The
                            operation it is parked inside can never finish, so the throw unwinds one level. */
                         JSProxyInv *pvt = gouter;
-                        gp_outer = pvt->outer; gp_outer_kind = pvt->outer_kind;
+                        ir.gp_outer = pvt->outer; ir.gp_outer_kind = pvt->outer_kind;
                         js_proxy_inv_free(ctx, pvt);
                         goto getprop_throw;
                     }
@@ -36416,7 +36498,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            the trap's result, a revoked target. Same unwind as its sibling above: the operation
                            the check is parked inside can never finish. */
                         JSOwnKeysChk *okt = gouter;
-                        gp_outer = okt->outer; gp_outer_kind = okt->outer_kind;
+                        ir.gp_outer = okt->outer; ir.gp_outer_kind = okt->outer_kind;
                         js_ownkeys_chk_free(ctx, okt);
                         goto getprop_throw;
                     }
@@ -36425,7 +36507,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            invoked nothing). The operation waiting on it can never run, so the throw unwinds one
                            level and this very label handles it for whatever was waiting on the OPERATION. */
                         JSTrapGet *tg = gouter;
-                        gp_outer = tg->outer; gp_outer_kind = tg->outer_kind;
+                        ir.gp_outer = tg->outer; ir.gp_outer_kind = tg->outer_kind;
                         js_trapget_free(ctx, tg);
                         goto getprop_throw;
                     }
@@ -36448,7 +36530,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (gk3 == CONT_PROMISE_ALL_NEXT_GET) {
                         /* the read threw: IfAbruptRejectPromise, which is the combinator's own pre-retrieval
                            reject-and-yield — the record is incomplete, so nothing is closed. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         ret_val = JS_UNINITIALIZED;
                         goto consume_deliver_pa_reject;
                     }
@@ -36471,11 +36553,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            primitive's patched getter): that is an ACQUISITION failure, and each consumer's deliver
                            arm knows what its own builtin owes for one — Promise rejects, the rest propagate. */
                         JSAcquireGet *ag = gouter;
-                        tramp_consume_state = ag->consumer;
-                        tramp_consume_kind = ag->consumer_kind;
-                        tramp_consume_iterable = ag->iterable;
+                        ir.tramp_consume_state = ag->consumer;
+                        ir.tramp_consume_kind = ag->consumer_kind;
+                        ir.tramp_consume_iterable = ag->iterable;
                         js_free_rt(rt, ag);
-                        tramp_consume_acquired = JS_EXCEPTION;
+                        ir.tramp_consume_acquired = JS_EXCEPTION;
                         goto do_consume_deliver_iterator;
                     }
                     if (gk3 == CONT_ITER_CONSUME) {
@@ -36491,7 +36573,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            read and the `value` read — and the caller's plain `?` then closes nothing. */
                         if (((struct JSIterConsume *)gouter)->iterres_ph)
                             ((struct JSIterConsume *)gouter)->iter_done = 1;
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         ret_val = JS_EXCEPTION;
                         goto do_iter_consume_step;
                     }
@@ -36499,7 +36581,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* a poisoned `return` accessor. For the OPCODE's close nothing is waiting on the read and
                            the iterator it left on the stack is freed by the ordinary unwind; for an UNWIND close
                            the read's throw is discarded and the original exception wins. */
-                        if (gouter) { cont_st = gouter; goto do_iter_close_finish; }
+                        if (gouter) { ir.cont_st = gouter; goto do_iter_close_finish; }
                         goto exception;
                     }
                     DCHECK(gk3 == CONT_STEP, "property-get outer continuation: unknown machine kind");
@@ -36512,7 +36594,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            THE MACHINE'S CURSOR IS LEFT ALONE. The request is ended by the helper the machine
                            re-enters, at the call site that parked on it — see the note where
                            step_hdr_request_abandon used to be. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         ret_val = JS_EXCEPTION;
                         goto do_step_step;
                     }
@@ -36527,9 +36609,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                throwing/looping param prologue suspends); any other callable is invoked inline (it returns an iterator
                without running a coroutine). One acquire for all consumers — never re-implemented per builtin. */
             {
-                JSValue probed = tramp_iter_getiter; tramp_iter_getiter = JS_UNDEFINED;
+                JSValue probed = ir.tramp_iter_getiter; ir.tramp_iter_getiter = JS_UNDEFINED;
                 if (JS_IsFunction(ctx, probed)) {
-                    tramp_iter_getiter = probed;         /* the probe already read it, side-effect-free */
+                    ir.tramp_iter_getiter = probed;         /* the probe already read it, side-effect-free */
                     goto do_consume_acquire_have_method;
                 }
                 JS_FreeValue(ctx, probed);
@@ -36543,16 +36625,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSAcquireGet *ag = js_mallocz(ctx, sizeof(*ag));
                     if (unlikely(!ag)) {
                         JS_ThrowOutOfMemory(ctx);
-                        tramp_consume_acquired = JS_EXCEPTION;
+                        ir.tramp_consume_acquired = JS_EXCEPTION;
                         goto do_consume_deliver_iterator;
                     }
-                    ag->iterable = tramp_consume_iterable;
-                    ag->consumer = tramp_consume_state;
-                    ag->consumer_kind = tramp_consume_kind;
-                    tramp_consume_state = NULL; tramp_consume_kind = CONT_NONE;
-                    gp_outer = ag; gp_outer_kind = CONT_ACQUIRE_GET;
-                    gp_obj = ag->iterable; gp_atom = JS_ATOM_Symbol_iterator;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ag->iterable = ir.tramp_consume_iterable;
+                    ag->consumer = ir.tramp_consume_state;
+                    ag->consumer_kind = ir.tramp_consume_kind;
+                    ir.tramp_consume_state = NULL; ir.tramp_consume_kind = CONT_NONE;
+                    ir.gp_outer = ag; ir.gp_outer_kind = CONT_ACQUIRE_GET;
+                    ir.gp_obj = ag->iterable; ir.gp_atom = JS_ATOM_Symbol_iterator;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
             }
@@ -36561,26 +36643,26 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* Array.from's result object exists (ret_val): put it on the consumer and resume the acquire exactly
                where it left off, with the @@iterator method back in hand. */
             {
-                JSFromCtor *fc = cont_st;
+                JSFromCtor *fc = ir.cont_st;
                 JSIterConsume *fs2 = (JSIterConsume *)fc->consumer;
                 DCHECK(fc->consumer_kind == CONT_ITER_CONSUME,
                        "Array.from's Construct is waited on by an iterator-consume machine and nothing else");
                 DCHECK(JS_IsUndefined(fs2->r), "Array.from's result object is built exactly once");
                 CONT_OWN_MOVE(&fs2->r, ret_val);
-                tramp_consume_state = fc->consumer;
-                tramp_consume_kind = fc->consumer_kind;
-                tramp_consume_iterable = fc->iterable;
-                tramp_iter_getiter = fc->method;
+                ir.tramp_consume_state = fc->consumer;
+                ir.tramp_consume_kind = fc->consumer_kind;
+                ir.tramp_consume_iterable = fc->iterable;
+                ir.tramp_iter_getiter = fc->method;
                 JS_FreeValue(ctx, fc->ctor);
                 js_free_rt(rt, fc);
-                cont_st = NULL;
+                ir.cont_st = NULL;
             }
             /* fall through */
         do_consume_acquire_have_method:
             /* GetIterator with @@iterator IN HAND (tramp_iter_getiter), however it was obtained. */
             {
-                JSValue method = tramp_iter_getiter; tramp_iter_getiter = JS_UNDEFINED;
-                JSValueConst iterable = tramp_consume_iterable;
+                JSValue method = ir.tramp_iter_getiter; ir.tramp_iter_getiter = JS_UNDEFINED;
+                JSValueConst iterable = ir.tramp_consume_iterable;
                 if (!JS_IsFunction(ctx, method)) {
                     /* undefined / null / non-callable — GetMethod's own outcomes, applied here so they read the
                        same whether the read above suspended in a getter or not. A poisoned @@iterator never gets
@@ -36588,7 +36670,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        `Promise.all({get [Symbol.iterator](){throw e}})` reject with ITS error rather than with a
                        synthesized "not iterable". */
                     {
-                        bool flattenable = (tramp_consume_kind == CONT_ITER_FROM);
+                        bool flattenable = (ir.tramp_consume_kind == CONT_ITER_FROM);
                         bool nullish = JS_IsUndefined(method) || JS_IsNull(method);
                         JS_FreeValue(ctx, method);
                         /* 23.1.2.1 step 4: Array.from with NO iterator is the array-like algorithm, not an error.
@@ -36596,9 +36678,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            RUN (a getter, a proxy) only this point knows, so the hand-off is here. The iterator
                            machine is discarded unused — its result object is not built until the method is in
                            hand, one step below, so nothing observable has happened to undo. */
-                        if (nullish && tramp_consume_kind == CONT_ITER_CONSUME
-                            && ((JSIterConsume *)tramp_consume_state)->from_owes_result) {
-                            JSIterConsume *fs = (JSIterConsume *)tramp_consume_state;
+                        if (nullish && ir.tramp_consume_kind == CONT_ITER_CONSUME
+                            && ((JSIterConsume *)ir.tramp_consume_state)->from_owes_result) {
+                            JSIterConsume *fs = (JSIterConsume *)ir.tramp_consume_state;
                             int fcargc = fs->orig_cargc;
                             uint8_t fitail = fs->orig_is_tail;
                             JSValueConst *fcargv = (JSValueConst *)(sp - fcargc);
@@ -36607,13 +36689,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             fl_stt = tramp_step_state_new(ctx, tramp_step_def_by_id(STEPDEF_ARRAY_FROMLIKE),
                                                           fcargv[-2], fcargc, fcargv, fcargv[-1]);
                             js_iter_consume_end(ctx, fs); js_free_rt(rt, fs);
-                            tramp_consume_state = NULL; tramp_consume_kind = CONT_NONE;
-                            tramp_consume_iterable = JS_UNDEFINED;
+                            ir.tramp_consume_state = NULL; ir.tramp_consume_kind = CONT_NONE;
+                            ir.tramp_consume_iterable = JS_UNDEFINED;
                             if (unlikely(!fl_stt)) goto exception;
                             ((JSStepHdr *)fl_stt)->orig_cfirst = -2;
                             ((JSStepHdr *)fl_stt)->orig_cargc = fcargc;
                             ((JSStepHdr *)fl_stt)->orig_is_tail = fitail;
-                            cont_st = fl_stt;
+                            ir.cont_st = fl_stt;
                             ret_val = JS_UNDEFINED;
                             goto do_step_step;
                         }
@@ -36623,14 +36705,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            unknown array-like is. The consumer hands over its view (or the receiver it will
                            construct), its mapper, its requester and its operand shape, and is torn down; the
                            collect list is private, so nothing observable has happened to undo. */
-                        if (nullish && tramp_consume_kind == CONT_ITER_CONSUME
-                            && (((JSIterConsume *)tramp_consume_state)->ta_isfrom
-                                || ((JSIterConsume *)tramp_consume_state)->ta_classid != 0)) {
-                            JSIterConsume *fs = (JSIterConsume *)tramp_consume_state;
+                        if (nullish && ir.tramp_consume_kind == CONT_ITER_CONSUME
+                            && (((JSIterConsume *)ir.tramp_consume_state)->ta_isfrom
+                                || ((JSIterConsume *)ir.tramp_consume_state)->ta_classid != 0)) {
+                            JSIterConsume *fs = (JSIterConsume *)ir.tramp_consume_state;
                             JSTAFromLike *tf;
                             JSValue src6 = JS_ToObject(ctx, iterable);
                             if (JS_IsException(src6)) {
-                                tramp_consume_acquired = JS_EXCEPTION;
+                                ir.tramp_consume_acquired = JS_EXCEPTION;
                                 goto do_consume_deliver_iterator;
                             }
                             DCHECK(fs->ta_isfrom ? JS_IsUndefined(fs->ta_target) : js_ta_view_unattached(fs),
@@ -36641,7 +36723,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                                       JS_UNDEFINED, 0, NULL, JS_UNDEFINED);
                             if (unlikely(!tf)) {
                                 JS_FreeValue(ctx, src6);
-                                tramp_consume_acquired = JS_EXCEPTION;
+                                ir.tramp_consume_acquired = JS_EXCEPTION;
                                 goto do_consume_deliver_iterator;
                             }
                             tf->items = src6;
@@ -36669,9 +36751,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             tf->hdr.orig_cargc = fs->orig_cargc;
                             tf->hdr.orig_is_tail = fs->orig_is_tail;
                             js_iter_consume_end(ctx, fs); js_free_rt(rt, fs);
-                            tramp_consume_state = NULL; tramp_consume_kind = CONT_NONE;
-                            tramp_consume_iterable = JS_UNDEFINED;
-                            cont_st = tf;
+                            ir.tramp_consume_state = NULL; ir.tramp_consume_kind = CONT_NONE;
+                            ir.tramp_consume_iterable = JS_UNDEFINED;
+                            ir.cont_st = tf;
                             ret_val = JS_UNDEFINED;
                             goto do_step_step;
                         }
@@ -36681,12 +36763,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            next-provider); GetIterator throws. A present-but-non-callable @@iterator is GetMethod's
                            TypeError either way. */
                         if (flattenable && nullish) {
-                            tramp_consume_acquired = js_dup(iterable);
+                            ir.tramp_consume_acquired = js_dup(iterable);
                             goto do_consume_deliver_iterator;
                         }
                         JS_ThrowTypeError(ctx, nullish ? "value is not iterable"
                                                        : "value is not a function");
-                        tramp_consume_acquired = JS_EXCEPTION;
+                        ir.tramp_consume_acquired = JS_EXCEPTION;
                         goto do_consume_deliver_iterator;
                     }
                 }
@@ -36695,8 +36777,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    Construct(C) — and doing it before the acquire instead was unobservable only while @@iterator
                    could not be a getter. iter-cstm-ctor-err is what pins the order: a throwing C must win over the
                    TypeError a bad iterator would raise a step later. */
-                if (tramp_consume_kind == CONT_ITER_CONSUME) {
-                    JSIterConsume *fs = (JSIterConsume *)tramp_consume_state;
+                if (ir.tramp_consume_kind == CONT_ITER_CONSUME) {
+                    JSIterConsume *fs = (JSIterConsume *)ir.tramp_consume_state;
                     if (fs->from_owes_result) {
                         JSValue ctor = CONT_OWN_TAKE(&fs->from_ctor);
                         fs->from_owes_result = 0;
@@ -36708,7 +36790,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             if (JS_IsException(fs->r)) {
                                 CONT_OWN_FORGET(&fs->r);
                                 JS_FreeValue(ctx, method);
-                                tramp_consume_acquired = JS_EXCEPTION;
+                                ir.tramp_consume_acquired = JS_EXCEPTION;
                                 goto do_consume_deliver_iterator;
                             }
                         } else {
@@ -36721,22 +36803,22 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             if (unlikely(!fc)) {
                                 JS_FreeValue(ctx, ctor); JS_FreeValue(ctx, method);
                                 JS_ThrowOutOfMemory(ctx);
-                                tramp_consume_acquired = JS_EXCEPTION;
+                                ir.tramp_consume_acquired = JS_EXCEPTION;
                                 goto do_consume_deliver_iterator;
                             }
                             fc->iterable = iterable;
-                            fc->consumer = tramp_consume_state;
-                            fc->consumer_kind = tramp_consume_kind;
+                            fc->consumer = ir.tramp_consume_state;
+                            fc->consumer_kind = ir.tramp_consume_kind;
                             fc->ctor = ctor;
                             fc->method = method;
-                            tramp_consume_state = NULL; tramp_consume_kind = CONT_NONE;
-                            tramp_consume_iterable = JS_UNDEFINED;
-                            con_func = fc->ctor; con_ntgt = fc->ctor;
-                            con_args = NULL; con_argc = 0;
-                            con_from_super = 0; con_super_ref = JS_UNDEFINED;
-                            con_outer = fc; con_outer_kind = CONT_FROM_CTOR;
-                            tramp_first = 0; tramp_is_tail = 0;
-                            cont_st = fc;   /* the abandon paths read it */
+                            ir.tramp_consume_state = NULL; ir.tramp_consume_kind = CONT_NONE;
+                            ir.tramp_consume_iterable = JS_UNDEFINED;
+                            ir.con_func = fc->ctor; ir.con_ntgt = fc->ctor;
+                            ir.con_args = NULL; ir.con_argc = 0;
+                            ir.con_from_super = 0; ir.con_super_ref = JS_UNDEFINED;
+                            ir.con_outer = fc; ir.con_outer_kind = CONT_FROM_CTOR;
+                            ir.tramp_first = 0; ir.tramp_is_tail = 0;
+                            ir.cont_st = fc;   /* the abandon paths read it */
                             goto do_construct_dispatch;
                         }
                     }
@@ -36756,21 +36838,21 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSConsumeGetIter *gi = js_mallocz(ctx, sizeof(*gi));
                     if (unlikely(!gi)) {
                         JS_FreeValue(ctx, method);
-                        tramp_consume_acquired = JS_EXCEPTION;
+                        ir.tramp_consume_acquired = JS_EXCEPTION;
                         goto do_consume_deliver_iterator;
                     }
-                    gi->consumer = tramp_consume_state; gi->consumer_kind = tramp_consume_kind;
+                    gi->consumer = ir.tramp_consume_state; gi->consumer_kind = ir.tramp_consume_kind;
                     /* Hand the consumer to the frame's continuation BEFORE the call: the method's own body may
                        consume an iterable itself (`[Symbol.iterator]() { return Array.from(x)[Symbol.iterator]() }`),
                        which would otherwise overwrite these interpreter-locals mid-acquire. */
-                    tramp_consume_state = NULL; tramp_consume_kind = CONT_NONE;
-                    tramp_consume_iterable = JS_UNDEFINED;   /* borrowed operand — never outlive the call */
+                    ir.tramp_consume_state = NULL; ir.tramp_consume_kind = CONT_NONE;
+                    ir.tramp_consume_iterable = JS_UNDEFINED;   /* borrowed operand — never outlive the call */
                     DCHECK(sp + 2 <= TRAMP_SP_LIMIT(sf),
                            "consume acquire: getiter operand push exceeds the frame's compiled stack_size");
                     *sp++ = js_dup(iterable);   /* this */
                     *sp++ = method;             /* the @@iterator method (owned, transferred) */
-                    call_argv = sp; call_argc = 0; tramp_first = -2; tramp_is_tail = 0;
-                    tramp_cont_state = gi; tramp_cont_kind = CONT_CONSUME_GETITER;
+                    ir.call_argv = sp; ir.call_argc = 0; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.tramp_cont_state = gi; ir.tramp_cont_kind = CONT_CONSUME_GETITER;
                     goto do_generic_callee;   /* settle -> do_consume_deliver_iterator */
                 }
             }
@@ -36778,7 +36860,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         do_promise_all_have_next:
             /* the combinator's nextMethod, reached from the read whether it invoked user code or not. */
             {
-                JSPromiseAll *ps = (JSPromiseAll *)cont_st;
+                JSPromiseAll *ps = (JSPromiseAll *)ir.cont_st;
                 DCHECK(JS_IsUndefined(ps->next), "a Promise combinator already holds a nextMethod");
                 CONT_OWN_MOVE(&ps->next, ret_val);
                 ret_val = JS_UNINITIALIZED;
@@ -36789,7 +36871,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* the consumer's nextMethod, reached from the read whether it invoked user code or not. The record is
                complete; the drive starts with no previous result. */
             {
-                JSIterConsume *cs = (JSIterConsume *)cont_st;
+                JSIterConsume *cs = (JSIterConsume *)ir.cont_st;
                 DCHECK(JS_IsUndefined(cs->next), "a consumer already holds a nextMethod");
                 CONT_OWN_MOVE(&cs->next, ret_val);
                 ret_val = JS_UNINITIALIZED;   /* first step: no previous next() result */
@@ -36800,17 +36882,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* The acquired iterator (JS_EXCEPTION if GetIterator threw) lands on its consumer state, which then drives
                it. Shared by the inline acquire above AND the create-on-tramp settle, so both arrive identically. */
             {
-                void *cst = tramp_consume_state; uint8_t ckind = tramp_consume_kind;
-                JSValue acq = tramp_consume_acquired;
-                tramp_consume_state = NULL; tramp_consume_kind = 0;
-                tramp_consume_acquired = JS_UNDEFINED; tramp_consume_iterable = JS_UNDEFINED;
+                void *cst = ir.tramp_consume_state; uint8_t ckind = ir.tramp_consume_kind;
+                JSValue acq = ir.tramp_consume_acquired;
+                ir.tramp_consume_state = NULL; ir.tramp_consume_kind = 0;
+                ir.tramp_consume_acquired = JS_UNDEFINED; ir.tramp_consume_iterable = JS_UNDEFINED;
                 if (ckind == CONT_ITER_CONSUME) {
                     JSIterConsume *cs = (JSIterConsume *)cst;
                     if (JS_IsException(acq)) { js_iter_consume_end(ctx, cs); js_free_rt(rt, cs); goto exception; }
                     CONT_OWN_MOVE(&cs->iter, acq);
                     /* GetIterator step 5.b: the nextMethod read is the page's code on a Proxy or an accessor. */
-                    gp_outer = cs; gp_outer_kind = CONT_CONSUME_NEXT_GET;
-                    gp_obj = cs->iter; gp_atom = JS_ATOM_next; gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = cs; ir.gp_outer_kind = CONT_CONSUME_NEXT_GET;
+                    ir.gp_obj = cs->iter; ir.gp_atom = JS_ATOM_next; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (ckind == CONT_ITER_FROM) {
@@ -36828,8 +36910,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         goto exception;
                     }
                     fs->acq = acq;
-                    gp_outer = fs; gp_outer_kind = CONT_ITER_FROM_NEXT_GET;
-                    gp_obj = fs->acq; gp_atom = JS_ATOM_next; gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = fs; ir.gp_outer_kind = CONT_ITER_FROM_NEXT_GET;
+                    ir.gp_obj = fs->acq; ir.gp_atom = JS_ATOM_next; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 DCHECK(ckind == CONT_PROMISE_ALL, "consume deliver: unknown consumer kind");
@@ -36840,14 +36922,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (JS_IsException(acq)) goto consume_deliver_pa_reject;
                     CONT_OWN_MOVE(&ps->iter, acq);
                     /* GetIterator step 5.b: the nextMethod read is the page's code on a Proxy or an accessor. */
-                    gp_outer = ps; gp_outer_kind = CONT_PROMISE_ALL_NEXT_GET;
-                    gp_obj = ps->iter; gp_atom = JS_ATOM_next; gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = ps; ir.gp_outer_kind = CONT_PROMISE_ALL_NEXT_GET;
+                    ir.gp_obj = ps->iter; ir.gp_atom = JS_ATOM_next; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 consume_deliver_pa_reject:
                     /* GetIterator / next lookup threw: Promise.all REJECTS its aggregate and yields it (never
                        propagates). The reject is a SUBCLASS's bytecode when C is one, so it goes to the one
                        settle rather than being called from here. */
-                    cont_st = ps;
+                    ir.cont_st = ps;
                     goto do_promise_all_settle;
                 }
             }
@@ -36859,7 +36941,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                `Iterator.from(Object.create(proxyWithGetPrototypeOf))` aborted. It is the same machine the
                operator and Function.prototype[@@hasInstance] use, parked with this delivery as its outer. */
             {
-                JSIterFrom *fs = (JSIterFrom *)cont_st;
+                JSIterFrom *fs = (JSIterFrom *)ir.cont_st;
                 void *if_stt;
                 JSValueConst if_arg = fs->acq;
                 DCHECK(JS_IsUndefined(fs->nextm), "Iterator.from parked two nextMethods on one state");
@@ -36873,7 +36955,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ((JSStepHdr *)if_stt)->orig_cfirst = 0;
                 ((JSStepHdr *)if_stt)->orig_cargc = 0;
                 ((JSStepHdr *)if_stt)->orig_is_tail = 0;
-                cont_st = if_stt;
+                ir.cont_st = if_stt;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             }
@@ -36881,7 +36963,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         do_iter_from_instof:
             /* step 3's answer: the iterator itself when it IS an %Iterator%, else a WrapForValidIterator. */
             {
-                JSIterFrom *fs = (JSIterFrom *)cont_st;
+                JSIterFrom *fs = (JSIterFrom *)ir.cont_st;
                 JSValue acq = fs->acq; fs->acq = JS_UNDEFINED;
                 JSValue nextm = fs->nextm; fs->nextm = JS_UNDEFINED;
                 int cf = fs->orig_cfirst, cg = fs->orig_cargc; uint8_t itl = fs->orig_is_tail;
@@ -36922,35 +37004,35 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    smc_* registers is pure state assignment, and those registers do not survive the two reads
                    below. What it still lacks is its INSTANCE and its ADDER, which are what the reads produce. */
                 s = js_iter_consume_new(ctx);
-                if (unlikely(!s)) { JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!s)) { JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
                 s->k = 0;
-                s->sink = (smc_magic & MAGIC_SET) ? ITERCONS_SET : ITERCONS_MAP;
-                s->outer = smc_outer; s->outer_kind = smc_outer_kind;
+                s->sink = (ir.smc_magic & MAGIC_SET) ? ITERCONS_SET : ITERCONS_MAP;
+                s->outer = ir.smc_outer; s->outer_kind = ir.smc_outer_kind;
                 /* a machine's own Construct borrows ITS buffer, so there is nothing on the stack to pop — the
                    same rule the step-constructor arm states one branch away. */
-                s->orig_cfirst = smc_outer ? 0 : smc_cfirst;
-                s->orig_cargc  = smc_outer ? 0 : smc_cargc;
-                s->orig_is_tail = smc_outer ? 0 : tramp_is_tail;
-                smc_outer = NULL; smc_outer_kind = CONT_NONE;
-                CONT_OWN_MOVE(&s->super_ref, smc_super_ref); smc_super_ref = JS_UNDEFINED;   /* super() entry owns it */
-                s->args_own = smc_args_own; s->args_own_n = smc_args_own_n;   /* NULL for an operand shape */
-                smc_args_own = NULL; smc_args_own_n = 0;
+                s->orig_cfirst = ir.smc_outer ? 0 : ir.smc_cfirst;
+                s->orig_cargc  = ir.smc_outer ? 0 : ir.smc_cargc;
+                s->orig_is_tail = ir.smc_outer ? 0 : ir.tramp_is_tail;
+                ir.smc_outer = NULL; ir.smc_outer_kind = CONT_NONE;
+                CONT_OWN_MOVE(&s->super_ref, ir.smc_super_ref); ir.smc_super_ref = JS_UNDEFINED;   /* super() entry owns it */
+                s->args_own = ir.smc_args_own; s->args_own_n = ir.smc_args_own_n;   /* NULL for an operand shape */
+                ir.smc_args_own = NULL; ir.smc_args_own_n = 0;
                 sc = js_mallocz(ctx, sizeof(*sc));
                 if (unlikely(!sc)) {
                     js_iter_consume_end(ctx, s); js_free_rt(rt, s);
-                    JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                    JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                     JS_ThrowOutOfMemory(ctx); goto exception;
                 }
                 sc->consume = s;
-                CONT_OWN_SET(ctx, &sc->ntgt, smc_ntgt);
-                CONT_OWN_MOVE(&sc->getiter, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
-                sc->iterable = smc_items;
-                sc->magic = smc_magic;
+                CONT_OWN_SET(ctx, &sc->ntgt, ir.smc_ntgt);
+                CONT_OWN_MOVE(&sc->getiter, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
+                sc->iterable = ir.smc_items;
+                sc->magic = ir.smc_magic;
                 sc->phase = SMC_PROTO;
                 sf->cur_pc = pc;
-                gp_outer = sc; gp_outer_kind = CONT_SETMAP_CTOR;
-                gp_obj = sc->ntgt; gp_atom = JS_ATOM_prototype;
-                gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                ir.gp_outer = sc; ir.gp_outer_kind = CONT_SETMAP_CTOR;
+                ir.gp_obj = sc->ntgt; ir.gp_atom = JS_ATOM_prototype;
+                ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                 goto do_getprop_tramp;
             }
 
@@ -36964,24 +37046,24 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                twice per element. */
             {
                 JSIterConsume *s;
-                JSValue box = (groupby_kind == GROUPBY_PROPERTY)
+                JSValue box = (ir.groupby_kind == GROUPBY_PROPERTY)
                               ? JS_NewObjectProto(ctx, JS_NULL)
                               : js_map_new(ctx, 0);
-                DCHECK(JS_IsUndefined(tramp_iter_getiter),
+                DCHECK(JS_IsUndefined(ir.tramp_iter_getiter),
                        "GroupBy answers above the @@iterator probe, so there is none to hand to its acquire");
                 if (JS_IsException(box)) goto exception;
                 s = js_iter_consume_new(ctx);
                 if (unlikely(!s)) { JS_FreeValue(ctx, box); JS_ThrowOutOfMemory(ctx); goto exception; }
                 CONT_OWN_MOVE(&s->r, box);
-                CONT_OWN_MOVE(&s->mapfn, (call_argc >= 2) ? js_dup(call_argv[1]) : JS_UNDEFINED);
+                CONT_OWN_MOVE(&s->mapfn, (ir.call_argc >= 2) ? js_dup(ir.call_argv[1]) : JS_UNDEFINED);
                 s->k = 0;
                 s->sink = ITERCONS_GROUPBY;
-                s->setop = groupby_kind;
+                s->setop = ir.groupby_kind;
                 CONSUME_ADOPT_SHAPE(s);
-                s->args_own = call_args_owned; s->args_own_n = call_args_owned_n;
-                call_args_owned = NULL; call_args_owned_n = 0;
-                tramp_consume_iterable = (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED;
-                tramp_consume_state = s; tramp_consume_kind = CONT_ITER_CONSUME;
+                s->args_own = ir.call_args_owned; s->args_own_n = ir.call_args_owned_n;
+                ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
+                ir.tramp_consume_iterable = (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED;
+                ir.tramp_consume_state = s; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                 goto do_consume_acquire_iterator;
             }
 
@@ -36991,19 +37073,19 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSIterConsume *s;
                 JSValue obj = JS_NewObject(ctx);
-                if (JS_IsException(obj)) { JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED; goto exception; }
+                if (JS_IsException(obj)) { JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED; goto exception; }
                 s = js_iter_consume_new(ctx);
-                if (unlikely(!s)) { JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED; JS_FreeValue(ctx, obj); JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!s)) { JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED; JS_FreeValue(ctx, obj); JS_ThrowOutOfMemory(ctx); goto exception; }
                 CONT_OWN_MOVE(&s->r, obj);
                 s->k = 0;
                 s->sink = ITERCONS_OBJENTRIES;
                 CONSUME_ADOPT_SHAPE(s);
-                s->args_own = call_args_owned; s->args_own_n = call_args_owned_n;
-                call_args_owned = NULL; call_args_owned_n = 0;
+                s->args_own = ir.call_args_owned; s->args_own_n = ir.call_args_owned_n;
+                ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 /* argc 0 means the source is UNDEFINED, which the acquire turns into GetIterator's TypeError —
                    reading call_argv[0] there would read the slot ABOVE the operands. */
-                tramp_consume_iterable = (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED;
-                tramp_consume_state = s; tramp_consume_kind = CONT_ITER_CONSUME;
+                ir.tramp_consume_iterable = (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED;
+                ir.tramp_consume_state = s; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                 goto do_consume_acquire_iterator;
             }
 
@@ -37013,25 +37095,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 /* new TypedArray(gen): new_target at call_argv[-1]. TypedArray.from(gen): the ctor IS this_val at
                    call_argv[-2] (ta_from). Either way it is the create target passed to the TA finish. */
-                int is_from = ta_from;
-                JSValueConst ntgt = tac_ntgt;
-                JSValueConst *ta_argv = tac_args;
-                int ta_argc = tac_argc;
+                int is_from = ir.ta_from;
+                JSValueConst ntgt = ir.tac_ntgt;
+                JSValueConst *ta_argv = ir.tac_args;
+                int ta_argc = ir.tac_argc;
                 JSIterConsume *s;
                 JSValue tmp;
-                ta_from = 0;
-                if (is_from && ta_classid == -1) {
+                ir.ta_from = 0;
+                if (is_from && ir.ta_classid == -1) {
                     /* 23.2.2.2 %TypedArray%.of: the list IS the argument list, so there is no source and no
                        @@iterator — it enters the shared create+set phases directly, which is the whole of steps
                        2-4 once the create is a real Construct on the tramp. */
                     JSIterConsume *so;
                     JSValue lst;
                     if (!JS_IsConstructor(ctx, ntgt)) {
-                        JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                        JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                         JS_ThrowTypeError(ctx, "not a constructor");
                         goto exception;
                     }
-                    JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                    JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                     lst = JS_NewArray(ctx);
                     if (JS_IsException(lst)) goto exception;
                     for (i = 0; i < ta_argc; i++) {
@@ -37046,19 +37128,19 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        exactly what the state holds, and this arm was the one that never took them. That leaked
                        the whole runtime graph on `Uint8Array.of(...[1,2])` — every call-site-resolved spelling
                        of it — while the plain call, which has no such list, was clean. */
-                    so->args_own = tac_args_own; so->args_own_n = tac_args_own_n;
-                    tac_args_own = NULL; tac_args_own_n = 0;
+                    so->args_own = ir.tac_args_own; so->args_own_n = ir.tac_args_own_n;
+                    ir.tac_args_own = NULL; ir.tac_args_own_n = 0;
                     CONT_OWN_SET(ctx, &so->adder, ntgt);
                     so->k = ta_argc; so->ta_k = 0;
                     so->sink = ITERCONS_FROM; so->ta_isfrom = 1; so->ta_classid = 0;
                     so->ta_phase = 1;
-                    so->outer = tac_outer; so->outer_kind = tac_outer_kind;
-                    so->orig_cfirst = tac_outer ? 0 : tac_cfirst;
-                    so->orig_cargc = tac_outer ? 0 : (tac_cfirst ? (tac_cargc >= 0 ? tac_cargc : ta_argc) : 0);
-                    so->orig_is_tail = tac_outer ? 0 : tramp_is_tail;
-                    tac_outer = NULL; tac_outer_kind = CONT_NONE;
-                    tac_cargc = -1;   /* read + reset */
-                    cont_st = so;
+                    so->outer = ir.tac_outer; so->outer_kind = ir.tac_outer_kind;
+                    so->orig_cfirst = ir.tac_outer ? 0 : ir.tac_cfirst;
+                    so->orig_cargc = ir.tac_outer ? 0 : (ir.tac_cfirst ? (ir.tac_cargc >= 0 ? ir.tac_cargc : ta_argc) : 0);
+                    so->orig_is_tail = ir.tac_outer ? 0 : ir.tramp_is_tail;
+                    ir.tac_outer = NULL; ir.tac_outer_kind = CONT_NONE;
+                    ir.tac_cargc = -1;   /* read + reset */
+                    ir.cont_st = so;
                     ret_val = JS_UNINITIALIZED;
                     goto do_iter_consume_step;
                 }
@@ -37067,7 +37149,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        being a concrete %TypedArray% constructor, so this check lives where the spec puts it
                        instead of being a silent decline. */
                     if (!JS_IsConstructor(ctx, ntgt)) {
-                        JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                        JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                         JS_ThrowTypeError(ctx, "not a constructor");
                         goto exception;
                     }
@@ -37078,39 +37160,39 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        TypeError. */
                 }
                 s = js_iter_consume_new(ctx);
-                if (unlikely(!s)) { JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!s)) { JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
                 tmp = JS_NewArray(ctx);
-                if (JS_IsException(tmp)) { JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED; js_free_rt(rt, s); goto exception; }
+                if (JS_IsException(tmp)) { JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED; js_free_rt(rt, s); goto exception; }
                 CONT_OWN_MOVE(&s->r, tmp);
                 /* the owned argument LIST goes on the state HERE, before anything that can throw: the create
                    below reads new_target's `prototype` and a getter there is page code. Setting it after that
                    read leaked the whole graph on custom-proto-access-throws, because the teardown frees exactly
                    what the state holds and the list was still in a local. */
-                s->args_own = tac_args_own; s->args_own_n = tac_args_own_n;   /* NULL for an operand shape */
-                tac_args_own = NULL; tac_args_own_n = 0;
+                s->args_own = ir.tac_args_own; s->args_own_n = ir.tac_args_own_n;   /* NULL for an operand shape */
+                ir.tac_args_own = NULL; ir.tac_args_own_n = 0;
                 /* the REQUESTER goes on the state here for the same reason and by the same rule: the create
                    below reads new_target's `prototype`, and handing the machine over after that read leaked the
                    whole machine on a throwing getter — the teardown frees exactly what the state HOLDS. The
                    register is cleared in the SAME breath, because ownership is what is being transferred:
                    leaving both pointing at it made the create's throw free it twice, once through the state's
                    teardown and once through the dispatch's. s->outer is the flag from here on. */
-                s->outer = tac_outer; s->outer_kind = tac_outer_kind;
-                tac_outer = NULL; tac_outer_kind = CONT_NONE;
-                CONT_OWN_MOVE(&s->super_ref, tac_super_ref); tac_super_ref = JS_UNDEFINED;
+                s->outer = ir.tac_outer; s->outer_kind = ir.tac_outer_kind;
+                ir.tac_outer = NULL; ir.tac_outer_kind = CONT_NONE;
+                CONT_OWN_MOVE(&s->super_ref, ir.tac_super_ref); ir.tac_super_ref = JS_UNDEFINED;
                 /* the new_target/ctor, used at the finish to create the typed array */
                 CONT_OWN_SET(ctx, &s->adder, ntgt);
                 /* TypedArray.from(gen, mapfn, thisArg): carry the mapfn; it is applied at the finish (via
                    js_typed_array_from on the collected array — spec map-after-create order), NOT during the collect. */
                 CONT_OWN_MOVE(&s->mapfn, (is_from && ta_argc >= 2) ? js_dup(ta_argv[1]) : JS_UNDEFINED);
                 CONT_OWN_MOVE(&s->mapfn_this, (is_from && ta_argc >= 3) ? js_dup(ta_argv[2]) : JS_UNDEFINED);
-                s->ta_classid = is_from ? 0 : ta_classid;   /* the from path CONSTRUCTS the receiver; only new TypedArray(iterable) creates by class id */
+                s->ta_classid = is_from ? 0 : ir.ta_classid;   /* the from path CONSTRUCTS the receiver; only new TypedArray(iterable) creates by class id */
                 s->ta_isfrom = is_from;
                 s->k = 0;
                 s->sink = ITERCONS_FROM;
-                s->orig_cfirst = s->outer ? 0 : tac_cfirst;
-                s->orig_cargc = s->outer ? 0 : (tac_cfirst ? (tac_cargc >= 0 ? tac_cargc : ta_argc) : 0);
-                s->orig_is_tail = s->outer ? 0 : tramp_is_tail;
-                tac_cargc = -1;   /* read + reset */
+                s->orig_cfirst = s->outer ? 0 : ir.tac_cfirst;
+                s->orig_cargc = s->outer ? 0 : (ir.tac_cfirst ? (ir.tac_cargc >= 0 ? ir.tac_cargc : ta_argc) : 0);
+                s->orig_is_tail = s->outer ? 0 : ir.tramp_is_tail;
+                ir.tac_cargc = -1;   /* read + reset */
                 /* An ABSENT source is `undefined`, which is what the spec's parameter list already says and what
                    every step below then does with it: 23.2.2.1 step 4's GetMethod(undefined, @@iterator) throws a
                    TypeError, and it throws it at the ACQUIRE, on the tramp, exactly as `TypedArray.from(undefined)`
@@ -37131,22 +37213,22 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSTATarget *tt = js_mallocz(ctx, sizeof(*tt));
                     if (unlikely(!tt)) {
                         js_iter_consume_end(ctx, s); js_free_rt(rt, s);
-                        JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                        JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                         JS_ThrowOutOfMemory(ctx); goto exception;
                     }
                     tt->consume = s;
                     CONT_OWN_SET(ctx, &tt->ntgt, ntgt);
-                    CONT_OWN_MOVE(&tt->getiter, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
+                    CONT_OWN_MOVE(&tt->getiter, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
                     tt->iterable = ta_src;
-                    tt->class_id = ta_classid;
+                    tt->class_id = ir.ta_classid;
                     sf->cur_pc = pc;
-                    gp_outer = tt; gp_outer_kind = CONT_TA_TARGET;
-                    gp_obj = tt->ntgt; gp_atom = JS_ATOM_prototype;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = tt; ir.gp_outer_kind = CONT_TA_TARGET;
+                    ir.gp_obj = tt->ntgt; ir.gp_atom = JS_ATOM_prototype;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
-                tramp_consume_iterable = ta_src;
-                tramp_consume_state = s; tramp_consume_kind = CONT_ITER_CONSUME;
+                ir.tramp_consume_iterable = ta_src;
+                ir.tramp_consume_state = s; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                 goto do_consume_acquire_iterator;
             }
 
@@ -37157,12 +37239,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                [array, pos, iterable] at sp[-3..-1] stay put below any transient create push. */
             {
                 JSIterConsume *s = js_iter_consume_new(ctx);
-                if (unlikely(!s)) { JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!s)) { JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
                 /* the array being built — a shared ref; appends land on sp[-3] too */
                 CONT_OWN_SET(ctx, &s->r, sp[-3]);
                 s->k = JS_VALUE_GET_INT(sp[-2]);  /* the current append position */
                 s->sink = ITERCONS_SPREAD;
-                tramp_consume_iterable = sp[-1]; tramp_consume_state = s; tramp_consume_kind = CONT_ITER_CONSUME;
+                ir.tramp_consume_iterable = sp[-1]; ir.tramp_consume_state = s; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                 goto do_consume_acquire_iterator;
             }
 
@@ -37176,19 +37258,19 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                ret_val may be an EXCEPTION: the step's own abrupt path owns it (IfAbruptCloseIterator closes the
                source), so it is delivered rather than intercepted here. */
             {
-                JSValue *cargv = sp - call_pop;
-                int drive = ((JSIterConsume *)cont_st)->drive_pending;
-                ((JSIterConsume *)cont_st)->drive_pending = 0;
+                JSValue *cargv = sp - ir.call_pop;
+                int drive = ((JSIterConsume *)ir.cont_st)->drive_pending;
+                ((JSIterConsume *)ir.cont_st)->drive_pending = 0;
                 /* 7.4.9 step 2: an abrupt `next` marks the RECORD done, and a done record is never closed. */
-                if (drive && JS_IsException(ret_val)) ((JSIterConsume *)cont_st)->iter_done = 1;
-                DCHECK(call_pop >= call_first_r, "consume call records operands ending below where they start");
-                for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, cargv[i]);
-                sp += call_first_r - call_pop;
+                if (drive && JS_IsException(ret_val)) ((JSIterConsume *)ir.cont_st)->iter_done = 1;
+                DCHECK(ir.call_pop >= ir.call_first_r, "consume call records operands ending below where they start");
+                for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, cargv[i]);
+                sp += ir.call_first_r - ir.call_pop;
                 /* IteratorNext's step 3: only a .next() DRIVE owes "the result must be an Object". A callback or
                    an adder owes nothing. */
                 if (drive && !JS_IsException(ret_val) && !JS_IsObject(ret_val)) {
                     JS_FreeValue(ctx, ret_val); ret_val = JS_UNINITIALIZED;
-                    js_iter_consume_end(ctx, (JSIterConsume *)cont_st); js_free_rt(rt, cont_st);
+                    js_iter_consume_end(ctx, (JSIterConsume *)ir.cont_st); js_free_rt(rt, ir.cont_st);
                     JS_ThrowTypeError(ctx, "iterator result not an object");
                     goto exception;
                 }
@@ -37198,7 +37280,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* ret_val = the previous .next() result object (UNINITIALIZED on the first step). Feed it to the step,
                then either drive the next .next() (generator body on this chain) or finish the array. */
             {
-                JSIterConsume *s = (JSIterConsume *)cont_st;
+                JSIterConsume *s = (JSIterConsume *)ir.cont_st;
                 int st = js_iter_consume_step(ctx, s, ret_val);
                 if (unlikely(st < 0)) {
                     /* An Iterator.prototype terminal whose predicate/reducer threw must CLOSE the underlying iterator
@@ -37222,7 +37304,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         *sp++ = js_dup(s->setlike);
                         *sp++ = js_dup(s->setrec_has);
                         *sp++ = js_dup(s->cb_value);
-                        call_argv = sp - 1; call_argc = 1; tramp_first = -2; tramp_is_tail = 0;
+                        ir.call_argv = sp - 1; ir.call_argc = 1; ir.tramp_first = -2; ir.tramp_is_tail = 0;
                     } else
                     { bool from_mapfn = (s->cb_pending == 2);
                       bool ta_mapfn = (s->cb_pending == 3);   /* TypedArray.from step 5.d/6.d: mapfn(kValue, k) with thisArg */
@@ -37234,8 +37316,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                       if (nargs == 3) *sp++ = js_dup(s->r);      /* reduce: accumulator first */
                       *sp++ = js_dup(s->cb_value);
                       *sp++ = js_int64(ta_mapfn ? s->ta_k : (from_mapfn ? s->k : s->k - 1));   /* FROM has not incremented k yet */
-                      call_argv = sp - nargs; call_argc = nargs; tramp_first = -2; tramp_is_tail = 0; }
-                    tramp_cont_state = s; tramp_cont_kind = CONT_ITER_CONSUME;
+                      ir.call_argv = sp - nargs; ir.call_argc = nargs; ir.tramp_first = -2; ir.tramp_is_tail = 0; }
+                    ir.tramp_cont_state = s; ir.tramp_cont_kind = CONT_ITER_CONSUME;
                     /* the FRAME KIND is the convergence point's question, not this site's: it asked only
                        whether the callee had a PLAIN body, so `Array.from(src, genFn)` created its coroutine by an
                        ordinary call and resumed it off the chain. */
@@ -37252,8 +37334,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     *sp++ = js_dup(s->adder);
                     if (nargs == 2) { *sp++ = js_dup(s->ent_key); *sp++ = js_dup(s->ent_val); }
                     else { *sp++ = js_dup(s->cb_value); }
-                    call_argv = sp - nargs; call_argc = nargs; tramp_first = -2; tramp_is_tail = 0;
-                    tramp_cont_state = s; tramp_cont_kind = CONT_ITER_CONSUME;
+                    ir.call_argv = sp - nargs; ir.call_argc = nargs; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.tramp_cont_state = s; ir.tramp_cont_kind = CONT_ITER_CONSUME;
                     /* a SUBCLASS may override add/set with a bound or proxied function — or a generator
                        function, which is why the frame kind is asked at the convergence point and not here. */
                     goto do_generic_callee;
@@ -37264,26 +37346,26 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        NON-coroutine activation" DFAIL, the getter having no flow base. Two phases use it and the
                        flag in flight says which — fromEntries reads the entry's element ent_ph, and the
                        TypedArray map/set phase reads source element ta_k. */
-                    gp_outer = s; gp_outer_kind = CONT_ITER_CONSUME;
+                    ir.gp_outer = s; ir.gp_outer_kind = CONT_ITER_CONSUME;
                     if (s->setrec_pending) {
-                        gp_obj = s->setlike;
-                        gp_atom = (s->setrec_ph == 0) ? JS_ATOM_size
+                        ir.gp_obj = s->setlike;
+                        ir.gp_atom = (s->setrec_ph == 0) ? JS_ATOM_size
                                 : (s->setrec_ph == 2) ? JS_ATOM_has : JS_ATOM_keys;
                     } else if (s->cb_pending == 6) {
                         DCHECK(s->ta_k <= JS_ATOM_MAX_INT,
                                "a TypedArray source longer than an int atom can name — build the heap-atom read");
-                        gp_obj = s->r;
-                        gp_atom = __JS_AtomFromUInt32((uint32_t)s->ta_k);
+                        ir.gp_obj = s->r;
+                        ir.gp_atom = __JS_AtomFromUInt32((uint32_t)s->ta_k);
                     } else if (s->iterres_ph) {
                         /* IteratorComplete / IteratorValue on the result object. */
-                        gp_obj = s->iter_res;
-                        gp_atom = (s->iterres_ph == 1) ? JS_ATOM_done : JS_ATOM_value;
+                        ir.gp_obj = s->iter_res;
+                        ir.gp_atom = (s->iterres_ph == 1) ? JS_ATOM_done : JS_ATOM_value;
                     } else {
                         DCHECK(s->ent_pending, "the consume machine's indexed-read arm was entered with no read in flight");
-                        gp_obj = s->ent_obj;
-                        gp_atom = __JS_AtomFromUInt32(s->ent_ph);
+                        ir.gp_obj = s->ent_obj;
+                        ir.gp_atom = __JS_AtomFromUInt32(s->ent_ph);
                     }
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (st == 10) {
@@ -37291,23 +37373,23 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        a page constructor on `this` is a Proxy or a subclass — so the `defineProperty` trap is the
                        page's code and a loop in it must park. It shares everything with the read arm above except
                        the operation; the driver decides what shape the write turns out to be. */
-                    gp_outer = s; gp_outer_kind = CONT_ITER_CONSUME;
-                    gp_obj = s->r;
-                    gp_val = s->cb_value;
+                    ir.gp_outer = s; ir.gp_outer_kind = CONT_ITER_CONSUME;
+                    ir.gp_obj = s->r;
+                    ir.gp_val = s->cb_value;
                     if (s->cb_pending == 10) {
-                        gp_atom = JS_ATOM_length; gp_op = GP_SET;   /* the closing Set(A,"length",len) */
+                        ir.gp_atom = JS_ATOM_length; ir.gp_op = GP_SET;   /* the closing Set(A,"length",len) */
                     } else if (s->cb_pending == 14) {
                         /* a TypedArray element's Set(target, k, value, true) — see ta_elem_set */
                         DCHECK(s->ta_k <= JS_ATOM_MAX_INT,
                                "a TypedArray target longer than an int atom can name — build the heap-atom write");
-                        gp_obj = s->ta_target;
-                        gp_atom = __JS_AtomFromUInt32((uint32_t)s->ta_k); gp_op = GP_SET;
+                        ir.gp_obj = s->ta_target;
+                        ir.gp_atom = __JS_AtomFromUInt32((uint32_t)s->ta_k); ir.gp_op = GP_SET;
                     } else {
                         DCHECK(s->cb_pending == 9,
                                "the consume machine's element-write arm was entered with no write in flight");
                         DCHECK(s->k <= JS_ATOM_MAX_INT,
                                "a consumed source longer than an int atom can name — build the heap-atom write");
-                        gp_atom = __JS_AtomFromUInt32((uint32_t)s->k); gp_op = GP_DEFINE;
+                        ir.gp_atom = __JS_AtomFromUInt32((uint32_t)s->k); ir.gp_op = GP_DEFINE;
                     }
                     goto do_getprop_tramp;
                 }
@@ -37317,18 +37399,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        element's coercion is not one of them (ta_elem_set hands the whole Set to the keyed entry),
                        nor is an array-like's length (STEPDEF_TA_FROMLIKE owns that walk), and the default arm
                        below refuses both. */
-                    tp_outer = s; tp_outer_kind = CONT_ITER_CONSUME;
+                    ir.tp_outer = s; ir.tp_outer_kind = CONT_ITER_CONSUME;
                     if (s->setrec_pending) {
                         DCHECK(s->setrec_ph == 1, "GetSetRecord's ToPrimitive arm entered outside the size phase");
-                        tp_value = s->cb_value; tp_hint = HINT_NUMBER;   /* ToNumber(rawSize) */
+                        ir.tp_value = s->cb_value; ir.tp_hint = HINT_NUMBER;   /* ToNumber(rawSize) */
                     } else if (s->cb_pending == 13) {
-                        tp_value = s->ent_key; tp_hint = HINT_STRING;    /* GroupBy's ToPropertyKey(key) */
+                        ir.tp_value = s->ent_key; ir.tp_hint = HINT_STRING;    /* GroupBy's ToPropertyKey(key) */
                     } else {
                         DCHECK(s->ent_pending && s->ent_ph == 2,
                                "the consume machine's ToPrimitive arm was entered with no coercion in flight");
-                        tp_value = s->ent_key; tp_hint = HINT_STRING;
+                        ir.tp_value = s->ent_key; ir.tp_hint = HINT_STRING;
                     }
-                    tp_slot = 0;
+                    ir.tp_slot = 0;
                     goto do_toprim_tramp;
                 }
                 if (st == 4) {
@@ -37352,11 +37434,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     lenl = js_malloc(ctx, sizeof(JSValue));
                     if (unlikely(!lenl)) { js_iter_consume_end(ctx, s); js_free_rt(rt, s); goto exception; }
                     lenl[0] = js_int64(s->k);
-                    con_func = s->adder; con_ntgt = s->adder;
-                    con_args = (JSValueConst *)lenl; con_argc = 1; con_args_owned = lenl;
-                    con_from_super = 0; con_super_ref = JS_UNDEFINED;
-                    con_outer = s; con_outer_kind = CONT_ITER_CONSUME;
-                    tramp_first = 0; tramp_is_tail = 0;   /* no operands pushed: do_return frees nothing */
+                    ir.con_func = s->adder; ir.con_ntgt = s->adder;
+                    ir.con_args = (JSValueConst *)lenl; ir.con_argc = 1; ir.con_args_owned = lenl;
+                    ir.con_from_super = 0; ir.con_super_ref = JS_UNDEFINED;
+                    ir.con_outer = s; ir.con_outer_kind = CONT_ITER_CONSUME;
+                    ir.tramp_first = 0; ir.tramp_is_tail = 0;   /* no operands pushed: do_return frees nothing */
                     goto do_construct_dispatch;           /* settle -> do_iter_consume_step with the object */
                 }
                 if (st == 2) {
@@ -37370,8 +37452,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        resume. Those are the two fields that make one sequence serve all three. */
                     ret_val = JS_UNINITIALIZED;
                     if (tramp_gen_method_magic(s->next, s->iter) == GEN_MAGIC_NEXT) {
-                        tramp_cont_state = s; tramp_cont_kind = CONT_ITER_CONSUME; tramp_gen_cont_iter = s->iter;
-                        tramp_gen_cont_consume = 1; tramp_gen_magic = GEN_MAGIC_RETURN;
+                        ir.tramp_cont_state = s; ir.tramp_cont_kind = CONT_ITER_CONSUME; ir.tramp_gen_cont_iter = s->iter;
+                        ir.tramp_gen_cont_consume = 1; ir.tramp_gen_magic = GEN_MAGIC_RETURN;
                         goto do_generator_tramp;
                     }
                     {
@@ -37385,8 +37467,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         } else {
                             ce->saved_exc = JS_UNINITIALIZED;
                         }
-                        gp_obj = ce->iter; gp_atom = JS_ATOM_return; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                        gp_outer = ce; gp_outer_kind = CONT_ITER_CLOSE;
+                        ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_outer = ce; ir.gp_outer_kind = CONT_ITER_CLOSE;
                         goto do_getprop_tramp;
                     }
                 }
@@ -37439,7 +37521,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            from con_outer_kind — so it goes through the one delivery rather than restating a
                            one-arm copy of its list, which is all that made this CONT_STEP-only, and only because
                            no requester today constructs with an ITERABLE argument. */
-                        cont_st = fin_outer; con_deliver_kind = fin_outer_kind;
+                        ir.cont_st = fin_outer; ir.con_deliver_kind = fin_outer_kind;
                         ret_val = r;
                         goto do_construct_requester_deliver;
                     }
@@ -37461,7 +37543,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                tramp (a generator-function @@iterator is created on the tramp via the create-cont, else GetIterator2
                inline), then drive the iterator's .next() on THIS chain. call_argv[-2] = the Promise ctor, [0] = items. */
             {
-                JSValueConst thisv = crecv;
+                JSValueConst thisv = ir.crecv;
                 JSPromiseAll *s;
                 JSValue rp;
                 /* the other half of the arm's assertion: the receiver check lives THERE, ahead of the probe, so
@@ -37470,11 +37552,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 DCHECK(JS_VALUE_GET_TAG(thisv) == JS_TAG_OBJECT,
                        "a promise combinator reached its walk with a primitive receiver — 27.5.4.1 step 2's "
                        "NewPromiseCapability throws before anything is read, in the dispatch arm");
-                DCHECK(pa_keyed ? (pa_magic == PROMISE_MAGIC_all || pa_magic == PROMISE_MAGIC_allSettled)
-                                : (pa_magic >= 0 && pa_magic <= PROMISE_MAGIC_race),
+                DCHECK(ir.pa_keyed ? (ir.pa_magic == PROMISE_MAGIC_all || ir.pa_magic == PROMISE_MAGIC_allSettled)
+                                : (ir.pa_magic >= 0 && ir.pa_magic <= PROMISE_MAGIC_race),
                        "a promise combinator reached its walk with a settlement rule its source does not have");
                 s = js_mallocz(ctx, sizeof(*s));
-                if (unlikely(!s)) { JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!s)) { JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED; JS_ThrowOutOfMemory(ctx); goto exception; }
                 s->result_promise = JS_UNDEFINED;
                 s->resolving_funcs[0] = JS_UNDEFINED; s->resolving_funcs[1] = JS_UNDEFINED;
                 CONT_OWN_SET(ctx, &s->this_val, thisv);
@@ -37483,8 +37565,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 CONT_OWN_FORGET(&s->next);
                 s->values = JS_UNDEFINED; s->resolve_element_env = JS_UNDEFINED; s->elem_promises = JS_UNDEFINED;
                 s->index = 0;
-                s->magic = pa_magic;
-                s->keyed = pa_keyed;
+                s->magic = ir.pa_magic;
+                s->keyed = ir.pa_keyed;
                 CONT_OWN_FORGET(&s->src_obj); CONT_OWN_FORGET(&s->key_list);
                 CONT_OWN_FORGET(&s->cur_key); s->keys = JS_UNDEFINED;
                 CONT_OWN_FORGET_ATOM(&s->cur_atom);
@@ -37496,17 +37578,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 CONT_OWN_FORGET(&s->att_promise);   /* js_mallocz zeroes it, and a zero JSValue is not UNDEFINED */
                 CONT_OWN_FORGET(&s->res_obj);
                 CONT_OWN_MOVE(&s->owed_res, JS_UNINITIALIZED);
-                CONT_OWN_MOVE(&s->acq_method, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
-                CONT_OWN_SET(ctx, &s->acq_iterable, (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED);
-                TAKE_CALL_SHAPE(); s->orig_cfirst = call_first_r; s->orig_cargc = call_pop; s->orig_is_tail = tramp_is_tail;
-                s->args_own = call_args_owned; s->args_own_n = call_args_owned_n;
-                call_args_owned = NULL; call_args_owned_n = 0;
+                CONT_OWN_MOVE(&s->acq_method, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
+                CONT_OWN_SET(ctx, &s->acq_iterable, (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED);
+                TAKE_CALL_SHAPE(); s->orig_cfirst = ir.call_first_r; s->orig_cargc = ir.call_pop; s->orig_is_tail = ir.tramp_is_tail;
+                s->args_own = ir.call_args_owned; s->args_own_n = ir.call_args_owned_n;
+                ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 /* NewPromiseCapability(C) for the AGGREGATE. For a subclass that Construct is the page's code, and
                    js_new_promise_capability ran it from C right here — so `Promise.all.call(Sub, …)` drove that
                    constructor to completion. The state is built FIRST because the request can suspend: nothing
                    that must survive it may sit in an interpreter local, which is why the acquire's method moved
                    onto the state. */
-                tramp_cap_ctor = thisv; tramp_cap_outer = s; tramp_cap_kind = CONT_PROMISE_ALL;
+                ir.tramp_cap_ctor = thisv; ir.tramp_cap_outer = s; ir.tramp_cap_kind = CONT_PROMISE_ALL;
                 goto do_promise_cap_tramp;
             }
 
@@ -37515,15 +37597,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                capability could not be built there. Fill it and re-enter the step — no acquire follows, because
                `constructor.resolve` was read before the fork and came across on the state. */
             {
-                JSPromiseAll *s = tramp_cap_outer;
-                tramp_cap_outer = NULL; tramp_cap_kind = CONT_NONE;
+                JSPromiseAll *s = ir.tramp_cap_outer;
+                ir.tramp_cap_outer = NULL; ir.tramp_cap_kind = CONT_NONE;
                 DCHECK(JS_IsUndefined(s->result_promise),
                        "a forked Promise.all sibling was handed a capability it already had — cap_owed is the "
                        "one thing that asks, and it clears before the request");
-                s->result_promise = tramp_cap_promise; tramp_cap_promise = JS_UNDEFINED;
-                s->resolving_funcs[0] = tramp_cap_funcs[0]; tramp_cap_funcs[0] = JS_UNDEFINED;
-                s->resolving_funcs[1] = tramp_cap_funcs[1]; tramp_cap_funcs[1] = JS_UNDEFINED;
-                cont_st = s;
+                s->result_promise = ir.tramp_cap_promise; ir.tramp_cap_promise = JS_UNDEFINED;
+                s->resolving_funcs[0] = ir.tramp_cap_funcs[0]; ir.tramp_cap_funcs[0] = JS_UNDEFINED;
+                s->resolving_funcs[1] = ir.tramp_cap_funcs[1]; ir.tramp_cap_funcs[1] = JS_UNDEFINED;
+                ir.cont_st = s;
                 ret_val = JS_UNINITIALIZED;
                 switch (s->owed_entry) {
                 case PA_OWED_ATTACH:
@@ -37548,28 +37630,28 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
         do_promise_all_have_cap:
             {
-                JSPromiseAll *s = tramp_cap_outer;
-                tramp_cap_outer = NULL; tramp_cap_kind = CONT_NONE;
-                s->result_promise = tramp_cap_promise; tramp_cap_promise = JS_UNDEFINED;
-                s->resolving_funcs[0] = tramp_cap_funcs[0]; tramp_cap_funcs[0] = JS_UNDEFINED;
-                s->resolving_funcs[1] = tramp_cap_funcs[1]; tramp_cap_funcs[1] = JS_UNDEFINED;
+                JSPromiseAll *s = ir.tramp_cap_outer;
+                ir.tramp_cap_outer = NULL; ir.tramp_cap_kind = CONT_NONE;
+                s->result_promise = ir.tramp_cap_promise; ir.tramp_cap_promise = JS_UNDEFINED;
+                s->resolving_funcs[0] = ir.tramp_cap_funcs[0]; ir.tramp_cap_funcs[0] = JS_UNDEFINED;
+                s->resolving_funcs[1] = ir.tramp_cap_funcs[1]; ir.tramp_cap_funcs[1] = JS_UNDEFINED;
                 /* 27.5.4.1 step 4's `? Get(constructor, "resolve")` — an accessor or a Proxy trap on a subclass,
                    read with JS_GetProperty from here until now. The acquire's method STAYS on the state across
                    the request: tramp_iter_getiter is an interpreter register and does not survive a suspension,
                    which is the same reason it moved onto the state for the capability Construct above. */
-                gp_obj = s->this_val; gp_atom = JS_ATOM_resolve; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                gp_outer = s; gp_outer_kind = CONT_PROMISE_ALL_RESOLVE;
+                ir.gp_obj = s->this_val; ir.gp_atom = JS_ATOM_resolve; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                ir.gp_outer = s; ir.gp_outer_kind = CONT_PROMISE_ALL_RESOLVE;
                 goto do_getprop_tramp;
             }
 
         do_promise_all_have_resolve:
             {
-                JSPromiseAll *s = (JSPromiseAll *)cont_st;
+                JSPromiseAll *s = (JSPromiseAll *)ir.cont_st;
                 /* the delivered method, or UNDEFINED when the read THREW — the abrupt arm jumps here with the
                    exception still pending, and the setup-failed branch below is the one place that handles it,
                    exactly as it already handles a non-callable `resolve`. */
                 CONT_OWN_MOVE(&s->promise_resolve, ret_val);
-                tramp_iter_getiter = CONT_OWN_TAKE(&s->acq_method);
+                ir.tramp_iter_getiter = CONT_OWN_TAKE(&s->acq_method);
                 s->values = JS_NewArray(ctx);
                 s->resolve_element_env = JS_NewArray(ctx);
                 s->elem_promises = JS_NewArray(ctx);
@@ -37584,8 +37666,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        value (resolve-not-callable-reject-with-typeerror). */
                     if (JS_IsUninitialized(rt->current_exception))
                         JS_ThrowTypeError(ctx, "Promise resolve is not a function");
-                    JS_FreeValue(ctx, tramp_iter_getiter); tramp_iter_getiter = JS_UNDEFINED;
-                    cont_st = s;
+                    JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
+                    ir.cont_st = s;
                     goto do_promise_all_settle;
                 }
                 if (s->keyed) {
@@ -37593,19 +37675,19 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        is checked HERE, after the capability and after GetPromiseResolve, because that is where
                        the proposal puts it. There is no iterator to acquire; the walk is the step machine's. */
                     s->keys = JS_NewArray(ctx);
-                    if (JS_IsException(s->keys)) { cont_st = s; goto do_promise_all_settle; }
+                    if (JS_IsException(s->keys)) { ir.cont_st = s; goto do_promise_all_settle; }
                     if (!JS_IsObject(s->acq_iterable)) {
                         JS_ThrowTypeError(ctx, "Promise.allKeyed requires an object");
-                        cont_st = s;
+                        ir.cont_st = s;
                         goto do_promise_all_settle;
                     }
                     CONT_OWN_SET(ctx, &s->src_obj, s->acq_iterable);
-                    cont_st = s;
+                    ir.cont_st = s;
                     ret_val = JS_UNINITIALIZED;
                     goto do_promise_all_step;
                 }
-                tramp_consume_iterable = s->acq_iterable;   /* borrowed from the STATE, which outlives the acquire */
-                tramp_consume_state = s; tramp_consume_kind = CONT_PROMISE_ALL;
+                ir.tramp_consume_iterable = s->acq_iterable;   /* borrowed from the STATE, which outlives the acquire */
+                ir.tramp_consume_state = s; ir.tramp_consume_kind = CONT_PROMISE_ALL;
                 goto do_consume_acquire_iterator;   /* GetIterator + its throw-rejects-the-aggregate live in the shared deliver */
             }
 
@@ -37615,9 +37697,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                sibling closures bound to its OWN aggregate. Reached from both answers the read can have — a plain
                data `then` answered in place, and one an accessor or a Proxy trap produced. */
             {
-                JSPromiseAll *pa = (JSPromiseAll *)cont_st;
+                JSPromiseAll *pa = (JSPromiseAll *)ir.cont_st;
                 JSValue pre, prj;
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 /* A sibling forked during the `then` read owes its capability, which the closures and the
                    aggregate's rejection both read: it is asked for first, and the read's answer waits for it. */
                 if (unlikely(pa->cap_owed)) {
@@ -37628,7 +37710,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     ret_val = JS_UNINITIALIZED;
                     pa->owed_entry = PA_OWED_ATTACH;
                     pa->cap_owed = 0;
-                    tramp_cap_ctor = pa->this_val; tramp_cap_outer = pa; tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
+                    ir.tramp_cap_ctor = pa->this_val; ir.tramp_cap_outer = pa; ir.tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
                     goto do_promise_cap_tramp;
                 }
                 /* 7.3.20 Invoke ( value, propertyKey [ , argList ] ) is GetV then ? Call, and 7.3.13
@@ -37643,13 +37725,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JS_FreeValue(ctx, ret_val);
                     ret_val = JS_UNINITIALIZED;
                     JS_ThrowTypeError(ctx, "then is not a function");
-                    cont_st = pa;
+                    ir.cont_st = pa;
                     goto do_promise_all_err_entry;
                 }
                 if (unlikely(js_promise_all_attach_args(ctx, pa, pa->att_index, &pre, &prj) < 0)) {
                     JS_FreeValue(ctx, ret_val);
                     ret_val = JS_UNINITIALIZED;
-                    cont_st = pa;
+                    ir.cont_st = pa;
                     goto do_promise_all_err_entry;
                 }
                 DCHECK(pa->attaching == 1,
@@ -37661,9 +37743,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 *sp++ = ret_val; ret_val = JS_UNDEFINED;                   /* the `then` method (owned) */
                 *sp++ = pre;
                 *sp++ = prj;
-                call_argv = sp - 2; call_argc = 2; tramp_first = -2; tramp_is_tail = 0;
-                call_cfirst = 0; call_cargc = -1;   /* the operands ARE the four just pushed */
-                tramp_cont_state = pa; tramp_cont_kind = CONT_PROMISE_ALL;
+                ir.call_argv = sp - 2; ir.call_argc = 2; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                ir.call_cfirst = 0; ir.call_cargc = -1;   /* the operands ARE the four just pushed */
+                ir.tramp_cont_state = pa; ir.tramp_cont_kind = CONT_PROMISE_ALL;
                 goto do_generic_callee;
             }
 
@@ -37674,10 +37756,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                return DONE, ignoring ret_val. The non-object case is enforced by js_promise_all_step, not here. A
                generator .next settles via do_generator_settle instead. */
             {
-                JSValue *cargv = sp - call_pop;
-                DCHECK(call_pop >= call_first_r, "promise-all call records operands ending below where they start");
-                for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, cargv[i]);
-                sp += call_first_r - call_pop;
+                JSValue *cargv = sp - ir.call_pop;
+                DCHECK(ir.call_pop >= ir.call_first_r, "promise-all call records operands ending below where they start");
+                for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, cargv[i]);
+                sp += ir.call_first_r - ir.call_pop;
             }
             /* fall through */
         do_promise_all_step:
@@ -37685,7 +37767,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                either wrap the next value into Promise.resolve(v).then(resolve_element) and drive the next .next(), or
                finalize (decrement remainingElementsCount; resolve with `values` when it hits 0) and yield the promise. */
             {
-                JSPromiseAll *s = (JSPromiseAll *)cont_st;   /* re-derived at do_promise_all_finalize too */
+                JSPromiseAll *s = (JSPromiseAll *)ir.cont_st;   /* re-derived at do_promise_all_finalize too */
                 int st;
                 /* THE OWED CAPABILITY COMES FIRST, before the re-attach that resolves into it. A freshly-forked
                    sibling has none: the clone could not build one, because for a subclass that Construct is the
@@ -37713,7 +37795,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 if (unlikely(s->cap_owed)) {
                     s->cap_owed = 0;
-                    tramp_cap_ctor = s->this_val; tramp_cap_outer = s; tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
+                    ir.tramp_cap_ctor = s->this_val; ir.tramp_cap_outer = s; ir.tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
                     goto do_promise_cap_tramp;
                 }
                 if (unlikely(s->reattach_pending > 0 && !s->attaching)) {
@@ -37743,7 +37825,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 do_promise_all_err_entry:
                     /* a stage OUTSIDE the step threw (the attach's `then` read, or building its closures): take
                        the step's own error path, which knows whether the iterator still owes a close. */
-                    s = (JSPromiseAll *)cont_st;
+                    s = (JSPromiseAll *)ir.cont_st;
                     st = -1;
                 }
                 if (unlikely(st < 0)) {   /* an error: reject the aggregate, yield it (do not throw out of Promise.all) */
@@ -37769,8 +37851,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             ce->saved_exc = JS_UNINITIALIZED;
                             ce->outer = s; ce->outer_kind = CONT_PROMISE_ALL;
                             s->close_then_step = 1;
-                            gp_obj = ce->iter; gp_atom = JS_ATOM_return; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                            gp_outer = ce; gp_outer_kind = CONT_ITER_CLOSE;
+                            ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                            ir.gp_outer = ce; ir.gp_outer_kind = CONT_ITER_CLOSE;
                             goto do_getprop_tramp;
                         }
                         JS_FreeValue(ctx, JS_GetException(ctx));   /* the OOM; the rejection still stands */
@@ -37794,34 +37876,34 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (st == 8) {
                     /* PerformPromiseAllKeyed step 1: promises.[[OwnPropertyKeys]](). On a Proxy that is the
                        `ownKeys` trap, so it is the one keyed entry's request like every other internal method. */
-                    gp_outer = s; gp_outer_kind = CONT_PROMISE_ALL_GET;
-                    gp_obj = s->src_obj; gp_atom = JS_ATOM_NULL;
-                    gp_op = GP_OWNKEYS; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = s; ir.gp_outer_kind = CONT_PROMISE_ALL_GET;
+                    ir.gp_obj = s->src_obj; ir.gp_atom = JS_ATOM_NULL;
+                    ir.gp_op = GP_OWNKEYS; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (st == 9 || st == 10) {
                     /* step 6.a's [[GetOwnProperty]] and step 6.b.i's Get, on the key the state holds. Both are
                        page code — a trap, or an accessor — and the atom is BORROWED by the request, which is why
                        the state owns it. */
-                    gp_outer = s; gp_outer_kind = CONT_PROMISE_ALL_GET;
-                    gp_obj = s->src_obj; gp_atom = s->cur_atom;
-                    gp_op = (st == 9) ? GP_GETOWNPROP : GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = s; ir.gp_outer_kind = CONT_PROMISE_ALL_GET;
+                    ir.gp_obj = s->src_obj; ir.gp_atom = s->cur_atom;
+                    ir.gp_op = (st == 9) ? GP_GETOWNPROP : GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (st == 7) {
                     /* the .next() RESULT's IteratorComplete / IteratorValue. */
-                    gp_outer = s; gp_outer_kind = CONT_PROMISE_ALL_GET;
-                    gp_obj = s->res_obj;
-                    gp_atom = (s->res_ph == 2) ? JS_ATOM_value : JS_ATOM_done;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = s; ir.gp_outer_kind = CONT_PROMISE_ALL_GET;
+                    ir.gp_obj = s->res_obj;
+                    ir.gp_atom = (s->res_ph == 2) ? JS_ATOM_value : JS_ATOM_done;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (st == 5) {
                     /* ATTACH, first half: `Get(next_promise, "then")`. On a subclass or a thenable that read is an
                        accessor or a Proxy trap — page code — and JS_InvokeFree did it from C. */
-                    gp_outer = s; gp_outer_kind = CONT_PROMISE_ALL_THEN;
-                    gp_obj = s->att_promise; gp_atom = JS_ATOM_then;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = s; ir.gp_outer_kind = CONT_PROMISE_ALL_THEN;
+                    ir.gp_obj = s->att_promise; ir.gp_atom = JS_ATOM_then;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (st == 6) {
@@ -37840,24 +37922,24 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     *sp++ = js_dup(s->this_val);          /* this = C */
                     *sp++ = js_dup(s->promise_resolve);   /* C.resolve */
                     *sp++ = CONT_OWN_TAKE(&s->elem_value); /* the value (owned, transferred) */
-                    call_argv = sp - 1; call_argc = 1; tramp_first = -2; tramp_is_tail = 0;
+                    ir.call_argv = sp - 1; ir.call_argc = 1; ir.tramp_first = -2; ir.tramp_is_tail = 0;
                     /* the operands ARE the three just pushed, which is what an UNSET shape states — and it has to
                        be stated, because a shape LEFT OVER from an earlier call on this frame is read instead.
                        A stale empty one popped nothing, so sp drifted by three per element and the enclosing
                        for-of read its enum_rec out of the drift. */
-                    call_cfirst = 0; call_cargc = -1;
-                    tramp_cont_state = s; tramp_cont_kind = CONT_PROMISE_ALL;
+                    ir.call_cfirst = 0; ir.call_cargc = -1;
+                    ir.tramp_cont_state = s; ir.tramp_cont_kind = CONT_PROMISE_ALL;
                     goto do_generic_callee;
                 }
                 if (st == 2) {
                 do_promise_all_finalize:
                     /* `s` is RE-DERIVED, not inherited: the close-finish arm jumps in from outside this block, so
                        the block's own local is indeterminate on that path. cont_st is what every entry sets. */
-                    s = (JSPromiseAll *)cont_st;
+                    s = (JSPromiseAll *)ir.cont_st;
                     if (unlikely(s->cap_owed)) {   /* a sibling settles before its first step asked for it */
                         s->owed_entry = PA_OWED_FINALIZE;
                         s->cap_owed = 0;
-                        tramp_cap_ctor = s->this_val; tramp_cap_outer = s; tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
+                        ir.tramp_cap_ctor = s->this_val; ir.tramp_cap_outer = s; ir.tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
                         goto do_promise_cap_tramp;
                     }
                     /* FINALIZE: call resolving_funcs[fin_is_reject](fin_arg) — the aggregate settle. A user
@@ -37872,9 +37954,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     *sp++ = JS_UNDEFINED;                 /* this */
                     *sp++ = js_dup(fn);                   /* the settle function */
                     *sp++ = CONT_OWN_TAKE(&s->fin_arg); /* the arg (owned, transferred) */
-                    call_argv = sp - 1; call_argc = 1; tramp_first = -2; tramp_is_tail = 0;
-                    call_cfirst = 0; call_cargc = -1;   /* see the element resolve above */
-                    tramp_cont_state = s; tramp_cont_kind = CONT_PROMISE_ALL;
+                    ir.call_argv = sp - 1; ir.call_argc = 1; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.call_cfirst = 0; ir.call_cargc = -1;   /* see the element resolve above */
+                    ir.tramp_cont_state = s; ir.tramp_cont_kind = CONT_PROMISE_ALL;
                     goto do_generic_callee;
                 }
                 if (st == 0) {   /* DONE: pop the ORIGINAL operands, yield the aggregate promise */
@@ -37908,10 +37990,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                ITERNEXT (OP_iterator_next, i.e. `for await`): the wrapper is at sp[-4] and the resume argument at
                sp[-1], which the promise then replaces. */
             {
-                int afs_mode = tramp_afs_mode; tramp_afs_mode = AFS_DELIVER_CALL;   /* read + reset */
+                int afs_mode = ir.tramp_afs_mode; ir.tramp_afs_mode = AFS_DELIVER_CALL;   /* read + reset */
                 int afs_close = (afs_mode == AFS_DELIVER_CLOSE);
-                int afs_iter_magic = tramp_afs_magic; tramp_afs_magic = GEN_MAGIC_NEXT;   /* read + reset (ITERCALL only) */
-                int afs_noarg = tramp_afs_noarg; tramp_afs_noarg = 0;
+                int afs_iter_magic = ir.tramp_afs_magic; ir.tramp_afs_magic = GEN_MAGIC_NEXT;   /* read + reset (ITERCALL only) */
+                int afs_noarg = ir.tramp_afs_noarg; ir.tramp_afs_noarg = 0;
                 /* 7.4.9's close OF THE WRAPPER *is* 27.1.5.2.2 %AsyncFromSyncIteratorPrototype%.return with no argument — GetMethod the sync iterator's
                    own `return`, call it, wrap the result — so it runs the ITERCALL operation and differs ONLY in
                    the delivery (its promise is never awaited). Written as its own arm it knew a GENERATOR source
@@ -37921,7 +38003,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 int afs_itercall = (afs_iter_magic != GEN_MAGIC_NEXT);
                 JSValueConst wrap = afs_close ? sp[-1]
                                   : ((afs_mode == AFS_DELIVER_ITERNEXT || afs_mode == AFS_DELIVER_ITERCALL)
-                                     ? sp[-4] : call_argv[-2]);
+                                     ? sp[-4] : ir.call_argv[-2]);
                 /* WHERE the forwarded argument lives is the only thing the entry shapes disagree about: an
                    opcode's operand slot for ITERNEXT/ITERCALL, the invocation list for a plain CALL, and nowhere
                    at all for a close. Resolve it ONCE, here, into an owned field. */
@@ -37929,7 +38011,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                      : (afs_close ? JS_UNINITIALIZED
                                         : ((afs_mode == AFS_DELIVER_ITERNEXT || afs_mode == AFS_DELIVER_ITERCALL)
                                            ? sp[-1]
-                                           : (call_argc >= 1 ? call_argv[0] : JS_UNINITIALIZED)));
+                                           : (ir.call_argc >= 1 ? ir.call_argv[0] : JS_UNINITIALIZED)));
                 JSObject *wp = JS_VALUE_GET_OBJ(wrap);
                 JSAsyncFromSyncIteratorData *ws = wp->u.async_from_sync_iterator_data;
                 JSAsyncFromSync *s = js_mallocz(ctx, sizeof(*s));
@@ -37952,16 +38034,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 CONT_OWN_SET(ctx, &s->drive_arg, afs_arg);   /* owned BEFORE the invocation list below is released */
                 /* the CALL shape is the only one reached through do_generic_callee, so it is the only one whose
                    caller can have declared a continuation; the opcode shapes own their own delivery. */
-                DCHECK(afs_mode == AFS_DELIVER_CALL || tramp_cont_kind == CONT_NONE,
+                DCHECK(afs_mode == AFS_DELIVER_CALL || ir.tramp_cont_kind == CONT_NONE,
                        "an async-from-sync opcode entry was handed a call continuation it cannot deliver");
-                s->call_outer = tramp_cont_state; s->call_outer_kind = tramp_cont_kind;
-                tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;
+                s->call_outer = ir.tramp_cont_state; s->call_outer_kind = ir.tramp_cont_kind;
+                ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
                 /* every dup the wrapper owes is taken, so an OWNED invocation list (a bound or spread spelling
                    reaching this from do_generic_callee) can go — the caller's own operands, which orig_cfirst /
                    orig_cargc name below, are what the settle pops. */
-                if (call_args_owned) {
-                    free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = NULL; call_args_owned_n = 0;
+                if (ir.call_args_owned) {
+                    free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 }
                 CONT_OWN_MOVE(&s->pending_error, JS_UNINITIALIZED);
                 s->deliver = afs_mode;
@@ -37978,7 +38060,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 TAKE_CALL_SHAPE();
                 if (afs_close) { s->orig_cfirst = -1; s->orig_cargc = 0; s->orig_is_tail = 0; }
                 else if (afs_mode == AFS_DELIVER_ITERNEXT || afs_mode == AFS_DELIVER_ITERCALL) { s->orig_cfirst = 0; s->orig_cargc = 0; s->orig_is_tail = 0; }
-                else { s->orig_cfirst = call_first_r; s->orig_cargc = call_pop; s->orig_is_tail = tramp_is_tail; }
+                else { s->orig_cfirst = ir.call_first_r; s->orig_cargc = ir.call_pop; s->orig_is_tail = ir.tramp_is_tail; }
                 if (afs_itercall) {
                     /* 27.1.5.2.2 / .2.3: .return(v) and .throw(v) do NOT reuse [[NextMethod]] — they GetMethod the SYNC
                        iterator's own `return`/`throw` first, and an ABSENT one settles without any drive at all
@@ -37989,18 +38071,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        have run a getter twice. */
                     s->res_ph = 3;
                     sf->cur_pc = pc;   /* the read can SUSPEND, so the frame must name where it continues */
-                    gp_outer = s; gp_outer_kind = CONT_AFS_GET;
-                    gp_obj = s->sync_iter;
-                    gp_atom = afs_iter_magic == GEN_MAGIC_RETURN ? JS_ATOM_return : JS_ATOM_throw;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                    gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
+                    ir.gp_outer = s; ir.gp_outer_kind = CONT_AFS_GET;
+                    ir.gp_obj = s->sync_iter;
+                    ir.gp_atom = afs_iter_magic == GEN_MAGIC_RETURN ? JS_ATOM_return : JS_ATOM_throw;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                    ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
                     goto do_getprop_tramp;
 
                 do_afs_itercall_method:
                     /* THE RESUME POINT. Every C local the entry had is gone, so the operation reads its identity
                        off the state (s->iter_magic) — the reason that field exists. `s` and `m` are re-derived
                        from the continuation the delivery hands back. */
-                    s = (JSAsyncFromSync *)cont_st;
+                    s = (JSAsyncFromSync *)ir.cont_st;
                     m = ret_val; ret_val = JS_UNDEFINED;
                     s->res_ph = 0;
                     if (JS_IsUndefined(m) || JS_IsNull(m)) {
@@ -38008,7 +38090,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (s->iter_magic == GEN_MAGIC_RETURN) {
                             ret_val = js_create_iterator_result(ctx, js_dup(s->drive_arg), true);
                             if (JS_IsException(ret_val)) goto do_afs_itercall_reject;
-                            cont_st = s;
+                            ir.cont_st = s;
                             goto do_async_from_sync_step;   /* wraps + delivers exactly like a driven result */
                         }
                         /* 27.1.5.2.3 step 8.c: IteratorClose(syncIteratorRecord, closeCompletion), THEN reject
@@ -38017,14 +38099,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            waiting machine is this one); JS_IteratorClose ran them from C, so a `return` with a
                            loop in it aborted at its back-edge. */
                         s->close_then_typeerror = 1;
-                        cont_st = s;
+                        ir.cont_st = s;
                         goto do_afs_park_close;
                     }
                     if (tramp_gen_method_magic(m, s->sync_iter) == s->iter_magic) {
                         JS_FreeValue(ctx, m);   /* the built-in: drive the generator body on the tramp */
-                        tramp_cont_state = s; tramp_cont_kind = CONT_ASYNC_FROM_SYNC; tramp_gen_cont_iter = s->sync_iter;
-                        tramp_gen_cont_arg = JS_IsUninitialized(s->drive_arg) ? JS_UNDEFINED : s->drive_arg;
-                        tramp_gen_cont_consume = 1; tramp_gen_magic = s->iter_magic;
+                        ir.tramp_cont_state = s; ir.tramp_cont_kind = CONT_ASYNC_FROM_SYNC; ir.tramp_gen_cont_iter = s->sync_iter;
+                        ir.tramp_gen_cont_arg = JS_IsUninitialized(s->drive_arg) ? JS_UNDEFINED : s->drive_arg;
+                        ir.tramp_gen_cont_consume = 1; ir.tramp_gen_magic = s->iter_magic;
                         goto do_generator_tramp;
                     }
                     /* every OTHER return/throw — a plain object's, a replaced one on a generator, a bound or
@@ -38038,13 +38120,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         sf->cur_pc = pc;
                         *sp++ = js_dup(s->sync_iter);   /* this */
                         *sp++ = m;                      /* the method, owned -> transferred to the operand */
-                        call_argv = sp; call_argc = 0; tramp_first = -2; tramp_is_tail = 0;
-                        if (!JS_IsUninitialized(s->drive_arg)) { *sp++ = js_dup(s->drive_arg); call_argc = 1; }
-                        tramp_cont_state = s; tramp_cont_kind = CONT_ASYNC_FROM_SYNC;
+                        ir.call_argv = sp; ir.call_argc = 0; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                        if (!JS_IsUninitialized(s->drive_arg)) { *sp++ = js_dup(s->drive_arg); ir.call_argc = 1; }
+                        ir.tramp_cont_state = s; ir.tramp_cont_kind = CONT_ASYNC_FROM_SYNC;
                         goto do_generic_callee;
                     }
                 do_afs_itercall_reject:
-                    cont_st = s;
+                    ir.cont_st = s;
                     goto do_async_from_sync_abrupt;   /* rejects s->promise and delivers it per s->deliver */
                 }
                 /* a .next(): the ONE .next() drive, which unwraps a wrapper, hands a helper to its own step,
@@ -38063,10 +38145,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                the result must be an Object — before the wrap. A failure REJECTS the wrapper's promise rather than
                throwing: the caller is awaiting, so an escaping throw would be the wrong completion entirely. */
             {
-                JSValue *cargv = sp - call_pop;
-                DCHECK(call_pop >= call_first_r, "async-from-sync drive records operands ending below where they start");
-                for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, cargv[i]);
-                sp += call_first_r - call_pop;
+                JSValue *cargv = sp - ir.call_pop;
+                DCHECK(ir.call_pop >= ir.call_first_r, "async-from-sync drive records operands ending below where they start");
+                for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, cargv[i]);
+                sp += ir.call_first_r - ir.call_pop;
                 if (unlikely(JS_IsException(ret_val))) goto do_async_from_sync_abrupt;
                 if (unlikely(!JS_IsObject(ret_val))) {
                     JS_FreeValue(ctx, ret_val);
@@ -38080,7 +38162,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                .next() would — value_wrapper = Promise.resolve(value); result settles via then(unwrap) — then pop the
                ORIGINAL OP_call_method operands and yield the wrapper's promise. */
             {
-                JSAsyncFromSync *s = (JSAsyncFromSync *)cont_st;
+                JSAsyncFromSync *s = (JSAsyncFromSync *)ir.cont_st;
                 JSValue giter = ret_val;
                 JSValue value;
                 int done, rcont;
@@ -38104,17 +38186,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* steps 1-2: IteratorComplete */
                     CONT_OWN_MOVE(&s->res_obj, giter);
                     s->res_ph = 1;
-                    gp_outer = s; gp_outer_kind = CONT_AFS_GET;
-                    gp_obj = s->res_obj; gp_atom = JS_ATOM_done;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = s; ir.gp_outer_kind = CONT_AFS_GET;
+                    ir.gp_obj = s->res_obj; ir.gp_atom = JS_ATOM_done;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 if (s->res_ph == 1) {
                     s->res_done = JS_ToBoolFree(ctx, giter) ? 1 : 0;
                     s->res_ph = 2;
-                    gp_outer = s; gp_outer_kind = CONT_AFS_GET;             /* steps 3-4: IteratorValue */
-                    gp_obj = s->res_obj; gp_atom = JS_ATOM_value;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                    ir.gp_outer = s; ir.gp_outer_kind = CONT_AFS_GET;             /* steps 3-4: IteratorValue */
+                    ir.gp_obj = s->res_obj; ir.gp_atom = JS_ATOM_value;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     goto do_getprop_tramp;
                 }
                 /* res_ph == 2: giter is the `value`. */
@@ -38140,12 +38222,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     ((JSStepHdr *)c_stt)->orig_cfirst = 0;
                     ((JSStepHdr *)c_stt)->orig_cargc = 0;
                     ((JSStepHdr *)c_stt)->orig_is_tail = 0;
-                    cont_st = c_stt;
+                    ir.cont_st = c_stt;
                     ret_val = JS_UNDEFINED;
                     goto do_step_step;
                 }
             async_from_sync_reject:
-                cont_st = s;
+                ir.cont_st = s;
                 goto do_async_from_sync_abrupt;
             }
 
@@ -38166,7 +38248,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                itercall resume) already derived its state exactly this way, and the site that jumps here sets
                cont_st for that purpose in the same statement. */
             {
-                JSAsyncFromSync *s = (JSAsyncFromSync *)cont_st;
+                JSAsyncFromSync *s = (JSAsyncFromSync *)ir.cont_st;
                 JSValue r;
                 int cfirst, cargc; uint8_t itail, deliver;
                 void *couter; uint8_t cok;
@@ -38200,8 +38282,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             do_afs_call_outer:
                 /* the wrapper's method was called BY a machine or sequence: its promise is that call's result
                    and the operand drop belongs to that delivery, exactly as a returned heap frame's does. */
-                call_first_r = cfirst; call_pop = cargc;
-                cont_st = couter; ret_val = r;
+                ir.call_first_r = cfirst; ir.call_pop = cargc;
+                ir.cont_st = couter; ret_val = r;
                 if (cok == CONT_ITER_CLOSE_CALL) goto do_iter_close_deliver;
                 /* a STEP MACHINE called the wrapper's method — Array.fromAsync drives the async-from-sync
                    record's `next` exactly as the spec's loop does, so the wrapper's promise is that CALL
@@ -38217,7 +38299,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* one of the wrapper's two result reads threw. Release what the unpack was holding, then take the
                same rejection path the deliver's own abrupt does. */
             {
-                JSAsyncFromSync *s = (JSAsyncFromSync *)cont_st;
+                JSAsyncFromSync *s = (JSAsyncFromSync *)ir.cont_st;
                 CONT_OWN_CLEAR(ctx, &s->res_obj);
                 s->res_ph = 0; s->res_done = 0;
                 goto do_async_from_sync_abrupt;
@@ -38229,7 +38311,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                close's saved completion, and name this machine as the one waiting. do_iter_close_finish restores
                that exception, discards whatever the close itself produced, and lands on the reject below. */
             {
-                JSAsyncFromSync *s = (JSAsyncFromSync *)cont_st;
+                JSAsyncFromSync *s = (JSAsyncFromSync *)ir.cont_st;
                 JSIterClose *ce = js_malloc(ctx, sizeof(*ce));
                 DCHECK(JS_HasException(ctx) || s->close_then_typeerror,
                        "an async-from-sync close was parked with neither a completion to preserve nor a "
@@ -38241,8 +38323,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ce->saved_exc = rt->current_exception;
                 rt->current_exception = JS_UNINITIALIZED;
                 ce->outer = s; ce->outer_kind = CONT_ASYNC_FROM_SYNC;
-                gp_obj = ce->iter; gp_atom = JS_ATOM_return; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                gp_outer = ce; gp_outer_kind = CONT_ITER_CLOSE;
+                ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                ir.gp_outer = ce; ir.gp_outer_kind = CONT_ITER_CLOSE;
                 goto do_getprop_tramp;
             }
 
@@ -38254,7 +38336,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                exactly that: the sync generator propagates, and the wrapper must REJECT its promise, never let the
                throw escape. The reject is a built-in resolving function, so it runs no user JS. */
             {
-                JSAsyncFromSync *s = (JSAsyncFromSync *)cont_st;
+                JSAsyncFromSync *s = (JSAsyncFromSync *)ir.cont_st;
                 JSValue err = JS_GetException(ctx), rr2, r;
                 (void)0;
                 int cfirst = s->orig_cfirst, cargc = s->orig_cargc; uint8_t itail = s->orig_is_tail, deliver = s->deliver;
@@ -38266,8 +38348,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 js_async_from_sync_free(ctx, s);
                 if (cok != CONT_NONE) {
                     /* the REJECTED promise is still the call's result — the wrapper never throws to its caller. */
-                    call_first_r = cfirst; call_pop = cargc;
-                    cont_st = couter; ret_val = r;
+                    ir.call_first_r = cfirst; ir.call_pop = cargc;
+                    ir.cont_st = couter; ret_val = r;
                     if (cok == CONT_ITER_CLOSE_CALL) goto do_iter_close_deliver;
                     /* a STEP MACHINE called the wrapper's method — Array.fromAsync drives the async-from-sync
                        record's `next` exactly as the spec's loop does, so the wrapper's promise is that CALL
@@ -38299,37 +38381,37 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    a call site remembered to set: `for (x of {next: h.next.bind(h)})` failed the opcode's own
                    helper recognizer, reached here through the convergence point with the mode register unset, and
                    drove in DIRECT mode under a for-of continuation. The register is gone with that recognizer. */
-                uint8_t ith_mode = (tramp_cont_kind == CONT_FOROF_NEXT)   ? ITH_FOROF
-                                 : (tramp_cont_kind == CONT_ITER_NEXT_OP) ? ITH_ITERNEXT
+                uint8_t ith_mode = (ir.tramp_cont_kind == CONT_FOROF_NEXT)   ? ITH_FOROF
+                                 : (ir.tramp_cont_kind == CONT_ITER_NEXT_OP) ? ITH_ITERNEXT
                                                                           : ITH_DIRECT;
-                int ith_off = (ith_mode == ITH_FOROF) ? tramp_cont_forof : 0;
+                int ith_off = (ith_mode == ITH_FOROF) ? ir.tramp_cont_forof : 0;
                 /* the receiver is at call_argv[-2] because the ONE question that routes here already required
                    the method shape — a plain `[f, args]` call has no receiver and cannot be a helper .next(). */
-                DCHECK(JS_VALUE_GET_TAG(call_argv[-2]) == JS_TAG_OBJECT
-                       && JS_VALUE_GET_OBJ(call_argv[-2])->class_id == JS_CLASS_ITERATOR_HELPER
-                       && JS_VALUE_GET_OBJ(call_argv[-2])->u.iterator_helper_data != NULL,
+                DCHECK(JS_VALUE_GET_TAG(ir.call_argv[-2]) == JS_TAG_OBJECT
+                       && JS_VALUE_GET_OBJ(ir.call_argv[-2])->class_id == JS_CLASS_ITERATOR_HELPER
+                       && JS_VALUE_GET_OBJ(ir.call_argv[-2])->u.iterator_helper_data != NULL,
                        "the iterator-helper drive was entered with a receiver that is not a live helper");
-                JSObject *hp = JS_VALUE_GET_OBJ(call_argv[-2]);
+                JSObject *hp = JS_VALUE_GET_OBJ(ir.call_argv[-2]);
                 JSIteratorHelperData *it = hp->u.iterator_helper_data;
                 DCHECK(ith_mode != ITH_FOROF || ith_off <= -3,
                        "a for-of helper drive carries no enum_rec offset");
-                tramp_cont_forof = 0; tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;
+                ir.tramp_cont_forof = 0; ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
                 it->executing = 1;
                 it->resume_pc = ITHP_START;
                 it->drive_mode = ith_mode;
                 it->forof_off = ith_off;
                 TAKE_CALL_SHAPE();
-                it->orig_cfirst = call_first_r; it->orig_cargc = call_pop;
-                it->orig_is_tail = tramp_is_tail;
+                it->orig_cfirst = ir.call_first_r; it->orig_cargc = ir.call_pop;
+                it->orig_is_tail = ir.tramp_is_tail;
                 /* The .next() ARGUMENT is discarded by 27.1.2.1.1 (a helper's next takes none), so a reshaped call's
                    OWNED list has nothing left to hand over and is released here — the same point do_tramp_call
                    releases its own once the frame has dup'd out of it. Only the caller's STACK operands outlive
                    this, and the shape above is what drops them. */
-                if (call_args_owned) {
-                    free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = NULL; call_args_owned_n = 0;
+                if (ir.call_args_owned) {
+                    free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 }
-                cont_st = it;
+                ir.cont_st = it;
                 ret_val = JS_UNINITIALIZED;
                 goto do_iter_helper_step;
             }
@@ -38340,18 +38422,18 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                machine), and the same reason it is one label. ret_val may be an EXCEPTION: the step's own abrupt
                path owns it, so it is delivered rather than intercepted. */
             {
-                JSValue *cargv = sp - call_pop;
-                int drive = ((JSIteratorHelperData *)cont_st)->drive_pending;
-                ((JSIteratorHelperData *)cont_st)->drive_pending = 0;
-                DCHECK(call_pop >= call_first_r, "helper call records operands ending below where they start");
-                for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, cargv[i]);
-                sp += call_first_r - call_pop;   /* drop [this, next] or [this, func, value, index] */
+                JSValue *cargv = sp - ir.call_pop;
+                int drive = ((JSIteratorHelperData *)ir.cont_st)->drive_pending;
+                ((JSIteratorHelperData *)ir.cont_st)->drive_pending = 0;
+                DCHECK(ir.call_pop >= ir.call_first_r, "helper call records operands ending below where they start");
+                for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, cargv[i]);
+                sp += ir.call_first_r - ir.call_pop;   /* drop [this, next] or [this, func, value, index] */
                 if (drive && !JS_IsException(ret_val) && !JS_IsObject(ret_val)) {
                     JS_FreeValue(ctx, ret_val); ret_val = JS_UNINITIALIZED;
-                    ((JSIteratorHelperData *)cont_st)->executing = 0;
+                    ((JSIteratorHelperData *)ir.cont_st)->executing = 0;
                     /* the helper is abrupt, so its consumer can never be re-entered — the same obligation the
                        step's own <0 and the callback frame's unwind carry. */
-                    js_iter_helper_drop_consumer(ctx, (JSIteratorHelperData *)cont_st);
+                    js_iter_helper_drop_consumer(ctx, (JSIteratorHelperData *)ir.cont_st);
                     JS_ThrowTypeError(ctx, "iterator result not an object");
                     goto exception;
                 }
@@ -38363,7 +38445,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                suspend/resumes, the settle re-enters here); a PLAIN source .next() (C or short bytecode — does not
                suspend) is called in-loop. There is no C entry to fall back to: the drive is the implementation. */
             {
-                JSIteratorHelperData *it = (JSIteratorHelperData *)cont_st;
+                JSIteratorHelperData *it = (JSIteratorHelperData *)ir.cont_st;
                 for (;;) {
                     JSValue out;
                     int st = js_iter_helper_step(ctx, it, ret_val, &out);
@@ -38382,8 +38464,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         *sp++ = js_dup(it->func);             /* callee */
                         *sp++ = js_dup(it->cb_value);         /* arg0: value */
                         *sp++ = js_int64(it->count++);        /* arg1: index */
-                        call_argv = sp - 2; call_argc = 2; tramp_first = -2; tramp_is_tail = 0;
-                        tramp_cont_state = it; tramp_cont_kind = CONT_ITER_HELPER;
+                        ir.call_argv = sp - 2; ir.call_argc = 2; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                        ir.tramp_cont_state = it; ir.tramp_cont_kind = CONT_ITER_HELPER;
                         /* the split is the FRAME KIND, not whether to suspend — a bytecode body gets a heap frame
                            and every other kind goes to the one convergence point, which delivers this
                            continuation. `.map(Math.abs)` is a STEP MACHINE and reached its C entry here. */
@@ -38396,10 +38478,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         DCHECK(it->read_atom == JS_ATOM_done || it->read_atom == JS_ATOM_value
                                || it->read_atom == JS_ATOM_next || it->read_atom == JS_ATOM_Symbol_iterator,
                                "an iterator-helper read request named no property");
-                        gp_outer = it; gp_outer_kind = CONT_ITER_HELPER_GET;
-                        gp_obj = it->res_obj;
-                        gp_atom = it->read_atom;
-                        gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                        ir.gp_outer = it; ir.gp_outer_kind = CONT_ITER_HELPER_GET;
+                        ir.gp_obj = it->res_obj;
+                        ir.gp_atom = it->read_atom;
+                        ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                         goto do_getprop_tramp;
                     }
                     if (st == 7) {   /* CALL a METHOD held on the state: flatMap's GetIteratorFlattenable step 5.b,
@@ -38413,8 +38495,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         *sp++ = it->inner;        /* sp[-2] = this (the mapped object) */
                         *sp++ = it->inner_next;   /* sp[-1] = the @@iterator method */
                         it->inner = JS_UNDEFINED; it->inner_next = JS_UNDEFINED;
-                        call_argv = sp; call_argc = 0; tramp_first = -2; tramp_is_tail = 0;
-                        tramp_cont_state = it; tramp_cont_kind = CONT_ITER_HELPER;
+                        ir.call_argv = sp; ir.call_argc = 0; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                        ir.tramp_cont_state = it; ir.tramp_cont_kind = CONT_ITER_HELPER;
                         goto do_generic_callee;
                     }
                     if (st == 0) {   /* DONE: deliver `out` per drive_mode */
@@ -38427,7 +38509,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             it->consumer = NULL;
                             ret_val = out;
                             if (ck == CONT_ITER_HELPER) { it = (JSIteratorHelperData *)cons; continue; }
-                            cont_st = cons;
+                            ir.cont_st = cons;
                             if (ck == CONT_ITER_CONSUME) goto do_iter_consume_step;
                             if (ck == CONT_PROMISE_ALL) goto do_promise_all_step;
                             if (ck == CONT_ASYNC_FROM_SYNC) goto do_async_from_sync_step;
@@ -38459,8 +38541,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                    delivery — with the mode that places the pair for a loop whose enum_rec this
                                    drive did not close. */
                                 ret_val = out;
-                                forof_unpack_off = hfof;
-                                forof_unpack_mode = FOU_YIELD_STAR;
+                                ir.forof_unpack_off = hfof;
+                                ir.forof_unpack_mode = FOU_YIELD_STAR;
                                 goto do_forof_unpack;
                             }
                             /* OP_iterator_next protocol: the {value,done} object REPLACES the resume argument at
@@ -38487,8 +38569,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         hce->iter = js_dup(it->obj);
                         hce->saved_exc = JS_UNINITIALIZED;   /* a NORMAL completion: the close's own throw propagates */
                         hce->outer = it; hce->outer_kind = CONT_ITER_HELPER;
-                        gp_obj = hce->iter; gp_atom = JS_ATOM_return; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                        gp_outer = hce; gp_outer_kind = CONT_ITER_CLOSE;
+                        ir.gp_obj = hce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_outer = hce; ir.gp_outer_kind = CONT_ITER_CLOSE;
                         goto do_getprop_tramp;
                     }
                     JSValueConst drive_obj  = it->drive_inner ? it->inner : it->obj;
@@ -38506,8 +38588,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                completion. At OP_await / return / exception (do_async_settle) the body settles its promise, this
                frame pops, and the promise becomes the caller's synchronous result. */
             {
-                bool aapply = (tramp_apply_argv != NULL);
-                JSValueConst afunc = aapply ? tramp_apply_func : call_argv[-1];
+                bool aapply = (ir.tramp_apply_argv != NULL);
+                JSValueConst afunc = aapply ? ir.tramp_apply_func : ir.call_argv[-1];
                 JSAsyncFunctionData *as;
                 JSValue aprom;
                 TrampFrame *atf;
@@ -38525,9 +38607,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (unlikely(JS_IsException(aprom))) { js_async_function_free(rt, as); goto exception; }
                 {
                     int ainit = async_func_init(ctx, &as->func_state, afunc,
-                                                aapply ? tramp_apply_this : ((tramp_first == -2) ? call_argv[-2] : JS_UNDEFINED),
-                                                aapply ? (int)tramp_apply_argc : call_argc,
-                                                aapply ? vc(tramp_apply_argv) : vc(call_argv));
+                                                aapply ? ir.tramp_apply_this : ((ir.tramp_first == -2) ? ir.call_argv[-2] : JS_UNDEFINED),
+                                                aapply ? (int)ir.tramp_apply_argc : ir.call_argc,
+                                                aapply ? vc(ir.tramp_apply_argv) : vc(ir.call_argv));
                     if (aapply) TRAMP_APPLY_RELEASE();
                     if (ainit) { JS_FreeValue(ctx, aprom); js_async_function_free(rt, as); goto exception; }
                 }
@@ -38585,15 +38667,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSValue *acargv;
                     TAKE_CALL_SHAPE();
                     CREATE_RELEASE_OPERANDS();
-                    acargv = sp - call_pop;
-                    for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, acargv[i]);
-                    atf->caller_sp = acargv + call_first_r;
+                    acargv = sp - ir.call_pop;
+                    for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, acargv[i]);
+                    atf->caller_sp = acargv + ir.call_first_r;
                 }
                 /* the operands are gone and caller_sp stands below them, so the shape this frame owes its caller
                    is EMPTY — the -1 that stood here said "pop one more", which nothing read while the promise was
                    only ever pushed, and became a live lie the moment the settle could route through the shared
                    delivery. */
-                atf->call_first = 0; atf->call_argc = 0; atf->is_tail = tramp_is_tail;
+                atf->call_first = 0; atf->call_argc = 0; atf->is_tail = ir.tramp_is_tail;
                 /* ADOPT the requester, exactly as do_tramp_call and both coroutine creates do. Dropping it meant
                    an async callee invoked BY A MACHINE — `[1,2].map(async x => x)`, `arr.sort(async cmp)`,
                    Promise.try(asyncFn) — silently lost the continuation waiting on it: the machine's state was
@@ -38601,9 +38683,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    expecting a value, which walked sp off the frame (segfault). An async function is a callee like
                    any other; its result just happens to be a promise. */
                 atf->async_data = as; atf->async_promise = aprom; atf->gen_data = NULL;
-                atf->cont_state = tramp_cont_state; atf->cont_kind = tramp_cont_kind;
-                tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;
-                atf->forof_off = tramp_cont_forof; tramp_cont_forof = 0;
+                atf->cont_state = ir.tramp_cont_state; atf->cont_kind = ir.tramp_cont_kind;
+                ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
+                atf->forof_off = ir.tramp_cont_forof; ir.tramp_cont_forof = 0;
                 atf->b = NULL; atf->local_buf = NULL; atf->local_slots = 0;   /* async frame owns its buffers via as->func_state */
                 /* enter the async body frame (mirror the generator-resume entry; gen_state stays the base) */
                 asf = &as->func_state.frame;
@@ -38649,15 +38731,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    internal, so no page can spell them that way today — which is exactly why the arm would rot
                    unnoticed: without it those reshape sites fall to the async-GENERATOR create, and that arm's
                    DCHECK compiles out in release. */
-                bool r_apply = (tramp_apply_argv != NULL);
-                JSValueConst rfunc = r_apply ? tramp_apply_func : call_argv[-1];
+                bool r_apply = (ir.tramp_apply_argv != NULL);
+                JSValueConst rfunc = r_apply ? ir.tramp_apply_func : ir.call_argv[-1];
                 JSObject *rp = JS_VALUE_GET_OBJ(rfunc);
                 /* WHICH COMPLETION IT CARRIES is the closure's identity: §27.10.5.3 steps 3 and 5 build two, one
                    per completion kind, and js_async_function_resolve_one mints them as the adjacent class pair. */
                 bool r_reject = (rp->class_id != JS_CLASS_ASYNC_FUNCTION_RESOLVE);
                 /* the resumption value, taken BEFORE the vector that may hold it is released */
-                JSValue rarg = r_apply ? ((tramp_apply_argc > 0) ? js_dup(tramp_apply_argv[0]) : JS_UNDEFINED)
-                                       : ((call_argc > 0) ? js_dup(call_argv[0]) : JS_UNDEFINED);
+                JSValue rarg = r_apply ? ((ir.tramp_apply_argc > 0) ? js_dup(ir.tramp_apply_argv[0]) : JS_UNDEFINED)
+                                       : ((ir.call_argc > 0) ? js_dup(ir.call_argv[0]) : JS_UNDEFINED);
                 JSAsyncFunctionData *as;
                 TrampFrame *atf;
                 JSStackFrame *asf;
@@ -38786,11 +38868,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSValue *acargv;
                     TAKE_CALL_SHAPE();
                     CREATE_RELEASE_OPERANDS();
-                    acargv = sp - call_pop;
-                    for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, acargv[i]);
-                    atf->caller_sp = acargv + call_first_r;
+                    acargv = sp - ir.call_pop;
+                    for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, acargv[i]);
+                    atf->caller_sp = acargv + ir.call_first_r;
                 }
-                atf->call_first = 0; atf->call_argc = 0; atf->is_tail = tramp_is_tail;
+                atf->call_first = 0; atf->call_argc = 0; atf->is_tail = ir.tramp_is_tail;
                 /* THE CONTINUATION OWES ITS CALLER `undefined`, AND THAT IS A SPEC STEP RATHER THAN AN OMISSION:
                    §27.10.5.3 steps 3.c and 5.c are "Return NormalCompletion(undefined)", and its NOTE says the
                    Completion Record RunSuspendedContext returns is intentionally ignored. do_async_settle places
@@ -38798,9 +38880,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    it is also how every reader downstream tells a RESUME frame from a CREATE frame, whose
                    async_promise is the promise object the call evaluated to. */
                 atf->async_data = as; atf->async_promise = JS_UNDEFINED; atf->gen_data = NULL;
-                atf->cont_state = tramp_cont_state; atf->cont_kind = tramp_cont_kind;
-                tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;
-                atf->forof_off = tramp_cont_forof; tramp_cont_forof = 0;
+                atf->cont_state = ir.tramp_cont_state; atf->cont_kind = ir.tramp_cont_kind;
+                ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
+                atf->forof_off = ir.tramp_cont_forof; ir.tramp_cont_forof = 0;
                 atf->b = NULL; atf->local_buf = NULL; atf->local_slots = 0;   /* the state owns the buffers */
                 /* enter the suspended body — byte-identically do_async_tramp_call's entry, because a resume and
                    a create differ in where cur_pc points and in nothing else. */
@@ -38929,7 +39011,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     ((JSStepHdr *)aw_stt)->orig_cfirst = 0;
                     ((JSStepHdr *)aw_stt)->orig_cargc = 0;
                     ((JSStepHdr *)aw_stt)->orig_is_tail = 0;
-                    cont_st = aw_stt;
+                    ir.cont_st = aw_stt;
                     ret_val = JS_UNDEFINED;
                     goto do_step_step;
                 do_async_await_fail:
@@ -38960,16 +39042,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     *sp++ = JS_UNDEFINED;    /* this */
                     *sp++ = asf.func;        /* the resolving function (owned, transferred) */
                     *sp++ = asf.value;       /* the value (owned, transferred) */
-                    call_argv = sp - 1; call_argc = 1; tramp_first = -2; tramp_is_tail = 0;
-                    tramp_cont_state = ass; tramp_cont_kind = CONT_ASYNC_SETTLE;
+                    ir.call_argv = sp - 1; ir.call_argc = 1; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.tramp_cont_state = ass; ir.tramp_cont_kind = CONT_ASYNC_SETTLE;
                     goto do_generic_callee;
                 }
                 if (ack != CONT_NONE) {
                     /* requested BY A MACHINE: the promise is that call's RESULT, so it goes to the ONE delivery a
                        returning bytecode callback uses — empty operand shape, because this settle already dropped
                        the call's operands and restored the caller's sp. */
-                    dlv_cs = acs; dlv_ck = ack;
-                    dlv_cfirst = acf; dlv_cargc = acp; dlv_itail = 0; dlv_forof = afof;
+                    ir.dlv_cs = acs; ir.dlv_ck = ack;
+                    ir.dlv_cfirst = acf; ir.dlv_cargc = acp; ir.dlv_itail = 0; ir.dlv_forof = afof;
                     ret_val = aprom;
                     goto do_cont_deliver;
                 }
@@ -38983,17 +39065,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                exactly as the settle-free path above does. `sp` is already back where the async frame left it —
                the settle call's own operands were dropped by whichever delivery got here. */
             {
-                JSAsyncSettle *ass = cont_st;
+                JSAsyncSettle *ass = ir.cont_st;
                 JSValue aprom = ass->promise;
                 void *acs = ass->cont; uint8_t ack = ass->cont_kind;
                 int acf = ass->cfirst, acp = ass->cargc, afof = ass->forof;
                 uint8_t aitail = ass->is_tail;
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 js_free_rt(rt, ass);
                 JS_FreeValue(ctx, ret_val);
                 if (ack != CONT_NONE) {
-                    dlv_cs = acs; dlv_ck = ack;
-                    dlv_cfirst = acf; dlv_cargc = acp; dlv_itail = 0; dlv_forof = afof;
+                    ir.dlv_cs = acs; ir.dlv_ck = ack;
+                    ir.dlv_cfirst = acf; ir.dlv_cargc = acp; ir.dlv_itail = 0; ir.dlv_forof = afof;
                     ret_val = aprom;
                     goto do_cont_deliver;
                 }
@@ -39008,21 +39090,21 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                C-recursing async_func_resume; OP_yield / OP_return_async / exception -> do_generator_settle. The
                receiver + method + args sit on the caller stack at [call_argv-2 .. call_argv+call_argc). */
             {
-                bool iternext = tramp_gen_iternext; tramp_gen_iternext = 0;   /* OP_iterator_next drive (yield-star + destructuring) */
-                bool close = tramp_gen_close; tramp_gen_close = 0;            /* OP_iterator_close drive (.return()) */
-                bool close_exc = tramp_gen_close_exc; tramp_gen_close_exc = 0; /* close mid-exception-unwind */
-                bool cont_consume = tramp_gen_cont_consume; tramp_gen_cont_consume = 0;   /* consumer drive (Array.from / Promise.all): state carries the generator, settle re-enters the step */
-                void *cc_state = cont_consume ? tramp_cont_state : NULL;   /* the consumer state (JSIterConsume or JSPromiseAll) */
-                uint8_t cc_kind = cont_consume ? tramp_cont_kind : CONT_NONE;   /* CONT_ITER_CONSUME / CONT_PROMISE_ALL */
-                JSValueConst cc_iter = cont_consume ? tramp_gen_cont_iter : JS_UNDEFINED;   /* the generator to drive (from the step) */
-                JSValueConst cc_arg = cont_consume ? tramp_gen_cont_arg : JS_UNDEFINED;   /* the resume arg forwarded to gen.next(v) (async-from-sync .next(v)) */
-                tramp_gen_cont_arg = JS_UNDEFINED;   /* reset so it never leaks to the next consumer drive (Array.from/Promise.all forward no arg) */
+                bool iternext = ir.tramp_gen_iternext; ir.tramp_gen_iternext = 0;   /* OP_iterator_next drive (yield-star + destructuring) */
+                bool close = ir.tramp_gen_close; ir.tramp_gen_close = 0;            /* OP_iterator_close drive (.return()) */
+                bool close_exc = ir.tramp_gen_close_exc; ir.tramp_gen_close_exc = 0; /* close mid-exception-unwind */
+                bool cont_consume = ir.tramp_gen_cont_consume; ir.tramp_gen_cont_consume = 0;   /* consumer drive (Array.from / Promise.all): state carries the generator, settle re-enters the step */
+                void *cc_state = cont_consume ? ir.tramp_cont_state : NULL;   /* the consumer state (JSIterConsume or JSPromiseAll) */
+                uint8_t cc_kind = cont_consume ? ir.tramp_cont_kind : CONT_NONE;   /* CONT_ITER_CONSUME / CONT_PROMISE_ALL */
+                JSValueConst cc_iter = cont_consume ? ir.tramp_gen_cont_iter : JS_UNDEFINED;   /* the generator to drive (from the step) */
+                JSValueConst cc_arg = cont_consume ? ir.tramp_gen_cont_arg : JS_UNDEFINED;   /* the resume arg forwarded to gen.next(v) (async-from-sync .next(v)) */
+                ir.tramp_gen_cont_arg = JS_UNDEFINED;   /* reset so it never leaks to the next consumer drive (Array.from/Promise.all forward no arg) */
                 /* A DIRECT drive is an ordinary CALL, so its caller may have declared a continuation — 7.4.9's
                    close does (CONT_ITER_CLOSE_CALL). Dropping it pushed the generator's result as a bare operand
                    and left the close unfinished; that is the same seam the step machines carry as h->outer. */
-                void *gd_cont = cont_consume ? NULL : tramp_cont_state;
-                uint8_t gd_ck = cont_consume ? CONT_NONE : tramp_cont_kind;
-                tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;   /* consumed into the cc_ and gd_ locals plus the frame's cont fields; never leak onto an inner call the generator body makes (else its do_return misdispatches) */
+                void *gd_cont = cont_consume ? NULL : ir.tramp_cont_state;
+                uint8_t gd_ck = cont_consume ? CONT_NONE : ir.tramp_cont_kind;
+                ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;   /* consumed into the cc_ and gd_ locals plus the frame's cont fields; never leak onto an inner call the generator body makes (else its do_return misdispatches) */
                 JSValue close_exc_e = JS_UNINITIALIZED;   /* the saved in-flight exception (close_exc only) */
                 if (close_exc) { close_exc_e = rt->current_exception; rt->current_exception = JS_UNINITIALIZED; }
                 /* A for-of drive is one whose CALLER declared CONT_FOROF_NEXT — the same continuation every
@@ -39033,17 +39115,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    continuation and the loop silently produced NOTHING. The kind cannot go missing the way the
                    register could: it is what the call already carries. */
                 bool forof = (gd_ck == CONT_FOROF_NEXT);
-                int fofoff = forof ? tramp_cont_forof : 0;
-                if (forof) { tramp_cont_forof = 0; gd_cont = NULL; gd_ck = CONT_NONE; }
+                int fofoff = forof ? ir.tramp_cont_forof : 0;
+                if (forof) { ir.tramp_cont_forof = 0; gd_cont = NULL; gd_ck = CONT_NONE; }
                 DCHECK(!forof || fofoff <= -3, "a for-of generator drive carries no enum_rec offset");
-                JSValueConst close_slot = tramp_gen_close_slot_gen; tramp_gen_close_slot_gen = JS_UNINITIALIZED;   /* read+reset */
+                JSValueConst close_slot = ir.tramp_gen_close_slot_gen; ir.tramp_gen_close_slot_gen = JS_UNINITIALIZED;   /* read+reset */
                 bool close_from_slot = !JS_IsUninitialized(close_slot);   /* IfAbruptCloseIterator deferral: generator NOT on the stack */
-                JSValue close_deliver = tramp_gen_close_deliver; tramp_gen_close_deliver = JS_UNINITIALIZED;   /* helper .return(): {value,done:true} to PUSH after the close (owned), instead of discarding */
+                JSValue close_deliver = ir.tramp_gen_close_deliver; ir.tramp_gen_close_deliver = JS_UNINITIALIZED;   /* helper .return(): {value,done:true} to PUSH after the close (owned), instead of discarding */
                 /* close: generator iterator at sp[-1] (or from close_slot when a C deferral), .return() with no arg,
                    result discarded. iternext: iterator at sp[-4], resume arg at sp[-1]. for-of: iterator at sp[fofoff].
                    cont-consume: generator in the state. direct: receiver at call_argv[-2]. */
                 JSValueConst gthis = cont_consume ? cc_iter
-                                   : (close ? (close_from_slot ? close_slot : sp[-1]) : (iternext ? sp[-4] : call_argv[-2]));
+                                   : (close ? (close_from_slot ? close_slot : sp[-1]) : (iternext ? sp[-4] : ir.call_argv[-2]));
                 /* Every route here must have established the receiver IS a live generator — this reads the
                    generator_data union member unconditionally, so a non-generator yields a garbage pointer and
                    crashes thousands of lines away as a UAF (0xbaadf00d cur_sp) with nothing naming the caller.
@@ -39054,11 +39136,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        "do_generator_tramp entered with a receiver that is not a live generator — the route that "
                        "set tramp_gen_* must dispatch a non-generator .next() through do_tramp_call instead");
                 JSGeneratorData *gs = JS_VALUE_GET_OBJ(gthis)->u.generator_data;
-                int gmagic = tramp_gen_magic;
+                int gmagic = ir.tramp_gen_magic;
                 JSValueConst garg = (close || iternext) ? (iternext ? sp[-1] : JS_UNDEFINED)
                                   : (forof ? JS_UNDEFINED
                                   : (cont_consume ? cc_arg   /* async-from-sync .next(v) forwards v; Array.from/Promise.all = UNDEFINED */
-                                  : ((call_argc >= 1) ? call_argv[0] : JS_UNDEFINED)));
+                                  : ((ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED)));
                 /* The DIRECT drive is the only mode whose operands are a CALL SHAPE, and that shape is not
                    always [this, f, args] on the caller's stack: a bound/proxied `g.next` and 7.4.9's unwind close
                    hand over an OWNED invocation list and declare the caller's stack untouched. Consuming the shape
@@ -39077,9 +39159,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 int gen_cfirst = 0, gen_cpop = 0;
                 if (gen_shaped) {
                     TAKE_CALL_SHAPE();
-                    gen_cfirst = call_first_r; gen_cpop = call_pop;
-                    gen_owned = call_args_owned; gen_owned_n = call_args_owned_n;
-                    call_args_owned = NULL; call_args_owned_n = 0;
+                    gen_cfirst = ir.call_first_r; gen_cpop = ir.call_pop;
+                    gen_owned = ir.call_args_owned; gen_owned_n = ir.call_args_owned_n;
+                    ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 }
                 JSStackFrame *gsf = &gs->func_state.frame;
                 TrampFrame *gtf; JSObject *gfp; JSFunctionBytecode *gb;
@@ -39136,12 +39218,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (gd_ck == CONT_ITER_CLOSE_CALL) {
                             DCHECK(!JS_IsUninitialized(close_deliver),
                                    "a 7.4.9 close of a generator carries no result to deliver");
-                            call_first_r = 0; call_pop = 0;
-                            cont_st = gd_cont; ret_val = close_deliver;
+                            ir.call_first_r = 0; ir.call_pop = 0;
+                            ir.cont_st = gd_cont; ret_val = close_deliver;
                             goto do_iter_close_deliver;
                         }
                         if (!JS_IsUninitialized(close_deliver)) {   /* helper .return(): the {value,done:true} result */
-                            if (tramp_is_tail) { ret_val = close_deliver; goto do_return; }
+                            if (ir.tramp_is_tail) { ret_val = close_deliver; goto do_return; }
                             *sp++ = close_deliver;
                         }
                         BREAK;
@@ -39157,7 +39239,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (do_throw) { JS_FreeValue(ctx, gv); JS_Throw(ctx, thr); goto exception; }
                         giter = js_create_iterator_result(ctx, gv, true);
                         if (JS_IsException(giter)) goto exception;
-                        cont_st = cc_state;
+                        ir.cont_st = cc_state;
                         ret_val = giter;
                         if (cc_kind == CONT_PROMISE_ALL) goto do_promise_all_step;
                         if (cc_kind == CONT_ASYNC_FROM_SYNC) goto do_async_from_sync_step;
@@ -39188,13 +39270,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* a completed generator reached through a call that declared a continuation (7.4.9's
                            close of an exhausted generator): its operands are already dropped, so the shape is
                            empty and the result goes to that delivery, not onto the stack. */
-                        call_first_r = 0; call_pop = 0;
-                        cont_st = gd_cont; ret_val = giter;
+                        ir.call_first_r = 0; ir.call_pop = 0;
+                        ir.cont_st = gd_cont; ret_val = giter;
                         if (gd_ck == CONT_ITER_CLOSE_CALL) goto do_iter_close_deliver;
                         DFAIL("a completed generator carried a continuation kind this delivery does not route");
                         goto exception;
                     }
-                    if (tramp_is_tail) { ret_val = giter; goto do_return; }   /* `return g.next()` on a completed gen: result IS the return value */
+                    if (ir.tramp_is_tail) { ret_val = giter; goto do_return; }   /* `return g.next()` on a completed gen: result IS the return value */
                     *sp++ = giter;
                     BREAK;
                 }
@@ -39278,7 +39360,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* `return h.return(v)` — a helper's close in TAIL position. The close mode uses is_tail for the
                    MODE, so tail-ness rides gen_tailcall exactly as it does for a direct drive; without it the
                    settle pushed the result onto a frame that had already returned. */
-                gtf->gen_tailcall = ((gtf->is_tail == 0 || gtf->is_tail == 3) && !cont_consume) ? tramp_is_tail : 0;
+                gtf->gen_tailcall = ((gtf->is_tail == 0 || gtf->is_tail == 3) && !cont_consume) ? ir.tramp_is_tail : 0;
                 gtf->async_data = NULL;   /* async_promise holds ghold (direct) or UNDEFINED (for-of) */
                 gtf->gen_data = gs; gtf->gen_magic = (uint8_t)gmagic;
                 gtf->cont_state = cont_consume ? cc_state : gd_cont;   /* a consumer drive carries its state so the settle re-enters the step; a direct drive carries its caller's continuation */
@@ -39355,8 +39437,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            already dropped this call's operands, so the shape handed on is empty. */
                         DCHECK(!JS_IsUninitialized(gclose_deliver),
                                "a 7.4.9 close of a generator carries no result to deliver");
-                        call_first_r = 0; call_pop = 0;
-                        cont_st = gcont; ret_val = gclose_deliver;
+                        ir.call_first_r = 0; ir.call_pop = 0;
+                        ir.cont_st = gcont; ret_val = gclose_deliver;
                         goto do_iter_close_deliver;
                     }
                     if (!JS_IsUninitialized(gclose_deliver)) {   /* helper .return(): the {value,done:true} result */
@@ -39380,7 +39462,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* a yield* delivered an iterator-result OBJECT: the same 7.4.6 unpack every other
                            for-of delivery does, so it takes the same label. */
                         ret_val = value;
-                        forof_unpack_mode = FOU_YIELD_STAR;
+                        ir.forof_unpack_mode = FOU_YIELD_STAR;
                         goto do_forof_unpack;
                     }
                     sp[0] = value; sp[1] = js_bool(gdone);
@@ -39398,12 +39480,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (gck == CONT_ITER_CLOSE_CALL) {
                     /* the generator's `return` was called BY 7.4.9: the frame already dropped this call's
                        operands, so the shape it hands the close is empty. */
-                    call_first_r = 0; call_pop = 0;
-                    cont_st = gcont; ret_val = giter;
+                    ir.call_first_r = 0; ir.call_pop = 0;
+                    ir.cont_st = gcont; ret_val = giter;
                     goto do_iter_close_deliver;
                 }
                 if (gck == CONT_ITER_CONSUME || gck == CONT_PROMISE_ALL || gck == CONT_ASYNC_FROM_SYNC || gck == CONT_ITER_HELPER || gck == CONT_STEP) {   /* consumer drive: feed {value,done} back to its step (caller stack untouched: sp == caller_sp) */
-                    cont_st = gcont;
+                    ir.cont_st = gcont;
                     ret_val = giter;
                     if (gck == CONT_PROMISE_ALL) goto do_promise_all_step;
                     if (gck == CONT_ASYNC_FROM_SYNC) goto do_async_from_sync_step;
@@ -39444,15 +39526,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    between this point and the frame there are failures that `goto exception`, and a requester left
                    standing in tramp_cont_state would be read by this frame's NEXT call — a stale machine, worse
                    than the leak. Taken into a local, every failure below discharges it explicitly. */
-                void *acreate_cont = tramp_cont_state;
-                uint8_t acreate_cont_kind = tramp_cont_kind;
+                void *acreate_cont = ir.tramp_cont_state;
+                uint8_t acreate_cont_kind = ir.tramp_cont_kind;
                 bool agapply;
                 JSValueConst afn;
                 struct JSAsyncGeneratorData *s;
                 TrampFrame *atf2; JSStackFrame *asf2; JSObject *afp; JSFunctionBytecode *ab2;
-                if (acreate_cont_kind != CONT_NONE) { tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE; }
-                agapply = (tramp_apply_argv != NULL);
-                afn = agapply ? tramp_apply_func : call_argv[-1];
+                if (acreate_cont_kind != CONT_NONE) { ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE; }
+                agapply = (ir.tramp_apply_argv != NULL);
+                afn = agapply ? ir.tramp_apply_func : ir.call_argv[-1];
                 s = js_mallocz(ctx, sizeof(JSAsyncGeneratorData));
                 if (unlikely(!s)) { js_create_requester_abandon(ctx, acreate_cont, acreate_cont_kind); JS_ThrowOutOfMemory(ctx); goto exception; }
                 ((JSAsyncGeneratorData *)s)->state = JS_ASYNC_GENERATOR_STATE_SUSPENDED_START;
@@ -39460,9 +39542,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 init_list_head(&((JSAsyncGeneratorData *)s)->queue);
                 {
                     int aginit = async_func_init(ctx, &((JSAsyncGeneratorData *)s)->func_state, afn,
-                                                 agapply ? tramp_apply_this : ((tramp_first == -2) ? call_argv[-2] : JS_UNDEFINED),
-                                                 agapply ? (int)tramp_apply_argc : call_argc,
-                                                 agapply ? vc(tramp_apply_argv) : vc(call_argv));
+                                                 agapply ? ir.tramp_apply_this : ((ir.tramp_first == -2) ? ir.call_argv[-2] : JS_UNDEFINED),
+                                                 agapply ? (int)ir.tramp_apply_argc : ir.call_argc,
+                                                 agapply ? vc(ir.tramp_apply_argv) : vc(ir.call_argv));
                     if (agapply) TRAMP_APPLY_RELEASE();
                     if (aginit) {
                         ((JSAsyncGeneratorData *)s)->state = JS_ASYNC_GENERATOR_STATE_COMPLETED;
@@ -39493,7 +39575,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 atf2->caller_arg_allocated_size = arg_allocated_size;
                 atf2->seq_req = acreate_cont; atf2->seq_req_kind = acreate_cont_kind;
                 atf2->caller_sp = sp;   /* the operands STAND: the settle drops them through the recorded shape */
-                atf2->call_first = call_first_r; atf2->call_argc = call_pop; atf2->is_tail = tramp_is_tail;
+                atf2->call_first = ir.call_first_r; atf2->call_argc = ir.call_pop; atf2->is_tail = ir.tramp_is_tail;
                 atf2->async_data = NULL; atf2->gen_data = NULL; atf2->gen_magic = 0;
                 atf2->cont_state = s; atf2->cont_kind = CONT_AGEN_CREATE;
                 atf2->b = NULL; atf2->local_buf = NULL; atf2->local_slots = 0;
@@ -39558,8 +39640,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* requested BY A CALL: the async generator is that call's RESULT, so it goes to the ONE
                        delivery a returning bytecode callback uses — empty operand shape, because the create
                        already dropped the call's operands and restored the caller's sp. */
-                    dlv_cs = aseq; dlv_ck = aseq_kind;
-                    dlv_cfirst = acf; dlv_cargc = acp; dlv_itail = 0; dlv_forof = 0;
+                    ir.dlv_cs = aseq; ir.dlv_ck = aseq_kind;
+                    ir.dlv_cfirst = acf; ir.dlv_cargc = acp; ir.dlv_itail = 0; ir.dlv_forof = 0;
                     ret_val = obj;
                     goto do_cont_deliver;
                 }
@@ -39584,8 +39666,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    receiver and argument are where every other call's are. The three protocol shapes that used to
                    arrive here with their operands untouched (OP_iterator_next, OP_iterator_call and a for-await
                    break's OP_iterator_close) push a real call now and take this one. */
-                JSValueConst agthis = call_argv[-2];
-                JSValueConst agarg = (call_argc >= 1) ? call_argv[0] : JS_UNDEFINED;
+                JSValueConst agthis = ir.call_argv[-2];
+                JSValueConst agarg = (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED;
                 int agpop, agfirst;
                 JSValue *agargv;
                 DCHECK(JS_VALUE_GET_TAG(agthis) == JS_TAG_OBJECT
@@ -39593,32 +39675,32 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        && JS_VALUE_GET_OBJ(agthis)->u.async_generator_data != NULL,
                        "do_agen_drive_tramp entered with a receiver that is not a live async generator — the route "
                        "that set tramp_agen_magic must dispatch a non-async-generator .next() through its C entry");
-                agen_s = JS_VALUE_GET_OBJ(agthis)->u.async_generator_data;
+                ir.agen_s = JS_VALUE_GET_OBJ(agthis)->u.async_generator_data;
                 /* §27.9.3.7 AsyncGeneratorEnqueue and the body run both write the record */
-                agen_s = js_async_generator_resume_isolate(ctx, agthis, agen_s);
-                if (unlikely(!agen_s)) goto exception;
-                agen_hold = js_dup(agthis);   /* the receiver operand is its only ref and this block frees it */
-                agen_prom = js_async_generator_enqueue(ctx, agen_s, tramp_agen_magic, agarg);
-                agen_cont = tramp_cont_state; agen_ck = tramp_cont_kind;
-                tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;
+                ir.agen_s = js_async_generator_resume_isolate(ctx, agthis, ir.agen_s);
+                if (unlikely(!ir.agen_s)) goto exception;
+                ir.agen_hold = js_dup(agthis);   /* the receiver operand is its only ref and this block frees it */
+                ir.agen_prom = js_async_generator_enqueue(ctx, ir.agen_s, ir.tramp_agen_magic, agarg);
+                ir.agen_cont = ir.tramp_cont_state; ir.agen_ck = ir.tramp_cont_kind;
+                ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
                 /* the operands go now, in whatever shape the call was written in — the promise is this call's
                    result no matter what the body does, so nothing below needs them. */
-                TAKE_CALL_SHAPE(); agpop = call_pop; agfirst = call_first_r;
+                TAKE_CALL_SHAPE(); agpop = ir.call_pop; agfirst = ir.call_first_r;
                 agargv = sp - agpop;
-                if (call_args_owned) {
-                    free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = NULL; call_args_owned_n = 0;
+                if (ir.call_args_owned) {
+                    free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = NULL; ir.call_args_owned_n = 0;
                 }
                 for (i = agfirst; i < agpop; i++) JS_FreeValue(ctx, agargv[i]);
                 sp += agfirst - agpop;
-                agen_tail = tramp_is_tail;
-                DCHECK(agen_ck == CONT_NONE || !agen_tail,
+                ir.agen_tail = ir.tramp_is_tail;
+                DCHECK(ir.agen_ck == CONT_NONE || !ir.agen_tail,
                        "an async-generator drive is both a tail call and a continuation's callee");
-                agen_caller_sp = sp;
-                if (unlikely(JS_IsException(agen_prom))) { JS_FreeValue(ctx, agen_hold); goto exception; }
+                ir.agen_caller_sp = sp;
+                if (unlikely(JS_IsException(ir.agen_prom))) { JS_FreeValue(ctx, ir.agen_hold); goto exception; }
                 /* AsyncGeneratorEnqueue on a RUNNING body only queues: the body is already on some chain (this one,
                    below us) and a second entry would run one frame twice. */
-                if (agen_s->state == JS_ASYNC_GENERATOR_STATE_EXECUTING) goto do_agen_drive_finish;
+                if (ir.agen_s->state == JS_ASYNC_GENERATOR_STATE_EXECUTING) goto do_agen_drive_finish;
             }
             /* fall through */
         do_agen_drive_enter:
@@ -39627,17 +39709,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                an awaiting return, or the completion step's own settle. */
             {
                 JSAsyncPost apre;
-                int prc = js_async_generator_pre(ctx, agen_s, &apre);
+                int prc = js_async_generator_pre(ctx, ir.agen_s, &apre);
                 if (prc == AGEN_PRE_AWAIT_RETURN) {
-                    agen_await_val = apre.value;      /* owned, transferred to the label */
-                    agen_await_is_await = 0;
+                    ir.agen_await_val = apre.value;      /* owned, transferred to the label */
+                    ir.agen_await_is_await = 0;
                     goto do_agen_await_ret_start;
                 }
                 if (prc == AGEN_SETTLE) {
                     /* this arm answered ONE request and the drive is done after it, which is what `pre`
                        returning 0 used to mean once it had called. */
-                    agen_settle_fn = apre.func; agen_settle_val = apre.value;   /* owned, transferred */
-                    agen_settle_after = 0;
+                    ir.agen_settle_fn = apre.func; ir.agen_settle_val = apre.value;   /* owned, transferred */
+                    ir.agen_settle_after = 0;
                     goto do_agen_settle_start;
                 }
                 JS_FreeValue(ctx, apre.value);
@@ -39647,7 +39729,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 TrampFrame *dtf3 = tramp_frame_new(rt);
                 JSStackFrame *dsf3; JSObject *dfp3; JSFunctionBytecode *db3;
-                if (unlikely(!dtf3)) { JS_FreeValue(ctx, agen_hold); JS_FreeValue(ctx, agen_prom); JS_ThrowOutOfMemory(ctx); goto exception; }
+                if (unlikely(!dtf3)) { JS_FreeValue(ctx, ir.agen_hold); JS_FreeValue(ctx, ir.agen_prom); JS_ThrowOutOfMemory(ctx); goto exception; }
                 dtf3->seq_req = NULL; dtf3->seq_req_kind = CONT_NONE;   /* a DRIVE was not requested BY a call */
                 dtf3->up = tf_top;
                 dtf3->caller_sf = sf; dtf3->caller_b = b; dtf3->caller_ctx = ctx;
@@ -39657,16 +39739,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 dtf3->caller_var_refs = var_refs;
                 dtf3->caller_argc = argc; dtf3->caller_argv = argv;
                 dtf3->caller_arg_allocated_size = arg_allocated_size;
-                dtf3->caller_sp = agen_caller_sp;
-                dtf3->call_first = -1; dtf3->call_argc = 0; dtf3->is_tail = agen_tail;
+                dtf3->caller_sp = ir.agen_caller_sp;
+                dtf3->call_first = -1; dtf3->call_argc = 0; dtf3->is_tail = ir.agen_tail;
                 dtf3->async_data = NULL; dtf3->gen_data = NULL; dtf3->gen_magic = 0; dtf3->gen_tailcall = 0;
                 dtf3->forof_off = 0;
-                dtf3->async_promise = agen_prom; dtf3->agen_hold = agen_hold;
-                dtf3->agen_cont = agen_cont; dtf3->agen_ck = agen_ck;
+                dtf3->async_promise = ir.agen_prom; dtf3->agen_hold = ir.agen_hold;
+                dtf3->agen_cont = ir.agen_cont; dtf3->agen_ck = ir.agen_ck;
                 dtf3->close_saved_exc = JS_UNINITIALIZED;
-                dtf3->cont_state = agen_s; dtf3->cont_kind = CONT_AGEN_DRIVE;
+                dtf3->cont_state = ir.agen_s; dtf3->cont_kind = CONT_AGEN_DRIVE;
                 dtf3->b = NULL; dtf3->local_buf = NULL; dtf3->local_slots = 0;   /* the body frame owns its buffers via agen_s->func_state */
-                dsf3 = &agen_s->func_state.frame;
+                dsf3 = &ir.agen_s->func_state.frame;
                 dfp3 = JS_VALUE_GET_OBJ(dsf3->cur_func);
                 db3 = dfp3->u.func.function_bytecode;
                 dtf3->ctx = db3->realm;
@@ -39679,38 +39761,38 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 local_buf = arg_buf = dsf3->arg_buf;
                 var_buf = dsf3->var_buf;
                 stack_buf = dsf3->var_buf + db3->var_count;
-                this_obj = agen_s->func_state.this_val; new_target = JS_UNDEFINED;
-                argc = agen_s->func_state.argc; argv = (JSValueConst *)dsf3->arg_buf;
+                this_obj = ir.agen_s->func_state.this_val; new_target = JS_UNDEFINED;
+                argc = ir.agen_s->func_state.argc; argv = (JSValueConst *)dsf3->arg_buf;
                 arg_allocated_size = dsf3->arg_count;
                 sp = dsf3->cur_sp; pc = dsf3->cur_pc;
                 dsf3->cur_sp = NULL;   /* running */
-                if (agen_s->func_state.throw_flag) { agen_s->func_state.throw_flag = false; goto exception; }  /* .throw() -> body catch */
+                if (ir.agen_s->func_state.throw_flag) { ir.agen_s->func_state.throw_flag = false; goto exception; }  /* .throw() -> body catch */
                 goto restart;
             }
 
         do_agen_drive_finish:
             /* nothing left to drive: the settlement promise is this call's value (it is already pending or already
                settled — either is correct, the caller only ever sees the promise). */
-            sp = agen_caller_sp;
-            JS_FreeValue(ctx, agen_hold); agen_hold = JS_UNDEFINED;
+            sp = ir.agen_caller_sp;
+            JS_FreeValue(ctx, ir.agen_hold); ir.agen_hold = JS_UNDEFINED;
             {
-                JSValue apr = agen_prom; agen_prom = JS_UNDEFINED;
-                void *acont = agen_cont; uint8_t ack = agen_ck;
-                agen_cont = NULL; agen_ck = CONT_NONE;
+                JSValue apr = ir.agen_prom; ir.agen_prom = JS_UNDEFINED;
+                void *acont = ir.agen_cont; uint8_t ack = ir.agen_ck;
+                ir.agen_cont = NULL; ir.agen_ck = CONT_NONE;
                 if (ack == CONT_NONE) {
-                    if (agen_tail) { ret_val = apr; goto do_return; }
+                    if (ir.agen_tail) { ret_val = apr; goto do_return; }
                     *sp++ = apr;
                     BREAK;
                 }
                 /* the operands are already gone, so the shape handed to a delivery that drops one is empty. */
-                call_first_r = 0; call_pop = 0;
+                ir.call_first_r = 0; ir.call_pop = 0;
                 if (ack == CONT_ITER_NEXT_OP) { js_iternext_deliver(ctx, sp, apr); BREAK; }
                 if (ack == CONT_ITER_CALL) { js_itercall_deliver(ctx, sp, apr); sp += 1; BREAK; }
-                if (ack == CONT_ITER_CLOSE_CALL) { cont_st = acont; ret_val = apr; goto do_iter_close_deliver; }
+                if (ack == CONT_ITER_CLOSE_CALL) { ir.cont_st = acont; ret_val = apr; goto do_iter_close_deliver; }
                 /* a STEP MACHINE drove the generator's method — Array.fromAsync calls an async generator's
                    `next` exactly as its own loop does, so the settlement promise is that CALL request's result
                    like any other callee's. */
-                if (ack == CONT_STEP) { cont_st = acont; ret_val = apr; goto do_step_step; }
+                if (ack == CONT_STEP) { ir.cont_st = acont; ret_val = apr; goto do_step_step; }
                 DFAIL("an async-generator drive carried a continuation kind this delivery does not route");
                 goto exception;
             }
@@ -39723,12 +39805,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 TrampFrame *dtf3 = tf_top;
                 JSValue agret = ret_val;
                 tramp_caller_own(ctx, dtf3, gen_state);   /* before agen_caller_sp is read off the caller's buffer */
-                agen_s = (JSAsyncGeneratorData *)dtf3->cont_state;
-                agen_prom = dtf3->async_promise;
-                agen_hold = dtf3->agen_hold;
-                agen_cont = dtf3->agen_cont; agen_ck = dtf3->agen_ck;
-                agen_tail = dtf3->is_tail;
-                agen_caller_sp = dtf3->caller_sp;
+                ir.agen_s = (JSAsyncGeneratorData *)dtf3->cont_state;
+                ir.agen_prom = dtf3->async_promise;
+                ir.agen_hold = dtf3->agen_hold;
+                ir.agen_cont = dtf3->agen_cont; ir.agen_ck = dtf3->agen_ck;
+                ir.agen_tail = dtf3->is_tail;
+                ir.agen_caller_sp = dtf3->caller_sp;
                 sf->cur_pc = pc; sf->cur_sp = sp;   /* the body-frame state js_async_generator_post reads */
                 rt->current_stack_frame = dtf3->caller_sf;
                 tf_top = dtf3->up;
@@ -39743,13 +39825,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 tramp_frame_free(rt, dtf3);
                 {
                     JSAsyncPost apost;
-                    int pr = js_async_generator_post(ctx, agen_s, agret, &apost);
+                    int pr = js_async_generator_post(ctx, ir.agen_s, agret, &apost);
                     if (pr == AGEN_POST_AWAIT) {
                         /* the body reached AWAIT: run 27.10.5.3 Await's machine on this chain, with the drive's own
                            outcome deferred across it — the SAME label the completed-return case uses, because
                            it is the same machine with a different attach. */
-                        agen_await_val = apost.value;   /* owned, transferred to the label */
-                        agen_await_is_await = 1;
+                        ir.agen_await_val = apost.value;   /* owned, transferred to the label */
+                        ir.agen_await_is_await = 1;
                         goto do_agen_await_ret_start;
                     }
                     if (pr == AGEN_SETTLE) {
@@ -39757,8 +39839,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            request at the head of the queue, and the queue may hold more — so the drive asks the
                            pump again afterwards, which is what `post` returning 1 used to mean once it had
                            called. */
-                        agen_settle_fn = apost.func; agen_settle_val = apost.value;   /* owned, transferred */
-                        agen_settle_after = 1;
+                        ir.agen_settle_fn = apost.func; ir.agen_settle_val = apost.value;   /* owned, transferred */
+                        ir.agen_settle_after = 1;
                         goto do_agen_settle_start;
                     }
                     if (pr)
@@ -39774,37 +39856,37 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                call alone. agen_await_is_await picks which attach; everything else is identical, which is why
                there is one label and not two. */
             {
-                JSValue arfn = js_new_agen_await_ret(ctx, JS_MKPTR(JS_TAG_OBJECT, agen_s->generator),
-                                                     agen_await_is_await != 0);
-                JSValueConst ar_arg = agen_await_val;
+                JSValue arfn = js_new_agen_await_ret(ctx, JS_MKPTR(JS_TAG_OBJECT, ir.agen_s->generator),
+                                                     ir.agen_await_is_await != 0);
+                JSValueConst ar_arg = ir.agen_await_val;
                 JSAgenSettle *ars;
                 void *ar_stt;
-                agen_await_is_await = 0;
+                ir.agen_await_is_await = 0;
                 if (unlikely(JS_IsException(arfn))) goto do_agen_await_ret_fail;
                 ars = js_mallocz_rt(rt, sizeof(*ars));
                 if (unlikely(!ars)) { JS_FreeValue(ctx, arfn); JS_ThrowOutOfMemory(ctx); goto do_agen_await_ret_fail; }
                 js_agen_settle_init(ars);
                 ar_stt = tramp_step_state_new(ctx, tramp_step_def_of(arfn), JS_UNDEFINED, 1, &ar_arg, arfn);
                 JS_FreeValue(ctx, arfn);
-                JS_FreeValue(ctx, agen_await_val); agen_await_val = JS_UNDEFINED;
+                JS_FreeValue(ctx, ir.agen_await_val); ir.agen_await_val = JS_UNDEFINED;
                 if (unlikely(!ar_stt)) { js_free_rt(rt, ars); goto do_agen_await_ret_fail; }
-                CONT_OWN_MOVE(&ars->prom, agen_prom); agen_prom = JS_UNDEFINED;
-                CONT_OWN_MOVE(&ars->hold, agen_hold); agen_hold = JS_UNDEFINED;
-                ars->cont = agen_cont; ars->cont_kind = agen_ck; ars->is_tail = agen_tail;
-                ars->caller_depth = (int)(agen_caller_sp - stack_buf);
+                CONT_OWN_MOVE(&ars->prom, ir.agen_prom); ir.agen_prom = JS_UNDEFINED;
+                CONT_OWN_MOVE(&ars->hold, ir.agen_hold); ir.agen_hold = JS_UNDEFINED;
+                ars->cont = ir.agen_cont; ars->cont_kind = ir.agen_ck; ars->is_tail = ir.agen_tail;
+                ars->caller_depth = (int)(ir.agen_caller_sp - stack_buf);
                 ars->after_drive = 0;   /* AwaitReturn finishes the drive */
                 ((JSStepHdr *)ar_stt)->outer = ars;
                 ((JSStepHdr *)ar_stt)->outer_kind = CONT_AGEN_DEFER;
                 ((JSStepHdr *)ar_stt)->orig_cfirst = 0;
                 ((JSStepHdr *)ar_stt)->orig_cargc = 0;
                 ((JSStepHdr *)ar_stt)->orig_is_tail = 0;
-                cont_st = ar_stt;
+                ir.cont_st = ar_stt;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             do_agen_await_ret_fail:
-                JS_FreeValue(ctx, agen_await_val); agen_await_val = JS_UNDEFINED;
-                JS_FreeValue(ctx, agen_prom); agen_prom = JS_UNDEFINED;
-                JS_FreeValue(ctx, agen_hold); agen_hold = JS_UNDEFINED;
+                JS_FreeValue(ctx, ir.agen_await_val); ir.agen_await_val = JS_UNDEFINED;
+                JS_FreeValue(ctx, ir.agen_prom); ir.agen_prom = JS_UNDEFINED;
+                JS_FreeValue(ctx, ir.agen_hold); ir.agen_hold = JS_UNDEFINED;
                 goto exception;
             }
 
@@ -39822,27 +39904,27 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSAgenSettle *ass;
                 ass = js_mallocz_rt(rt, sizeof(*ass));
                 if (unlikely(!ass)) {
-                    JS_FreeValue(ctx, agen_settle_fn); agen_settle_fn = JS_UNDEFINED;
-                    JS_FreeValue(ctx, agen_settle_val); agen_settle_val = JS_UNDEFINED;
+                    JS_FreeValue(ctx, ir.agen_settle_fn); ir.agen_settle_fn = JS_UNDEFINED;
+                    JS_FreeValue(ctx, ir.agen_settle_val); ir.agen_settle_val = JS_UNDEFINED;
                     JS_ThrowOutOfMemory(ctx);
                     goto do_agen_await_ret_fail;
                 }
                 js_agen_settle_init(ass);
-                CONT_OWN_MOVE(&ass->prom, agen_prom); agen_prom = JS_UNDEFINED;
-                CONT_OWN_MOVE(&ass->hold, agen_hold); agen_hold = JS_UNDEFINED;
-                ass->cont = agen_cont; ass->cont_kind = agen_ck; ass->is_tail = agen_tail;
-                ass->caller_depth = (int)(agen_caller_sp - stack_buf);
-                ass->after_drive = agen_settle_after; agen_settle_after = 0;
+                CONT_OWN_MOVE(&ass->prom, ir.agen_prom); ir.agen_prom = JS_UNDEFINED;
+                CONT_OWN_MOVE(&ass->hold, ir.agen_hold); ir.agen_hold = JS_UNDEFINED;
+                ass->cont = ir.agen_cont; ass->cont_kind = ir.agen_ck; ass->is_tail = ir.agen_tail;
+                ass->caller_depth = (int)(ir.agen_caller_sp - stack_buf);
+                ass->after_drive = ir.agen_settle_after; ir.agen_settle_after = 0;
                 DCHECK(sp + 3 <= TRAMP_SP_LIMIT(sf),
                        "async-generator settle: operand push exceeds the frame's compiled stack_size");
                 *sp++ = JS_UNDEFINED;                                    /* this */
-                *sp++ = agen_settle_fn;  agen_settle_fn = JS_UNDEFINED;  /* the resolving function (owned) */
-                *sp++ = agen_settle_val; agen_settle_val = JS_UNDEFINED; /* the completion (owned) */
-                call_argv = sp - 1; call_argc = 1; tramp_first = -2; tramp_is_tail = 0;
+                *sp++ = ir.agen_settle_fn;  ir.agen_settle_fn = JS_UNDEFINED;  /* the resolving function (owned) */
+                *sp++ = ir.agen_settle_val; ir.agen_settle_val = JS_UNDEFINED; /* the completion (owned) */
+                ir.call_argv = sp - 1; ir.call_argc = 1; ir.tramp_first = -2; ir.tramp_is_tail = 0;
                 /* the operands ARE the three just pushed, which is what an UNSET shape states — and it has to
                    be stated, because a shape left over from an earlier call on this frame is read instead. */
-                call_cfirst = 0; call_cargc = -1;
-                tramp_cont_state = ass; tramp_cont_kind = CONT_AGEN_DEFER;
+                ir.call_cfirst = 0; ir.call_cargc = -1;
+                ir.tramp_cont_state = ass; ir.tramp_cont_kind = CONT_AGEN_DEFER;
                 goto do_generic_callee;
             }
 
@@ -39852,28 +39934,28 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                already released by whichever arm got here; a settle's result is discarded by §27.9.3.5, which
                performs its Call with `!` and keeps nothing. */
             {
-                JSAgenSettle *ars = cont_st;
+                JSAgenSettle *ars = ir.cont_st;
                 uint8_t after;
-                cont_st = NULL;
-                agen_prom = CONT_OWN_TAKE(&ars->prom); agen_hold = CONT_OWN_TAKE(&ars->hold);
-                agen_cont = ars->cont; agen_ck = ars->cont_kind; agen_tail = ars->is_tail;
-                agen_caller_sp = stack_buf + ars->caller_depth;
+                ir.cont_st = NULL;
+                ir.agen_prom = CONT_OWN_TAKE(&ars->prom); ir.agen_hold = CONT_OWN_TAKE(&ars->hold);
+                ir.agen_cont = ars->cont; ir.agen_ck = ars->cont_kind; ir.agen_tail = ars->is_tail;
+                ir.agen_caller_sp = stack_buf + ars->caller_depth;
                 after = ars->after_drive;
                 js_free_rt(rt, ars);
-                DCHECK(JS_VALUE_GET_TAG(agen_hold) == JS_TAG_OBJECT
-                       && JS_VALUE_GET_OBJ(agen_hold)->class_id == JS_CLASS_ASYNC_GENERATOR,
+                DCHECK(JS_VALUE_GET_TAG(ir.agen_hold) == JS_TAG_OBJECT
+                       && JS_VALUE_GET_OBJ(ir.agen_hold)->class_id == JS_CLASS_ASYNC_GENERATOR,
                        "an async-generator deferral holds something other than its generator object");
                 if (after) {
                     /* §27.9.3.10 AsyncGeneratorDrainQueue writes the record, and the record this flow writes is
                        the one its object names now: a fork during the machine gave each flow its own. */
-                    agen_s = js_async_generator_resume_isolate(ctx, agen_hold,
-                                                               JS_VALUE_GET_OBJ(agen_hold)->u.async_generator_data);
-                    if (unlikely(!agen_s)) {
-                        JS_FreeValue(ctx, agen_prom); agen_prom = JS_UNDEFINED;
-                        JS_FreeValue(ctx, agen_hold); agen_hold = JS_UNDEFINED;
-                        if (agen_ck != CONT_NONE)
-                            js_create_requester_abandon(ctx, agen_cont, agen_ck);
-                        agen_cont = NULL; agen_ck = CONT_NONE;
+                    ir.agen_s = js_async_generator_resume_isolate(ctx, ir.agen_hold,
+                                                               JS_VALUE_GET_OBJ(ir.agen_hold)->u.async_generator_data);
+                    if (unlikely(!ir.agen_s)) {
+                        JS_FreeValue(ctx, ir.agen_prom); ir.agen_prom = JS_UNDEFINED;
+                        JS_FreeValue(ctx, ir.agen_hold); ir.agen_hold = JS_UNDEFINED;
+                        if (ir.agen_ck != CONT_NONE)
+                            js_create_requester_abandon(ctx, ir.agen_cont, ir.agen_ck);
+                        ir.agen_cont = NULL; ir.agen_ck = CONT_NONE;
                         goto exception;
                     }
                     goto do_agen_drive_enter;
@@ -39905,42 +39987,42 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                UNDEFINED where a `.next()` would have left its settlement promise, and do_agen_drive_finish
                places that as this call's value. */
             {
-                JSObject *rfp = JS_VALUE_GET_OBJ(call_argv[-1]);
+                JSObject *rfp = JS_VALUE_GET_OBJ(ir.call_argv[-1]);
                 JSCFunctionDataRecord *rrec = rfp->u.c_function_data_record;
                 JSValueConst rgobj = rrec->data[0];   /* the generator the closure captured */
-                bool r_reject = (tramp_agen_reject != 0);
+                bool r_reject = (ir.tramp_agen_reject != 0);
                 /* the resumption value, taken BEFORE the operands that hold it are released */
-                JSValue rarg = (call_argc >= 1) ? js_dup(call_argv[0]) : JS_UNDEFINED;
+                JSValue rarg = (ir.call_argc >= 1) ? js_dup(ir.call_argv[0]) : JS_UNDEFINED;
                 JSValue *rcargv;
 
-                tramp_agen_reject = 0;
-                agen_s = JS_GetOpaque(rgobj, JS_CLASS_ASYNC_GENERATOR);
-                DCHECK(agen_s != NULL,
+                ir.tramp_agen_reject = 0;
+                ir.agen_s = JS_GetOpaque(rgobj, JS_CLASS_ASYNC_GENERATOR);
+                DCHECK(ir.agen_s != NULL,
                        "an async generator's await continuation carries no machine — §27.10.5.3's closures "
                        "capture asyncContext at creation, and the closure holds a reference to the generator "
                        "object, so an opaque-less one here was built by something other than "
                        "js_async_generator_resolve_function_create");
                 /* held across the body run, exactly as the drive holds its receiver: the callee operand below
                    is this generator's only reference on this stack and it is about to be freed. */
-                agen_s = js_async_generator_resume_isolate(ctx, rgobj, agen_s);
-                if (unlikely(!agen_s)) { JS_FreeValue(ctx, rarg); goto exception; }
-                agen_hold = js_dup(rgobj);
-                DCHECK(agen_s->state == JS_ASYNC_GENERATOR_STATE_EXECUTING,
+                ir.agen_s = js_async_generator_resume_isolate(ctx, rgobj, ir.agen_s);
+                if (unlikely(!ir.agen_s)) { JS_FreeValue(ctx, rarg); goto exception; }
+                ir.agen_hold = js_dup(rgobj);
+                DCHECK(ir.agen_s->state == JS_ASYNC_GENERATOR_STATE_EXECUTING,
                        "an async generator's await continuation fired on a machine that is not EXECUTING — the "
                        "state is set to EXECUTING before the body runs and only the body's own suspend changes "
                        "it, so a resume arriving at any other state means something completed this generator "
                        "while one of its awaits was still registered");
-                DCHECK(!list_empty(&agen_s->queue),
+                DCHECK(!list_empty(&ir.agen_s->queue),
                        "an async generator's await continuation fired with an EMPTY request queue — the request "
                        "that started this body run is settled by AsyncGeneratorCompleteStep when the body "
                        "YIELDS or completes, so an await inside the body always has its own request at the "
                        "head; an empty queue means js_async_generator_pre will answer 'nothing to drive' and "
                        "the suspended body would never be re-entered");
-                DCHECK(agen_s->func_state.frame.cur_sp != NULL,
+                DCHECK(ir.agen_s->func_state.frame.cur_sp != NULL,
                        "an await continuation was asked to resume an async generator with no suspended frame — "
                        "§9.4.7 RunSuspendedContext pushes a SUSPENDED context, and this one has no execution "
                        "context to make running");
-                DCHECK(agen_s->func_state.tramp_top == NULL,
+                DCHECK(ir.agen_s->func_state.tramp_top == NULL,
                        "an await continuation was asked to resume an async generator that is holding a heap-"
                        "frame chain — a body suspended at OP_await is its own top frame, so a chain here means "
                        "this state is parked mid-call and its driver, not this entry, owns it");
@@ -39952,8 +40034,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    cell rooting nothing rather than as anything naming this. */
                 /* The original record's frame is owned by the generator object; a per-flow clone's is owned
                    by its COW delta's counted reference, which no collection frees, so it names no owner. */
-                DCHECK(agen_s->func_state.frame.cur_gc_obj ==
-                           (agen_s->cow_ref == 0 ? &agen_s->generator->header : NULL),
+                DCHECK(ir.agen_s->func_state.frame.cur_gc_obj ==
+                           (ir.agen_s->cow_ref == 0 ? &ir.agen_s->generator->header : NULL),
                        "an async generator's suspended frame does not name its owner — the original names its "
                        "generator object and a per-flow clone names nothing; a cell captured in this body roots "
                        "whatever cur_gc_obj says, so a wrong owner hands the collector a live coroutine it may "
@@ -39962,33 +40044,33 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    this call's value UNDEFINED no matter what the body does, so nothing below needs them. */
                 TAKE_CALL_SHAPE();
                 CREATE_RELEASE_OPERANDS();
-                rcargv = sp - call_pop;
-                for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, rcargv[i]);
-                sp = rcargv + call_first_r;
-                agen_prom = JS_UNDEFINED;   /* "Return NormalCompletion(undefined)" — the drive's placed value */
-                agen_cont = tramp_cont_state; agen_ck = tramp_cont_kind;
-                tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;
-                agen_tail = tramp_is_tail;
-                DCHECK(agen_ck == CONT_NONE || !agen_tail,
+                rcargv = sp - ir.call_pop;
+                for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, rcargv[i]);
+                sp = rcargv + ir.call_first_r;
+                ir.agen_prom = JS_UNDEFINED;   /* "Return NormalCompletion(undefined)" — the drive's placed value */
+                ir.agen_cont = ir.tramp_cont_state; ir.agen_ck = ir.tramp_cont_kind;
+                ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
+                ir.agen_tail = ir.tramp_is_tail;
+                DCHECK(ir.agen_ck == CONT_NONE || !ir.agen_tail,
                        "an async-generator await resume is both a tail call and a continuation's callee");
-                agen_caller_sp = sp;
+                ir.agen_caller_sp = sp;
                 /* THE COMPLETION, delivered the way the drive's own `.throw()` delivers one — through
                    throw_flag plus a live throw, which is the coroutine-resume protocol js_async_generator_pre
                    and the body entry below both already speak. Last, because it is the only thing here that
                    must survive to the entry. */
-                agen_s->func_state.throw_flag = r_reject;
+                ir.agen_s->func_state.throw_flag = r_reject;
                 if (r_reject) {
                     JS_Throw(ctx, rarg);   /* §27.10.5.3 step 5.a: ThrowCompletion(reason) into the context */
                 } else {
                     /* step 3.a: NormalCompletion(v), landing where the awaited operand stood —
                        js_async_generator_post TOOK that operand when the body suspended and left UNDEFINED
                        behind, which is the whole reason this store leaks nothing. */
-                    DCHECK(JS_IsUndefined(agen_s->func_state.frame.cur_sp[-1]),
+                    DCHECK(JS_IsUndefined(ir.agen_s->func_state.frame.cur_sp[-1]),
                            "an await continuation is about to overwrite a LIVE operand with the awaited result "
                            "— the suspend that registered this continuation is the one that empties that slot, "
                            "so a value standing in it means this body suspended somewhere else and its operand "
                            "is being lost");
-                    agen_s->func_state.frame.cur_sp[-1] = rarg;
+                    ir.agen_s->func_state.frame.cur_sp[-1] = rarg;
                 }
                 goto do_agen_drive_enter;
             }
@@ -40014,10 +40096,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    that puts a coroutine function in a callback slot — Array.from's mapfn, a Set subclass's adder,
                    an iterator helper's callback — had its generator PUSHED onto a stack it was not using while it
                    sat waiting for a result that never came. */
-                void *gcall_cont = tramp_cont_state; uint8_t gcall_cont_kind = tramp_cont_kind;
-                if (gcall_cont_kind != CONT_NONE) { tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE; }
-                bool gapply = (tramp_apply_argv != NULL);
-                JSValueConst gfunc = gapply ? tramp_apply_func : call_argv[-1];
+                void *gcall_cont = ir.tramp_cont_state; uint8_t gcall_cont_kind = ir.tramp_cont_kind;
+                if (gcall_cont_kind != CONT_NONE) { ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE; }
+                bool gapply = (ir.tramp_apply_argv != NULL);
+                JSValueConst gfunc = gapply ? ir.tramp_apply_func : ir.call_argv[-1];
                 JSGeneratorData *s = js_mallocz(ctx, sizeof(*s));
                 TrampFrame *gtf; JSStackFrame *gsf; JSObject *gfp; JSFunctionBytecode *gb;
                 /* A create failure BEFORE the frame is pushed can't reach the gen-frame exception unwind, so the
@@ -40033,9 +40115,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        release it here, on the failure path too. Releasing it only after the frame alloc succeeded
                        leaked the whole argument list on every throwing/OOM create. */
                     int ginit = async_func_init(ctx, &s->func_state, gfunc,
-                                                gapply ? tramp_apply_this : ((tramp_first == -2) ? call_argv[-2] : JS_UNDEFINED),
-                                                gapply ? (int)tramp_apply_argc : call_argc,
-                                                gapply ? vc(tramp_apply_argv) : vc(call_argv));
+                                                gapply ? ir.tramp_apply_this : ((ir.tramp_first == -2) ? ir.call_argv[-2] : JS_UNDEFINED),
+                                                gapply ? (int)ir.tramp_apply_argc : ir.call_argc,
+                                                gapply ? vc(ir.tramp_apply_argv) : vc(ir.call_argv));
                     if (gapply) TRAMP_APPLY_RELEASE();
                     if (ginit) {
                         s->state = JS_GENERATOR_STATE_COMPLETED;
@@ -40071,8 +40153,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 gtf->caller_sp = sp;   /* the operands STAND: the settle drops them through the recorded shape */
                 /* the SHAPE this call left on the caller's stack, recorded exactly as do_tramp_call records it
                    so the settle's drop is the same one do_return performs. */
-                gtf->call_first = call_first_r; gtf->call_argc = call_pop;
-                gtf->is_tail = tramp_is_tail;
+                gtf->call_first = ir.call_first_r; gtf->call_argc = ir.call_pop;
+                gtf->is_tail = ir.tramp_is_tail;
                 gtf->async_data = NULL;
                 /* 0xFF = CREATING (run-to-initial_yield), not a GEN_MAGIC. */
                 gtf->gen_data = s; gtf->gen_magic = 0xFF;
@@ -40149,8 +40231,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        returning bytecode callback uses. The operand shape is EMPTY because the create already
                        dropped the call's operands and restored the caller's sp — the delivery must not drop them
                        twice — and the requester is a machine, never a tail-caller. */
-                    dlv_cs = gcall_cont; dlv_ck = gcall_cont_kind;
-                    dlv_cfirst = gcf; dlv_cargc = gcp; dlv_itail = 0; dlv_forof = 0;
+                    ir.dlv_cs = gcall_cont; ir.dlv_ck = gcall_cont_kind;
+                    ir.dlv_cfirst = gcf; ir.dlv_cargc = gcp; ir.dlv_itail = 0; ir.dlv_forof = 0;
                     ret_val = obj;
                     goto do_cont_deliver;
                 }
@@ -40206,8 +40288,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc = sf->cur_pc; sp = rtf->caller_sp;
                 cfirst = rtf->call_first; cargc = rtf->call_argc; itail = rtf->is_tail;
                 tramp_frame_free(rt, rtf);
-                dlv_cs = rcs; dlv_ck = rck; dlv_cfirst = cfirst; dlv_cargc = cargc; dlv_itail = itail;
-                dlv_forof = rfof;
+                ir.dlv_cs = rcs; ir.dlv_ck = rck; ir.dlv_cfirst = cfirst; ir.dlv_cargc = cargc; ir.dlv_itail = itail;
+                ir.dlv_forof = rfof;
                 /* THE call-result delivery. Given (requester, kind, operand shape, tail-ness) it hands ret_val
                    to whoever asked for the call — the ONE place that knows every continuation kind, ending in the
                    DFAIL for a kind nobody routed. It is a label because a bytecode frame's return is not the only
@@ -40216,34 +40298,34 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    not name was silently PUSHED onto a stack the requester was not using. Reaching the same
                    dispatch, an unrouted kind crashes here by name instead. */
         do_cont_deliver:
-                if (dlv_ck == CONT_ITER_CONSUME) {
+                if (ir.dlv_ck == CONT_ITER_CONSUME) {
                     /* the ITERTERM callback returned: drop its operands (do_tramp_call dup'd the args and recorded
                        caller_sp ABOVE them) and resume the consume step with the result. */
-                    call_first_r = dlv_cfirst; call_pop = dlv_cargc;
-                    cont_st = dlv_cs;
+                    ir.call_first_r = ir.dlv_cfirst; ir.call_pop = ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
                     goto do_consume_deliver;
                 }
-                if (dlv_ck == CONT_PROMISE_ALL) {
-                    call_first_r = dlv_cfirst; call_pop = dlv_cargc;
-                    cont_st = dlv_cs;
+                if (ir.dlv_ck == CONT_PROMISE_ALL) {
+                    ir.call_first_r = ir.dlv_cfirst; ir.call_pop = ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
                     goto do_promise_all_deliver;
                 }
-                if (dlv_ck == CONT_ASYNC_FROM_SYNC) {
-                    call_first_r = dlv_cfirst; call_pop = dlv_cargc;
-                    cont_st = dlv_cs;
+                if (ir.dlv_ck == CONT_ASYNC_FROM_SYNC) {
+                    ir.call_first_r = ir.dlv_cfirst; ir.call_pop = ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
                     goto do_afs_deliver;
                 }
-                if (dlv_ck == CONT_ITER_HELPER) {
+                if (ir.dlv_ck == CONT_ITER_HELPER) {
                     /* the map/filter callback returned: resume the helper step with its result. do_tramp_call DUPS
                        the args, so the caller-stack operands are still owned here — the shared delivery frees them
                        BEFORE re-entering, since jumping past it would leak all four and corrupt refcounts. */
-                    call_first_r = dlv_cfirst; call_pop = dlv_cargc;
-                    cont_st = dlv_cs;
+                    ir.call_first_r = ir.dlv_cfirst; ir.call_pop = ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
                     goto do_helper_deliver;
                 }
-                if (dlv_ck == CONT_GETPROP) {
-                    call_first_r = dlv_cfirst; call_pop = dlv_cargc;
-                    cont_st = dlv_cs;
+                if (ir.dlv_ck == CONT_GETPROP) {
+                    ir.call_first_r = ir.dlv_cfirst; ir.call_pop = ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
                     goto do_getprop_deliver;
                 }
                 if (0) {
@@ -40257,12 +40339,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        request declared: do_generic_callee's proxy arm replaces the operands with the trap's five,
                        on the caller's stack. Assuming empty leaked all five and left sp above the caller's next
                        operand, which then read a garbage callee. */
-                    JSGetProp *gp = cont_st;
-                    JSValue *gcargv = sp - call_pop;
-                    DCHECK(call_pop >= call_first_r, "a property-operation request records operands ending below where they start");
-                    for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, gcargv[i]);
-                    sp += call_first_r - call_pop;
-                    call_first_r = 0; call_pop = 0;
+                    JSGetProp *gp = ir.cont_st;
+                    JSValue *gcargv = sp - ir.call_pop;
+                    DCHECK(ir.call_pop >= ir.call_first_r, "a property-operation request records operands ending below where they start");
+                    for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, gcargv[i]);
+                    sp += ir.call_first_r - ir.call_pop;
+                    ir.call_first_r = 0; ir.call_pop = 0;
                     void *gouter = gp->outer;
                     uint8_t gouter_kind = gp->outer_kind;
                     if (unlikely(JS_IsException(ret_val))) {
@@ -40276,7 +40358,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            one does — a consumer still owes IfAbruptCloseIterator, an acquire turns it into an
                            acquisition failure — which is what that label already knows. */
                         js_getprop_free(ctx, gp);
-                        gp_outer = gouter; gp_outer_kind = gouter_kind;
+                        ir.gp_outer = gouter; ir.gp_outer_kind = gouter_kind;
                         goto getprop_throw;
                     }
                     DCHECK(gouter_kind == CONT_STEP || gouter_kind == CONT_ITER_CONSUME
@@ -40302,32 +40384,32 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            "property-get outer continuation: unknown machine kind");
                     if (gouter_kind == CONT_PROMISE_ALL_RESOLVE) {
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         goto do_promise_all_have_resolve;
                     }
                     if (gouter_kind == CONT_PROMISE_ALL_THEN) {
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         goto do_promise_all_attach_call;
                     }
                     if (gouter_kind == CONT_FOROF_UNPACK) {
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         goto do_forof_unpack_step;
                     }
                     if (gouter_kind == CONT_PROMISE_ALL_GET) {
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         goto do_promise_all_step;   /* the phase on the state says which read this answers */
                     }
                     if (gouter_kind == CONT_ITER_HELPER_GET) {
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         goto do_iter_helper_step;   /* the resume point says which read this answers */
                     }
                     if (gouter_kind == CONT_AFS_GET) {
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         /* the UNPACK, not the deliver: the deliver's own head drops the DRIVE's operands and this
                            request is not that call. Re-entering it would drop them a second time, with a stale
                            shape — the sp drift ASan caught. The phase on the state says which read this answers,
@@ -40340,23 +40422,23 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     if (gouter_kind == CONT_ITER_FROM_NEXT_GET) {
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         goto do_iter_from_have_next;
                     }
                     if (gouter_kind == CONT_PROMISE_ALL_NEXT_GET) {
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         goto do_promise_all_have_next;
                     }
                     if (gouter_kind == CONT_CONSUME_NEXT_GET) {
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         goto do_consume_have_next;
                     }
                     if (gouter_kind == CONT_FOROF_ENUMREC_GET || gouter_kind == CONT_FOROF_ENUMREC_WRAP) {
                         /* a PROXIED iterator's `get` trap, or an accessor `next`, ran on this chain and the read
                            suspended. The iterator is at sp[-1] where the enum_rec wants it. */
-                        forof_enumrec_wrap = (gouter_kind == CONT_FOROF_ENUMREC_WRAP);
+                        ir.forof_enumrec_wrap = (gouter_kind == CONT_FOROF_ENUMREC_WRAP);
                         js_getprop_free(ctx, gp);
                         goto do_forof_enumrec_have_next;
                     }
@@ -40364,7 +40446,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* the delegate's `return`/`throw` was produced by USER CODE — an accessor on the
                            iterator, a Proxy `get` trap — and the read suspended. The enum_rec and the forwarded
                            argument are where they were; go on to the Call. */
-                        itercall_noarg = (gouter_kind == CONT_ITER_CALL_GET_NOARG);
+                        ir.itercall_noarg = (gouter_kind == CONT_ITER_CALL_GET_NOARG);
                         js_getprop_free(ctx, gp);
                         goto do_itercall_have_method;
                     }
@@ -40392,11 +40474,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             ret_val = js_proxy_get_invariant(ctx, gp->target, gp->atom, ret_val);
                         js_getprop_free(ctx, gp);
                         if (unlikely(JS_IsException(ret_val))) {
-                            gp_outer = gd->outer; gp_outer_kind = gd->outer_kind;
+                            ir.gp_outer = gd->outer; ir.gp_outer_kind = gd->outer_kind;
                             js_gopd_desc_free(ctx, gd);
                             goto getprop_throw;
                         }
-                        cont_st = gd;
+                        ir.cont_st = gd;
                         goto do_gopd_desc_step;
                     }
                     if (gouter_kind == CONT_TRAP_GET && ((JSTrapGet *)gouter)->gop_step) {
@@ -40419,11 +40501,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                "a class's domain step answered something other than true or false");
                         js_getprop_free(ctx, gp);
                         tg->gop_step = 0;
-                        gp_obj = tg->obj; gp_atom = tg->atom; gp_op = tg->op; gp_val = tg->val;
-                        gp_recv = tg->recv; gp_no_throw = tg->no_throw; gp_desc_out = tg->desc_out;
-                        gp_getter = tg->getter; gp_setter = tg->setter; gp_dflags = tg->dflags;
-                        gp_outer = tg->outer; gp_outer_kind = tg->outer_kind;
-                        gp_trapst = tg;
+                        ir.gp_obj = tg->obj; ir.gp_atom = tg->atom; ir.gp_op = tg->op; ir.gp_val = tg->val;
+                        ir.gp_recv = tg->recv; ir.gp_no_throw = tg->no_throw; ir.gp_desc_out = tg->desc_out;
+                        ir.gp_getter = tg->getter; ir.gp_setter = tg->setter; ir.gp_dflags = tg->dflags;
+                        ir.gp_outer = tg->outer; ir.gp_outer_kind = tg->outer_kind;
+                        ir.gp_trapst = tg;
                         if (tg->op == GP_OWNKEYS) {
                             /* the class's keys, then the object's ordinary own keys after them */
                             ret_val = js_ownkeys_append_ordinary(ctx, tg->obj, ret_val);
@@ -40440,9 +40522,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 DCHECK(!(gd.flags & ~JS_PROP_C_W_E),
                                        "a step [[GetOwnProperty]] class declared descriptor flags beyond C/W/E");
                                 gd.value = ret_val; gd.getter = JS_UNDEFINED; gd.setter = JS_UNDEFINED;
-                                if (gp_desc_out) {
-                                    gp_desc_out->flags = gd.flags; gp_desc_out->value = gd.value;
-                                    gp_desc_out->getter = JS_UNDEFINED; gp_desc_out->setter = JS_UNDEFINED;
+                                if (ir.gp_desc_out) {
+                                    ir.gp_desc_out->flags = gd.flags; ir.gp_desc_out->value = gd.value;
+                                    ir.gp_desc_out->getter = JS_UNDEFINED; ir.gp_desc_out->setter = JS_UNDEFINED;
                                     ret_val = JS_UNDEFINED;
                                 } else {
                                     ret_val = js_desc_to_object(ctx, &gd);
@@ -40464,16 +40546,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JS_FreeValue(ctx, ret_val);
                             ret_val = JS_UNDEFINED;
                             if (unlikely(!sr)) { JS_ThrowOutOfMemory(ctx); goto getprop_throw; }
-                            CONT_OWN_SET(ctx, &sr->recv, gp_recv);
-                            CONT_OWN_SET(ctx, &sr->val, gp_val);
-                            CONT_OWN_SET_ATOM(ctx, &sr->atom, gp_atom);
-                            sr->no_throw = (uint8_t)gp_no_throw;
-                            sr->phase = (wflags & JS_PROP_WRITABLE) && JS_IsObject(gp_recv) ? SR_GOPD : SR_REFUSED;
+                            CONT_OWN_SET(ctx, &sr->recv, ir.gp_recv);
+                            CONT_OWN_SET(ctx, &sr->val, ir.gp_val);
+                            CONT_OWN_SET_ATOM(ctx, &sr->atom, ir.gp_atom);
+                            sr->no_throw = (uint8_t)ir.gp_no_throw;
+                            sr->phase = (wflags & JS_PROP_WRITABLE) && JS_IsObject(ir.gp_recv) ? SR_GOPD : SR_REFUSED;
                             js_desc_facts_init(&sr->facts);
-                            sr->outer = gp_outer; sr->outer_kind = gp_outer_kind;
-                            gp_outer = NULL; gp_outer_kind = CONT_NONE;
-                            js_trapget_free(ctx, gp_trapst); gp_trapst = NULL;
-                            cont_st = sr;
+                            sr->outer = ir.gp_outer; sr->outer_kind = ir.gp_outer_kind;
+                            ir.gp_outer = NULL; ir.gp_outer_kind = CONT_NONE;
+                            js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL;
+                            ir.cont_st = sr;
                             goto do_set_recv_step;
                         }
                         if (tg->op == GP_KEYDOMAIN && (ghit || !gproto)) {
@@ -40481,11 +40563,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                end no link answered one, and the read misses in every world */
                             JS_FreeValue(ctx, ret_val);
                             if (ghit) {
-                                ret_val = g_concolic.key_read(ctx, gp_recv, gp_val);
+                                ret_val = g_concolic.key_read(ctx, ir.gp_recv, ir.gp_val);
                                 DCHECK(!JS_IsUninitialized(ret_val), "key_read refused an unknown key it was handed");
                                 if (unlikely(JS_IsException(ret_val))) goto getprop_throw;
                             } else {
-                                g_concolic.key_domain_missed(ctx, gp_val);
+                                g_concolic.key_domain_missed(ctx, ir.gp_val);
                                 ret_val = JS_UNDEFINED;
                             }
                             goto do_getprop_complete;
@@ -40504,7 +40586,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             CONT_OWN_SET(ctx, &tg->obj, JS_MKPTR(JS_TAG_OBJECT, gproto));
                             JS_FreeValue(ctx, gstep);
                         }
-                        gp_obj = tg->obj;
+                        ir.gp_obj = tg->obj;
                         goto do_getprop_tramp;
                     }
                     if (gouter_kind == CONT_TRAP_GET) {
@@ -40518,16 +40600,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(JS_IsException(ret_val))) {
                             /* the INVARIANT threw (a handler-Proxy's `get` trap lied about a frozen trap slot);
                                the read itself can no longer be abrupt here. */
-                            gp_outer = tg->outer; gp_outer_kind = tg->outer_kind;
+                            ir.gp_outer = tg->outer; ir.gp_outer_kind = tg->outer_kind;
                             js_trapget_free(ctx, tg);
                             goto getprop_throw;
                         }
                         CONT_OWN_MOVE(&tg->method, ret_val);
-                        gp_obj = tg->obj; gp_atom = tg->atom; gp_op = tg->op; gp_val = tg->val;
-                        gp_recv = tg->recv; gp_no_throw = tg->no_throw; gp_desc_out = tg->desc_out;
-                        gp_getter = tg->getter; gp_setter = tg->setter; gp_dflags = tg->dflags;
-                        gp_outer = tg->outer; gp_outer_kind = tg->outer_kind;
-                        gp_trapst = tg;
+                        ir.gp_obj = tg->obj; ir.gp_atom = tg->atom; ir.gp_op = tg->op; ir.gp_val = tg->val;
+                        ir.gp_recv = tg->recv; ir.gp_no_throw = tg->no_throw; ir.gp_desc_out = tg->desc_out;
+                        ir.gp_getter = tg->getter; ir.gp_setter = tg->setter; ir.gp_dflags = tg->dflags;
+                        ir.gp_outer = tg->outer; ir.gp_outer_kind = tg->outer_kind;
+                        ir.gp_trapst = tg;
                         goto do_getprop_tramp;
                     }
                     if (gouter_kind == CONT_ITER_CLOSE) {
@@ -40536,11 +40618,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (!JS_IsUndefined(gp->target))
                             ret_val = js_proxy_get_invariant(ctx, gp->target, gp->atom, ret_val);
                         js_getprop_free(ctx, gp);
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             /* a poisoned `return` accessor. Under an UNWIND close 7.4.9 discards its throw and the
                                original exception wins; under the opcode's close it propagates. */
-                            if (cont_st) goto do_iter_close_finish;
+                            if (ir.cont_st) goto do_iter_close_finish;
                             goto exception;
                         }
                         goto do_iter_close_method;
@@ -40554,15 +40636,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JSAcquireGet *ag = gouter;
                         if (!JS_IsUndefined(gp->target)) ret_val = js_proxy_get_invariant(ctx, gp->target, gp->atom, ret_val);
                         js_getprop_free(ctx, gp);
-                        tramp_consume_state = ag->consumer;
-                        tramp_consume_kind = ag->consumer_kind;
-                        tramp_consume_iterable = ag->iterable;
+                        ir.tramp_consume_state = ag->consumer;
+                        ir.tramp_consume_kind = ag->consumer_kind;
+                        ir.tramp_consume_iterable = ag->iterable;
                         js_free_rt(rt, ag);
                         if (unlikely(JS_IsException(ret_val))) {
-                            tramp_consume_acquired = JS_EXCEPTION;
+                            ir.tramp_consume_acquired = JS_EXCEPTION;
                             goto do_consume_deliver_iterator;
                         }
-                        tramp_iter_getiter = ret_val;
+                        ir.tramp_iter_getiter = ret_val;
                         goto do_consume_acquire_have_method;
                     }
                     if (gp->op == GP_GETOWNPROP) {
@@ -40589,7 +40671,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             js_desc_cursor_init(&gd->cur);
                             js_desc_facts_init(&gd->facts);
                             js_getprop_free(ctx, gp);
-                            cont_st = gd;
+                            ir.cont_st = gd;
                             ret_val = JS_UNINITIALIZED;
                             goto do_gopd_desc_step;
                         }
@@ -40613,7 +40695,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 js_desc_facts_init(&ok->facts);
                                 ok->phase = OKC_LEN;
                                 js_getprop_free(ctx, gp);
-                                cont_st = ok;
+                                ir.cont_st = ok;
                                 ret_val = JS_UNINITIALIZED;
                                 goto do_ownkeys_chk_step;
                             }
@@ -40671,7 +40753,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 pv->tres = tres6;
                                 pv->phase = PI_EXT;
                                 js_getprop_free(ctx, gp);
-                                cont_st = pv;
+                                ir.cont_st = pv;
                                 ret_val = JS_UNINITIALIZED;
                                 goto do_proxy_inv_step;
                             }
@@ -40709,7 +40791,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 js_desc_facts_init(&ki->facts);
                                 ki->phase = KI_DESC;
                                 js_getprop_free(ctx, gp);
-                                cont_st = ki;
+                                ir.cont_st = ki;
                                 ret_val = JS_UNINITIALIZED;
                                 goto do_keyed_inv_step;
                             }
@@ -40761,7 +40843,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 js_desc_facts_init(&ki->facts);
                                 ki->phase = KI_DESC;
                                 js_getprop_free(ctx, gp);
-                                cont_st = ki;
+                                ir.cont_st = ki;
                                 ret_val = JS_UNINITIALIZED;
                                 goto do_keyed_inv_step;
                             }
@@ -40776,7 +40858,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* a bytecode OPERATOR's keyed operation whose trap suspended. The frame's own operand drop
                            above has restored sp to exactly where the operator left its operands, so this is the
                            SAME placement the in-place arm performs. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         goto do_opkeyed_place;
                     }
                     if (gouter_kind == CONT_FOR_IN_HAS) {
@@ -40787,7 +40869,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (gouter_kind == CONT_WITH_HAS) {
                         /* HasBinding's `has` trap SUSPENDED. The frame's own operand drop above has restored sp
                            to where the opcode left its base object, which is what the delivery reads. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             js_with_has_free(ctx, gouter);
                             goto exception;
@@ -40797,10 +40879,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (gouter_kind == CONT_KEYED_INV) {
                         /* one of the keyed invariant's own requests — the target's descriptor bits or its
                            extensibility — whose trap suspended. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             JSKeyedInv *kix = gouter;
-                            gp_outer = kix->outer; gp_outer_kind = kix->outer_kind;
+                            ir.gp_outer = kix->outer; ir.gp_outer_kind = kix->outer_kind;
                             js_keyed_inv_free(ctx, kix);
                             goto getprop_throw;
                         }
@@ -40809,10 +40891,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (gouter_kind == CONT_PROXY_INV) {
                         /* one of an object-level invariant's own requests — IsExtensible(target) or the
                            target's [[GetPrototypeOf]] — whose trap suspended. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             JSProxyInv *pvx = gouter;
-                            gp_outer = pvx->outer; gp_outer_kind = pvx->outer_kind;
+                            ir.gp_outer = pvx->outer; ir.gp_outer_kind = pvx->outer_kind;
                             js_proxy_inv_free(ctx, pvx);
                             goto getprop_throw;
                         }
@@ -40821,20 +40903,20 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (gouter_kind == CONT_OWNKEYS_CHK) {
                         /* one of the [[OwnPropertyKeys]] invariant's own requests — a trap-result read, or one
                            of the three internal methods on the target — whose trap suspended. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             JSOwnKeysChk *okx = gouter;
-                            gp_outer = okx->outer; gp_outer_kind = okx->outer_kind;
+                            ir.gp_outer = okx->outer; ir.gp_outer_kind = okx->outer_kind;
                             js_ownkeys_chk_free(ctx, okx);
                             goto getprop_throw;
                         }
                         goto do_ownkeys_chk_step;
                     }
                     if (gouter_kind == CONT_ARG_LIST) {
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             ret_val = JS_UNDEFINED;
-                            js_arg_list_free(ctx, (JSArgList *)cont_st);
+                            js_arg_list_free(ctx, (JSArgList *)ir.cont_st);
                             goto exception;
                         }
                         goto do_arg_list_step;
@@ -40869,9 +40951,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 }
                                 /* 24.1.1.1 step 5: `? Get(map, "add"/"set")`, the page's code for a subclass. */
                                 sc->phase = SMC_ADDER;
-                                gp_outer = sc; gp_outer_kind = CONT_SETMAP_CTOR;
-                                gp_obj = scs->r; gp_atom = (sc->magic & MAGIC_SET) ? JS_ATOM_add : JS_ATOM_set;
-                                gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                                ir.gp_outer = sc; ir.gp_outer_kind = CONT_SETMAP_CTOR;
+                                ir.gp_obj = scs->r; ir.gp_atom = (sc->magic & MAGIC_SET) ? JS_ATOM_add : JS_ATOM_set;
+                                ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                                 goto do_getprop_tramp;
                             }
                             DCHECK(sc->phase == SMC_ADDER, "the Set/Map construct sequence resumed in no phase");
@@ -40883,9 +40965,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 goto exception;
                             }
                             CONT_OWN_MOVE(&scs->adder, rv);
-                            tramp_iter_getiter = CONT_OWN_TAKE(&sc->getiter);
-                            tramp_consume_iterable = sc->iterable;
-                            tramp_consume_state = scs; tramp_consume_kind = CONT_ITER_CONSUME;
+                            ir.tramp_iter_getiter = CONT_OWN_TAKE(&sc->getiter);
+                            ir.tramp_consume_iterable = sc->iterable;
+                            ir.tramp_consume_state = scs; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                             sc->consume = NULL;   /* the machine is the acquire's now */
                             js_setmap_ctor_free(ctx, sc);
                             goto do_consume_acquire_iterator;
@@ -40919,9 +41001,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 js_ta_target_free(ctx, tt);
                                 goto exception;
                             }
-                            tramp_iter_getiter = CONT_OWN_TAKE(&tt->getiter);
-                            tramp_consume_iterable = tt->iterable;
-                            tramp_consume_state = tcs; tramp_consume_kind = CONT_ITER_CONSUME;
+                            ir.tramp_iter_getiter = CONT_OWN_TAKE(&tt->getiter);
+                            ir.tramp_consume_iterable = tt->iterable;
+                            ir.tramp_consume_state = tcs; ir.tramp_consume_kind = CONT_ITER_CONSUME;
                             tt->consume = NULL;   /* the machine is the acquire's now, not this state's */
                             js_ta_target_free(ctx, tt);
                             goto do_consume_acquire_iterator;
@@ -40936,7 +41018,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                DCHECK. It goes back into con_outer, which the exception label already abandons at
                                the one place every abrupt construct path converges; the operands stay on the
                                caller's stack for the frame's own catch-search, as a throwing operator's do. */
-                            con_outer = cpx->outer; con_outer_kind = cpx->outer_kind;
+                            ir.con_outer = cpx->outer; ir.con_outer_kind = cpx->outer_kind;
                             cpx->outer = NULL; cpx->outer_kind = CONT_NONE;
                             js_ctor_proto_free(ctx, cpx);
                             goto exception;
@@ -40944,14 +41026,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         {
                           /* the new.target's `prototype` is in hand: restore the parked CONSTRUCT and run it. */
                             JSCtorProto *cp = cpx;
-                            con_func = cp->func; con_ntgt = cp->ntgt;
-                            con_super_ref = CONT_OWN_TAKE(&cp->super_ref);
-                            con_args = cp->args; con_argc = cp->argc;
-                            con_args_owned = cp->args_owned; cp->args_owned = NULL;
-                            con_cargc = cp->cargc; con_from_super = cp->from_super;
-                            tramp_first = cp->first; tramp_is_tail = cp->is_tail;
-                            con_outer = cp->outer; con_outer_kind = cp->outer_kind;
-                            con_proto = ret_val; ret_val = JS_UNDEFINED;
+                            ir.con_func = cp->func; ir.con_ntgt = cp->ntgt;
+                            ir.con_super_ref = CONT_OWN_TAKE(&cp->super_ref);
+                            ir.con_args = cp->args; ir.con_argc = cp->argc;
+                            ir.con_args_owned = cp->args_owned; cp->args_owned = NULL;
+                            ir.con_cargc = cp->cargc; ir.con_from_super = cp->from_super;
+                            ir.tramp_first = cp->first; ir.tramp_is_tail = cp->is_tail;
+                            ir.con_outer = cp->outer; ir.con_outer_kind = cp->outer_kind;
+                            ir.con_proto = ret_val; ret_val = JS_UNDEFINED;
                             {   uint8_t ra = cp->resume_arm;
                                 js_ctor_proto_free(ctx, cp);
                                 if (ra == CTOR_RESUME_PROMISE_EXEC) goto do_promise_exec_arm;
@@ -40962,7 +41044,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (gouter_kind == CONT_ARRAY_LEN) {
                         /* the re-issued write's own trap suspended and has now answered (or thrown). */
                         JSArrayLen *alx = gouter;
-                        gp_outer = alx->outer; gp_outer_kind = alx->outer_kind;
+                        ir.gp_outer = alx->outer; ir.gp_outer_kind = alx->outer_kind;
                         js_array_len_free(ctx, alx);
                         if (unlikely(JS_IsException(ret_val))) goto getprop_throw;
                         goto do_getprop_complete;
@@ -40971,7 +41053,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* the heritage's `prototype` ACCESSOR (or a Proxy `get` trap) ran on this chain and
                            suspended. The frame's own operand drop has restored sp to where the opcode left the
                            parent class and the closure, which the delivery reads. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             js_op_class_free(ctx, gouter);
                             goto exception;
@@ -40981,7 +41063,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (gouter_kind == CONT_TOPRIM_GET) {
                         /* a coercion method's ACCESSOR (or a Proxy `get` trap) ran on this chain and suspended.
                            The invariant on a proxied read has already been applied by the operation itself. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             js_toprim_abandon(ctx, (JSToPrim *)gouter);
                             goto exception;
@@ -40992,10 +41074,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* one of the receiver completion's own requests — 3.b's [[GetOwnProperty]] or 3.e/3.f's
                            [[DefineOwnProperty]] — whose trap suspended. The machine takes the answer from
                            `ret_val` in the phase that asked. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             JSSetRecv *srx = gouter;
-                            gp_outer = srx->outer; gp_outer_kind = srx->outer_kind;
+                            ir.gp_outer = srx->outer; ir.gp_outer_kind = srx->outer_kind;
                             js_set_recv_free(ctx, srx);
                             goto getprop_throw;
                         }
@@ -41006,16 +41088,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            step 12's IsExtensible — whose trap suspended. Its answer has just been through that
                            operation's own processing, which is exactly why it arrives here rather than at the
                            field-read arm above; the machine takes it from `ret_val` in the phase that asked. */
-                        cont_st = gouter;
+                        ir.cont_st = gouter;
                         if (unlikely(JS_IsException(ret_val))) {
                             JSGopdDesc *gdx = gouter;
-                            gp_outer = gdx->outer; gp_outer_kind = gdx->outer_kind;
+                            ir.gp_outer = gdx->outer; ir.gp_outer_kind = gdx->outer_kind;
                             js_gopd_desc_free(ctx, gdx);
                             goto getprop_throw;
                         }
                         goto do_gopd_desc_step;
                     }
-                    cont_st = gouter;
+                    ir.cont_st = gouter;
                     if (gouter_kind == CONT_ITER_CONSUME) {
                         /* the consume step OWNS the abrupt case: it sets `abrupt` and returns 2 so the shared
                            IteratorClose runs before the exception propagates (IfAbruptCloseIterator). */
@@ -41027,7 +41109,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     goto do_step_step;
                 }
-                if (dlv_ck == CONT_TOPRIM || dlv_ck == CONT_STEP) {
+                if (ir.dlv_ck == CONT_TOPRIM || ir.dlv_ck == CONT_STEP) {
                     /* a SEQUENCE's call returned — a coercion method, or a step machine's callback. Its arguments
                        live in the sequence's own buffer, so the shape it declared is EMPTY and this drop is a
                        no-op... UNLESS do_generic_callee reshaped the call: its PROXY arm replaces the operands
@@ -41035,89 +41117,89 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        the empty one leaked all five and left them under the caller's next operand, which then
                        read a garbage callee — `[1,2,3].map(new Proxy(fn, {apply}))` is the whole reproduction.
                        Whatever the frame RECORDED is what is dropped, the rule every other arm here follows. */
-                    JSValue *scargv = sp - dlv_cargc;
-                    DCHECK(dlv_cargc >= dlv_cfirst, "a sequence call records operands ending below where they start");
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, scargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
-                    cont_st = dlv_cs;
-                    if (dlv_ck == CONT_TOPRIM) goto do_toprim_step;
+                    JSValue *scargv = sp - ir.dlv_cargc;
+                    DCHECK(ir.dlv_cargc >= ir.dlv_cfirst, "a sequence call records operands ending below where they start");
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, scargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
+                    if (ir.dlv_ck == CONT_TOPRIM) goto do_toprim_step;
                     goto do_step_step;
                 }
-                if (dlv_ck == CONT_ITER_CLOSE_CALL) {
+                if (ir.dlv_ck == CONT_ITER_CLOSE_CALL) {
                     /* 7.4.9 steps 5-6: the `return` method returned. */
-                    call_first_r = dlv_cfirst; call_pop = dlv_cargc;
-                    cont_st = dlv_cs;
+                    ir.call_first_r = ir.dlv_cfirst; ir.call_pop = ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
                     goto do_iter_close_deliver;
                 }
-                if (dlv_ck == CONT_FOROF_NEXT) {
+                if (ir.dlv_ck == CONT_FOROF_NEXT) {
                     /* the plain iterator's .next() returned: IteratorNext's object check, then
                        IteratorComplete/IteratorValue, then js_for_of_next's exact tail — [value, done] pushed above
                        the enum_rec, and the enum_rec's iterator slot cleared on done so the loop's
                        OP_iterator_close does not close an exhausted iterator. */
-                    JSValue *cargv = sp - dlv_cargc;
+                    JSValue *cargv = sp - ir.dlv_cargc;
                     /* The operand shape is whatever the frame RECORDED, which is not always the [iter, next]
                        the opcode pushed: do_generic_callee's proxy arm replaces those two with the trap's five,
                        and its bound arm with the flattened argument list. Asserting 2 here was true only while a
                        bytecode .next() was the sole way in — a proxied one aborted the moment the opcode stopped
                        gating on that. What must hold is that the enum_rec sits BELOW the operands, which
                        js_forof_deliver asserts on the restored sp. */
-                    DCHECK(dlv_cargc >= dlv_cfirst, "for-of next frame records operands ending below where they start");
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
-                    forof_unpack_off = dlv_forof;
+                    DCHECK(ir.dlv_cargc >= ir.dlv_cfirst, "for-of next frame records operands ending below where they start");
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
+                    ir.forof_unpack_off = ir.dlv_forof;
                     goto do_forof_unpack;
                 }
-                if (dlv_ck == CONT_ITER_NEXT_OP || dlv_ck == CONT_ITER_CALL) {
+                if (ir.dlv_ck == CONT_ITER_NEXT_OP || ir.dlv_ck == CONT_ITER_CALL) {
                     /* the .next() / .return() / .throw() returned: drop whatever operand shape the frame RECORDED
                        (do_generic_callee's proxy and bound arms replace the ones the opcode pushed), then the
                        opcode's tail. */
-                    JSValue *cargv = sp - dlv_cargc;
-                    DCHECK(dlv_cargc >= dlv_cfirst, "iterator-call frame records operands ending below where they start");
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
-                    if (dlv_ck == CONT_ITER_NEXT_OP) { js_iternext_deliver(ctx, sp, ret_val); BREAK; }
+                    JSValue *cargv = sp - ir.dlv_cargc;
+                    DCHECK(ir.dlv_cargc >= ir.dlv_cfirst, "iterator-call frame records operands ending below where they start");
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
+                    if (ir.dlv_ck == CONT_ITER_NEXT_OP) { js_iternext_deliver(ctx, sp, ret_val); BREAK; }
                     js_itercall_deliver(ctx, sp, ret_val);
                     sp += 1;
                     BREAK;
                 }
-                if (dlv_ck == CONT_FOROF_ACQUIRE || dlv_ck == CONT_FORAWAIT_WRAP) {
-                    bool want_wrap = (dlv_ck == CONT_FORAWAIT_WRAP);
-                    JSValue *cargv = sp - dlv_cargc;
-                    DCHECK(dlv_cargc >= dlv_cfirst, "for-of acquire frame records operands ending below where they start");
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
+                if (ir.dlv_ck == CONT_FOROF_ACQUIRE || ir.dlv_ck == CONT_FORAWAIT_WRAP) {
+                    bool want_wrap = (ir.dlv_ck == CONT_FORAWAIT_WRAP);
+                    JSValue *cargv = sp - ir.dlv_cargc;
+                    DCHECK(ir.dlv_cargc >= ir.dlv_cfirst, "for-of acquire frame records operands ending below where they start");
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
                     if (unlikely(JS_IsException(ret_val))) goto exception;
-                    forof_enumrec_wrap = want_wrap;
+                    ir.forof_enumrec_wrap = want_wrap;
                     goto do_forof_enumrec;
                 }
-                if (dlv_ck == CONT_CONSUME_GETITER) {
+                if (ir.dlv_ck == CONT_CONSUME_GETITER) {
                     /* the bytecode @@iterator returned: GetIterator step 5 (the result must be an Object), then the
                        SAME deliver the inline acquire and the generator-create settle use. */
-                    JSConsumeGetIter *gi = dlv_cs;
-                    JSValue *cargv = sp - dlv_cargc;
+                    JSConsumeGetIter *gi = ir.dlv_cs;
+                    JSValue *cargv = sp - ir.dlv_cargc;
                     /* NOT "exactly two": a Proxy `apply` trap reshapes the call into the trap's own five
                        operands before it ever reaches a frame, and the drop below is written from the shape
                        precisely so it does not care. Asserting the pre-reshape count made a proxied @@iterator
                        fire an invariant that was never true of it — it only looked true while such a method was
                        handed to JS_GetIterator2 and never got here at all. */
-                    DCHECK(dlv_cargc >= dlv_cfirst, "consume getiter frame records operands ending below where they start");
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
+                    DCHECK(ir.dlv_cargc >= ir.dlv_cfirst, "consume getiter frame records operands ending below where they start");
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
                     if (unlikely(!JS_IsObject(ret_val))) {
                         JS_FreeValue(ctx, ret_val);
                         JS_ThrowTypeErrorNotAnObject(ctx);
                         ret_val = JS_EXCEPTION;
                     }
-                    tramp_consume_state = gi->consumer; tramp_consume_kind = gi->consumer_kind;
+                    ir.tramp_consume_state = gi->consumer; ir.tramp_consume_kind = gi->consumer_kind;
                     js_free_rt(rt, gi);
-                    tramp_consume_acquired = ret_val;
+                    ir.tramp_consume_acquired = ret_val;
                     ret_val = JS_UNDEFINED;
                     goto do_consume_deliver_iterator;
                 }
-                if (dlv_ck == CONT_CONSTRUCT) {
+                if (ir.dlv_ck == CONT_CONSTRUCT) {
                     /* constructor body returned: apply the constructor rule — use the body result if it is an
                        object, else the created `this`. */
-                    struct JSConstruct *cs = dlv_cs;
+                    struct JSConstruct *cs = ir.dlv_cs;
                     JSValue created = cs->created_obj;
                     uint8_t from_super = cs->from_super;
                     JSValue super_ref = cs->super_ref;
@@ -41132,11 +41214,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (couter) {
                         /* requested by a state machine: drop this construct's operands (it pushed none, so the
                            shape is 0/0) and hand the object to that machine's step. */
-                        JSValue *cargv2 = sp - dlv_cargc;
-                        for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, cargv2[i]);
-                        sp += dlv_cfirst - dlv_cargc;
+                        JSValue *cargv2 = sp - ir.dlv_cargc;
+                        for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, cargv2[i]);
+                        sp += ir.dlv_cfirst - ir.dlv_cargc;
                         JS_FreeValue(ctx, super_ref);
-                        cont_st = couter; con_deliver_kind = couter_kind;
+                        ir.cont_st = couter; ir.con_deliver_kind = couter_kind;
                         goto do_construct_requester_deliver;
                     }
                     if (from_super) {
@@ -41148,46 +41230,46 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     /* new C(): operands (func,new_target,args) live on the caller stack — fall through to the
                        normal cargv cleanup + push. */
-                } else if (dlv_ck == CONT_PROMISE_EXEC) {
-                    pexec_finish_state = dlv_cs;
+                } else if (ir.dlv_ck == CONT_PROMISE_EXEC) {
+                    ir.pexec_finish_state = ir.dlv_cs;
                     goto do_promise_exec_finish;   /* ONE completion, shared with the inline-executor path */
-                                } else if (dlv_ck == CONT_ASYNC_SETTLE) {
+                                } else if (ir.dlv_ck == CONT_ASYNC_SETTLE) {
                     /* a BYTECODE resolving function (a subclass's) returned. */
-                    JSValue *scargv = sp - dlv_cargc;
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, scargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
-                    cont_st = dlv_cs;
+                    JSValue *scargv = sp - ir.dlv_cargc;
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, scargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
                     goto do_async_settled;
-                } else if (dlv_ck == CONT_PROMISE_ALL_SETTLE) {
+                } else if (ir.dlv_ck == CONT_PROMISE_ALL_SETTLE) {
                     /* a BYTECODE reject (a subclass's) returned — the case the JS_Call could never park. */
-                    JSValue *scargv = sp - dlv_cargc;
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, scargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
-                    cont_st = dlv_cs;
+                    JSValue *scargv = sp - ir.dlv_cargc;
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, scargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
                     goto do_promise_all_settled;
-                } else if (dlv_ck == CONT_PROMISE_TRY_SETTLE) {
-                    JSValue *scargv = sp - dlv_cargc;
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, scargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
-                    cont_st = dlv_cs;
+                } else if (ir.dlv_ck == CONT_PROMISE_TRY_SETTLE) {
+                    JSValue *scargv = sp - ir.dlv_cargc;
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, scargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
+                    ir.cont_st = ir.dlv_cs;
                     goto do_promise_try_settled;
-                } else if (dlv_ck == CONT_PROMISE_TRY) {
-                    call_first_r = dlv_cfirst; call_pop = dlv_cargc;   /* the finish drops them */
-                    ptry_finish_state = dlv_cs;
+                } else if (ir.dlv_ck == CONT_PROMISE_TRY) {
+                    ir.call_first_r = ir.dlv_cfirst; ir.call_pop = ir.dlv_cargc;   /* the finish drops them */
+                    ir.ptry_finish_state = ir.dlv_cs;
                     goto do_promise_try_finish;   /* fn returned: resolve the promise with its value */
-                } else if (dlv_ck == CONT_INSTANCEOF) {
+                } else if (ir.dlv_ck == CONT_INSTANCEOF) {
                     /* 13.10.2 step 3.b: ToBoolean the @@hasInstance result, then the normal placement below drops
                        the three reshaped operands and pushes the boolean where `instanceof` expects it. */
                     ret_val = js_bool(JS_ToBoolFree(ctx, ret_val));
-                } else if (dlv_ck == CONT_SETTER) {
+                } else if (ir.dlv_ck == CONT_SETTER) {
                     /* setter returned: free the operands (this,setter,value) on the caller stack exactly like a
                        method call, but DISCARD the return value — a property write pushes nothing. */
-                    JSValue *cargv = sp - dlv_cargc;
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
+                    JSValue *cargv = sp - ir.dlv_cargc;
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
                     JS_FreeValue(ctx, ret_val);
                     BREAK;
-                } else if (dlv_ck != CONT_NONE) {
+                } else if (ir.dlv_ck != CONT_NONE) {
                     /* Every continuation kind is routed by an arm above; this is the backstop. It used to be
                        CONT_STEP's own arm, which skipped the operand drop on the theory that a sequence's
                        arguments are never on the caller's stack — true of the call it makes, false once
@@ -41197,11 +41279,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                           "would misread its state as a step machine's");
                     goto exception;
                 }
-                if (dlv_itail) goto do_return;   /* caller was a tail-caller: propagate */
+                if (ir.dlv_itail) goto do_return;   /* caller was a tail-caller: propagate */
                 {
-                    JSValue *cargv = sp - dlv_cargc;
-                    for (i = dlv_cfirst; i < dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
-                    sp += dlv_cfirst - dlv_cargc;
+                    JSValue *cargv = sp - ir.dlv_cargc;
+                    for (i = ir.dlv_cfirst; i < ir.dlv_cargc; i++) JS_FreeValue(ctx, cargv[i]);
+                    sp += ir.dlv_cfirst - ir.dlv_cargc;
                     *sp++ = ret_val;
                 }
                 BREAK;
@@ -41356,10 +41438,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    result gets the subclass prototype, the arguments are the derived frame's argv, and nothing
                    sits on the caller stack to pop. `super` is an owned ref, transferred to whichever arm the
                    shared chain picks. */
-                con_func = super; con_ntgt = new_target;
-                con_args = argv; con_argc = argc;
-                con_from_super = 1; con_super_ref = super;
-                tramp_first = 0; tramp_is_tail = 0;
+                ir.con_func = super; ir.con_ntgt = new_target;
+                ir.con_args = argv; ir.con_argc = argc;
+                ir.con_from_super = 1; ir.con_super_ref = super;
+                ir.tramp_first = 0; ir.tramp_is_tail = 0;
                 goto do_construct_dispatch;
             }
         CASE(OP_check_brand):
@@ -41427,14 +41509,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSValue obj;
                 int scope_idx;
                 TRAMP_ARGS_OWN();
-                call_argc = get_u16(pc);
+                ir.call_argc = get_u16(pc);
                 scope_idx = get_u16(pc + 2) - 1;
                 pc += 4;
-                call_argv = sp - call_argc;
+                ir.call_argv = sp - ir.call_argc;
                 sf->cur_pc = pc;
-                if (js_same_value(ctx, call_argv[-1], ctx->eval_obj)) {
-                    if (call_argc >= 1)
-                        obj = call_argv[0];
+                if (js_same_value(ctx, ir.call_argv[-1], ctx->eval_obj)) {
+                    if (ir.call_argc >= 1)
+                        obj = ir.call_argv[0];
                     else
                         obj = JS_UNDEFINED;
                     /* 19.2.1.1 is eval_direct_closure's, INCLUDING step 2 — this opcode no longer asks whether
@@ -41448,9 +41530,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         sf->cur_pc = pc;
                         DCHECK(sp < TRAMP_SP_LIMIT(sf), "a direct eval's host check has no scratch slot above its operands");
                         *sp++ = eclo;
-                        call_argv = sp; call_argc = 0;
-                        tramp_first = -1; tramp_is_tail = 0;
-                        tramp_cont_state = NULL; tramp_cont_kind = CONT_SETTER;
+                        ir.call_argv = sp; ir.call_argc = 0;
+                        ir.tramp_first = -1; ir.tramp_is_tail = 0;
+                        ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_SETTER;
                         goto do_generic_callee;
                     }
                     if (er > 0) {
@@ -41460,10 +41542,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(er < 0)) goto exception;
                     if (!JS_IsUninitialized(eclo)) {
                         /* reshape [eval, args..] -> the plain-call shape [closure] with 0 args */
-                        for (i = -1; i < call_argc; i++) JS_FreeValue(ctx, call_argv[i]);
-                        sp = (JSValue *)call_argv;
-                        ((JSValue *)call_argv)[-1] = eclo;
-                        call_argc = 0; tramp_first = -1; tramp_is_tail = 0;
+                        for (i = -1; i < ir.call_argc; i++) JS_FreeValue(ctx, ir.call_argv[i]);
+                        sp = (JSValue *)ir.call_argv;
+                        ((JSValue *)ir.call_argv)[-1] = eclo;
+                        ir.call_argc = 0; ir.tramp_first = -1; ir.tramp_is_tail = 0;
                         goto do_tramp_call;
                     }
                     ret_val = js_dup(obj);   /* step 2: a non-string source is the completion, unevaluated */
@@ -41476,15 +41558,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        stack (the tco-non-eval-* tests). The operands are already the PLAIN shape
                        [callee, args…] with `this` undefined, which is tramp_first = -1 — the only thing this
                        opcode declares; do_generic_callee asks every other question about the callee. */
-                    tramp_first = -1; tramp_is_tail = 0;
-                    tramp_cont_state = NULL; tramp_cont_kind = CONT_NONE;
+                    ir.tramp_first = -1; ir.tramp_is_tail = 0;
+                    ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
                     goto do_generic_callee;
                 }
                 if (unlikely(JS_IsException(ret_val)))
                     goto exception;
-                for(i = -1; i < call_argc; i++)
-                    JS_FreeValue(ctx, call_argv[i]);
-                sp -= call_argc + 1;
+                for(i = -1; i < ir.call_argc; i++)
+                    JS_FreeValue(ctx, ir.call_argv[i]);
+                sp -= ir.call_argc + 1;
                 *sp++ = ret_val;
             }
             BREAK;
@@ -41506,8 +41588,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        base, and a step-machine or consumer callee reached its C entry. It is the apply shape
                        exactly (callee, argument list, no `this`), so it goes where every other one goes; the two
                        operands are what cfirst -2 with cargc 0 frees. */
-                    ap_func = sp[-2]; ap_this = JS_UNDEFINED; ap_array = sp[-1];
-                    ap_cfirst = -2; ap_cargc = 0; tramp_is_tail = 0;
+                    ir.ap_func = sp[-2]; ir.ap_this = JS_UNDEFINED; ir.ap_array = sp[-1];
+                    ir.ap_cfirst = -2; ir.ap_cargc = 0; ir.tramp_is_tail = 0;
                     goto do_apply_tramp;
                 }
                 {
@@ -41544,9 +41626,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         sf->cur_pc = pc;
                         DCHECK(sp < TRAMP_SP_LIMIT(sf), "a direct eval's host check has no scratch slot above its operands");
                         *sp++ = eclo;
-                        call_argv = sp; call_argc = 0;
-                        tramp_first = -1; tramp_is_tail = 0;
-                        tramp_cont_state = NULL; tramp_cont_kind = CONT_SETTER;
+                        ir.call_argv = sp; ir.call_argc = 0;
+                        ir.tramp_first = -1; ir.tramp_is_tail = 0;
+                        ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_SETTER;
                         goto do_generic_callee;
                     }
                     if (er > 0) {
@@ -41564,7 +41646,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     *sp++ = ret_val;
                     if (!JS_IsUninitialized(eclo)) {
                         /* the closure now stands in the plain-call shape [closure] with 0 args */
-                        call_argv = sp; call_argc = 0; tramp_first = -1; tramp_is_tail = 0;
+                        ir.call_argv = sp; ir.call_argc = 0; ir.tramp_first = -1; ir.tramp_is_tail = 0;
                         goto do_tramp_call;
                     }
                     /* step 2: a non-string source is the completion, unevaluated — already placed */
@@ -41606,9 +41688,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     ic->promise = JS_NewPromiseCapability(ctx, ic->funcs);
                     if (unlikely(JS_IsException(ic->promise))) { js_free(ctx, ic); goto exception; }
                     ic->next_pc = pc; ic->sf = sf;
-                    tp_outer = ic; tp_outer_kind = CONT_IMPORT; tp_value = sp[-2];
-                    tp_slot = -2; tp_hint = HINT_STRING; tp_op_byte = pc - 1;
-                    tp_resume_at = TPR_IMPORT;
+                    ir.tp_outer = ic; ir.tp_outer_kind = CONT_IMPORT; ir.tp_value = sp[-2];
+                    ir.tp_slot = -2; ir.tp_hint = HINT_STRING; ir.tp_op_byte = pc - 1;
+                    ir.tp_resume_at = TPR_IMPORT;
                     goto do_toprim_tramp;
                 }
             do_import_after_spec: ;
@@ -41630,7 +41712,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ((JSStepHdr *)io_stt)->orig_cfirst = -2;
                 ((JSStepHdr *)io_stt)->orig_cargc = 0;
                 ((JSStepHdr *)io_stt)->orig_is_tail = 0;
-                cont_st = io_stt;
+                ir.cont_st = io_stt;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             }
@@ -41696,9 +41778,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 wh->op = (uint8_t)opcode;
                 wh->phase = WH_HAS;
                 CONT_OWN_FORGET(&wh->arr);
-                gp_obj = ctx->global_obj; gp_atom = atom; gp_op = GP_HAS; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = wh; gp_outer_kind = CONT_WITH_HAS;
+                ir.gp_obj = ctx->global_obj; ir.gp_atom = atom; ir.gp_op = GP_HAS; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = wh; ir.gp_outer_kind = CONT_WITH_HAS;
                 goto do_getprop_tramp;
             }
             BREAK;
@@ -41767,9 +41849,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 wh->phase = WH_HAS;
                 CONT_OWN_FORGET(&wh->arr);
                 wh->vdepth = 1;
-                gp_obj = ctx->global_obj; gp_atom = atom; gp_op = GP_HAS; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = wh; gp_outer_kind = CONT_WITH_HAS;
+                ir.gp_obj = ctx->global_obj; ir.gp_atom = atom; ir.gp_op = GP_HAS; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = wh; ir.gp_outer_kind = CONT_WITH_HAS;
                 goto do_getprop_tramp;
             }
             BREAK;
@@ -42238,9 +42320,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 wh->op = (uint8_t)opcode;
                 wh->phase = WH_HAS;
                 CONT_OWN_FORGET(&wh->arr);
-                gp_obj = ctx->global_obj; gp_atom = atom; gp_op = GP_HAS; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = wh; gp_outer_kind = CONT_WITH_HAS;
+                ir.gp_obj = ctx->global_obj; ir.gp_atom = atom; ir.gp_op = GP_HAS; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = wh; ir.gp_outer_kind = CONT_WITH_HAS;
                 goto do_getprop_tramp;
             }
             BREAK;
@@ -42429,7 +42511,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ((JSStepHdr *)fi_stt)->orig_cfirst = -1;
                 ((JSStepHdr *)fi_stt)->orig_cargc = 0;
                 ((JSStepHdr *)fi_stt)->orig_is_tail = 0;
-                cont_st = fi_stt;
+                ir.cont_st = fi_stt;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             }
@@ -42443,15 +42525,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* GetIterator(obj, sync) as two REQUESTS on this chain — step 3's GetMethod read, then step 4's
                    Call — so an accessor @@iterator, a Proxy trap, and the method itself all run where a loop in
                    them can preempt. The method is fetched ONCE, which is what GetMethod says. */
-                gp_obj = sp[-1]; gp_atom = JS_ATOM_Symbol_iterator; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = NULL; gp_outer_kind = CONT_FOROF_GET;
+                ir.gp_obj = sp[-1]; ir.gp_atom = JS_ATOM_Symbol_iterator; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = NULL; ir.gp_outer_kind = CONT_FOROF_GET;
                 goto do_getprop_tramp;
             }
             BREAK;
 
         do_forof_have_method:
-            tramp_forawait_wrap = 0;
+            ir.tramp_forawait_wrap = 0;
             /* fall through */
         do_forof_acquire_call:
             /* GetIterator steps 3b-4 with the method in hand (ret_val), reached from the read whether it invoked
@@ -42472,11 +42554,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 DCHECK(sp + 1 <= TRAMP_SP_LIMIT(sf),
                        "for-of acquire: operand push exceeds the frame's compiled stack_size");
                 *sp++ = m;                     /* sp[-1]=the method, sp[-2]=iterable(this) */
-                call_argc = 0; call_argv = sp;
-                tramp_first = -2; tramp_is_tail = 0;
-                tramp_cont_state = NULL;
-                tramp_cont_kind = tramp_forawait_wrap ? CONT_FORAWAIT_WRAP : CONT_FOROF_ACQUIRE;
-                tramp_forawait_wrap = 0;
+                ir.call_argc = 0; ir.call_argv = sp;
+                ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                ir.tramp_cont_state = NULL;
+                ir.tramp_cont_kind = ir.tramp_forawait_wrap ? CONT_FORAWAIT_WRAP : CONT_FOROF_ACQUIRE;
+                ir.tramp_forawait_wrap = 0;
                 goto do_generic_callee;
             }
         do_forof_enumrec:
@@ -42486,8 +42568,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                page's code and had to become a request, and duplicating a suspension point is how the two copies
                would have drifted. */
             {
-                uint8_t want_wrap = forof_enumrec_wrap;
-                forof_enumrec_wrap = 0;
+                uint8_t want_wrap = ir.forof_enumrec_wrap;
+                ir.forof_enumrec_wrap = 0;
                 if (unlikely(!JS_IsObject(ret_val))) {
                     JS_FreeValue(ctx, ret_val);
                     JS_ThrowTypeErrorNotAnObject(ctx);
@@ -42502,17 +42584,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* GetIterator step 5.b, on the SYNC iterator, BEFORE any wrap: 7.4.4 GetIterator's async branch completes
                    the sync record first and hands it to CreateAsyncFromSyncIterator. Whether a wrap follows rides
                    the KIND, because the read can suspend and the register would not survive it. */
-                gp_outer = NULL;
-                gp_outer_kind = want_wrap ? CONT_FOROF_ENUMREC_WRAP : CONT_FOROF_ENUMREC_GET;
-                gp_obj = sp[-1]; gp_atom = JS_ATOM_next; gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                ir.gp_outer = NULL;
+                ir.gp_outer_kind = want_wrap ? CONT_FOROF_ENUMREC_WRAP : CONT_FOROF_ENUMREC_GET;
+                ir.gp_obj = sp[-1]; ir.gp_atom = JS_ATOM_next; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                 goto do_getprop_tramp;
             }
 
         do_forof_enumrec_have_next:
             /* the nextMethod, reached from the read whether it invoked user code or not. */
             {
-                uint8_t want_wrap = forof_enumrec_wrap;
-                forof_enumrec_wrap = 0;
+                uint8_t want_wrap = ir.forof_enumrec_wrap;
+                ir.forof_enumrec_wrap = 0;
                 DCHECK(sp + 2 <= TRAMP_SP_LIMIT(sf),
                        "for-of acquire: enum_rec push exceeds the frame's compiled stack_size");
                 if (want_wrap) {
@@ -42562,9 +42644,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            "for-of .next() drive: operand push exceeds the frame's compiled stack_size");
                     *sp++ = js_dup(itv);      /* this */
                     *sp++ = js_dup(nextv);    /* the next method */
-                    call_argv = sp; call_argc = 0; tramp_first = -2; tramp_is_tail = 0;
-                    tramp_cont_forof = offset;   /* rides the frame; sp is restored to here before it is used */
-                    tramp_cont_state = NULL; tramp_cont_kind = CONT_FOROF_NEXT;
+                    ir.call_argv = sp; ir.call_argc = 0; ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                    ir.tramp_cont_forof = offset;   /* rides the frame; sp is restored to here before it is used */
+                    ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_FOROF_NEXT;
                     /* the FRAME KIND is the convergence point's question — a bytecode body, a generator
                        function used as `next`, a C builtin's next, a bound one, a proxy, a step machine — and it
                        is asked there, once. */
@@ -42578,25 +42660,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                trap, the method itself — and the C acquire ran all of them from C, so `for await` over the
                ordinary `[Symbol.iterator]() { … }` had no flow base, exactly as `for of` did. */
             sf->cur_pc = pc;
-            gp_obj = sp[-1]; gp_atom = JS_ATOM_Symbol_asyncIterator; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-            gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-            gp_outer = NULL; gp_outer_kind = CONT_FORAWAIT_GET;
+            ir.gp_obj = sp[-1]; ir.gp_atom = JS_ATOM_Symbol_asyncIterator; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+            ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+            ir.gp_outer = NULL; ir.gp_outer_kind = CONT_FORAWAIT_GET;
             goto do_getprop_tramp;
 
         do_forawait_have_async_method:
             /* the @@asyncIterator read completed. A nullish method is 7.4.4 GetIterator's fall to the SYNC branch. */
             if (JS_IsUndefined(ret_val) || JS_IsNull(ret_val)) {
                 JS_FreeValue(ctx, ret_val); ret_val = JS_UNDEFINED;
-                gp_obj = sp[-1]; gp_atom = JS_ATOM_Symbol_iterator; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = NULL; gp_outer_kind = CONT_FORAWAIT_SYNC_GET;
+                ir.gp_obj = sp[-1]; ir.gp_atom = JS_ATOM_Symbol_iterator; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = NULL; ir.gp_outer_kind = CONT_FORAWAIT_SYNC_GET;
                 goto do_getprop_tramp;
             }
-            tramp_forawait_wrap = 0;
+            ir.tramp_forawait_wrap = 0;
             goto do_forof_acquire_call;
 
         do_forawait_have_sync_method:
-            tramp_forawait_wrap = 1;
+            ir.tramp_forawait_wrap = 1;
             goto do_forof_acquire_call;
         CASE(OP_iterator_get_value_done):
             /* the ASYNC form of the same tail: the awaited result is at sp[-1] and its (value, done) replace it.
@@ -42604,7 +42686,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             sf->cur_pc = pc;
             ret_val = sp[-1]; sp[-1] = JS_UNDEFINED;   /* the state OWNS the result now: the slot it will be
                                                           replaced in must not free it a second time */
-            forof_unpack_mode = FOU_VALUE_DONE;
+            ir.forof_unpack_mode = FOU_VALUE_DONE;
             goto do_forof_unpack;
         CASE(OP_check_object):
             if (unlikely(!JS_IsObject(sp[-1]))) {
@@ -42626,7 +42708,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT) {
                     JSObject *ip = JS_VALUE_GET_OBJ(sp[-1]);
                     if (ip->class_id == JS_CLASS_GENERATOR && ip->u.generator_data) {
-                        tramp_gen_magic = GEN_MAGIC_RETURN; tramp_gen_close = 1; goto do_generator_tramp;
+                        ir.tramp_gen_magic = GEN_MAGIC_RETURN; ir.tramp_gen_close = 1; goto do_generator_tramp;
                     }
                     /* `for await (x of syncGen)` early-close: the wrapper's .return() would drive the sync generator
                        off-tramp (js_async_from_sync_iterator_next -> JS_IteratorNext2 -> js_generator_next). Route it
@@ -42638,14 +42720,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            off the WRAPPER and calls %AsyncFromSyncIteratorPrototype%.return, i.e. exactly the C
                            entry this arm exists to avoid. What the wrapper is, is a fact about the iterator being
                            closed; what its source turns out to be is the drive's question, not this one. */
-                        tramp_afs_mode = AFS_DELIVER_CLOSE; goto do_async_from_sync_tramp;
+                        ir.tramp_afs_mode = AFS_DELIVER_CLOSE; goto do_async_from_sync_tramp;
                     }
                 }
                 /* 7.4.9 step 2: `? GetMethod(iterator, "return")`. Reading it is the page's code on an
                    accessor or a Proxy, and JS_IteratorClose did it with JS_GetProperty from C — so was the call
                    that follows. The iterator stays at sp[-1] across both, which is why neither needs state. */
-                gp_obj = sp[-1]; gp_atom = JS_ATOM_return; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                gp_outer = NULL; gp_outer_kind = CONT_ITER_CLOSE;
+                ir.gp_obj = sp[-1]; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                ir.gp_outer = NULL; ir.gp_outer_kind = CONT_ITER_CLOSE;
                 goto do_getprop_tramp;
             }
             sp--;
@@ -42657,7 +42739,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                saved exception are in the state). GetMethod's contract: undefined or null means there is nothing to
                close, and anything else non-callable is its TypeError. */
             {
-                JSIterClose *ce = (JSIterClose *)cont_st;
+                JSIterClose *ce = (JSIterClose *)ir.cont_st;
                 JSValue clm = ret_val;
                 JSValueConst cli = ce ? ce->iter : sp[-1];
                 if (JS_IsUndefined(clm) || JS_IsNull(clm)) {
@@ -42686,20 +42768,20 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     cl2[0] = js_dup(cli);   /* this */
                     cl2[1] = clm;           /* the `return` method — the list adopts it */
                     TAKE_CALL_SHAPE();
-                    call_cfirst = 0; call_cargc = 0;
-                    if (call_args_owned) free_arg_list(ctx, call_args_owned, call_args_owned_n);
-                    call_args_owned = cl2; call_args_owned_n = 2;
-                    call_argv = (JSValueConst *)&cl2[2]; call_argc = 0;
+                    ir.call_cfirst = 0; ir.call_cargc = 0;
+                    if (ir.call_args_owned) free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n);
+                    ir.call_args_owned = cl2; ir.call_args_owned_n = 2;
+                    ir.call_argv = (JSValueConst *)&cl2[2]; ir.call_argc = 0;
                 } else {
                     DCHECK(sp + 2 <= TRAMP_SP_LIMIT(sf),
                            "iterator close: operand push exceeds the frame's compiled stack_size");
                     sp[0] = js_dup(cli);   /* this */
                     sp[1] = clm;           /* the `return` method — the stack adopts it */
                     sp += 2;
-                    call_argv = sp; call_argc = 0;
+                    ir.call_argv = sp; ir.call_argc = 0;
                 }
-                tramp_first = -2; tramp_is_tail = 0;
-                tramp_cont_state = ce; tramp_cont_kind = CONT_ITER_CLOSE_CALL;
+                ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                ir.tramp_cont_state = ce; ir.tramp_cont_kind = CONT_ITER_CLOSE_CALL;
                 goto do_generic_callee;
             }
 
@@ -42710,11 +42792,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                an Object; a JSIterClose is an unwind close, where the result AND any throw are discarded so the
                original abrupt completion wins. The operand shape is in call_first_r/call_pop. */
             {
-                JSIterClose *ce = (JSIterClose *)cont_st;
-                JSValue *cargv = sp - call_pop;
-                DCHECK(call_pop >= call_first_r, "iterator close records operands ending below where they start");
-                for (i = call_first_r; i < call_pop; i++) JS_FreeValue(ctx, cargv[i]);
-                sp += call_first_r - call_pop;
+                JSIterClose *ce = (JSIterClose *)ir.cont_st;
+                JSValue *cargv = sp - ir.call_pop;
+                DCHECK(ir.call_pop >= ir.call_first_r, "iterator close records operands ending below where they start");
+                for (i = ir.call_first_r; i < ir.call_pop; i++) JS_FreeValue(ctx, cargv[i]);
+                sp += ir.call_first_r - ir.call_pop;
                 /* Step 6's "the result must be an Object" belongs to a NORMAL completion, whatever mode the
                    close is in — and under an abrupt one the result, the check and any throw are all discarded.
                    Which is why the state's saved_exc, not its presence, decides this. */
@@ -42745,7 +42827,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                of that and re-raises the one the close interrupted; under a NORMAL one it propagates. Then the
                machine that asked for the close is resumed, or torn down if the close failed. */
             {
-                JSIterClose *ce = (JSIterClose *)cont_st;
+                JSIterClose *ce = (JSIterClose *)ir.cont_st;
                 void *co;
                 uint8_t ck;
                 bool failed;
@@ -42757,7 +42839,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     rt->current_exception = ce->saved_exc;
                 }
                 js_free(ctx, ce);
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 failed = !JS_IsUninitialized(rt->current_exception);
                 if (co && ck == CONT_ASYNC_FROM_SYNC) {
                     /* the wrapper asked for this close on its way to REJECTING its promise. Either the close
@@ -42767,7 +42849,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     DCHECK(failed || as2->close_then_typeerror,
                            "an async-from-sync close ended with no completion and nothing to raise");
                     if (!failed) JS_ThrowTypeError(ctx, "throw is not a method");
-                    cont_st = co;
+                    ir.cont_st = co;
                     goto do_async_from_sync_abrupt;
                 }
                 if (co && ck == CONT_PROMISE_ALL && ((JSPromiseAll *)co)->close_then_step) {
@@ -42778,7 +42860,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        why the drive carries a label of its own. */
                     ((JSPromiseAll *)co)->close_then_step = 0;
                     if (failed) JS_FreeValue(ctx, JS_GetException(ctx));
-                    cont_st = co;
+                    ir.cont_st = co;
                     goto do_promise_all_finalize;
                 }
                 if (co && ck == CONT_PROMISE_ALL) {
@@ -42786,7 +42868,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        already restored the completion the close interrupted; whatever the close itself produced
                        is discarded, which is exactly what IfAbruptCloseIterator says. */
                     DCHECK(failed, "a Promise combinator close ended with no completion to reject with");
-                    cont_st = co;
+                    ir.cont_st = co;
                     goto do_promise_all_reject;
                 }
                 if (co && ck == CONT_ITER_HELPER) {
@@ -42802,7 +42884,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         js_iter_helper_drop_consumer(ctx, hit);
                         goto exception;
                     }
-                    cont_st = co;
+                    ir.cont_st = co;
                     ret_val = JS_UNDEFINED;
                     goto do_iter_helper_step;
                 }
@@ -42812,7 +42894,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         js_iter_consume_end(ctx, (JSIterConsume *)co); js_free_rt(rt, co);
                         goto exception;
                     }
-                    cont_st = co;
+                    ir.cont_st = co;
                     ret_val = JS_UNINITIALIZED;
                     goto do_iter_consume_step;
                 }
@@ -42865,7 +42947,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     *sp++ = JS_UNDEFINED;
                     BREAK;
                 }
-                call_argc = 0;
+                ir.call_argc = 0;
                 opcode = OP_call_method;   /* never a tail call: the result is dropped by the expansion */
                 /* sp is UNTOUCHED on the path that arrives here: [value][method] IS the [this][f] shape with
                    zero args, which is the whole reason this opcode hands its operands over instead of calling
@@ -42927,7 +43009,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ((JSStepHdr *)uc_stt)->orig_cfirst = 0;
                 ((JSStepHdr *)uc_stt)->orig_cargc = 0;
                 ((JSStepHdr *)uc_stt)->orig_is_tail = 0;
-                cont_st = uc_stt;
+                ir.cont_st = uc_stt;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             }
@@ -42940,7 +43022,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    (do_generator_tramp iternext mode) so a body loop/branch preempts + forks the base flow — never
                    the C-recursion JS_Call -> js_generator_next drive-to-completion (deleted). */
                 if (tramp_gen_method_magic(sp[-3], sp[-4]) == GEN_MAGIC_NEXT) {
-                    tramp_gen_magic = GEN_MAGIC_NEXT; tramp_gen_iternext = 1; goto do_generator_tramp;
+                    ir.tramp_gen_magic = GEN_MAGIC_NEXT; ir.tramp_gen_iternext = 1; goto do_generator_tramp;
                 }
                 /* `for await (x of syncGen)` and `yield* asyncFromSync`: the iterator is the async-from-sync
                    WRAPPER, whose .next() drives the sync iterator from C
@@ -42953,7 +43035,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        not, and the ONE .next() drive answers that. The source condition that used to be here sent
                        every non-generator to js_async_from_sync_iterator_next's C entry. */
                     if (wp2->class_id == JS_CLASS_ASYNC_FROM_SYNC_ITERATOR && wp2->u.async_from_sync_iterator_data) {
-                        tramp_afs_mode = AFS_DELIVER_ITERNEXT; goto do_async_from_sync_tramp;
+                        ir.tramp_afs_mode = AFS_DELIVER_ITERNEXT; goto do_async_from_sync_tramp;
                     }
                 }
                 /* EVERY other callee. IteratorNext(record, value) FORWARDS its value, so there is no wrapper
@@ -42966,9 +43048,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            "iterator .next() drive: operand push exceeds the frame's compiled stack_size");
                     *sp++ = js_dup(itv);      /* this */
                     *sp++ = js_dup(nextv);    /* the next method */
-                    call_argv = sp; call_argc = 1; tramp_first = -2; tramp_is_tail = 0;
+                    ir.call_argv = sp; ir.call_argc = 1; ir.tramp_first = -2; ir.tramp_is_tail = 0;
                     *sp++ = js_dup(argv0);    /* the resume argument IteratorNext forwards */
-                    tramp_cont_state = NULL; tramp_cont_kind = CONT_ITER_NEXT_OP;
+                    ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_ITER_NEXT_OP;
                     goto do_generic_callee;
                 }
             }
@@ -42996,9 +43078,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        every other source — a plain `{next(){…}}`, an array iterator, a helper — to
                        js_async_from_sync_iterator_next's C entry, which is where the fallback lived. */
                     if (wp3->class_id == JS_CLASS_ASYNC_FROM_SYNC_ITERATOR && wp3->u.async_from_sync_iterator_data) {
-                        tramp_afs_mode = AFS_DELIVER_ITERCALL;
-                        tramp_afs_magic = (flags & 1) ? GEN_MAGIC_THROW : GEN_MAGIC_RETURN;
-                        tramp_afs_noarg = ((flags & 2) != 0);
+                        ir.tramp_afs_mode = AFS_DELIVER_ITERCALL;
+                        ir.tramp_afs_magic = (flags & 1) ? GEN_MAGIC_THROW : GEN_MAGIC_RETURN;
+                        ir.tramp_afs_noarg = ((flags & 2) != 0);
                         goto do_async_from_sync_tramp;
                     }
                 }
@@ -43007,11 +43089,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    keyed-operation entry's GP_GET now; the delivery below performs the Call with the method in
                    hand. The no-argument form rides the KIND because it is the only thing about the opcode that
                    the read has to outlive. */
-                gp_outer = NULL;
-                gp_outer_kind = (flags & 2) ? CONT_ITER_CALL_GET_NOARG : CONT_ITER_CALL_GET;
-                gp_obj = sp[-4];
-                gp_atom = (flags & 1) ? JS_ATOM_throw : JS_ATOM_return;
-                gp_op = GP_GET; gp_val = JS_UNDEFINED;
+                ir.gp_outer = NULL;
+                ir.gp_outer_kind = (flags & 2) ? CONT_ITER_CALL_GET_NOARG : CONT_ITER_CALL_GET;
+                ir.gp_obj = sp[-4];
+                ir.gp_atom = (flags & 1) ? JS_ATOM_throw : JS_ATOM_return;
+                ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                 goto do_getprop_tramp;
             }
 
@@ -43020,9 +43102,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                sp[-4..-2] and the forwarded argument at sp[-1], untouched by the read. */
             {
                 JSValue method = ret_val;
-                bool noarg = (itercall_noarg != 0);
+                bool noarg = (ir.itercall_noarg != 0);
                 ret_val = JS_UNDEFINED;
-                itercall_noarg = 0;
+                ir.itercall_noarg = 0;
                 if (JS_IsUndefined(method) || JS_IsNull(method)) {
                     JS_FreeValue(ctx, method);
                     sp[0] = js_bool(true);
@@ -43039,10 +43121,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            "iterator .return()/.throw() drive: operand push exceeds the frame's compiled stack_size");
                     *sp++ = js_dup(itv);      /* this */
                     *sp++ = method;           /* the resolved method */
-                    call_argv = sp; call_argc = noarg ? 0 : 1; tramp_first = -2; tramp_is_tail = 0;
+                    ir.call_argv = sp; ir.call_argc = noarg ? 0 : 1; ir.tramp_first = -2; ir.tramp_is_tail = 0;
                     if (!noarg)
                         *sp++ = js_dup(argv0);   /* the argument the opcode forwards */
-                    tramp_cont_state = NULL; tramp_cont_kind = CONT_ITER_CALL;
+                    ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_ITER_CALL;
                     goto do_generic_callee;
                 }
             }
@@ -43092,7 +43174,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
                 obj = sp[-1];
                 js_get_value_base(ctx, obj);
-                if (unlikely((tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
+                if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     sf->cur_pc = pc;
                     {   /* [[Get]] on a Proxy is the `get` trap, and the READ of that trap off the handler is
                            user code too: both are the one keyed-operation entry's GP_GET, the same request
@@ -43103,9 +43185,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(!ok)) {  JS_ThrowOutOfMemory(ctx); goto exception; }
                         CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 1; ok->push = 1;
                         ok->op = (uint8_t)opcode;
-                        gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px); gp_atom = ok->atom; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                        gp_recv = obj; gp_no_throw = 0;   /* the RECEIVER stays the original object */
-                        gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                        ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = obj; ir.gp_no_throw = 0;   /* the RECEIVER stays the original object */
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         goto do_getprop_tramp;
                     }
                 }
@@ -43169,8 +43251,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JSObject *g = tramp_accessor_getter(ctx, sp[-1], atom);
                         if (g) {
                             *sp++ = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));
-                            call_argv = sp; call_argc = 0;
-                            tramp_first = -2; tramp_is_tail = 0;
+                            ir.call_argv = sp; ir.call_argc = 0;
+                            ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             goto do_generic_callee;
                         }
                     }
@@ -43197,7 +43279,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
                 obj = sp[-1];
                 js_get_value_base(ctx, obj);
-                if (unlikely((tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
+                if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     /* `proxy.m()` reads the method through the get trap: the receiver STAYS on the stack, so
                        the value is PUSHED rather than replacing an operand — pop 0. */
                     sf->cur_pc = pc;
@@ -43210,9 +43292,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(!ok)) {  JS_ThrowOutOfMemory(ctx); goto exception; }
                         CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 0; ok->push = 1;
                         ok->op = (uint8_t)opcode;
-                        gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px); gp_atom = ok->atom; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                        gp_recv = obj; gp_no_throw = 0;   /* the RECEIVER stays the original object */
-                        gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                        ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_recv = obj; ir.gp_no_throw = 0;   /* the RECEIVER stays the original object */
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         goto do_getprop_tramp;
                     }
                 }
@@ -43274,8 +43356,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JSValue recv = sp[-1];
                             *sp++ = js_dup(recv);   /* `this` copy on top of the retained receiver */
                             *sp++ = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));   /* stack: [receiver][this][getter] */
-                            call_argv = sp; call_argc = 0;
-                            tramp_first = -2; tramp_is_tail = 0;
+                            ir.call_argv = sp; ir.call_argc = 0;
+                            ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             goto do_generic_callee;   /* do_return pops this+getter, pushes value -> [receiver][value] */
                         }
                     }
@@ -43310,12 +43392,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(!ok)) { JS_ThrowOutOfMemory(ctx); goto exception; }
                     CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 2; ok->push = 0;
                     ok->op = (uint8_t)opcode;
-                    gp_obj = obj; gp_atom = ok->atom; gp_op = GP_SET; gp_val = sp[-1];
-                    gp_recv = JS_UNINITIALIZED; gp_no_throw = !sf->is_strict_mode;
-                    gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                    ir.gp_obj = obj; ir.gp_atom = ok->atom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
+                    ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = !sf->is_strict_mode;
+                    ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                     goto do_getprop_tramp;
                 }
-                if (unlikely((tramp_px = tramp_proto_keyed_write(ctx, obj, atom)) != NULL)) {
+                if (unlikely((ir.tramp_px = tramp_proto_keyed_write(ctx, obj, atom)) != NULL)) {
                     /* [[Set]] on a Proxy is the `set` trap plus the READ of that trap off the handler: the one
                        keyed-operation entry's GP_SET, the same request Reflect.set issues. no_throw is the
                        WRITER's strictness — 6.2.5.6 PutValue step 6 turns a refused write into a TypeError only
@@ -43328,9 +43410,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(!ok)) { JS_ThrowOutOfMemory(ctx); goto exception; }
                     CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 2; ok->push = 0;
                     ok->op = (uint8_t)opcode;
-                    gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px); gp_atom = ok->atom; gp_op = GP_SET; gp_val = sp[-1];
-                    gp_recv = obj; gp_no_throw = !sf->is_strict_mode;   /* the RECEIVER stays the original object */
-                    gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                    ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
+                    ir.gp_recv = obj; ir.gp_no_throw = !sf->is_strict_mode;   /* the RECEIVER stays the original object */
+                    ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                     goto do_getprop_tramp;
                 }
                 if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
@@ -43361,9 +43443,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JSValue v = sp[-1];                      /* the value being written */
                             sp[-1] = js_dup(JS_MKPTR(JS_TAG_OBJECT, st));   /* stack: [receiver][setter] */
                             *sp++ = v;                               /* stack: [receiver][setter][value] */
-                            call_argc = 1; call_argv = sp - call_argc;   /* call_argv[0]=value, [-1]=setter, [-2]=receiver */
-                            tramp_first = -2; tramp_is_tail = 0;
-                            tramp_cont_state = NULL; tramp_cont_kind = CONT_SETTER;   /* do_return discards the result */
+                            ir.call_argc = 1; ir.call_argv = sp - ir.call_argc;   /* call_argv[0]=value, [-1]=setter, [-2]=receiver */
+                            ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                            ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_SETTER;   /* do_return discards the result */
                             goto do_generic_callee;   /* which KIND of callee the setter is, is asked there */
                         }
                     }
@@ -43445,9 +43527,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (unlikely(!ok)) { JS_ThrowOutOfMemory(ctx); goto exception; }
                 CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 1; ok->push = 0;
                 ok->op = (uint8_t)opcode;
-                gp_obj = sp[-2]; gp_atom = ok->atom; gp_op = GP_DEFINE; gp_val = sp[-1];
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;   /* CreateDataPropertyOrThrow */
-                gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                ir.gp_obj = sp[-2]; ir.gp_atom = ok->atom; ir.gp_op = GP_DEFINE; ir.gp_val = sp[-1];
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;   /* CreateDataPropertyOrThrow */
+                ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                 goto do_getprop_tramp;
             }
 
@@ -43502,8 +43584,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 is_computed = (opcode == OP_define_method_computed);
                 if (is_computed) {
                     if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
-                        sf->cur_pc = pc; tp_slot = -2; tp_op_byte = pc - 1;
-                        tp_resume_at = TPR_DEFINE_METHOD; goto key_toprim;
+                        sf->cur_pc = pc; ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
+                        ir.tp_resume_at = TPR_DEFINE_METHOD; goto key_toprim;
                     }
                 do_define_method_after_key:
                     /* THE RESUME POINT. `is_computed` is a C local and does not survive a suspension, so it is
@@ -43580,10 +43662,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     oc->name = atom;             /* borrowed from the bytecode's atom table */
                     oc->flags = (uint8_t)class_flags;
                     oc->computed = (opcode == OP_define_class_computed);
-                    gp_obj = sp[-2]; gp_atom = JS_ATOM_prototype;
-                    gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                    gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                    gp_outer = oc; gp_outer_kind = CONT_DEFINE_CLASS;
+                    ir.gp_obj = sp[-2]; ir.gp_atom = JS_ATOM_prototype;
+                    ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                    ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                    ir.gp_outer = oc; ir.gp_outer_kind = CONT_DEFINE_CLASS;
                     goto do_getprop_tramp;
                 }
                 TRAMP_ARGS_OWN();
@@ -43599,11 +43681,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* the heritage's `prototype` has been read (ret_val). Step 8.d.ii validates it, and the rest of
                ClassDefinitionEvaluation invokes nothing. */
             {
-                JSOpClass *oc = cont_st;
+                JSOpClass *oc = ir.cont_st;
                 JSAtom cname = oc->name;
                 int cflags = oc->flags;
                 bool ccomp = oc->computed;
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 js_op_class_free(ctx, oc);
                 if (!JS_IsNull(ret_val) && !JS_IsObject(ret_val)) {
                     JS_FreeValue(ctx, ret_val);
@@ -43625,14 +43707,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                with hint STRING and CONTINUE at the site's resume label with the key primitive, so the atom
                conversion (and the getter/setter probe that follows it) runs nothing. Entered with tp_slot naming
                the key operand, tp_op_byte the opcode's own byte and tp_resume_at the label to continue at. */
-            tp_hint = HINT_STRING;
+            ir.tp_hint = HINT_STRING;
             goto do_toprim_tramp;
 
         CASE(OP_get_array_el):
             {
                 JSValue val;
 
-                key_op_at = js_flow_redo_pos() - 1;
+                ir.key_op_at = js_flow_redo_pos() - 1;
                 js_get_value_base(ctx, sp[-2]);
 
                 /* fast path: regular/typed array element by int index */
@@ -43659,8 +43741,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* 6.2.5.5 GetValue step 3.a ToObject(base) precedes step 3.c ToPropertyKey, so a NULLISH base
                    throws its TypeError before the key is coerced at all. */
                 if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT
-                    && !JS_IsUndefined(sp[-2]) && !JS_IsNull(sp[-2])) { tp_slot = -1; tp_op_byte = pc - 1;
-                                                              tp_resume_at = TPR_GET_ARRAY_EL; goto key_toprim; }
+                    && !JS_IsUndefined(sp[-2]) && !JS_IsNull(sp[-2])) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
+                                                              ir.tp_resume_at = TPR_GET_ARRAY_EL; goto key_toprim; }
         do_get_array_el_after_key:
             /* THE RESUME POINT, placed BELOW the int-index fast paths rather than at the opcode's byte. The retry
                re-entered from the top, so a key whose @@toPrimitive returned a number took the fast path on the
@@ -43754,7 +43836,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     /* An Object base over an ordinary chain: the read is the fork over the chain's keys. */
                     if (JS_IsUninitialized(kv) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
-                        int kp = js_key_partition(ctx, sp[-2], &sp[-1], false, sp, pc - 1, key_op_at, sf, tf_top,
+                        int kp = js_key_partition(ctx, sp[-2], &sp[-1], false, sp, pc - 1, ir.key_op_at, sf, tf_top,
                                                   gen_state);
 
                         if (kp != 0) JS_FreeValue(ctx, at_example);
@@ -43770,9 +43852,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JSOpKeyed *ok = js_mallocz(ctx, sizeof(*ok));
                         if (unlikely(!ok)) { JS_ThrowOutOfMemory(ctx); goto exception; }
                         ok->pop = 2; ok->push = 1; ok->op = (uint8_t)opcode;
-                        gp_obj = sp[-2]; gp_atom = JS_ATOM_NULL; gp_op = GP_KEYDOMAIN; gp_val = sp[-1];
-                        gp_recv = sp[-2]; gp_no_throw = 0;
-                        gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                        ir.gp_obj = sp[-2]; ir.gp_atom = JS_ATOM_NULL; ir.gp_op = GP_KEYDOMAIN; ir.gp_val = sp[-1];
+                        ir.gp_recv = sp[-2]; ir.gp_no_throw = 0;
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         goto do_getprop_tramp;
                     }
                     if (JS_IsUninitialized(kv))
@@ -43789,7 +43871,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSAtom katom = JS_ValueToAtom(ctx, sp[-1]);   /* ToPropertyKey (may throw) */
                     if (unlikely(katom == JS_ATOM_NULL))
                         goto exception;
-                    if ((tramp_px = tramp_proto_keyed_read(ctx, (sp[-2]), katom)) != NULL) {
+                    if ((ir.tramp_px = tramp_proto_keyed_read(ctx, (sp[-2]), katom)) != NULL) {
                         {   /* [[Get]] on a Proxy is the `get` trap, and the READ of that trap off the handler is
                                user code too: both are the one keyed-operation entry's GP_GET, the same request
                                Reflect.get issues. The operator's own copy read the trap from C and then asked
@@ -43799,9 +43881,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             if (unlikely(!ok)) { JS_FreeAtom(ctx, katom); JS_ThrowOutOfMemory(ctx); goto exception; }
                             CONT_OWN_MOVE_ATOM(&ok->atom, katom); ok->pop = 2; ok->push = 1;
                             ok->op = (uint8_t)opcode;
-                            gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px); gp_atom = ok->atom; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                            gp_recv = sp[-2]; gp_no_throw = 0;   /* the RECEIVER stays the original object */
-                            gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                            ir.gp_recv = sp[-2]; ir.gp_no_throw = 0;   /* the RECEIVER stays the original object */
+                            ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                             goto do_getprop_tramp;
                         }
                     } else {
@@ -43810,8 +43892,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (g) {   /* obj[key] resolves to a bytecode getter -> 0-arg method call on THIS chain */
                             JS_FreeValue(ctx, sp[-1]);   /* the key is consumed */
                             sp[-1] = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));   /* stack: [receiver][getter] */
-                            call_argv = sp; call_argc = 0;
-                            tramp_first = -2; tramp_is_tail = 0;
+                            ir.call_argv = sp; ir.call_argc = 0;
+                            ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             goto do_generic_callee;   /* do_return pops receiver+getter, pushes value -> [value] */
                         }
                     }
@@ -43850,8 +43932,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* 6.2.5.5 GetValue step 3.a ToObject(base) precedes step 3.c ToPropertyKey, so a NULLISH base
                    throws its TypeError before the key is coerced at all. */
                 if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT
-                    && !JS_IsUndefined(sp[-2]) && !JS_IsNull(sp[-2])) { tp_slot = -1; tp_op_byte = pc - 1;
-                                                              tp_resume_at = TPR_GET_ARRAY_EL2; goto key_toprim; }
+                    && !JS_IsUndefined(sp[-2]) && !JS_IsNull(sp[-2])) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
+                                                              ir.tp_resume_at = TPR_GET_ARRAY_EL2; goto key_toprim; }
         do_get_array_el2_after_key:
             /* the same resume point for the read-and-keep-the-object spelling, below the same fast paths. */
                 /* `o[k]++` / `o[k] += v` read through THIS opcode, which keeps the object for the write-back — so
@@ -43883,7 +43965,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSAtom katom = JS_ValueToAtom(ctx, sp[-1]);   /* ToPropertyKey (may throw) */
                     if (unlikely(katom == JS_ATOM_NULL))
                         goto exception;
-                    if ((tramp_px = tramp_proto_keyed_read(ctx, (sp[-2]), katom)) != NULL) {
+                    if ((ir.tramp_px = tramp_proto_keyed_read(ctx, (sp[-2]), katom)) != NULL) {
                         /* `o[k]++` keeps the object for the write-back, so only the KEY is replaced — pop 1. */
                         {   /* [[Get]] on a Proxy is the `get` trap, and the READ of that trap off the handler is
                                user code too: both are the one keyed-operation entry's GP_GET, the same request
@@ -43894,9 +43976,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             if (unlikely(!ok)) { JS_FreeAtom(ctx, katom); JS_ThrowOutOfMemory(ctx); goto exception; }
                             CONT_OWN_MOVE_ATOM(&ok->atom, katom); ok->pop = 1; ok->push = 1;
                             ok->op = (uint8_t)opcode;
-                            gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px); gp_atom = ok->atom; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                            gp_recv = sp[-2]; gp_no_throw = 0;   /* the RECEIVER stays the original object */
-                            gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                            ir.gp_recv = sp[-2]; ir.gp_no_throw = 0;   /* the RECEIVER stays the original object */
+                            ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                             goto do_getprop_tramp;
                         }
                     } else {
@@ -43909,8 +43991,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             sp[-1] = js_dup(sp[-2]);                        /* receiver */
                             sp[0] = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));     /* the getter */
                             sp++;
-                            call_argv = sp; call_argc = 0;
-                            tramp_first = -2; tramp_is_tail = 0;
+                            ir.call_argv = sp; ir.call_argc = 0;
+                            ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             goto do_generic_callee;   /* do_return drops receiver+getter, lands the value at sp[-1] */
                         }
                     }
@@ -43944,9 +44026,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (unlikely(!wh)) { JS_FreeAtom(ctx, atom); JS_ThrowOutOfMemory(ctx); goto exception; }
                 CONT_OWN_MOVE_ATOM(&wh->atom, atom); wh->op = (uint8_t)opcode; wh->base = 2;
                 wh->phase = WH_HAS2; CONT_OWN_FORGET(&wh->arr);
-                gp_obj = sp[-2]; gp_atom = atom; gp_op = GP_HAS; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = wh; gp_outer_kind = CONT_WITH_HAS;
+                ir.gp_obj = sp[-2]; ir.gp_atom = atom; ir.gp_op = GP_HAS; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = wh; ir.gp_outer_kind = CONT_WITH_HAS;
                 goto do_getprop_tramp;
             }
             BREAK;
@@ -43956,8 +44038,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSValue val;
                 JSAtom atom;
                 sf->cur_pc = pc;
-                if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT) { tp_slot = -1; tp_op_byte = pc - 1;
-                                                                 tp_resume_at = TPR_GET_SUPER; goto key_toprim; }
+                if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
+                                                                 ir.tp_resume_at = TPR_GET_SUPER; goto key_toprim; }
         do_get_super_after_key:
             /* THE RESUME POINT: the key coercion is this opcode's first act, so everything below it is the
                operation itself. */
@@ -43968,7 +44050,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    sp[-3] — which is why the proxy helper takes the receiver as a parameter instead of assuming the
                    proxy. A bytecode GETTER on the prototype chain is routed here too, with the same receiver. */
                 if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
-                    if ((tramp_px = tramp_proto_keyed_read(ctx, (sp[-2]), atom)) != NULL) {
+                    if ((ir.tramp_px = tramp_proto_keyed_read(ctx, (sp[-2]), atom)) != NULL) {
                         /* `super[k]`: the home object at sp[-2] is looked up but the RECEIVER is `this` at
                            sp[-3], which is exactly the operand the request already carries. */
                         {   /* [[Get]] on a Proxy is the `get` trap, and the READ of that trap off the handler is
@@ -43980,9 +44062,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             if (unlikely(!ok)) { JS_FreeAtom(ctx, atom); JS_ThrowOutOfMemory(ctx); goto exception; }
                             CONT_OWN_MOVE_ATOM(&ok->atom, atom); ok->pop = 3; ok->push = 1;
                             ok->op = (uint8_t)opcode;
-                            gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px); gp_atom = ok->atom; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                            gp_recv = sp[-3]; gp_no_throw = 0;   /* super's RECEIVER is unchanged either way */
-                            gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                            ir.gp_recv = sp[-3]; ir.gp_no_throw = 0;   /* super's RECEIVER is unchanged either way */
+                            ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                             goto do_getprop_tramp;
                         }
                     } else {
@@ -43993,8 +44075,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JS_FreeValue(ctx, sp[-2]);
                             sp[-2] = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));   /* [receiver=this][getter] */
                             sp--;
-                            call_argv = sp; call_argc = 0;
-                            tramp_first = -2; tramp_is_tail = 0;
+                            ir.call_argv = sp; ir.call_argc = 0;
+                            ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             goto do_generic_callee;   /* drops this+getter, lands the value at sp[-3] of the original */
                         }
                     }
@@ -44019,7 +44101,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 uint32_t idx;
                 JSObject *p;
 
-                key_op_at = js_flow_redo_pos() - 1;
+                ir.key_op_at = js_flow_redo_pos() - 1;
                 val = sp[-1];
                 if (likely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_INT)) {
                     idx = JS_VALUE_GET_INT(sp[-2]);
@@ -44072,8 +44154,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    so a note demonstrating the gap becomes a finding of its own — measured, once. What
                    named the defect was the two siblings writing this same sentence at 3.a. */
                 if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT
-                    && !JS_IsUndefined(sp[-3]) && !JS_IsNull(sp[-3])) { tp_slot = -2; tp_op_byte = pc - 1;
-                                                            tp_resume_at = TPR_PUT_ARRAY_EL_KEY; goto key_toprim; }
+                    && !JS_IsUndefined(sp[-3]) && !JS_IsNull(sp[-3])) { ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
+                                                            ir.tp_resume_at = TPR_PUT_ARRAY_EL_KEY; goto key_toprim; }
         do_put_array_el_after_key:
             /* THE KEY'S RESUME POINT, below the int-index and append-at-count fast paths and below the typed-array
                store: the retry re-entered all three with a key that had BECOME an int, so the write took a
@@ -44107,7 +44189,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    the key is one, §10.1.9.1 OrdinarySet is that member's; where it is none, the key's own slot. */
                 if (g_concolic.is(sp[-2]) && JS_VALUE_GET_TAG(sp[-3]) == JS_TAG_OBJECT &&
                     g_concolic.key_environment(ctx, sp[-2]) &&
-                    js_key_partition(ctx, sp[-3], &sp[-2], false, sp, pc - 1, key_op_at, sf, tf_top, gen_state) < 0)
+                    js_key_partition(ctx, sp[-3], &sp[-2], false, sp, pc - 1, ir.key_op_at, sf, tf_top, gen_state) < 0)
                     goto exception;
                 {
                     JSAtom katom = JS_ValueToAtom(ctx, sp[-2]);
@@ -44124,9 +44206,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(!ok)) { JS_FreeAtom(ctx, katom); JS_ThrowOutOfMemory(ctx); goto exception; }
                         CONT_OWN_MOVE_ATOM(&ok->atom, katom); ok->pop = 3; ok->push = 0;
                         ok->op = (uint8_t)opcode;
-                        gp_obj = sp[-3]; gp_atom = ok->atom; gp_op = GP_SET; gp_val = sp[-1];
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = !sf->is_strict_mode;
-                        gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                        ir.gp_obj = sp[-3]; ir.gp_atom = ok->atom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = !sf->is_strict_mode;
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         goto do_getprop_tramp;
                     }
                     if (unlikely(arr_len_write_needs_toprim(sp[-3], katom, sp[-1]))) {
@@ -44138,12 +44220,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(!ok)) { JS_FreeAtom(ctx, katom); JS_ThrowOutOfMemory(ctx); goto exception; }
                         CONT_OWN_MOVE_ATOM(&ok->atom, katom); ok->pop = 3; ok->push = 0;
                         ok->op = (uint8_t)opcode;
-                        gp_obj = sp[-3]; gp_atom = ok->atom; gp_op = GP_SET; gp_val = sp[-1];
-                        gp_recv = JS_UNINITIALIZED; gp_no_throw = !sf->is_strict_mode;
-                        gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                        ir.gp_obj = sp[-3]; ir.gp_atom = ok->atom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
+                        ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = !sf->is_strict_mode;
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         goto do_getprop_tramp;
                     }
-                    if ((tramp_px = tramp_proto_keyed_write(ctx, (sp[-3]), katom)) != NULL) {
+                    if ((ir.tramp_px = tramp_proto_keyed_write(ctx, (sp[-3]), katom)) != NULL) {
                         /* the same GP_SET request as `o.x = v`, three operands instead of two. It sits HERE, not
                            at the top of the opcode where the old reshape did: the key must go through
                            key_toprim first, so the coercion runs on the tramp instead of inside JS_ValueToAtom. */
@@ -44151,9 +44233,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(!ok)) { JS_FreeAtom(ctx, katom); JS_ThrowOutOfMemory(ctx); goto exception; }
                         CONT_OWN_MOVE_ATOM(&ok->atom, katom); ok->pop = 3; ok->push = 0;
                         ok->op = (uint8_t)opcode;
-                        gp_obj = JS_MKPTR(JS_TAG_OBJECT, tramp_px); gp_atom = katom; gp_op = GP_SET; gp_val = sp[-1];
-                        gp_recv = sp[-3]; gp_no_throw = !sf->is_strict_mode;   /* the RECEIVER stays the original object */
-                        gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                        ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = katom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
+                        ir.gp_recv = sp[-3]; ir.gp_no_throw = !sf->is_strict_mode;   /* the RECEIVER stays the original object */
+                        ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         goto do_getprop_tramp;
                     }
                     JSObject *st = tramp_accessor_setter(ctx, (sp[-3]), katom);
@@ -44161,9 +44243,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (st) {
                         JS_FreeValue(ctx, sp[-2]);                       /* the key is consumed */
                         sp[-2] = js_dup(JS_MKPTR(JS_TAG_OBJECT, st));    /* stack: [receiver][setter][value] */
-                        call_argc = 1; call_argv = sp - call_argc;
-                        tramp_first = -2; tramp_is_tail = 0;
-                        tramp_cont_state = NULL; tramp_cont_kind = CONT_SETTER;
+                        ir.call_argc = 1; ir.call_argv = sp - ir.call_argc;
+                        ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                        ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_SETTER;
                         goto do_generic_callee;
                     }
                 }
@@ -44207,9 +44289,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(!wh)) { JS_FreeAtom(ctx, atom); JS_ThrowOutOfMemory(ctx); goto exception; }
                     CONT_OWN_MOVE_ATOM(&wh->atom, atom); wh->op = (uint8_t)opcode; wh->base = 3;
                     wh->phase = WH_ACCESS; CONT_OWN_FORGET(&wh->arr); wh->vdepth = 1;
-                    gp_obj = sp[-3]; gp_atom = atom; gp_op = GP_SET; gp_val = sp[-1];
-                    gp_recv = JS_UNINITIALIZED; gp_no_throw = is_strict_mode(ctx) ? 0 : 1;
-                    gp_outer = wh; gp_outer_kind = CONT_WITH_HAS;
+                    ir.gp_obj = sp[-3]; ir.gp_atom = atom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
+                    ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = is_strict_mode(ctx) ? 0 : 1;
+                    ir.gp_outer = wh; ir.gp_outer_kind = CONT_WITH_HAS;
                     goto do_getprop_tramp;
                 }
                 /* 9.1.1.2.5 SetMutableBinding step 2: `stillExists`, the object Environment Record's OWN
@@ -44218,9 +44300,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (unlikely(!wh)) { JS_FreeAtom(ctx, atom); JS_ThrowOutOfMemory(ctx); goto exception; }
                 CONT_OWN_MOVE_ATOM(&wh->atom, atom); wh->op = (uint8_t)opcode; wh->base = 3;
                 wh->phase = WH_HAS2; CONT_OWN_FORGET(&wh->arr); wh->vdepth = 1;
-                gp_obj = sp[-3]; gp_atom = atom; gp_op = GP_HAS; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = wh; gp_outer_kind = CONT_WITH_HAS;
+                ir.gp_obj = sp[-3]; ir.gp_atom = atom; ir.gp_op = GP_HAS; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = wh; ir.gp_outer_kind = CONT_WITH_HAS;
                 goto do_getprop_tramp;
             }
             BREAK;
@@ -44234,8 +44316,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JS_ThrowTypeErrorNotAnObject(ctx);
                     goto exception;
                 }
-                if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) { tp_slot = -2; tp_op_byte = pc - 1;
-                                                                 tp_resume_at = TPR_PUT_SUPER; goto key_toprim; }
+                if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) { ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
+                                                                 ir.tp_resume_at = TPR_PUT_SUPER; goto key_toprim; }
         do_put_super_after_key:
             /* THE RESUME POINT: the home object's not-an-object TypeError above precedes the key coercion and is
                NOT re-run — that check is exactly what the retry repeated. */
@@ -44249,8 +44331,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    on the superclass prototype was invoked by call_setter from C and a `set` trap by js_proxy_set,
                    each aborting at its first back-edge with no flow base. Same two routes as the read, with the
                    receiver taken from sp[-4] instead of sp[-3]. */
-                tramp_px = tramp_proto_keyed_write(ctx, (sp[-3]), atom);
-                if (!tramp_px) {
+                ir.tramp_px = tramp_proto_keyed_write(ctx, (sp[-3]), atom);
+                if (!ir.tramp_px) {
                     JSObject *st = tramp_accessor_setter(ctx, (sp[-3]), atom);
                     if (st) {   /* bytecode setter -> 1-arg method call [receiver=this, setter, value] */
                         JSValue v = sp[-1];                             /* the value being written */
@@ -44260,13 +44342,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         sp[-3] = js_dup(JS_MKPTR(JS_TAG_OBJECT, st));
                         sp[-2] = v;
                         sp--;                                           /* [receiver=this][setter][value] */
-                        call_argc = 1; call_argv = sp - call_argc;
-                        tramp_first = -2; tramp_is_tail = 0;
-                        tramp_cont_state = NULL; tramp_cont_kind = CONT_SETTER;   /* do_return discards the result */
+                        ir.call_argc = 1; ir.call_argv = sp - ir.call_argc;
+                        ir.tramp_first = -2; ir.tramp_is_tail = 0;
+                        ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_SETTER;   /* do_return discards the result */
                         goto do_generic_callee;   /* which KIND of callee the setter is, is asked there */
                     }
                 }
-                if (tramp_px
+                if (ir.tramp_px
                     || (JS_VALUE_GET_TAG(sp[-4]) == JS_TAG_OBJECT
                         && JS_VALUE_GET_OBJ(sp[-4])->class_id == JS_CLASS_PROXY)) {
                     /* Either the WALK reaches page code (a Proxy on the home prototype's chain — [[Set]] on it is
@@ -44281,10 +44363,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(!ok)) { JS_FreeAtom(ctx, atom); JS_ThrowOutOfMemory(ctx); goto exception; }
                     CONT_OWN_MOVE_ATOM(&ok->atom, atom); ok->pop = 4; ok->push = 0;
                     ok->op = (uint8_t)opcode;
-                    gp_obj = tramp_px ? JS_MKPTR(JS_TAG_OBJECT, tramp_px) : sp[-3];
-                    gp_atom = ok->atom; gp_op = GP_SET; gp_val = sp[-1];
-                    gp_recv = sp[-4]; gp_no_throw = !sf->is_strict_mode;
-                    gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                    ir.gp_obj = ir.tramp_px ? JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px) : sp[-3];
+                    ir.gp_atom = ok->atom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
+                    ir.gp_recv = sp[-4]; ir.gp_no_throw = !sf->is_strict_mode;
+                    ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                     goto do_getprop_tramp;
                 }
                 ret = JS_SetPropertyInternal2(ctx,
@@ -44333,7 +44415,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(fa < 0)) goto exception;
                     if (fa) { JS_FreeValue(ctx, *--sp); BREAK; }
                 }
-                tramp_iter_getiter = JS_UNDEFINED;   /* the acquire performs the real GetMethod on the tramp */
+                ir.tramp_iter_getiter = JS_UNDEFINED;   /* the acquire performs the real GetMethod on the tramp */
                 goto do_spread_consume_tramp;
             }
             BREAK;
@@ -44368,7 +44450,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ((JSStepHdr *)pw_stt)->orig_cargc = 0;
                 ((JSStepHdr *)pw_stt)->orig_is_tail = 0;
                 ((JSStepHdr *)pw_stt)->discard_result = 1;
-                cont_st = pw_stt;
+                ir.cont_st = pw_stt;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             }
@@ -44417,12 +44499,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     op1 = sp[-2];
                     op2 = sp[-1];
                     if (js_toprim_operand(op1) || js_toprim_operand(op2)) {
-                        tp_slot = js_toprim_operand(op1) ? -2 : -1;
-                        tp_hint = HINT_NONE;
+                        ir.tp_slot = js_toprim_operand(op1) ? -2 : -1;
+                        ir.tp_hint = HINT_NONE;
                         /* OP_add is one byte; OP_add_loc carries its local index, so its own byte is one
                            further back. Both are read from the bytecode, not carried in a C local. */
-                        tp_op_byte = (opcode == OP_add_loc) ? pc - 2 : pc - 1;
-                        tp_resume_at = TPR_ADD_AFTER_COERCE;
+                        ir.tp_op_byte = (opcode == OP_add_loc) ? pc - 2 : pc - 1;
+                        ir.tp_resume_at = TPR_ADD_AFTER_COERCE;
                         goto do_toprim_tramp;
                     }
                     if (js_add_slow(ctx, sp))
@@ -44610,8 +44692,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                the tramp and continue at do_arith_after_left, where the right operand is coerced by the same
                path, in spec order. Every opcode reaching this label is one byte, so `pc - 1` is its own byte. */
             if (js_toprim_operand(sp[-2])) {
-                tp_slot = -2; tp_hint = HINT_NUMBER; tp_op_byte = pc - 1;
-                tp_resume_at = TPR_ARITH_AFTER_LEFT;
+                ir.tp_slot = -2; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 1;
+                ir.tp_resume_at = TPR_ARITH_AFTER_LEFT;
                 goto do_toprim_tramp;
             }
         do_arith_after_left:
@@ -44627,8 +44709,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     sp[-2] = JS_ToNumericFree(ctx, sp[-2]);
                     if (unlikely(JS_IsException(sp[-2]))) { sp[-2] = JS_UNDEFINED; goto exception; }
                 }
-                tp_slot = -1; tp_hint = HINT_NUMBER; tp_op_byte = pc - 1;
-                tp_resume_at = TPR_ARITH_AFTER_RIGHT;
+                ir.tp_slot = -1; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 1;
+                ir.tp_resume_at = TPR_ARITH_AFTER_RIGHT;
                 goto do_toprim_tramp;
             }
         do_arith_after_right:
@@ -44650,8 +44732,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                shape is binary_arith_slow's, one label owning the family's slow path. */
             sf->cur_pc = pc;
             if (js_toprim_operand(sp[-1])) {
-                tp_slot = -1; tp_hint = HINT_NUMBER; tp_op_byte = pc - 1;
-                tp_resume_at = TPR_UNARY_AFTER_COERCE;
+                ir.tp_slot = -1; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 1;
+                ir.tp_resume_at = TPR_UNARY_AFTER_COERCE;
                 goto do_toprim_tramp;
             }
         do_unary_after_coerce:
@@ -44807,8 +44889,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 *sp++ = js_dup(*pv);
                 sf->cur_pc = pc;
                 if (js_toprim_operand(sp[-1])) {
-                    tp_slot = -1; tp_hint = HINT_NUMBER; tp_op_byte = pc - 2;
-                    tp_resume_at = TPR_UNARY_LOC_AFTER_COERCE;
+                    ir.tp_slot = -1; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 2;
+                    ir.tp_resume_at = TPR_UNARY_LOC_AFTER_COERCE;
                     goto do_toprim_tramp;
                 }
             }
@@ -44929,8 +45011,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        Every opcode reaching this label is one byte, so `pc - 1` is its own byte. */
                     sf->cur_pc = pc;
                     if (js_toprim_operand(sp[-2])) {
-                        tp_slot = -2; tp_hint = HINT_NUMBER; tp_op_byte = pc - 1;
-                        tp_resume_at = TPR_LOGIC_AFTER_LEFT;
+                        ir.tp_slot = -2; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 1;
+                        ir.tp_resume_at = TPR_LOGIC_AFTER_LEFT;
                         goto do_toprim_tramp;
                     }
                 do_logic_after_left:
@@ -44944,8 +45026,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             sp[-2] = JS_ToNumericFree(ctx, sp[-2]);
                             if (unlikely(JS_IsException(sp[-2]))) { sp[-2] = JS_UNDEFINED; goto exception; }
                         }
-                        tp_slot = -1; tp_hint = HINT_NUMBER; tp_op_byte = pc - 1;
-                        tp_resume_at = TPR_LOGIC_AFTER_RIGHT;
+                        ir.tp_slot = -1; ir.tp_hint = HINT_NUMBER; ir.tp_op_byte = pc - 1;
+                        ir.tp_resume_at = TPR_LOGIC_AFTER_RIGHT;
                         goto do_toprim_tramp;
                     }
                 do_logic_after_right:
@@ -45016,10 +45098,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 if (chint >= 0
                     && (js_toprim_operand(sp[-2]) || js_toprim_operand(sp[-1]))) {
-                    tp_slot = js_toprim_operand(sp[-2]) ? -2 : -1;
-                    tp_hint = chint;
-                    tp_op_byte = pc - 1;
-                    tp_resume_at = TPR_CMP_AFTER_COERCE;
+                    ir.tp_slot = js_toprim_operand(sp[-2]) ? -2 : -1;
+                    ir.tp_hint = chint;
+                    ir.tp_op_byte = pc - 1;
+                    ir.tp_resume_at = TPR_CMP_AFTER_COERCE;
                     goto do_toprim_tramp;
                 }
                 /* 7.2.14 steps 10-11: LOOSE equality coerces exactly one shape — an Object on one side and
@@ -45037,10 +45119,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (lo1 != lo2
                         && (tag_is_number(lother) || tag_is_string(lother)
                             || lother == JS_TAG_SYMBOL || lother == JS_TAG_BOOL)) {
-                        tp_slot = lo1 ? -2 : -1;
-                        tp_hint = HINT_NONE;
-                        tp_op_byte = pc - 1;
-                        tp_resume_at = TPR_CMP_AFTER_COERCE;
+                        ir.tp_slot = lo1 ? -2 : -1;
+                        ir.tp_hint = HINT_NONE;
+                        ir.tp_op_byte = pc - 1;
+                        ir.tp_resume_at = TPR_CMP_AFTER_COERCE;
                         goto do_toprim_tramp;
                     }
                 }
@@ -45066,13 +45148,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             BREAK;
 
         CASE(OP_in):
-            key_op_at = js_flow_redo_pos() - 1;
+            ir.key_op_at = js_flow_redo_pos() - 1;
             sf->cur_pc = pc;
             /* ToPropertyKey on the LEFT operand is the page's @@toPrimitive/valueOf/toString, and `in` was the one
                keyed operator that never joined key_toprim — both js_operator_in and the old proxy reshape reached
                it through JS_ValueToAtom from C. */
-            if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) { tp_slot = -2; tp_op_byte = pc - 1;
-                                                              tp_resume_at = TPR_IN; goto key_toprim; }
+            if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) { ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
+                                                              ir.tp_resume_at = TPR_IN; goto key_toprim; }
         do_in_after_key:
             /* THE RESUME POINT: the key coercion is the first thing this opcode does, so everything from here on
                is the operation itself and nothing above it re-executes. */
@@ -45102,7 +45184,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
             /* §10.1.7.1 OrdinaryHasProperty through an environment unknown's key: the fork over the chain's keys. */
             if (g_concolic.is(sp[-2]) && g_concolic.key_environment(ctx, sp[-2]) &&
-                js_key_partition(ctx, sp[-1], &sp[-2], false, sp, pc - 1, key_op_at, sf, tf_top, gen_state) < 0)
+                js_key_partition(ctx, sp[-1], &sp[-2], false, sp, pc - 1, ir.key_op_at, sf, tf_top, gen_state) < 0)
                 goto exception;
             {
                 /* EVERY object, not just a Proxy. Narrowing to one was a recognizer selecting a C fallback:
@@ -45117,9 +45199,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (unlikely(!ok)) { JS_FreeAtom(ctx, katom); JS_ThrowOutOfMemory(ctx); goto exception; }
                 CONT_OWN_MOVE_ATOM(&ok->atom, katom); ok->pop = 2; ok->push = 1;
                 ok->op = (uint8_t)opcode;
-                gp_obj = sp[-1]; gp_atom = katom; gp_op = GP_HAS; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                ir.gp_obj = sp[-1]; ir.gp_atom = katom; ir.gp_op = GP_HAS; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                 goto do_getprop_tramp;
             }
         CASE(OP_private_in):
@@ -45145,7 +45227,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ((JSStepHdr *)io_stt)->orig_cfirst = -2;
                 ((JSStepHdr *)io_stt)->orig_cargc = 0;
                 ((JSStepHdr *)io_stt)->orig_is_tail = 0;
-                cont_st = io_stt;
+                ir.cont_st = io_stt;
                 ret_val = JS_UNDEFINED;
                 goto do_step_step;
             }
@@ -45171,12 +45253,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
             BREAK;
         CASE(OP_delete):
-            key_op_at = js_flow_redo_pos() - 1;
+            ir.key_op_at = js_flow_redo_pos() - 1;
             sf->cur_pc = pc;
             /* ToPropertyKey on the key operand is the page's code; js_operator_delete and the old proxy reshape
                both reached it through JS_ValueToAtom from C. */
-            if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT) { tp_slot = -1; tp_op_byte = pc - 1;
-                                                              tp_resume_at = TPR_DELETE; goto key_toprim; }
+            if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
+                                                              ir.tp_resume_at = TPR_DELETE; goto key_toprim; }
         do_delete_after_key:
             /* the same: the coercion is this opcode's first act, so the resume is simply the rest of it. */
             /* `delete obj[k]` step 5 IS the BARE [[Delete]] — on a Proxy the `deleteProperty` trap, and its read
@@ -45187,7 +45269,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* §10.1.10.1 OrdinaryDelete through an environment unknown's key: the fork over the base's own keys. */
             if (g_concolic.is(sp[-1]) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT &&
                 g_concolic.key_environment(ctx, sp[-1]) &&
-                js_key_partition(ctx, sp[-2], &sp[-1], true, sp, pc - 1, key_op_at, sf, tf_top, gen_state) < 0)
+                js_key_partition(ctx, sp[-2], &sp[-1], true, sp, pc - 1, ir.key_op_at, sf, tf_top, gen_state) < 0)
                 goto exception;
             if (unlikely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT
                          && JS_VALUE_GET_OBJ(sp[-2])->class_id == JS_CLASS_PROXY)) {
@@ -45201,9 +45283,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ok->push = 1;
                 ok->throw_on_false = sf->is_strict_mode;
                 ok->op = (uint8_t)opcode;
-                gp_obj = sp[-2]; gp_atom = katom; gp_op = GP_DELETE; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 1;
-                gp_outer = ok; gp_outer_kind = CONT_OP_KEYED;
+                ir.gp_obj = sp[-2]; ir.gp_atom = katom; ir.gp_op = GP_DELETE; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 1;
+                ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                 goto do_getprop_tramp;
             }
             if (js_operator_delete(ctx, sp))
@@ -45238,9 +45320,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 wh->op = (uint8_t)opcode;
                 wh->phase = WH_HAS;
                 CONT_OWN_FORGET(&wh->arr);
-                gp_obj = ctx->global_obj; gp_atom = atom; gp_op = GP_HAS; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = wh; gp_outer_kind = CONT_WITH_HAS;
+                ir.gp_obj = ctx->global_obj; ir.gp_atom = atom; ir.gp_op = GP_HAS; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = wh; ir.gp_outer_kind = CONT_WITH_HAS;
                 goto do_getprop_tramp;
             }
             BREAK;
@@ -45271,8 +45353,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* An unknown is what §7.1.1 ToPrimitive answers for itself (do_toprim_step), so it is the key
                    already; a tag test alone would coerce it again on every resume and never retire the opcode. */
                 if (!js_toprim_operand(sp[-1])) break;
-                sf->cur_pc = pc; tp_slot = -1; tp_op_byte = pc - 1;
-                tp_resume_at = TPR_PROPKEY; goto key_toprim;
+                sf->cur_pc = pc; ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
+                ir.tp_resume_at = TPR_PROPKEY; goto key_toprim;
             default:
                 sf->cur_pc = pc;
                 ret_val = JS_ToPropertyKey(ctx, sp[-1]);
@@ -45300,8 +45382,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 break;
             case JS_TAG_OBJECT:
                 if (!js_toprim_operand(sp[-1])) break;   /* an unknown is its own key, as above */
-                sf->cur_pc = pc; tp_slot = -1; tp_op_byte = pc - 1;
-                tp_resume_at = TPR_PROPKEY2; goto key_toprim;
+                sf->cur_pc = pc; ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
+                ir.tp_resume_at = TPR_PROPKEY2; goto key_toprim;
             default:
                 sf->cur_pc = pc;
                 ret_val = JS_ToPropertyKey(ctx, sp[-1]);
@@ -45339,9 +45421,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 wh->is_with = (uint8_t)is_with;
                 wh->phase = WH_HAS; CONT_OWN_FORGET(&wh->arr); wh->base = 1; wh->jumps = 1;
                 wh->vdepth = (opcode == OP_with_put_var) ? 2 : 0;
-                gp_obj = sp[-1]; gp_atom = atom; gp_op = GP_HAS; gp_val = JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED; gp_no_throw = 0;
-                gp_outer = wh; gp_outer_kind = CONT_WITH_HAS;
+                ir.gp_obj = sp[-1]; ir.gp_atom = atom; ir.gp_op = GP_HAS; ir.gp_val = JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED; ir.gp_no_throw = 0;
+                ir.gp_outer = wh; ir.gp_outer_kind = CONT_WITH_HAS;
                 goto do_getprop_tramp;
             }
             BREAK;
@@ -45352,7 +45434,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                HasProperty, @@unscopables' two reads, GetBindingValue/SetMutableBinding's SECOND HasProperty and
                the access itself: five of the page's operations, each a trap on a Proxy base. */
             {
-                JSWithHas *wh = cont_st;
+                JSWithHas *wh = ir.cont_st;
                 JSAtom atom = wh->atom;
                 int32_t diff = wh->diff;
                 /* NOT named `wop`: that is the interpreter's DISPATCH variable, and BREAK — which this block uses —
@@ -45364,7 +45446,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSValueConst obj;
                 JSValue val;
                 int ret;
-                cont_st = NULL;
+                ir.cont_st = NULL;
                 /* the request never touches the caller's operands, so the base object is still at the depth
                    the opcode recorded. The GLOBAL Environment Record's base is not an operand at all: its
                    object half is an object Environment Record over `global_obj` with withEnvironment false,
@@ -45385,7 +45467,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        SECOND member, and a spot-check reads the first. Corrected rather than deleted, because
                        the shift is what a reader re-deriving from the neighbouring 2 would re-introduce. */
                     wh->phase = WH_UNSCOP_ARR;
-                    gp_obj = obj; gp_atom = JS_ATOM_Symbol_unscopables; gp_op = GP_GET;
+                    ir.gp_obj = obj; ir.gp_atom = JS_ATOM_Symbol_unscopables; ir.gp_op = GP_GET;
                     goto with_request;
                 case WH_UNSCOP_ARR:
                     CONT_OWN_MOVE(&wh->arr, ret_val); ret_val = JS_UNDEFINED;
@@ -45394,7 +45476,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (!JS_IsObject(wh->arr)) goto with_resolved;
                     /* step 6.a: "Let blocked be ToBoolean(? Get(unscopables, name))." */
                     wh->phase = WH_UNSCOP_KEY;
-                    gp_obj = wh->arr; gp_atom = atom; gp_op = GP_GET;
+                    ir.gp_obj = wh->arr; ir.gp_atom = atom; ir.gp_op = GP_GET;
                     goto with_request;
                 case WH_UNSCOP_KEY:
                     ret = JS_ToBoolFree(ctx, ret_val); ret_val = JS_UNDEFINED;
@@ -45424,14 +45506,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (!wh->vdepth) { val = JS_UNDEFINED; goto with_place; }
                     }
                     wh->phase = WH_ACCESS;
-                    gp_obj = obj; gp_atom = atom;
+                    ir.gp_obj = obj; ir.gp_atom = atom;
                     if (wh->vdepth) {
                         /* step 5's Set(bindingObject, N, V, S): S is the STRICT flag, so a sloppy write the
                            object refuses yields false rather than throwing. */
-                        gp_op = GP_SET; gp_val = sp[-wh->vdepth];
-                        gp_no_throw = sf->is_strict_mode ? 0 : 1;
+                        ir.gp_op = GP_SET; ir.gp_val = sp[-wh->vdepth];
+                        ir.gp_no_throw = sf->is_strict_mode ? 0 : 1;
                     } else {
-                        gp_op = GP_GET;                               /* step 4 */
+                        ir.gp_op = GP_GET;                               /* step 4 */
                     }
                     goto with_request;
                 default:
@@ -45451,7 +45533,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 case OP_with_get_ref_undef:
                 case OP_with_put_var:
                     wh->phase = WH_HAS2;
-                    gp_obj = obj; gp_atom = atom; gp_op = GP_HAS;
+                    ir.gp_obj = obj; ir.gp_atom = atom; ir.gp_op = GP_HAS;
                     goto with_request;
                 case OP_delete_var:
                 case OP_with_delete_var:
@@ -45460,7 +45542,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        front of it, and on an ORDINARY receiver the two are the same answer — an absent own
                        property deletes vacuously — so the record asks for the [[Delete]] and nothing else. */
                     wh->phase = WH_ACCESS;
-                    gp_obj = obj; gp_atom = atom; gp_op = GP_DELETE; gp_no_throw = 1;
+                    ir.gp_obj = obj; ir.gp_atom = atom; ir.gp_op = GP_DELETE; ir.gp_no_throw = 1;
                     goto with_request;
                 default:
                     DCHECK(wop == OP_with_make_ref || wop == OP_make_var_ref,
@@ -45471,10 +45553,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
 
             with_request:
-                gp_val = (gp_op == GP_SET) ? gp_val : JS_UNDEFINED;
-                gp_recv = JS_UNINITIALIZED;
-                if (gp_op != GP_SET && gp_op != GP_DELETE) gp_no_throw = 0;
-                gp_outer = wh; gp_outer_kind = CONT_WITH_HAS;
+                ir.gp_val = (ir.gp_op == GP_SET) ? ir.gp_val : JS_UNDEFINED;
+                ir.gp_recv = JS_UNINITIALIZED;
+                if (ir.gp_op != GP_SET && ir.gp_op != GP_DELETE) ir.gp_no_throw = 0;
+                ir.gp_outer = wh; ir.gp_outer_kind = CONT_WITH_HAS;
                 goto do_getprop_tramp;
 
             with_place:
@@ -45615,8 +45697,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        Set(globalObj, N, W, false) — the same request the resolved path issues, so it is the
                        same request and not a second write path. */
                     wh->phase = WH_ACCESS;
-                    gp_obj = ctx->global_obj; gp_atom = atom; gp_op = GP_SET;
-                    gp_val = sp[-wh->vdepth]; gp_no_throw = 1;
+                    ir.gp_obj = ctx->global_obj; ir.gp_atom = atom; ir.gp_op = GP_SET;
+                    ir.gp_val = sp[-wh->vdepth]; ir.gp_no_throw = 1;
                     goto with_request;
                 }
                 /* the reference is not this record's: drop the base object and fall through to the enclosing
@@ -45745,12 +45827,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     /* An arm that threw BEFORE adopting the call shape must not leave it behind: the list would leak and the
        resolved pop count would be read by the next call this frame makes (a catch resumes in this same frame).
        The same rule as the construct side's con_cargc, applied where every abrupt path converges. */
-    if (call_args_owned) { free_arg_list(ctx, call_args_owned, call_args_owned_n); call_args_owned = NULL; call_args_owned_n = 0; }
+    if (ir.call_args_owned) { free_arg_list(ctx, ir.call_args_owned, ir.call_args_owned_n); ir.call_args_owned = NULL; ir.call_args_owned_n = 0; }
     /* The same rule for the list a TypedArray consume arm has TAKEN but not yet handed to its state. Between
        those two points the arm runs `IsConstructor`, builds an array and defines into it — all of which can
        throw, and none of which can free a list it does not know about. */
-    if (tac_args_own) { free_arg_list(ctx, tac_args_own, tac_args_own_n); tac_args_own = NULL; tac_args_own_n = 0; }
-    call_cargc = -1;
+    if (ir.tac_args_own) { free_arg_list(ctx, ir.tac_args_own, ir.tac_args_own_n); ir.tac_args_own = NULL; ir.tac_args_own_n = 0; }
+    ir.call_cargc = -1;
     /* AND THE CONSTRUCT SHAPE, which this label used to name as the precedent while not applying it. con_cargc
        is set immediately before a `goto` at every one of its sites, so reading the sites alone says it can
        never survive — but the ARM it is handed to can throw between the set and the read: do_construct_tramp
@@ -45759,7 +45841,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        Every one of those exits reaches here with the shape still standing, and a catch handler in THIS frame
        then runs with it: the next construct pops the previous one's operand count off a stack that never held
        it. Cleared where every abrupt path converges, which is what lets the idle check assert it. */
-    con_cargc = -1;
+    ir.con_cargc = -1;
     /* The same rule for the construct's REQUESTER. Every arm that adopts con_outer clears it, so a non-NULL one
        here means the dispatch threw BETWEEN taking it and handing it to a state — and the code in between reads
        new_target's `prototype`, which is page code, so that is a live path: `Reflect.construct(Promise, [fn],
@@ -45767,36 +45849,36 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        (two of them already had), so it happens where every abrupt path converges, exactly as the call shape
        above does. The per-arm registers hold the same requester between the arm and its state, so they answer
        here too. */
-    js_construct_requester_abandon(ctx, con_outer, con_outer_kind);  con_outer = NULL; con_outer_kind = CONT_NONE;
-    js_construct_requester_abandon(ctx, pe_outer,  pe_outer_kind);   pe_outer  = NULL; pe_outer_kind  = CONT_NONE;
-    js_construct_requester_abandon(ctx, tac_outer, tac_outer_kind);  tac_outer = NULL; tac_outer_kind = CONT_NONE;
-    js_construct_requester_abandon(ctx, smc_outer, smc_outer_kind);  smc_outer = NULL; smc_outer_kind = CONT_NONE;
+    js_construct_requester_abandon(ctx, ir.con_outer, ir.con_outer_kind);  ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
+    js_construct_requester_abandon(ctx, ir.pe_outer,  ir.pe_outer_kind);   ir.pe_outer  = NULL; ir.pe_outer_kind  = CONT_NONE;
+    js_construct_requester_abandon(ctx, ir.tac_outer, ir.tac_outer_kind);  ir.tac_outer = NULL; ir.tac_outer_kind = CONT_NONE;
+    js_construct_requester_abandon(ctx, ir.smc_outer, ir.smc_outer_kind);  ir.smc_outer = NULL; ir.smc_outer_kind = CONT_NONE;
 
     if (unlikely(ctx->pending_gp_unwind != NULL)) {
         /* THE ONE return direction of the two mutually recursive teardown walks: an abandon walk that ran outside
            the interpreter (js_toprim_abandon, reached from a coercion method's throw) hit a link whose unwind is
            getprop_throw's. No `sf` test as the import capability above needs one — this is not a value the opcode
            still owes, it is state to release, and it is parked and drained within one visit to this label. */
-        gp_outer = ctx->pending_gp_unwind;
-        gp_outer_kind = ctx->pending_gp_unwind_kind;
+        ir.gp_outer = ctx->pending_gp_unwind;
+        ir.gp_outer_kind = ctx->pending_gp_unwind_kind;
         ctx->pending_gp_unwind = NULL;
         ctx->pending_gp_unwind_kind = CONT_NONE;
-        if (gp_outer_kind == CONT_CONSUME_GETITER) {
+        if (ir.gp_outer_kind == CONT_CONSUME_GETITER) {
             /* not a keyed continuation: a consumer's @@iterator acquire whose step machine threw while suspended
                in a coercion. GetIterator hands the abrupt completion to the CONSUMER, which finishes it by its own
                rule — the same arm the inline and bytecode acquires reach. The cont owns the two operands it
                pushed, on this path as on those. */
-            JSConsumeGetIter *gi = gp_outer;
+            JSConsumeGetIter *gi = ir.gp_outer;
             JSValue *gcargv;
-            gp_outer = NULL; gp_outer_kind = CONT_NONE;
+            ir.gp_outer = NULL; ir.gp_outer_kind = CONT_NONE;
             DCHECK(gi->consumer != NULL, "a consume-getiter unwind with no consumer to answer to");
             gcargv = sp - 2;
             JS_FreeValue(ctx, gcargv[0]);
             JS_FreeValue(ctx, gcargv[1]);
             sp -= 2;
-            tramp_consume_state = gi->consumer; tramp_consume_kind = gi->consumer_kind;
+            ir.tramp_consume_state = gi->consumer; ir.tramp_consume_kind = gi->consumer_kind;
             js_free_rt(rt, gi);
-            tramp_consume_acquired = JS_EXCEPTION;
+            ir.tramp_consume_acquired = JS_EXCEPTION;
             ret_val = JS_UNDEFINED;
             goto do_consume_deliver_iterator;
         }
@@ -45837,8 +45919,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* the finally runs on the tramp; close_exc saves+restores the in-flight exception across it. An
                    EXECUTING generator lands here too — its "cannot invoke a running generator" TypeError is the
                    CLOSE's own throw, which 7.4.9 discards under an abrupt completion. */
-                tramp_gen_close_slot_gen = ci;
-                tramp_gen_magic = GEN_MAGIC_RETURN; tramp_gen_close = 1; tramp_gen_close_exc = 1;
+                ir.tramp_gen_close_slot_gen = ci;
+                ir.tramp_gen_magic = GEN_MAGIC_RETURN; ir.tramp_gen_close = 1; ir.tramp_gen_close_exc = 1;
                 goto do_generator_tramp;
             }
         }
@@ -45855,8 +45937,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             ce->saved_exc = rt->current_exception;   /* non-UNINITIALIZED: this close is the ABRUPT kind */
             rt->current_exception = JS_UNINITIALIZED;
             ce->outer = NULL; ce->outer_kind = CONT_NONE;   /* the unwind's own: nothing to resume into */
-            gp_obj = ci; gp_atom = JS_ATOM_return; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-            gp_outer = ce; gp_outer_kind = CONT_ITER_CLOSE;
+            ir.gp_obj = ci; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+            ir.gp_outer = ce; ir.gp_outer_kind = CONT_ITER_CLOSE;
             goto do_getprop_tramp;
         }
     }
@@ -45945,7 +46027,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
            because a keyed property operation's teardown is a label that unwinds through the caller's stack. */
         { void *gseq = gtf->seq_req; uint8_t gseq_kind = gtf->seq_req_kind;
           gtf->seq_req = NULL; gtf->seq_req_kind = CONT_NONE;
-          gen_unwind_seq_req = gseq; gen_unwind_seq_kind = gseq_kind; }
+          ir.gen_unwind_seq_req = gseq; ir.gen_unwind_seq_kind = gseq_kind; }
         /* CONT_PROMISE_ALL: handled AFTER the frame pop — the throw REJECTS the aggregate promise (not propagates). */
         sf->cur_sp = sp;   /* the body frame is "running" (cur_sp NULL); restore it so async_func_free can tear down */
         free_generator_stack_rt(rt, gtf->gen_data);
@@ -45972,14 +46054,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                label: park 7.4.9 on the chain (the iterator's `return` is the page's code and JS_IteratorClose ran
                it by C recursion) and land on do_promise_all_reject, which pops these very operands. */
             JSIterClose *ce = js_malloc(ctx, sizeof(*ce));
-            cont_st = pa_throw;
+            ir.cont_st = pa_throw;
             if (unlikely(!ce)) { JS_ThrowOutOfMemory(ctx); goto do_promise_all_reject; }
             ce->iter = js_dup(pa_throw->iter);
             ce->saved_exc = rt->current_exception;
             rt->current_exception = JS_UNINITIALIZED;
             ce->outer = pa_throw; ce->outer_kind = CONT_PROMISE_ALL;
-            gp_obj = ce->iter; gp_atom = JS_ATOM_return; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-            gp_outer = ce; gp_outer_kind = CONT_ITER_CLOSE;
+            ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+            ir.gp_outer = ce; ir.gp_outer_kind = CONT_ITER_CLOSE;
             goto do_getprop_tramp;
             BREAK;
         }
@@ -45990,13 +46072,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                (`iter.throw(e)` delegating into `yield* syncGen`) it pushed the promise instead of replacing the
                argument slot, so the promise was never awaited and the test hung with no error. Same abrupt, same
                settle — one implementation, and s->deliver decides the tail. */
-            cont_st = afs_throw;
+            ir.cont_st = afs_throw;
             goto do_async_from_sync_abrupt;
         }
-        if (gen_unwind_seq_kind != CONT_NONE) {
-            void *gsq = gen_unwind_seq_req; uint8_t gsk = gen_unwind_seq_kind;
-            gen_unwind_seq_req = NULL; gen_unwind_seq_kind = CONT_NONE;
-            if (gsk == CONT_GETPROP) { cont_st = gsq; goto do_getprop_abandon; }   /* its own teardown, one of it */
+        if (ir.gen_unwind_seq_kind != CONT_NONE) {
+            void *gsq = ir.gen_unwind_seq_req; uint8_t gsk = ir.gen_unwind_seq_kind;
+            ir.gen_unwind_seq_req = NULL; ir.gen_unwind_seq_kind = CONT_NONE;
+            if (gsk == CONT_GETPROP) { ir.cont_st = gsq; goto do_getprop_abandon; }   /* its own teardown, one of it */
             js_create_requester_abandon(ctx, gsq, gsk);
         }
         goto exception;   /* re-raise the pending exception in the caller */
@@ -46013,7 +46095,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         /* a machine asked for this async generator and the params threw before it existed: it can never be
            re-entered, so it is abandoned — the same obligation the generator unwind discharges, after the pop for
            the same reason, and the reason the requester is a FIELD rather than a value the pop would forget. */
-        gen_unwind_seq_req = ctf2->seq_req; gen_unwind_seq_kind = ctf2->seq_req_kind;
+        ir.gen_unwind_seq_req = ctf2->seq_req; ir.gen_unwind_seq_kind = ctf2->seq_req_kind;
         ctf2->seq_req = NULL; ctf2->seq_req_kind = CONT_NONE;
         js_async_generator_free(rt, (JSAsyncGeneratorData *)ctf2->cont_state);
         JS_FreeValue(ctx, afn2);                          /* the held function ref */
@@ -46029,10 +46111,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         arg_allocated_size = ctf2->caller_arg_allocated_size;
         pc = sf->cur_pc; sp = ctf2->caller_sp;
         tramp_frame_free(rt, ctf2);
-        if (gen_unwind_seq_kind != CONT_NONE) {
-            void *asq = gen_unwind_seq_req; uint8_t ask = gen_unwind_seq_kind;
-            gen_unwind_seq_req = NULL; gen_unwind_seq_kind = CONT_NONE;
-            if (ask == CONT_GETPROP) { cont_st = asq; goto do_getprop_abandon; }
+        if (ir.gen_unwind_seq_kind != CONT_NONE) {
+            void *asq = ir.gen_unwind_seq_req; uint8_t ask = ir.gen_unwind_seq_kind;
+            ir.gen_unwind_seq_req = NULL; ir.gen_unwind_seq_kind = CONT_NONE;
+            if (ask == CONT_GETPROP) { ir.cont_st = asq; goto do_getprop_abandon; }
             js_create_requester_abandon(ctx, asq, ask);
         }
         goto exception;
@@ -46112,7 +46194,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             DCHECK(xcg >= xcf, "iterator-close frame records operands ending below where they start");
             for (i = xcf; i < xcg; i++) JS_FreeValue(ctx, cargv[i]);
             sp += xcf - xcg;
-            if (xcs) { cont_st = xcs; goto do_iter_close_finish; }
+            if (xcs) { ir.cont_st = xcs; goto do_iter_close_finish; }
             goto exception;
         } else if (xck == CONT_FOROF_NEXT) {
             /* the plain iterator's .next() THREW. Its abrupt handling: clear the enum_rec's iterator slot (a
@@ -46140,9 +46222,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             DCHECK(xcg - xcf == 2, "consume getiter frame has an unexpected operand shape");
             for (i = xcf; i < xcg; i++) JS_FreeValue(ctx, cargv[i]);
             sp += xcf - xcg;
-            tramp_consume_state = gi->consumer; tramp_consume_kind = gi->consumer_kind;
+            ir.tramp_consume_state = gi->consumer; ir.tramp_consume_kind = gi->consumer_kind;
             js_free_rt(rt, gi);
-            tramp_consume_acquired = JS_EXCEPTION;
+            ir.tramp_consume_acquired = JS_EXCEPTION;
             goto do_consume_deliver_iterator;
         } else if (xck == CONT_PROMISE_EXEC) {
             /* 27.5.3.1 step 10: the executor completed ABRUPTLY — Call(reject, undefined, «completion.[[Value]]»),
@@ -46207,12 +46289,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                its own bytecode, so it takes the SAME settle route the resolve does — the ONE site, with the
                completion selecting which resolving function. The frame is already popped and sp is back at the
                original operands; the settle call's own go above them. */
-            ptry_finish_state = xcs;
-            call_first_r = 0; call_pop = 0;   /* the frame unwind already popped; nothing left for the finish */
+            ir.ptry_finish_state = xcs;
+            ir.call_first_r = 0; ir.call_pop = 0;   /* the frame unwind already popped; nothing left for the finish */
             ret_val = JS_EXCEPTION;   /* the throw is live in the context; the settle takes it */
             goto do_promise_try_finish;
         } else if (xck == CONT_GETPROP) {
-            cont_st = xcs;
+            ir.cont_st = xcs;
             goto do_getprop_abandon;
         } else if (0) {
         do_getprop_abandon: ;
@@ -46220,7 +46302,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                accessor can have. The machine waiting on the value can never be reached again, so it and the
                machines waiting on it go too — but by ITS OWN rule: a consumer still owes IfAbruptCloseIterator and
                an acquire turns the throw into an acquisition failure, and neither is a step chain to walk. */
-            JSGetProp *gp = cont_st;
+            JSGetProp *gp = ir.cont_st;
             void *gouter = gp->outer;
             uint8_t gk2 = gp->outer_kind;
             DCHECK(!gouter || gk2 == CONT_STEP || gk2 == CONT_ITER_CONSUME || gk2 == CONT_ACQUIRE_GET
@@ -46251,7 +46333,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    the iterator — which is exactly what the step's error path does while driving_next is set. */
                 JSPromiseAll *pa = gouter;
                 CONT_OWN_CLEAR(ctx, &pa->res_obj); pa->res_ph = 0;
-                cont_st = pa;
+                ir.cont_st = pa;
                 ret_val = JS_UNINITIALIZED;
                 goto do_promise_all_err_entry;
             }
@@ -46277,7 +46359,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* the wrapper's `done`/`value` read threw: 27.1.5.4 AsyncFromSyncIteratorContinuation is inside the IfAbruptRejectPromise, so the
                    throw REJECTS the wrapper's promise rather than propagating — the same arm the deliver's own
                    abrupt takes. `giter` is UNINITIALIZED there, which that arm allows. */
-                cont_st = gouter;
+                ir.cont_st = gouter;
                 ret_val = JS_UNINITIALIZED;
                 goto do_afs_read_throw;
             }
@@ -46285,7 +46367,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* step 4's read THREW. Every failure of the combinator's setup rejects the aggregate rather than
                    propagating, and the setup-failed branch is where that lives — so this lands there with the
                    exception still pending and UNDEFINED as the method it never got. */
-                cont_st = gouter;
+                ir.cont_st = gouter;
                 ret_val = JS_UNDEFINED;
                 goto do_promise_all_have_resolve;
             }
@@ -46293,7 +46375,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* the attach's `then` READ threw. It is a post-retrieval stage, so it rejects the aggregate and
                    closes the iterator — spec fail_reject1 — which is exactly what the step's own error path
                    does. */
-                cont_st = gouter;
+                ir.cont_st = gouter;
                 ret_val = JS_UNINITIALIZED;
                 goto do_promise_all_err_entry;
             }
@@ -46307,7 +46389,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* a descriptor field's accessor (or the result-Proxy's trap) threw after suspending. Same as the
                    in-place arm: the operation can never finish, so the throw unwinds one level. */
                 JSGopdDesc *gd = gouter;
-                gp_outer = gd->outer; gp_outer_kind = gd->outer_kind;
+                ir.gp_outer = gd->outer; ir.gp_outer_kind = gd->outer_kind;
                 js_gopd_desc_free(ctx, gd);
                 goto getprop_throw;
             } else if (gouter && gk2 == CONT_WITH_HAS) {
@@ -46330,14 +46412,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             } else if (gouter && gk2 == CONT_CTOR_PROTO) {
                 /* the `prototype` getter threw after suspending: same unwind as the in-place arm. */
                 JSCtorProto *cpt = gouter;
-                con_outer = cpt->outer; con_outer_kind = cpt->outer_kind;
+                ir.con_outer = cpt->outer; ir.con_outer_kind = cpt->outer_kind;
                 cpt->outer = NULL; cpt->outer_kind = CONT_NONE;
                 js_ctor_proto_free(ctx, cpt);
                 goto exception;
             } else if (gouter && gk2 == CONT_ARRAY_LEN) {
                 /* the re-issued write threw after suspending: unwrap one level, as the in-place arm does. */
                 JSArrayLen *alt = gouter;
-                gp_outer = alt->outer; gp_outer_kind = alt->outer_kind;
+                ir.gp_outer = alt->outer; ir.gp_outer_kind = alt->outer_kind;
                 js_array_len_free(ctx, alt);
                 goto getprop_throw;
             } else if (gouter && gk2 == CONT_DEFINE_CLASS) {
@@ -46354,25 +46436,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* the same for the receiver completion, whose two internal methods suspend for the same
                    reasons: the [[Set]] can never finish, so the throw unwinds one level. */
                 JSSetRecv *srt = gouter;
-                gp_outer = srt->outer; gp_outer_kind = srt->outer_kind;
+                ir.gp_outer = srt->outer; ir.gp_outer_kind = srt->outer_kind;
                 js_set_recv_free(ctx, srt);
                 goto getprop_throw;
             } else if (gouter && gk2 == CONT_KEYED_INV) {
                 /* the same for the keyed invariant once its read has suspended. */
                 JSKeyedInv *kit = gouter;
-                gp_outer = kit->outer; gp_outer_kind = kit->outer_kind;
+                ir.gp_outer = kit->outer; ir.gp_outer_kind = kit->outer_kind;
                 js_keyed_inv_free(ctx, kit);
                 goto getprop_throw;
             } else if (gouter && gk2 == CONT_PROXY_INV) {
                 /* the same for an object-level invariant, whose reads suspend for the same reasons. */
                 JSProxyInv *pvt = gouter;
-                gp_outer = pvt->outer; gp_outer_kind = pvt->outer_kind;
+                ir.gp_outer = pvt->outer; ir.gp_outer_kind = pvt->outer_kind;
                 js_proxy_inv_free(ctx, pvt);
                 goto getprop_throw;
             } else if (gouter && gk2 == CONT_OWNKEYS_CHK) {
                 /* the same for the ownKeys invariant, whose reads suspend for exactly the same reasons. */
                 JSOwnKeysChk *okt = gouter;
-                gp_outer = okt->outer; gp_outer_kind = okt->outer_kind;
+                ir.gp_outer = okt->outer; ir.gp_outer_kind = okt->outer_kind;
                 js_ownkeys_chk_free(ctx, okt);
                 goto getprop_throw;
             } else if (gouter && gk2 == CONT_TRAP_GET) {
@@ -46380,7 +46462,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    operation waiting for the trap can never run; the throw unwinds one level and the in-place
                    label finishes it for whatever was waiting on the OPERATION. */
                 JSTrapGet *tg = gouter;
-                gp_outer = tg->outer; gp_outer_kind = tg->outer_kind;
+                ir.gp_outer = tg->outer; ir.gp_outer_kind = tg->outer_kind;
                 js_trapget_free(ctx, tg);
                 goto getprop_throw;
             }
@@ -46389,11 +46471,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    delivered as one rather than unwound here — that is what makes the aggregate reject with the
                    getter's own error. The exception is left pending and picked up by the deliver arm. */
                 JSAcquireGet *ag = gouter;
-                tramp_consume_state = ag->consumer;
-                tramp_consume_kind = ag->consumer_kind;
-                tramp_consume_iterable = ag->iterable;
+                ir.tramp_consume_state = ag->consumer;
+                ir.tramp_consume_kind = ag->consumer_kind;
+                ir.tramp_consume_iterable = ag->iterable;
                 js_free_rt(rt, ag);
-                tramp_consume_acquired = JS_EXCEPTION;
+                ir.tramp_consume_acquired = JS_EXCEPTION;
                 goto do_consume_deliver_iterator;
             }
             if (gouter && gk2 == CONT_ITER_FROM_NEXT_GET) {
@@ -46404,7 +46486,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 goto exception;
             }
             if (gouter && gk2 == CONT_PROMISE_ALL_NEXT_GET) {
-                cont_st = gouter;
+                ir.cont_st = gouter;
                 ret_val = JS_UNINITIALIZED;
                 goto consume_deliver_pa_reject;
             }
@@ -46429,14 +46511,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    machine's request CURSOR is left exactly as a normal result leaves it, so the helper at the
                    call site that parked is what ends the request. See the note where step_hdr_request_abandon
                    used to be. */
-                cont_st = gouter;
+                ir.cont_st = gouter;
                 ret_val = JS_EXCEPTION;
                 goto do_step_step;
             } else if (gouter && gk2 == CONT_ITER_CLOSE) {
                 /* the `return` ACCESSOR threw during an UNWIND close (its frame suspended, so the throw arrives
                    here rather than at the in-place site). 7.4.9 discards the close's own throw: the exception the
                    state is holding is the one that propagates. */
-                cont_st = gouter;
+                ir.cont_st = gouter;
                 goto do_iter_close_finish;
             } else {
                 uint8_t sleft = 0;
@@ -46453,7 +46535,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        tramp_step_chain_free's DCHECK is what said so: `Object.prototype.__proto__`'s setter became
                        a machine, and a throwing `setPrototypeOf` trap under it ended the chain in a requester the
                        plain walk does not own. */
-                    cont_st = srest;
+                    ir.cont_st = srest;
                     goto do_getprop_abandon;
                 }
                 DCHECK(!srest, "a step chain under a keyed operation ended in a requester this label does not own");
@@ -46481,7 +46563,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    A requested Construct puts no operands on the caller stack (the request holds them), which is
                    what lets this jump leave sp alone. */
                 DCHECK(xcg == xcf, "a requested Construct never puts operands on the caller stack");
-                cont_st = creq; con_deliver_kind = creq_kind;
+                ir.cont_st = creq; ir.con_deliver_kind = creq_kind;
                 ret_val = JS_EXCEPTION;
                 goto do_construct_requester_abrupt;
             }
@@ -46502,7 +46584,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             DCHECK(xcg >= xcf, "async-from-sync drive records operands ending below where they start");
             for (i = xcf; i < xcg; i++) JS_FreeValue(ctx, cargv[i]);
             sp += xcf - xcg;
-            cont_st = xcs;
+            ir.cont_st = xcs;
             goto do_async_from_sync_abrupt;
         } else if (xck == CONT_PROMISE_ALL) {
             /* a Promise combinator callback driven on the tramp threw — a plain iterator's .next(), or the
@@ -46525,7 +46607,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 for (i = xcf; i < xcg; i++) JS_FreeValue(ctx, dcargv[i]);
                 sp += xcf - xcg;
             }
-            cont_st = ps;   /* the reject label below reads the machine from here, as every label does */
+            ir.cont_st = ps;   /* the reject label below reads the machine from here, as every label does */
             /* Close ONLY for a post-retrieval throw (fail_reject1). A .next() drive that threw (driving_next) or a
                finalize-stage settle that threw (iter_done) leaves the iterator [[Done]] — no close (fail_reject). */
             if (!JS_IsUndefined(ps->iter) && !ps->driving_next && !ps->iter_done) {
@@ -46542,8 +46624,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ce->saved_exc = rt->current_exception;
                 rt->current_exception = JS_UNINITIALIZED;
                 ce->outer = ps; ce->outer_kind = CONT_PROMISE_ALL;
-                gp_obj = ce->iter; gp_atom = JS_ATOM_return; gp_op = GP_GET; gp_val = JS_UNDEFINED;
-                gp_outer = ce; gp_outer_kind = CONT_ITER_CLOSE;
+                ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                ir.gp_outer = ce; ir.gp_outer_kind = CONT_ITER_CLOSE;
                 goto do_getprop_tramp;
             }
         do_promise_all_reject:
@@ -46565,7 +46647,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             DCHECK(xcg >= xcf, "a catches_abrupt step call records operands ending below where they start");
             for (i = xcf; i < xcg; i++) JS_FreeValue(ctx, dcargv[i]);
             sp += xcf - xcg;
-            cont_st = xcs;
+            ir.cont_st = xcs;
             ret_val = JS_EXCEPTION;
             goto do_step_step;
         } else if (xck != CONT_NONE) {
