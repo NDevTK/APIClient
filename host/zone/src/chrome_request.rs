@@ -65,6 +65,10 @@ pub struct Composition<'a> {
     pub fetch_metadata: &'a [(&'static str, String)],
     pub referer: Option<&'a str>,
     pub cookie: Option<&'a [u8]>,
+    /// The HTTP cache's validators (`If-None-Match`, `If-Modified-Since`), which net::HttpCache::Transaction
+    /// appends to the request's fields after `Cookie`; `priority` follows them, since HTTP/2's header block
+    /// (net/spdy/spdy_http_utils.cc) appends it last.
+    pub validators: &'a [(Vec<u8>, Vec<u8>)],
 }
 
 pub struct Composed {
@@ -157,6 +161,9 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     if let Some(k) = c.cookie {
         put("cookie", k);
     }
+    for (n, v) in c.validators {
+        put(&String::from_utf8_lossy(n), v);
+    }
     put("priority", urgency.as_bytes());
     Composed {
         headers: out,
@@ -194,6 +201,7 @@ mod tests {
             fetch_metadata: &md,
             referer: None,
             cookie: None,
+            validators: &[],
         });
         assert_eq!(
             names(&nav).join(","),
@@ -216,6 +224,7 @@ mod tests {
             fetch_metadata: &md,
             referer: Some("https://wire.test:48491/"),
             cookie: None,
+            validators: &[],
         });
         assert_eq!(
             names(&script).join(","),

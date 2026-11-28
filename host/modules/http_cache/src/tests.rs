@@ -1,0 +1,240 @@
+//! The transaction's arms over one store, each row a hop's plan and the response `complete` answers.
+
+use super::*;
+
+const S: i64 = 1_000_000;
+const T: i64 = 1_795_900_000 * S;
+
+fn f(list: &[(&str, &str)]) -> Vec<Field> {
+    list.iter()
+        .map(|(n, v)| (n.as_bytes().to_vec(), v.as_bytes().to_vec()))
+        .collect()
+}
+
+fn key(path: &str) -> Key {
+    Key::new(
+        "https://a.test",
+        "https://a.test",
+        false,
+        false,
+        &format!("https://a.test{path}"),
+    )
+}
+
+fn reply(status: u16, h: &[(&str, &str)], body: &str) -> Response {
+    Response {
+        status,
+        http_1_1_or_later: true,
+        headers: f(h),
+        body: body.as_bytes().to_vec(),
+    }
+}
+
+/// One hop at `now`: the plan, then, for a send, the reply `net` answers. Returns the response and whether a
+/// send happened, with the validators it carried.
+fn hop(
+    c: &mut HttpCache,
+    k: &str,
+    method: &str,
+    req: &[Field],
+    now: i64,
+    net: Response,
+) -> (Response, Option<Vec<Field>>) {
+    match c.plan(Some(key(k)), method, req, now) {
+        Plan::Stored(r) => (r, None),
+        Plan::Send(tx) => {
+            let v = tx.validators.clone();
+            (c.complete(tx, method, req, now, now, net), Some(v))
+        }
+    }
+}
+
+#[test]
+fn key_format() {
+    let k = Key::new(
+        "https://a.test",
+        "https://b.test",
+        true,
+        false,
+        "https://c.test/x?y",
+    );
+    assert_eq!(
+        k.as_str(),
+        "1/0/_dk_s_https://a.test https://b.test https://c.test/x?y"
+    );
+}
+
+#[test]
+fn no_store_is_sent_every_time() {
+    let mut c = HttpCache::new();
+    let ns = [("Cache-Control", "no-store, max-age=600")];
+    let (a, sa) = hop(&mut c, "/n", "GET", &[], T, reply(200, &ns, "1"));
+    let (b, sb) = hop(&mut c, "/n", "GET", &[], T + S, reply(200, &ns, "2"));
+    assert!(sa.is_some() && sb.is_some());
+    assert_eq!((a.body, b.body), (b"1".to_vec(), b"2".to_vec()));
+}
+
+#[test]
+fn fresh_is_answered_and_stale_is_validated() {
+    let mut c = HttpCache::new();
+    let h = [
+        ("Cache-Control", "max-age=60"),
+        ("ETag", "\"v1\""),
+        ("Set-Cookie", "a=b"),
+    ];
+    let (first, sent) = hop(&mut c, "/f", "GET", &[], T, reply(200, &h, "body"));
+    assert!(
+        sent.is_some() && first.headers.len() == 3,
+        "the network's reply reaches the page whole"
+    );
+    let (again, sent) = hop(&mut c, "/f", "GET", &[], T + 30 * S, reply(500, &[], ""));
+    assert!(sent.is_none());
+    assert_eq!(again.body, b"body");
+    assert!(
+        !again.headers.iter().any(|(n, _)| n == b"Set-Cookie"),
+        "a stored response keeps no cookie field"
+    );
+    let (head, sent) = hop(&mut c, "/f", "HEAD", &[], T + 31 * S, reply(500, &[], ""));
+    assert!(sent.is_none() && head.body.is_empty() && head.status == 200);
+    // Stale: sent with the entity tag, and a 304 freshens the stored response.
+    let (v, sent) = hop(
+        &mut c,
+        "/f",
+        "GET",
+        &[],
+        T + 61 * S,
+        reply(304, &[("Cache-Control", "max-age=120")], ""),
+    );
+    assert_eq!(
+        sent.expect("a stale response is validated"),
+        f(&[("if-none-match", "\"v1\"")])
+    );
+    assert_eq!((v.status, v.body.as_slice()), (200, b"body".as_slice()));
+    assert_eq!(
+        first_value(&v.headers, "cache-control"),
+        Some(b"max-age=120".to_vec())
+    );
+    let (_, sent) = hop(&mut c, "/f", "GET", &[], T + 150 * S, reply(500, &[], ""));
+    assert!(
+        sent.is_none(),
+        "the freshened lifetime counts from the 304's arrival"
+    );
+}
+
+fn first_value(h: &[Field], n: &str) -> Option<Vec<u8>> {
+    h.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(n.as_bytes()))
+        .map(|(_, v)| v.clone())
+}
+
+#[test]
+fn request_fields_steer_the_cache() {
+    let mut c = HttpCache::new();
+    let h = [
+        ("Cache-Control", "max-age=600"),
+        ("Last-Modified", "Sun, 06 Nov 1994 08:49:37 GMT"),
+    ];
+    hop(&mut c, "/r", "GET", &[], T, reply(200, &h, "1"));
+    let (r, sent) = hop(
+        &mut c,
+        "/r",
+        "GET",
+        &f(&[("Cache-Control", "no-cache")]),
+        T,
+        reply(200, &h, "2"),
+    );
+    assert!(
+        sent == Some(vec![]) && r.body == b"2",
+        "no-cache bypasses the read and writes the reply"
+    );
+    let (r, sent) = hop(&mut c, "/r", "GET", &[], T, reply(200, &h, "3"));
+    assert!(sent.is_none() && r.body == b"2");
+    let (_, sent) = hop(
+        &mut c,
+        "/r",
+        "GET",
+        &f(&[("Cache-Control", "max-age=0")]),
+        T,
+        reply(304, &[], ""),
+    );
+    assert_eq!(
+        sent,
+        Some(f(&[("if-modified-since", "Sun, 06 Nov 1994 08:49:37 GMT")]))
+    );
+    let (r, sent) = hop(
+        &mut c,
+        "/r",
+        "GET",
+        &f(&[("If-Match", "\"x\"")]),
+        T,
+        reply(412, &[], ""),
+    );
+    assert!(sent == Some(vec![]) && r.status == 412);
+    let (r, _) = hop(&mut c, "/r", "GET", &[], T, reply(500, &[], ""));
+    assert_eq!(
+        r.body, b"2",
+        "a pass-through send leaves the store as it was"
+    );
+}
+
+#[test]
+fn vary_and_invalidation() {
+    let mut c = HttpCache::new();
+    let h = [
+        ("Cache-Control", "max-age=600"),
+        ("Vary", "X-A"),
+        ("ETag", "\"e\""),
+    ];
+    hop(
+        &mut c,
+        "/v",
+        "GET",
+        &f(&[("X-A", "1")]),
+        T,
+        reply(200, &h, "1"),
+    );
+    let (_, sent) = hop(
+        &mut c,
+        "/v",
+        "GET",
+        &f(&[("x-a", "1")]),
+        T,
+        reply(500, &[], ""),
+    );
+    assert!(sent.is_none());
+    let (r, sent) = hop(
+        &mut c,
+        "/v",
+        "GET",
+        &f(&[("X-A", "2")]),
+        T,
+        reply(200, &h, "2"),
+    );
+    assert_eq!(
+        sent,
+        Some(f(&[("if-none-match", "\"e\"")])),
+        "a Vary mismatch validates with the entity tag only"
+    );
+    assert_eq!(r.body, b"2");
+    let (_, sent) = hop(
+        &mut c,
+        "/v",
+        "POST",
+        &f(&[("X-A", "2")]),
+        T,
+        reply(204, &[], ""),
+    );
+    assert!(sent.is_some());
+    let (r, sent) = hop(
+        &mut c,
+        "/v",
+        "GET",
+        &f(&[("X-A", "2")]),
+        T,
+        reply(200, &h, "3"),
+    );
+    assert!(
+        sent == Some(vec![]) && r.body == b"3",
+        "a POST's success invalidated the stored response"
+    );
+}

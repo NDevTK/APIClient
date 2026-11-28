@@ -2,21 +2,28 @@
 //! decision at every hop, sent through the network process with every header the zone computed, and answered
 //! with the reply record the engine's delivery reads (engine/host/browser/core/fetch/fetch.c's
 //! fetch_reply_new names its fields). Fetch §4.1 Main fetch's response tainting, §4.4 HTTP fetch's CORS check,
-//! §4.5 HTTP-redirect fetch, §4.6 HTTP-network-or-cache fetch's credentials and cookies, and §4.7's storing of
-//! `Set-Cookie`, over HTTP(S) only.
+//! §4.5 HTTP-redirect fetch, §4.6 HTTP-network-or-cache fetch's credentials, cookies and HTTP cache
+//! (host/modules/http_cache), and §4.7 HTTP-network fetch's storing of `Set-Cookie`, over HTTP(S) only.
+//!
+//! Each act of the observed world (the person's load and the page's unforced run) is fetched, so two identical
+//! acts are two fetches as in a browser, the HTTP cache answering where it holds a response. A forced world's
+//! request identical to one the observed world had answered is answered from that answer's record and never
+//! sent. A replay never reaches the zone: the engine answers a re-executed park from its path's reply trail
+//! (solver/engine.c's reply_trail_recorded).
 //!
 //! Named residual. Not covered: Fetch §4.8 CORS-preflight fetch, §4.3 Scheme fetch for a non-HTTP(S) scheme,
-//! §2.10's opaque-response blocking beyond the MIME-type and nosniff checks, and the status message of an
-//! HTTP/1.x reply, which net::Reply does not carry (an HTTP/2 reply has none). Next diff: the preflight, which
-//! the first swept page that sends a non-safelisted `fetch()` reaches. Their absence shows as this file's dfail!
-//! sites in a run's record, and as `statusText` empty on an HTTP/1.1 reply.
+//! §2.10's opaque-response blocking beyond the MIME-type and nosniff checks, a request's cache mode other than
+//! "default" (the pending line carries none), and the status message of an HTTP/1.x reply, which net::Reply does
+//! not carry (an HTTP/2 reply has none). Next diff: the preflight, which the first swept page that sends a
+//! non-safelisted `fetch()` reaches. Their absence shows as this file's dfail! sites in a run's record, as a
+//! `fetch(u, {cache: "no-store"})` answered from the HTTP cache, and as `statusText` empty on an HTTP/1.1 reply.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use url::Url;
 
 use apiclient_check::dfail;
-use apiclient_net::{Header, NetProcess, Reply, Request, SendError};
+use apiclient_net::{Header, NetProcess, Protocol, Reply, Request, SendError};
 use apiclient_zone::chrome_request::{Composition, compose};
 use apiclient_zone::cors::{cors_check, has_unsafe_request_header, safelisted_method};
 use apiclient_zone::egress_policy::{
@@ -26,6 +33,7 @@ use apiclient_zone::egress_policy::{
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
 use fetch_metadata::{Mode, Origin};
+use http_cache::{Field, HttpCache, Key, Plan};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
 #[derive(Clone, Debug)]
@@ -186,12 +194,83 @@ fn jar_uri(u: &Url) -> Uri<'_> {
     }
 }
 
-/// The zone's state one top-level session holds: the egress table, the cookie store and the network partition.
+/// What one hop is answered with: a reply from the network, the HTTP cache or an observed answer's record.
+#[derive(Clone, Debug)]
+struct Answer {
+    status: u16,
+    headers: Vec<Header>,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    fn of(r: http_cache::Response) -> Answer {
+        Answer {
+            status: r.status,
+            headers: r
+                .headers
+                .into_iter()
+                .map(|(name, value)| Header { name, value })
+                .collect(),
+            body: r.body,
+        }
+    }
+
+    fn of_reply(r: &Reply) -> Answer {
+        Answer {
+            status: r.status,
+            headers: r.headers.clone(),
+            body: r.body.clone(),
+        }
+    }
+}
+
+/// HTTP-network fetch's send of `request` in `partition`, printed as one `@SEND` line, or the outcome its
+/// failure answers.
+fn send(
+    net: &mut NetProcess,
+    partition: &str,
+    request: &Request,
+    hop: usize,
+) -> Result<Reply, Outcome> {
+    let listed: Vec<String> = request
+        .headers
+        .iter()
+        .map(|h| format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value)))
+        .collect();
+    eprintln!(
+        "[host] @SEND {}",
+        serde_json::json!({"method": request.method, "url": request.url, "hop": hop,
+                           "weight": request.priority_weight, "headers": listed})
+    );
+    net.send(partition, request).map_err(|e| match e {
+        SendError::Refused(why) => Outcome::NetworkError {
+            how: "answered-locally",
+            why,
+        },
+        SendError::Network(why) => Outcome::NetworkError {
+            how: "unknown",
+            why,
+        },
+    })
+}
+
+/// The host's clock in microseconds since the epoch, the HTTP cache's unit.
+fn now_micros() -> i64 {
+    let us = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("the host's clock is after the epoch")
+        .as_micros();
+    i64::try_from(us).expect("microseconds since the epoch fit i64")
+}
+
+/// The zone's state one top-level session holds: the egress table, the cookie store, the HTTP cache and the
+/// network partition.
 pub struct ZoneFetch {
     pub policy: Zone,
     pub jar: Jar,
-    /// Every request this session sent, as composed, with its reply.
-    sends: Vec<(Request, Reply)>,
+    cache: HttpCache,
+    /// Every request the observed world made, as composed, with the answer it was given.
+    observed: Vec<(Request, Answer)>,
 }
 
 impl ZoneFetch {
@@ -202,7 +281,8 @@ impl ZoneFetch {
         ZoneFetch {
             policy,
             jar: Jar::new(),
-            sends: Vec::new(),
+            cache: HttpCache::new(),
+            observed: Vec::new(),
         }
     }
 
@@ -269,8 +349,9 @@ impl ZoneFetch {
         let mut page: Vec<(Vec<u8>, Vec<u8>, Bytes)> = r.page_headers.clone();
         let mut policy = r.referrer_policy;
         let mut tainting = Tainting::Basic;
-        // A response is `sent` unless a hop of it was answered from a send's record.
-        let mut how = "sent";
+        // A response is `sent` once a hop of it left for another party, and `answered-locally` while every hop
+        // was answered from the HTTP cache or an observed answer's record.
+        let mut how = "answered-locally";
         let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
         loop {
             let hop = url_list.len() - 1;
@@ -406,20 +487,25 @@ impl ZoneFetch {
                 .filter(|c| !c.is_empty());
             let page_pairs: Vec<(Vec<u8>, Vec<u8>)> =
                 page.iter().map(|h| (h.0.clone(), h.1.clone())).collect();
-            let composed = compose(&Composition {
-                url: current.as_str(),
-                destination: r.destination,
-                navigation,
-                page_headers: &page_pairs,
-                body_length: body.as_ref().map(Vec::len),
-                origin: origin_header.as_deref(),
-                fetch_metadata: &fetch_metadata,
-                referer: referer.as_deref(),
-                cookie: cookie.as_deref(),
-            });
+            let composition = |validators: &[(Vec<u8>, Vec<u8>)]| {
+                compose(&Composition {
+                    url: current.as_str(),
+                    destination: r.destination,
+                    navigation,
+                    page_headers: &page_pairs,
+                    body_length: body.as_ref().map(Vec::len),
+                    origin: origin_header.as_deref(),
+                    fetch_metadata: &fetch_metadata,
+                    referer: referer.as_deref(),
+                    cookie: cookie.as_deref(),
+                    validators,
+                })
+            };
+            let composed = composition(&[]);
             let mut wire = current.clone();
             wire.set_fragment(None);
             let partition = top_level.map_or_else(|| site_of_url(&current), str::to_owned);
+            // The act's identity: its fields as composed, before the HTTP cache adds validators.
             let request = Request {
                 method: method.clone(),
                 url: wire.to_string(),
@@ -431,54 +517,113 @@ impl ZoneFetch {
                 body: body.clone(),
                 priority_weight: composed.priority_weight,
             };
-            let listed: Vec<String> = request
-                .headers
-                .iter()
-                .map(|h| format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value)))
-                .collect();
-            // One act of one document is sent once: a request byte-identical to one this session already sent
-            // is answered from that send's record, and a refused one is answered from it only where an unforced
-            // run sent it (CLAUDE.md, Attacker sources: a forced world's request identical to one the unforced run
-            // had answered is served from that answer's record).
-            let recorded = self
-                .sends
-                .iter()
-                .find(|(key, _)| *key == request)
-                .map(|(_, reply)| reply.clone());
-            let reply = match (recorded, refusal) {
-                (Some(reply), _) => {
-                    how = "answered-locally";
-                    reply
-                }
-                (None, Some(token)) => return Outcome::Declined(token),
-                (None, None) => {
-                    eprintln!(
-                        "[host] @SEND {}",
-                        serde_json::json!({"method": request.method, "url": request.url, "hop": hop,
-                                           "weight": request.priority_weight, "headers": listed})
-                    );
-                    match net.send(&partition, &request) {
-                        Ok(reply) => {
-                            self.sends.push((request, reply.clone()));
-                            reply
-                        }
-                        Err(SendError::Refused(why)) => {
-                            return Outcome::NetworkError {
-                                how: "answered-locally",
-                                why,
-                            };
-                        }
-                        Err(SendError::Network(why)) => {
-                            return Outcome::NetworkError {
-                                how: "unknown",
-                                why,
-                            };
-                        }
-                    }
-                }
+            let observed = self.policy.observed_world(&decision.vector);
+            // A forced world's request identical to one the observed world had answered is served from that
+            // answer's record, the newest where the observed world asked it more than once; the observed world's
+            // own acts are each fetched, as a browser fetches each.
+            let recorded = if observed {
+                None
+            } else {
+                self.observed
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| *key == request)
+                    .map(|(_, a)| a.clone())
             };
+            let (answer, network) = match (observed, recorded, refusal) {
+                (_, Some(a), _) => (a, None),
+                (_, None, Some(token)) => return Outcome::Declined(token),
+                (true, None, None) => {
+                    let fields: Vec<Field> = request
+                        .headers
+                        .iter()
+                        .map(|h| (h.name.clone(), h.value.clone()))
+                        .collect();
+                    // Fetch §2.7: an opaque origin's partition key is transient, and Chromium keys no cache entry by it.
+                    let key = (r.client.is_none() || !matches!(request_origin, Origin::Opaque(_)))
+                        .then(|| {
+                            let mut u = wire.clone();
+                            // HttpUtil::SpecForRequest: no credentials in the key's URL.
+                            let _ = u.set_username("");
+                            let _ = u.set_password(None);
+                            let subframe = matches!(r.destination, "iframe" | "frame");
+                            let frame_site = match r.client {
+                                Some(c) if !subframe => site_of_url(
+                                    &Url::parse(&c.url)
+                                        .expect("the zone's record holds a parsed URL"),
+                                ),
+                                _ => site_of_url(&current),
+                            };
+                            let cross_site_navigation = top_level_navigation
+                                && r.client.is_some_and(|c| {
+                                    site_of_url(
+                                        &Url::parse(&c.url)
+                                            .expect("the zone's record holds a parsed URL"),
+                                    ) != site_of_url(&current)
+                                });
+                            Key::new(
+                                &partition,
+                                &frame_site,
+                                subframe,
+                                cross_site_navigation,
+                                u.as_str(),
+                            )
+                        });
+                    let answer = match self.cache.plan(key, &method, &fields, now_micros()) {
+                        Plan::Stored(stored) => (Answer::of(stored), None),
+                        Plan::Send(tx) => {
+                            let sent = if tx.validators.is_empty() {
+                                request.clone()
+                            } else {
+                                Request {
+                                    headers: composition(&tx.validators)
+                                        .headers
+                                        .into_iter()
+                                        .map(|(name, value)| Header { name, value })
+                                        .collect(),
+                                    ..request.clone()
+                                }
+                            };
+                            let request_time = now_micros();
+                            let reply = match send(net, &partition, &sent, hop) {
+                                Ok(reply) => reply,
+                                Err(e) => return e,
+                            };
+                            let response = self.cache.complete(
+                                tx,
+                                &method,
+                                &fields,
+                                request_time,
+                                now_micros(),
+                                http_cache::Response {
+                                    status: reply.status,
+                                    http_1_1_or_later: reply.protocol != Protocol::Http10,
+                                    headers: reply
+                                        .headers
+                                        .iter()
+                                        .map(|h| (h.name.clone(), h.value.clone()))
+                                        .collect(),
+                                    body: reply.body.clone(),
+                                },
+                            );
+                            (Answer::of(response), Some(reply))
+                        }
+                    };
+                    self.observed.push((request, answer.0.clone()));
+                    answer
+                }
+                // A forced world's send where the person widened its origin, or the attacker site's: the
+                // observed world's cache is neither read nor written by it.
+                (false, None, None) => match send(net, &partition, &request, hop) {
+                    Ok(reply) => (Answer::of_reply(&reply), Some(reply)),
+                    Err(e) => return e,
+                },
+            };
+            if network.is_some() {
+                how = "sent";
+            }
             // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
-            if include_credentials && how == "sent" {
+            if let (true, Some(reply)) = (include_credentials, &network) {
                 for h in reply
                     .headers
                     .iter()
@@ -496,6 +641,7 @@ impl ZoneFetch {
                     );
                 }
             }
+            let reply = answer;
             // Fetch §4.4 HTTP fetch: a CORS-tainted request's response passes the CORS check, a redirect's too.
             if tainting == Tainting::Cors
                 && !cors_check(
@@ -506,7 +652,7 @@ impl ZoneFetch {
                 )
             {
                 return Outcome::NetworkError {
-                    how: "sent",
+                    how,
                     why: format!("{current} failed the CORS check"),
                 };
             }
@@ -520,7 +666,7 @@ impl ZoneFetch {
                     // Fetch §2.2.6 Responses' location URL, then §4.5 HTTP-redirect fetch.
                     let Ok(mut next) = current.join(&isomorphic(&only.value)) else {
                         return Outcome::NetworkError {
-                            how: "sent",
+                            how,
                             why: "a redirect's Location is not a URL".to_owned(),
                         };
                     };
@@ -529,7 +675,7 @@ impl ZoneFetch {
                     }
                     if !matches!(next.scheme(), "http" | "https") || url_list.len() > 20 {
                         return Outcome::NetworkError {
-                            how: "sent",
+                            how,
                             why: format!("a redirect to {next} that HTTP-redirect fetch refuses"),
                         };
                     }
@@ -541,7 +687,7 @@ impl ZoneFetch {
                             || tainting == Tainting::Cors)
                     {
                         return Outcome::NetworkError {
-                            how: "sent",
+                            how,
                             why: "a CORS redirect to a URL with credentials".to_owned(),
                         };
                     }
@@ -579,7 +725,7 @@ impl ZoneFetch {
                 }
                 if locations.len() > 1 {
                     return Outcome::NetworkError {
-                        how: "sent",
+                        how,
                         why: "a redirect with more than one Location".to_owned(),
                     };
                 }
@@ -615,7 +761,7 @@ impl ZoneFetch {
                     || (r.destination == "style" && essence != Some("text/css")));
             if mime_blocked || nosniff_blocked {
                 return Outcome::NetworkError {
-                    how: "sent",
+                    how,
                     why: format!("{current} is blocked by its MIME type {essence:?}"),
                 };
             }

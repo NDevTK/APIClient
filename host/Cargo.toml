@@ -59,6 +59,7 @@ sha2.workspace = true
 url.workspace = true
 cookie_jar = { path = "modules/cookie_jar" }
 fetch_metadata = { path = "modules/fetch_metadata" }
+http_cache = { path = "modules/http_cache" }
 mime_sniff = { path = "modules/mime_sniff" }
 public_suffix = { path = "modules/public_suffix" }
 

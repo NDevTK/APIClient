@@ -237,9 +237,11 @@ fn value_index(s: &SignalDecl, value: &str) -> Option<usize> {
 /// The default arms: permissions only, each a conjunction of signal conditions. `decides` marks the rule a
 /// refusal is read against. The attacker-site arm reaches no other party; the tool arm is the load a person
 /// asked for; the deciding arm is the page's own act on its own unforced run, and each of its conjuncts refuses
-/// one population, so none may be dropped.
+/// one population, so none may be dropped. `observed` marks an arm whose requests are the observed world's own
+/// acts (the person's load and the page's unforced run), whose answers a forced world's identical request reuses.
 struct DefaultArm {
     decides: bool,
+    observed: bool,
     when: &'static [(Signal, &'static [&'static str])],
     why: &'static str,
 }
@@ -247,12 +249,14 @@ struct DefaultArm {
 const ARMS: [DefaultArm; 3] = [
     DefaultArm {
         decides: false,
+        observed: false,
         when: &[(Signal::Reaches, &["attacker-site"])],
         why: "the request reaches the attacker site, which this zone answers itself as the attacker's server, and no \
               other party's state",
     },
     DefaultArm {
         decides: false,
+        observed: true,
         when: &[
             (Signal::Actor, &["tool"]),
             (Signal::Provenance, &["observed"]),
@@ -263,6 +267,7 @@ const ARMS: [DefaultArm; 3] = [
     },
     DefaultArm {
         decides: true,
+        observed: true,
         when: &[
             (Signal::Provenance, &["observed", "derived"]),
             (Signal::DocReach, &["observed", "derived"]),
@@ -640,6 +645,12 @@ impl Zone {
             .iter()
             .zip(&self.arm_masks[a])
             .all(|(&(s, _), &mask)| mask & (1 << v[s as usize]) != 0)
+    }
+
+    /// Whether a request of vector `v` is the observed world's own act: an arm marked `observed` admits it,
+    /// whichever arm the decision took.
+    pub fn observed_world(&self, v: &Vector) -> bool {
+        (0..ARMS.len()).any(|a| ARMS[a].observed && self.arm_admits(a, v))
     }
 
     /// The firing decision for one request. The address is the untrusted engine's statement, so one this zone's
