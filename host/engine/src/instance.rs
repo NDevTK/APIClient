@@ -1,5 +1,5 @@
 //! One instance of the shipped engine: the Memory64 WASM build (the production ABI link, qjs.wasm), compiled by
-//! the zone (`compile`) and instantiated by wasmtime inside a sandboxed engine process (engine_process.rs). The
+//! the zone (`compile_bytes`, kept by module_cache.rs) and instantiated by wasmtime inside a sandboxed engine process (engine_process.rs). The
 //! WASM sandbox is the instance's inner wall: it reaches nothing but the imports `imports.rs` defines, and every
 //! address it hands back is checked against its own linear memory before the process reads through it.
 
@@ -71,17 +71,15 @@ pub fn runtime_config() -> Config {
     config
 }
 
-fn engine() -> Engine {
+pub(crate) fn engine() -> Engine {
     Engine::new(&runtime_config())
         .unwrap_or_else(|e| panic!("wasmtime refused its configuration: {e:?}"))
 }
 
-/// The zone's compile: the module at `wasm_path` compiled under `runtime_config` and serialized, which only an
-/// engine process of this same binary deserializes.
-pub fn compile(wasm_path: &str) -> Vec<u8> {
-    let bytes = std::fs::read(wasm_path)
-        .unwrap_or_else(|e| panic!("the engine module {wasm_path} could not be read: {e}"));
-    let module = Module::new(&engine(), &bytes).unwrap_or_else(|e| {
+/// The zone's compile: the module `wasm` compiled under `runtime_config` and serialized, which only an engine
+/// process of this same binary deserializes. module_cache.rs keeps its output.
+pub(crate) fn compile_bytes(wasm: &[u8]) -> Vec<u8> {
+    let module = Module::new(&engine(), wasm).unwrap_or_else(|e| {
         panic!("the shipped engine module did not compile under this host's runtime configuration: {e:?}")
     });
     module.serialize().unwrap_or_else(|e| {
@@ -100,7 +98,7 @@ impl EngineInstance {
         host: Host,
     ) -> EngineInstance {
         let engine = engine();
-        // SAFETY: `compiled` is `compile`'s output in a binary identical to this one, sent by the zone, the
+        // SAFETY: `compiled` is `compile_bytes`'s output in a binary identical to this one, sent by the zone, the
         // trusted side of the channel; wasmtime checks its header against this engine's configuration.
         let module = unsafe { Module::deserialize(&engine, compiled) }.unwrap_or_else(|e| {
             panic!("the zone's compiled engine module did not deserialize: {e:?}")

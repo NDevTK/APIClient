@@ -8624,7 +8624,7 @@ if (NATIVE_HOST_MODE) {
     const linked = buildNativeHost(ROOT, OBJ_STORE, WASM_REGIME === "dev", out);
     if (!linked.ok) stage = { label, verdict: "FAILED — " + linked.why, code: 1, kind: STAGE_KIND.DEFECT };
     else {
-      const r = runNativeHost(out, ABI_WASM, HOST_FIXTURE.url, HOST_FIXTURE.html);
+      const r = runNativeHost(out, ABI_WASM, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE);
       process.stdout.write(r.stdout || "");
       process.stderr.write(r.stderr || "");
       const answered = /^@RESULT /m.test(r.stdout || "");

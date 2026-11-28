@@ -82,12 +82,13 @@ const netProcessBeside = (bin) => join(dirname(bin), "apiclient-net-process");
 /* The system's CA bundle, which the network process reads after it sandboxes itself. */
 const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
-/* One run of the host over the fixture document `html` at `url`, against the engine module `wasm`. Answers the
-   run's captured stdout, stderr and termination. */
-export function runNativeHost(bin, wasm, url, html) {
+/* One run of the host over the fixture document `html` at `url`, against the engine module `wasm`, whose compiled
+   form the host keeps in the object store `store`. Answers the run's captured stdout, stderr and termination. */
+export function runNativeHost(bin, wasm, url, html, store) {
   if (!existsSync(CA_BUNDLE)) throw new Error("[native-host] no CA bundle at " + CA_BUNDLE);
   const rec = documentRecord(url, "native_host", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
-  return run(bin, ["--engine", wasm, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE],
+  return run(bin, ["--engine", wasm, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE,
+                   "--store", store.dir],
              { input: rec + "\n" });
 }
 

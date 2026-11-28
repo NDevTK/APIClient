@@ -23,6 +23,8 @@ apiclient-sandbox = { path = "sandbox" }
 # reaches nothing but the host ABI the engine crate defines.
 wasmtime = { version = "=51.0.0", default-features = false, features = ["runtime", "std", "cranelift", "gc", "gc-drc", "parallel-compilation"] }
 libc = "0.2.191"
+# The compiled-module cache's name (engine/src/module_cache.rs); the version wasmtime already locks.
+sha2 = "=0.10.9"
 base64 = "0.22.1"
 url = "=2.5.8"
 

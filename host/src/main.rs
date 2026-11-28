@@ -3,7 +3,7 @@
 //! `@RESULT <json>`. The same binary is the engine process when started with `--type=engine`.
 //!
 //!   apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem>
-//!                  < one `document` record
+//!                  --store <object store> < one `document` record
 //!
 //! The record is test_forced.c's `--abi` document record (engine/top_level_facts.mjs's documentRecord composes
 //! it), so the native engine build and this host are seated from one statement of the document and its facts,
@@ -18,7 +18,7 @@ use base64::engine::general_purpose::STANDARD;
 use apiclient_check::dfail;
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::engine_process;
-use apiclient_engine::instance::compile;
+use apiclient_engine::module_cache;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::NetProcess;
 
@@ -195,7 +195,7 @@ fn main() {
 
 fn host_main() -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> < document-record";
+    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> --store <object store> < document-record";
     let arg = |name: &str| {
         args.windows(2)
             .find(|w| w[0] == name)
@@ -209,7 +209,8 @@ fn host_main() -> Result<(), EngineFailure> {
         Path::new(&arg("--ca-bundle")),
     );
     // One engine process for the one agent cluster this member seats.
-    let mut inst = EngineProcess::spawn(&compile(&wasm))?;
+    let mut inst =
+        EngineProcess::spawn(&module_cache::compiled(&wasm, Path::new(&arg("--store"))))?;
     let rec = read_record();
     seat(&mut inst, &rec)?;
     run(&mut inst, &mut net)?;

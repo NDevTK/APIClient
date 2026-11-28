@@ -24,7 +24,7 @@ pub struct EngineProcess {
 }
 
 impl EngineProcess {
-    /// Starts an engine process of this binary and hands it `compiled` (instance::compile's output),
+    /// Starts an engine process of this binary and hands it `compiled` (module_cache::compiled's answer),
     /// answering once its instance exists and it is sealed.
     pub fn spawn(compiled: &[u8]) -> Result<EngineProcess, EngineFailure> {
         let (chan, child_end) = apiclient_sandbox::channel();
