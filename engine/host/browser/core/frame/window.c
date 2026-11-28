@@ -949,6 +949,8 @@ static bool win_named_absent(JSContext *ctx, JSAtom prop)
     return absent;
 }
 
+static JSContext *win_props_realm(JSContext *ctx, JSValueConst obj);
+
 /* HTML §7.2.2.3's [[GetOwnProperty]] from C. The lookup rests per element as win_named_step, which every keyed
    request reaches (get_own_property_step), [[Set]]'s OrdinarySet included, so a C activation asking for a String
    key is a caller to route onto the keyed entry. A Symbol names no named property. */
@@ -957,9 +959,9 @@ static int win_named_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValue
     JSValue pv = JS_AtomToValue(ctx, prop);
     bool sym = JS_IsSymbol(pv);
 
-    (void)desc; (void)obj;
+    (void)desc;
     JS_FreeValue(ctx, pv);
-    if (sym || win_named_absent(ctx, prop)) return 0;
+    if (sym || win_named_absent(win_props_realm(ctx, obj), prop)) return 0;
     DFAIL("a C activation asked WindowProperties' named [[GetOwnProperty]]: §7.2.2.3's lookup rests per element "
           "as win_named_step, so route this caller's read or write through the keyed entry "
           "(get_own_property_step), never a C walk");
@@ -1258,25 +1260,25 @@ static const IdlStepDecl WND_DECL = {
 /* JSClassExoticMethods.key_domain_step. Owned. */
 static JSValue win_named_key_domain_step(JSContext *ctx, JSValueConst obj)
 {
-    (void)obj;
     DCHECK(g_id_named_domain_step >= 0, "named access's domain step was asked before window_init declared it");
-    return idl_step_function(ctx, "WindowProperties supported names in a key domain", g_id_named_domain_step);
+    return idl_step_function(win_props_realm(ctx, obj), "WindowProperties supported names in a key domain",
+                             g_id_named_domain_step);
 }
 
 /* JSClassExoticMethods.get_own_property_step: the step function for a String key that may be a supported name,
    JS_UNDEFINED for a Symbol, which names no named property, or a key win_named_absent rules out. Owned. */
 static JSValue win_named_get_own_step(JSContext *ctx, JSValueConst obj, JSAtom prop)
 {
+    JSContext *wctx = win_props_realm(ctx, obj);
     JSValue pv;
     bool name;
 
-    (void)obj;
     pv = JS_AtomToValue(ctx, prop);
     name = JS_IsString(pv);
     JS_FreeValue(ctx, pv);
-    if (!name || win_named_absent(ctx, prop)) return JS_UNDEFINED;
+    if (!name || win_named_absent(wctx, prop)) return JS_UNDEFINED;
     DCHECK(g_id_named_step >= 0, "named access asked for its step before window_init declared it");
-    return idl_step_function(ctx, "WindowProperties named access", g_id_named_step);
+    return idl_step_function(wctx, "WindowProperties named access", g_id_named_step);
 }
 
 /* WEB IDL §3.7.4.5 [[PreventExtensions]] — the NAMED PROPERTIES OBJECT's, whose steps are "When the
@@ -1309,6 +1311,27 @@ static const JSClassExoticMethods WINDOW_PROPS_EXOTIC = {
 };
 static const JSClassDef WINDOW_PROPS_CLASS = { "WindowProperties", NULL, NULL, NULL, &WINDOW_PROPS_EXOTIC };
 static JSClassID g_window_props_class;
+
+/* The realm whose Window's WindowProperties object `obj` is. HTML §7.2.2.3's supported property names are that
+   Window's (its child navigables, its associated Document's tree), and a hook runs with the asking realm's
+   context, which differs when a parent reads a frame's Window through its WindowProxy. Its step machines are
+   minted in this realm, so they run there too. */
+static JSContext *win_props_realm(JSContext *ctx, JSValueConst obj)
+{
+    JSContext *r = NULL;
+
+    for (;;) {
+        JSContext *at = r ? r : ctx;
+        JSValue p = JS_GetClassProto(at, g_window_props_class);
+        bool same = JS_VALUE_GET_PTR(p) == JS_VALUE_GET_PTR(obj);
+
+        JS_FreeValue(at, p);
+        if (same) return at;
+        r = JS_NextRealm(JS_GetRuntime(ctx), r);
+        CHECK(r != NULL, "a WindowProperties object is the prototype slot of no realm of this runtime — the class "
+                         "has one instance per realm, made by window_install");
+    }
+}
 
 /* THE SAME FOUR TOUCH HANDLERS core/html/html_element.c excludes, and for the same reason — this interface
    includes the same `GlobalEventHandlers`, so §Touch Events Level 2's "this mixin must not be implemented"
