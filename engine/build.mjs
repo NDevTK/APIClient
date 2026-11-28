@@ -8503,6 +8503,9 @@ const ABI_LINK = ABI_LIST.code
    A FROZEN SNAPSHOT IS STILL THE RULE AND THIS IS NOT A LICENCE TO SKIP IT — §Testing requires the gate to
    run from one, and a snapshot's cone cannot go dirty because nobody else is writing to it. This is the
    backstop for the case that already happened, not a second way to be right. */
+/* Where this run's production ABI module is once the block below has run: installed beside the extension when
+   its cone is clean, else still staged. null when it did not link. */
+let ABI_WASM = null;
 if (ABI_LINK.code === 0) {
   const stageArtifact = join(ABI_STAGE, "qjs.mjs");
   /* `WASM_REGIME` AND NOT `"dev"`, BECAUSE THIS STAMP DESCRIBES THE WASM AND NOT THE VERDICT HOST. The two
@@ -8519,12 +8522,14 @@ if (ABI_LINK.code === 0) {
   if (why === null) {
     for (const f of ["qjs.mjs", "qjs.wasm", "qjs.mjs" + ".build.json"])
       if (existsSync(join(ABI_STAGE, f))) renameSync(join(ABI_STAGE, f), join(EXT_QJS, f));
+    ABI_WASM = join(EXT_QJS, "qjs.wasm");
     /* THE REGIME IS IN THE INSTALL LINE FOR THE REASON THE NATIVE TARGET PUTS IT IN A STAGE LABEL: a green
        line from a program with its invariants compiled out is a SMALLER claim than one from a program with
        them armed, and two claims of different size may not share a spelling. */
     console.log("[build] installed -> " + join(EXT_QJS, "qjs.mjs") + " (head " + rev.head + ", clean cone, "
                 + WASM_REGIME + " asserts)");
   } else {
+    ABI_WASM = join(ABI_STAGE, "qjs.wasm");
     console.error("[build] NOT INSTALLED — this artifact belongs to NO REVISION: " + why + ". It is staged at "
                   + stageArtifact + " with its stamp beside it, and " + join(EXT_QJS, "qjs.mjs")
                   + " still holds whatever last passed this gate. Read that file's own .build.json before "
@@ -8620,7 +8625,7 @@ if (NATIVE_HOST_MODE) {
     const linked = linkNativeHost(ROOT, runtime, WASM_REGIME === "dev", out);
     if (!linked.ok) stage = { label, verdict: "FAILED — " + linked.why, code: 1, kind: STAGE_KIND.DEFECT };
     else {
-      const r = runNativeHost(out, join(ABI_STAGE, "qjs.wasm"), HOST_FIXTURE.url, HOST_FIXTURE.html);
+      const r = runNativeHost(out, ABI_WASM, HOST_FIXTURE.url, HOST_FIXTURE.html);
       process.stdout.write(r.stdout || "");
       process.stderr.write(r.stderr || "");
       const answered = /^@RESULT /m.test(r.stdout || "");

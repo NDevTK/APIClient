@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
 #include <time.h>
@@ -131,24 +132,6 @@ static wasm_trap_t *date_now(void *env, wasmtime_caller_t *caller, const wasmtim
     return NULL;
 }
 
-/* emscripten's emscripten_get_now: performance.now(), monotonic milliseconds since the time origin, which for
-   this host is the instance's first ask. */
-static wasm_trap_t *get_now(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *a, size_t na,
-                            wasmtime_val_t *r, size_t nr)
-{
-    static double origin = -1;
-    struct timespec ts;
-    double now;
-
-    (void)env; (void)caller; (void)a; (void)na; (void)nr;
-    CHECK(clock_gettime(CLOCK_MONOTONIC, &ts) == 0, "the host's clock failed");
-    now = (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
-    if (origin < 0) origin = now;
-    r[0].kind = WASMTIME_F64;
-    r[0].of.f64 = now - origin;
-    return NULL;
-}
-
 /* emscripten's emscripten_resize_heap (src/lib/libcore.js) under this link's MEMORY_GROWTH_GEOMETRIC_STEP=0:
    the overgrowth term is the old size, so the new size is the request rounded up to the 64 KiB page, refused
    past getHeapMax; a refused grow answers false and malloc answers NULL (no ABORTING_MALLOC). */
@@ -173,17 +156,123 @@ static wasm_trap_t *resize_heap(void *env, wasmtime_caller_t *caller, const wasm
     return NULL;
 }
 
-/* emscripten's _abort_js: the engine aborted (a CHECK or a dev DCHECK, whose record it wrote first). */
+/* emscripten's _abort_js: the engine aborted (a CHECK or a dev DCHECK, whose record it wrote first). The trap
+   carries the glue's own message. */
 static wasm_trap_t *abort_js(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *a, size_t na,
                              wasmtime_val_t *r, size_t nr)
 {
     (void)env; (void)caller; (void)a; (void)na; (void)r; (void)nr;
-    return trap("the engine instance aborted");
+    return trap("native code called abort()");
 }
 
-/* The host-service probes (main.c's qjs_host_turn_stated, ram_limit.c's rl_platform_room_stated, spill_js.c's
-   spill_js_stated): whether the host states the service. This host states none of the three yet, so the engine
-   takes its no-service arm; the services themselves are the unbuilt entries below. */
+/* emscripten's __assert_fail (src/lib/libcore.js): a C assert in the engine failed. The glue aborts with
+   `Assertion failed: <cond>, at: <file>,<line>,<func>`; this host writes that line to stderr and traps. */
+static char *guest_string(wasmtime_context_t *cx, uint64_t p, const char *absent)
+{
+    size_t size = wasmtime_memory_data_size(cx, &g_memory);
+    const uint8_t *base = wasmtime_memory_data(cx, &g_memory), *end;
+    char *s;
+
+    if (p == 0) return strdup(absent);
+    CHECKF(p < size, "the engine instance named a string at %llu, outside its memory", (unsigned long long)p);
+    end = memchr(base + p, 0, size - p);
+    CHECKF(end != NULL, "the engine instance named a string at %llu that does not end inside its memory",
+           (unsigned long long)p);
+    s = strndup((const char *)base + p, (size_t)(end - (base + p)));
+    CHECK(s != NULL, "OOM copying a string the engine instance named");
+    return s;
+}
+
+static wasm_trap_t *assert_fail(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *a, size_t na,
+                                wasmtime_val_t *r, size_t nr)
+{
+    wasmtime_context_t *cx = cx_of(caller);
+    char *cond = guest_string(cx, (uint64_t)a[0].of.i64, "");
+    char *file = guest_string(cx, (uint64_t)a[1].of.i64, "unknown filename");
+    char *func = guest_string(cx, (uint64_t)a[3].of.i64, "unknown function");
+
+    (void)env; (void)na; (void)r; (void)nr;
+    fprintf(stderr, "Assertion failed: %s, at: %s,%d,%s\n", cond, file, a[2].of.i32, func);
+    fflush(stderr);
+    free(cond);
+    free(file);
+    free(func);
+    return trap("Assertion failed");
+}
+
+/* emscripten_get_heap_max: getHeapMax, the link's MAXIMUM_MEMORY under MEMORY64. */
+static wasm_trap_t *get_heap_max(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *a, size_t na,
+                                 wasmtime_val_t *r, size_t nr)
+{
+    (void)env; (void)caller; (void)a; (void)na; (void)nr;
+    r[0].kind = WASMTIME_I64;
+    r[0].of.i64 = (int64_t)ENGINE_HEAP_MAX;
+    return NULL;
+}
+
+/* WASI random_get: the OS's randomness (the glue's crypto.getRandomValues). */
+static wasm_trap_t *random_get(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *a, size_t na,
+                               wasmtime_val_t *r, size_t nr)
+{
+    uint64_t n = (uint64_t)a[1].of.i64;
+    uint8_t *buf = engine_instance_bytes(cx_of(caller), &g_memory, (uint64_t)a[0].of.i64, n, "random_get's buffer");
+
+    (void)env; (void)na; (void)nr;
+    for (uint64_t got = 0; got < n;) {
+        ssize_t k = getrandom(buf + got, n - got, 0);
+
+        CHECKF(k > 0 || errno == EINTR, "the OS refused randomness: %s", strerror(errno));
+        if (k > 0) got += (uint64_t)k;
+    }
+    r[0].kind = WASMTIME_I32;
+    r[0].of.i32 = 0;
+    return NULL;
+}
+
+/* fd_seek and fd_close with no filesystem linked (SYSCALLS_REQUIRE_FILESYSTEM off): the glue answers ESPIPE (70)
+   to a seek and aborts a close, and so does this host. */
+static wasm_trap_t *fd_seek(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *a, size_t na,
+                            wasmtime_val_t *r, size_t nr)
+{
+    (void)env; (void)caller; (void)a; (void)na; (void)nr;
+    r[0].kind = WASMTIME_I32;
+    r[0].of.i32 = 70;
+    return NULL;
+}
+
+static wasm_trap_t *fd_close(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *a, size_t na,
+                             wasmtime_val_t *r, size_t nr)
+{
+    (void)env; (void)caller; (void)a; (void)na; (void)r; (void)nr;
+    return trap("fd_close called without SYSCALLS_REQUIRE_FILESYSTEM");
+}
+
+/* emscripten's _gmtime_js: a time_t's UTC broken-down time into a struct tm's first eight int fields, answering
+   1 where JS's Date cannot hold the instant (|ms| > 8.64e15, ECMA-262 §21.4.1.2 time values and time range). */
+static wasm_trap_t *gmtime_js(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *a, size_t na,
+                              wasmtime_val_t *r, size_t nr)
+{
+    int64_t t = a[0].of.i64;
+    struct tm tm;
+    int32_t f[8];
+
+    (void)env; (void)na; (void)nr;
+    r[0].kind = WASMTIME_I32;
+    r[0].of.i32 = 1;
+    if (t > 8640000000000 || t < -8640000000000) return NULL;
+    time_t tt = (time_t)t;
+    CHECK(gmtime_r(&tt, &tm) != NULL, "gmtime_r refused an instant inside JS's time range");
+    f[0] = tm.tm_sec; f[1] = tm.tm_min; f[2] = tm.tm_hour; f[3] = tm.tm_mday;
+    f[4] = tm.tm_mon; f[5] = tm.tm_year; f[6] = tm.tm_wday; f[7] = tm.tm_yday;
+    memcpy(engine_instance_bytes(cx_of(caller), &g_memory, (uint64_t)a[1].of.i64, sizeof f, "_gmtime_js's tm"),
+           f, sizeof f);
+    r[0].of.i32 = 0;
+    return NULL;
+}
+
+/* The host-service probes the module imports (ram_limit.c's rl_platform_room_stated, spill_js.c's
+   spill_js_stated): whether the host states the service. This host states neither yet, so the engine takes its
+   no-service arm; the services themselves are the unbuilt entries below. */
 static wasm_trap_t *not_stated(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *a, size_t na,
                                wasmtime_val_t *r, size_t nr)
 {
@@ -212,25 +301,33 @@ UNBUILT(spill_write, "spill_js_write is unbuilt: build the host's disk store for
 UNBUILT(spill_read, "spill_js_read is unbuilt: build the host's disk store for the spill tier")
 UNBUILT(spill_drop, "spill_js_drop_import is unbuilt: build the host's disk store for the spill tier")
 UNBUILT(intl_relay, "intl_host_v8_relay is unbuilt: build the host's ICU relay giving intl_host_icu.c's answers")
+UNBUILT(tzset_js, "_tzset_js is unbuilt: build the host's local time zone answer (offsets and names) the glue "
+                  "reads from Date in Chrome")
 UNBUILT(intl_take, "intl_host_v8_take is unbuilt: build the host's ICU relay giving intl_host_icu.c's answers")
 
+/* Exactly the imports of the production ABI link, read from its import section (wasm-dis). */
 static const EngineImport IMPORTS[] = {
-    { "wasi_snapshot_preview1", "fd_write", "i32(i32,i64,i64,i64)", fd_write },
-    { "wasi_snapshot_preview1", "clock_time_get", "i32(i32,i64,i64)", clock_time_get },
-    { "env", "emscripten_date_now", "f64()", date_now },
-    { "env", "emscripten_get_now", "f64()", get_now },
-    { "env", "emscripten_resize_heap", "i32(i64)", resize_heap },
-    { "env", "_abort_js", "()", abort_js },
-    { "env", "qjs_host_turn_stated", "i32()", not_stated },
+    { "env", "__assert_fail", "(i64,i64,i32,i64)", assert_fail },
+    { "env", "emscripten_get_heap_max", "i64()", get_heap_max },
     { "env", "rl_platform_room_stated", "i32()", not_stated },
-    { "env", "spill_js_stated", "i32()", not_stated },
-    { "env", "qjs_host_turn_wait", "()", host_turn_wait },
     { "env", "rl_platform_room_js", "f64(f64)", platform_room },
-    { "env", "spill_js_write", "i32(i64,i32,i64)", spill_write },
-    { "env", "spill_js_read", "i32(i64,i64,i64,i64,i32)", spill_read },
+    { "env", "spill_js_stated", "i32()", not_stated },
+    { "env", "__asyncjs__spill_js_write", "i32(i64,i32,i64)", spill_write },
+    { "env", "__asyncjs__spill_js_read", "i32(i64,i64,i64,i64,i32)", spill_read },
     { "env", "spill_js_drop_import", "(i64,i64)", spill_drop },
     { "env", "intl_host_v8_relay", "i32(i64,i64)", intl_relay },
     { "env", "intl_host_v8_take", "(i64,i32)", intl_take },
+    { "env", "__asyncjs__qjs_host_turn_wait", "()", host_turn_wait },
+    { "env", "_abort_js", "()", abort_js },
+    { "wasi_snapshot_preview1", "clock_time_get", "i32(i32,i64,i64)", clock_time_get },
+    { "wasi_snapshot_preview1", "fd_close", "i32(i32)", fd_close },
+    { "env", "emscripten_date_now", "f64()", date_now },
+    { "wasi_snapshot_preview1", "fd_write", "i32(i32,i64,i64,i64)", fd_write },
+    { "wasi_snapshot_preview1", "random_get", "i32(i64,i64)", random_get },
+    { "wasi_snapshot_preview1", "fd_seek", "i32(i32,i64,i32,i64)", fd_seek },
+    { "env", "_tzset_js", "(i64,i64,i64,i64)", tzset_js },
+    { "env", "_gmtime_js", "i32(i64,i64)", gmtime_js },
+    { "env", "emscripten_resize_heap", "i32(i64)", resize_heap },
 };
 
 const EngineImport *engine_import_find(const char *module, const char *name)

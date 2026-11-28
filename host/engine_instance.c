@@ -107,6 +107,12 @@ EngineInstance *engine_instance_new(const char *wasm_path)
        proposal, which wasmtime gates on its gc feature. */
     wasmtime_config_wasm_memory64_set(config, true);
     wasmtime_config_wasm_exceptions_set(config, true);
+    /* Cranelift without its optimizer and with its single-pass register allocator: the engine's interpreter
+       loop is one function of about 1.9 MB of wasm code (JS_CallInternal), and the default pipeline's memory on
+       it grows past what a host shares with page instances. Winch is not an option, since it compiles no GC
+       types and the setjmp lowering (fg_write) holds an exnref. */
+    wasmtime_config_cranelift_opt_level_set(config, WASMTIME_OPT_LEVEL_NONE);
+    wasmtime_config_cranelift_flag_set(config, "regalloc_algorithm", "single_pass");
     inst->engine = wasm_engine_new_with_config(config);
     CHECK(inst->engine != NULL, "wasmtime refused its configuration");
     inst->store = wasmtime_store_new(inst->engine, inst, NULL);
