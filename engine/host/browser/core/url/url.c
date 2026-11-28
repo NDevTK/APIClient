@@ -2409,6 +2409,26 @@ static int url_any_unknown(int argc, JSValueConst *argv)
    third operand is not work deferred, it is an argument §6.1 has no step for. */
 static int url_operand_count(int argc) { return argc > 1 ? 2 : 1; }
 
+JSValue url_can_parse_unknown(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    UrlRecord ex_rec;
+    int got;
+    JSValue real = JS_UNDEFINED;
+
+    DCHECK(argc >= 1 && url_any_unknown(argc, argv),
+           "URL.canParse's unknown arm was asked of a call with no unknown operand — a known call is parsed, "
+           "and a derivation over it would name a verdict the parser can state");
+    got = url_example_parse(ctx, argv[0], argc, argv, &ex_rec);
+    DCHECK(got >= -1 && got <= 1,
+           "the example parse answered with an outcome §6.1 does not have — parsed, did not parse and no "
+           "example are the whole space");
+    if (got == 1) url_record_free(&ex_rec);
+    /* A boolean is the answer's type, so the example is the real parse's own verdict; no example is absent,
+       never a fabricated `false`. */
+    if (got >= 0) real = JS_NewBool(ctx, got == 1);
+    return concolic_new_derived(ctx, "URL.canParse", argv, url_operand_count(argc), real);
+}
+
 /* §6.1 URL class's static `parse` and `canParse` — the constructor's parse without the throw. */
 enum { URL_STATIC_PARSE = 0, URL_STATIC_CANPARSE };
 
@@ -2440,29 +2460,25 @@ static JSValue js_url_static(JSContext *ctx, JSValueConst this_val, int argc, JS
        attacker's bytes is the DELIVERY ROOT's question rather than this function's. */
     if (url_any_unknown(argc, argv)) {
         UrlRecord ex_rec;
-        int got = url_example_parse(ctx, argv[0], argc, argv, &ex_rec);
+        int got;
         JSValue real = JS_UNDEFINED;
 
-        DCHECK(got >= -1 && got <= 1,
-               "the example parse answered with an outcome §6.1 does not have — parsed, did not parse and no "
-               "example are the whole space, and a fourth would be read here as one of them");
         DCHECK(magic == URL_STATIC_PARSE || magic == URL_STATIC_CANPARSE,
                "a URL static was installed with a magic this function does not implement — the derived "
                "value's name is composed from it, so an unknown one would label the result as canParse");
-        if (magic == URL_STATIC_CANPARSE) {
-            /* A BOOLEAN IS THE ANSWER'S TYPE, so the example is the real parse's own verdict — computed, never
-               invented. `got < 0` means no example: absent, which is what @H reports rather than a fabricated
-               `false`. */
-            if (got >= 0) real = JS_NewBool(ctx, got == 1);
-        } else if (got == 1) {
+        if (magic == URL_STATIC_CANPARSE) return url_can_parse_unknown(ctx, argc, argv);
+        got = url_example_parse(ctx, argv[0], argc, argv, &ex_rec);
+        DCHECK(got >= -1 && got <= 1,
+               "the example parse answered with an outcome §6.1 does not have — parsed, did not parse and no "
+               "example are the whole space, and a fourth would be read here as one of them");
+        if (got == 1) {
             real = url_wrap(ctx, &ex_rec);
             if (JS_IsException(real)) { JS_FreeValue(ctx, JS_GetException(ctx)); real = JS_UNDEFINED; }
+            url_record_free(&ex_rec);
         } else if (got == 0) {
             real = JS_NULL;   /* §6.1: parse returns null for an address that does not parse */
         }
-        if (got == 1) url_record_free(&ex_rec);
-        return concolic_new_derived(ctx, magic == URL_STATIC_CANPARSE ? "URL.canParse" : "URL.parse",
-                                    argv, url_operand_count(argc), real);
+        return concolic_new_derived(ctx, "URL.parse", argv, url_operand_count(argc), real);
     }
     in = JS_ToCStringLen(ctx, &in_len, argv[0]);
     if (!in) return JS_EXCEPTION;

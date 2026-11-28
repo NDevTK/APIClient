@@ -217,6 +217,12 @@ int url_unknown_host_open(JSContext *ctx, JSValueConst address, const char *base
    an unknown address composes the same identity, so a page's `new URL(x, base)` and the request's current URL
    are one value. Owned. */
 JSValue url_construct_unknown(JSContext *ctx, int argc, JSValueConst *argv);
+/* §6.1 URL class's `URL.canParse(url, base)` over operands at least one of which is unknown: the boolean
+   derived from both (`URL.canParse`), whose example is the real parse's verdict over the operands' examples
+   and absent where one has none. An algorithm that branches on whether its URL parse is failure asks this
+   value, so its fork and a page's own `if (URL.canParse(x, base))` are one predicate. Borrowed operands;
+   owned result. */
+JSValue url_can_parse_unknown(JSContext *ctx, int argc, JSValueConst *argv);
 enum { URL_SET_C0 = 0, URL_SET_FRAGMENT, URL_SET_QUERY, URL_SET_SPECIAL_QUERY, URL_SET_PATH,
        URL_SET_USERINFO, URL_SET_COMPONENT, URL_SET_URLENCODED };
 /* The code units a component UTF-8 percent-encoded under `set` (§1.3) can hold, as sorted inclusive pairs:

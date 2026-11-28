@@ -88,6 +88,7 @@
 #include "core/idl_slots.h"
 #include "core/mime/mime_type.h"
 #include "core/realm.h"
+#include "core/url/url.h"
 #include "solver/compose.h"
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
@@ -366,8 +367,21 @@ bool media_device_renders(const MimeType *m)
 static void media_source_id(JSContext *ctx, JSValueConst st, char **shape, char **src)
 {
     JSValue cur = JS_GetPropertyStr(ctx, st, "currentSrc");
-    const char *url = JS_ToCString(ctx, cur);
+    const char *url;
 
+    /* An address the page did not determine is named by its own identity, so two elements reading one unknown
+       address ask one question and two unknown addresses ask two. */
+    if (concolic_is(cur)) {
+        DCHECK(concolic_ident_c(cur) != NULL && concolic_shape_c(cur) != NULL,
+               "media elements: an unknown currentSrc carries no identity to name its resource by");
+        *shape = composef("{media:%s}", concolic_shape_c(cur));
+        *src   = composef("{media}%s", concolic_ident_c(cur));
+        CHECK(*shape != NULL && *src != NULL,
+              "media elements: OOM composing the identity of a media element's resource");
+        JS_FreeValue(ctx, cur);
+        return;
+    }
+    url = JS_ToCString(ctx, cur);
     *shape = composef("{media:%s}", url ? url : "");
     *src   = composef("{media}%s", url ? url : "");
     /* ALWAYS FATAL: a mint whose `src` is absent is a value with no identity, so every branch over it is
@@ -786,9 +800,6 @@ static void media_notify_playing(JSContext *ctx, JSValueConst el, JSValueConst s
  * off, and the reason this is one function rather than a line at each caller. */
 static bool media_eligible_for_autoplay(JSContext *ctx, JSValueConst el, JSValueConst st)
 {
-    char *autoplay;
-    bool eligible;
-
     /* §4.8.11.7's list: the can autoplay flag, `paused`, an `autoplay` content attribute, and "the element's
        node document's ACTIVE SANDBOXING FLAG SET does not have the SANDBOXED AUTOMATIC FEATURES BROWSING
        CONTEXT FLAG set" — the same flag §6.6.7's autofocus reads, and a fact this build now carries
@@ -805,10 +816,7 @@ static bool media_eligible_for_autoplay(JSContext *ctx, JSValueConst el, JSValue
 
     if (!st_bool(ctx, st, "canAutoplay") || !st_bool(ctx, st, "paused")) return false;
     if (dctx && (document_active_sandbox_flags(dctx) & SANDBOX_AUTOMATIC_FEATURES)) return false;
-    autoplay = element_attr_get(ctx, el, "autoplay");
-    eligible = autoplay != NULL;
-    free(autoplay);
-    return eligible;
+    return element_attr_present(ctx, el, "autoplay");
 }
 
 static void media_set_ready_state(JSContext *ctx, JSValueConst el, JSValueConst st, int to)
@@ -862,8 +870,8 @@ static void media_set_ready_state(JSContext *ctx, JSValueConst el, JSValueConst 
 /* ---- §4.8.11.5's RESOURCE SELECTION ALGORITHM -----------------------------------------------------------------
  *
  * "This algorithm is always invoked as part of a task, but one of the first steps in the algorithm is to
- * return and continue running the remaining steps in parallel" — the step that returns is step 4, so steps 1-3
- * run in the INVOKING task (media_invoke_selection below) and this machine is what step 4 awaits. It is a step
+ * return and continue running the remaining steps in parallel" — the step that returns is step 3, so steps 1-2
+ * run in the INVOKING task (media_invoke_selection below) and this machine is what step 3 awaits. It is a step
  * machine because it holds the OUTCOME FORK that decides whether the resource is usable, and because the
  * standard's own "end the synchronous section" is a REST POINT at six separate steps of it.
  *
@@ -945,8 +953,30 @@ typedef struct {
        pointer is the last SOURCE is at a different position from one at the end of the list, which is a
        different set of insertions to be woken by. */
     lxb_dom_node_t *before;
+    /* The content attribute value the mode's resource steps ask about — attribute mode's `src`, or the
+       candidate's — exactly as the attribute chokepoint answers it: JS_NULL for absent, a string, or the
+       unknown itself. Owned; JS_UNDEFINED outside those steps. */
+    JSValue   src;
+    /* The predicate the current ask is over (owned), JS_UNDEFINED when none is held. It is held across the ask
+       because the ask can fork, and both entries a fork produces re-ask the same value. */
+    JSValue   pred;
+    uint8_t   ask;    /* which of MEDIA_ASK_* the resource steps stand at */
     uint8_t   mode;
 } MediaSelect;
+
+/* THE QUESTIONS §4.8.11.5'S RESOURCE STEPS ASK OF AN ATTRIBUTE VALUE, in the order children mode's process
+   candidate asks them; attribute mode asks the first and the third. Each is a predicate over the value with
+   the spec's own partition, asked as §7.1.2 ToBoolean through step_tobool_run, so an unknown value forks into
+   every outcome its domain permits and a known one answers with no fork. */
+enum { MEDIA_ASK_SRC = 0, MEDIA_ASK_MEDIA, MEDIA_ASK_URL, MEDIA_ASK_TYPE, MEDIA_ASK_N };
+static const char *const MEDIA_ASK_OP[MEDIA_ASK_N] = {
+    "HTML §4.8.11.5 Loading the media resource — the src attribute is present and its value is not the empty "
+    "string",
+    "HTML §4.8.11.5 Loading the media resource — the candidate's media attribute matches the environment",
+    "HTML §4.8.11.5 Loading the media resource — urlRecord is not failure",
+    "HTML §4.8.11.5 Loading the media resource — the candidate's type is not one the user agent knows it cannot "
+    "render",
+};
 
 /* THE STAGES ARE THE STANDARD'S OWN SYNCHRONOUS SECTIONS, AND THAT IS WHAT DECIDES WHERE THEY MAY DIVIDE.
    A stage boundary is a rest point, and a rest point here is not merely an engine convenience: this machine's
@@ -956,14 +986,23 @@ typedef struct {
    the span from step 5 to each mode's "end the synchronous section" is ONE stage, not because the page happens
    to be quiet across it (which JSTrampStepDef::steps rightly calls a cap wearing a justification) but because
    the standard forbids the page from running there at all. Every boundary below is an "end the synchronous
-   section", an "await a stable state", or the fetch. */
+   section", an "await a stable state", or the fetch — except the two that begin the per-mode resource steps.
+   MS_ATTRIBUTE and MS_CANDIDATE are reached by STEP_JUMP inside a synchronous section and are never rested
+   at: they are stages because their asks can fork, a fork re-enters the machine at its stage, and the
+   re-entry has to land after the `loadstart` was queued and the search loop advanced, not before. A fork is
+   no rest point: the sibling is this flow's snapshot at the ask, so no page code runs in its world between
+   the ask and the answer. */
 #define MEDIA_SELECT_STAGES(X) \
-    X(MS_ENTRY,      "HTML §4.8.11.5 the resource selection algorithm's ENTRY — ONE O(1) dispatch onto step 5 " \
+    X(MS_ENTRY,      "HTML §4.8.11.5 the resource selection algorithm's ENTRY — ONE O(1) dispatch onto step 4 " \
                      "for an invocation and onto step 14's children mode step 24 for a resumption of the " \
                      "waiting step; it performs no step of the algorithm itself") \
-    X(MS_SELECT,     "HTML §4.8.11.5 steps 5-13 and step 14's per-mode synchronous steps, to the first \"end " \
-                     "the synchronous section\" (the mode, the candidate, step 11's otherwise, " \
-                     "NETWORK_LOADING, the queued loadstart, and currentSrc)") \
+    X(MS_SELECT,     "HTML §4.8.11.5 steps 4-13 and step 14's object mode step 1 (the mode, the candidate, " \
+                     "step 11's otherwise, NETWORK_LOADING, the queued loadstart, and object mode's currentSrc)") \
+    X(MS_ATTRIBUTE,  "HTML §4.8.11.5 step 14's attribute mode steps 1-3, to its \"end the synchronous section\" " \
+                     "(whether the src attribute's value is the empty string, whether urlRecord is failure, and " \
+                     "currentSrc)") \
+    X(MS_CANDIDATE,  "HTML §4.8.11.5 step 14's children mode steps 2-7, \"Process candidate\" (the candidate's " \
+                     "src, media and type attributes, whether urlRecord is failure, and currentSrc)") \
     X(MS_FETCH,      "HTML §4.8.11.5 step 14's resource fetch algorithm and media data processing steps " \
                      "(whether the resource is usable)") \
     X(MS_FAILED_SRC, "HTML §4.8.11.5 step 14's failed with media provider / failed with attribute step") \
@@ -992,6 +1031,8 @@ static void media_select_visit(JSContext *ctx, void *stp, JSStepVisit *v)
     MediaSelect *s = stp;
 
     v->val(ctx, &s->over);
+    v->val(ctx, &s->src);
+    v->val(ctx, &s->pred);
 }
 
 /* "Take pending play promises and queue a media element task given the media element to run the DEDICATED
@@ -1014,16 +1055,15 @@ static int media_select_mode(JSContext *ctx, JSValueConst el, JSValueConst st, l
 {
     JSValue obj = JS_GetPropertyStr(ctx, st, "srcObject");
     bool has_object = !JS_IsNull(obj) && !JS_IsUndefined(obj);
-    char *src;
 
     JS_FreeValue(ctx, obj);
     *candidate = NULL;                                                          /* step 7 */
     if (has_object) return MEDIA_MODE_OBJECT;                                   /* step 8 */
     /* Step 9: "otherwise, if the media element has a src attribute, then set mode to attribute" — PRESENCE,
        never the value. `<video src="">` HAS one, and the empty string is answered five steps later, after the
-       loadstart, by the failed with attribute step. */
-    src = element_attr_get(ctx, el, "src");
-    if (src) { free(src); return MEDIA_MODE_ATTRIBUTE; }
+       loadstart, by the failed with attribute step. Presence is a fact of the attribute list in every world,
+       so an unknown value decides nothing here. */
+    if (element_attr_present(ctx, el, "src")) return MEDIA_MODE_ATTRIBUTE;
     /* Step 10: "otherwise, if the media element has a source element child, then set mode to children and set
        candidate to the first source element child in tree order" — again PRESENCE. Whether that child names a
        resource is step 14's question and it is answered by FAILING at the candidate, not by looking past it. */
@@ -1070,96 +1110,161 @@ static lxb_dom_node_t *media_pointer_after(const MediaSelect *s, const lxb_dom_n
         }                                                                                                \
     } while (0)
 
-/* §4.8.11.5 step 14's CHILDREN MODE steps 2-7, "Process candidate" — the span the find next candidate step
-   JUMPS BACK INTO, and therefore a function rather than an arm: the two synchronous sections that reach it are
-   two stages, and a shared span written once per stage is two spans one edit apart from disagreeing. It reads
-   and writes the machine's own state and returns the STAGE TO REST AT — MS_FETCH when the candidate names a
-   resource (s->over is the question the fork will be asked), MS_FAILED_EL when it does not. */
-static int media_process_candidate(JSContext *ctx, MediaSelect *s, JSValueConst st)
+/* HTML §2.3.10 "Media queries"' matches the environment, over a `source` element's `media` attribute. An
+   empty and a whitespace-only value both parse to a list of no queries, which MQ4 §3.1 makes a list that
+   matches everything, so the grammar already has those arms. It is the question `<source media>` under
+   `<picture>` and an `@media` rule ask (core/html/image_source_set.c, the cascade), answered through the
+   same media_query_matches_now: C takes the arm this flow has committed to, and an unknown value's own fork
+   is the ask in media_value_pred. */
+static bool media_matches_environment(JSContext *ctx, const char *text)
 {
-    JSValue cand;
-    char *src, *attr;
-    bool usable;
+    MediaQuerySet *set = media_query_parse(text);
+    bool yes;
 
-    DCHECK(s->mode == MEDIA_MODE_CHILDREN, "§4.8.11.5's process candidate step ran in another mode");
-    DCHECK(media_source_is(s->candidate),
-           "§4.8.11.5's process candidate step was entered with something that is not a `source` element — "
-           "step 10 and the find next candidate step are the only two writers of the candidate");
-    cand = element_wrap(ctx, lxb_dom_interface_element(s->candidate));
-    /* Step 2, "Process candidate": "if candidate does not have a src attribute, or if its src attribute's
-       value is the empty string, then end the synchronous section, and jump down to the failed with elements
-       step below". */
-    src = element_attr_get(ctx, cand, "src");
-    usable = src != NULL && src[0] != 0;
-    /* Step 3: "If candidate has a media attribute whose value does not MATCH THE ENVIRONMENT, then end the
-       synchronous section, and jump down to the failed with elements step below."
-       "Matches the environment" is HTML's own definition, HTML §2.3.10 "Media queries": a string matches it "if
-       it is the empty string, a string consisting of only ASCII whitespace, or is a media query list that
-       matches the user's environment according to the definitions given in Media Queries". All three arms are
-       core/css/media_query.h's `media_query_parse` — its lexer skips whitespace, so an empty and a
-       whitespace-only attribute both parse to a list of NO queries, which MQ4 §3.1 makes a list that matches
-       everything. There is no arm here for those cases because the grammar already has them.
-       THIS IS THE SAME QUESTION `<source media>` UNDER `<picture>` ASKS, AND IT IS ANSWERED THE SAME WAY.
-       core/html/image_source_set.c runs §4.8.4.3's update-the-source-set step 5.6 — the identical attribute on
-       the identical element — through `media_query_parse` + `media_query_matches_now`, and so does the cascade
-       for an `@media` rule. One environment, one predicate, one answer: a second spelling here could resolve
-       the same query differently from the one the page's own `matchMedia` and stylesheet resolved, which is one
-       fact answered from two places.
-       THE `_now` READ IS THE ENGINE-SIDE POLICY AND NOT A COLLAPSE OF THE CONCOLIC. core/css/media_query.h
-       states the split: `matches` stays concolic where a PAGE reads it, so a page that branches on the viewport
-       still explores both worlds, while C — which cannot fork — takes the arm THIS FLOW has already committed
-       to (solver/decide.h) and falls back to the modelled environment where it has committed to neither. A
-       DFAIL here used to demand a fork at this one site instead; that would make `<video><source media>` the
-       only environment reader in the engine with its own forking policy, disagreeing with the cascade,
-       update-the-rendering and `<picture>` about the same predicate — and it named a file (media_query_list.c,
-       whose problem is the CSSOM object) as exporting no evaluator, when the evaluator is the LANGUAGE's and
-       has been exported by media_query.h next door all along. */
-    if (usable) {
-        attr = element_attr_get(ctx, cand, "media");
-        if (attr) {
-            MediaQuerySet *set = media_query_parse(attr);
-
-            DCHECK(set != NULL,
-                   "media_query_parse answered NULL for a `source` element's `media` attribute. MQ4 §3.1's "
-                   "forward-compatible rule replaces a query that does not match the grammar with `not all`, "
-                   "so a LIST parse has no failure to report and media_query.h states it is never null for "
-                   "non-null input — a null here means that entry started reporting parse errors and every "
-                   "caller of it, this one included, is reading a pointer the grammar says cannot exist");
-            usable = media_query_matches_now(ctx, set);
-            media_query_free(set);
-            free(attr);
-        }
-    }
-    /* Steps 4-5's urlRecord: the resolution is the reflection's, which is the raw attribute here.
-       Step 6: "if candidate has a type attribute whose value, when parsed as a MIME type …, represents a type
-       that the user agent knows it cannot render" — §4.8.11.3's own question, which the modelled device
-       answers, and the empty string is what "knows it cannot render" means there. */
-    if (usable) {
-        attr = element_attr_get(ctx, cand, "type");
-        if (attr && device_can_play(attr)[0] == 0) usable = false;
-        free(attr);
-    }
-    JS_FreeValue(ctx, cand);
-    if (!usable) {
-        free(src);
-        return MS_FAILED_EL;
-    }
-    /* Step 7: "set the currentSrc attribute to the result of applying the URL serializer to urlRecord". */
-    JS_SetPropertyStr(ctx, (JSValue)st, "currentSrc", JS_NewString(ctx, src));
-    free(src);
-    s->over = media_resource_value(ctx, st);
-    return MS_FETCH;
+    DCHECK(set != NULL,
+           "media_query_parse answered NULL for a `source` element's `media` attribute. MQ4 §3.1's "
+           "forward-compatible rule replaces a query that does not match the grammar with `not all`, so a list "
+           "parse has no failure to report and media_query.h states it is never null for non-null input");
+    yes = media_query_matches_now(ctx, set);
+    media_query_free(set);
+    return yes;
 }
 
-/* §4.8.11.5 step 14's CHILDREN MODE steps 13-17, "Find next candidate" and its "Search loop" — the second span
-   both of the mode's resuming synchronous sections jump into, and a function for media_process_candidate's
-   reason: step 12's forget belongs to one of those two sections and step 26's jump target is step 13, so the
-   two stages share this span and differ in what precedes it. Returns the stage to rest at, or -1 when the
-   search loop has reached the waiting step.
+/* Children mode step 6's "a type that the user agent knows it cannot render", negated — §4.8.11.3's own
+   question, which the modelled device answers, and the empty string is what "knows it cannot render" means
+   there. */
+static bool media_type_renderable(JSContext *ctx, const char *type)
+{
+    (void)ctx;
+    return device_can_play(type)[0] != 0;
+}
+
+/* A PREDICATE OVER A PRESENT CONTENT ATTRIBUTE'S VALUE `v` (borrowed): `test` run on the value's bytes, or,
+   for an unknown, the derivation `op` of it whose example is `test` run on its example and which carries no
+   example where it has none. Owned. */
+static JSValue media_value_pred(JSContext *ctx, JSValueConst v, const char *op,
+                                bool (*test)(JSContext *ctx, const char *bytes))
+{
+    JSValue bytes = concolic_is(v) ? concolic_example_string(ctx, v) : JS_DupValue(ctx, v);
+    JSValue answer = JS_UNDEFINED;
+
+    DCHECK(concolic_is(v) || JS_IsString(v),
+           "§4.8.11.5 asked a predicate of an attribute value that is neither a string nor unknown input — the "
+           "attribute chokepoint answers one of those for a present attribute, and absence is the caller's arm");
+    if (JS_IsString(bytes)) {
+        const char *c = JS_ToCString(ctx, bytes);
+
+        CHECK(c != NULL, "§4.8.11.5: OOM reading an attribute value's bytes");
+        answer = JS_NewBool(ctx, test(ctx, c));
+        JS_FreeCString(ctx, c);
+    }
+    JS_FreeValue(ctx, bytes);
+    if (!concolic_is(v)) return answer;
+    return concolic_builtin_hook(ctx, v, op, answer);   /* consumes `answer` as the example */
+}
+
+/* HTML §2.4.2 "Parsing URLs"' encoding-parse a URL over the attribute value `v` (borrowed), relative to
+   `node`'s node document: §2.4.3's document base URL and the URL parser. The encoding steps are not
+   performed because the encoding decides how a query is percent-encoded and never whether the parse fails.
+   Answers whether urlRecord is not failure, or with `serialize` the URL serializer's output, which is asked
+   only of a parse that is not failure. An unknown `v` answers the derivations url.c composes for the same
+   algorithm — `URL.canParse(v, base)` and `new URL(v, base).href` — so the fork here and a page's own gate
+   are one predicate. Owned.
+   Named residual. Not covered: the base is the document's now, where attribute mode step 2 and children mode
+   step 4 resolve "relative to the ... node document when the src attribute was last changed". Next diff
+   builds: the base URL recorded beside the value at §4.9's attribute change steps. How its absence shows: a
+   `<base href>` inserted between a `src` write and the selection's stable state moves currentSrc where a
+   browser keeps the base the write saw. */
+static JSValue media_url_parse(JSContext *ctx, const lxb_dom_node_t *node, JSValueConst v, bool serialize)
+{
+    const char *base = document_base_url_of(node->owner_document);
+    UrlRecord u, b;
+    const char *c;
+    size_t len = 0;
+    bool have_base, parsed;
+    JSValue r;
+
+    if (concolic_is(v)) {
+        JSValueConst argv[2] = { v, JS_UNDEFINED };
+        JSValue bv = JS_UNDEFINED;
+        int argc = 1;
+
+        if (base && *base) {
+            bv = JS_NewString(ctx, base);
+            CHECK(!JS_IsException(bv), "§4.8.11.5: OOM spelling the document base URL");
+            argv[1] = bv;
+            argc = 2;
+        }
+        if (serialize) {
+            JSValue rec = url_construct_unknown(ctx, argc, argv);
+
+            CHECK(!JS_IsException(rec), "§4.8.11.5: OOM composing an unknown src's URL record");
+            r = url_serialize_unknown(ctx, rec, false);
+            JS_FreeValue(ctx, rec);
+        } else {
+            r = url_can_parse_unknown(ctx, argc, argv);
+        }
+        JS_FreeValue(ctx, bv);
+        CHECK(!JS_IsException(r), "§4.8.11.5: OOM deriving an unknown src's URL parse");
+        return r;
+    }
+    DCHECK(JS_IsString(v), "§4.8.11.5 encoding-parses a src attribute that is not present — absence is "
+                           "decided before the parse, by attribute mode's mode choice and process candidate");
+    c = JS_ToCStringLen(ctx, &len, v);
+    CHECK(c != NULL, "§4.8.11.5: OOM reading a src attribute's bytes");
+    url_record_init(&u);
+    url_record_init(&b);
+    have_base = base && *base && url_parse(&b, base, strlen(base), NULL);
+    parsed = url_parse(&u, c, len, have_base ? &b : NULL);
+    JS_FreeCString(ctx, c);
+    if (serialize) {
+        char *ser;
+
+        DCHECK(parsed, "§4.8.11.5 serialized a urlRecord that is failure — the serialization is asked only "
+                       "after the ask that urlRecord is not failure held, and nothing between can change it");
+        ser = parsed ? url_serialize(&u, false) : NULL;
+        CHECK(!parsed || ser != NULL, "§4.8.11.5: OOM serializing urlRecord");
+        r = JS_NewString(ctx, ser ? ser : "");
+        free(ser);
+    } else {
+        r = JS_NewBool(ctx, parsed);
+    }
+    url_record_free(&u);   /* owned either way — a failed parse leaves the partial record to release */
+    url_record_free(&b);
+    return r;
+}
+
+/* Asks `s->pred` as MEDIA_ASK_OP[s->ask]: 0 with `*holds` its answer and the predicate released, or the
+   fork's code for the caller to return with the predicate still held. */
+static int media_ask(JSContext *ctx, MediaSelect *s, int *holds)
+{
+    int rc;
+
+    DCHECK(s->ask < MEDIA_ASK_N && !JS_IsUndefined(s->pred),
+           "§4.8.11.5 asked a resource step with no predicate minted, or at an ask it does not have");
+    rc = step_tobool_run(ctx, &s->hdr, s->pred, MEDIA_ASK_OP[s->ask], holds);
+    if (rc) return rc;
+    JS_FreeValue(ctx, s->pred);
+    s->pred = JS_UNDEFINED;
+    return 0;
+}
+
+/* The end of the resource steps' hold on the attribute value, on every exit from them. */
+static void media_forget_src(JSContext *ctx, MediaSelect *s)
+{
+    JS_FreeValue(ctx, s->src);
+    s->src = JS_UNDEFINED;
+}
+
+/* §4.8.11.5 step 14's CHILDREN MODE steps 13-17, "Find next candidate" and its "Search loop" — the span both
+   of the mode's resuming synchronous sections reach, and a function because it is shared: step 12's forget
+   belongs to one of those two sections and step 26's jump target is step 13, so the two stages share this
+   span and differ in what precedes it. Answers true with s->candidate set when the
+   search loop jumps back to the process candidate step, and false when it has reached the waiting step.
    THE WALK IS THE STANDARD'S OWN AND RESTS NOWHERE INSIDE IT: every step from 12 to 20 is ⌛-marked, so a rest
    between two of them would run the page inside a span the standard declares atomic. Its length is the media
    element's child list, which the standard walks synchronously for the same reason. */
-static int media_find_next_candidate(JSContext *ctx, MediaSelect *s, JSValueConst el, JSValueConst st)
+static bool media_find_next_candidate(MediaSelect *s, JSValueConst el)
 {
     lxb_dom_node_t *parent = lxb_dom_interface_node(element_of_value(el));
     lxb_dom_node_t *cand;
@@ -1173,7 +1278,7 @@ static int media_find_next_candidate(JSContext *ctx, MediaSelect *s, JSValueCons
 
         /* Step 14: "Search loop: if the node after pointer is the end of the list, then jump to the waiting
            step below." */
-        if (after == NULL) return -1;
+        if (after == NULL) return false;
         /* Step 15: "If the node after pointer is a source element, let candidate be that element." */
         if (media_source_is(after)) cand = after;
         /* Step 16: "Advance pointer so that the node before pointer is now the node that was after pointer,
@@ -1184,7 +1289,7 @@ static int media_find_next_candidate(JSContext *ctx, MediaSelect *s, JSValueCons
            process candidate step." */
         if (cand != NULL) {
             s->candidate = cand;
-            return media_process_candidate(ctx, s, st);
+            return true;
         }
     }
 }
@@ -1225,7 +1330,7 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
     STEP_DISPATCH(MEDIA_SELECT_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
 
     /* THE ENTRY IS A DISPATCH AND PERFORMS NO STEP. Two things reach this machine — an invocation, which is
-       step 4's await-a-stable-state microtask and begins at step 5, and a RESUMPTION of step 14's children
+       step 3's await-a-stable-state microtask and begins at step 4, and a RESUMPTION of step 14's children
        mode step 22 wait, which is step 23's await-a-stable-state microtask and begins at step 24. The driver
        enters every machine at its first stage, so which of the two this is has to be asked here; it is asked
        of an ARGUMENT rather than of the element, because by the time this microtask runs the element's own
@@ -1236,6 +1341,9 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
 
         /* FIRST, before anything that can throw: the teardown frees exactly what the state holds. */
         s->over = JS_UNDEFINED;
+        s->src = JS_UNDEFINED;
+        s->pred = JS_UNDEFINED;
+        s->ask = MEDIA_ASK_SRC;
         s->candidate = NULL;
         s->before = NULL;
         s->mode = MEDIA_MODE_NONE;
@@ -1260,8 +1368,6 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
     }
 
     STEP_ARM(MS_SELECT); {
-        int next;
-
         /* Step 5: "if the media element's blocked-on-parser flag is false, then populate the list of pending
            text tracks." */
         realm_awaits(ctx, "HTMLMediaElement.prototype.textTracks",
@@ -1285,40 +1391,148 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
                node and the next node, if there are any, or the end of the list if it is the last node" — the
                node BEFORE pointer is the candidate step 10 chose, and the node after it is not stored. */
             s->before = s->candidate;
-            next = media_process_candidate(ctx, s, st);
-        } else if (s->mode == MEDIA_MODE_OBJECT) {
-            /* Object mode step 1: "set the currentSrc attribute to the empty string" — an assigned media
-               provider object has no URL, and the empty string is what the page reads back. */
-            JS_SetPropertyStr(ctx, st, "currentSrc", JS_NewString(ctx, ""));
-            s->over = media_resource_value(ctx, st);
-            next = MS_FETCH;
-        } else {
-            char *src = element_attr_get(ctx, el, "src");
-
+            s->ask = MEDIA_ASK_SRC;
+            STEP_GOTO(s->hdr.stage, MS_CANDIDATE, NULL);
+            STEP_JUMP(MS_CANDIDATE);
+        }
+        if (s->mode == MEDIA_MODE_ATTRIBUTE) {
             /* THE ATTRIBUTE IS READ HERE AND NOT AT STEP 9, and nothing rests in between, which is what makes
                this assert an invariant rather than a race: step 9 picked attribute mode from the attribute's
                PRESENCE, and both reads are inside the one synchronous section. */
-            DCHECK(src != NULL,
+            s->src = element_attr_get_value(ctx, el, "src");
+            DCHECK(!JS_IsNull(s->src) && !JS_IsException(s->src),
                    "§4.8.11.5 is in attribute mode on an element with no `src` attribute — step 9 chooses "
                    "that mode from the attribute's presence, and no step between the two ends the "
                    "synchronous section, so nothing can have removed it");
-            if (!src[0]) {
-                /* Attribute mode step 1: "if the src attribute's value is the empty string, then end the
-                   synchronous section, and jump down to the failed with attribute step below" — BELOW, which
-                   is after the `loadstart` this stage has already queued. */
-                next = MS_FAILED_SRC;
-            } else {
-                /* Attribute mode steps 2-3: urlRecord, and currentSrc as its serialization. The resolution is
-                   the reflection's, which is the raw attribute in this engine. */
-                JS_SetPropertyStr(ctx, st, "currentSrc", JS_NewString(ctx, src));
-                s->over = media_resource_value(ctx, st);
-                next = MS_FETCH;
-            }
-            free(src);
+            s->ask = MEDIA_ASK_SRC;
+            STEP_GOTO(s->hdr.stage, MS_ATTRIBUTE, NULL);
+            STEP_JUMP(MS_ATTRIBUTE);
         }
-        STEP_GOTO(s->hdr.stage, next, NULL);
+        /* Object mode step 1: "set the currentSrc attribute to the empty string" — an assigned media provider
+           object has no URL, and the empty string is what the page reads back. */
+        JS_SetPropertyStr(ctx, st, "currentSrc", JS_NewString(ctx, ""));
+        s->over = media_resource_value(ctx, st);
+        STEP_GOTO(s->hdr.stage, MS_FETCH, NULL);
         JS_FreeValue(ctx, st);
         return JS_STEP_YIELD;   /* "End the synchronous section" — an arm ends in a return */
+    }
+
+    STEP_ARM(MS_ATTRIBUTE); {
+        int holds;
+
+        DCHECK(s->mode == MEDIA_MODE_ATTRIBUTE && !JS_IsNull(s->src) && !JS_IsUndefined(s->src),
+               "§4.8.11.5's attribute mode steps ran without attribute mode's `src` value in hand");
+        if (s->ask == MEDIA_ASK_SRC) {
+            /* Attribute mode step 1: "if the src attribute's value is the empty string, then end the
+               synchronous section, and jump down to the failed with attribute step below" — BELOW, which is
+               after the `loadstart` MS_SELECT has already queued. §7.1.2 ToBoolean of a String is false for
+               the empty string alone, so the value is its own predicate. */
+            if (JS_IsUndefined(s->pred)) s->pred = JS_DupValue(ctx, s->src);
+            if ((rc = media_ask(ctx, s, &holds))) { JS_FreeValue(ctx, st); return rc; }
+            if (!holds) {
+                media_forget_src(ctx, s);
+                STEP_GOTO(s->hdr.stage, MS_FAILED_SRC, NULL);
+                JS_FreeValue(ctx, st);
+                return JS_STEP_YIELD;
+            }
+            s->ask = MEDIA_ASK_URL;
+        }
+        DCHECK(s->ask == MEDIA_ASK_URL, "§4.8.11.5's attribute mode stands at an ask it does not make");
+        /* Step 2: "let urlRecord be the result of encoding-parsing a URL given the src attribute's value". */
+        if (JS_IsUndefined(s->pred))
+            s->pred = media_url_parse(ctx, lxb_dom_interface_node(element_of_value(el)), s->src, false);
+        if ((rc = media_ask(ctx, s, &holds))) { JS_FreeValue(ctx, st); return rc; }
+        if (holds) {
+            /* Step 3: "if urlRecord is not failure, then set the currentSrc attribute to the result of applying
+               the URL serializer to urlRecord". */
+            JS_SetPropertyStr(ctx, st, "currentSrc",
+                              media_url_parse(ctx, lxb_dom_interface_node(element_of_value(el)), s->src, true));
+            s->over = media_resource_value(ctx, st);
+        }
+        media_forget_src(ctx, s);
+        /* Step 5 runs the fetch only "if urlRecord is not failure", and step 6, failed with attribute, is
+           where a failure lands: "the media resource failed to load or ... urlRecord is failure". */
+        STEP_GOTO(s->hdr.stage, holds ? MS_FETCH : MS_FAILED_SRC, NULL);
+        JS_FreeValue(ctx, st);
+        return JS_STEP_YIELD;   /* Step 4: "End the synchronous section" */
+    }
+
+    /* §4.8.11.5 step 14's CHILDREN MODE steps 2-7, "Process candidate" — the stage the find next candidate
+       step jumps back into from both of the mode's resuming synchronous sections, so it is written once. */
+    STEP_ARM(MS_CANDIDATE); {
+        JSValue cand, attr;
+        int holds;
+
+        DCHECK(s->mode == MEDIA_MODE_CHILDREN, "§4.8.11.5's process candidate step ran in another mode");
+        DCHECK(media_source_is(s->candidate),
+               "§4.8.11.5's process candidate step was entered with something that is not a `source` element — "
+               "step 10 and the find next candidate step are the only two writers of the candidate");
+        cand = element_wrap(ctx, lxb_dom_interface_element(s->candidate));
+        for (;;) {
+            if (JS_IsUndefined(s->pred)) {
+                switch (s->ask) {
+                case MEDIA_ASK_SRC:
+                    /* Step 2: "if candidate does not have a src attribute, or if its src attribute's value is
+                       the empty string, then end the synchronous section, and jump down to the failed with
+                       elements step below". Absence reads JS_NULL, and §7.1.2 ToBoolean answers false for it
+                       and for the empty string alone. */
+                    DCHECK(JS_IsUndefined(s->src), "§4.8.11.5's process candidate began holding the previous "
+                                                   "candidate's src — every exit from it releases the value");
+                    s->src = element_attr_get_value(ctx, cand, "src");
+                    CHECK(!JS_IsException(s->src), "§4.8.11.5: OOM reading a candidate's src attribute");
+                    s->pred = JS_DupValue(ctx, s->src);
+                    break;
+                case MEDIA_ASK_MEDIA:
+                    /* Step 3: "if candidate has a media attribute whose value does not match the environment,
+                       then end the synchronous section, and jump down to the failed with elements step". */
+                    attr = element_attr_get_value(ctx, cand, "media");
+                    s->pred = JS_IsNull(attr) ? JS_TRUE
+                            : media_value_pred(ctx, attr, "HTML §2.3.10 Media queries matches the environment",
+                                               media_matches_environment);
+                    JS_FreeValue(ctx, attr);
+                    break;
+                case MEDIA_ASK_URL:
+                    /* Steps 4-5: urlRecord, and "if urlRecord is failure, then end the synchronous section,
+                       and jump down to the failed with elements step below". */
+                    s->pred = media_url_parse(ctx, s->candidate, s->src, false);
+                    break;
+                default:
+                    /* Step 6: "if candidate has a type attribute whose value, when parsed as a MIME type ...,
+                       represents a type that the user agent knows it cannot render, then end the synchronous
+                       section, and jump down to the failed with elements step below". */
+                    DCHECK(s->ask == MEDIA_ASK_TYPE, "§4.8.11.5's process candidate stands at an ask it does "
+                                                     "not make");
+                    attr = element_attr_get_value(ctx, cand, "type");
+                    s->pred = JS_IsNull(attr) ? JS_TRUE
+                            : media_value_pred(ctx, attr, "HTML §4.8.11.3 Location of the media resource "
+                                               "a type the user agent can render", media_type_renderable);
+                    JS_FreeValue(ctx, attr);
+                    break;
+                }
+            }
+            if ((rc = media_ask(ctx, s, &holds))) {
+                JS_FreeValue(ctx, cand);
+                JS_FreeValue(ctx, st);
+                return rc;
+            }
+            if (!holds) {
+                JS_FreeValue(ctx, cand);
+                media_forget_src(ctx, s);
+                STEP_GOTO(s->hdr.stage, MS_FAILED_EL, NULL);
+                JS_FreeValue(ctx, st);
+                return JS_STEP_YIELD;
+            }
+            if (s->ask == MEDIA_ASK_TYPE) break;
+            s->ask++;
+        }
+        JS_FreeValue(ctx, cand);
+        /* Step 7: "set the currentSrc attribute to the result of applying the URL serializer to urlRecord". */
+        JS_SetPropertyStr(ctx, st, "currentSrc", media_url_parse(ctx, s->candidate, s->src, true));
+        media_forget_src(ctx, s);
+        s->over = media_resource_value(ctx, st);
+        STEP_GOTO(s->hdr.stage, MS_FETCH, NULL);
+        JS_FreeValue(ctx, st);
+        return JS_STEP_YIELD;   /* Step 8: "End the synchronous section" */
     }
 
     STEP_ARM(MS_FETCH);
@@ -1390,8 +1604,6 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
     }
 
     STEP_ARM(MS_RESELECT); {
-        int next;
-
         /* Step 12: "forget the media element's media-resource-specific tracks" — the step that belongs to
            THIS synchronous section and not to the one step 26 jumps into, which is why MS_WAKE below does not
            share this arm. */
@@ -1407,15 +1619,14 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
            non-`source` children is not, so the old assert was silent about exactly the positions this arm can
            actually be standing at. */
         MEDIA_POINTER_RESOLVE(s, lxb_dom_interface_node(element_of_value(el)));
-        next = media_find_next_candidate(ctx, s, el, st);
-        if (next < 0) {
+        if (!media_find_next_candidate(s, el)) {
             media_waiting_step(ctx, st);
             JS_FreeValue(ctx, st);
             return JS_STEP_DONE;
         }
-        STEP_GOTO(s->hdr.stage, next, NULL);
-        JS_FreeValue(ctx, st);
-        return JS_STEP_YIELD;
+        s->ask = MEDIA_ASK_SRC;
+        STEP_GOTO(s->hdr.stage, MS_CANDIDATE, NULL);
+        STEP_JUMP(MS_CANDIDATE);
     }
 
     /* STEP 22'S WAIT HAS ENDED AND STEP 23 HAS AWAITED A STABLE STATE — this is the synchronous section that
@@ -1427,8 +1638,6 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
        handed over as an argument, because what pointer stood before was the element's last child AT THE
        INSTANT the insertion landed, and that is a different node by the time this microtask runs). */
     STEP_ARM(MS_WAKE); {
-        int next;
-
         /* Step 24: "set the element's delaying-the-load-event flag back to true" — the second half of this
            algorithm's named residual; see the banner. */
         /* Step 25: "set the networkState back to NETWORK_LOADING". */
@@ -1436,8 +1645,7 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
         MEDIA_POINTER_RESOLVE(s, lxb_dom_interface_node(element_of_value(el)));
         /* Step 26: "jump back to the find next candidate step above" — step 13, which is where this span
            starts and is why step 12's forget is NOT in it. */
-        next = media_find_next_candidate(ctx, s, el, st);
-        if (next < 0) {
+        if (!media_find_next_candidate(s, el)) {
             /* The search loop reached the waiting step again, which is what the standard does when the node
                that ended the wait is not a usable `source`: the element re-parks at the end of its child
                list and waits for the next insertion there. */
@@ -1445,9 +1653,9 @@ static int media_select_step(JSContext *ctx, void *stp, JSValue cb_result, JSVal
             JS_FreeValue(ctx, st);
             return JS_STEP_DONE;
         }
-        STEP_GOTO(s->hdr.stage, next, NULL);
-        JS_FreeValue(ctx, st);
-        return JS_STEP_YIELD;
+        s->ask = MEDIA_ASK_SRC;
+        STEP_GOTO(s->hdr.stage, MS_CANDIDATE, NULL);
+        STEP_JUMP(MS_CANDIDATE);
     }
 }
 
@@ -1460,9 +1668,9 @@ static const JSTrampStepDef media_select_def = {
 
 /* "Invoke the media element's resource selection algorithm."
  *
- * STEPS 1-3 RUN HERE, IN THE INVOKING TASK, and the job is what step 4's "await a stable state" awaits. That
+ * STEPS 1-2 RUN HERE, IN THE INVOKING TASK, and the job is what step 3's "await a stable state" awaits. That
  * is what the algorithm's own first paragraph says — "one of the first steps in the algorithm is to return and
- * continue running the remaining steps in parallel", and the step that returns is step 4, not step 1.
+ * continue running the remaining steps in parallel", and the step that returns is step 3, not step 1.
  *
  * AND THE PLACEMENT IS LOAD-BEARING, NOT A TIDY-UP. §4.8.2's source element insertion steps invoke this only
  * "if parent is a media element that has no src attribute and whose networkState has the value NETWORK_EMPTY",
@@ -1472,7 +1680,7 @@ static const JSTrampStepDef media_select_def = {
  * §scheduler's double-load, arriving for the same reason it always does: a step that became a work item was
  * read at the wrong time.
  *
- * AND THE JOB IS A MICROTASK, WHICH IS THE ONE THING ABOUT THIS FUNCTION THAT MUST NOT BE "CORRECTED". Step 4
+ * AND THE JOB IS A MICROTASK, WHICH IS THE ONE THING ABOUT THIS FUNCTION THAT MUST NOT BE "CORRECTED". Step 3
  * is "AWAIT A STABLE STATE, allowing the task that invoked this algorithm to continue", and HTML §8.1.7.3
  * defines that in one sentence: "when an algorithm running in parallel is to AWAIT A STABLE STATE, the user
  * agent must QUEUE A MICROTASK that runs the following steps". It is not §4.8.11's media element task source —
@@ -1487,7 +1695,7 @@ static void media_invoke_selection(JSContext *ctx, JSValueConst el)
 
     DCHECK(g_select_stepid >= 0, "§4.8.11.5 was invoked before its machine was registered");
     /* §4.8.11.5'S "ALWAYS INVOKED AS PART OF A TASK" IS NOW TRUE HERE BY CONSTRUCTION, AND THE ASSERTION THAT
-       SAID OTHERWISE IS GONE WITH THE TWO THINGS IT NAMED. It stood here because step 4's await-a-stable-state
+       SAID OTHERWISE IS GONE WITH THE TWO THINGS IT NAMED. It stood here because step 3's await-a-stable-state
        is, per §8.1.7.3, a microtask the USER AGENT queues from an algorithm running in parallel — and
        §4.8.11.2's "if a media element is created with a src attribute, the user agent must IMMEDIATELY invoke
        the media element's resource selection algorithm" brought every `<video src>` in a page's own markup
@@ -1727,7 +1935,6 @@ void media_element_source_inserted(JSContext *ctx, lxb_dom_element_t *el)
 {
     lxb_dom_node_t *parent;
     JSValue wrap, st;
-    char *src;
     bool has_src;
 
     if (!media_source_is(lxb_dom_interface_node(el))) return;
@@ -1736,9 +1943,7 @@ void media_element_source_inserted(JSContext *ctx, lxb_dom_element_t *el)
     DCHECK(g_ready, "a `source` was inserted into a media element before §4.8.11 was declared");
     wrap = node_wrap(ctx, parent);
     st = media_state(ctx, wrap);
-    src = element_attr_get(ctx, wrap, "src");
-    has_src = src != NULL;
-    free(src);
+    has_src = element_attr_present(ctx, wrap, "src");
     /* Step 2. */
     if (!has_src && st_int(ctx, st, "networkState") == NETWORK_EMPTY) {
         media_invoke_selection(ctx, wrap);
@@ -1819,9 +2024,7 @@ static JSValue js_media_get(JSContext *ctx, JSValueConst this_val, int magic)
         bool muted;
 
         if (m == MUTED_DEFAULT) {
-            char *attr = element_attr_get(ctx, this_val, "muted");
-            muted = attr != NULL;
-            free(attr);
+            muted = element_attr_present(ctx, this_val, "muted");
         } else {
             muted = m == MUTED_TRUE;
         }

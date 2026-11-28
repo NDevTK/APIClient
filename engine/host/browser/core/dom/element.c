@@ -1871,6 +1871,17 @@ char *element_attr_get(JSContext *ctx, JSValueConst el, const char *name)
     return out;
 }
 
+bool element_attr_present(JSContext *ctx, JSValueConst el, const char *name)
+{
+    JSValue r = element_attr_get_value(ctx, el, name);
+    bool present = !JS_IsNull(r);
+
+    CHECK(!JS_IsException(r), "DOM §4.9: an attribute's presence could not be read — getAttribute over a "
+                              "name this engine spelled throws only on an allocation failure");
+    JS_FreeValue(ctx, r);
+    return present;
+}
+
 void element_attr_set(JSContext *ctx, JSValueConst el, const char *name, const char *value)
 {
     JSValue v = JS_NewString(ctx, value ? value : "");

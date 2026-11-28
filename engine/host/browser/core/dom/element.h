@@ -206,6 +206,10 @@ JSValue element_attr_get_value(JSContext *ctx, JSValueConst el, const char *name
 void    element_attr_set_value(JSContext *ctx, JSValueConst el, const char *name, JSValueConst value);
 char *element_attr_get(JSContext *ctx, JSValueConst el, const char *name);
 void  element_attr_set(JSContext *ctx, JSValueConst el, const char *name, const char *value);
+/* DOM §4.9's "has an attribute" for `name` on `el`, through the same chokepoint: presence is a fact of the
+   running flow's attribute list in every world, so it is answered whatever the value holds, and a component
+   that asks only presence (a boolean attribute, a mode choice) never reads the value's bytes. */
+bool  element_attr_present(JSContext *ctx, JSValueConst el, const char *name);
 
 /* DOM §4.9's "set an attribute value" — WHAT A DOMString ATTRIBUTE VALUE STORES, as (bytes, length). ONE
    answer, exported because §4.9.2's `attribute DOMString value` setter and §4.9's "set an attribute" step 5
