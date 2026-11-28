@@ -845,12 +845,11 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
  * SO THE LOAD IS A JOB, which in this engine is a call-root FLOW: preemptible, forkable, parkable. That last
  * one is the point, and it is what the fetch needs. §7.4 step 14 FETCHES the destination, the network belongs
  * to the host, and §7.4.2.2 step 24.9 fetches in parallel — so the job asks `document.fetch<TAB><provenance><TAB><url>`
- * as an asynchronous rendezvous and ends, the agent's other tasks run while the response is in flight, and the
- * response arrives as a task of the same machine with the answer in hand. That is why none of the three callers
- * could have done this themselves: each of them is a place where nothing can suspend, and the job is a place
- * where everything can.
+ * without blocking and ends, other tasks run meanwhile, and the response is a task of the same machine. That is
+ * why none of the three callers could have done this themselves: each of them is a place where nothing can
+ * suspend, and the job is a place where everything can.
  *
- * A HOST THAT DOES NOT ANSWER LEAVES THE FLOW OWED, which is the honest state and a visible one — the
+ * A host that does not answer leaves the flow owed, which is the honest state and a visible one — the
  * navigable exists, named and counted, showing the document it had. The alternative this replaced was a
  * SYNCHRONOUS fetcher the host installed, which only a host with a synchronous network could implement: the
  * product host's network is the trusted zone's and parks on every request, so it installed none and a DCHECK
