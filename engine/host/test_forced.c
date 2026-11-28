@@ -2477,6 +2477,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/attrpreshandler.h"
 #include "fixture/websocket.h"
 #include "fixture/fragdialog.h"
+#include "fixture/imgerronce.h"
 #include "fixture/windowopenerclose.h"
 #include "fixture/xdmulti.h"
 #include "fixture/declines.h"
@@ -3414,6 +3415,7 @@ TF_DOCS[] = {
     { "attrpreshandler", HTML_ATTRPRESHANDLER },
     { "websocket", HTML_WEBSOCKET },
     { "fragdialog", HTML_FRAGDIALOG },
+    { "imgerronce", HTML_IMGERRONCE },
     { "windowopenerclose", HTML_WINDOWOPENERCLOSE },
     { "xdmulti", HTML_XDMULTI },
     { "declines", HTML_DECLINES },
@@ -20860,6 +20862,23 @@ TF_UNIT void probes_pseudostate(const char *js, Probe *tab, int *n) {
              "HTML §15.3.3's `[popover]:not(:popover-open)` rule did not decide the popover's `display`");
     const Probe rows[] = {
         { "element-state-pseudo-classes", ps_tt, "/api/pseudostate", SESS_EXPLORE, ps_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The rows of the `imgerronce` document. */
+TF_UNIT void probes_imgerronce(const char *js, Probe *tab, int *n) {
+    /* One write of `<img src="">` through innerHTML queues one `error`: every instance of HTML §4.8.4.3.5
+       Updating the image data but the last returns at its microtask, so no undriven record counts a second. */
+    const char *ie_why = NULL;
+    int ie_tt = 1;
+    fold_row(&ie_tt, &ie_why, param_undriven_count(js, "/api/imgerronce", "k", "1") >= 1,
+             "NOT REACHED: no undriven record carries the first `error` event's ordinal");
+    fold_row(&ie_tt, &ie_why, param_value_only_undriven(js, "/api/imgerronce", "k", "1"),
+             "an undriven record counts a second `error` from one innerHTML write: two instances of HTML "
+             "§4.8.4.3.5 Updating the image data ran their null-source arm");
+    const Probe rows[] = {
+        { "img-error-once", ie_tt, "/api/imgerronce", SESS_EXPLORE, ie_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
@@ -39080,6 +39099,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_attrpreshandler);
     PROBES_DOC(probes_websocket);
     PROBES_DOC(probes_fragdialog);
+    PROBES_DOC(probes_imgerronce);
     PROBES_DOC(probes_declines);
     PROBES_DOC(probes_absentarm);
     PROBES_DOC(probes_envarm);
