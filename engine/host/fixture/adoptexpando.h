@@ -1,6 +1,7 @@
 /* THE ADOPT EXPANDO DOCUMENT: an element created in a same-origin popup's document carries an expando, is adopted
    into this document by being appended to it, and the popup is closed and every script reference to it dropped.
-   The heap is then grown so collections run, and the element is read back through this document's tree. A browser
+   The heap is then grown so collections run, and the element is read back through this document's tree by its id,
+   since the parser inserts the ink's `<style>` after it once the script returns. A browser
    keeps the element's wrapper, and its expando, while the element is in a live tree. One of test_forced.c's
    exploring documents. It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_ADOPTEXPANDO_H
@@ -15,14 +16,14 @@ static const char HTML_ADOPTEXPANDO[] =
     "<script>"
     "(async function () {"
     " var w = open(), d = w.document, el = d.createElement('div');"
-    " el.axp = 'kept';"
+    " el.id = 'axp'; el.axp = 'kept';"
     " document.body.appendChild(el);"
     " w.close(); w = null; d = null; el = null;"
     " for (var k = 0; k < 30; k++) {"
     "  var junk = []; for (var i = 0; i < 20000; i++) junk.push({ i: i });"
     "  await new Promise(function (r) { setTimeout(r, 0); });"
     " }"
-    " var got = document.body.lastChild.axp;"
+    " var got = document.getElementById('axp').axp;"
     " fetch('/api/adoptexp?v=' + (got === 'kept' ? 'kept' : 'lost'));"
     "})();"
     "</script>"
