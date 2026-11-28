@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { lexborNativeArchive } from "./lexbor_source.mjs";
 import { documentRecord } from "./top_level_facts.mjs";
 
 const run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
@@ -54,13 +55,16 @@ export function wasmtimeRuntime(root, objDir) {
   return { lib, include, libs: note[1].trim().split(/\s+/) };
 }
 
-/* Compiles and links host/*.c against the runtime into `out`. `dev` is check.h's regime word. */
+/* Compiles and links host/*.c against the runtime and Lexbor's native archive (the trusted zone's URL parser,
+   which host/egress_url.c binds) into `out`. `dev` is check.h's regime word. */
 export function linkNativeHost(root, runtime, dev, out) {
   const hostDir = join(root, "host");
+  const lexbor = lexborNativeArchive(join(root, "engine"), "native-host");
   const sources = readdirSync(hostDir).filter((f) => f.endsWith(".c")).sort().map((f) => join(hostDir, f));
   const args = ["-std=gnu11", "-O2", "-g", "-Wall", "-Wextra", "-Werror", "-DAPICLIENT_DEV=" + (dev ? "1" : "0"),
                 "-I", hostDir, "-I", join(root, "engine", "host"), "-I", join(root, "engine", "qjs"),
-                "-I", runtime.include, ...sources, runtime.lib, "-lcrypto", ...runtime.libs, "-o", out];
+                "-I", join(root, "engine", "lexbor", "source"), "-I", runtime.include, ...sources, runtime.lib, lexbor,
+                "-lcrypto", "-lm", ...runtime.libs, "-o", out];
   const c = run("clang", args, { stdio: ["ignore", "inherit", "inherit"] });
   if (c.status !== 0) return { ok: false, why: "clang rc=" + c.status };
   console.log("[native-host] OK -> " + out + "  (" + sources.length + " sources)");

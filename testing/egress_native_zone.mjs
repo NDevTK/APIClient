@@ -1,7 +1,7 @@
 // engine/zone.mjs as testing/egress_native_register.mjs hands it to a row file: the same exports, with loadZone
 // installing the native egress answer on every zone that holds safe-fetch.js. The zone's statements (the table
 // as a host stated it, each permission, widening and withdrawal at the top level) are kept in order and replayed
-// into host/egress/egress_answer before each question, with the attacker site and the request's facts.
+// into testing/native/egress_answer.c before each question, with the attacker site and the request's facts.
 "use strict";
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';

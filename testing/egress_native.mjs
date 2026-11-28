@@ -1,6 +1,6 @@
-// The egress row tables, answered by the native egress component (host/egress/egress_policy.c). Every zone a row
+// The egress row tables, answered by the native egress component (host/egress_policy.c). Every zone a row
 // file loads, in its own process or in a child it spawns, has its firing question (safe-fetch.js's
-// `_firingDecision`) and its cross-document question answered by host/egress/egress_answer, fed the zone's own
+// `_firingDecision`) and its cross-document question answered by testing/native/egress_answer.c, fed the zone's own
 // statements: the table as stated, each permission since, the attacker site and the request's facts. The
 // JavaScript answer is computed beside it as the oracle and every difference is printed; the row file then reads
 // the native answer as it would its own. A row file's verdicts are its own; this adds the count of questions and
@@ -15,8 +15,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const EGRESS = join(ROOT, 'host', 'egress');
-const SOURCES = ['egress_policy.c', 'egress_url.c', 'egress_answer.c'];
+const HOST = join(ROOT, 'host');
+const SOURCES = [join(HOST, 'egress_policy.c'), join(HOST, 'egress_url.c'), join(ROOT, 'testing', 'native', 'egress_answer.c')];
 
 /* The driver, compiled against Lexbor's native archive and named by the digest of its own sources, so a binary is
    always the one these sources make. */
@@ -24,16 +24,16 @@ async function nativeBinary() {
   const { lexborNativeArchive } = await import('../engine/lexbor_source.mjs');
   const archive = lexborNativeArchive(join(ROOT, 'engine'), 'egress');
   const h = createHash('sha256');
-  for (const f of [...SOURCES, 'egress_policy.h', 'egress_url.h']) h.update(f).update(readFileSync(join(EGRESS, f)));
+  for (const f of [...SOURCES, join(HOST, 'egress_policy.h'), join(HOST, 'egress_url.h')]) h.update(f).update(readFileSync(f));
   h.update(readFileSync(join(ROOT, 'engine', 'host', 'check.h'))).update(archive);
   const dir = join(ROOT, 'engine', '.work', 'egress-native');
   const bin = join(dir, 'egress_answer-' + h.digest('hex').slice(0, 16));
   if (!existsSync(bin)) {
     mkdirSync(dir, { recursive: true });
     execFileSync('clang', ['-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
-                           '-I', join(ROOT, 'engine', 'host'), '-I', join(ROOT, 'engine', 'qjs'),
+                           '-I', HOST, '-I', join(ROOT, 'engine', 'host'), '-I', join(ROOT, 'engine', 'qjs'),
                            '-I', join(ROOT, 'engine', 'lexbor', 'source'),
-                           ...SOURCES.map((f) => join(EGRESS, f)), archive, '-lm', '-o', bin + '.tmp'],
+                           ...SOURCES, archive, '-lm', '-o', bin + '.tmp'],
                  { stdio: 'inherit' });
     execFileSync('mv', [bin + '.tmp', bin]);
   }

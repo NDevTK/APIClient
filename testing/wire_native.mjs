@@ -1,5 +1,5 @@
 // The native send's wire against real Chrome's: Chrome navigates to testing/wire_capture.mjs's endpoint, then
-// host/net/net_send_replay sends the same requests, in arrival order with the header lists Chrome sent, through
+// testing/native/net_send_replay.c sends the same requests, in arrival order with the header lists Chrome sent, through
 // host/net/net_send.c in one partition to a fresh endpoint on the same port, and the two captures are compared.
 // The stack is libcurl-impersonate, named by its include directory and a library that exports its curl_easy_*.
 //
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const NET = join(ROOT, 'host', 'net');
-const SOURCES = ['net_send.c', 'chrome_wire.c', 'net_send_replay.c'];
+const SOURCES = [join(NET, 'net_send.c'), join(NET, 'chrome_wire.c'), join(ROOT, 'testing', 'native', 'net_send_replay.c')];
 const CAPTURE = join(ROOT, 'testing', 'wire_capture.mjs');
 const PORT = 48460;
 
@@ -30,15 +30,15 @@ if (!args.chrome || !args['curl-include'] || !args['curl-lib']) {
 
 function replayBinary() {
   const h = createHash('sha256');
-  for (const f of [...SOURCES, 'net_send.h', 'chrome_wire.h']) h.update(f).update(readFileSync(join(NET, f)));
+  for (const f of [...SOURCES, join(NET, 'net_send.h'), join(NET, 'chrome_wire.h')]) h.update(f).update(readFileSync(f));
   h.update(readFileSync(join(ROOT, 'engine', 'host', 'check.h'))).update(args['curl-lib']).update(args.link.join());
   const dir = join(ROOT, 'engine', '.work', 'wire-native');
   const bin = join(dir, 'net_send_replay-' + h.digest('hex').slice(0, 16));
   if (!existsSync(bin)) {
     mkdirSync(dir, { recursive: true });
-    execFileSync('clang', ['-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-I', join(ROOT, 'engine', 'host'),
+    execFileSync('clang', ['-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-I', NET, '-I', join(ROOT, 'engine', 'host'),
                            '-I', join(ROOT, 'engine', 'qjs'), '-I', args['curl-include'],
-                           ...SOURCES.map((f) => join(NET, f)), ...args.link, args['curl-lib'],
+                           ...SOURCES, ...args.link, args['curl-lib'],
                            `-Wl,-rpath,${dirname(args['curl-lib'])}`, '-o', bin + '.tmp'], { stdio: 'inherit' });
     execFileSync('mv', [bin + '.tmp', bin]);
   }

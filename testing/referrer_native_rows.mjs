@@ -1,4 +1,4 @@
-// host/net/request_referrer.c against the zone's own lib/referrer-policy.js and lib/speak-as.js: every case of a
+// host/request_referrer.c against the zone's own lib/referrer-policy.js and lib/speak-as.js: every case of a
 // table crossing the referrer policies with referrers, document URLs, request URLs, methods and modes is answered
 // by both, and every difference is printed. The control is one case each side answers by construction: an
 // `unsafe-url` referrer is the document URL stripped of its fragment.
@@ -16,15 +16,15 @@ import { loadZone, processSiteRpc } from '../engine/zone.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { lexborNativeArchive } = await import('../engine/lexbor_source.mjs');
 const archive = lexborNativeArchive(join(ROOT, 'engine'), 'referrer');
-const SOURCES = [join(ROOT, 'host', 'net', 'request_referrer.c'), join(ROOT, 'host', 'net', 'request_referrer_answer.c'),
-                 join(ROOT, 'host', 'egress', 'egress_url.c')];
+const SOURCES = [join(ROOT, 'host', 'request_referrer.c'), join(ROOT, 'testing', 'native', 'request_referrer_answer.c'),
+                 join(ROOT, 'host', 'egress_url.c')];
 const h = createHash('sha256');
-for (const f of [...SOURCES, join(ROOT, 'host', 'net', 'request_referrer.h'), join(ROOT, 'host', 'egress', 'egress_url.h')])
+for (const f of [...SOURCES, join(ROOT, 'host', 'request_referrer.h'), join(ROOT, 'host', 'egress_url.h')])
   h.update(f).update(readFileSync(f));
 const bin = join(ROOT, 'engine', '.work', 'wire-native', 'request_referrer_answer-' + h.update(archive).digest('hex').slice(0, 16));
 if (!existsSync(bin)) {
   mkdirSync(dirname(bin), { recursive: true });
-  execFileSync('clang', ['-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-I', join(ROOT, 'engine', 'host'),
+  execFileSync('clang', ['-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-I', join(ROOT, 'host'), '-I', join(ROOT, 'engine', 'host'),
                          '-I', join(ROOT, 'engine', 'qjs'), '-I', join(ROOT, 'engine', 'lexbor', 'source'), ...SOURCES,
                          archive, '-lm', '-o', bin], { stdio: 'inherit' });
 }

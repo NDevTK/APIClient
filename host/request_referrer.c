@@ -5,7 +5,7 @@
 #include <string.h>
 
 #include "check.h"
-#include "../egress/egress_url.h"
+#include "egress_url.h"
 #include "lexbor/url/url.h"
 
 static const char *const POLICIES[REFERRER_POLICY_COUNT] = {
