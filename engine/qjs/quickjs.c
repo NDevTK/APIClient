@@ -90785,9 +90785,15 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
                "flow graph: a heap frame's live end is outside its own buffer");
         DCHECK(sf->cur_pc >= b->byte_code_buf && sf->cur_pc <= b->byte_code_buf + b->byte_code_len,
                "flow graph: a heap frame's program counter is outside its body");
-        DCHECK(as || (t->arg_allocated ? sf->arg_buf == t->local_buf
-                      : sf->arg_buf == NULL || (sf->arg_buf >= cbuf && sf->arg_buf + sf->arg_count <= cend)),
-               "flow graph: a heap frame's arguments are neither its own, absent, nor its caller's operands");
+        DCHECKF(as || (t->arg_allocated ? sf->arg_buf == t->local_buf
+                       : sf->arg_buf == NULL || (sf->arg_buf >= cbuf && sf->arg_buf + sf->arg_count <= cend)),
+                "flow graph: a heap frame's arguments are neither its own, absent, nor its caller's operands "
+                "(frame %u of %u, arg_allocated %d, arguments at slot %td of %td live in the caller's buffer, %d of "
+                "them, the caller %s, its continuation kind %d, call_first %d, call_argc %d, callee_argc %d)",
+                (unsigned)i, (unsigned)n, t->arg_allocated, sf->arg_buf ? sf->arg_buf - cbuf : (ptrdiff_t)-1,
+                cend - cbuf, (int)sf->arg_count,
+                !cb ? "a call root" : i && ts[i - 1]->async_data ? "an async body" : "a bytecode frame",
+                i ? (int)ts[i - 1]->cont_kind : -1, t->call_first, t->call_argc, t->callee_argc);
         live = (uint32_t)(end - base);
         fg_u8(out, resume ? 'R' : as ? 'a' : 'c');
         if (!cb) fg_u32(out, fg_realm(w, t->caller_ctx));   /* a call root runs in the realm it was resumed in */
