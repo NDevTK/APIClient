@@ -66,11 +66,13 @@ function CHECK(cond, msg) {
 const OBJECT_NAME = /^(?:[0-9a-f]{64}\.o|liblexbor-[0-9a-f]{32}\.o|liblexbor_static-[0-9a-f]{32}\.a)$/;
 const ARCHIVE_NAME = /^liblexbor/;
 const RECORD_NAME = /^[0-9a-f]{32}\.deps$/;
-/* A tree is named for its kind and the identity of its inputs; a `wasmtime-module-` tree is the native host's
-   compiled engine module, which host/engine/src/module_cache.rs keeps by this protocol. A `wasmtime-<16 hex>`
-   directory is the runtime as revisions before the tree protocol wrote it, with no manifest: it is counted and
-   evicted, never pinned. */
-const TREE_NAME = /^(?:wasmtime|wasmtime-module|curl-impersonate)-[0-9a-f]{32}$/;
+/* A tree is named for its kind and the identity of its inputs (`wasmtime-`, `curl-impersonate-`, and the native
+   host's compiled engine module `wasmtime-module-`, which host/engine/src/module_cache.rs keeps by this
+   protocol). The kind is any lowercase word list, not a list of known kinds: the store is shared by snapshots
+   of many revisions, so a revision's prune meets trees a later revision added, and it knows a tree by its
+   manifest. A `wasmtime-<16 hex>` directory is the runtime as revisions before the tree protocol wrote it, with
+   no manifest: it is counted and evicted, never pinned. */
+const TREE_NAME = /^[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*-[0-9a-f]{32}$/;
 const LEGACY_TREE_NAME = /^wasmtime-[0-9a-f]{16}$/;
 const TREE_MANIFEST = ".manifest";
 /* The object formats the compilers here emit: wasm (emcc), ELF (clang, gcc), and an ar archive. */
@@ -330,7 +332,8 @@ function prune(dir, maxBytes) {
       if (!live) { rmSync(path, { recursive: true, force: true }); deadTmps++; continue; }
       countUnder(path);
     } else if (e.isDirectory()) {
-      CHECK(TREE_NAME.test(n) || LEGACY_TREE_NAME.test(n), path + " is no entry the store protocol writes");
+      CHECK(LEGACY_TREE_NAME.test(n) || (TREE_NAME.test(n) && existsSync(join(path, TREE_MANIFEST))),
+            path + " is no entry the store protocol writes");
       const st = lstatSync(path, { throwIfNoEntry: false });
       if (st) named.push({ n, st, frees: () => countUnder(path) });
     } else {
