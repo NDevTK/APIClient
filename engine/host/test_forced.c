@@ -21825,10 +21825,9 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
 
         fold_row(&aw, &awwhy, armed, unarmed);
         fold_row(&aw, &awwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame async\"")
-                                  && !tf_span_has(gk, gk_end, "\"frame asyncShared\"")
                                   && !tf_span_has(gk, gk_end, "\"frame asyncHeld\""),
-                 "a sale waited on `frame async`, `frame asyncShared` or `frame asyncHeld`, or the result carries no "
-                 "`waitsGapKinds`: an async function's heap frame was not written");
+                 "a sale waited on `frame async` or `frame asyncHeld`, or the result carries no `waitsGapKinds`: an "
+                 "async function's heap frame was not written");
         fold_row(&ar, &arwhy, armed, unarmed);
         fold_row(&ar, &arwhy, wrote > 0 && restored > 0,
                  "no sold member was restored from its written bytes (`soldRestores`, `restored`)");

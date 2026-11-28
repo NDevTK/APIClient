@@ -46777,7 +46777,8 @@ static void async_func_set_owner(JSRuntime *rt, JSAsyncFunctionState *s, JSGCObj
     }
 }
 
-static void tramp_chain_mark(JSRuntime *rt, JSAsyncFunctionState *s, JS_MarkFunc *mark_func);
+static void tramp_chain_mark(JSRuntime *rt, JSAsyncFunctionState *s, JS_MarkFunc *mark_func,
+                             const struct TrampFrame *stop);
 static void async_func_mark(JSRuntime *rt, JSAsyncFunctionState *s,
                             JS_MarkFunc *mark_func)
 {
@@ -46835,7 +46836,7 @@ static void async_func_mark(JSRuntime *rt, JSAsyncFunctionState *s,
         if (!sf->cur_sp)
             for (sp = sf->arg_buf; sp < bt->caller_sp; sp++)
                 JS_MarkValue(rt, *sp, mark_func);
-        tramp_chain_mark(rt, s, mark_func);
+        tramp_chain_mark(rt, s, mark_func, NULL);
     }
 }
 
@@ -49676,6 +49677,13 @@ typedef struct { uint8_t *b; size_t len, cap; bool count; } FGBuf;
    machine its declaration and for a park its site's name (`ref`, a static either way). */
 typedef struct { int what, id; const void *ref; uint32_t n; } FGGap;
 typedef struct { JSObject *obj; const void *rec; } FGRes;
+/* A dormant part of a flow's frames that other chains share, which a write names rather than copies: a frame
+   buffer a fork shares (TrampBuf.shares) with its live end and its cell array, or a chain's shared suffix (frames
+   whose `chains` count several holders) by its top frame, the top's live end and its length. The graph holds one
+   sharer's references on it from the write until a read takes them (`taken`) or the graph is freed. */
+typedef struct { JSValue *buf, *live_end; JSVarRef **var_refs; int var_ref_count; bool taken; } FGHeldBuf;
+typedef struct { TrampFrame *top; JSValue *live_end; uint32_t n; bool taken; } FGHeldSuffix;
+
 struct JSFlowGraph {
     FGBuf bytes;
     JSValue *anchors;
@@ -49719,6 +49727,10 @@ struct JSFlowGraph {
        and after the settle `named_acts` keeps, by the same index, the ones something outside still names. */
     JSAsyncFunctionData **acts, **named_acts;
     uint32_t n_acts, cap_acts;
+    FGHeldBuf *bufs;
+    FGHeldSuffix *suffixes;
+    uint32_t n_bufs, cap_bufs, n_suffixes, cap_suffixes;
+    bool shared_held;   /* fg_hold_shared took the hold: a refused write's graph holds none */
     const JSFlowGraphCross *cross;   /* a cross-session read's: its rebuilt objects go to `built` */
     /* The held arrays are with the caller (JS_FlowGraphTakeHeld), their references still counted; `out_strs` is
        what the flat strings only this graph anchored held at the take. */
@@ -51084,6 +51096,7 @@ static void fg_writer_free(FGWriter *w)
    aliases and an object only a frame reaches is written. A refusable write (JSFlowGraphRoots.refusable) escapes
    from a refused host allocation to here, where the partial graph's counted references are given back by
    JS_FlowGraphFree; the hold, which takes references on the written objects, allocates before it takes any. */
+static void fg_hold_shared(JSContext *ctx, JSFlowGraph *g);
 static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t floor, bool survey, bool hold,
                              const JSFlowGraphCross *x)
 {
@@ -51153,6 +51166,7 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
         g->held_cells = fg_grow(NULL, sizeof *g->held_cells * (w->n_priv_cells + 1));
     }
     fg_refuse = NULL;   /* nothing below allocates */
+    if (!survey) fg_hold_shared(ctx, g);
     if (hold) {
         g->holding = true;
         g->floor = floor;
@@ -51669,7 +51683,7 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
     static const char *const base[] = { "bytecode", "stepRoot", "asyncCall", "holdsEval" };
     static const char *const frame[] = { "call", "async", "generator", "asyncGeneratorCreate",
                                          "asyncGeneratorDrive", "anchor", "callHoldsEval", "asyncResume",
-                                         "asyncShared", "asyncHeld" };
+                                         "asyncHeld" };
     static const char *const field[] = { "strbuf", "slots", "atom", "array", "shared", "maprec",
                                          "reexec", "tree", "machine", "views" };
     static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell", "host",
@@ -52654,8 +52668,34 @@ static void fg_rchain_calls(FGReader *r, JSAsyncFunctionState *s, JSFunctionByte
         const bool resume = kind == 'R';
         int slots;
 
-        CHECK(kind == 'c' || kind == 'a' || kind == 'R' || kind == 'y',
+        CHECK(kind == 'c' || kind == 'a' || kind == 'R' || kind == 'y' || kind == 'S',
               "flow graph: a heap frame carries a kind this reader does not know");
+        if (kind == 'S') {
+            /* the shared suffix the graph holds (fg_chain_calls), taken as it stands: the graph's chain is now
+               this one */
+            uint32_t k = fg_r32(r), hi = fg_r32(r), m = 1;
+            FGHeldSuffix *h;
+            TrampFrame *bt;
+
+            CHECK(i == 0 && k > 0 && k < n && r->g->shared_held && hi < r->g->n_suffixes,
+                  "flow graph: a shared suffix stands above a frame, covers its whole chain, or is no suffix its "
+                  "graph holds");
+            h = &r->g->suffixes[hi];
+            for (bt = h->top; bt->up; bt = bt->up) m++;
+            CHECK(!h->taken && h->n == k && m == k && bt->caller_arg_buf == csf->arg_buf && bt->caller_sp == cend
+                      && !h->top->gen_data && !tramp_agen_data(h->top) && !tramp_frame_is_anchor(h->top),
+                  "flow graph: a held suffix was taken twice, is not the length its record wrote, or its bottom "
+                  "frame's caller is not the base it is read onto");
+            h->taken = true;
+            below = h->top;
+            csf = tramp_live_sf(below);
+            cb = below->async_data ? JS_VALUE_GET_OBJ(csf->cur_func)->u.func.function_bytecode : below->b;
+            realm = cb->realm;
+            cbuf = tramp_buf_base(below);
+            cend = h->live_end;
+            i = k - 1;
+            continue;
+        }
         if (!cb) {
             uint32_t ri = fg_r32(r);
 
@@ -52827,6 +52867,7 @@ static void fg_rchain_calls(FGReader *r, JSAsyncFunctionState *s, JSFunctionByte
         below = t; csf = sf; cb = b; realm = b->realm; cbuf = buf; cend = buf + live;
     }
     s->tramp_top = below;
+    tramp_chain_stamp_base(s);   /* a held suffix's bottom names the base of whichever chain last ran it */
     tramp_chain_park_ends(below, true);
 }
 
@@ -52836,9 +52877,28 @@ static void fg_rchain_cells(JSAsyncFunctionState *s)
 {
     for (TrampFrame *t = s->tramp_top; t; t = t->up) {
         JSStackFrame *csf = t->caller_sf;
+        JSVarRef **cells = csf->is_call_root ? NULL : JS_VALUE_GET_OBJ(csf->cur_func)->u.func.var_refs;
 
-        t->caller_var_refs = csf->is_call_root ? NULL : JS_VALUE_GET_OBJ(csf->cur_func)->u.func.var_refs;
+        DCHECK(t->chains == 1 || t->caller_var_refs == cells,
+               "flow graph: a held suffix's frame is read onto a caller closure other than the one its other chains "
+               "stand on — the base's function is named by the settle while another chain holds the suffix");
+        t->caller_var_refs = cells;
     }
+}
+
+/* The held buffer a base's record names (fg_held_buf), taken by the base being rebuilt over a live end of `live`
+   slots: the graph's sharer becomes the base's, so its references move with it. */
+static const FGHeldBuf *fg_rheld_buf(FGReader *r, uint32_t live)
+{
+    uint32_t i = fg_r32(r);
+    FGHeldBuf *h;
+
+    CHECK(r->g->shared_held && i < r->g->n_bufs, "flow graph: a base names a held buffer its graph does not hold");
+    h = &r->g->bufs[i];
+    CHECK(!h->taken && h->live_end == h->buf + live,
+          "flow graph: a held buffer was taken twice, or its live end is not the one its base's record wrote");
+    h->taken = true;
+    return h;
 }
 
 /* Defined beside JSReactionFlow, the record a call-root base is embedded in, as is a reaction's park. */
@@ -52854,6 +52914,7 @@ static JSAsyncFunctionState *fg_rbase_bytecode(FGReader *r)
     JSStackFrame *sf;
     uint32_t argc, al, pc, live, lc;
     uint8_t flags;
+    const FGHeldBuf *held = NULL;
 
     CHECK(s != NULL, "flow graph: OOM rebuilding a base");
     CHECK(JS_VALUE_GET_TAG(bv) == JS_TAG_FUNCTION_BYTECODE, "flow graph: a base's body is not a function body");
@@ -52875,16 +52936,24 @@ static JSAsyncFunctionState *fg_rbase_bytecode(FGReader *r)
     sf->is_strict_mode = (flags >> 1) & 1;
     sf->is_constructor = (flags >> 2) & 1;
     sf->step_func = sf->step_this = JS_UNDEFINED;
-    sf->arg_buf = tramp_buf_new(ctx->rt, sizeof(JSValue) * (lc ? lc : 1) + sizeof(JSVarRef *) * (size_t)b->var_ref_count);
-    CHECK(sf->arg_buf != NULL, "flow graph: OOM rebuilding a base's frame");
+    if (flags & 16) {
+        held = fg_rheld_buf(r, live);
+        sf->arg_buf = held->buf;
+    } else {
+        sf->arg_buf = tramp_buf_new(ctx->rt, sizeof(JSValue) * (lc ? lc : 1)
+                                             + sizeof(JSVarRef *) * (size_t)b->var_ref_count);
+        CHECK(sf->arg_buf != NULL, "flow graph: OOM rebuilding a base's frame");
+    }
     sf->arg_count = (uint16_t)al;
     sf->var_buf = sf->arg_buf + al;
     sf->var_refs = TRAMP_VAR_REFS(sf->var_buf + b->var_count, b);
     sf->var_ref_count = b->var_ref_count;
     sf->cur_pc = b->byte_code_buf + pc;
-    for (uint32_t i = 0; i < live; i++) sf->arg_buf[i] = fg_rvalue(r);
+    CHECK(!held || (held->var_refs == sf->var_refs && held->var_ref_count == sf->var_ref_count),
+          "flow graph: a held buffer's cell array is not where its base's body lays it out");
+    for (uint32_t i = 0; !held && i < live; i++) sf->arg_buf[i] = fg_rvalue(r);
     sf->cur_sp = sf->arg_buf + live;
-    for (int i = 0; i < b->var_ref_count; i++) sf->var_refs[i] = fg_rcell(r);
+    for (int i = 0; !held && i < b->var_ref_count; i++) sf->var_refs[i] = fg_rcell(r);
     if (flags & 8) fg_rchain_calls(r, s, b);
     JS_FreeValue(ctx, bv);
     return s;
@@ -53389,9 +53458,40 @@ void JS_FlowGraphFree(JSContext *ctx, JSFlowGraph *g)
     JS_FlowGraphFreeHeldOut(ctx, g, NULL, NULL);
 }
 
+/* What a graph freed unread gives back of the shared parts it named (fg_hold_shared): each suffix as a chain gives
+   it back (tramp_frames_release, whose frames the graph alone held are torn down, their stashed live ends cleared
+   first as free_tramp_chain clears them), then each buffer as a sharer does (tramp_buf_release). */
+static JSValue *tramp_frames_release(JSContext *ctx, TrampFrame *t, JSValue *live_end);
+static void fg_release_shared(JSContext *ctx, JSFlowGraph *g)
+{
+    for (uint32_t i = 0; g->shared_held && i < g->n_suffixes; i++) {
+        FGHeldSuffix *h = &g->suffixes[i];
+
+        if (h->taken) continue;
+        for (TrampFrame *t = h->top; t && t->chains == 1; t = t->up) {
+            JSAsyncFunctionState *cs = tramp_coro_state(t);
+            if (cs) cs->chain_sp = NULL;
+        }
+        tramp_frames_release(ctx, h->top, h->live_end);
+    }
+    for (uint32_t i = 0; g->shared_held && i < g->n_bufs; i++) {
+        FGHeldBuf *h = &g->bufs[i];
+        JSStackFrame sf;
+
+        if (h->taken) continue;
+        memset(&sf, 0, sizeof sf);
+        sf.var_refs = h->var_refs;
+        sf.var_ref_count = h->var_ref_count;
+        tramp_buf_release(ctx->rt, &sf, h->buf, h->live_end);
+    }
+    (free)(g->suffixes); g->suffixes = NULL; g->n_suffixes = 0;
+    (free)(g->bufs); g->bufs = NULL; g->n_bufs = 0;
+}
+
 void JS_FlowGraphFreeHeldOut(JSContext *ctx, JSFlowGraph *g, JSFlowGraphHeldRead *read, void *opaque)
 {
     gc_absent(ctx->rt, -(int64_t)g->absent);
+    fg_release_shared(ctx, g);
     for (uint32_t i = 0; g->holding && i < g->n_objs; i++) JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, g->held_objs[i]));
     for (uint32_t i = 0; g->holding && i < g->n_held_cells; i++) free_var_ref(ctx->rt, g->held_cells[i]);
     for (uint32_t i = 0; g->named_objs && i < g->n_objs; i++)
@@ -53863,41 +53963,12 @@ static bool js_label_owed_same(JSContext *ctx, const JSLabelOwed *was)
         && JS_VALUE_GET_PTR(now.exc) == JS_VALUE_GET_PTR(was->exc);
 }
 #endif
-static void free_tramp_chain(JSContext *ctx, JSAsyncFunctionState *s)
+/* Gives back one chain's hold on frame `t` and every frame below it, `live_end` being t's live end: a frame other
+   chains still hold keeps them (tramp_frame_release_shared), and one this chain alone holds is torn down with what
+   it owns. Answers the bottom frame's caller_sp, its caller's live end. */
+static JSValue *tramp_frames_release(JSContext *ctx, TrampFrame *t, JSValue *live_end)
 {
     JSRuntime *rt = ctx->rt;
-    TrampFrame *t = (TrampFrame *)s->tramp_top;
-    TrampFrame *bt;
-    JSValue *live_end;
-    JSValue *base_end;
-#if APICLIENT_DEV
-    const JSLabelOwed owed = js_label_owed(ctx);
-#endif
-
-    DCHECK(t != NULL, "free_tramp_chain: no chain to tear down — the caller must ask whether the flow is "
-                      "DEEP-suspended before claiming it is");
-    /* THE BASE'S LIVE END, READ BEFORE ANYTHING IS FREED — because it is also the one thing that can prove the
-       base's own cur_sp is not stale, and an assertion that fires after the frees is a report of damage rather
-       than a guard against it. Moved up from the tail of the walk for that reason. */
-    for (bt = t; bt->up; bt = bt->up)
-        ;
-    base_end = bt->caller_sp;
-    DCHECK(base_end != NULL,
-           "free_tramp_chain: the bottom frame recorded no caller stack position — that is the BASE frame's "
-           "live end, and without it the base cannot be torn down at all");
-    /* AGREEMENT, NOT ABSENCE — see the header comment. A base-anchored step machine parks with BOTH the base's
-       cur_sp and this chain set, and the two are the same position written twice by one do_preempt. What must
-       never happen is that they DISAGREE: the base would then be carrying a live end from some earlier suspend,
-       and the walk below would free its operands to the wrong depth — double-freeing above the real end or
-       leaking everything under it. */
-    DCHECK(s->frame.cur_sp == NULL || s->frame.cur_sp == base_end,
-           "free_tramp_chain: the base frame's saved stack position disagrees with the bottom frame's record of "
-           "it — one of the two is stale, so the base's live region is bounded by a position it never had");
-    /* The deepest frame is the RUNNING one, so its live end is its own saved position. A step anchor is the one
-       frame with no body at all — its sf is zeroed and this is NULL — and nothing below reads it, because a
-       frame with nothing to unwind has no live region to bound. */
-    live_end = tramp_live_sf(t)->cur_sp;
-    tramp_chain_park_ends(t, false);
 
     while (t) {
         TrampFrame *up = t->up;
@@ -53989,6 +54060,45 @@ static void free_tramp_chain(JSContext *ctx, JSAsyncFunctionState *s)
         t = up;
         live_end = caller_end;
     }
+    return live_end;
+}
+
+static void free_tramp_chain(JSContext *ctx, JSAsyncFunctionState *s)
+{
+    TrampFrame *t = (TrampFrame *)s->tramp_top;
+    TrampFrame *bt;
+    JSValue *live_end;
+    JSValue *base_end;
+#if APICLIENT_DEV
+    const JSLabelOwed owed = js_label_owed(ctx);
+#endif
+
+    DCHECK(t != NULL, "free_tramp_chain: no chain to tear down — the caller must ask whether the flow is "
+                      "DEEP-suspended before claiming it is");
+    /* THE BASE'S LIVE END, READ BEFORE ANYTHING IS FREED — because it is also the one thing that can prove the
+       base's own cur_sp is not stale, and an assertion that fires after the frees is a report of damage rather
+       than a guard against it. Moved up from the tail of the walk for that reason. */
+    for (bt = t; bt->up; bt = bt->up)
+        ;
+    base_end = bt->caller_sp;
+    DCHECK(base_end != NULL,
+           "free_tramp_chain: the bottom frame recorded no caller stack position — that is the BASE frame's "
+           "live end, and without it the base cannot be torn down at all");
+    /* AGREEMENT, NOT ABSENCE — see the header comment. A base-anchored step machine parks with BOTH the base's
+       cur_sp and this chain set, and the two are the same position written twice by one do_preempt. What must
+       never happen is that they DISAGREE: the base would then be carrying a live end from some earlier suspend,
+       and the walk below would free its operands to the wrong depth — double-freeing above the real end or
+       leaking everything under it. */
+    DCHECK(s->frame.cur_sp == NULL || s->frame.cur_sp == base_end,
+           "free_tramp_chain: the base frame's saved stack position disagrees with the bottom frame's record of "
+           "it — one of the two is stale, so the base's live region is bounded by a position it never had");
+    /* The deepest frame is the RUNNING one, so its live end is its own saved position. A step anchor is the one
+       frame with no body at all — its sf is zeroed and this is NULL — and nothing below reads it, because a
+       frame with nothing to unwind has no live region to bound. */
+    live_end = tramp_live_sf(t)->cur_sp;
+    tramp_chain_park_ends(t, false);
+
+    live_end = tramp_frames_release(ctx, t, live_end);
 
     /* THE WALK ENDED WHERE THE PRE-WALK SAID IT WOULD. `live_end` is now the last frame's caller_sp and
        `base_end` was the bottom's, read before any free — so this is the two-sided half of the check above:
@@ -54028,8 +54138,10 @@ static void tramp_coro_frame_mark(JSRuntime *rt, JSAsyncFunctionState *fs, JSVal
    reference to a GC object that the teardown releases on the chain's own account, frame by frame, with each
    frame's live end the next frame's caller_sp as the teardown has it. Reporting only those is what keeps an edge
    backed by a reference: a value the chain borrows (a caller's registers, a receiver) is not reported, and a
-   coroutine body's frame is reported by the record that owns it, through the chain_sp the stash recorded. */
-static void tramp_chain_mark(JSRuntime *rt, JSAsyncFunctionState *s, JS_MarkFunc *mark_func)
+   coroutine body's frame is reported by the record that owns it, through the chain_sp the stash recorded. The
+   walk ends at `stop`, a frame of the chain, unreported, or at its bottom for NULL. */
+static void tramp_chain_mark(JSRuntime *rt, JSAsyncFunctionState *s, JS_MarkFunc *mark_func,
+                             const TrampFrame *stop)
 {
     JSRuntime *saved_rt = g_tramp_mark_rt;
     JS_MarkFunc *saved_func = g_tramp_mark_func;
@@ -54039,7 +54151,7 @@ static void tramp_chain_mark(JSRuntime *rt, JSAsyncFunctionState *s, JS_MarkFunc
     g_tramp_mark_rt = rt;
     g_tramp_mark_func = mark_func;
     live_end = tramp_live_sf(t)->cur_sp;
-    while (t) {
+    while (t && t != stop) {
         TrampFrame *up = t->up;
         JSStackFrame *lsf = tramp_live_sf(t);
         JSAsyncGeneratorData *agd = tramp_agen_data(t);
@@ -54080,6 +54192,7 @@ static void tramp_chain_mark(JSRuntime *rt, JSAsyncFunctionState *s, JS_MarkFunc
         live_end = t->caller_sp;
         t = up;
     }
+    DCHECK(stop == NULL || t == stop, "tramp_chain_mark: the frame the walk was to stop at is not on the chain");
     g_tramp_mark_rt = saved_rt;
     g_tramp_mark_func = saved_func;
 }
@@ -90183,7 +90296,7 @@ static void js_reaction_park_free(JSContext *ctx, void *opaque)
    diff builds: that part's writer, which writes each slot and follows each link it owns. Absence shows as:
    `requester` gaps, and a `frame`, `cont` or `step` gap for each unwritten part. */
 enum { FG_FRAME_CALL, FG_FRAME_ASYNC, FG_FRAME_GENERATOR, FG_FRAME_AGEN_CREATE, FG_FRAME_AGEN_DRIVE, FG_FRAME_ANCHOR,
-       FG_FRAME_CALL_EVAL, FG_FRAME_ASYNC_RESUME, FG_FRAME_ASYNC_SHARED, FG_FRAME_ASYNC_HELD };
+       FG_FRAME_CALL_EVAL, FG_FRAME_ASYNC_RESUME, FG_FRAME_ASYNC_HELD };
 enum { FG_SF_STRBUF, FG_SF_SLOTS, FG_SF_ATOM, FG_SF_ARRAY, FG_SF_SHARED, FG_SF_MAPREC,
        FG_SF_REEXEC, FG_SF_TREE, FG_SF_MACHINE, FG_SF_VIEWS };
 
@@ -90612,10 +90725,79 @@ static void fg_park(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
     fg_u32(out, fg_realm(w, s->park_ctx));
 }
 
+/* A frame buffer other frames share (TrampBuf.shares), named by reference: its index among the graph's held
+   buffers (FGHeldBuf), whose hold the write takes at its end (fg_hold_shared). A survey's bytes are never read, so
+   it records none. */
+static uint32_t fg_held_buf(FGWriter *w, JSStackFrame *sf, JSValue *live_end)
+{
+    JSFlowGraph *g = w->g;
+
+    DCHECK(tramp_buf_shared(sf->arg_buf) && live_end >= sf->arg_buf && !w->cross,
+           "flow graph: a buffer named by reference is one frame's own, lies above its live end, or is in a "
+           "cross-session write, which names nothing of this process");
+    if (w->survey) return 0;
+    for (uint32_t i = 0; i < g->n_bufs; i++)
+        DCHECK(g->bufs[i].buf != sf->arg_buf, "flow graph: one shared buffer is named twice in a write — two "
+                                              "bases of one flow share it, which no fork builds");
+    g->bufs = fg_room(g->bufs, g->n_bufs, &g->cap_bufs, sizeof *g->bufs);
+    g->bufs[g->n_bufs] = (FGHeldBuf){ sf->arg_buf, live_end, sf->var_refs, sf->var_ref_count, false };
+    return g->n_bufs++;
+}
+
+/* The top frame of base `s`'s shared suffix, the frames from its bottom up that other chains hold too, or NULL.
+   A chain holds every frame below one it holds, so the suffix is contiguous to the bottom (clone_deep_flow). */
+static TrampFrame *fg_chain_shared(const JSAsyncFunctionState *s)
+{
+    for (TrampFrame *t = s->tramp_top; t; t = t->up)
+        if (t->chains > 1) return t;
+    return NULL;
+}
+
+/* What a write writes of base `s` and its chain, for a survey, as the collector's walk reports it
+   (async_func_mark): a shared buffer and a shared suffix are named by reference, so what they hold is neither
+   written nor surveyed. */
+static void fg_frame_mark_written(JSRuntime *rt, JSAsyncFunctionState *s)
+{
+    if (!tramp_buf_shared(s->frame.arg_buf)) {
+        DCHECK(fg_chain_shared(s) == NULL, "flow graph: a chain's bottom frame is shared and its base's buffer is "
+                                           "not — the shared bottom frame's caller records name that buffer");
+        async_func_mark(rt, s, fg_frame_mark);
+        return;
+    }
+    JS_MarkValue(rt, s->frame.cur_func, fg_frame_mark);
+    JS_MarkValue(rt, s->this_val, fg_frame_mark);
+    if (s->tramp_top) tramp_chain_mark(rt, s, fg_frame_mark, fg_chain_shared(s));
+}
+
+/* A strict write's hold on what it named by reference, taken once the write can no longer be refused: one
+   sharer's references on each held buffer, as clone_susp_frame's share takes them, and one chain's on each frame
+   of each held suffix (tramp_frame_share). */
+static void fg_hold_shared(JSContext *ctx, JSFlowGraph *g)
+{
+    g->shared_held = true;
+    for (uint32_t i = 0; i < g->n_bufs; i++) {
+        const FGHeldBuf *h = &g->bufs[i];
+
+        tramp_buf_hdr(h->buf)->shares++;
+        for (JSValue *v = h->buf; v < h->live_end; v++) js_dup(*v);
+        for (int k = 0; k < h->var_ref_count; k++)
+            if (h->var_refs[k]) JS_REF_COUNT(h->var_refs[k])++;
+    }
+    for (uint32_t i = 0; i < g->n_suffixes; i++) {
+        JSValue *end = g->suffixes[i].live_end;
+
+        for (TrampFrame *t = g->suffixes[i].top; t; t = t->up) {
+            tramp_frame_share(ctx, t, end);
+            end = t->caller_sp;
+        }
+    }
+}
+
 /* A bytecode base: 'b', its body (an anchor), its function and receiver, the count it was called with and the
    count its frame holds, its flags (a pending throw, strict mode, a constructor call, a live point on its
-   chain), its program counter as an offset into the body, its live slots from the first argument, and its cells
-   in var-ref order. The live end is the frame's own stack position, or the bottom heap frame's record of it. */
+   chain, a buffer other frames share), its program counter as an offset into the body, its live slots, and then
+   its live slots from the first argument and its cells in var-ref order, or for a shared buffer its held index
+   (fg_held_buf). The live end is the frame's own stack position, or the bottom heap frame's record of it. */
 static void fg_base_bytecode(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
 {
     JSStackFrame *sf = &s->frame;
@@ -90623,6 +90805,7 @@ static void fg_base_bytecode(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
     TrampFrame *bt = s->tramp_top;
     JSValue *end;
     uint32_t live;
+    bool held;
 
     DCHECK(!sf->is_call_root && JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT &&
                js_class_has_bytecode(JS_VALUE_GET_OBJ(sf->cur_func)->class_id),
@@ -90638,15 +90821,18 @@ static void fg_base_bytecode(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
     DCHECK(sf->var_ref_count == b->var_ref_count, "flow graph: a base's var-ref count is not its body's");
     if (sf->eval_hold) fg_frame_gap(w, FG_GAP_FRAME_BASE, FG_BASE_HOLDS_EVAL, NULL);
     live = (uint32_t)(end - sf->arg_buf);
+    held = tramp_buf_shared(sf->arg_buf);
     fg_u8(out, 'b');
     fg_value(w, out, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b));
     fg_value(w, out, sf->cur_func);
     fg_value(w, out, s->this_val);
     fg_u32(out, (uint32_t)s->argc);
     fg_u32(out, sf->arg_count);
-    fg_u8(out, (uint8_t)(s->throw_flag | sf->is_strict_mode << 1 | sf->is_constructor << 2 | (bt != NULL) << 3));
+    fg_u8(out, (uint8_t)(s->throw_flag | sf->is_strict_mode << 1 | sf->is_constructor << 2 | (bt != NULL) << 3
+                         | held << 4));
     fg_u32(out, (uint32_t)(sf->cur_pc - b->byte_code_buf));
     fg_u32(out, live);
+    if (held) { fg_u32(out, fg_held_buf(w, sf, end)); return; }
     for (uint32_t i = 0; i < live; i++) fg_value(w, out, sf->arg_buf[i]);
     for (int i = 0; i < sf->var_ref_count; i++) fg_cell(w, out, sf->var_refs[i]);
 }
@@ -90671,19 +90857,18 @@ static bool fg_frame_async_written(const TrampFrame *t)
            && !as->func_state.park_fn && fg_cont_written(t->cont_kind, t->cont_state);
 }
 
-/* An async body's frame fg_frame_written refuses, by the first holder or part that refuses it: a resume frame's;
-   a create frame whose activation holds a reference beyond its chains' (an open cell over one of its locals);
-   one other chains share (a fork's dormant suffix, tramp_frame_share); any other part (its state or
-   continuation). */
+/* An async body's frame its chain holds alone that fg_frame_written refuses, by the first holder or part that
+   refuses it: a resume frame's; a create frame whose activation holds a reference beyond the frame's (an open
+   cell over one of its locals); any other part (its state or continuation). A frame other chains share is named
+   by reference (fg_chain_calls), never refused. */
 static int fg_frame_async_gap(const TrampFrame *t)
 {
     const int refs = JS_REF_COUNT((JSAsyncFunctionData *)t->async_data);
 
-    DCHECKF(refs >= t->chains, "flow graph: an async body's activation holds %d references against the %d chains "
-            "that hold its frame, each of which owns one", refs, t->chains);
+    DCHECKF(t->chains == 1 && refs >= 1, "flow graph: an async body's frame %d chains hold, whose activation holds "
+            "%d references, was asked for its gap — a shared frame is named with its suffix", t->chains, refs);
     if (JS_IsUndefined(t->async_promise)) return FG_FRAME_ASYNC_RESUME;
-    if (refs > t->chains) return FG_FRAME_ASYNC_HELD;
-    if (t->chains > 1) return FG_FRAME_ASYNC_SHARED;
+    if (refs > 1) return FG_FRAME_ASYNC_HELD;
     return FG_FRAME_ASYNC;
 }
 
@@ -90730,7 +90915,14 @@ static bool fg_frame_written(JSContext *ctx, TrampFrame *t, bool top)
    and callee_argc ('c') or the activation's argc, and for 'R' its claim and mint timeline; arg_count; the
    caller's argc and argument allocation; strict mode with the constructor bit ('c') or the pending throw; where
    a 'c' frame's arguments are; its pc, live slots, cells and continuation (fg_links). An anchor holds only its
-   continuation. Every caller pointer is the caller's own frame and live end, so none is written. */
+   continuation. Every caller pointer is the caller's own frame and live end, so none is written. The frames other
+   chains share, the bottom ones (fg_chain_shared), come first as one 'S' record, their count and the index of the
+   suffix the graph holds (FGHeldSuffix); a strict write takes its hold at its end (fg_hold_shared).
+   Named residual. Not covered: a frame its chain holds alone whose buffer a fork shares (a copied frame between
+   the running frame and the shared suffix, tramp_frame_clone_into's `share`) is written by value, so its read
+   builds a second copy of that buffer. Next diff builds: that buffer named by reference as a base's is
+   (fg_held_buf). Absence shows as: the heap census's shared buffers (`frame_shared_bufs`) fewer after a sold
+   member's restore than before its sale, with no frame having run between. */
 static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uint32_t n)
 {
     TrampFrame **ts = fg_grow(NULL, sizeof *ts * n);
@@ -90747,7 +90939,32 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
     DCHECK(i == 0, "flow graph: a base's chain is not the length its walk counted");
     cend = ts[0]->caller_sp;
     fg_u32(out, n);
-    for (i = 0; i < n; i++) {
+    while (i < n && ts[i]->chains > 1) i++;
+    DCHECKF(i < n && (i == 0 || tramp_buf_shared(s->frame.arg_buf)),
+            "flow graph: %u of a chain's %u frames are shared from its bottom, or its base's buffer is its own "
+            "under a shared bottom frame — a fork copies the running frame and shares the base's buffer under a "
+            "shared frame", (unsigned)i, (unsigned)n);
+    if (i) {
+        TrampFrame *top = ts[i - 1];
+
+        DCHECK(!tramp_frame_is_anchor(top) && !w->cross,
+               "flow graph: a shared suffix's top frame is an anchor, or a cross-session write reached one");
+        fg_u8(out, 'S');
+        fg_u32(out, i);
+        fg_u32(out, w->survey ? 0 : w->g->n_suffixes);
+        if (!w->survey) {
+            w->g->suffixes = fg_room(w->g->suffixes, w->g->n_suffixes, &w->g->cap_suffixes, sizeof *w->g->suffixes);
+            w->g->suffixes[w->g->n_suffixes++] = (FGHeldSuffix){ top, ts[i]->caller_sp, i, false };
+        }
+        csf = tramp_live_sf(top);
+        cb = top->async_data ? JS_VALUE_GET_OBJ(csf->cur_func)->u.func.function_bytecode : top->b;
+        cbuf = tramp_buf_base(top);
+        cend = ts[i]->caller_sp;
+    }
+    for (uint32_t k = i; k < n; k++)
+        DCHECKF(ts[k]->chains == 1, "flow graph: frame %u of %u is shared above a frame its chain holds alone — a "
+                "chain holds every frame below one it holds", (unsigned)k, (unsigned)n);
+    for (; i < n; i++) {
         TrampFrame *t = ts[i];
         JSAsyncFunctionData *as = t->async_data;
         const bool resume = as && JS_IsUndefined(t->async_promise);
@@ -90888,9 +91105,10 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
 }
 
 /* A call-root base (reaction_call_flow_init, embedded in a JSReactionFlow): 'r', the callee it calls, its
-   argument count (which sizes its block), its flags (a pending throw, a live point on its chain), the record's
-   phase and take_result, its capability and hook promise, and its live slots, the pushed [this, callee,
-   args...] and what the trampoline left above them. It runs no bytecode, so it has no pc and no cells. */
+   argument count (which sizes its block), its flags (a pending throw, a live point on its chain, a block other
+   frames share), the record's phase and take_result, its capability and hook promise, its live slot count, and
+   then its live slots (the pushed [this, callee, args...] and what the trampoline left above them) or for a
+   shared block its held index (fg_held_buf). It runs no bytecode, so it has no pc and no cells. */
 static void fg_base_step_root(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
 {
     JSReactionFlow *rf = (JSReactionFlow *)s;
@@ -90898,6 +91116,7 @@ static void fg_base_step_root(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
     TrampFrame *bt = s->tramp_top;
     JSValue *end;
     uint32_t live;
+    bool held;
 
     while (bt && bt->up) bt = bt->up;
     end = bt ? bt->caller_sp : sf->cur_sp;
@@ -90908,16 +91127,18 @@ static void fg_base_step_root(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
     DCHECK(end != NULL && end >= sf->arg_buf && end <= TRAMP_SP_LIMIT(sf),
            "flow graph: a step-root base's live end is outside its block — the base is running");
     live = (uint32_t)(end - sf->arg_buf);
+    held = tramp_buf_shared(sf->arg_buf);
     fg_u8(out, 'r');
     fg_value(w, out, sf->cur_func);
     fg_u32(out, sf->arg_count);
-    fg_u8(out, (uint8_t)(s->throw_flag | (bt != NULL) << 3));
+    fg_u8(out, (uint8_t)(s->throw_flag | (bt != NULL) << 3 | held << 4));
     fg_u8(out, rf->phase);
     fg_u8(out, rf->take_result);
     fg_value(w, out, rf->resolve);
     fg_value(w, out, rf->reject);
     fg_value(w, out, rf->hook_promise);
     fg_u32(out, live);
+    if (held) { fg_u32(out, fg_held_buf(w, sf, end)); return; }
     for (uint32_t i = 0; i < live; i++) fg_value(w, out, sf->arg_buf[i]);
 }
 
@@ -90931,6 +91152,7 @@ static JSAsyncFunctionState *fg_rbase_step_root(FGReader *r)
     JSStackFrame *sf = &s->frame;
     uint32_t argc, live, slots;
     uint8_t flags;
+    const FGHeldBuf *held = NULL;
 
     CHECK(rf != NULL, "flow graph: OOM rebuilding a call-root base");
     sf->cur_func = fg_rvalue(r);
@@ -90952,8 +91174,15 @@ static JSAsyncFunctionState *fg_rbase_step_root(FGReader *r)
     s->tramp_top = NULL;
     s->chain_sp = NULL;
     flow_park_init(s);
-    sf->arg_buf = tramp_buf_new(ctx->rt, sizeof(JSValue) * slots);
-    CHECK(sf->arg_buf != NULL, "flow graph: OOM rebuilding a call-root base's block");
+    if (flags & 16) {
+        held = fg_rheld_buf(r, live);
+        sf->arg_buf = held->buf;
+        CHECK(held->var_refs == (JSVarRef **)(sf->arg_buf + slots) && held->var_ref_count == 0,
+              "flow graph: a held call-root block is not the size its record's argument count gives");
+    } else {
+        sf->arg_buf = tramp_buf_new(ctx->rt, sizeof(JSValue) * slots);
+        CHECK(sf->arg_buf != NULL, "flow graph: OOM rebuilding a call-root base's block");
+    }
     sf->var_buf = sf->arg_buf;
     sf->var_refs = (JSVarRef **)(sf->arg_buf + slots);
     sf->var_ref_count = 0;
@@ -90966,7 +91195,7 @@ static JSAsyncFunctionState *fg_rbase_step_root(FGReader *r)
     sf->eval_hold = NULL;
     sf->this_val = JS_UNDEFINED;
     sf->cur_pc = NULL;
-    for (uint32_t i = 0; i < live; i++) sf->arg_buf[i] = fg_rvalue(r);
+    for (uint32_t i = 0; !held && i < live; i++) sf->arg_buf[i] = fg_rvalue(r);
     sf->cur_sp = sf->arg_buf + live;
     if (flags & 8) fg_rchain_calls(r, s, NULL);
     return s;
@@ -91003,6 +91232,7 @@ static void fg_frame_base(FGWriter *w, JSAsyncFunctionState *s)
     for (TrampFrame *t = s->tramp_top; t; t = t->up, depth++) {
         JSAsyncGeneratorData *agd = tramp_agen_data(t);
 
+        if (t->chains > 1) continue;   /* named by reference with its shared suffix (fg_chain_calls) */
         if (!fg_frame_written(w->ctx, t, t == s->tramp_top))
             fg_frame_gap(w, FG_GAP_FRAME,
                          t->async_data ? fg_frame_async_gap(t)
@@ -91025,14 +91255,14 @@ static void fg_frame_base(FGWriter *w, JSAsyncFunctionState *s)
     if (!w->survey) return;
     switch (s->base_kind) {
     case FLOW_BASE_BYTECODE:
-        async_func_mark(rt, s, fg_frame_mark);
+        fg_frame_mark_written(rt, s);
         break;
     case FLOW_BASE_STEP_ROOT: {
         JSReactionFlow *rf = (JSReactionFlow *)s;
         fg_value(w, &w->fvals, rf->resolve);
         fg_value(w, &w->fvals, rf->reject);
         fg_value(w, &w->fvals, rf->hook_promise);
-        async_func_mark(rt, s, fg_frame_mark);
+        fg_frame_mark_written(rt, s);
         break;
     }
     case FLOW_BASE_ASYNC_CALL:
