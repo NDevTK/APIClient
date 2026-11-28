@@ -16,6 +16,12 @@ lxb_html_template_contents_owner_set(lxb_html_template_contents_owner_f owner)
     lxb_html_template_contents_owner = owner;
 }
 
+lxb_html_template_contents_owner_f
+lxb_html_template_contents_owner_get(void)
+{
+    return lxb_html_template_contents_owner;
+}
+
 lxb_html_template_element_t *
 lxb_html_template_element_interface_create(lxb_html_document_t *document)
 {

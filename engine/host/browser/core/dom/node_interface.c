@@ -344,8 +344,10 @@ lxb_html_document_t *dom_document_create(void)
     lxb_dom_document_t *doc;
 
     document_name_index_install();   /* before the first node of any document is linked */
-    /* Before the first template exists: lexbor's template constructor asks HTML §4.12.3's owner through it. */
-    lxb_html_template_contents_owner_set(document_template_contents_owner);
+    /* Before the first template exists: lexbor's template constructor asks HTML §4.12.3's owner through it. Set
+       once, by the first document, which boot creates before any flow runs. */
+    if (lxb_html_template_contents_owner_get() != document_template_contents_owner)
+        lxb_html_template_contents_owner_set(document_template_contents_owner);
     dom = lxb_html_document_create();
 
     if (dom == NULL)

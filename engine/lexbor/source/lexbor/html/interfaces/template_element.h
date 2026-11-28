@@ -51,6 +51,9 @@ typedef lxb_dom_document_t *
 LXB_API void
 lxb_html_template_contents_owner_set(lxb_html_template_contents_owner_f owner);
 
+LXB_API lxb_html_template_contents_owner_f
+lxb_html_template_contents_owner_get(void);
+
 LXB_API lxb_html_template_element_t *
 lxb_html_template_element_interface_create(lxb_html_document_t *document);
 
