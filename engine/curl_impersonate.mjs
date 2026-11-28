@@ -50,15 +50,16 @@ function gitCommit(url, commit, dir) {
   must(run("git", ["-C", dir, "checkout", "-q", "--detach", commit]), "git checkout " + commit);
 }
 
-/* The superbuild's `set(NAME "value")` assignments, `${NAME}` references expanded in order. */
+/* The superbuild's top-level `set(NAME "value")` assignments, answered by name with `${NAME}` references
+   expanded; a reference to a name it does not set is refused rather than left unexpanded. */
 function cmakeSets(text) {
-  const vars = new Map();
-  for (const m of text.matchAll(/^set\(([A-Z0-9_]+) "([^"]*)"\)$/gm))
-    vars.set(m[1], m[2].replace(/\$\{([A-Z0-9_]+)\}/g, (_, n) => {
-      if (!vars.has(n)) throw new Error("[curl-impersonate] ${" + n + "} is read before it is set");
-      return vars.get(n);
-    }));
-  return vars;
+  const raw = new Map();
+  for (const m of text.matchAll(/^set\(([A-Z0-9_]+) "([^"]*)"\)$/gm)) if (!raw.has(m[1])) raw.set(m[1], m[2]);
+  const get = (name) => {
+    if (!raw.has(name)) throw new Error("[curl-impersonate] the superbuild sets no " + name);
+    return raw.get(name).replace(/\$\{([A-Za-z0-9_]+)\}/g, (_, n) => get(n));
+  };
+  return { get };
 }
 
 /* The tarball `url` names, at `out`. A release asset is fetched as served. A GitHub archive of a tag is
@@ -113,8 +114,8 @@ export function curlImpersonate(store) {
   let lists = readFileSync(listsFile, "utf8");
   const vars = cmakeSets(lists);
   for (const stem of STEMS) {
-    const url = vars.get(stem + "_URL"), hash = /^SHA256=([0-9a-f]{64})$/.exec(vars.get(stem + "_URL_HASH") || "");
-    if (!url || !hash) throw new Error("[curl-impersonate] the superbuild sets no URL and SHA256 for " + stem);
+    const url = vars.get(stem + "_URL"), hash = /^SHA256=([0-9a-f]{64})$/.exec(vars.get(stem + "_URL_HASH"));
+    if (!hash) throw new Error("[curl-impersonate] the superbuild pins " + stem + " by no SHA256");
     let file, want = hash[1];
     if (stem === "BORINGSSL") {
       const commit = vars.get("BORINGSSL_COMMIT"), dir = join(work, "git-boringssl");
