@@ -1,9 +1,10 @@
 // The native send's wire against real Chrome's: Chrome navigates to testing/wire_capture.mjs's endpoint, then
 // testing/native/net_send_replay.c sends the same requests, in arrival order with the header lists Chrome sent, through
 // host/net/net_send.c in one partition to a fresh endpoint on the same port, and the two captures are compared.
-// The stack is libcurl-impersonate, named by its include directory and a library that exports its curl_easy_*.
+// The stack is libcurl-impersonate: by default the tree engine/curl_impersonate.mjs builds from pinned sources,
+// or an include directory and a library that exports its curl_easy_* (with what it links) named on the line.
 //
-//   node testing/wire_native.mjs --chrome <binary> --curl-include <dir> --curl-lib <file> [--link <file>...]
+//   node testing/wire_native.mjs --chrome <binary> [--curl-include <dir> --curl-lib <file> [--link <file>...]]
 "use strict";
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,6 +12,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { curlImpersonate } from '../engine/curl_impersonate.mjs';
+import { objStore } from '../engine/obj_store.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const NET = join(ROOT, 'host', 'net');
@@ -23,9 +26,13 @@ for (let i = 2; i < process.argv.length; i += 2) {
   const k = process.argv[i].replace(/^--/, ''), v = process.argv[i + 1];
   if (k === 'link') args.link.push(v); else args[k] = v;
 }
-if (!args.chrome || !args['curl-include'] || !args['curl-lib']) {
-  console.log('usage: node testing/wire_native.mjs --chrome <binary> --curl-include <dir> --curl-lib <file> [--link <file>...]');
+if (!args.chrome || !args['curl-include'] !== !args['curl-lib']) {
+  console.log('usage: node testing/wire_native.mjs --chrome <binary> [--curl-include <dir> --curl-lib <file> [--link <file>...]]');
   process.exit(2);
+}
+if (!args['curl-include']) {
+  const t = curlImpersonate(objStore(join(ROOT, 'engine')));
+  args['curl-include'] = t.include; args['curl-lib'] = t.lib; args.link.push(...t.libs);
 }
 
 function replayBinary() {
