@@ -1,5 +1,12 @@
 # Security model
 
+> Deprecated in part. The product's host is becoming native (see CLAUDE.md, Architecture and Security).
+> Every mechanism below that names the Chrome extension (offscreen document, service worker, MessageSender,
+> declarativeNetRequest, webRequest, IndexedDB) describes the deprecated host. Where it disagrees with
+> CLAUDE.md's Security section, CLAUDE.md governs. The threat model is rewritten for the native host as
+> each extension zone is replaced.
+
+
 The analyzer runs untrusted web bundles to learn their API surface, so the page, its content scripts and the
 JS engine that executes the bundle are all assumed hostile. This file is the threat model: what is trusted,
 each trust boundary and the code that enforces it, the residuals that are still open, and the attack scenarios
