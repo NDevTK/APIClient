@@ -8238,7 +8238,8 @@ const WASM_REGIME = regimeOf(CFLAGS, "the wasm artifact");
 
 const LDFLAGS_COMMON = [
   LEXBOR_LIB,                 // link the cached Lexbor DOM archive
-  ...ICU_WASM.libs,           // and the pinned ICU4C with its data, which the Intl host answers from
+  ...ICU_WASM.libs,           // and the pinned ICU4C with its data, which the Intl host answers from,
+  "-lc++", "-lc++abi",        // with the C++ runtime it is compiled against (emcc links it only as em++)
   // Opt-in `assert` build: emscripten ASSERTIONS=2 turns a bare terse `Aborted()` into an INFORMATIVE crash
   // (the failing C assert + file:line — e.g. a refcount/gc_obj_list leak), the offensive-programming ideal of a
   // LOUD *and* diagnosable dev failure. Off by default so normal dev builds stay fast; enable when debugging.
