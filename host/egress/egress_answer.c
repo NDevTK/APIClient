@@ -1,19 +1,11 @@
-/* The egress decision as a process: one zone, built from the statements on stdin, answering each question in
-   safe-fetch.js's vocabulary. testing/egress_native.mjs drives it with the questions the egress row tables ask,
-   so the native component answers the same rows as the JavaScript oracle. One line per statement, tab-separated:
-
-     attacker-site <site>
-     row <origin> <signal or site setting> <value,value,...>
-     stated
-     permit <origin> <signal> <value> <allow|withdraw>
-     widen <origin>
-     unwiden <origin>
-     decide url=<href> destination=<d> provenance=<p> doc=<reach>,<driven>,<pinned> pinned=<m> actor=<a>
-            driven=<m> address=<c> body=<c> method=<verb> credentialed=<yes|no> headers=<absent|class,class,...>
-     cross <target origin> <marks> <reach>,<driven>,<pinned>
-
-   Each question answers `vector <signal>=<value>...` and then `admitted default <arm> <why>`,
-   `admitted widened <origin>`, or `refused <signal>=<value>`. Input is this project's own runner's, so a malformed line is a CHECK. */
+/* The egress decision as a process, for testing/egress_native.mjs: one zone built from the statements on stdin,
+   answering each question in safe-fetch.js's vocabulary. Tab-separated lines; a malformed one is a CHECK:
+     attacker-site <site> | row <origin> <name> <v,v,...> | stated | permit <origin> <signal> <value> <allow|withdraw>
+     widen <origin> | unwiden <origin> | cross <target origin> <marks> <reach>,<driven>,<pinned>
+     decide url= destination= provenance= doc=<reach>,<driven>,<pinned> pinned= actor= driven= address= body=
+            method= credentialed=<yes|no> headers=<absent|class,class,...>
+   A question answers `vector <signal>=<value>...`, then `admitted default <arm> <why>`, `admitted widened <origin>`
+   or `refused <signal>=<value>`. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
