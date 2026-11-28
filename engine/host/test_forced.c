@@ -1736,8 +1736,8 @@ static int tf_dk_pay(JSContext *ctx) {
    the reclaim edge then gave back, `relisted` whether the bill still named the request after them, `moved` the
    asks `salefloor`'s floor then answered by moving a stub's bytes or a frozen segment to the disk tier (asked
    while either is here), `shed` the asks past them it answered before the floor (a snapshot shed, a trim, the
-   sale's block), `wide` that `salewide`'s act ran. */
-static struct { int listed; long gave; int relisted; int floor; long moved, shed; int wide; } g_tf_sale;
+   sale's block), `wide` that `salewide`'s act ran, `unfunded` that `saleunfunded`'s did. */
+static struct { int listed; long gave; int relisted; int floor; long moved, shed; int wide, unfunded; } g_tf_sale;
 
 /* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
@@ -1750,12 +1750,34 @@ static int g_tf_pressure_none;
    tf_floor_lift each allocation is refused unless memory is given back first. Returns 1 once an allocation is
    seen refused, 0 if one still succeeds, 2 on a sanitized build, whose allocator is the sanitizer's. */
 typedef struct TfFloorBlock { struct TfFloorBlock *next; } TfFloorBlock;
-static struct { uint64_t was; size_t limit_was; TfFloorBlock *held; } g_tf_floor;
+/* `held` the blocks the floor took, `soaked` those taken since (tf_floor_soak); tf_floor_lift gives back both. */
+static struct { uint64_t was; size_t limit_was; TfFloorBlock *held, *soaked; } g_tf_floor;
 #if defined(__EMSCRIPTEN__)
 size_t malloc_footprint(void);            /* emscripten's dlmalloc, weak aliases of its dlmalloc_* entries */
 size_t malloc_footprint_limit(void);
 size_t malloc_set_footprint_limit(size_t bytes);
 #endif
+
+/* Takes every free chunk the allocator holds, onto `list`. */
+static void tf_floor_take(TfFloorBlock **list) {
+    for (size_t sz = 64 * 1024; sz >= sizeof(TfFloorBlock); sz /= 2) {
+        TfFloorBlock *b;
+
+        while ((b = malloc(sz)) != NULL) { b->next = *list; *list = b; }
+    }
+}
+
+static void tf_floor_give(TfFloorBlock **list) {
+    while (*list) {
+        TfFloorBlock *b = *list;
+
+        *list = b->next;
+        free(b);
+    }
+}
+
+/* With the floor placed, takes every free chunk since. */
+static void tf_floor_soak(void) { tf_floor_take(&g_tf_floor.soaked); }
 
 static int tf_floor_place(void) {
 #if defined(__SANITIZE_ADDRESS__) || (defined(__has_feature) && __has_feature(address_sanitizer))
@@ -1776,11 +1798,7 @@ static int tf_floor_place(void) {
     /* Stated as the host's ceiling, so the engine's own reads of its limit arm at or below it. */
     g_tf_floor.was = ram_limit_host_ceiling((uint64_t)pages * (uint64_t)sysconf(_SC_PAGESIZE));
 #endif
-    for (size_t sz = 64 * 1024; sz >= sizeof(TfFloorBlock); sz /= 2) {
-        TfFloorBlock *b;
-
-        while ((b = malloc(sz)) != NULL) { b->next = g_tf_floor.held; g_tf_floor.held = b; }
-    }
+    tf_floor_take(&g_tf_floor.held);
     /* Kept on the list where it succeeds: a block freed unread lets the compiler assume the allocation. */
     probe = malloc(1024);
     if (probe == NULL) return 1;
@@ -1797,12 +1815,8 @@ static void tf_floor_lift(void) {
 #else
     ram_limit_host_ceiling(g_tf_floor.was);
 #endif
-    while (g_tf_floor.held) {
-        TfFloorBlock *b = g_tf_floor.held;
-
-        g_tf_floor.held = b->next;
-        free(b);
-    }
+    tf_floor_give(&g_tf_floor.soaked);
+    tf_floor_give(&g_tf_floor.held);
 #endif
 }
 
@@ -2102,21 +2116,37 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-wide-owed",
                                         "/api/sl-dom-owed", "/api/sl-tokens-owed", "/api/sl-mark-owed",
                                         "/api/sl-awaitrej-owed", "/api/sl-drive-owed", "/api/sl-wproxy-owed",
-                                        "/api/rr-rp-owed", "/api/rr-csp-owed" };
+                                        "/api/rr-rp-owed", "/api/rr-csp-owed", "/api/sl-unfunded-owed" };
 
     urls = tf_sale_big_act(tf_sale_many_act(urls));
     if (g_tf_pressure_none) return urls;
     for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(owed); i++) {
-        const int wide = !strcmp(owed[i], "/api/sl-wide-owed");
-        const int at_floor = i == 2 || wide || !strcmp(owed[i], "/api/rr-rp-owed") ||
+        const int wide = !strcmp(owed[i], "/api/sl-wide-owed"), unfunded = !strcmp(owed[i], "/api/sl-unfunded-owed");
+        const int at_floor = i == 2 || wide || unfunded || !strcmp(owed[i], "/api/rr-rp-owed") ||
                              !strcmp(owed[i], "/api/rr-csp-owed");
 
         if (!strstr(urls, owed[i])) continue;
         g_tf_sale.listed = 1;
         g_tf_sale.wide = wide;
+        g_tf_sale.unfunded = unfunded;
         if (at_floor) g_tf_sale.floor = tf_floor_place();
         if (i == 4) tf_keep_take();
-        while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_sale.gave++;
+        /* `saleunfunded`: before the sale of a member owing no reply (the tail engine_reclaim_tail sells), every
+           free chunk is taken, so that sale finds no block to hold and runs unfunded. One owing a reply is sold
+           with the floor lifted, so its sale holds its block: its stand-ins are copied before its bulk is given
+           back (pending_stand_ins). */
+        while (tf_sellable() > (flow_running() != NULL)) {
+            const Flow *tail = flow_worst(flow_running());
+            const int owing = unfunded && tail && pending_count(tail->pending) > 0;
+            int gave;
+
+            if (owing) tf_floor_lift();
+            else if (unfunded) tf_floor_soak();
+            gave = engine_reclaim_at_rest() > 0;
+            if (owing) tf_floor_place();
+            if (!gave) break;
+            g_tf_sale.gave++;
+        }
         while (at_floor && tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) g_tf_sale.moved++;
         while (at_floor && cow_chain_loose() > 0 && engine_reclaim_at_rest() > 0) g_tf_sale.moved++;
         while (at_floor && engine_reclaim_at_rest() > 0) g_tf_sale.shed++;
@@ -3494,6 +3524,7 @@ TF_DOCS[] = {
     { "salepairsof", HTML_SALEPAIRSOF },
     { "salebody", HTML_SALEBODY },
     { "salewide", HTML_SALEWIDE },
+    { "saleunfunded", HTML_SALEUNFUNDED },
     { "protobody", HTML_PROTOBODY },
     { "saledom", HTML_SALEDOM },
     { "saletokens", HTML_SALETOKENS },
@@ -21625,7 +21656,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    was sold to fund it, and it holds the whole body. sale-body-floor-reports: the owing member reported the body's
    length. sale-wide-floor-refused: in salewide, a sale at the floor whose storage outgrew the block it gave back
    was refused (`saleRefused`) and withdrawn with the member resident (`pagedWithdrawn`) rather than stopping the
-   run. sale-wide-floor-sized: that refusal's need sized the next block above the first (`saleNeedMaxKiB`). */
+   run. sale-wide-floor-sized: that refusal's need sized the next block above the first (`saleNeedMaxKiB`).
+   sale-unfunded-releases: in saleunfunded, a sale ran without its block (`saleUnfunded`) at the floor.
+   sale-unfunded-returns: a member holding the created elements reported them after those sales. */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -22060,6 +22093,20 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     wswhy = wfwhy;
     fold_row(&ws, &wswhy, tf_census_row(js, "_cold", "saleNeedMaxKiB") > 4096,
              "the refused sale's need did not size the block above the first one (`saleNeedMaxKiB` at most 4096)");
+    /* In saleunfunded a sale ran without its block over a member holding created elements and attributes; the dev
+       build's watch in engine_sale_release asserts its release asked the allocator for nothing. */
+    const char *unwhy = NULL, *urnwhy = NULL;
+    int un = 1, urn = 1;
+
+    fold_row(&un, &unwhy, g_tf_sale.unfunded && g_tf_sale.floor == 1,
+             "NOT ARMED: no bill listed /api/sl-unfunded-owed, or an allocation still succeeded with the floor placed");
+    fold_row(&un, &unwhy, tf_census_row(js, "_cold", "saleUnfunded") > 0,
+             "no sale ran unfunded (`saleUnfunded`): the block was held again after the freed memory was taken");
+    urn = un;
+    urnwhy = unwhy;
+    fold_row(&urn, &urnwhy, param_value_is(js, "/api/sl-unfunded-built", "n", "3000"),
+             "NOT REACHED: no /api/sl-unfunded-built?n=3000 record, so no member holding the created elements "
+             "reported them within the session after the unfunded sales");
     fold_row(&bf, &bfwhy, g_tf_body.floor == 1,
              "NOT ARMED: an allocation still succeeded with the floor placed, or no bill listed /api/sl-body-owed, so "
              "the reply's record was not built at the floor");
@@ -22607,6 +22654,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-body-floor-reports", br, "slBdOwe", SESS_EXPLORE, brwhy },
         { "sale-wide-floor-refused", wf, "slWdOwe", SESS_EXPLORE, wfwhy },
         { "sale-wide-floor-sized", ws, "slWdOwe", SESS_EXPLORE, wswhy },
+        { "sale-unfunded-releases", un, "slUnfBox", SESS_EXPLORE, unwhy },
+        { "sale-unfunded-returns", urn, "slUnfBox", SESS_EXPLORE, urnwhy },
         { "sale-dom-written", dmw, "slDmOwe", SESS_EXPLORE, dmwwhy },
         { "sale-dom-returns", dmr, "slDmOwe", SESS_EXPLORE, dmrwhy },
         { "sale-tokens-written", tlw, "slTlOwe", SESS_EXPLORE, tlwwhy },

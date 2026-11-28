@@ -660,6 +660,41 @@ static const char HTML_SALEWIDE[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* `salefloor`'s act where every free chunk is taken (tf_floor_soak) before the sale of a member owing no reply, so
+   that sale runs without its block, and a member owing one is sold with the floor lifted. Two arms create elements with
+   attributes after their fork and then hold the thread, so an unfunded sale's release destroys created nodes and
+   their attributes; one arm owes the request the act waits for after twice the busy loop, and the building arms
+   run it three times after building, so the act finds the elements built and their arms owing nothing. */
+static const char HTML_SALEUNFUNDED[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slUnf = location.hash;"
+    "if (slUnf === '#owe') {"
+    TF_SALE_BUSY
+    TF_SALE_BUSY
+    "  fetch('/api/sl-unfunded-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-unfunded-done?b=' + t.length); });"
+    "} else if (slUnf === '#a' || slUnf === '#b') {"
+    "  var slUnfBox = document.createElement('div');"
+    "  for (var slK = 0; slK < 3000; slK++) {"
+    "    var slE = document.createElement('span');"
+    "    slE.setAttribute('data-k', 'v' + slK);"
+    "    slE.setAttribute('title', slUnf + slK);"
+    "    slUnfBox.appendChild(slE);"
+    "  }"
+    "  document.body.appendChild(slUnfBox);"
+    TF_SALE_BUSY
+    TF_SALE_BUSY
+    TF_SALE_BUSY
+    "  fetch('/api/sl-unfunded-built?n=' + slUnfBox.childNodes.length + '&s=' + slN);"
+    "} else {"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-unfunded-busy?n=' + slN);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
 /* `sale`'s shape where the busy arm writes the document before its loop, appending an element it creates and
    setting an attribute on the body, so the member sold beside the owing one holds a DOM head (dom_cow.c) of a
    created node's link and a baseline element's attribute; its report reads both back. */
