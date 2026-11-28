@@ -444,15 +444,6 @@ static JSValue js_dv_get_fini(JSContext *ctx, void *st, bool take_result)
     return r;
 }
 
-/* 25.3.4.16 step 4: ToIndex(getIndex) — and its RangeError for a fractional or negative offset — completes
-   BEFORE the value is read. The argument is a primitive by the time this runs, so the conversion itself runs
-   none of the page's code; only its rejection is observable. */
-static int js_dataview_set_midcheck(JSContext *ctx, JSValueConst *argp, int magic)
-{
-    uint64_t pos;
-    return JS_ToIndex(ctx, &pos, argp[0]) ? -1 : 0;
-}
-
 /* 25.3.4.16 SetViewValue steps 1-3: the receiver must be a DataView over a MUTABLE buffer, and that is decided
    BEFORE either argument is read — test262 pins the ordering, so the coerce-then-compute machine runs this
    first and the body re-checks it on the way through. */

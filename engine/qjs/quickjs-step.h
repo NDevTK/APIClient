@@ -163,6 +163,26 @@ enum {
     JS_LANG_TYPE_ALL = 0x1FFu
 };
 
+/* A RangeError test a coerce-then-compute algorithm applies to one declared argument right after that argument's
+   coercion: the tested value is ECMAScript §7.1.4 ToNumber ( argument ) of it, or §7.1.5 ToIntegerOrInfinity
+   ( argument ) where `integer` is set, and the algorithm throws `message` where that value is not an integral
+   Number (§5.2.6 Mathematical Operations; only where `integral` is set) or lies outside [lo, hi]. Each `*_op`
+   names the step a predicate over an unknown argument states, and is half of that fork's constraint key. A list
+   ends at an entry whose `arg` is JS_ARG_TEST_END. */
+typedef struct JSArgTest {
+    int         arg;          /* the argument tested, or JS_ARG_TEST_EVERY for each one the call passes */
+    uint8_t     integer;
+    uint8_t     integral;
+    double      lo, hi;
+    const char *integer_op;   /* the step whose ToIntegerOrInfinity is the tested value, where `integer` */
+    const char *integral_op;  /* the step testing integrality, where `integral` */
+    const char *lo_op;        /* the step testing the value against `lo` */
+    const char *hi_op;        /* the step testing the value against `hi` */
+    const char *message;
+} JSArgTest;
+#define JS_ARG_TEST_EVERY (-1)
+#define JS_ARG_TEST_END   (-2)
+
 typedef struct JSTrampStepDef {
     size_t   size;
     int     (*step)(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
@@ -199,11 +219,10 @@ typedef struct JSTrampStepDef {
        ARGUMENT (FinalizationRegistry rejects a non-callable, WeakRef an unholdable target, both before the
        `prototype` read) as about the receiver, and the header is what carries all of it. */
     int      (*precheck)(JSContext *ctx, const struct JSStepHdr *h);
-    /* A validation that runs between the FIRST coerced argument and the next one. DataView's setters must throw
-       ToIndex's RangeError for a fractional byteOffset before the value's valueOf runs, and test262 pins that
-       too. Like precheck it is part of the declaration: it names the computation the spec interleaves, and the
-       body re-runs it on the way through. -1 = threw. */
-    int      (*midcheck)(JSContext *ctx, JSValueConst *argp, int magic);
+    /* The RangeError tests the algorithm applies to its declared arguments, each right after that argument's
+       coercion (JSArgTest), or NULL. DataView's setters throw ToIndex's RangeError for a fractional byteOffset
+       before the value's valueOf runs, and test262 pins that order; over an unknown argument each test forks. */
+    const struct JSArgTest *arg_tests;
     /* What the algorithm owes on an abrupt completion while the state is still whole: IfAbruptCloseIterator over
        the iterators the machine stands on, or the stored completion a close hands back. The teardown runs it
        before `fini` and before the receiver is released, and never on a release: a flow torn down while it is
@@ -393,6 +412,10 @@ typedef struct JSTrampStepDef {
        question). 0 for every other machine, whose coercions run over the operand's example and whose
        completion the driver derives from the operand (step_coerce_unknown). */
     uint8_t answers_unknown;
+    /* COERCE-THEN-COMPUTE machines only: 1 where the body's completion is a function of its receiver and
+       arguments and it writes no state, so over an unknown numeric argument it runs on the example and the
+       driver derives the completion (js_primargs_step's PRIMARGS_EXAMPLE). 0 hands the unknown to the body. */
+    uint8_t pure_body;
     /* Where the algorithm's result is the index of an occurrence of ToString(argument 0) in ToString(this
        value), or -1 where there is none: JS_SEARCH_RESULT_FIRST for the first occurrence at or after the start
        (§22.1.3.9 String.prototype.indexOf), JS_SEARCH_RESULT_LAST for the last at or before it (§22.1.3.11

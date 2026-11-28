@@ -573,14 +573,6 @@ static JSValue js_Date_UTC(JSContext *ctx, JSValueConst this_val,
     double fields[] = { 0, 0, 1, 0, 0, 0, 0 };
     int i, n;
     double a;
-    JSValue u;
-
-    /* Steps 1-7 are ToNumber over each present argument, which the coerce-then-compute declaration leaves to
-       this body, and its ToPrimitive hands an unknown through uncoerced. An unknown present argument makes the
-       time value unknown, derived with the time value the examples compute as its example. */
-    u = js_primargs_body_unknown(ctx, js_Date_UTC, JS_DATE_UTC_ALGORITHM, this_val, argc, 7, argv);
-    if (!JS_IsUninitialized(u))
-        return u;
 
     n = argc;
     if (n == 0)

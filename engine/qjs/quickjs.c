@@ -15875,31 +15875,17 @@ static JSValue JS_ToNumberHintFree(JSContext *ctx, JSValue val,
                 JS_FreeValue(ctx, sv);
                 js_why_backtrace(ctx, frames, sizeof frames);
                 snprintf(why, sizeof why,
-                         "7.1.4 ToNumber at %s:%d over UNKNOWN EXTERNAL INPUT `%.240s`. Every ECMAScript OPERATOR over "
-                         "an unknown answers at its own site with a derived concolic — .add for 13.15.3's `+`, "
-                         ".cmp, .rel, and .arith for 13.5.4/.5/.6, the update operators, 13.7's multiplicative "
-                         "family, 13.9 Bitwise Shift Operators and 13.12 Binary Bitwise Operators — and every "
-                         "BUILTIN that coerces an argument through the step sub-sequences answers too "
-                         "(step_toint64_run / _todouble_run / _tolength_run / _toint32_run / _toint32sat_run / "
-                         "_tofloat64_run all run the operand's example or return JS_STEP_UNKNOWN, and the driver "
-                         "completes the machine with the derived unknown). So an arrival here is NEITHER. It is a C BODY doing its own "
-                         "conversion: a coerce-then-compute builtin's GENERIC body, which the declaration hands "
-                         "operands 7.1.1 has made primitive and which then performs the declared family's "
-                         "7.1.4 / 7.1.19 itself with a JS_ToInt32 / JS_ToFloat64 / JS_ToString of its own — "
-                         "7.1.1 over a concolic is the IDENTITY, so the declaration passes one straight through "
-                         "to that call — or a host component's own conversion. (A definition whose body is the "
-                         "JS_CFUNC_f_f / f_f_f prototype is NOT one of them: the machine performs that ToNumber "
-                         "itself through step_tofloat64_run and completes as the unknown derived under the "
-                         "definition's own `.algorithm`, which is why PRIMARGS_DEF takes one.) "
-                         "FIX IT AT THAT SITE: derive the result there (js_concolic_derive, naming the "
-                         "operation the spec was performing, as 19.2.6.1 decodeURI ( encodedURI ) and 22.1.2.1 "
-                         "String.fromCharCode ( ...codeUnits ) do — both RUNNING their real operation on the "
-                         "operand's own example so the derived value carries one, which 20.4.1.1 "
-                         "Symbol ( [ description ] ) cannot because there is no concrete Symbol to run), or "
-                         "where the consumer wants BYTES rather than a value, ask the unknown for its own projection "
-                         "(concolic_example / concolic_shape_c) exactly as fetch's URL and the Attr/Element "
-                         "text edges do. Never convert here: this boundary owes C a real number, and "
-                         "ToPrimitive hands a concolic straight back, so converting is an infinite coercion. "
+                         "7.1.4 ToNumber at %s:%d over UNKNOWN EXTERNAL INPUT `%.240s`. The ECMAScript operators "
+                         "answer an unknown at their own site (.add, .cmp, .rel, .arith), the step sub-sequences "
+                         "(step_toint64_run and its family) run the operand's example or report JS_STEP_UNKNOWN, "
+                         "and the coerce-then-compute machine runs a pure_body over the examples and forks its "
+                         "declared arg_tests. So this is a C body converting an argument itself: a "
+                         "coerce-then-compute body that is not declared pure (it writes what it computes, so its "
+                         "own algorithm must carry the unknown into that state, as Date.prototype.setTime does), "
+                         "a builtin that is not a step machine, or a host component's conversion. Build the "
+                         "answer at that site (js_concolic_derive, running the real operation on the operand's "
+                         "example), or ask for a projection (concolic_example) where the consumer wants bytes; "
+                         "never convert here, since ToPrimitive hands a concolic straight back. "
                          "Frames: %s",
                          file, line, shbuf, frames);
                 DFAIL(why);
@@ -26732,6 +26718,13 @@ typedef struct JSPrimArgs {
     JSValue cb[1];        /* the TOPRIMITIVE request buffer */
     int nargp;
     int next;             /* the next argument index to examine */
+    int ti;               /* the argument an argument test is over */
+    uint8_t tp;           /* that test's phase (primargs_test_unknown) */
+    uint8_t ran;          /* the body has run over the unknown arguments' examples */
+    uint8_t ex_holds;     /* every example passed its argument's test */
+    JSValue tn;           /* the tested value over an unknown argument (owned), or JS_UNINITIALIZED */
+    JSValue tq;           /* the predicate a test's fork is asked over (owned), or JS_UNINITIALIZED */
+    JSValue thrown;       /* the examples' run's exception (owned), or JS_UNINITIALIZED */
 } JSPrimArgs;
 
 /* Function.prototype.call. Its whole content is "the receiver is the function, argv[0] is the new receiver and
@@ -26983,8 +26976,7 @@ typedef struct JSJsonStr {
        (owned; JS_UNDEFINED = none, which is unambiguous because a concolic is an Object). §25.5.4.2's steps 2,
        4 and 5-11 are a TYPE dispatch, and §solver forbids answering one from the carrier's REPRESENTATION, so
        an unknown is taken here and the whole JSON text becomes an unknown String derived from it. One operand
-       and not a list: §22.1.2.1 String.fromCharCode already sets the rule for a result built out of several
-       possibly-unknown parts — derive from the first, keep every part's bytes in the EXAMPLE.
+       and not a list: derive from the first, keep every part's bytes in the EXAMPLE.
        It is live for the whole walk and therefore across every suspension, park and fork the walk has, so it
        is VISITED (the header's own `unknown_operand` is dup'd by the header's clone instead). A field a fork
        does not dup is a reference the sibling never took. */
@@ -26992,7 +26984,7 @@ typedef struct JSJsonStr {
     /* ...AND WHETHER THE TEXT IS STILL A VALUE THE PAGE COMPUTES. An unknown with no example serializes to
        nothing at all (§25.5.4.2 step 12's undefined drops the member), so the text is then a string the page
        never produces and the derived value must carry NO example — §@H's rule that only a determined value
-       becomes concrete, and the same answer js_str_fromcharcode_example gives an exampleless code unit. */
+       becomes concrete, and the same answer the coerce-then-compute machine gives an exampleless argument. */
     uint8_t exampleless;
     uint8_t b_live;        /* the buffer holds an allocation, so it owes a free */
     uint8_t pro;           /* SJP_* */
@@ -55647,7 +55639,7 @@ static void js_agen_complete_step_visit(JSContext *ctx, void *st, JSStepVisit *v
 
 static const JSTrampStepDef js_agen_complete_step_def = {
     sizeof(JSAgenCompleteStep), js_agen_complete_step_step, NULL, 0,
-    /* body, body_proto, body_magic, precheck, midcheck, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
+    /* body, body_proto, body_magic, precheck, arg_tests, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
     .visit = js_agen_complete_step_visit,
     .algorithm = "27.9.3.9 AsyncGeneratorAwaitReturn ( gen )'s fulfilledClosure / rejectedClosure",
     .steps = js_agen_complete_step_steps };
@@ -75887,7 +75879,7 @@ static int js_array_fromasync_step(JSContext *ctx, void *stt, JSValue cb_result,
    second name for one behaviour and left the declaration attachable to only one of them. */
 static const JSTrampStepDef js_array_fromasync_def = {
     sizeof(JSFromAsync), js_array_fromasync_step, js_fromasync_fini, 0,
-    /* body, body_proto, body_magic, precheck, midcheck, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
+    /* body, body_proto, body_magic, precheck, arg_tests, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
     .catches_abrupt = 1,  /* as above: steps 3 on run inside the capability, so they REJECT rather than throw */
     .visit = js_fromasync_visit,
     .algorithm = "Array.fromAsync (proposal-array-from-async)", .steps = js_array_fromasync_steps
@@ -80483,7 +80475,6 @@ typedef struct JSDvGet {
 } JSDvGet;
 static JSValue js_dataview_setValue(JSContext *ctx, JSValueConst this_obj, int argc, JSValueConst *argv, int class_id);
 static int js_dataview_set_precheck(JSContext *ctx, const JSStepHdr *h);
-static int js_dataview_set_midcheck(JSContext *ctx, JSValueConst *argp, int magic);
 static int js_primargs_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_primargs_fini(JSContext *ctx, void *st, bool take_result);
 static void js_primargs_visit(JSContext *ctx, void *st, JSStepVisit *v);
@@ -80996,7 +80987,7 @@ static const JSTrampStepDef js_iter_helper_return_def = { sizeof(JSIterHelperRet
 static const char *const js_import_opts_steps[];
 static const JSTrampStepDef js_import_opts_def  = {
     sizeof(JSImportOpts), js_import_opts_step, js_import_opts_fini, 0,
-    /* body, body_proto, body_magic, precheck, midcheck, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
+    /* body, body_proto, body_magic, precheck, arg_tests, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
     .catches_abrupt = 1,  /* 13.3.10.2 wraps steps 8 on in IfAbruptRejectPromise: a throw is a VALUE here */
     .visit = js_import_opts_visit,
     .algorithm = "13.3.10.2 EvaluateImportCall", .steps = js_import_opts_steps
@@ -81736,14 +81727,31 @@ static const char *const js_primargs_steps[];
    makes forgetting one a compile error rather than a silent collision. */
 /* `rt` is JSTrampStepDef.result_types: the language types the algorithm's normal completion takes, or 0 where
    the standard fixes no set this table states. */
-#define PRIMARGS_DEF_FULL(spec, proto, fn, magic, pre, mid, err, rt, algo) \
-    { sizeof(JSPrimArgs), js_primargs_step, js_primargs_fini, (spec), { .proto = (fn) }, JS_CFUNC_##proto, (magic), (pre), (mid), (err), \
+/* `tests` is JSTrampStepDef.arg_tests and `pure` its pure_body. */
+#define PRIMARGS_DEF_FULL(spec, proto, fn, magic, pre, tests, err, rt, algo, pure) \
+    { sizeof(JSPrimArgs), js_primargs_step, js_primargs_fini, (spec), { .proto = (fn) }, JS_CFUNC_##proto, (magic), (pre), (tests), (err), \
       .visit = js_primargs_visit, \
       .algorithm = (algo), \
       .result_types = (rt), \
+      .pure_body = (pure), \
       .steps = js_primargs_steps }
-#define PRIMARGS_DEF(spec, proto, fn, magic, rt, algo)                PRIMARGS_DEF_FULL(spec, proto, fn, magic, NULL, NULL, NULL, rt, algo)
-#define PRIMARGS_DEF_PRE(spec, proto, fn, magic, pre, mid, rt, algo)  PRIMARGS_DEF_FULL(spec, proto, fn, magic, pre, mid, NULL, rt, algo)
+#define PRIMARGS_DEF(spec, proto, fn, magic, rt, algo)                  PRIMARGS_DEF_FULL(spec, proto, fn, magic, NULL, NULL, NULL, rt, algo, 0)
+#define PRIMARGS_DEF_PRE(spec, proto, fn, magic, pre, tests, rt, algo)  PRIMARGS_DEF_FULL(spec, proto, fn, magic, pre, tests, NULL, rt, algo, 0)
+/* A body that is a function of its arguments alone (JSTrampStepDef.pure_body), with its argument tests or NULL. */
+#define PRIMARGS_DEF_PURE(spec, proto, fn, magic, tests, rt, algo)      PRIMARGS_DEF_FULL(spec, proto, fn, magic, NULL, tests, NULL, rt, algo, 1)
+/* 7.1.24 ToIndex ( arg ) over argument 0, the step BigInt.asIntN and BigInt.asUintN take after its coercion, and
+   25.3.1.6 SetViewValue's step 3. */
+static const JSArgTest js_toindex_arg0_tests[] = {
+    { 0, 1, 0, 0, 9007199254740991.0, "7.1.24 ToIndex step 1 (int is ToIntegerOrInfinity(arg))", NULL,
+      "7.1.24 ToIndex step 2 (int is below 0)", "7.1.24 ToIndex step 2 (int is above 2^53 - 1)", "invalid array index" },
+    { JS_ARG_TEST_END },
+};
+/* 22.1.2.2 String.fromCodePoint ( ...codePoints ) steps 2.a-2.c over each argument. */
+static const JSArgTest js_fromcodepoint_tests[] = {
+    { JS_ARG_TEST_EVERY, 0, 1, 0, 0x10FFFF, NULL, "22.1.2.2 step 2.b (nextCP is an integral Number)",
+      "22.1.2.2 step 2.c (R(nextCP) < 0)", "22.1.2.2 step 2.c (R(nextCP) > 0x10FFFF)", "invalid code point" },
+    { JS_ARG_TEST_END },
+};
 static JSValue js_global_decodeURI(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int isComponent);
 static JSValue js_global_encodeURI(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int isComponent);
 static JSValue js_global_escape(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
@@ -81760,7 +81768,7 @@ static JSValue js_global_unescape(JSContext *ctx, JSValueConst this_val, int arg
    the site the ToPrimitive forcing function named, and the fix is the mechanism that already exists rather
    than a second one. */
 static JSValue js_bigint_toString(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
-static const JSTrampStepDef js_bigint_tostring_def = PRIMARGS_DEF(PRIMARGS(0x1, HINT_NUMBER, 1), generic, js_bigint_toString, 0, JS_LANG_TYPE_STRING, "21.2.3.3 BigInt.prototype.toString ( [ radix ] )");
+static const JSTrampStepDef js_bigint_tostring_def = PRIMARGS_DEF_PURE(PRIMARGS(0x1, HINT_NUMBER, 1), generic, js_bigint_toString, 0, NULL, JS_LANG_TYPE_STRING, "21.2.3.3 BigInt.prototype.toString ( [ radix ] )");
 static const JSTrampStepDef js_decodeURI_def      = PRIMARGS_DEF(PRIMARGS(0x1, HINT_STRING, 1), generic_magic, js_global_decodeURI, 0, JS_LANG_TYPE_STRING, "19.2.6.1 decodeURI ( encodedURI )");
 static const JSTrampStepDef js_decodeURIComp_def  = PRIMARGS_DEF(PRIMARGS(0x1, HINT_STRING, 1), generic_magic, js_global_decodeURI, 1, JS_LANG_TYPE_STRING, "19.2.6.2 decodeURIComponent ( encodedURIComponent )");
 static const JSTrampStepDef js_encodeURI_def      = PRIMARGS_DEF(PRIMARGS(0x1, HINT_STRING, 1), generic_magic, js_global_encodeURI, 0, JS_LANG_TYPE_STRING, "19.2.6.3 encodeURI ( uri )");
@@ -81915,13 +81923,13 @@ static const JSTrampStepDef js_atomics_waitasync_def = ATOMICS_DEF(0xE, 4, 2, 0,
 static const JSTrampStepDef js_atomics_notify_def = ATOMICS_DEF(0x6, 3, 1, 0, generic, js_atomics_notify, 0);
 /* 25.4.8 Atomics.isLockFree ( size ) takes a plain number and no typed array, so it is the ordinary
    one-argument declaration. */
-static const JSTrampStepDef js_atomics_islockfree_def = PRIMARGS_DEF(PRIMARGS(0x1, HINT_NUMBER, 1), generic,
-                                                                    js_atomics_isLockFree, 0, 0, "25.4.8 Atomics.isLockFree ( size )");
+static const JSTrampStepDef js_atomics_islockfree_def = PRIMARGS_DEF_PURE(PRIMARGS(0x1, HINT_NUMBER, 1), generic,
+                                                                    js_atomics_isLockFree, 0, NULL, 0, "25.4.8 Atomics.isLockFree ( size )");
 #endif /* CONFIG_ATOMICS */
 static const JSTrampStepDef js_date_setTime_def = PRIMARGS_DEF_PRE(PRIMARGS(0x1, HINT_NUMBER, 1), generic,
                                                                   js_date_setTime, 0, js_date_this_precheck, NULL, JS_LANG_TYPE_NUMBER, "21.4.4.27 Date.prototype.setTime ( time )");
-static const JSTrampStepDef js_bigint_asUintN_def = PRIMARGS_DEF(PRIMARGS(0x3, HINT_NUMBER, 2), generic_magic, js_bigint_asUintN, 0, JS_LANG_TYPE_BIGINT, "21.2.2.2 BigInt.asUintN ( bits, bigint )");
-static const JSTrampStepDef js_bigint_asIntN_def  = PRIMARGS_DEF(PRIMARGS(0x3, HINT_NUMBER, 2), generic_magic, js_bigint_asUintN, 1, JS_LANG_TYPE_BIGINT, "21.2.2.1 BigInt.asIntN ( bits, bigint )");
+static const JSTrampStepDef js_bigint_asUintN_def = PRIMARGS_DEF_PURE(PRIMARGS(0x3, HINT_NUMBER, 2), generic_magic, js_bigint_asUintN, 0, js_toindex_arg0_tests, JS_LANG_TYPE_BIGINT, "21.2.2.2 BigInt.asUintN ( bits, bigint )");
+static const JSTrampStepDef js_bigint_asIntN_def  = PRIMARGS_DEF_PURE(PRIMARGS(0x3, HINT_NUMBER, 2), generic_magic, js_bigint_asUintN, 1, js_toindex_arg0_tests, JS_LANG_TYPE_BIGINT, "21.2.2.1 BigInt.asIntN ( bits, bigint )");
 static int js_gopd_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_gopd_fini(JSContext *ctx, void *st, bool take_result);
 static void js_gopd_visit(JSContext *ctx, void *st, JSStepVisit *v);
@@ -82039,14 +82047,14 @@ static const JSTrampStepDef js_math_f16round_def = PRIMARGS_DEF(PRIMARGS(0x1, HI
 static const JSTrampStepDef js_math_fround_def = PRIMARGS_DEF(PRIMARGS(0x1, HINT_NUMBER, 1), f_f, js_math_fround, 0, JS_LANG_TYPE_NUMBER, "21.3.2.17 Math.fround ( x )");
 static const JSTrampStepDef js_math_atan2_def = PRIMARGS_DEF(PRIMARGS(0x3, HINT_NUMBER, 2), f_f_f, js_math_atan2, 0, JS_LANG_TYPE_NUMBER, "21.3.2.8 Math.atan2 ( y, x )");
 static const JSTrampStepDef js_math_pow_def = PRIMARGS_DEF(PRIMARGS(0x3, HINT_NUMBER, 2), f_f_f, js_math_pow, 0, JS_LANG_TYPE_NUMBER, "21.3.2.27 Math.pow ( base, exponent )");
-static const JSTrampStepDef js_math_min_def = PRIMARGS_DEF(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 2), generic_magic, js_math_min_max, 0, JS_LANG_TYPE_NUMBER, "21.3.2.26 Math.min ( ...args )");
-static const JSTrampStepDef js_math_max_def = PRIMARGS_DEF(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 2), generic_magic, js_math_min_max, 1, JS_LANG_TYPE_NUMBER, "21.3.2.25 Math.max ( ...args )");
-static const JSTrampStepDef js_math_hypot_def = PRIMARGS_DEF(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 2), generic, js_math_hypot, 0, JS_LANG_TYPE_NUMBER, "21.3.2.19 Math.hypot ( ...args )");
-static const JSTrampStepDef js_math_imul_def = PRIMARGS_DEF(PRIMARGS(0x3, HINT_NUMBER, 2), generic, js_math_imul, 0, JS_LANG_TYPE_NUMBER, "21.3.2.20 Math.imul ( x, y )");
-static const JSTrampStepDef js_math_clz32_def = PRIMARGS_DEF(PRIMARGS(0x1, HINT_NUMBER, 1), generic, js_math_clz32, 0, JS_LANG_TYPE_NUMBER, "21.3.2.11 Math.clz32 ( x )");
-static const JSTrampStepDef js_str_fromCharCode_def = PRIMARGS_DEF(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 1), generic, js_string_fromCharCode, 0, JS_LANG_TYPE_STRING, "22.1.2.1 String.fromCharCode ( ...codeUnits )");
-static const JSTrampStepDef js_str_fromCodePoint_def = PRIMARGS_DEF(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 1), generic, js_string_fromCodePoint, 0, JS_LANG_TYPE_STRING, "22.1.2.2 String.fromCodePoint ( ...codePoints )");
-static const JSTrampStepDef js_date_UTC_def = PRIMARGS_DEF(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 7), generic, js_Date_UTC, 0, JS_LANG_TYPE_NUMBER, JS_DATE_UTC_ALGORITHM);
+static const JSTrampStepDef js_math_min_def = PRIMARGS_DEF_PURE(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 2), generic_magic, js_math_min_max, 0, NULL, JS_LANG_TYPE_NUMBER, "21.3.2.26 Math.min ( ...args )");
+static const JSTrampStepDef js_math_max_def = PRIMARGS_DEF_PURE(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 2), generic_magic, js_math_min_max, 1, NULL, JS_LANG_TYPE_NUMBER, "21.3.2.25 Math.max ( ...args )");
+static const JSTrampStepDef js_math_hypot_def = PRIMARGS_DEF_PURE(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 2), generic, js_math_hypot, 0, NULL, JS_LANG_TYPE_NUMBER, "21.3.2.19 Math.hypot ( ...args )");
+static const JSTrampStepDef js_math_imul_def = PRIMARGS_DEF_PURE(PRIMARGS(0x3, HINT_NUMBER, 2), generic, js_math_imul, 0, NULL, JS_LANG_TYPE_NUMBER, "21.3.2.20 Math.imul ( x, y )");
+static const JSTrampStepDef js_math_clz32_def = PRIMARGS_DEF_PURE(PRIMARGS(0x1, HINT_NUMBER, 1), generic, js_math_clz32, 0, NULL, JS_LANG_TYPE_NUMBER, "21.3.2.11 Math.clz32 ( x )");
+static const JSTrampStepDef js_str_fromCharCode_def = PRIMARGS_DEF_PURE(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 1), generic, js_string_fromCharCode, 0, NULL, JS_LANG_TYPE_STRING, "22.1.2.1 String.fromCharCode ( ...codeUnits )");
+static const JSTrampStepDef js_str_fromCodePoint_def = PRIMARGS_DEF_PURE(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 1), generic, js_string_fromCodePoint, 0, js_fromcodepoint_tests, JS_LANG_TYPE_STRING, "22.1.2.2 String.fromCodePoint ( ...codePoints )");
+static const JSTrampStepDef js_date_UTC_def = PRIMARGS_DEF_PURE(PRIMARGS_ALL | PRIMARGS(0, HINT_NUMBER, 7), generic, js_Date_UTC, 0, NULL, JS_LANG_TYPE_NUMBER, JS_DATE_UTC_ALGORITHM);
 /* new Function(a, b, body) / the generator and async variants. The receiver slot is new_target on a constructor
    step, which is what step 29's GetPrototypeFromConstructor reads. */
 static const char *const js_dynfunc_steps[];
@@ -82063,7 +82071,7 @@ static const JSTrampStepDef js_asyncgenfn_ctor_def= DYNFUNC_DEF(JS_FUNC_ASYNC_GE
 #undef DYNFUNC_DEF
 #define DV_STEPDEF_DEF(N, GALG, SALG) \
     static const JSTrampStepDef js_dv_get_##N##_def = { sizeof(JSDvGet), js_dv_get_step, js_dv_get_fini, JS_CLASS_##N##_ARRAY, .visit = js_dv_get_visit, .algorithm = GALG, .steps = js_dv_get_steps }; \
-    static const JSTrampStepDef js_dv_set_##N##_def = PRIMARGS_DEF_PRE(PRIMARGS(0x3, HINT_NUMBER, 3), generic_magic, js_dataview_setValue, JS_CLASS_##N##_ARRAY, js_dataview_set_precheck, js_dataview_set_midcheck, 0, SALG);
+    static const JSTrampStepDef js_dv_set_##N##_def = PRIMARGS_DEF_PRE(PRIMARGS(0x3, HINT_NUMBER, 3), generic_magic, js_dataview_setValue, JS_CLASS_##N##_ARRAY, js_dataview_set_precheck, js_toindex_arg0_tests, 0, SALG);
 DV_STEPDEF_LIST(DV_STEPDEF_DEF)
 #undef DV_STEPDEF_DEF
 static const char *const js_num_ctor_steps[];
@@ -93758,7 +93766,7 @@ static void js_promise_resolvefn_visit(JSContext *ctx, void *st, JSStepVisit *v)
 
 static const JSTrampStepDef js_promise_resolvefn_def = {
     sizeof(JSPromiseResolveFn), js_promise_resolvefn_step, NULL, 0,
-    /* body, body_proto, body_magic, precheck, midcheck, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
+    /* body, body_proto, body_magic, precheck, arg_tests, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
     .catches_abrupt = 1   /* step 2.g: a throwing `then` read REJECTS, it does not propagate */,
     .visit = js_promise_resolvefn_visit,
     .algorithm = "27.5.1.3 CreateResolvingFunctions ( toResolve ) -- its rejectSteps / resolveSteps closures, "

@@ -171,7 +171,7 @@ static void js_dispose_sync_visit(JSContext *ctx, void *st, JSStepVisit *v)
 
 static const JSTrampStepDef js_dispose_sync_def = {
     sizeof(JSDisposeRun), js_dispose_sync_step, NULL, 0,
-    /* body, body_proto, body_magic, precheck, midcheck, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
+    /* body, body_proto, body_magic, precheck, arg_tests, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
     .catches_abrupt = 1,  /* step 3.d: a throwing dispose method is a VALUE — it becomes the SuppressedError */
     .visit = js_dispose_sync_visit,
     .algorithm = "DisposableStack.prototype.dispose (proposal-explicit-resource-management)",
@@ -772,7 +772,7 @@ static JSValue js_async_dispose_link_fini(JSContext *ctx, void *st, bool take_re
 
 static const JSTrampStepDef js_async_dispose_link_def = {
     sizeof(JSAsyncDisposeLink), js_async_dispose_link_step, js_async_dispose_link_fini, 0,
-    /* body, body_proto, body_magic, precheck, midcheck, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
+    /* body, body_proto, body_magic, precheck, arg_tests, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
     .catches_abrupt = 1,  /* a throwing dispose method is this algorithm's VALUE: it becomes the completion */
     .visit = js_async_dispose_link_visit,
     .algorithm = "DisposeResources' async chain link (proposal-explicit-resource-management)",
@@ -1007,7 +1007,7 @@ static JSValue js_dispose_async_fini(JSContext *ctx, void *st, bool take_result)
 
 static const JSTrampStepDef js_dispose_async_def = {
     sizeof(JSDisposeAsync), js_dispose_async_step, js_dispose_async_fini, 0,
-    /* body, body_proto, body_magic, precheck, midcheck, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
+    /* body, body_proto, body_magic, precheck, arg_tests, onerror */ {NULL}, 0, 0, NULL, NULL, NULL,
     .catches_abrupt = 1,  /* the first dispose method's throw REJECTS the returned promise, it does not propagate */
     .visit = js_dispose_async_visit,
     .algorithm = "AsyncDisposableStack.prototype.disposeAsync (proposal-explicit-resource-management)",

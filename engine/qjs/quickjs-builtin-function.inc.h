@@ -397,26 +397,253 @@ static int prim_arg_check(JSContext *ctx, JSValueConst v, int hint)
    definition (see PRIMARGS_DEF_FULL). Naming the shared operation in BOTH halves is what would collapse sixty
    builtins' coercions into one identity. */
 #define PRIMARGS_STAGES(X) \
-    X(PRIMARGS_ENTRY,  "7.1.1 over a coerce-then-compute builtin's declared arguments: the leading validation " \
-                       "the spec performs BEFORE any coercion (the definition's `precheck`), then the padded " \
-                       "argument vector") \
-    X(PRIMARGS_COERCE, "7.1.1 ToPrimitive ( input [ , preferredType ] ) applied to each declared argument " \
-                       "in argument order, with the definition's `midcheck` interleaved after the first - and then the " \
-                       "definition's `body`, over the primitives this stage put in place")
+    X(PRIMARGS_ENTRY,   "7.1.1 over a coerce-then-compute builtin's declared arguments: the leading validation " \
+                        "the spec performs BEFORE any coercion (the definition's `precheck`), then the padded " \
+                        "argument vector") \
+    X(PRIMARGS_COERCE,  "7.1.1 ToPrimitive ( input [ , preferredType ] ) applied to each declared argument " \
+                        "in argument order - and then the definition's `body`, over the primitives this stage put " \
+                        "in place") \
+    X(PRIMARGS_TEST,    "the RangeError tests the definition's `arg_tests` apply to an argument right after its " \
+                        "coercion") \
+    X(PRIMARGS_EXAMPLE, "the definition's `body` over the examples of its unknown arguments, and the completion " \
+                        "its throw there reaches")
 enum { PRIMARGS_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_primargs_steps[] = { PRIMARGS_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+/* Whether the definition coerces argument `i` (its declaration's mask, or every argument). */
+static bool primargs_declared(const JSPrimArgs *s, int i)
+{
+    return (s->hdr.arg & PRIMARGS_ALL) || (i < 8 && (((unsigned)s->hdr.arg >> i) & 1));
+}
+
+/* The test the definition applies to argument `i`, or NULL. A rest parameter's test covers only the arguments
+   the call passes; a fixed one's covers the padding, which is the spec's undefined. */
+static const JSArgTest *primargs_test_of(const JSPrimArgs *s, int i)
+{
+    const JSArgTest *t;
+
+    if (!s->hdr.def->arg_tests) return NULL;
+    for (t = s->hdr.def->arg_tests; t->arg != JS_ARG_TEST_END; t++)
+        if (t->arg == i || (t->arg == JS_ARG_TEST_EVERY && i < s->hdr.argc)) return t;
+    return NULL;
+}
+
+/* The tested value of the primitive `v` (JSArgTest): 7.1.4 ToNumber, then 7.1.5 ToIntegerOrInfinity's steps 2-5
+   where `t` says. A primitive's ToNumber runs no page code; a BigInt throws its step 2 TypeError. 0 or -1. */
+static int primargs_test_value(JSContext *ctx, const JSArgTest *t, JSValueConst v, double *pd)
+{
+    double d;
+
+    if (JS_ToFloat64(ctx, &d, v)) return -1;
+    if (t->integer) {
+        d = isnan(d) ? 0 : trunc(d);
+        if (d == 0) d = 0;   /* 7.1.5 step 2 answers +0 for -0 */
+    }
+    *pd = d;
+    return 0;
+}
+
+static bool primargs_test_holds(const JSArgTest *t, double d)
+{
+    return (!t->integral || (isfinite(d) && trunc(d) == d)) && !(d < t->lo) && !(d > t->hi);
+}
+
+/* `n` < `bound` (OP_lt) or `n` > `bound` (OP_gt) over the unknown `n`, as the page's relational operator mints
+   it, so its bound is stated on n's domain. Owned. */
+static JSValue primargs_test_rel(JSContext *ctx, JSValueConst n, double bound, int op)
+{
+    JSValue sp[2] = { js_dup(n), js_float64(bound) };
+
+    CHECK(g_concolic.rel(ctx, sp + 2, op), "the relational hook declined an argument test over an unknown");
+    return sp[0];
+}
+
+/* Argument s->ti's test where its primitive is unknown. Phase 0 derives the tested value (s->tn) through the
+   unary `+` the page's own §13.5.4 Unary + Operator mints, then 7.1.5's truncation where `t` says; phases 1-3
+   ask integrality, `< lo` and `> hi` as forks, each over a predicate held in s->tq across its fork. 0 once
+   the value passes, -1 with the RangeError on an arm where it does not, or a fork code. */
+static int primargs_test_unknown(JSContext *ctx, JSPrimArgs *s, const JSArgTest *t)
+{
+    double d;
+    int arm, r;
+
+    if (s->tp == 0) {
+        JSValue sp[1] = { js_dup(s->argp[s->ti]) };
+
+        CHECK(g_concolic.arith(ctx, sp + 1, JS_CARITH_PLUS, 1), "the arithmetic hook declined an unknown's ToNumber");
+        if (t->integer && js_value_is_concolic(sp[0])) {
+            JSValue ex = js_concolic_operand(ctx, sp[0]), e = JS_UNDEFINED;
+
+            if (js_concolic_held(sp[0]) && JS_IsNumber(ex) && primargs_test_value(ctx, t, ex, &d) == 0)
+                e = js_number(d);
+            JS_FreeValue(ctx, ex);
+            s->tn = g_concolic.derived(ctx, t->integer_op, vc(&sp[0]), 1, e);
+            JS_FreeValue(ctx, sp[0]);
+            DCHECK(js_value_is_concolic(s->tn), "ToIntegerOrInfinity over an unknown Number derived no unknown");
+            g_concolic.type_fix(ctx, s->tn, JS_LANG_TYPE_NUMBER);
+        } else {
+            s->tn = sp[0];
+        }
+        s->tp = 1;
+    }
+    if (!js_value_is_concolic(s->tn)) {
+        /* the operand's form fixed its Number in every world */
+        if (primargs_test_value(ctx, t, s->tn, &d) < 0) return -1;
+        if (!primargs_test_holds(t, d)) goto range_error;
+        goto passed;
+    }
+    if (s->tp == 1) {
+        if (t->integral) {
+            if (JS_IsUninitialized(s->tq)) {
+                JSValue ex = js_concolic_operand(ctx, s->tn), e = JS_UNDEFINED;
+
+                if (js_concolic_held(s->tn) && JS_IsNumber(ex) && JS_ToFloat64(ctx, &d, ex) == 0)
+                    e = js_bool(isfinite(d) && trunc(d) == d);
+                JS_FreeValue(ctx, ex);
+                s->tq = g_concolic.predicate(ctx, s->tn, t->integral_op, NULL, 0, JS_UNINITIALIZED, e);
+            }
+            r = step_tobool_run(ctx, &s->hdr, s->tq, t->integral_op, &arm);
+            if (r) return r;
+            JS_FreeValue(ctx, s->tq);
+            s->tq = JS_UNINITIALIZED;
+            if (!arm) goto range_error;
+        }
+        s->tp = 2;
+    }
+    if (s->tp == 2) {
+        if (JS_IsUninitialized(s->tq)) s->tq = primargs_test_rel(ctx, s->tn, t->lo, OP_lt);
+        r = step_tobool_run(ctx, &s->hdr, s->tq, t->lo_op, &arm);
+        if (r) return r;
+        JS_FreeValue(ctx, s->tq);
+        s->tq = JS_UNINITIALIZED;
+        if (arm) goto range_error;
+        s->tp = 3;
+    }
+    DCHECK(s->tp == 3, "an argument test resumed in no phase");
+    if (JS_IsUninitialized(s->tq)) s->tq = primargs_test_rel(ctx, s->tn, t->hi, OP_gt);
+    r = step_tobool_run(ctx, &s->hdr, s->tq, t->hi_op, &arm);
+    if (r) return r;
+    JS_FreeValue(ctx, s->tq);
+    s->tq = JS_UNINITIALIZED;
+    if (arm) goto range_error;
+ passed:
+    JS_FreeValue(ctx, s->tn);
+    s->tn = JS_UNINITIALIZED;
+    s->tp = 0;
+    return 0;
+ range_error:
+    JS_ThrowRangeError(ctx, "%s", t->message);
+    return -1;
+}
+
+/* Argument s->ti's test, in the order the algorithm performs it: right after that argument's coercion. */
+static int primargs_test(JSContext *ctx, JSPrimArgs *s, const JSArgTest *t)
+{
+    double d;
+
+    if (js_value_is_concolic(s->argp[s->ti]))
+        return primargs_test_unknown(ctx, s, t);
+    if (primargs_test_value(ctx, t, s->argp[s->ti], &d) < 0) return -1;
+    if (!primargs_test_holds(t, d)) {
+        JS_ThrowRangeError(ctx, "%s", t->message);
+        return -1;
+    }
+    return 0;
+}
+
+/* The body, over the argument vector in place. */
+static JSValue primargs_body(JSContext *ctx, JSPrimArgs *s)
+{
+    const JSTrampStepDef *def = s->hdr.def;
+
+    /* The BODY's argc is the call's REAL argc, never the padded vector length — exactly what js_call_c_function
+       passes. nargp pads the BUFFER so a fixed-arity body may read argv[1] of a one-argument call; a variadic
+       body handed the padded count sees phantom undefined arguments (`Math.max()` would be NaN). */
+    if (def->body_proto == JS_CFUNC_constructor_or_func)
+        /* the step-ctor reshape passes new_target where a method passes `this`, this prototype's first parameter */
+        return def->body.generic(ctx, s->hdr.this_val, s->hdr.argc, (JSValueConst *)s->argp);
+    if (def->body_proto == JS_CFUNC_generic_magic)
+        return def->body.generic_magic(ctx, s->hdr.this_val, s->hdr.argc, (JSValueConst *)s->argp, def->body_magic);
+    DCHECK(def->body_proto == JS_CFUNC_generic, "coerce-then-compute: unhandled body prototype");
+    return def->body.generic(ctx, s->hdr.this_val, s->hdr.argc, (JSValueConst *)s->argp);
+}
+
+/* The completion over a declared argument that is unknown: the body runs on each unknown's example, the same
+   path a page with known values takes, and the driver derives the completion from the operand
+   (step_coerce_unknown), or completes it with no example where an unknown has none (JS_STEP_UNKNOWN).
+   A throw of that run is the model's where an example fails the test its argument's arm passed (the example
+   is outside this world), and the completion then has no example. Otherwise it is a throw no declared test
+   states, which the examples prove reachable: the completion forks, normal first (with no example) and the
+   run's own exception on the other arm. */
+static int primargs_over_examples(JSContext *ctx, JSPrimArgs *s)
+{
+    int i, r, arm;
+
+    if (!s->ran) {
+        JSValue res;
+
+        s->ex_holds = 1;
+        for (i = 0; i < s->nargp; i++) {
+            const JSArgTest *t;
+            uint8_t phase = 0;
+            JSValue ex;
+            double d;
+
+            if (!primargs_declared(s, i) || !js_value_is_concolic(s->argp[i])) continue;
+            r = step_coerce_unknown(ctx, &s->hdr, s->argp[i], &phase, &ex);
+            if (r) return r;
+            JS_FreeValue(ctx, s->argp[i]);
+            s->argp[i] = ex;
+            t = primargs_test_of(s, i);
+            if (t && (primargs_test_value(ctx, t, ex, &d) < 0 || !primargs_test_holds(t, d))) {
+                if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
+                s->ex_holds = 0;
+            }
+        }
+        res = primargs_body(ctx, s);
+        s->ran = 1;
+        if (js_value_is_concolic(res)) {
+            /* the body derived its completion from an unknown receiver; the driver derives it from every operand */
+            JS_FreeValue(ctx, res);
+            return JS_STEP_UNKNOWN;
+        }
+        if (!JS_IsException(res)) {
+            s->result = res;
+            return 0;
+        }
+        s->thrown = JS_GetException(ctx);
+    }
+    if (JS_IsUninitialized(s->thrown))
+        return 0;
+    if (s->ex_holds) {
+        r = step_fork_run(ctx, &s->hdr, s->hdr.unknown_operand, s->hdr.def->algorithm, 2, 1, &arm);
+        if (r) return r;
+        if (arm) {
+            JS_Throw(ctx, s->thrown);
+            s->thrown = JS_UNINITIALIZED;
+            return -1;
+        }
+    }
+    JS_FreeValue(ctx, s->thrown);
+    s->thrown = JS_UNINITIALIZED;
+    return JS_STEP_UNKNOWN;
+}
 
 static int js_primargs_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSPrimArgs *s = st;
-    unsigned mask = (unsigned)s->hdr.arg & 0xff;
     int hint = (s->hdr.arg & 0x100) ? HINT_STRING : HINT_NUMBER;
     int nargs = (s->hdr.arg >> 16) & 0xff;
-    int i;
+    int i, r;
 
     if (s->hdr.stage == PRIMARGS_ENTRY) {
         JS_FreeValue(ctx, cb_result);
+        /* FIRST, before anything that can throw: the teardown frees exactly what the state holds. */
         s->result = JS_UNDEFINED;
+        s->tn = s->tq = s->thrown = JS_UNINITIALIZED;
+        s->ti = s->tp = s->ran = s->ex_holds = 0;
+        s->nargp = 0;
+        s->argp = NULL;
         if (s->hdr.def->precheck && s->hdr.def->precheck(ctx, &s->hdr) < 0)
             return -1;
         s->nargp = s->hdr.argc > nargs ? s->hdr.argc : nargs;
@@ -426,52 +653,59 @@ static int js_primargs_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             s->argp[i] = js_dup(step_arg(&s->hdr, i));
         s->next = 0;
         s->hdr.stage = PRIMARGS_COERCE;
-    } else {
+    } else if (s->hdr.stage == PRIMARGS_COERCE) {
         DCHECK(s->next > 0, "coerce-then-compute: a primitive arrived with no coercion in flight");
         s->hdr.coercing = 0;
         JS_FreeValue(ctx, s->argp[s->next - 1]);
         s->argp[s->next - 1] = cb_result;   /* the primitive REPLACES the argument the body will read */
         if (prim_arg_check(ctx, s->argp[s->next - 1], hint) < 0)
             return -1;
-        if (s->next == 1 && s->hdr.def->midcheck
-            && s->hdr.def->midcheck(ctx, (JSValueConst *)s->argp, s->hdr.def->body_magic) < 0)
-            return -1;
+        if (primargs_test_of(s, s->next - 1)) {
+            s->ti = s->next - 1;
+            s->hdr.stage = PRIMARGS_TEST;
+        }
+    } else {
+        /* a fork's delivery, or a sibling's resume: the driver's filler */
+        JS_FreeValue(ctx, cb_result);
     }
-    while (s->next < s->nargp) {
+    if (s->hdr.stage == PRIMARGS_EXAMPLE)
+        return primargs_over_examples(ctx, s);
+    for (;;) {
+        if (s->hdr.stage == PRIMARGS_TEST) {
+            r = primargs_test(ctx, s, primargs_test_of(s, s->ti));
+            if (r) return r;
+            s->hdr.stage = PRIMARGS_COERCE;
+        }
+        if (s->next >= s->nargp) break;
         i = s->next++;
-        if (!(s->hdr.arg & PRIMARGS_ALL) && (i >= 8 || !((mask >> i) & 1))) continue;
+        if (!primargs_declared(s, i)) continue;
         if (JS_VALUE_GET_TAG(s->argp[i]) == JS_TAG_OBJECT) {
             s->cb[0] = s->argp[i];   /* borrowed: the vector holds the reference */
             *out_cb = s->cb; *out_argc = hint;
             s->hdr.coercing = 1;
             return 5;
         }
-        /* the argument was already primitive, so its own conversion and interleaved validation are due here */
+        /* the argument was already primitive, so its own conversion's Symbol check and its tests are due here */
         if (prim_arg_check(ctx, s->argp[i], hint) < 0)
             return -1;
-        if (i == 0 && s->hdr.def->midcheck && s->hdr.def->midcheck(ctx, (JSValueConst *)s->argp, s->hdr.def->body_magic) < 0)
-            return -1;
+        if (primargs_test_of(s, i)) {
+            s->ti = i;
+            s->hdr.stage = PRIMARGS_TEST;
+        }
     }
     DCHECK(s->hdr.def->body.generic != NULL, "a coerce-then-compute definition with no body");
     /* The f_f / f_f_f prototypes take a DOUBLE, so js_call_c_function did their ToNumber — which is where the whole
        Math surface reached a page's valueOf from C. The conversion happens here instead, in argument order, which
-       is the order the spec's ToNumber steps are in.
-       AND IT GOES THROUGH THE COERCION SUB-SEQUENCE rather than JS_ToFloat64, because 7.1.4 ToNumber ( argument )
-       over UNKNOWN EXTERNAL INPUT has an answer and the conversion boundary is not where it is given. 7.1.1
-       ToPrimitive over a concolic is the IDENTITY — the value is primitive in the page and wears an Object only
-       as the solver's carrier — so the loop above hands one straight through, and every f_f builtin then asked
-       that boundary for a real double and aborted the whole instance: `Math.floor({orphan0.arg0}.size)` is two
-       lines of a real bundle and one @WHY for the document. step_tofloat64_run converts the operand's example
-       instead (or reports JS_STEP_UNKNOWN without one), and this machine's completion becomes the unknown
-       derived under the DEFINITION'S OWN algorithm — which is why PRIMARGS_DEF_FULL takes one.
-       On anything else the sub-sequence invokes nothing and can only throw (a Symbol, a BigInt), and it cannot
-       ask for a ToPrimitive: every declared argument is already primitive here, and a REQUEST would be re-entered
+       is the order the spec's ToNumber steps are in, and through step_tofloat64_run, which converts an unknown's
+       example (or reports JS_STEP_UNKNOWN without one), so this machine's completion becomes the unknown derived
+       under the definition's own algorithm. On anything else the sub-sequence invokes nothing and can only throw
+       (a Symbol, a BigInt): every declared argument is already primitive here, and a REQUEST would be re-entered
        above as an argument coercion's answer and overwrite the wrong slot. */
     if (s->hdr.def->body_proto == JS_CFUNC_f_f || s->hdr.def->body_proto == JS_CFUNC_f_f_f) {
         int nf = s->hdr.def->body_proto == JS_CFUNC_f_f ? 1 : 2;
         double d[2] = { 0, 0 };
         for (i = 0; i < nf; i++) {
-            int r = step_tofloat64_run(ctx, &s->hdr, s->argp[i], JS_UNDEFINED, &d[i], out_cb, out_argc);
+            r = step_tofloat64_run(ctx, &s->hdr, s->argp[i], JS_UNDEFINED, &d[i], out_cb, out_argc);
             DCHECK(r != 5, "a coerce-then-compute builtin's own ToNumber asked for a ToPrimitive — the argument "
                            "the declaration says was made primitive is still an object");
             if (r != 0)
@@ -481,31 +715,28 @@ static int js_primargs_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                                        : s->hdr.def->body.f_f_f(d[0], d[1]));
         return 0;
     }
-    /* The BODY's argc is the call's REAL argc, never the padded vector length — exactly what js_call_c_function
-       passes. nargp pads the BUFFER so a fixed-arity body may read argv[1] of a one-argument call; handing that
-       count to the body instead made every VARIADIC one see phantom undefined arguments, so `Math.max()` computed
-       max(undefined, undefined) = NaN where the spec says -Infinity, `String.fromCharCode()` returned "\0" instead
-       of "", and `Date.UTC(1970)` filled in five undefined fields and returned NaN. */
-    if (s->hdr.def->body_proto == JS_CFUNC_constructor_or_func) {
-        /* A builtin that is BOTH callable and a constructor (BigInt) whose only user code is its argument's
-           ToPrimitive. The step-ctor reshape already passes new_target where a method passes `this`, which is
-           exactly this prototype's first parameter, so the declaration needs nothing construct-aware. */
-        s->result = s->hdr.def->body.generic(ctx, s->hdr.this_val, s->hdr.argc, (JSValueConst *)s->argp);
-    } else if (s->hdr.def->body_proto == JS_CFUNC_generic_magic) {
-        s->result = s->hdr.def->body.generic_magic(ctx, s->hdr.this_val, s->hdr.argc,
-                                                   (JSValueConst *)s->argp, s->hdr.def->body_magic);
-    } else {
-        DCHECK(s->hdr.def->body_proto == JS_CFUNC_generic, "coerce-then-compute: unhandled body prototype");
-        s->result = s->hdr.def->body.generic(ctx, s->hdr.this_val, s->hdr.argc, (JSValueConst *)s->argp);
-    }
+    /* A generic body converts its numeric arguments itself, and the conversion boundary owes it a real number,
+       so an unknown one is answered over its example here where the definition declares its body pure. */
+    if (hint == HINT_NUMBER && s->hdr.def->pure_body)
+        for (i = 0; i < s->nargp; i++)
+            if (primargs_declared(s, i) && js_value_is_concolic(s->argp[i])) {
+                s->hdr.stage = PRIMARGS_EXAMPLE;
+                return primargs_over_examples(ctx, s);
+            }
+    s->result = primargs_body(ctx, s);
     return JS_IsException(s->result) ? (s->result = JS_UNDEFINED, -1) : 0;
 }
 
-/* WHAT THIS MACHINE OWNS (JSTrampStepDef.visit). The COERCED argument vector is the machine's own block — each coercion is the page's valueOf, so a fork can land between two of them. */
+/* What this machine owns (JSTrampStepDef.visit): the coerced argument vector, since each coercion is the page's
+   valueOf and a fork can land between two of them, and an argument test's tested value and predicate and the
+   examples' throw, each held across a fork. */
 static void js_primargs_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     JSPrimArgs *s = st;
     v->val(ctx, &s->result);
+    v->val(ctx, &s->tn);
+    v->val(ctx, &s->tq);
+    v->val(ctx, &s->thrown);
     v->array(ctx, (void **)&s->argp, sizeof(JSValue), s->nargp, s->nargp, js_step_visit_value_elem);
 }
 

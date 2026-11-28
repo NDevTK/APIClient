@@ -241,75 +241,11 @@ static JSValue js_thisStringValue(JSContext *ctx, JSValueConst this_val)
     return JS_ThrowTypeError(ctx, "not a string");
 }
 
-/* §22.1.2.1 String.fromCharCode ( ...codeUnits ) RUN OVER THE OPERANDS' OWN EXAMPLES — the concrete this
-   engine really has for each code unit, so a derived unknown carries what the function really produces rather
-   than a placeholder. §solver models a spec codec faithfully and never enumerates or predicts it, which is why
-   this RE-ENTERS the same walk a page with known values takes instead of restating it.
-   A code unit with NO example makes the whole result exampleless, and that is the honest answer rather than a
-   thin one: §@H only lets a value the code DETERMINED become concrete, and defaulting a missing example to 0
-   would put a NUL the page never computed into a string a later sink reads back. */
-static JSValue js_str_fromcharcode_example(JSContext *ctx, int argc, JSValueConst *argv)
-{
-    StringBuffer b_s, *b = &b_s;
-    int i;
-
-    string_buffer_init(ctx, b, argc);
-    for (i = 0; i < argc; i++) {
-        JSValue ex = js_concolic_operand(ctx, argv[i]);   /* UNINITIALIZED when argv[i] is a known primitive */
-        bool owned = !JS_IsUninitialized(ex);
-        JSValueConst v = owned ? (JSValueConst)ex : argv[i];
-        int32_t c;
-        bool fail = owned && JS_IsUndefined(ex);          /* the unknown carries no concrete code unit */
-
-        DCHECK(!owned || !(JS_IsObject(ex) || JS_IsSymbol(ex)),
-               "an unknown's example is not an operable primitive — an example rides the value the interpreter "
-               "actually produced, so a producer attached something this engine never computed");
-        if (!fail)
-            fail = JS_ToInt32(ctx, &c, v) < 0 || string_buffer_putc16(b, c & 0xffff) < 0;
-        if (owned)
-            JS_FreeValue(ctx, ex);
-        if (fail) {
-            /* The marker is returned rather than the throw swallowed here: js_concolic_derive takes a model
-               run's exception out of the context at the ONE point every derivation converges on, and a value
-               returned with one still pending is a throw from an expression that never threw. */
-            string_buffer_free(b);
-            return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
-        }
-    }
-    return string_buffer_end(b);
-}
-
 static JSValue js_string_fromCharCode(JSContext *ctx, JSValueConst this_val,
                                       int argc, JSValueConst *argv)
 {
     int i;
     StringBuffer b_s, *b = &b_s;
-
-    /* §22.1.2.1 String.fromCharCode ( ...codeUnits ) OVER UNKNOWN EXTERNAL INPUT. Step 2.a is "Let nextCU be
-       the code unit whose numeric value is ℝ(? ToUint16(next))", and §7.1.11 ToUint16 ( argument ) step 1 is
-       §7.1.4 ToNumber ( argument ) — so this loop IS that coercion. The declaration's own coercion is §7.1.1
-       ToPrimitive, which over a concolic is the identity (the value is primitive in the page and wears an
-       Object only as the solver's carrier), so unknown input arrives here uncoerced and JS_ToInt32 below asked
-       the conversion boundary for a real double, which owes C one and can only abort — taking the whole
-       document's findings with it. A real bundle's own decoder is `String.fromCharCode(x.charCode)` over an
-       argument it was handed, which is how this was found.
-       ONE unknown code unit makes the WHOLE result unknown, which is the rule §23.1.3.18
-       Array.prototype.join ( separator )'s site already states and for the same reason: a string built out of a code unit nobody has is a string
-       nobody has, and keeping the known prefix would be a value the page never computed. The derivation keeps
-       the operand's source and root, so a branch over the result still forks and an @S candidate still injects
-       at the source that fed it. §7.1.11 cannot throw on a Number, and the declaration's prim_arg_check has
-       already rejected a Symbol, so there is no throw arm here to fork. */
-    for (i = 0; i < argc; i++) {
-        JSValue c;
-        if (!js_value_is_concolic(argv[i]))
-            continue;
-        c = js_concolic_derive(ctx, argv[i], "String.fromCharCode",
-                               js_str_fromcharcode_example(ctx, argc, argv));
-        DCHECK(!JS_IsUninitialized(c),
-               "the concolic derivation declined an operand this function had already recognised as unknown "
-               "external input — the value semantics were installed without the builtin-derivation hook");
-        return c;
-    }
 
     // shortcut for single argument common case
     if (argc == 1 && JS_VALUE_GET_TAG(argv[0]) == JS_TAG_INT) {
