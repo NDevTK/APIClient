@@ -1,11 +1,8 @@
 //! The zone's side of the send. The network stack (libcurl-impersonate over BoringSSL, nghttp2 and c-ares) is C
 //! that parses every server's bytes, so it runs in its own sandboxed process (host/net_process), which only the
 //! zone drives, as Chromium's network service does. The zone hands it one fully computed request, every header
-//! included, and takes the reply's raw bytes back; this crate is that protocol and its client.
-//!
-//! Named residual. Not covered: apiclient-host starts the process but pays no request through it. Next diff:
-//! the zone's egress decision over each pending request calling `NetProcess::send`. Its absence shows as the
-//! host's DFAIL on a frontier that owes a request.
+//! included, and takes the reply back; this crate is that protocol and its client. apiclient-host's zone fetch
+//! (host/src/fetch.rs) is its caller.
 
 pub mod protocol;
 

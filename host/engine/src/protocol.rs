@@ -1,4 +1,4 @@
-//! The engine process protocol, version 1: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 2: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -12,7 +12,7 @@
 use std::io::{ErrorKind, Read};
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -46,7 +46,30 @@ pub enum Call {
     Result,
     ResultNext,
     Teardown,
+    SetAttackerSite(Vec<u8>),
+    SetBinaryDigest(Vec<u8>),
+    ReceiveCookies(Vec<u8>),
+    /// qjs_request over a pending line's identity (abi.rs's RequestIdentity, in its order).
+    Request([Vec<u8>; IDENTITY]),
+    /// qjs_provide: the identity, `how`, `reach`, the reply record's JSON, and its body, None for a network
+    /// error.
+    Provide {
+        identity: [Vec<u8>; IDENTITY],
+        how: Vec<u8>,
+        reach: Vec<u8>,
+        reply: Vec<u8>,
+        body: Option<Vec<u8>>,
+    },
+    /// qjs_decline: the pending line, verbatim, and the zone's reason.
+    Decline {
+        line: Vec<u8>,
+        reason: Vec<u8>,
+    },
+    EmitPartial(bool),
 }
+
+/// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
+pub const IDENTITY: usize = 7;
 
 /// What a call is answered with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,10 +89,18 @@ impl Call {
             | Call::HostRequests
             | Call::HostNotices
             | Call::Result
-            | Call::ResultNext => AnswerType::Bytes,
-            Call::SetReferenced(_) | Call::SetArrival(_) | Call::Begin { .. } | Call::Teardown => {
-                AnswerType::Unit
-            }
+            | Call::ResultNext
+            | Call::Request(_) => AnswerType::Bytes,
+            Call::SetReferenced(_)
+            | Call::SetArrival(_)
+            | Call::Begin { .. }
+            | Call::Teardown
+            | Call::SetAttackerSite(_)
+            | Call::SetBinaryDigest(_)
+            | Call::ReceiveCookies(_)
+            | Call::Provide { .. }
+            | Call::Decline { .. }
+            | Call::EmitPartial(_) => AnswerType::Unit,
         }
     }
 }
@@ -113,6 +144,13 @@ const HOST_NOTICES: u8 = 10;
 const RESULT: u8 = 11;
 const RESULT_NEXT: u8 = 12;
 const TEARDOWN: u8 = 13;
+const SET_ATTACKER_SITE: u8 = 14;
+const SET_BINARY_DIGEST: u8 = 15;
+const RECEIVE_COOKIES: u8 = 16;
+const REQUEST: u8 = 17;
+const PROVIDE: u8 = 18;
+const DECLINE: u8 = 19;
+const EMIT_PARTIAL: u8 = 20;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -179,6 +217,14 @@ impl<'a> Reader<'a> {
         let n = self.u64()?;
         Ok(self.take(n)?.to_vec())
     }
+    fn identity(&mut self) -> Result<[Vec<u8>; IDENTITY], Malformed> {
+        let mut id: [Vec<u8>; IDENTITY] = Default::default();
+        for f in &mut id {
+            *f = self.bytes()?;
+        }
+        Ok(id)
+    }
+
     fn open(b: &'a [u8]) -> Result<(Reader<'a>, u8), Malformed> {
         let mut r = Reader { b };
         if r.take(4)? != MAGIC {
@@ -208,6 +254,11 @@ impl<'a> Reader<'a> {
 impl Call {
     pub fn encode(&self) -> Vec<u8> {
         let bare = |k| Writer::new(k).frame();
+        let one = |k, b: &[u8]| {
+            let mut w = Writer::new(k);
+            w.bytes(b);
+            w.frame()
+        };
         match self {
             Call::Module(m) => {
                 let mut w = Writer::new(MODULE);
@@ -251,6 +302,50 @@ impl Call {
             Call::Result => bare(RESULT),
             Call::ResultNext => bare(RESULT_NEXT),
             Call::Teardown => bare(TEARDOWN),
+            Call::SetAttackerSite(b) => one(SET_ATTACKER_SITE, b),
+            Call::SetBinaryDigest(b) => one(SET_BINARY_DIGEST, b),
+            Call::ReceiveCookies(b) => one(RECEIVE_COOKIES, b),
+            Call::Request(id) => {
+                let mut w = Writer::new(REQUEST);
+                for f in id {
+                    w.bytes(f);
+                }
+                w.frame()
+            }
+            Call::Provide {
+                identity,
+                how,
+                reach,
+                reply,
+                body,
+            } => {
+                let mut w = Writer::new(PROVIDE);
+                for f in identity {
+                    w.bytes(f);
+                }
+                w.bytes(how);
+                w.bytes(reach);
+                w.bytes(reply);
+                match body {
+                    None => w.u8(0),
+                    Some(b) => {
+                        w.u8(1);
+                        w.bytes(b);
+                    }
+                }
+                w.frame()
+            }
+            Call::Decline { line, reason } => {
+                let mut w = Writer::new(DECLINE);
+                w.bytes(line);
+                w.bytes(reason);
+                w.frame()
+            }
+            Call::EmitPartial(whole) => {
+                let mut w = Writer::new(EMIT_PARTIAL);
+                w.u8(u8::from(*whole));
+                w.frame()
+            }
         }
     }
 
@@ -283,6 +378,30 @@ impl Call {
             RESULT => Call::Result,
             RESULT_NEXT => Call::ResultNext,
             TEARDOWN => Call::Teardown,
+            SET_ATTACKER_SITE => Call::SetAttackerSite(r.bytes()?),
+            SET_BINARY_DIGEST => Call::SetBinaryDigest(r.bytes()?),
+            RECEIVE_COOKIES => Call::ReceiveCookies(r.bytes()?),
+            REQUEST => Call::Request(r.identity()?),
+            PROVIDE => Call::Provide {
+                identity: r.identity()?,
+                how: r.bytes()?,
+                reach: r.bytes()?,
+                reply: r.bytes()?,
+                body: match r.u8()? {
+                    0 => None,
+                    1 => Some(r.bytes()?),
+                    b => return Err(Malformed(format!("a body flag of {b}"))),
+                },
+            },
+            DECLINE => Call::Decline {
+                line: r.bytes()?,
+                reason: r.bytes()?,
+            },
+            EMIT_PARTIAL => match r.u8()? {
+                0 => Call::EmitPartial(false),
+                1 => Call::EmitPartial(true),
+                b => return Err(Malformed(format!("a whole flag of {b}"))),
+            },
             k => return Err(Malformed(format!("a call of kind {k:#x}"))),
         };
         r.end()?;
@@ -412,6 +531,29 @@ mod tests {
             Call::Result,
             Call::ResultNext,
             Call::Teardown,
+            Call::SetAttackerSite(b"attacker.test".to_vec()),
+            Call::SetBinaryDigest(vec![b'a'; 64]),
+            Call::ReceiveCookies(b"[]".to_vec()),
+            Call::Request(Default::default()),
+            Call::Provide {
+                identity: Default::default(),
+                how: b"sent".to_vec(),
+                reach: b"observed".to_vec(),
+                reply: b"null".to_vec(),
+                body: None,
+            },
+            Call::Provide {
+                identity: Default::default(),
+                how: b"sent".to_vec(),
+                reach: b"observed".to_vec(),
+                reply: b"{}".to_vec(),
+                body: Some(vec![]),
+            },
+            Call::Decline {
+                line: b"GET".to_vec(),
+                reason: b"blocked-signal:provenance=forced".to_vec(),
+            },
+            Call::EmitPartial(false),
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

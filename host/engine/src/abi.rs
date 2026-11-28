@@ -24,12 +24,22 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_load", "i32()"),
     ("qjs_set_referenced", "(i32)"),
     ("qjs_set_arrival", "(i64)"),
+    ("qjs_receive_cookies", "(i64)"),
+    ("qjs_set_attacker_site", "(i64)"),
+    ("qjs_set_binary_digest", "(i64)"),
     ("qjs_begin", "(i64,i64)"),
     ("qjs_step", "i32()"),
     ("qjs_pending", "i64()"),
+    ("qjs_request", "i64(i64,i64,i64,i64,i64,i64,i64)"),
+    (
+        "qjs_provide",
+        "(i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i32)",
+    ),
+    ("qjs_decline", "(i64,i64)"),
     ("qjs_host_requests", "i64()"),
     ("qjs_host_notices", "i64()"),
     ("qjs_result", "i64()"),
+    ("qjs_emit_partial", "(i32)"),
     ("qjs_result_next", "i64()"),
     ("qjs_teardown", "()"),
 ];
@@ -101,6 +111,31 @@ pub struct InitFacts<'a> {
     pub ancestor_origins: &'a [u8],
     pub frame_owner: &'a [u8],
     pub creation_sandbox_flags: &'a [u8],
+}
+
+/// The identity a qjs_pending line names a request by, in the order qjs_request and qjs_provide take it.
+pub struct RequestIdentity<'a> {
+    pub method: &'a [u8],
+    pub mode: &'a [u8],
+    pub referrer_policy: &'a [u8],
+    pub referrer: &'a [u8],
+    pub headers: &'a [u8],
+    pub body: &'a [u8],
+    pub url: &'a [u8],
+}
+
+impl RequestIdentity<'_> {
+    fn fields(&self) -> [&[u8]; 7] {
+        [
+            self.method,
+            self.mode,
+            self.referrer_policy,
+            self.referrer,
+            self.headers,
+            self.body,
+            self.url,
+        ]
+    }
 }
 
 impl EngineInstance {
@@ -181,6 +216,28 @@ impl EngineInstance {
         self.release_args(&a);
     }
 
+    /// qjs_receive_cookies: [URL, Set-Cookie field] pairs (JSON) for the agent's jar.
+    pub fn qjs_receive_cookies(&mut self, pairs_json: &[u8]) {
+        let a = [self.str_arg(pairs_json)];
+        self.call("qjs_receive_cookies", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    /// qjs_set_attacker_site: the attacker's site the person configured, a lowercase domain.
+    pub fn qjs_set_attacker_site(&mut self, site: &[u8]) {
+        let a = [self.str_arg(site)];
+        self.call("qjs_set_attacker_site", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    /// qjs_set_binary_digest: the module this instance runs, as the zone's SHA-256 of its bytes (lower-case
+    /// hex).
+    pub fn qjs_set_binary_digest(&mut self, digest: &[u8]) {
+        let a = [self.str_arg(digest)];
+        self.call("qjs_set_binary_digest", &a, &mut []);
+        self.release_args(&a);
+    }
+
     pub fn qjs_begin(&mut self, recipes: &[u8], writer: &[u8]) {
         let a = [self.str_arg(recipes), self.str_arg(writer)];
         self.call("qjs_begin", &a, &mut []);
@@ -197,6 +254,56 @@ impl EngineInstance {
         self.string_entry("qjs_pending")
     }
 
+    /// qjs_request: the content of the outstanding request the identity names, as JSON text or `null`.
+    pub fn qjs_request(&mut self, id: &RequestIdentity<'_>) -> Vec<u8> {
+        let a: Vec<Val> = id.fields().iter().map(|f| self.str_arg(f)).collect();
+        let mut r = [Val::I64(0)];
+        self.call("qjs_request", &a, &mut r);
+        let text = self.string(guest_address(&r[0]));
+        self.release_args(&a);
+        text
+    }
+
+    /// qjs_provide: the zone's answer to the request `id` names. `how` and `reach` are its two statements
+    /// (solver/reply_record.h's words, the asking documents' reach), `reply` the record's JSON (`null` for a
+    /// network error) and `body` its bytes, None for a network error. Every operand is copied within the call.
+    pub fn qjs_provide(
+        &mut self,
+        id: &RequestIdentity<'_>,
+        how: &[u8],
+        reach: &[u8],
+        reply: &[u8],
+        body: Option<&[u8]>,
+    ) {
+        let mut a: Vec<Val> = id.fields().iter().map(|f| self.str_arg(f)).collect();
+        a.push(self.str_arg(how));
+        a.push(self.str_arg(reach));
+        a.push(self.str_arg(reply));
+        let len = body.map_or(0, <[u8]>::len);
+        let len = u32::try_from(len)
+            .expect("a reply body is shorter than qjs_provide's length parameter names");
+        // A network error passes no bytes at all; an empty body passes an address and a zero.
+        let body_arg = match body {
+            Some(b) => Val::I64(to_guest_i64(self.place(b))),
+            None => Val::I64(0),
+        };
+        a.push(body_arg);
+        a.push(Val::I32(len as i32));
+        self.call("qjs_provide", &a, &mut []);
+        let placed = a.len() - 2;
+        self.release_args(&a[..placed]);
+        if body.is_some() {
+            self.release(guest_address(&body_arg));
+        }
+    }
+
+    /// qjs_decline: the zone's refusal of the pending line `line`, verbatim, for `reason`.
+    pub fn qjs_decline(&mut self, line: &[u8], reason: &[u8]) {
+        let a = [self.str_arg(line), self.str_arg(reason)];
+        self.call("qjs_decline", &a, &mut []);
+        self.release_args(&a);
+    }
+
     pub fn qjs_host_requests(&mut self) -> Vec<u8> {
         self.string_entry("qjs_host_requests")
     }
@@ -211,6 +318,12 @@ impl EngineInstance {
 
     pub fn qjs_result_next(&mut self) -> Vec<u8> {
         self.string_entry("qjs_result_next")
+    }
+
+    /// qjs_emit_partial: the engine prints its result document so far as one `@RESULT` line, the surface's rows
+    /// alone, or every row with `whole`.
+    pub fn qjs_emit_partial(&mut self, whole: bool) {
+        self.call("qjs_emit_partial", &[Val::I32(i32::from(whole))], &mut []);
     }
 
     pub fn qjs_teardown(&mut self) {

@@ -1,7 +1,9 @@
 //! One network partition's sends through libcurl-impersonate (curl over BoringSSL and nghttp2, configured to the
 //! followed Chrome's wire by `chrome_wire`). The zone computes every header for the one request, Origin, Referer
-//! and Cookie included; this adds none, keeps no cookies and decodes no content coding, so what leaves is what
-//! the zone composed and what returns is what the server sent.
+//! and Cookie included; this adds none and keeps no cookies, so what leaves is what the zone composed. The body
+//! returns with its content codings decoded, as the followed Chromium's network service decodes them (Fetch
+//! §4.7 HTTP-network fetch: a response's body is its bytes after "handle content codings"), its header list as
+//! the server sent it.
 
 use std::ffi::{CStr, CString, c_char, c_long, c_void};
 use std::ptr::{self, NonNull};
@@ -150,9 +152,11 @@ impl Partition {
         };
         chrome_wire::apply(&p);
         // curl's own cookie engine stays off (no CURLOPT_COOKIEFILE): the zone's jar for this partition writes
-        // the Cookie header and reads Set-Cookie from the reply. Content coding is returned as sent; redirects
-        // are not followed, so a 3xx is a reply and the zone judges the next hop.
-        p.set_long(curl::CURLOPT_HTTP_CONTENT_DECODING, 0);
+        // the Cookie header and reads Set-Cookie from the reply. Redirects are not followed, so a 3xx is a reply
+        // and the zone judges the next hop. curl decodes a coding only once CURLOPT_ACCEPT_ENCODING names the
+        // ones it may; the field itself is the zone's, so curl's own is removed where the zone composed none.
+        p.set_static_str(curl::CURLOPT_ACCEPT_ENCODING, c"gzip, deflate, br, zstd");
+        p.set_long(curl::CURLOPT_HTTP_CONTENT_DECODING, 1);
         p.set_long(curl::CURLOPT_HTTP_TRANSFER_DECODING, 1);
         p.set_long(curl::CURLOPT_FOLLOWLOCATION, 0);
         p.set_ptr(curl::CURLOPT_ERRORBUFFER, p.error.as_ptr().cast());
@@ -312,7 +316,7 @@ impl Partition {
             order.extend(h.name.iter().map(u8::to_ascii_lowercase));
         }
         // What curl would add of its own to a request the zone composed without it.
-        for default in ["Accept", "Content-Type", "Expect"] {
+        for default in ["Accept", "Accept-Encoding", "Content-Type", "Expect"] {
             if !r
                 .headers
                 .iter()

@@ -1,0 +1,227 @@
+//! The header list the followed Chromium puts on the wire for one request, in its order: the user agent's own
+//! fields (Fetch §4.1 Main fetch's `Accept` and `Accept-Language`, User-Agent Client Hints, `Upgrade-Insecure-
+//! Requests`, RFC 9218 `Priority`) around the fields the zone computed (Fetch Metadata, `Origin`, `Referer`,
+//! `Cookie`) and the page's own. Values and orders are measured from Chrome for Testing 155.0.8059.84 on Linux
+//! over HTTP/2, loading testing/fetch_metadata_site.mjs through testing/wire_capture.mjs --site (lane host6,
+//! 2026-11-28): a typed navigation, an iframe, a stylesheet, parser-inserted and `crossorigin` scripts, images,
+//! a preloaded font, and `fetch()` GETs and POSTs.
+//!
+//! Named residual. Not covered: the position of a page's own fields among the client hints, which Chromium
+//! takes from a hash map's iteration (`content-type` stood before `user-agent` on a POST, `x-a` after it on a
+//! PUT); priorities other than each destination's measured default (an async script, an in-viewport image, a
+//! beacon); a navigation with a body; a worker's list, which carries no client hints. Next diff: those rows
+//! measured and stated here. Their absence shows as testing/wire_native.mjs's comparison differing from Chrome
+//! on one of those requests.
+
+use crate::request_referrer::url_potentially_trustworthy;
+
+pub const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
+const SEC_CH_UA: &str = "\"Chromium\";v=\"155\", \"Not(A:Brand\";v=\"24\"";
+const SEC_CH_UA_MOBILE: &str = "?0";
+const SEC_CH_UA_PLATFORM: &str = "\"Linux\"";
+const ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
+/// The content codings the network process decodes.
+pub const ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
+const ACCEPT_DOCUMENT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,\
+                               image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
+
+/// Fetch §4.1 Main fetch's `Accept` value for a destination: Chrome's where measured (document, frame, iframe,
+/// image, style; `*/*` for script, font and the empty destination), the standard's switch otherwise.
+fn accept(destination: &str) -> &'static str {
+    match destination {
+        "document" | "frame" | "iframe" => ACCEPT_DOCUMENT,
+        "image" => "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "style" => "text/css,*/*;q=0.1",
+        "json" => "application/json,*/*;q=0.5",
+        "text" => "text/plain,*/*;q=0.5",
+        _ => "*/*",
+    }
+}
+
+/// RFC 9218 §4 the `Priority` field and the HTTP/2 stream weight (RFC 9113 §5.3.2) Chromium derives from one
+/// request priority: highest is u=0 and 256, medium u=1 and 220, low u=2 and 183. `i` is incremental delivery.
+fn priority(destination: &str) -> (&'static str, u16) {
+    match destination {
+        "document" | "frame" | "iframe" => ("u=0, i", 256),
+        "style" => ("u=0", 256),
+        "script" | "font" => ("u=1", 220),
+        "image" => ("u=2, i", 183),
+        _ => ("u=1, i", 220),
+    }
+}
+
+/// What one request's list is composed from. Every field the zone computed is already its final value;
+/// `page_headers` are the page's own, none of them a forbidden request-header.
+pub struct Composition<'a> {
+    pub url: &'a str,
+    pub destination: &'a str,
+    /// A navigation request (Fetch §2.2.5 Requests: its destination is document, embed, frame, iframe or
+    /// object).
+    pub navigation: bool,
+    pub page_headers: &'a [(Vec<u8>, Vec<u8>)],
+    pub body_length: Option<usize>,
+    pub origin: Option<&'a str>,
+    /// Fetch Metadata's fields by their names, as fetch_metadata::metadata_fields answers them.
+    pub fetch_metadata: &'a [(&'static str, String)],
+    pub referer: Option<&'a str>,
+    pub cookie: Option<&'a [u8]>,
+}
+
+pub struct Composed {
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub priority_weight: u16,
+}
+
+pub fn compose(c: &Composition<'_>) -> Composed {
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut put = |n: &str, v: &[u8]| out.push((n.as_bytes().to_vec(), v.to_vec()));
+    let page_has = |n: &str| {
+        c.page_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case(n.as_bytes()))
+    };
+    let metadata = |n: &str| {
+        c.fetch_metadata
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(n))
+            .map(|(_, v)| v.as_bytes())
+    };
+    // User-Agent Client Hints are sent over a secure transport only.
+    let hints = url_potentially_trustworthy(c.url);
+    let accept = accept(c.destination);
+    let (urgency, weight) = priority(c.destination);
+    let page = |put: &mut dyn FnMut(&str, &[u8])| {
+        for (n, v) in c.page_headers {
+            put(&String::from_utf8_lossy(&n.to_ascii_lowercase()), v);
+        }
+    };
+    if c.navigation {
+        if hints {
+            put("sec-ch-ua", SEC_CH_UA.as_bytes());
+            put("sec-ch-ua-mobile", SEC_CH_UA_MOBILE.as_bytes());
+            put("sec-ch-ua-platform", SEC_CH_UA_PLATFORM.as_bytes());
+        }
+        put("accept-language", ACCEPT_LANGUAGE.as_bytes());
+        put("upgrade-insecure-requests", b"1");
+        put("user-agent", USER_AGENT.as_bytes());
+        if let Some(o) = c.origin {
+            put("origin", o.as_bytes());
+        }
+        page(&mut put);
+        if !page_has("accept") {
+            put("accept", accept.as_bytes());
+        }
+    } else {
+        if let Some(n) = c.body_length {
+            put("content-length", n.to_string().as_bytes());
+        }
+        let fetch = c.destination.is_empty();
+        if let (Some(o), false) = (c.origin, fetch) {
+            put("origin", o.as_bytes());
+        }
+        if hints {
+            put("sec-ch-ua-platform", SEC_CH_UA_PLATFORM.as_bytes());
+        }
+        if !page_has("accept-language") {
+            put("accept-language", ACCEPT_LANGUAGE.as_bytes());
+        }
+        if hints {
+            put("sec-ch-ua", SEC_CH_UA.as_bytes());
+        }
+        page(&mut put);
+        put("user-agent", USER_AGENT.as_bytes());
+        if hints {
+            put("sec-ch-ua-mobile", SEC_CH_UA_MOBILE.as_bytes());
+        }
+        if !page_has("accept") {
+            put("accept", accept.as_bytes());
+        }
+        if let (Some(o), true) = (c.origin, fetch) {
+            put("origin", o.as_bytes());
+        }
+    }
+    for n in [
+        "Sec-Fetch-Site",
+        "Sec-Fetch-Mode",
+        "Sec-Fetch-User",
+        "Sec-Fetch-Dest",
+    ] {
+        if let Some(v) = metadata(n) {
+            put(&n.to_ascii_lowercase(), v);
+        }
+    }
+    if let Some(r) = c.referer {
+        put("referer", r.as_bytes());
+    }
+    put("accept-encoding", ACCEPT_ENCODING.as_bytes());
+    if let Some(k) = c.cookie {
+        put("cookie", k);
+    }
+    put("priority", urgency.as_bytes());
+    Composed {
+        headers: out,
+        priority_weight: weight,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(c: &Composed) -> Vec<String> {
+        c.headers
+            .iter()
+            .map(|(n, _)| String::from_utf8_lossy(n).into_owned())
+            .collect()
+    }
+
+    /// The typed navigation and the parser-inserted script of the capture, field for field in order.
+    #[test]
+    fn measured_orders() {
+        let md = [
+            ("Sec-Fetch-Dest", "document".to_owned()),
+            ("Sec-Fetch-Mode", "navigate".to_owned()),
+            ("Sec-Fetch-Site", "none".to_owned()),
+            ("Sec-Fetch-User", "?1".to_owned()),
+        ];
+        let nav = compose(&Composition {
+            url: "https://wire.test:48491/",
+            destination: "document",
+            navigation: true,
+            page_headers: &[],
+            body_length: None,
+            origin: None,
+            fetch_metadata: &md,
+            referer: None,
+            cookie: None,
+        });
+        assert_eq!(
+            names(&nav).join(","),
+            "sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,accept-language,upgrade-insecure-requests,user-agent,\
+             accept,sec-fetch-site,sec-fetch-mode,sec-fetch-user,sec-fetch-dest,accept-encoding,priority"
+        );
+        assert_eq!(nav.priority_weight, 256);
+        let md = [
+            ("Sec-Fetch-Dest", "script".to_owned()),
+            ("Sec-Fetch-Mode", "no-cors".to_owned()),
+            ("Sec-Fetch-Site", "same-origin".to_owned()),
+        ];
+        let script = compose(&Composition {
+            url: "https://wire.test:48491/a.js",
+            destination: "script",
+            navigation: false,
+            page_headers: &[],
+            body_length: None,
+            origin: None,
+            fetch_metadata: &md,
+            referer: Some("https://wire.test:48491/"),
+            cookie: None,
+        });
+        assert_eq!(
+            names(&script).join(","),
+            "sec-ch-ua-platform,accept-language,sec-ch-ua,user-agent,sec-ch-ua-mobile,accept,sec-fetch-site,\
+             sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,priority"
+        );
+        assert_eq!(script.priority_weight, 220);
+    }
+}

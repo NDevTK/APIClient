@@ -1,6 +1,7 @@
 //! RFC 6265bis-22 Cookies: HTTP State Management Mechanism, §5 "User Agent Requirements": the trusted zone's
-//! cookie store. The zone keeps one `Jar` per top-level site (the egress partition); the engine is handed only
-//! a document's non-HTTP retrieval from it, and a forced world's cookies stay in that flow's delta.
+//! cookie store. The zone keeps one `Jar`, as the followed Chromium keeps one store, so a cross-site request
+//! carries the cookies Chrome's defaults send; whether a forced or tool-composed request may carry them at all
+//! is the egress decision's credential-state signal.
 //!
 //! Every host this crate is handed is canonical (§5.1.2 Canonicalized Host Names, which the zone's URL parser
 //! has run), and the clock is the caller's, in seconds since the epoch, so a re-execution answers it from its
@@ -322,6 +323,66 @@ impl Jar {
 
     /// §5.8.3 Retrieval Algorithm: the cookie-string for `uri`, empty when no cookie is retrieved.
     pub fn cookie_string(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) -> Vec<u8> {
+        let list = self.retrieve(uri, retrieval, now);
+        // Step 6.
+        let mut out = Vec::new();
+        for (i, c) in list.iter().enumerate() {
+            if i > 0 {
+                out.extend_from_slice(b"; ");
+            }
+            if !c.name.is_empty() {
+                out.extend_from_slice(&c.name);
+                out.push(b'=');
+            }
+            out.extend_from_slice(&c.value);
+        }
+        out
+    }
+
+    /// What a document at `uri` may see of the store: each cookie §5.8.2's non-HTTP retrieval answers, as a
+    /// set-cookie-string (§4.1.1 Syntax) that stores that same cookie when §5.7 receives it from `uri`, so an
+    /// engine instance's own store is filled with the document-visible view and never an HttpOnly cookie.
+    pub fn document_view(&mut self, uri: Uri<'_>, same_site: bool, now: i64) -> Vec<Vec<u8>> {
+        let list = self.retrieve(uri, Retrieval::NonHttp { same_site }, now);
+        list.iter()
+            .map(|c| {
+                debug_assert!(
+                    !c.http_only,
+                    "a non-HTTP retrieval answered an HttpOnly cookie"
+                );
+                let mut s = Vec::new();
+                if !c.name.is_empty() {
+                    s.extend_from_slice(&c.name);
+                    s.push(b'=');
+                }
+                s.extend_from_slice(&c.value);
+                s.extend_from_slice(b"; Path=");
+                s.extend_from_slice(&c.path);
+                if !c.host_only {
+                    s.extend_from_slice(b"; Domain=");
+                    s.extend_from_slice(&c.domain);
+                }
+                if c.expiry != i64::MAX {
+                    s.extend_from_slice(
+                        format!("; Max-Age={}", (c.expiry - now).max(0)).as_bytes(),
+                    );
+                }
+                if c.secure_only {
+                    s.extend_from_slice(b"; Secure");
+                }
+                match c.same_site {
+                    SameSite::Default => {}
+                    SameSite::None => s.extend_from_slice(b"; SameSite=None"),
+                    SameSite::Strict => s.extend_from_slice(b"; SameSite=Strict"),
+                    SameSite::Lax => s.extend_from_slice(b"; SameSite=Lax"),
+                }
+                s
+            })
+            .collect()
+    }
+
+    /// §5.8.3 steps 1 to 4: the cookies `uri` retrieves, in the order step 4 sorts them.
+    fn retrieve(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) -> Vec<&Cookie> {
         self.evict_expired(now);
         let host = uri.host.text();
         let host_name = matches!(uri.host, Host::Domain(_));
@@ -371,18 +432,54 @@ impl Jar {
                 .cmp(&a.path.len())
                 .then(a.creation.cmp(&b.creation))
         });
-        // Step 6.
-        let mut out = Vec::new();
-        for (i, c) in list.iter().enumerate() {
-            if i > 0 {
-                out.extend_from_slice(b"; ");
-            }
-            if !c.name.is_empty() {
-                out.extend_from_slice(&c.name);
-                out.push(b'=');
-            }
-            out.extend_from_slice(&c.value);
+        list
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    /// The document-visible view holds no HttpOnly cookie, and each string stores its cookie again.
+    #[test]
+    fn document_view_round_trips() {
+        let uri = Uri {
+            host: Host::Domain("www.a.test"),
+            path: "/p/q",
+            secure: true,
+        };
+        let http = Source::Http {
+            same_site: true,
+            top_level_navigation: true,
+        };
+        let mut jar = Jar::new();
+        for f in [
+            "h=1; HttpOnly",
+            "v=2; Domain=a.test; Path=/; Max-Age=60; Secure; SameSite=Lax",
+            "s=3",
+        ] {
+            jar.receive(uri, f.as_bytes(), http, 1000).unwrap();
         }
-        out
+        let view = jar.document_view(uri, true, 1000);
+        let text: Vec<String> = view
+            .iter()
+            .map(|v| String::from_utf8_lossy(v).into_owned())
+            .collect();
+        assert_eq!(
+            text,
+            [
+                "s=3; Path=/p",
+                "v=2; Path=/; Domain=a.test; Max-Age=60; Secure; SameSite=Lax"
+            ]
+        );
+        let mut again = Jar::new();
+        for v in &view {
+            again.receive(uri, v, http, 1000).unwrap();
+        }
+        let r = Retrieval::NonHttp { same_site: true };
+        assert_eq!(
+            again.cookie_string(uri, r, 1000),
+            jar.cookie_string(uri, r, 1000)
+        );
     }
 }

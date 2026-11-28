@@ -1,13 +1,19 @@
 //! The native host's first member: one engine instance of the shipped WASM build, in its own sandboxed engine
-//! process, seated at one document and stepped until its frontier is done, its result document printed as
-//! `@RESULT <json>`. The same binary is the engine process when started with `--type=engine`.
+//! process, seated at one document and stepped until its frontier is done, every request it is owed paid through
+//! the zone, its result document printed as `@RESULT <json>`. The same binary is the engine process when started
+//! with `--type=engine`.
 //!
 //!   apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem>
-//!                  --store <object store> < one `document` record
+//!                  --store <object store> (--seed <url> | < one `document` record)
 //!
-//! The record is test_forced.c's `--abi` document record (engine/top_level_facts.mjs's documentRecord composes
-//! it), so the native engine build and this host are seated from one statement of the document and its facts,
-//! and their answers are compared over identical inputs. Fields are tab-separated; bytes cross base64'd.
+//! With `--seed`, the zone navigates to the address a person named, as a browser loads a typed address, and seats
+//! the document its reply is. Otherwise the record is test_forced.c's `--abi` document record
+//! (engine/top_level_facts.mjs's documentRecord composes it), so the native engine build and this host are
+//! seated from one statement of the document and its facts. Fields are tab-separated; bytes cross base64'd.
+
+mod fetch;
+mod notice;
+mod pay;
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -21,6 +27,9 @@ use apiclient_engine::engine_process;
 use apiclient_engine::module_cache;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::NetProcess;
+use sha2::{Digest, Sha256};
+
+use fetch::DocumentRecord;
 
 fn read_record() -> Vec<u8> {
     let mut line = Vec::new();
@@ -69,8 +78,48 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// The test_forced.c abi_main order: init, load to completion, the peer reference and arrival, begin.
-fn seat(inst: &mut EngineProcess, rec: &[u8]) -> Result<(), EngineFailure> {
+/// The test_forced.c abi_main order (init, load to completion, the peer reference and arrival, begin), with the
+/// zone's statements the extension's bridge makes in that window: the agent's cookies, the attacker's site and
+/// the module's digest.
+fn seat_document(
+    inst: &mut EngineProcess,
+    html: &[u8],
+    facts: &InitFacts<'_>,
+    referenced: bool,
+    arrival: &[u8],
+    cookies: Option<&[u8]>,
+    digest: &[u8],
+) -> Result<(), EngineFailure> {
+    let r = inst.qjs_init(html, facts)?;
+    refuse_unless(r == 0, format!("qjs_init refused the document ({r})"))?;
+    let r = loop {
+        let r = inst.qjs_load()?;
+        if r != 1 {
+            break r;
+        }
+    };
+    refuse_unless(
+        r == 0,
+        format!("qjs_load answered {r}, neither 1 (more) nor 0 (installed)"),
+    )?;
+    if let Some(pairs) = cookies {
+        inst.qjs_receive_cookies(pairs)?;
+    }
+    inst.qjs_set_referenced(referenced)?;
+    inst.qjs_set_arrival(arrival)?;
+    // extension/lib/attacker-site.js's site for an engine where the person configured none: RFC 2606's
+    // `attacker.test`, which no victim lists and no server answers.
+    inst.qjs_set_attacker_site(b"attacker.test")?;
+    inst.qjs_set_binary_digest(digest)?;
+    inst.qjs_begin(b"", b"")
+}
+
+/// A record's document, seated; answers the zone's record of it, which a record states as a person's own.
+fn seat(
+    inst: &mut EngineProcess,
+    rec: &[u8],
+    digest: &[u8],
+) -> Result<DocumentRecord, EngineFailure> {
     let mut p = Fields { rest: Some(rec) };
     assert!(
         p.take("verb") == b"document",
@@ -117,21 +166,72 @@ fn seat(inst: &mut EngineProcess, rec: &[u8]) -> Result<(), EngineFailure> {
         "the peer reference `{}` is neither 0 nor 1",
         String::from_utf8_lossy(referenced)
     );
-    let r = inst.qjs_init(&html, &facts)?;
-    refuse_unless(r == 0, format!("qjs_init refused the document ({r})"))?;
-    let r = loop {
-        let r = inst.qjs_load()?;
-        if r != 1 {
-            break r;
-        }
-    };
-    refuse_unless(
-        r == 0,
-        format!("qjs_load answered {r}, neither 1 (more) nor 0 (installed)"),
+    seat_document(
+        inst,
+        &html,
+        &facts,
+        referenced == b"1",
+        arrival,
+        None,
+        digest,
     )?;
-    inst.qjs_set_referenced(referenced == b"1")?;
-    inst.qjs_set_arrival(arrival)?;
-    inst.qjs_begin(b"", b"")
+    Ok(pay::observed_record(
+        &String::from_utf8_lossy(doc_id),
+        &String::from_utf8_lossy(url),
+    )
+    .unwrap_or_else(|why| panic!("the document record's address is not a URL: {why}")))
+}
+
+/// The document a person named at `seed`: the zone navigates to it (HTML §7.4.2.2 Beginning navigation, a
+/// typed address: no initiator, user-activated) and seats the reply at its response URL (the last of its URL
+/// list), its agent's cookie store holding the zone's document-visible view for that URL (main.c's
+/// qjs_receive_cookies). A top-level document a person names has the facts engine/top_level_facts.mjs states
+/// for one: nothing inherited, no parent, opener or container, the empty creation sandboxing flag set, no peer
+/// reference, and the arrival `observed,undriven,unpinned`. The seed's own load failing ends the session with
+/// no result, since there is no document.
+fn seed(
+    inst: &mut EngineProcess,
+    net: &mut NetProcess,
+    zone: &mut fetch::ZoneFetch,
+    seed: &str,
+    digest: &[u8],
+) -> Result<DocumentRecord, EngineFailure> {
+    let doc = pay::navigate_seed(net, zone, seed).unwrap_or_else(|why| {
+        eprintln!("[host] the session ended: {why}");
+        std::process::exit(1);
+    });
+    let url = doc.url.as_bytes();
+    let facts = InitFacts {
+        url,
+        doc_id: doc.name.as_bytes(),
+        headers: &doc.header_block,
+        top_level_url: url,
+        inherited_csp: b"",
+        inherited_csp_report_only: b"",
+        inherited_csp_self_origin: b"",
+        inherited_coep: b"unsafe-none",
+        inherited_coep_endpoint: b"",
+        inherited_coep_report_only: b"unsafe-none",
+        inherited_coep_report_only_endpoint: b"",
+        inherited_referrer_policy: b"strict-origin-when-cross-origin",
+        parent_navigable: b"u",
+        opener_navigable: b"N",
+        container_policy: b"null",
+        ancestor_origins: b"none",
+        frame_owner: b"-,-",
+        creation_sandbox_flags: b"none",
+    };
+    let cookies = zone.document_view_pairs(&doc.url);
+    seat_document(
+        inst,
+        &doc.body,
+        &facts,
+        false,
+        b"observed,undriven,unpinned",
+        Some(cookies.as_bytes()),
+        digest,
+    )?;
+    Ok(doc.record)
 }
 
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
@@ -139,18 +239,28 @@ fn refuse_unless(ok: bool, why: String) -> Result<(), EngineFailure> {
     if ok { Ok(()) } else { Err(EngineFailure(why)) }
 }
 
-/// Steps the frontier until it is done or stalls unpaid. This member pays no request yet (`_net` is the send it
-/// will pay through) and has no peer: a request the frontier owes or a cross-instance notice is a capability
-/// this host does not have yet.
-fn run(inst: &mut EngineProcess, _net: &mut NetProcess) -> Result<(), EngineFailure> {
+/// Steps the frontier until it is done or stalls unpaid, paying every request it lists and judging every notice
+/// it posts between steps. This member has no peer, so a cross-instance request is a capability it does not
+/// have yet.
+fn run(
+    inst: &mut EngineProcess,
+    net: &mut NetProcess,
+    zone: &mut fetch::ZoneFetch,
+    root: &DocumentRecord,
+) -> Result<(), EngineFailure> {
+    // A real page's frontier rarely drains, so the surface is printed as it grows, on extension/bridge.js's
+    // PARTIAL_MS cadence: an output cadence, which orders nothing the scheduler runs.
+    let mut last_partial = std::time::Instant::now();
     loop {
         let step = inst.qjs_step()?;
-        if !inst.qjs_host_notices()?.is_empty() {
-            dfail!(
-                "the engine posted a cross-instance notice and this host has no instance registry to route it; \
-                 build the registry that holds one instance per agent cluster"
-            );
-            return Ok(());
+        if last_partial.elapsed() >= std::time::Duration::from_millis(750) {
+            inst.qjs_emit_partial(false)?;
+            last_partial = std::time::Instant::now();
+        }
+        let notices = String::from_utf8(inst.qjs_host_notices()?)
+            .map_err(|_| EngineFailure("the engine's notices are not UTF-8".to_owned()))?;
+        for line in notices.split('\n').filter(|l| !l.is_empty()) {
+            notice::judge(zone, root, line)?;
         }
         if step == ENGINE_STEP_DONE {
             return Ok(());
@@ -159,16 +269,27 @@ fn run(inst: &mut EngineProcess, _net: &mut NetProcess) -> Result<(), EngineFail
             step == ENGINE_STEP_YIELD || step == ENGINE_STEP_STALLED,
             format!("qjs_step answered {step}"),
         )?;
-        if !inst.qjs_pending()?.is_empty() || !inst.qjs_host_requests()?.is_empty() {
-            dfail!(
-                "the frontier owes a request and this host pays none; build the payment: the zone's egress \
-                 decision over each pending request, NetProcess::send for one it allows, and qjs_provide or \
-                 qjs_decline with the answer"
-            );
+        let requests = inst.qjs_host_requests()?;
+        if !requests.is_empty() {
+            dfail!(&format!(
+                "the frontier owes a cross-document request (qjs_host_requests) and this host answers none; \
+                 build its answers: a document load through the zone's fetch, the rest through the instance \
+                 registry: {}",
+                String::from_utf8_lossy(&requests[..requests.len().min(400)])
+            ));
             return Ok(());
         }
-        if step == ENGINE_STEP_STALLED {
-            return Ok(());
+        let pending = inst.qjs_pending()?;
+        if pending.is_empty() {
+            if step == ENGINE_STEP_STALLED {
+                return Ok(());
+            }
+            continue;
+        }
+        let text = String::from_utf8(pending)
+            .map_err(|_| EngineFailure("the engine's pending list is not UTF-8".to_owned()))?;
+        for line in text.split('\n').filter(|l| !l.is_empty()) {
+            pay::pay_line(inst, net, zone, root, line)?;
         }
     }
 }
@@ -195,7 +316,7 @@ fn main() {
 
 fn host_main() -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> --store <object store> < document-record";
+    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> --store <object store> (--seed <url> | < document-record)";
     let arg = |name: &str| {
         args.windows(2)
             .find(|w| w[0] == name)
@@ -211,9 +332,24 @@ fn host_main() -> Result<(), EngineFailure> {
     // One engine process for the one agent cluster this member seats.
     let mut inst =
         EngineProcess::spawn(&module_cache::compiled(&wasm, Path::new(&arg("--store"))))?;
-    let rec = read_record();
-    seat(&mut inst, &rec)?;
-    run(&mut inst, &mut net)?;
+    // The zone's statement of which module the instance runs: SHA-256 of its bytes, lower-case hex.
+    let bytes = std::fs::read(&wasm)
+        .unwrap_or_else(|e| panic!("the engine module {wasm} could not be read: {e}"));
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    drop(bytes);
+    let mut zone = fetch::ZoneFetch::new();
+    let seeded = args
+        .windows(2)
+        .find(|w| w[0] == "--seed")
+        .map(|w| w[1].clone());
+    let root = match seeded {
+        Some(url) => seed(&mut inst, &mut net, &mut zone, &url, digest.as_bytes())?,
+        None => seat(&mut inst, &read_record(), digest.as_bytes())?,
+    };
+    run(&mut inst, &mut net, &mut zone, &root)?;
     let mut out = std::io::stdout().lock();
     let mut put = |b: &[u8]| {
         out.write_all(b)

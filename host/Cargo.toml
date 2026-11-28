@@ -27,6 +27,7 @@ libc = "0.2.191"
 sha2 = "=0.10.9"
 base64 = "0.22.1"
 url = "=2.5.8"
+serde_json = "1.0.145"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -49,7 +50,15 @@ apiclient-check.workspace = true
 apiclient-engine.workspace = true
 apiclient-sandbox.workspace = true
 apiclient-net.workspace = true
+apiclient-zone.workspace = true
 base64.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+url.workspace = true
+cookie_jar = { path = "modules/cookie_jar" }
+fetch_metadata = { path = "modules/fetch_metadata" }
+mime_sniff = { path = "modules/mime_sniff" }
+public_suffix = { path = "modules/public_suffix" }
 
 [lints]
 workspace = true

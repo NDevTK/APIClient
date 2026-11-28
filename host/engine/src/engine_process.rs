@@ -10,9 +10,9 @@ use std::sync::OnceLock;
 
 use apiclient_sandbox::{Channel, Locked, Role, lockdown};
 
-use super::abi::InitFacts;
+use super::abi::{InitFacts, RequestIdentity};
 use super::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance, Host};
-use super::protocol::{Call, Event, read_frame};
+use super::protocol::{Call, Event, IDENTITY, read_frame};
 
 /// The switch that makes the host binary an engine process (Chromium's `--type=renderer`).
 pub const SWITCH: &str = "--type=engine";
@@ -39,6 +39,18 @@ fn output(stream: u8, bytes: &[u8]) {
 
 fn record(rec: &[u8]) {
     output(2, rec);
+}
+
+fn identity(id: &[Vec<u8>; IDENTITY]) -> RequestIdentity<'_> {
+    RequestIdentity {
+        method: &id[0],
+        mode: &id[1],
+        referrer_policy: &id[2],
+        referrer: &id[3],
+        headers: &id[4],
+        body: &id[5],
+        url: &id[6],
+    }
 }
 
 fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
@@ -89,6 +101,37 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::HostNotices => Event::Bytes(inst.qjs_host_notices()),
         Call::Result => Event::Bytes(inst.qjs_result()),
         Call::ResultNext => Event::Bytes(inst.qjs_result_next()),
+        Call::SetAttackerSite(site) => {
+            inst.qjs_set_attacker_site(&site);
+            Event::Unit
+        }
+        Call::SetBinaryDigest(d) => {
+            inst.qjs_set_binary_digest(&d);
+            Event::Unit
+        }
+        Call::ReceiveCookies(pairs) => {
+            inst.qjs_receive_cookies(&pairs);
+            Event::Unit
+        }
+        Call::Request(id) => Event::Bytes(inst.qjs_request(&identity(&id))),
+        Call::Provide {
+            identity: id,
+            how,
+            reach,
+            reply,
+            body,
+        } => {
+            inst.qjs_provide(&identity(&id), &how, &reach, &reply, body.as_deref());
+            Event::Unit
+        }
+        Call::Decline { line, reason } => {
+            inst.qjs_decline(&line, &reason);
+            Event::Unit
+        }
+        Call::EmitPartial(whole) => {
+            inst.qjs_emit_partial(whole);
+            Event::Unit
+        }
         Call::Teardown => {
             inst.qjs_teardown();
             send(&Event::Unit);

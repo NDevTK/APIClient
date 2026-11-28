@@ -9,9 +9,9 @@ use std::io::Write;
 
 use apiclient_sandbox::{Channel, Exit, Role, Sandboxed, Spec};
 
-use super::abi::InitFacts;
+use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::SWITCH;
-use super::protocol::{Call, Event, MAX_FROM_ENGINE, read_frame};
+use super::protocol::{Call, Event, IDENTITY, MAX_FROM_ENGINE, read_frame};
 
 /// Why an engine process can answer nothing more: it broke the protocol or ended. The process is gone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,6 +191,50 @@ impl EngineProcess {
         self.bytes_call(Call::HostNotices)
     }
 
+    pub fn qjs_set_attacker_site(&mut self, site: &[u8]) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetAttackerSite(site.to_vec()))
+    }
+
+    pub fn qjs_set_binary_digest(&mut self, digest: &[u8]) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetBinaryDigest(digest.to_vec()))
+    }
+
+    pub fn qjs_receive_cookies(&mut self, pairs_json: &[u8]) -> Result<(), EngineFailure> {
+        self.unit_call(Call::ReceiveCookies(pairs_json.to_vec()))
+    }
+
+    pub fn qjs_request(&mut self, id: &RequestIdentity<'_>) -> Result<Vec<u8>, EngineFailure> {
+        self.bytes_call(Call::Request(owned(id)))
+    }
+
+    pub fn qjs_provide(
+        &mut self,
+        id: &RequestIdentity<'_>,
+        how: &[u8],
+        reach: &[u8],
+        reply: &[u8],
+        body: Option<&[u8]>,
+    ) -> Result<(), EngineFailure> {
+        self.unit_call(Call::Provide {
+            identity: owned(id),
+            how: how.to_vec(),
+            reach: reach.to_vec(),
+            reply: reply.to_vec(),
+            body: body.map(<[u8]>::to_vec),
+        })
+    }
+
+    pub fn qjs_decline(&mut self, line: &[u8], reason: &[u8]) -> Result<(), EngineFailure> {
+        self.unit_call(Call::Decline {
+            line: line.to_vec(),
+            reason: reason.to_vec(),
+        })
+    }
+
+    pub fn qjs_emit_partial(&mut self, whole: bool) -> Result<(), EngineFailure> {
+        self.unit_call(Call::EmitPartial(whole))
+    }
+
     pub fn qjs_result(&mut self) -> Result<Vec<u8>, EngineFailure> {
         self.bytes_call(Call::Result)
     }
@@ -237,4 +281,16 @@ fn relay(stream: u8, bytes: &[u8]) {
         o.write_all(bytes).and_then(|()| o.flush())
     };
     r.unwrap_or_else(|e| panic!("the zone could not write an engine process's output: {e}"));
+}
+
+fn owned(id: &RequestIdentity<'_>) -> [Vec<u8>; IDENTITY] {
+    [
+        id.method.to_vec(),
+        id.mode.to_vec(),
+        id.referrer_policy.to_vec(),
+        id.referrer.to_vec(),
+        id.headers.to_vec(),
+        id.body.to_vec(),
+        id.url.to_vec(),
+    ]
 }
