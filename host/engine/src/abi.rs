@@ -1,0 +1,219 @@
+//! The production ABI (engine/host/qjs_abi.h) as the host calls it. `EXPORTS` spells the wasm type of every
+//! export the host drives, each read off the header's prototype (a pointer is an i64 guest address under
+//! Memory64, an `int` or `unsigned` an i32); the instance's exports are resolved against it once, when the
+//! instance is created, so a prototype that changed in the header and not here refuses the instance before any
+//! call. A string argument is placed in the instance's malloc for the call and freed after it unless the entry
+//! keeps it, which extension/mojom.js's `retained` declarations state per parameter; a returned string is copied
+//! out, and is the caller's.
+
+use std::collections::HashMap;
+
+use wasmtime::{Func, Instance, Store, Val};
+
+use super::instance::{EngineInstance, guest_address, spell, to_guest_i64};
+
+/// Every export the host calls, with its type.
+pub const EXPORTS: &[(&str, &str)] = &[
+    ("__wasm_call_ctors", "()"),
+    ("malloc", "i64(i64)"),
+    ("free", "(i64)"),
+    (
+        "qjs_init",
+        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
+    ),
+    ("qjs_load", "i32()"),
+    ("qjs_set_referenced", "(i32)"),
+    ("qjs_set_arrival", "(i64)"),
+    ("qjs_begin", "(i64,i64)"),
+    ("qjs_step", "i32()"),
+    ("qjs_pending", "i64()"),
+    ("qjs_host_requests", "i64()"),
+    ("qjs_host_notices", "i64()"),
+    ("qjs_result", "i64()"),
+    ("qjs_result_next", "i64()"),
+    ("qjs_teardown", "()"),
+];
+
+pub struct ExportTable {
+    funcs: HashMap<&'static str, Func>,
+}
+
+impl ExportTable {
+    pub fn resolve(
+        instance: &Instance,
+        store: &mut Store<()>,
+        table: &[(&'static str, &'static str)],
+    ) -> ExportTable {
+        let mut funcs = HashMap::new();
+        for &(name, sig) in table {
+            let f = instance
+                .get_func(&mut *store, name)
+                .unwrap_or_else(|| panic!("the engine module exports no function `{name}`"));
+            let have = spell(&f.ty(&*store));
+            assert!(
+                have == sig,
+                "the engine export `{name}` is {have} and this host calls it as {sig}; qjs_abi.h's prototype and the host disagree"
+            );
+            assert!(
+                funcs.insert(name, f).is_none(),
+                "the export `{name}` is listed twice"
+            );
+        }
+        ExportTable { funcs }
+    }
+
+    pub fn get(&self, name: &str) -> Func {
+        *self.funcs.get(name).unwrap_or_else(|| {
+            panic!("the host called `{name}`, which its export table does not list")
+        })
+    }
+}
+
+/// qjs_step's answers (engine/solver/step_answer.h).
+pub const ENGINE_STEP_DONE: i32 = 0;
+pub const ENGINE_STEP_YIELD: i32 = 2;
+pub const ENGINE_STEP_STALLED: i32 = 3;
+
+fn i32_of(v: &Val) -> i32 {
+    match v {
+        Val::I32(x) => *x,
+        other => panic!("an export answered {other:?} where its checked type is i32"),
+    }
+}
+
+/// The operands of qjs_init after the document and its length, in the header's order.
+pub struct InitFacts<'a> {
+    pub url: &'a [u8],
+    pub doc_id: &'a [u8],
+    pub headers: &'a [u8],
+    pub top_level_url: &'a [u8],
+    pub inherited_csp: &'a [u8],
+    pub inherited_csp_report_only: &'a [u8],
+    pub inherited_csp_self_origin: &'a [u8],
+    pub inherited_coep: &'a [u8],
+    pub inherited_coep_endpoint: &'a [u8],
+    pub inherited_coep_report_only: &'a [u8],
+    pub inherited_coep_report_only_endpoint: &'a [u8],
+    pub inherited_referrer_policy: &'a [u8],
+    pub parent_navigable: &'a [u8],
+    pub opener_navigable: &'a [u8],
+    pub container_policy: &'a [u8],
+    pub ancestor_origins: &'a [u8],
+    pub frame_owner: &'a [u8],
+    pub creation_sandbox_flags: &'a [u8],
+}
+
+impl EngineInstance {
+    /// A C string operand: the bytes placed with their NUL. A NUL inside them would end the string early, so a
+    /// caller passing one is refused.
+    fn str_arg(&mut self, s: &[u8]) -> Val {
+        assert!(
+            !s.contains(&0),
+            "an ABI string operand holds a NUL, which would end it early"
+        );
+        Val::I64(to_guest_i64(self.place(s)))
+    }
+
+    fn release_args(&mut self, args: &[Val]) {
+        for a in args {
+            self.release(guest_address(a));
+        }
+    }
+
+    fn string_entry(&mut self, name: &str) -> Vec<u8> {
+        let mut r = [Val::I64(0)];
+        self.call(name, &[], &mut r);
+        self.string(guest_address(&r[0]))
+    }
+
+    /// qjs_init. The document is retained (mojom.js DOCUMENT: the engine keeps the block for the instance's
+    /// lifetime); every other operand is copied or consumed within the call.
+    pub fn qjs_init(&mut self, html: &[u8], f: &InitFacts<'_>) -> i32 {
+        let len = u32::try_from(html.len())
+            .expect("the document is longer than qjs_init's length parameter names");
+        let doc = Val::I64(to_guest_i64(self.place(html)));
+        let operands = [
+            f.url,
+            f.doc_id,
+            f.headers,
+            f.top_level_url,
+            f.inherited_csp,
+            f.inherited_csp_report_only,
+            f.inherited_csp_self_origin,
+            f.inherited_coep,
+            f.inherited_coep_endpoint,
+            f.inherited_coep_report_only,
+            f.inherited_coep_report_only_endpoint,
+            f.inherited_referrer_policy,
+            f.parent_navigable,
+            f.opener_navigable,
+            f.container_policy,
+            f.ancestor_origins,
+            f.frame_owner,
+            f.creation_sandbox_flags,
+        ];
+        let strings: Vec<Val> = operands.iter().map(|s| self.str_arg(s)).collect();
+        let mut args = vec![doc, Val::I32(len as i32)];
+        args.extend_from_slice(&strings);
+        let mut r = [Val::I32(0)];
+        self.call("qjs_init", &args, &mut r);
+        self.release_args(&strings);
+        i32_of(&r[0])
+    }
+
+    pub fn qjs_load(&mut self) -> i32 {
+        let mut r = [Val::I32(0)];
+        self.call("qjs_load", &[], &mut r);
+        i32_of(&r[0])
+    }
+
+    pub fn qjs_set_referenced(&mut self, referenced: bool) {
+        self.call(
+            "qjs_set_referenced",
+            &[Val::I32(i32::from(referenced))],
+            &mut [],
+        );
+    }
+
+    pub fn qjs_set_arrival(&mut self, arrival: &[u8]) {
+        let a = [self.str_arg(arrival)];
+        self.call("qjs_set_arrival", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    pub fn qjs_begin(&mut self, recipes: &[u8], writer: &[u8]) {
+        let a = [self.str_arg(recipes), self.str_arg(writer)];
+        self.call("qjs_begin", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    pub fn qjs_step(&mut self) -> i32 {
+        let mut r = [Val::I32(0)];
+        self.call("qjs_step", &[], &mut r);
+        i32_of(&r[0])
+    }
+
+    pub fn qjs_pending(&mut self) -> Vec<u8> {
+        self.string_entry("qjs_pending")
+    }
+
+    pub fn qjs_host_requests(&mut self) -> Vec<u8> {
+        self.string_entry("qjs_host_requests")
+    }
+
+    pub fn qjs_host_notices(&mut self) -> Vec<u8> {
+        self.string_entry("qjs_host_notices")
+    }
+
+    pub fn qjs_result(&mut self) -> Vec<u8> {
+        self.string_entry("qjs_result")
+    }
+
+    pub fn qjs_result_next(&mut self) -> Vec<u8> {
+        self.string_entry("qjs_result_next")
+    }
+
+    pub fn qjs_teardown(&mut self) {
+        self.call("qjs_teardown", &[], &mut []);
+    }
+}

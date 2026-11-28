@@ -392,3 +392,7 @@ base/
 # an armed positive control at 41, and that 0 meant NOTHING HAS WRITTEN THIS FILE FOR MONTHS while reading
 # exactly like THE SUBJECT NEVER MADE THE REQUEST. A committed log is evidence written once and read as live.
 testing/fixtures_access.*.log
+
+# cargo builds the native host (host/) into CARGO_TARGET_DIR, which engine/native_host.mjs sets outside the tree;
+# a bare `cargo build` in host/ writes here.
+/host/target/

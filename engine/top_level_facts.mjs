@@ -209,7 +209,7 @@ export function topLevelFactFields(url, creationSandboxFlags) {
    facts above for an empty creation sandboxing flag set, the peer reference `0` (no other agent holds a
    WindowProxy for it) and the arrival word solver/engine.h's engine_arrival_of_token CHECKs, `observed,undriven,
    unpinned` (a seed: observed, not driven, not pinned). test_forced.c's abi_main and the native host's
-   host/main.c both read it, so both are seated from this one statement. */
+   host/src/main.rs both read it, so both are seated from this one statement. */
 export function documentRecord(url, docName, headers, bytes) {
   return ['document', url, docName, Buffer.from(headers).toString('base64'), Buffer.from(bytes).toString('base64'),
           ...topLevelFactFields(url, 'none'), '0', 'observed,undriven,unpinned'].join('\t');

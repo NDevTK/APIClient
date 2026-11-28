@@ -3495,7 +3495,7 @@ function classifyAnchor(toks) {
  * second copy, and the copy that drifts is the one nobody runs against reality. `AUDITED_EXT` keeps its single reader in `walk`; the delta asks the function
  * that owns the population. RETIREMENT: this record goes when a second selector can no longer be written —
  * while `walk` and `defaultTargets` are the only things that decide, a reader can still add one back. */
-const AUDITED_EXT = /\.(c|h|md|js|mjs|html)$/;
+const AUDITED_EXT = /\.(c|h|rs|md|js|mjs|html)$/;
 
 function walk(dir, out = []) {
   /* THE CHECKOUT IS SHARED AND EDITED UNDER THIS WALK. An editor's temporary file appears between the readdir
@@ -3608,6 +3608,8 @@ function proseSpans(src, path) {
    * literals of one expression, and what joins two of those is `LITERAL_JOINT`'s to say — one constant, read
    * by every walk of that adjacency. This branch owns only what prose IS. */
   const js = !!path && /\.(js|mjs)$/i.test(path);
+  /* A Rust apostrophe is as often a lifetime as a character literal, and neither holds prose. */
+  const rs = !!path && /\.rs$/i.test(path);
   const spans = [];
   const n = src.length;
   for (let i = 0; i < n; ) {
@@ -3620,7 +3622,7 @@ function proseSpans(src, path) {
       spans.push([i + 2, e, "c"]); i = e;
     } else if (js && c === "`") {
       i = scanTemplate(src, i, spans);
-    } else if (c === '"' || c === "'") {
+    } else if (c === '"' || (c === "'" && !rs)) {
       let j = i + 1;
       while (j < n && src[j] !== c) { if (src[j] === "\\") j++; if (src[j] === "\n") break; j++; }
       spans.push([i + 1, Math.min(j, n), "s"]); i = j + 1;
@@ -5317,7 +5319,8 @@ function defaultTargets(notify = () => {}) {
    * §4.4` ends one line and `API base URL was the bare origin` begins the next, so an exact-string grep
    * cannot see it and a prose scan that reads a comment as one unit can. That is the argument for the tool
    * over the grep, made by the case that had been offered as the argument against it. */
-  for (const dir of ["extension"]) {
+  /* And the native host, which is the trusted zone's own code (the Rust crate at host/). */
+  for (const dir of ["extension", "host"]) {
     const p = join(ROOT, dir);
     if (existsSync(p)) out.push(...walk(p));
   }

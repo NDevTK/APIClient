@@ -1,0 +1,85 @@
+//! engine/host/check.h's regimes in Rust. `debug_assert!` is DCHECK: armed in the host-dev profile, compiled
+//! out in release. `assert!`, `panic!` and `expect` are CHECK: always fatal, and with `panic = "abort"` the
+//! process ends at the violated invariant. `dfail!` is DFAIL: fatal in dev, and in release it records its site
+//! as reached and continues on the code beneath it. Every record is one JSON line written with one write(2),
+//! the shape check.h's emitter writes, so a reader of the host's stderr parses the host and the engine alike.
+
+use std::io::Write;
+use std::panic::PanicHookInfo;
+
+/// RFC 8259 §7 Strings: `"`, `\` and every code point below U+0020 escaped, every other character as is.
+fn json_string(out: &mut String, s: &str) {
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+}
+
+/// `<tag> {"phase":<phase>,"cond":<cond>,"at":"<file>:<line>","reason":<reason>}` and a newline.
+pub fn record(tag: &str, phase: &str, cond: &str, file: &str, line: u32, reason: &str) -> String {
+    let mut r = String::with_capacity(reason.len() + 96);
+    r.push_str(tag);
+    r.push_str(" {\"phase\":\"");
+    json_string(&mut r, phase);
+    r.push_str("\",\"cond\":\"");
+    json_string(&mut r, cond);
+    r.push_str("\",\"at\":\"");
+    json_string(&mut r, &format!("{file}:{line}"));
+    r.push_str("\",\"reason\":\"");
+    json_string(&mut r, reason);
+    r.push_str("\"}\n");
+    r
+}
+
+/// Writes `rec` to stderr in one call after flushing stdout, so the record follows every line the run printed
+/// before it. A failed write leaves nothing to report it through, so the process aborts.
+pub fn emit(rec: &str) {
+    if std::io::stdout().flush().is_err() || std::io::stderr().write_all(rec.as_bytes()).is_err() {
+        std::process::abort();
+    }
+}
+
+fn panic_record(info: &PanicHookInfo<'_>) {
+    let reason = match (
+        info.payload().downcast_ref::<&str>(),
+        info.payload().downcast_ref::<String>(),
+    ) {
+        (Some(s), _) => (*s).to_owned(),
+        (None, Some(s)) => s.clone(),
+        (None, None) => String::from("a panic with a payload that is not text"),
+    };
+    let (file, line) = info
+        .location()
+        .map_or(("unknown", 0), |l| (l.file(), l.line()));
+    emit(&record("@E", "assert", "panic", file, line, &reason));
+}
+
+/// Installs the hook that writes a panic as an `@E` record. Called first thing in every binary of the host.
+pub fn install() {
+    std::panic::set_hook(Box::new(panic_record));
+}
+
+/// Release DFAIL: one `@GAP` record per crossing, naming the construct's site and message.
+pub fn gap_reached(file: &str, line: u32, msg: &str) {
+    emit(&record("@GAP", "gap", "unreachable", file, line, msg));
+}
+
+/// DFAIL(msg): a point control should never reach, or a capability not built. Panics in the host-dev profile;
+/// in release records the site and continues on the code beneath it.
+#[macro_export]
+macro_rules! dfail {
+    ($msg:expr) => {
+        if cfg!(debug_assertions) {
+            panic!("{}", $msg);
+        } else {
+            $crate::gap_reached(file!(), line!(), $msg);
+        }
+    };
+}

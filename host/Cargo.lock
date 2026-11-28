@@ -24,10 +24,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "apiclient-wasmtime"
+name = "apiclient-check"
+version = "0.0.0"
+
+[[package]]
+name = "apiclient-engine"
 version = "0.0.0"
 dependencies = [
- "wasmtime-c-api-impl",
+ "apiclient-check",
+ "libc",
+ "wasmtime",
+]
+
+[[package]]
+name = "apiclient-host"
+version = "0.0.0"
+dependencies = [
+ "apiclient-check",
+ "apiclient-engine",
+ "base64",
 ]
 
 [[package]]
@@ -46,6 +61,12 @@ dependencies = [
  "quote",
  "syn",
 ]
+
+[[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "bitflags"
@@ -348,6 +369,10 @@ dependencies = [
  "libc",
  "windows-sys",
 ]
+
+[[package]]
+name = "fetch_metadata"
+version = "0.0.0"
 
 [[package]]
 name = "find-msvc-tools"
@@ -810,22 +835,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tracing"
-version = "0.1.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
-dependencies = [
- "pin-project-lite",
- "tracing-core",
-]
-
-[[package]]
-name = "tracing-core"
-version = "0.1.36"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
-
-[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -916,18 +925,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wasmtime-c-api-impl"
-version = "51.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3677a5297aeab2515164f0511cbbb8eb34e51f577844a5c2ee54944a42f66e91"
-dependencies = [
- "log",
- "tracing",
- "wasmtime",
- "wasmtime-internal-c-api-macros",
-]
-
-[[package]]
 name = "wasmtime-environ"
 version = "51.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -955,16 +952,6 @@ dependencies = [
  "wasmprinter",
  "wasmtime-internal-component-util",
  "wasmtime-internal-core",
-]
-
-[[package]]
-name = "wasmtime-internal-c-api-macros"
-version = "51.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22ecea484863aa395bb097864d54ee5d551e99bcc5677d7d6f33657bcd46ea33"
-dependencies = [
- "proc-macro2",
- "quote",
 ]
 
 [[package]]

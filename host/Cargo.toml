@@ -1,0 +1,64 @@
+# The native host: the trusted zone and the embedder of the shipped engine. It handles untrusted input outside any
+# sandbox, so it is memory-safe Rust; the engine stays C inside its WASM sandbox (engine/build.mjs's production
+# ABI link). One workspace, one lock, one target directory: each component is its own crate so a component's
+# oracle driver (testing/native) links that component alone, and this package is the browser process that links
+# them all. Built `--locked` by engine/native_host.mjs.
+[workspace]
+# The send (host/net) joins as "net" in the diff that adds it.
+members = ["check", "engine", "modules/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+apiclient-check = { path = "check" }
+apiclient-engine = { path = "engine" }
+# Only the features the engine module needs: the Cranelift compiler, and gc with its default collector because
+# the exception-handling proposal (the engine's setjmp lowering) is gated on it. No WASI: an engine instance
+# reaches nothing but the host ABI the engine crate defines.
+wasmtime = { version = "=51.0.0", default-features = false, features = ["runtime", "std", "cranelift", "gc", "gc-drc", "parallel-compilation"] }
+libc = "0.2.191"
+base64 = "0.22.1"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[package]
+name = "apiclient-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "apiclient-host"
+path = "src/main.rs"
+
+[dependencies]
+apiclient-check.workspace = true
+apiclient-engine.workspace = true
+base64.workspace = true
+
+[lints]
+workspace = true
+
+# A panic is a CHECK: the process ends at the violated invariant, never unwinding past it.
+[profile.release]
+panic = "abort"
+debug = "line-tables-only"
+
+# check.h's dev regime: the workspace's debug assertions (DCHECK) and overflow checks armed over release
+# codegen, its registry dependencies built as in release.
+[profile.host-dev]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+
+[profile.host-dev.package."*"]
+debug-assertions = false
+overflow-checks = false

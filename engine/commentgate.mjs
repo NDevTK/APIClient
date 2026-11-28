@@ -19,7 +19,7 @@ import { parse as babelParse } from "@babel/parser";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const LIMIT = 15;
-const SOURCE = /\.(c|h|js|mjs)$/;
+const SOURCE = /\.(c|h|rs|js|mjs)$/;
 const EXCLUDED = [/^engine\/qjs\/test262\//, /(^|\/)node_modules\//, /^engine\/\.work\//];
 
 function die(code, ...lines) { for (const l of lines) console.error(`[commentgate] ${l}`); process.exit(code); }
@@ -58,6 +58,64 @@ function cComments(src) {
       const start = line, b = i; i += 2;
       while (i < n && !(src[i] === "*" && src[i + 1] === "/")) { if (src[i] === "\n") line++; i++; }
       i += 2;
+      out.push({ start, end: line, text: src.slice(b, i) });
+      continue;
+    }
+    if (c === "/" && src[i + 1] === "/") {
+      const b = i;
+      while (i < n && src[i] !== "\n") i++;
+      const last = out[out.length - 1];
+      if (last && last.line && prevLineEnd === line - 1) { last.end = line; last.text += "\n" + src.slice(b, i); }
+      else out.push({ start: line, end: line, text: src.slice(b, i), line: true });
+      prevLineEnd = line;
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+
+/* Rust comments (The Rust Reference, chapters Comments and Tokens), skipping string, raw string and character
+   literals and telling a lifetime from a character literal. Block comments nest; consecutive `//` lines, doc
+   lines among them, form one block. */
+function rustComments(src) {
+  const out = [];
+  let i = 0, line = 1, prevLineEnd = -2;
+  const n = src.length;
+  const ident = (c) => c !== undefined && /[A-Za-z0-9_]/.test(c);
+  const skipTo = (end) => { for (; i < end; i++) if (src[i] === "\n") line++; };
+  while (i < n) {
+    const c = src[i];
+    if (c === "\n") { line++; i++; continue; }
+    const raw = /^(?:b|c)?r(#*)"/.exec(src.slice(i, i + 260));
+    if (raw && !ident(src[i - 1])) {
+      const close = '"' + raw[1];
+      const e = src.indexOf(close, i + raw[0].length);
+      skipTo(e < 0 ? n : e + close.length);
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      while (j < n && src[j] !== '"') { if (src[j] === "\\") j++; j++; }
+      skipTo(j + 1);
+      continue;
+    }
+    if (c === "'") {
+      /* A character literal is one character or one escape between quotes; anything else opens a lifetime. */
+      const m = /^'(?:\\(?:u\{[0-9A-Fa-f_]+\}|x[0-9A-Fa-f]{2}|.)|[^\\'\n])'/u.exec(src.slice(i, i + 16));
+      i += m ? m[0].length : 1;
+      continue;
+    }
+    if (c === "/" && src[i + 1] === "*") {
+      const start = line, b = i;
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (src[i] === "/" && src[i + 1] === "*") { depth++; i += 2; continue; }
+        if (src[i] === "*" && src[i + 1] === "/") { depth--; i += 2; continue; }
+        if (src[i] === "\n") line++;
+        i++;
+      }
       out.push({ start, end: line, text: src.slice(b, i) });
       continue;
     }
@@ -140,7 +198,7 @@ const files = git(["diff", "--name-only", "--diff-filter=AMR", ...range]).split(
 const untracked = head ? new Set() : new Set(git(["ls-files", "--others", "--exclude-standard"]).split("\n").filter(keep));
 for (const f of untracked) files.push(f);
 
-const commentsOf = (f, src) => (/\.(c|h)$/.test(f) ? cComments(src) : jsComments(src));
+const commentsOf = (f, src) => (/\.(c|h)$/.test(f) ? cComments(src) : /\.rs$/.test(f) ? rustComments(src) : jsComments(src));
 const baseOf = (f) => {
   try {
     return execFileSync("git", ["show", `${forkPoint}:${f}`],

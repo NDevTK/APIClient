@@ -1,0 +1,15 @@
+# The shipped engine as the host embeds it: one wasmtime instance of the production ABI link, its imports, and
+# the `qjs_*` entries the host drives.
+[package]
+name = "apiclient-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+apiclient-check.workspace = true
+wasmtime.workspace = true
+libc.workspace = true
+
+[lints]
+workspace = true
