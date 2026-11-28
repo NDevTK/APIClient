@@ -17,12 +17,22 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
     Opaque(u64),
-    Tuple { scheme: String, host: String, port: Option<u16> },
+    Tuple {
+        scheme: String,
+        host: String,
+        port: Option<u16>,
+    },
 }
 
 /// Fetch §2.2.5 "Requests": a request's mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode { SameOrigin, NoCors, Cors, Navigate, Websocket }
+pub enum Mode {
+    SameOrigin,
+    NoCors,
+    Cors,
+    Navigate,
+    Websocket,
+}
 
 impl Mode {
     fn token(self) -> &'static str {
@@ -40,9 +50,31 @@ impl Mode {
 const NAVIGATION_DESTINATIONS: [&str; 5] = ["document", "embed", "frame", "iframe", "object"];
 
 /// Fetch §2.2.5 "Requests": the destinations, the empty string included.
-const DESTINATIONS: [&str; 23] = ["", "audio", "audioworklet", "document", "embed", "font", "frame", "iframe",
-    "image", "json", "manifest", "object", "paintworklet", "report", "script", "serviceworker", "sharedworker",
-    "style", "text", "track", "video", "worker", "xslt"];
+const DESTINATIONS: [&str; 23] = [
+    "",
+    "audio",
+    "audioworklet",
+    "document",
+    "embed",
+    "font",
+    "frame",
+    "iframe",
+    "image",
+    "json",
+    "manifest",
+    "object",
+    "paintworklet",
+    "report",
+    "script",
+    "serviceworker",
+    "sharedworker",
+    "style",
+    "text",
+    "track",
+    "video",
+    "worker",
+    "xslt",
+];
 
 /// The facts of one request these algorithms read. `url_list` is the request's URL list as origins, the
 /// current URL last; `origin` is the request's origin, never "client".
@@ -59,14 +91,27 @@ pub struct Request<'a> {
 }
 
 /// HTML §7.1.1 "Origins": same origin.
-fn same_origin(a: &Origin, b: &Origin) -> bool { a == b }
+fn same_origin(a: &Origin, b: &Origin) -> bool {
+    a == b
+}
 
 /// HTML §7.1.1 "Origins": same site. Two opaque origins are same site when they are the same origin; two tuple
 /// origins when their schemes are equal and their hosts' sites (registrable domain, else the host) are equal.
 fn same_site(a: &Origin, b: &Origin, site: &dyn Fn(&str) -> Option<String>) -> bool {
     match (a, b) {
         (Origin::Opaque(x), Origin::Opaque(y)) => x == y,
-        (Origin::Tuple { scheme: sa, host: ha, .. }, Origin::Tuple { scheme: sb, host: hb, .. }) => {
+        (
+            Origin::Tuple {
+                scheme: sa,
+                host: ha,
+                ..
+            },
+            Origin::Tuple {
+                scheme: sb,
+                host: hb,
+                ..
+            },
+        ) => {
             let of = |h: &str| site(h).unwrap_or_else(|| h.to_string());
             sa == sb && of(ha) == of(hb)
         }
@@ -79,11 +124,18 @@ pub fn potentially_trustworthy(o: &Origin) -> bool {
     match o {
         Origin::Opaque(_) => false,
         Origin::Tuple { scheme, host, .. } => {
-            if scheme == "https" || scheme == "wss" || scheme == "file" { return true; }
+            if scheme == "https" || scheme == "wss" || scheme == "file" {
+                return true;
+            }
             let h = host.trim_start_matches('[').trim_end_matches(']');
-            if h == "::1" { return true; }
+            if h == "::1" {
+                return true;
+            }
             let octets: Vec<&str> = h.split('.').collect();
-            if octets.len() == 4 && octets.iter().all(|p| p.parse::<u8>().is_ok()) && octets[0] == "127" {
+            if octets.len() == 4
+                && octets.iter().all(|p| p.parse::<u8>().is_ok())
+                && octets[0] == "127"
+            {
                 return true;
             }
             h == "localhost" || h.ends_with(".localhost")
@@ -93,16 +145,27 @@ pub fn potentially_trustworthy(o: &Origin) -> bool {
 
 /// Fetch §2.2.5 "Requests": a request's redirect-taint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RedirectTaint { SameOrigin, SameSite, CrossSite }
+pub enum RedirectTaint {
+    SameOrigin,
+    SameSite,
+    CrossSite,
+}
 
 /// Fetch §2.2.5 "Requests": compute the redirect-taint of a request.
 pub fn redirect_taint(r: &Request, site: &dyn Fn(&str) -> Option<String>) -> RedirectTaint {
     let mut last: Option<&Origin> = None;
     let mut taint = RedirectTaint::SameOrigin;
     for url in r.url_list {
-        let Some(l) = last else { last = Some(url); continue };
-        if !same_site(url, l, site) && !same_site(r.origin, l, site) { return RedirectTaint::CrossSite; }
-        if !same_origin(url, l) && !same_origin(r.origin, l) { taint = RedirectTaint::SameSite; }
+        let Some(l) = last else {
+            last = Some(url);
+            continue;
+        };
+        if !same_site(url, l, site) && !same_site(r.origin, l, site) {
+            return RedirectTaint::CrossSite;
+        }
+        if !same_origin(url, l) && !same_origin(r.origin, l) {
+            taint = RedirectTaint::SameSite;
+        }
         last = Some(url);
     }
     taint
@@ -121,38 +184,67 @@ pub fn serialize_origin(o: &Origin) -> String {
 
 /// Fetch §2.2.5 "Requests": serializing a request origin.
 pub fn serialize_request_origin(r: &Request, site: &dyn Fn(&str) -> Option<String>) -> String {
-    if redirect_taint(r, site) != RedirectTaint::SameOrigin { return "null".to_string(); }
+    if redirect_taint(r, site) != RedirectTaint::SameOrigin {
+        return "null".to_string();
+    }
     serialize_origin(r.origin)
 }
 
 /// Fetch Metadata §3 "Integration with Fetch and HTML": the Sec-Fetch-* fields for `r`, in the order the
 /// specification sets them (§2.1 Dest, §2.2 Mode, §2.3 Site, §2.4 User), as structured-field serializations.
 /// None for a request whose current URL is not potentially trustworthy, which carries none.
-pub fn metadata_fields(r: &Request, site: &dyn Fn(&str) -> Option<String>) -> Option<Vec<(&'static str, String)>> {
-    let current = r.url_list.last().expect("a request's URL list is never empty");
-    assert!(DESTINATIONS.contains(&r.destination), "a destination outside Fetch's list: {:?}", r.destination);
-    if !potentially_trustworthy(current) { return None; }
+pub fn metadata_fields(
+    r: &Request,
+    site: &dyn Fn(&str) -> Option<String>,
+) -> Option<Vec<(&'static str, String)>> {
+    let current = r
+        .url_list
+        .last()
+        .expect("a request's URL list is never empty");
+    assert!(
+        DESTINATIONS.contains(&r.destination),
+        "a destination outside Fetch's list: {:?}",
+        r.destination
+    );
+    if !potentially_trustworthy(current) {
+        return None;
+    }
     let navigation = NAVIGATION_DESTINATIONS.contains(&r.destination);
-    debug_assert!(!r.user_initiated || navigation, "only a navigation is caused through the user agent itself");
+    debug_assert!(
+        !r.user_initiated || navigation,
+        "only a navigation is caused through the user agent itself"
+    );
     let mut fields = Vec::with_capacity(4);
     // §2.1: the destination, with the empty string as "empty".
-    let dest = if r.destination.is_empty() { "empty" } else { r.destination };
+    let dest = if r.destination.is_empty() {
+        "empty"
+    } else {
+        r.destination
+    };
     fields.push(("Sec-Fetch-Dest", dest.to_string()));
     // §2.2: the mode.
     fields.push(("Sec-Fetch-Mode", r.mode.token().to_string()));
     // §2.3: same-origin, none for a user-initiated navigation, else the relation over the URL list.
     let mut value = "same-origin";
-    if r.user_initiated { value = "none"; } else {
+    if r.user_initiated {
+        value = "none";
+    } else {
         for url in r.url_list {
-            if same_origin(url, r.origin) { continue; }
+            if same_origin(url, r.origin) {
+                continue;
+            }
             value = "cross-site";
-            if !same_site(r.origin, url, site) { break; }
+            if !same_site(r.origin, url, site) {
+                break;
+            }
             value = "same-site";
         }
     }
     fields.push(("Sec-Fetch-Site", value.to_string()));
     // §2.4: a navigation request with user activation only.
-    if navigation && r.user_activation { fields.push(("Sec-Fetch-User", "?1".to_string())); }
+    if navigation && r.user_activation {
+        fields.push(("Sec-Fetch-User", "?1".to_string()));
+    }
     Some(fields)
 }
 
