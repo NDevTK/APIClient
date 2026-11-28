@@ -51,10 +51,13 @@ pub const WASM_STACK_BYTES: usize = 8 << 20;
 pub const ENGINE_THREAD_STACK_BYTES: usize = WASM_STACK_BYTES + (8 << 20);
 
 /// The link's target (engine/build.mjs's WASM_TARGET and WASM_SJLJ): Memory64 and the exception-handling
-/// proposal, under Cranelift's default optimizer and register allocator. Winch is not an option, since it
-/// compiles no GC types and the setjmp lowering (fg_write) holds an exnref.
+/// proposal, under Cranelift's default optimizer and register allocator, one function at a time: the dev
+/// artifact's compile peaks at 2.7 GB resident serially, dominated by JS_CallInternal, and a parallel compile
+/// adds each worker's function to that. Winch is not an option, since it compiles no GC types and the setjmp
+/// lowering (fg_write) holds an exnref.
 pub fn runtime_config() -> Config {
     let mut config = Config::new();
+    config.parallel_compilation(false);
     config.max_wasm_stack(WASM_STACK_BYTES);
     // Validated against max_wasm_stack even though this build runs no async stacks.
     config.async_stack_size(ENGINE_THREAD_STACK_BYTES);
