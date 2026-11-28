@@ -28,6 +28,7 @@ import { spawnBudgeted, BUDGET_NOT_INSTALLED } from "./child_run.mjs";
 import { composerFields, defFields } from "./census_rows.mjs";
 import { NATIVE_HOST_LIBS } from "./native_libs.mjs";
 import { writeReachTable } from "./reach_table.mjs";
+import { wasmtimeRuntime, linkNativeHost, runNativeHost, HOST_FIXTURE } from "./native_host.mjs";
 
 /* Source-derived facts. Readers below take contracts from engine/host's own sources (a census's row set from
    its declaration, a tuning constant, a census's reserved key) instead of restating them. Every such fact is
@@ -7935,6 +7936,8 @@ function nativeIntlHost(bin) {
 }
 
 const NATIVE = process.argv.includes("native");
+/* `native-host` is a wasm build (the ABI artifact) followed by the native host's own build and run. */
+const NATIVE_HOST_MODE = process.argv.includes("native-host");
 const REACH = process.argv.includes("reach");
 if (REACH && !NATIVE)
   throw new Error("[build] `reach` names the native reach program; ask for it as `node engine/build.mjs native reach`.");
@@ -8602,6 +8605,33 @@ const STAGES = [onHost(ABI_LIST, STAGE_HOST.SOURCE),
 /* THE LINES THIS RUN PRODUCES THAT ARE NOT STAGES. Empty is a positive statement and `report()` requires the
    array, so a build with nothing to say passes one rather than passing nothing. */
 const FINDINGS = [];
+
+/* `native-host`: the native host (host/) compiled and linked against its embedded runtime, and run once over the
+   fixture document HOST_FIXTURE against the production ABI artifact linked above; it prints the engine's result
+   document and ends the build there. A run that exits non-zero or prints no `@RESULT` is a DEFECT of the
+   vehicle's own machinery. */
+if (NATIVE_HOST_MODE) {
+  const label = "native host (" + WASM_REGIME + ")";
+  const out = join(OUT, "apiclient-host");
+  let stage;
+  if (ABI_LINK.code) stage = skipped(label, "the production ABI link did not link");
+  else {
+    const runtime = wasmtimeRuntime(ROOT, OBJDIR);
+    const linked = linkNativeHost(ROOT, runtime, WASM_REGIME === "dev", out);
+    if (!linked.ok) stage = { label, verdict: "FAILED — " + linked.why, code: 1, kind: STAGE_KIND.DEFECT };
+    else {
+      const r = runNativeHost(out, join(ABI_STAGE, "qjs.wasm"), HOST_FIXTURE.url, HOST_FIXTURE.html);
+      process.stdout.write(r.stdout || "");
+      process.stderr.write(r.stderr || "");
+      const answered = /^@RESULT /m.test(r.stdout || "");
+      stage = r.status === 0 && answered
+        ? { label, verdict: "PASS", code: 0, kind: null }
+        : { label, verdict: `DEFECT — the host ended with status ${r.status} signal ${r.signal}` +
+                            (answered ? "" : " and printed no @RESULT"), code: 1, kind: STAGE_KIND.DEFECT };
+    }
+  }
+  report([...STAGES, onHost(stage, STAGE_HOST.WASM)], FINDINGS);
+}
 
 /* ── THE VERDICT RUN, ON THE HOST THAT CAN MEASURE CPU ────────────────────────────────────────────────────
    CLAUDE.md §Testing: "THE GATE'S VERDICT IS TAKEN ON THE HOST THAT CAN MEASURE CPU, AND A VEHICLE RUN IS A

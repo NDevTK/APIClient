@@ -48,7 +48,7 @@
  */
 import { spawn } from 'node:child_process';
 import { readFileSync, mkdirSync } from 'node:fs';
-import { topLevelFactFields } from './top_level_facts.mjs';
+import { documentRecord } from './top_level_facts.mjs';
 
 const [bin, htmlPath, url, outDir] = process.argv.slice(2);
 if (!bin || !htmlPath || !url || !outDir) {
@@ -60,7 +60,6 @@ if (!bin || !htmlPath || !url || !outDir) {
                   '  particular is what every relative URL in the page resolves against.');
 }
 
-const b64 = (s) => Buffer.from(s).toString('base64');
 const bytes = readFileSync(htmlPath);
 
 /* THE ONE HEADER, AND IT IS A STATEMENT RATHER THAN A CONVENIENCE. `header_list_parse_field_lines` reads an
@@ -70,20 +69,10 @@ const bytes = readFileSync(htmlPath);
    visible, rather than by discovering that the default sent them somewhere else. */
 const headers = 'content-type: text/html; charset=utf-8\n';
 
-/* HTML §7.5.1's eleven for a top-level traversable, from the ONE statement of them — see
-   `engine/top_level_facts.mjs`, which is what this file's residual named as its next diff and which is
-   now what both this entry and `trusted.mjs` read. */
-const facts = topLevelFactFields(url, 'none');
-
 /* THE DOCUMENT NAME IS THIS FILE'S OWN CONSTANT AND NOT THE ADDRESS. `abi_main` refuses an empty one and
    `abi_paint` composes the image's FILE NAME out of it, so a name derived from a URL would put a caller's
-   address into a path. One instance, one name. */
-/* The last two fields are test_forced.c's `abi_main` tail: the peer reference (`0`, no other agent holds a
-   WindowProxy for this document) and the arrival word, solver/engine.h's `<provenance>,<drive mark>,<witness
-   mark>` that `engine_arrival_of_token` CHECKs. A document a person names on the command line is the seed
-   trusted.mjs opens as OBSERVED_DOC: observed, not driven, not pinned. */
-const rec = ['document', url, 'one_document', b64(headers), bytes.toString('base64'), ...facts, '0',
-             'observed,undriven,unpinned'].join('\t');
+   address into a path. One instance, one name. The record and its facts are `engine/top_level_facts.mjs`'s. */
+const rec = documentRecord(url, 'one_document', headers, bytes);
 
 const paint = outDir !== '-';
 if (paint) mkdirSync(outDir, { recursive: true });

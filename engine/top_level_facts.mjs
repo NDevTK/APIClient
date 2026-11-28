@@ -203,3 +203,14 @@ export function topLevelFactFields(url, creationSandboxFlags) {
                       'which `abi_take` cannot see because the record it receives is well-formed.');
   return fields;
 }
+
+/* The whole `--abi` `document` record for a top-level document a person named, one line without its newline:
+   the verb, the address, the document name, the response header block and the document bytes (both base64), the
+   facts above for an empty creation sandboxing flag set, the peer reference `0` (no other agent holds a
+   WindowProxy for it) and the arrival word solver/engine.h's engine_arrival_of_token CHECKs, `observed,undriven,
+   unpinned` (a seed: observed, not driven, not pinned). test_forced.c's abi_main and the native host's
+   host/main.c both read it, so both are seated from this one statement. */
+export function documentRecord(url, docName, headers, bytes) {
+  return ['document', url, docName, Buffer.from(headers).toString('base64'), Buffer.from(bytes).toString('base64'),
+          ...topLevelFactFields(url, 'none'), '0', 'observed,undriven,unpinned'].join('\t');
+}
