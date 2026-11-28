@@ -23,9 +23,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
+      # actions/checkout takes no abbreviated SHA, so the dispatched ref is checked out with full history and
+      # git resolves the input, whatever its spelling.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Revision
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
       - name: Toolchain
         shell: bash
         run: |
@@ -34,6 +41,18 @@ jobs:
       - name: Matrix
         shell: bash
         run: bash testing/ci/host_matrix.sh "$RUNNER_TEMP/result/${{ matrix.os }}.md"
+      - name: Record a job that ended before the matrix ran
+        if: failure()
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          f="$RUNNER_TEMP/result/${{ matrix.os }}.md"
+          if [ ! -s "$f" ]; then
+            mkdir -p "$(dirname "$f")"
+            printf '# host matrix\nrunner: %s\nrequested: %s\nthe job ended before testing/ci/host_matrix.sh ran; read the run: %s/%s/actions/runs/%s\n' \
+              "$RUNNER_OS" "$REF" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$f"
+          fi
       - name: Keep the result
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,11 +70,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          fetch-depth: 0
           path: tested
       - name: Revision
         id: rev
-        run: echo "sha=$(git -C tested rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          sha=$(git -C tested rev-parse --verify "$REF^{commit}" || echo "unresolved-$GITHUB_RUN_ID")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           pattern: result-*
