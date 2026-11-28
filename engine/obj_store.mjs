@@ -34,7 +34,9 @@ import { spawnSync } from "node:child_process";
    - a process reads an object only through its hard link in `.pins-<owner>/`, made when the hit is resolved
      (or before the name is published), so removing a store name never takes bytes from a running build;
    - every hit and every publish sets the entry's mtime to now, so mtime is the last use;
-   - only `prune` removes store names, least recently used first, and never a name a live process pinned. */
+   - only `prune` removes store names, least recently used first, and never a name a live process pinned;
+   - a tree (a library with its headers) is a directory published the same way, pinned by hard-linking every
+     file into a copy of its layout, and carries a manifest of its files' sizes that every pin checks. */
 export function objStore(engineDir) {
   const env = process.env.APICLIENT_OBJ_STORE || "";
   const dir = env ? resolve(env) : join(engineDir, ".work", "obj");
@@ -44,6 +46,8 @@ export function objStore(engineDir) {
     tmp: (suffix) => join(dir, ".tmp-" + ownerToken() + "-" + suffix),
     pin: (name) => pinObject(dir, name),
     publish: (tmp, name) => publishObject(dir, tmp, name),
+    pinTree: (name) => pinTree(dir, name),
+    publishTree: (tmp, name) => publishTree(dir, tmp, name),
     readRecord: (name) => readRecord(dir, name),
     writeRecord: (name, text) => writeRecord(dir, name, text),
     prune: (maxBytes) => prune(dir, maxBytes),
@@ -62,6 +66,11 @@ function CHECK(cond, msg) {
 const OBJECT_NAME = /^(?:[0-9a-f]{64}\.o|liblexbor-[0-9a-f]{32}\.o|liblexbor_static-[0-9a-f]{32}\.a)$/;
 const ARCHIVE_NAME = /^liblexbor/;
 const RECORD_NAME = /^[0-9a-f]{32}\.deps$/;
+/* A tree is named for its kind and the identity of its inputs. A `wasmtime-<16 hex>` directory is the runtime
+   as revisions before the tree protocol wrote it, with no manifest: it is counted and evicted, never pinned. */
+const TREE_NAME = /^(?:wasmtime|curl-impersonate)-[0-9a-f]{32}$/;
+const LEGACY_TREE_NAME = /^wasmtime-[0-9a-f]{16}$/;
+const TREE_MANIFEST = ".manifest";
 /* The object formats the compilers here emit: wasm (emcc), ELF (clang, gcc), and an ar archive. */
 const OBJECT_MAGICS = [Buffer.from("\0asm", "latin1"), Buffer.from("\x7fELF", "latin1"),
                        Buffer.from("!<arch>\n", "latin1")];
@@ -184,6 +193,73 @@ function publishObject(dir, tmp, name) {
   return pin;
 }
 
+/* Every file under `root`, as paths relative to it in sorted order. A tree holds only files and directories. */
+function treeFiles(root, rel = "") {
+  const out = [];
+  for (const e of readdirSync(join(root, rel), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const r = rel ? rel + "/" + e.name : e.name;
+    if (e.isDirectory()) out.push(...treeFiles(root, r));
+    else { CHECK(e.isFile(), join(root, r) + " is neither a file nor a directory, which no tree holds"); out.push(r); }
+  }
+  return out;
+}
+
+/* A tree hit: the pinned directory the caller reads, or null for a miss. Each file is hard-linked into the pin
+   before the manifest is checked, so the check reads the bytes the caller will. */
+function pinTree(dir, name) {
+  CHECK(TREE_NAME.test(name), "a store tree name, not " + JSON.stringify(name));
+  const pin = join(pinDirOf(dir), name);
+  if (!existsSync(pin)) {
+    const src = join(dir, name);
+    let files;
+    try { files = treeFiles(src); } catch (e) { if (e.code === "ENOENT") return null; throw e; }
+    for (const f of files) {
+      mkdirSync(dirname(join(pin, f)), { recursive: true });
+      try { linkSync(join(src, f), join(pin, f)); }
+      catch (e) { if (e.code !== "ENOENT") throw e; rmSync(pin, { recursive: true, force: true }); return null; }
+    }
+    touch(src);
+  }
+  checkTree(pin, name);
+  return pin;
+}
+
+/* The manifest lists every other file of the tree with its size; a tree whose files disagree with it is not
+   the tree its name was published for. */
+function checkTree(root, name) {
+  const mf = join(root, TREE_MANIFEST);
+  CHECK(existsSync(mf), root + " (store tree " + name + ") has no manifest");
+  const listed = readFileSync(mf, "utf8").split("\n").filter(Boolean).map((l) => l.split("\t"));
+  const files = treeFiles(root).filter((f) => f !== TREE_MANIFEST);
+  CHECK(listed.length === files.length && listed.every(([f], i) => f === files[i]),
+        root + " (store tree " + name + ") holds " + files.length + " files and its manifest lists " + listed.length);
+  for (const [f, size] of listed)
+    CHECK(statSync(join(root, f)).size === Number(size),
+          join(root, f) + " is " + statSync(join(root, f)).size + " bytes and the manifest of " + name + " says " + size);
+}
+
+/* Publishes this process's complete temporary directory under `name` and returns its pin, writing the
+   manifest first and pinning before the rename, as publishObject does for one file. */
+function publishTree(dir, tmp, name) {
+  CHECK(TREE_NAME.test(name), "a store tree name, not " + JSON.stringify(name));
+  CHECK(dirname(tmp) === dir && basename(tmp).startsWith(".tmp-" + ownerToken() + "-"),
+        tmp + " is not this process's temporary in " + dir + ", and only a rename within it is atomic");
+  CHECK(!existsSync(join(tmp, TREE_MANIFEST)), tmp + " already holds a manifest, which only publishTree writes");
+  const files = treeFiles(tmp);
+  CHECK(files.length > 0, tmp + " is empty, and a tree names at least one file");
+  writeFileSync(join(tmp, TREE_MANIFEST), files.map((f) => f + "\t" + statSync(join(tmp, f)).size + "\n").join(""));
+  const pin = join(pinDirOf(dir), name);
+  CHECK(!existsSync(pin), "this process publishes " + name + " after already pinning it");
+  for (const f of [...files, TREE_MANIFEST]) {
+    mkdirSync(dirname(join(pin, f)), { recursive: true });
+    linkSync(join(tmp, f), join(pin, f));
+  }
+  renameSync(tmp, join(dir, name));
+  touch(join(dir, name));
+  checkTree(pin, name);
+  return pin;
+}
+
 /* A record is read once, at resolution, so it is not pinned; null is "no record", whether it was never written
    or was evicted. */
 function readRecord(dir, name) {
@@ -215,6 +291,17 @@ function prune(dir, maxBytes) {
   const now = Date.now();
   const inodes = new Map();
   const count = (st) => { inodes.set(st.dev + ":" + st.ino, st.blocks * 512); };
+  /* The files of an entry, each counted once. Answers the bytes an eviction frees: those of last links. */
+  const countUnder = (path) => {
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st) return 0;
+    if (!st.isDirectory()) { count(st); return st.nlink === 1 ? st.blocks * 512 : 0; }
+    let kids;
+    try { kids = readdirSync(path); } catch (e) { if (e.code === "ENOENT") return 0; throw e; }
+    let own = 0;
+    for (const k of kids) own += countUnder(join(path, k));
+    return own;
+  };
   const pinned = new Set();
   let legacyLive = false, deadPins = 0, deadTmps = 0;
   const named = [];
@@ -223,8 +310,7 @@ function prune(dir, maxBytes) {
     try { pins = readdirSync(p); } catch (e) { if (e.code === "ENOENT") return; throw e; }
     for (const n of pins) {
       pinned.add(n);
-      const st = lstatSync(join(p, n), { throwIfNoEntry: false });
-      if (st) count(st);
+      countUnder(join(p, n));
     }
   };
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -239,16 +325,20 @@ function prune(dir, maxBytes) {
       } else { rmSync(path, { recursive: true, force: true }); deadPins++; }
     } else if ((m = OWNED_TMP.exec(n)) || (m = LEGACY_TMP.exec(n))) {
       const live = m[1].includes("@") ? ownerLive(m[1]) : legacyOwnerLive(Number(m[1]));
-      if (!live) { rmSync(path, { force: true }); deadTmps++; continue; }
+      if (!live) { rmSync(path, { recursive: true, force: true }); deadTmps++; continue; }
+      countUnder(path);
+    } else if (e.isDirectory()) {
+      CHECK(TREE_NAME.test(n) || LEGACY_TREE_NAME.test(n), path + " is no entry the store protocol writes");
       const st = lstatSync(path, { throwIfNoEntry: false });
-      if (st) count(st);
+      if (st) named.push({ n, st, frees: () => countUnder(path) });
     } else {
       CHECK(e.isFile() && (OBJECT_NAME.test(n) || RECORD_NAME.test(n)),
             path + " is no entry the store protocol writes");
       const st = lstatSync(path, { throwIfNoEntry: false });
-      if (st) { count(st); named.push({ n, st }); }
+      if (st) { count(st); named.push({ n, st, frees: () => (st.nlink === 1 ? st.blocks * 512 : 0) }); }
     }
   }
+  const frees = new Map(named.map(({ n, frees: f }) => [n, f()]));
   let total = 0;
   for (const b of inodes.values()) total += b;
   const before = total;
@@ -260,10 +350,11 @@ function prune(dir, maxBytes) {
   }).sort((a, b) => a.st.mtimeMs - b.st.mtimeMs);
   for (const { n, st } of candidates) {
     if (total <= maxBytes) break;
-    try { rmSync(join(dir, n)); } catch (e) { if (e.code === "ENOENT") continue; throw e; }
+    if (st.isDirectory()) rmSync(join(dir, n), { recursive: true, force: true });
+    else try { rmSync(join(dir, n)); } catch (e) { if (e.code === "ENOENT") continue; throw e; }
     evicted++;
     lastEvicted = st.mtimeMs;
-    if (st.nlink === 1) total -= st.blocks * 512;
+    total -= frees.get(n);
   }
   const mb = (b) => (b / 1048576).toFixed(0) + " MB";
   const census = { dir, maxBytes, before, after: total, named: named.length, evicted, lastEvicted,

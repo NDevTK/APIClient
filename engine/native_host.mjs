@@ -2,13 +2,13 @@
  * and one run of it over a fixture document against the production ABI artifact build.mjs just linked.
  *
  * The runtime is host/wasmtime, a static library cargo builds from crates.io at the versions Cargo.lock pins.
- * It is stored in the object store under a name hashed from the lock, the manifest and the Rust toolchain's own
+ * It is a tree in the object store named by a hash of the lock, the manifest and the Rust toolchain's own
  * version text, so a build whose inputs did not move links the stored library; cargo's target directory is
  * beside the store and removed once the library and its headers are published. */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { lexborNativeArchive } from "./lexbor_source.mjs";
 import { documentRecord } from "./top_level_facts.mjs";
@@ -16,21 +16,24 @@ import { documentRecord } from "./top_level_facts.mjs";
 const run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
 
 /* The runtime library and its include directory, built or taken from the store. Answers { lib, include, libs },
-   where `libs` is the native libraries rustc states the static library needs. */
-export function wasmtimeRuntime(root, objDir) {
+   where `libs` is the native libraries rustc states the static library needs, all read from this build's pin
+   of the stored tree. */
+export function wasmtimeRuntime(root, store) {
   const crate = join(root, "host", "wasmtime");
   const rustc = run("rustc", ["-vV"]);
   if (rustc.status !== 0) throw new Error("[native-host] rustc is not runnable: " + (rustc.stderr || rustc.error));
   const id = createHash("sha256").update(readFileSync(join(crate, "Cargo.lock")))
     .update(readFileSync(join(crate, "Cargo.toml"))).update(readFileSync(join(crate, "src", "lib.rs")))
-    .update(rustc.stdout).digest("hex").slice(0, 16);
-  const home = join(objDir, "wasmtime-" + id);
-  const lib = join(home, "libapiclient_wasmtime.a"), include = join(home, "include"), libsFile = join(home, "libs");
-  if (existsSync(lib) && existsSync(include) && existsSync(libsFile)) {
-    console.log("[native-host] runtime " + id + " (stored) -> " + home);
-    return { lib, include, libs: readFileSync(libsFile, "utf8").trim().split(/\s+/) };
+    .update(rustc.stdout).digest("hex").slice(0, 32);
+  const name = "wasmtime-" + id;
+  const answer = (home) => ({ lib: join(home, "libapiclient_wasmtime.a"), include: join(home, "include"),
+                              libs: readFileSync(join(home, "libs"), "utf8").trim().split(/\s+/) });
+  const hit = store.pinTree(name);
+  if (hit) {
+    console.log("[native-host] runtime " + id + " (stored) -> " + hit);
+    return answer(hit);
   }
-  const target = join(dirname(objDir), "wasmtime-target-" + id);
+  const target = join(dirname(store.dir), "wasmtime-target-" + id);
   console.log("[native-host] building the runtime " + id + " with cargo (wasmtime's C API, ~minutes) in " + target);
   const b = run("cargo", ["rustc", "--release", "--locked", "--", "--print", "native-static-libs"],
                 { cwd: crate, env: { ...process.env, CARGO_TARGET_DIR: target }, stdio: ["ignore", "inherit", "pipe"] });
@@ -44,15 +47,15 @@ export function wasmtimeRuntime(root, objDir) {
   if (outs.length !== 1)
     throw new Error("[native-host] the runtime build left " + outs.length + " generated include directories " +
                     "(wasmtime-c-api-impl's build.rs writes one); expected exactly one");
-  const tmp = home + ".tmp-" + process.pid;
-  mkdirSync(tmp, { recursive: true });
+  const tmp = store.tmp("wasmtime");
+  mkdirSync(tmp);
   cpSync(join(target, "release", "libapiclient_wasmtime.a"), join(tmp, "libapiclient_wasmtime.a"));
   cpSync(outs[0], join(tmp, "include"), { recursive: true });
   writeFileSync(join(tmp, "libs"), note[1].trim() + "\n");
-  renameSync(tmp, home);
+  const pin = store.publishTree(tmp, name);
   rmSync(target, { recursive: true, force: true });
-  console.log("[native-host] runtime " + id + " -> " + home);
-  return { lib, include, libs: note[1].trim().split(/\s+/) };
+  console.log("[native-host] runtime " + id + " -> " + pin);
+  return answer(pin);
 }
 
 /* Compiles and links host/*.c against the runtime and Lexbor's native archive (the trusted zone's URL parser,

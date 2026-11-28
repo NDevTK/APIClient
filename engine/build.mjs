@@ -8621,7 +8621,7 @@ if (NATIVE_HOST_MODE) {
   let stage;
   if (ABI_LINK.code) stage = skipped(label, "the production ABI link did not link");
   else {
-    const runtime = wasmtimeRuntime(ROOT, OBJDIR);
+    const runtime = wasmtimeRuntime(ROOT, OBJ_STORE);
     const linked = linkNativeHost(ROOT, runtime, WASM_REGIME === "dev", out);
     if (!linked.ok) stage = { label, verdict: "FAILED — " + linked.why, code: 1, kind: STAGE_KIND.DEFECT };
     else {
