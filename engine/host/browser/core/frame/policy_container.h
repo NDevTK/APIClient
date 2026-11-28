@@ -92,7 +92,7 @@ void policy_container_free(PolicyContainer *p);
  * example is "dynamically inserting a meta element with an http-equiv attribute in the Content security
  * policy state". A policy a script inserts is enforced by every browser and had nowhere to go here.
  *
- * THE LIST IS THE RUNNING FLOW'S. The append builds a new immutable list state (the old text, a comma, the
+ * The list is the running flow's. The append builds a new immutable list state (the old text, a comma, the
  * policy, and the §2.2 list re-parsed whole over it, since every token of a parse is a slice of its text) and
  * moves the container's pointer to it after capturing the pointer into the running flow's delta, held by
  * `owner`, the JS object whose record owns the container. A sibling flow, and a flow rebuilt by replay from a

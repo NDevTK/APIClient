@@ -35,13 +35,13 @@
  * policy_container_clone does in one heap, so the two are one operation and the transport needs no second
  * representation. Nothing here may be shaped to avoid that transport; see policy_container.h.
  *
- * THE DOCUMENT'S BINDING TO ITS CONTAINER IS NOT YET PER-FLOW, and the place that will make it so is asserted
+ * The Document's binding to its container is not yet per-flow, and the place that will make it so is asserted
  * rather than described. A flow that NAVIGATES a frame replaces its policy container while a sibling that did
  * not still holds the old one, so the binding is per-flow state for the same reason the WindowProxy binding is.
  * document_install CRASHES on a second install rather than carrying a comment promising to handle it, and its
  * `@WHY` names the record to build (a COW record like ProxyData's PROXY_REC, captured in the accessor).
  *
- * THE ITEMS A PAGE WRITES AFTER CREATION ARE PER-FLOW. HTML §4.2.5.3 "Pragma directives" appends a policy to
+ * The items a page writes after creation are per-flow. HTML §4.2.5.3 "Pragma directives" appends a policy to
  * the CSP list at a `<meta>` element's insertion, and §4.2.5.1's meta `referrer` sets the referrer policy; both
  * run under whichever flow inserted the element. Each item is a pointer to storage that never changes once
  * built (a CSP list state, a static referrer policy token), so a write builds the new target and swaps the
@@ -349,7 +349,7 @@ void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyC
         st->built_after = p->csp_root->built_after;
         p->csp_root->built_after = st;
     }
-    /* THE INVARIANT, AT ITS ORIGIN: the list GREW BY ONE. A replace lands on the old count, a drop below it, and
+    /* The invariant, at its origin: the list grew by one. A replace lands on the old count, a drop below it, and
        a policy that re-parsed as several above it. §2.2.2's "if policy's directive set is not empty, append
        policy" is what makes +1 exact: the caller's policy has at least one directive. */
     DCHECK(st->list.n_policies == cur->list.n_policies + 1,
