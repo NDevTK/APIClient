@@ -8728,7 +8728,13 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
 static int engine_orphan_take(JSContext *ctx, Flow *f);
 static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int argc, int n);
 
-static void world_reach_value(FlowRootKind k, JSValueConst v, void *arg) { (void)k; JS_FlowMarkValue(arg, v); }
+/* A drive's claimed body (`orphan_claim_fn`) is no root of its world: the scheduler handed it over to build a call
+   with, and the recording's seeder, whose path a rebuilt claimant re-executes, held no claim there. Fed to the
+   reach, it would make an older closure of the claimed body a candidate the recording's take never saw, ranked
+   ahead of the one it took by creation number. */
+static void world_reach_value(FlowRootKind k, JSValueConst v, void *arg) {
+    if (k != FLOW_ROOT_CLAIM_FN) JS_FlowMarkValue(arg, v);
+}
 static void world_reach_frame(FlowRootKind k, void *frame, void *arg) { (void)k; JS_FlowMarkFrame(arg, frame); }
 static void world_reach_parked(FlowRootKind k, void *ring, void *arg) { (void)k; JS_FlowMarkParked(arg, ring); }
 static void world_reach_realm(FlowRootKind k, JSContext *realm, void *arg) { (void)k; JS_FlowMarkRealm(arg, realm); }
