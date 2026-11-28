@@ -1,14 +1,38 @@
 //! Fetch §3.3 CORS protocol as the zone applies it to a request it sends and the reply it reads: §2.2.2's
-//! CORS-unsafe request-header names, which decide whether Fetch §4.1 Main fetch needs a CORS-preflight fetch,
-//! and §4.10 CORS check.
-//!
-//! Named residual. Not covered: a `Range` header with a simple range value, which §2.2.2 safelists and this
-//! counts unsafe. Next diff: §2.2.2's simple range header value. Its absence shows as a ranged `fetch()` reaching
-//! the zone's unbuilt CORS-preflight fetch.
+//! CORS-unsafe request-header names, which decide whether Fetch §4.1 Main fetch needs a CORS-preflight fetch
+//! (cors_preflight.rs), and §4.10 CORS check.
 
 /// Fetch §2.2.2: a CORS-unsafe request-header byte.
 fn unsafe_byte(b: u8) -> bool {
     (b < 0x20 && b != 0x09) || b"\"():<>?@[\\]{}\x7f".contains(&b)
+}
+
+/// A range's start and end as their ASCII digits, each absent where the value omits it.
+type Range<'a> = (Option<&'a [u8]>, Option<&'a [u8]>);
+
+/// Fetch §2.2.2 parse a single range header value, with allowWhitespace false: (rangeStart, rangeEnd), or None
+/// for failure. The two numbers compare by value however many digits they have.
+fn single_range(value: &[u8]) -> Option<Range<'_>> {
+    let rest = value.strip_prefix(b"bytes=")?;
+    let start_len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    let (start, rest) = rest.split_at(start_len);
+    let end = rest.strip_prefix(b"-")?;
+    if !end.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let (start, end) = (
+        (!start.is_empty()).then_some(start),
+        (!end.is_empty()).then_some(end),
+    );
+    let value_of = |d: &[u8]| {
+        let d = &d[d.iter().take_while(|&&b| b == b'0').count()..];
+        (d.len(), d.to_vec())
+    };
+    match (start, end) {
+        (None, None) => None,
+        (Some(s), Some(e)) if value_of(s) > value_of(e) => None,
+        r => Some(r),
+    }
 }
 
 /// Fetch §2.2.2: whether (name, value) is a CORS-safelisted request-header.
@@ -33,20 +57,35 @@ fn safelisted(name: &[u8], value: &[u8]) -> bool {
                 )
             })
         }
+        // A range with no start (`bytes=-500`) is not safelisted, as browsers have not emitted one.
+        b"range" => single_range(value).is_some_and(|(start, _)| start.is_some()),
         _ => false,
     }
 }
 
-/// Fetch §2.2.2: whether the CORS-unsafe request-header names of `headers` are non-empty.
-pub fn has_unsafe_request_header(headers: &[(Vec<u8>, Vec<u8>)]) -> bool {
+/// Fetch §2.2.2: the CORS-unsafe request-header names of `headers`, converted to a sorted-lowercase set.
+pub fn unsafe_request_header_names(headers: &[(Vec<u8>, Vec<u8>)]) -> Vec<Vec<u8>> {
+    let (mut unsafe_names, mut potentially_unsafe) = (Vec::new(), Vec::new());
     let mut safelist_value_size = 0;
     for (n, v) in headers {
-        if !safelisted(n, v) {
-            return true;
+        if safelisted(n, v) {
+            potentially_unsafe.push(n.to_ascii_lowercase());
+            safelist_value_size += v.len();
+        } else {
+            unsafe_names.push(n.to_ascii_lowercase());
         }
-        safelist_value_size += v.len();
     }
-    safelist_value_size > 1024
+    if safelist_value_size > 1024 {
+        unsafe_names.extend(potentially_unsafe);
+    }
+    unsafe_names.sort();
+    unsafe_names.dedup();
+    unsafe_names
+}
+
+/// Fetch §2.2.2: whether the CORS-unsafe request-header names of `headers` are non-empty.
+pub fn has_unsafe_request_header(headers: &[(Vec<u8>, Vec<u8>)]) -> bool {
+    !unsafe_request_header_names(headers).is_empty()
 }
 
 /// Fetch §2.2.1 Methods: a CORS-safelisted method.
@@ -102,5 +141,14 @@ mod tests {
             b"X-A".to_vec(),
             b"1".to_vec()
         )]));
+        let range =
+            |v: &str| has_unsafe_request_header(&[(b"Range".to_vec(), v.as_bytes().to_vec())]);
+        assert!(!range("bytes=0-") && !range("bytes=10-20") && !range("bytes=007-7"));
+        assert!(
+            range("bytes=-500")
+                && range("bytes=20-10")
+                && range("bytes= 0-")
+                && range("bytes=0-1,3-4")
+        );
     }
 }

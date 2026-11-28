@@ -1,10 +1,12 @@
 //! The trusted zone's decisions over one request: whether it may leave (`egress_policy`, over the facts
 //! `egress_url` reads off its address), the Origin and Referer it speaks with (`request_referrer`), the header
-//! list the followed Chromium sends (`chrome_request`), the CORS protocol over it and its reply (`cors`), and the
+//! list the followed Chromium sends (`chrome_request`), the CORS protocol over it and its reply (`cors`, with the
+//! CORS-preflight fetch's judgement and cache in `cors_preflight`), and the
 //! engine's statement of what it is owed (`pending`).
 
 pub mod chrome_request;
 pub mod cors;
+pub mod cors_preflight;
 pub mod egress_policy;
 pub mod egress_url;
 pub mod pending;

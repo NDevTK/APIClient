@@ -171,6 +171,58 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     }
 }
 
+/// What a CORS-preflight request's list is composed from (Fetch §4.8 CORS-preflight fetch steps 1 to 5): the
+/// actual request's destination, method and CORS-unsafe request-header names, and the fields the zone computed
+/// for the preflight itself.
+pub struct PreflightComposition<'a> {
+    pub destination: &'a str,
+    pub method: &'a str,
+    /// The CORS-unsafe request-header names, a sorted-lowercase set.
+    pub unsafe_names: &'a [Vec<u8>],
+    pub origin: &'a str,
+    pub fetch_metadata: &'a [(&'static str, String)],
+    pub referer: Option<&'a str>,
+}
+
+/// The preflight's list in the order Chrome for Testing 155.0.8059.84 sent it over HTTP/2 (testing/
+/// fetch_metadata_site.mjs's cross-site `fetch()` PUT with `X-A`, lane host6's capture, 2026-11-28): `accept`,
+/// the two Access-Control-Request fields, `origin`, `user-agent`, Fetch Metadata, `referer`, `accept-encoding`,
+/// `accept-language` and the actual request's priority; no client hints and no cookie.
+pub fn compose_preflight(c: &PreflightComposition<'_>) -> Composed {
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut put = |n: &str, v: &[u8]| out.push((n.as_bytes().to_vec(), v.to_vec()));
+    put("accept", b"*/*");
+    put("access-control-request-method", c.method.as_bytes());
+    if !c.unsafe_names.is_empty() {
+        put(
+            "access-control-request-headers",
+            &c.unsafe_names.join(b",".as_slice()),
+        );
+    }
+    put("origin", c.origin.as_bytes());
+    put("user-agent", USER_AGENT.as_bytes());
+    for n in ["Sec-Fetch-Mode", "Sec-Fetch-Site", "Sec-Fetch-Dest"] {
+        if let Some((_, v)) = c
+            .fetch_metadata
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(n))
+        {
+            put(&n.to_ascii_lowercase(), v.as_bytes());
+        }
+    }
+    if let Some(r) = c.referer {
+        put("referer", r.as_bytes());
+    }
+    put("accept-encoding", ACCEPT_ENCODING.as_bytes());
+    put("accept-language", ACCEPT_LANGUAGE.as_bytes());
+    let (urgency, weight) = priority(c.destination);
+    put("priority", urgency.as_bytes());
+    Composed {
+        headers: out,
+        priority_weight: weight,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,5 +284,29 @@ mod tests {
              sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,priority"
         );
         assert_eq!(script.priority_weight, 220);
+    }
+
+    /// The capture's preflight: a cross-site `fetch()` PUT with `X-A`.
+    #[test]
+    fn measured_preflight_order() {
+        let md = [
+            ("Sec-Fetch-Dest", "empty".to_owned()),
+            ("Sec-Fetch-Mode", "cors".to_owned()),
+            ("Sec-Fetch-Site", "cross-site".to_owned()),
+        ];
+        let p = compose_preflight(&PreflightComposition {
+            destination: "",
+            method: "PUT",
+            unsafe_names: &[b"x-a".to_vec()],
+            origin: "https://wire.test:48491",
+            fetch_metadata: &md,
+            referer: Some("https://wire.test:48491/"),
+        });
+        assert_eq!(
+            names(&p).join(","),
+            "accept,access-control-request-method,access-control-request-headers,origin,user-agent,sec-fetch-mode,\
+             sec-fetch-site,sec-fetch-dest,referer,accept-encoding,accept-language,priority"
+        );
+        assert_eq!(p.priority_weight, 220);
     }
 }

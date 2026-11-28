@@ -87,13 +87,14 @@ pub fn lifetimes(status: u16, h: &[Field], response_time: i64) -> Lifetimes {
             staleness,
         };
     }
-    if matches!(status, 200 | 203 | 206) && !must_revalidate {
-        if let Some(lm) = time_valued(h, "last-modified", response_time).filter(|&lm| lm <= date) {
-            return Lifetimes {
-                freshness: (date - lm) / 10,
-                staleness,
-            };
-        }
+    if matches!(status, 200 | 203 | 206)
+        && !must_revalidate
+        && let Some(lm) = time_valued(h, "last-modified", response_time).filter(|&lm| lm <= date)
+    {
+        return Lifetimes {
+            freshness: (date - lm) / 10,
+            staleness,
+        };
     }
     if matches!(status, 300 | 301 | 308 | 410) {
         return Lifetimes {

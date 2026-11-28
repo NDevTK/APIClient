@@ -3,7 +3,8 @@
 //! with the reply record the engine's delivery reads (engine/host/browser/core/fetch/fetch.c's
 //! fetch_reply_new names its fields). Fetch §4.1 Main fetch's response tainting, §4.4 HTTP fetch's CORS check,
 //! §4.5 HTTP-redirect fetch, §4.6 HTTP-network-or-cache fetch's credentials, cookies and HTTP cache
-//! (host/modules/http_cache), and §4.7 HTTP-network fetch's storing of `Set-Cookie`, over HTTP(S) only.
+//! (host/modules/http_cache), §4.7 HTTP-network fetch's storing of `Set-Cookie`, and §4.8 CORS-preflight fetch
+//! with §4.9's cache, over HTTP(S) only.
 //!
 //! Each act of the observed world (the person's load and the page's unforced run) is fetched, so two identical
 //! acts are two fetches as in a browser, the HTTP cache answering where it holds a response. A forced world's
@@ -11,12 +12,13 @@
 //! sent. A replay never reaches the zone: the engine answers a re-executed park from its path's reply trail
 //! (solver/engine.c's reply_trail_recorded).
 //!
-//! Named residual. Not covered: Fetch §4.8 CORS-preflight fetch, §4.3 Scheme fetch for a non-HTTP(S) scheme,
-//! §2.10's opaque-response blocking beyond the MIME-type and nosniff checks, a request's cache mode other than
-//! "default" (the pending line carries none), and the status message of an HTTP/1.x reply, which net::Reply does
-//! not carry (an HTTP/2 reply has none). Next diff: the preflight, which the first swept page that sends a
-//! non-safelisted `fetch()` reaches. Their absence shows as this file's dfail! sites in a run's record, as a
-//! `fetch(u, {cache: "no-store"})` answered from the HTTP cache, and as `statusText` empty on an HTTP/1.1 reply.
+//! Named residual. Not covered: §4.3 Scheme fetch for a non-HTTP(S) scheme, §2.10's opaque-response blocking
+//! beyond the MIME-type and nosniff checks, a request's cache mode other than "default" and its use-CORS-preflight
+//! flag (the pending line carries neither), and the status message of an HTTP/1.x reply, which net::Reply does
+//! not carry (an HTTP/2 reply has none). Next diff: the cache mode and the use-CORS-preflight flag on the pending
+//! line. Their absence shows as this file's dfail! site in a run's record, as a `fetch(u, {cache: "no-store"})`
+//! answered from the HTTP cache, as an XMLHttpRequest with upload listeners sent without a preflight, and as
+//! `statusText` empty on an HTTP/1.1 reply.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -24,8 +26,13 @@ use url::Url;
 
 use apiclient_check::dfail;
 use apiclient_net::{Header, NetProcess, Protocol, Reply, Request, SendError};
-use apiclient_zone::chrome_request::{Composition, compose};
-use apiclient_zone::cors::{cors_check, has_unsafe_request_header, safelisted_method};
+use apiclient_zone::chrome_request::{
+    Composition, PreflightComposition, compose, compose_preflight,
+};
+use apiclient_zone::cors::{
+    cors_check, has_unsafe_request_header, safelisted_method, unsafe_request_header_names,
+};
+use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     Actor, Admission, Body, Bytes, DocRecord, Driven, Facts, Pinned, Reach, Zone, signal_name,
     signal_value_name,
@@ -105,6 +112,22 @@ pub enum Outcome {
     Declined(String),
     NetworkError { how: &'static str, why: String },
     Response(Response),
+}
+
+/// How a hop ends its fetch before a response: the zone's refusal, or Fetch's network error with whether the
+/// request left (Outcome's two arms, without a response's size).
+enum Stop {
+    Declined(String),
+    NetworkError { how: &'static str, why: String },
+}
+
+impl From<Stop> for Outcome {
+    fn from(s: Stop) -> Outcome {
+        match s {
+            Stop::Declined(t) => Outcome::Declined(t),
+            Stop::NetworkError { how, why } => Outcome::NetworkError { how, why },
+        }
+    }
 }
 
 /// Isomorphic decode (Infra §4.6 Strings), the text form a header's bytes cross as.
@@ -224,14 +247,14 @@ impl Answer {
     }
 }
 
-/// HTTP-network fetch's send of `request` in `partition`, printed as one `@SEND` line, or the outcome its
+/// HTTP-network fetch's send of `request` in `partition`, printed as one `@SEND` line, or the network error its
 /// failure answers.
 fn send(
     net: &mut NetProcess,
     partition: &str,
     request: &Request,
     hop: usize,
-) -> Result<Reply, Outcome> {
+) -> Result<Reply, Stop> {
     let listed: Vec<String> = request
         .headers
         .iter()
@@ -243,15 +266,79 @@ fn send(
                            "weight": request.priority_weight, "headers": listed})
     );
     net.send(partition, request).map_err(|e| match e {
-        SendError::Refused(why) => Outcome::NetworkError {
+        SendError::Refused(why) => Stop::NetworkError {
             how: "answered-locally",
             why,
         },
-        SendError::Network(why) => Outcome::NetworkError {
+        SendError::Network(why) => Stop::NetworkError {
             how: "unknown",
             why,
         },
     })
+}
+
+/// One hop's exchange: the act as composed, whether it is the observed world's, the egress decision's refusal,
+/// the HTTP cache key and the network partition it is sent in.
+struct Exchange<'a> {
+    request: Request,
+    observed: bool,
+    refusal: Option<String>,
+    key: Option<Key>,
+    partition: &'a str,
+    hop: usize,
+}
+
+/// A CORS-preflight fetch's inputs: the preflight's own egress facts and composition, the URL it is sent to, its
+/// cache key and partition, and the actual request's preflight-cache match and what it asks.
+struct PreflightFacts<'a> {
+    facts: Facts<'a>,
+    composition: PreflightComposition<'a>,
+    wire: &'a Url,
+    key: Option<Key>,
+    partition: &'a str,
+    matched: &'a Matched<'a>,
+    asked: &'a Asked<'a>,
+    hop: usize,
+}
+
+/// The HTTP cache key of a request from `r` for `wire` in `partition` (net::HttpCache::GenerateCacheKey's
+/// inputs), or None where Fetch §2.7 makes its network partition key transient: an opaque request origin, which
+/// Chromium keys no cache entry by.
+fn cache_key(
+    r: &FetchRequest<'_>,
+    request_origin: &Origin,
+    wire: &Url,
+    partition: &str,
+) -> Option<Key> {
+    if r.client.is_some() && matches!(request_origin, Origin::Opaque(_)) {
+        return None;
+    }
+    let mut u = wire.clone();
+    // HttpUtil::SpecForRequest: no credentials in the key's URL.
+    let _ = u.set_username("");
+    let _ = u.set_password(None);
+    let subframe = matches!(r.destination, "iframe" | "frame");
+    let client_site = r
+        .client
+        .map(|c| site_of_url(&Url::parse(&c.url).expect("the zone's record holds a parsed URL")));
+    let frame_site = match &client_site {
+        Some(s) if !subframe => s.clone(),
+        _ => site_of_url(wire),
+    };
+    let cross_site_navigation =
+        r.destination == "document" && client_site.is_some_and(|s| s != site_of_url(wire));
+    Some(Key::new(
+        partition,
+        &frame_site,
+        subframe,
+        cross_site_navigation,
+        u.as_str(),
+    ))
+}
+
+/// Each value's bytes, borrowed.
+fn slices(v: &[Vec<u8>]) -> Vec<&[u8]> {
+    v.iter().map(Vec::as_slice).collect()
 }
 
 /// The host's clock in microseconds since the epoch, the HTTP cache's unit.
@@ -269,6 +356,8 @@ pub struct ZoneFetch {
     pub policy: Zone,
     pub jar: Jar,
     cache: HttpCache,
+    /// Fetch §4.9 CORS-preflight cache, the observed world's.
+    preflights: PreflightCache,
     /// Every request the observed world made, as composed, with the answer it was given.
     observed: Vec<(Request, Answer)>,
 }
@@ -282,6 +371,7 @@ impl ZoneFetch {
             policy,
             jar: Jar::new(),
             cache: HttpCache::new(),
+            preflights: PreflightCache::new(),
             observed: Vec::new(),
         }
     }
@@ -302,6 +392,176 @@ impl ZoneFetch {
             .map(|c| serde_json::json!([url, isomorphic(c)]))
             .collect();
         serde_json::Value::Array(pairs).to_string()
+    }
+
+    /// One hop answered: a forced world's request identical to one the observed world had answered, from that
+    /// answer's record (the newest where the observed world asked it more than once); the observed world's own act
+    /// by Fetch §4.6 HTTP-network-or-cache fetch, `validated` composing its fields with the HTTP cache's
+    /// validators, and recorded; a widened forced send by the network alone, the observed world's cache neither
+    /// read nor written. Answers the hop's answer and the network's reply where one was sent.
+    fn exchange(
+        &mut self,
+        net: &mut NetProcess,
+        x: Exchange<'_>,
+        validated: &dyn Fn(&[Field]) -> Vec<Header>,
+    ) -> Result<(Answer, Option<Reply>), Stop> {
+        let recorded = if x.observed {
+            None
+        } else {
+            self.observed
+                .iter()
+                .rev()
+                .find(|(key, _)| *key == x.request)
+                .map(|(_, a)| a.clone())
+        };
+        match (x.observed, recorded, x.refusal) {
+            (_, Some(a), _) => Ok((a, None)),
+            (_, None, Some(token)) => Err(Stop::Declined(token)),
+            (true, None, None) => {
+                let fields: Vec<Field> = x
+                    .request
+                    .headers
+                    .iter()
+                    .map(|h| (h.name.clone(), h.value.clone()))
+                    .collect();
+                let method = x.request.method.clone();
+                let answer = match self.cache.plan(x.key, &method, &fields, now_micros()) {
+                    Plan::Stored(stored) => (Answer::of(stored), None),
+                    Plan::Send(tx) => {
+                        let sent = if tx.validators.is_empty() {
+                            x.request.clone()
+                        } else {
+                            Request {
+                                headers: validated(&tx.validators),
+                                ..x.request.clone()
+                            }
+                        };
+                        let request_time = now_micros();
+                        let reply = send(net, x.partition, &sent, x.hop)?;
+                        let response = self.cache.complete(
+                            tx,
+                            &method,
+                            &fields,
+                            request_time,
+                            now_micros(),
+                            http_cache::Response {
+                                status: reply.status,
+                                http_1_1_or_later: reply.protocol != Protocol::Http10,
+                                headers: reply
+                                    .headers
+                                    .iter()
+                                    .map(|h| (h.name.clone(), h.value.clone()))
+                                    .collect(),
+                                body: reply.body.clone(),
+                            },
+                        );
+                        (Answer::of(response), Some(reply))
+                    }
+                };
+                self.observed.push((x.request, answer.0.clone()));
+                Ok(answer)
+            }
+            (false, None, None) => {
+                let reply = send(net, x.partition, &x.request, x.hop)?;
+                Ok((Answer::of_reply(&reply), Some(reply)))
+            }
+        }
+    }
+
+    /// Fetch §4.8 CORS-preflight fetch for the actual request `p` describes, judged by the egress decision as
+    /// every act is, and §4.9's cache written where the observed world made it. Answers whether a preflight left
+    /// for the network, or the outcome that ends the actual request: a refusal or a network error.
+    fn cors_preflight(
+        &mut self,
+        net: &mut NetProcess,
+        p: PreflightFacts<'_>,
+    ) -> Result<bool, Stop> {
+        let decision = match self.policy.decide(&p.facts) {
+            Ok(d) => d,
+            Err(e) => {
+                return Err(Stop::NetworkError {
+                    how: "answered-locally",
+                    why: format!("the zone's URL parser refuses {}: {e}", p.wire),
+                });
+            }
+        };
+        let refusal = match decision.admitted {
+            Admission::Refused(s) => Some(format!(
+                "blocked-signal{}:{}={}",
+                if p.hop > 0 { "-redirect" } else { "" },
+                signal_name(s),
+                signal_value_name(s, decision.vector[s as usize])
+            )),
+            Admission::Default(..) | Admission::Widened(_) => None,
+        };
+        let observed = self.policy.observed_world(&decision.vector);
+        let composed = compose_preflight(&p.composition);
+        let request = Request {
+            method: "OPTIONS".to_owned(),
+            url: p.wire.to_string(),
+            headers: composed
+                .headers
+                .into_iter()
+                .map(|(name, value)| Header { name, value })
+                .collect(),
+            body: None,
+            priority_weight: composed.priority_weight,
+        };
+        let listed = request.headers.clone();
+        let (answer, network) = self.exchange(
+            net,
+            Exchange {
+                request,
+                observed,
+                refusal,
+                key: p.key,
+                partition: p.partition,
+                hop: p.hop,
+            },
+            // An OPTIONS request passes through the HTTP cache, which adds no validators to it.
+            &|_| listed.clone(),
+        )?;
+        let how = if network.is_some() {
+            "sent"
+        } else {
+            "answered-locally"
+        };
+        // Step 7: the CORS check is done on the actual request, for its credentials mode, and the status is ok.
+        if !cors_check(
+            get(&answer.headers, "Access-Control-Allow-Origin").as_deref(),
+            get(&answer.headers, "Access-Control-Allow-Credentials").as_deref(),
+            p.asked.credentials_include,
+            p.matched.origin,
+        ) || !(200..=299).contains(&answer.status)
+        {
+            return Err(Stop::NetworkError {
+                how,
+                why: format!(
+                    "the CORS-preflight fetch of {} failed its CORS check or status",
+                    p.wire
+                ),
+            });
+        }
+        let values = |n: &str| -> Vec<Vec<u8>> {
+            answer
+                .headers
+                .iter()
+                .filter(|h| h.name.eq_ignore_ascii_case(n.as_bytes()))
+                .map(|h| h.value.clone())
+                .collect()
+        };
+        let (acam, acah, max_age) = (
+            values("Access-Control-Allow-Methods"),
+            values("Access-Control-Allow-Headers"),
+            values("Access-Control-Max-Age"),
+        );
+        let granted =
+            cors_preflight::judge(&slices(&acam), &slices(&acah), &slices(&max_age), p.asked)
+                .map_err(|why| Stop::NetworkError { how, why })?;
+        if observed {
+            self.preflights.store(p.matched, &granted, now_micros());
+        }
+        Ok(network.is_some())
     }
 
     /// Fetches `r` in the network partition of the top-level site `top_level` (None while a typed navigation
@@ -362,6 +622,9 @@ impl ZoneFetch {
             let classes: Vec<Bytes> = page.iter().map(|h| h.2).collect();
             // Fetch §4.1 Main fetch step 12, asked again on every hop as §4.5's recursive main fetch asks it.
             let current_origin = origin_of_url(&current);
+            let pairs: Vec<(Vec<u8>, Vec<u8>)> =
+                page.iter().map(|h| (h.0.clone(), h.1.clone())).collect();
+            let mut preflight = false;
             tainting = if (current_origin == request_origin && tainting == Tainting::Basic)
                 || matches!(r.mode, Mode::Navigate | Mode::Websocket)
             {
@@ -374,19 +637,10 @@ impl ZoneFetch {
             } else if r.mode == Mode::NoCors {
                 Tainting::Opaque
             } else {
-                let pairs: Vec<(Vec<u8>, Vec<u8>)> =
-                    page.iter().map(|h| (h.0.clone(), h.1.clone())).collect();
-                if r.unsafe_request
-                    && (!safelisted_method(&method) || has_unsafe_request_header(&pairs))
-                {
-                    dfail!(&format!(
-                        "{method} {current} needs a Fetch §4.8 CORS-preflight fetch, which the zone does not build"
-                    ));
-                    return Outcome::NetworkError {
-                        how: "answered-locally",
-                        why: "no CORS-preflight fetch".to_owned(),
-                    };
-                }
+                // The use-CORS-preflight flag (XMLHttpRequest's upload listeners) is not on the pending line,
+                // so only the unsafe-request flag's arm is asked.
+                preflight = r.unsafe_request
+                    && (!safelisted_method(&method) || has_unsafe_request_header(&pairs));
                 Tainting::Cors
             };
             let include_credentials = r.credentials == "include"
@@ -485,14 +739,82 @@ impl ZoneFetch {
                     )
                 })
                 .filter(|c| !c.is_empty());
-            let page_pairs: Vec<(Vec<u8>, Vec<u8>)> =
-                page.iter().map(|h| (h.0.clone(), h.1.clone())).collect();
+            let mut wire = current.clone();
+            wire.set_fragment(None);
+            let partition = top_level.map_or_else(|| site_of_url(&current), str::to_owned);
+            // Fetch §4.4 HTTP fetch: a preflight unless the CORS-preflight cache already permits the method and
+            // every CORS-unsafe request-header name.
+            if preflight {
+                let matched = Matched {
+                    key: &partition,
+                    origin: &serialized_origin,
+                    url: wire.as_str(),
+                    credentials_include: r.credentials == "include",
+                };
+                let names = unsafe_request_header_names(&pairs);
+                let now = now_micros();
+                let permitted = (safelisted_method(&method)
+                    || self.preflights.method_match(&matched, &method, now))
+                    && names
+                        .iter()
+                        .all(|n| self.preflights.header_match(&matched, n, now));
+                if !permitted {
+                    let asked = Asked {
+                        method: &method,
+                        headers: &pairs,
+                        credentials_include: r.credentials == "include",
+                        use_cors_preflight: false,
+                    };
+                    let preflight_request = PreflightFacts {
+                        facts: Facts {
+                            url: current.as_str(),
+                            destination: r.destination,
+                            provenance: r.provenance,
+                            doc,
+                            pinned: r.pinned,
+                            actor: r.actor,
+                            driven: r.driven,
+                            address: r.address,
+                            body: Body::None,
+                            method: "OPTIONS",
+                            credentialed: false,
+                            headers: if classes.is_empty() {
+                                None
+                            } else {
+                                Some(&classes)
+                            },
+                        },
+                        composition: PreflightComposition {
+                            destination: r.destination,
+                            method: &method,
+                            unsafe_names: &names,
+                            origin: &serialized_origin,
+                            fetch_metadata: &fetch_metadata,
+                            referer: referer.as_deref(),
+                        },
+                        wire: &wire,
+                        key: cache_key(&r, &request_origin, &wire, &partition),
+                        partition: &partition,
+                        matched: &matched,
+                        asked: &asked,
+                        hop,
+                    };
+                    match self.cors_preflight(net, preflight_request) {
+                        Ok(sent) => {
+                            if sent {
+                                how = "sent";
+                            }
+                        }
+                        Err(e) => return e.into(),
+                    }
+                }
+            }
             let composition = |validators: &[(Vec<u8>, Vec<u8>)]| {
                 compose(&Composition {
                     url: current.as_str(),
                     destination: r.destination,
                     navigation,
-                    page_headers: &page_pairs,
+                    page_headers: &pairs,
                     body_length: body.as_ref().map(Vec::len),
                     origin: origin_header.as_deref(),
                     fetch_metadata: &fetch_metadata,
@@ -502,9 +824,6 @@ impl ZoneFetch {
                 })
             };
             let composed = composition(&[]);
-            let mut wire = current.clone();
-            wire.set_fragment(None);
-            let partition = top_level.map_or_else(|| site_of_url(&current), str::to_owned);
             // The act's identity: its fields as composed, before the HTTP cache adds validators.
             let request = Request {
                 method: method.clone(),
@@ -517,107 +836,27 @@ impl ZoneFetch {
                 body: body.clone(),
                 priority_weight: composed.priority_weight,
             };
-            let observed = self.policy.observed_world(&decision.vector);
-            // A forced world's request identical to one the observed world had answered is served from that
-            // answer's record, the newest where the observed world asked it more than once; the observed world's
-            // own acts are each fetched, as a browser fetches each.
-            let recorded = if observed {
-                None
-            } else {
-                self.observed
-                    .iter()
-                    .rev()
-                    .find(|(key, _)| *key == request)
-                    .map(|(_, a)| a.clone())
-            };
-            let (answer, network) = match (observed, recorded, refusal) {
-                (_, Some(a), _) => (a, None),
-                (_, None, Some(token)) => return Outcome::Declined(token),
-                (true, None, None) => {
-                    let fields: Vec<Field> = request
-                        .headers
-                        .iter()
-                        .map(|h| (h.name.clone(), h.value.clone()))
-                        .collect();
-                    // Fetch §2.7: an opaque origin's partition key is transient, and Chromium keys no cache entry by it.
-                    let key = (r.client.is_none() || !matches!(request_origin, Origin::Opaque(_)))
-                        .then(|| {
-                            let mut u = wire.clone();
-                            // HttpUtil::SpecForRequest: no credentials in the key's URL.
-                            let _ = u.set_username("");
-                            let _ = u.set_password(None);
-                            let subframe = matches!(r.destination, "iframe" | "frame");
-                            let frame_site = match r.client {
-                                Some(c) if !subframe => site_of_url(
-                                    &Url::parse(&c.url)
-                                        .expect("the zone's record holds a parsed URL"),
-                                ),
-                                _ => site_of_url(&current),
-                            };
-                            let cross_site_navigation = top_level_navigation
-                                && r.client.is_some_and(|c| {
-                                    site_of_url(
-                                        &Url::parse(&c.url)
-                                            .expect("the zone's record holds a parsed URL"),
-                                    ) != site_of_url(&current)
-                                });
-                            Key::new(
-                                &partition,
-                                &frame_site,
-                                subframe,
-                                cross_site_navigation,
-                                u.as_str(),
-                            )
-                        });
-                    let answer = match self.cache.plan(key, &method, &fields, now_micros()) {
-                        Plan::Stored(stored) => (Answer::of(stored), None),
-                        Plan::Send(tx) => {
-                            let sent = if tx.validators.is_empty() {
-                                request.clone()
-                            } else {
-                                Request {
-                                    headers: composition(&tx.validators)
-                                        .headers
-                                        .into_iter()
-                                        .map(|(name, value)| Header { name, value })
-                                        .collect(),
-                                    ..request.clone()
-                                }
-                            };
-                            let request_time = now_micros();
-                            let reply = match send(net, &partition, &sent, hop) {
-                                Ok(reply) => reply,
-                                Err(e) => return e,
-                            };
-                            let response = self.cache.complete(
-                                tx,
-                                &method,
-                                &fields,
-                                request_time,
-                                now_micros(),
-                                http_cache::Response {
-                                    status: reply.status,
-                                    http_1_1_or_later: reply.protocol != Protocol::Http10,
-                                    headers: reply
-                                        .headers
-                                        .iter()
-                                        .map(|h| (h.name.clone(), h.value.clone()))
-                                        .collect(),
-                                    body: reply.body.clone(),
-                                },
-                            );
-                            (Answer::of(response), Some(reply))
-                        }
-                    };
-                    self.observed.push((request, answer.0.clone()));
-                    answer
-                }
-                // A forced world's send where the person widened its origin, or the attacker site's: the
-                // observed world's cache is neither read nor written by it.
-                (false, None, None) => match send(net, &partition, &request, hop) {
-                    Ok(reply) => (Answer::of_reply(&reply), Some(reply)),
-                    Err(e) => return e,
+            let key = cache_key(&r, &request_origin, &wire, &partition);
+            let (answer, network) = match self.exchange(
+                net,
+                Exchange {
+                    request,
+                    observed: self.policy.observed_world(&decision.vector),
+                    refusal,
+                    key,
+                    partition: &partition,
+                    hop,
                 },
+                &|validators| {
+                    composition(validators)
+                        .headers
+                        .into_iter()
+                        .map(|(name, value)| Header { name, value })
+                        .collect()
+                },
+            ) {
+                Ok(a) => a,
+                Err(e) => return e.into(),
             };
             if network.is_some() {
                 how = "sent";
