@@ -31328,6 +31328,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 {
                     ir.pe_outer = ir.con_outer; ir.pe_outer_kind = ir.con_outer_kind;
                     ir.con_outer = NULL; ir.con_outer_kind = CONT_NONE;
+                    DCHECK(ir.con_argc >= 1 && ir.con_args != NULL,
+                           "the promise-executor arm was entered without an executor operand, which "
+                           "promise_exec_ready refuses before the arm is chosen");
                     ir.pe_ntgt = ir.con_ntgt; ir.pe_executor = ir.con_args[0];
                     ir.pe_executor_own = JS_UNDEFINED;
                     if (ir.con_args_owned) {
@@ -95096,7 +95099,9 @@ static void js_promise_all_end(JSContext *ctx, JSPromiseAll *s)
    order, and it iterates nothing — a different algorithm, not a fallback for this one. */
 static bool promise_exec_ready(JSContext *ctx, JSValueConst *call_argv, int call_argc)
 {
-    if (!call_argv) return true;   /* callee-only query (the Reflect.construct resolver): args live in an array */
+    /* An empty list may come without a buffer (a spread or apply of no elements, super() in a frame called
+       with none), so the count alone says whether there is an executor. */
+    DCHECK(call_argc == 0 || call_argv != NULL, "a construct's argument list has a count but no buffer");
     if (call_argc < 1) return false;
     return JS_IsFunction(ctx, call_argv[0]);
 }
