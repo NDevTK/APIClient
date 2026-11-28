@@ -6957,6 +6957,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
         flow_deliveries_copy(sib, parent);
         flow_gates_copy(sib, parent);
         flow_cosources_copy(sib, parent);
+        flow_parses_copy(sib, parent);
         sib->cand_eval_owned = parent->cand_eval_owned;
         sib->cand_at_write = parent->cand_at_write;
         sib->cand_markup_exec = parent->cand_markup_exec;

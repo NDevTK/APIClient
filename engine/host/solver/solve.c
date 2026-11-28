@@ -68,6 +68,9 @@ int64_t solve_first_fire_work(void) { return g_first_fire_work; }
 /* The running flow's candidate mode, read through the running flow so a preemption cannot cross it. A NULL flow
    (baseline setup) is not verifying. */
 static int  is_verifying(void)   { Flow *f = flow_running(); return f && f->cand_verifying; }
+/* How deep the solver is in URL parses of its own (derive_breakouts, url_escape_rung), which read a witness and
+   are no observation of the page's (solve_url_parsed). */
+static int g_solver_parses;
 
 /* One candidate of a sink's search: its bytes, what kind of thing they are, and how much of them has reached a
    sink. The kind belongs to the entry, written by the pusher, and never to its position in the list: the seeder
@@ -2223,6 +2226,7 @@ static void derive_breakouts(Cand *e) {
     js = derive == SINK_DERIVE_HTML ? joint_witnesses(e, &njs) : NULL;
     joint.js = js;
     joint.njs = njs;
+    g_solver_parses++;
     for (int i = 0; i < e->nwit; i++) {
         if      (derive == SINK_DERIVE_HTML) built += solve_html_breakouts(e->wit[i], &e->deliv, &joint, queue_derived, e);
         else if (derive == SINK_DERIVE_JS)   built += solve_js_breakouts(e->wit[i], &e->deliv, queue_derived, e);
@@ -2245,6 +2249,7 @@ static void derive_breakouts(Cand *e) {
         }
         if (open > 0) e->enc_why = "source-encodes";
     }
+    g_solver_parses--;
     free(js);
     DCHECK(built == 0 || cand_has_escape(e) || search_solved(e),
            "a derivation constructed an escape that this search does not hold — the constructed count and the "
@@ -2776,6 +2781,54 @@ static int html_escape_rung(Cand *e, const char *html) {
     return at_exec;
 }
 
+void solve_url_parsed(const char *input, size_t len, const UrlRecord *base, const UrlRecord *out) {
+    Flow *f = flow_running();
+    char *b, *in, *o;
+
+    if (g_solver_parses || !out || !base || !f || !f->cand_verifying) return;
+    DCHECK(f->cand_payload != NULL, "a verifying flow parsed a URL with no payload installed");
+    if (!memmem(input, len, f->cand_payload, strlen(f->cand_payload))) return;
+    b = url_serialize(base, /*exclude_fragment*/ false);
+    o = url_serialize(out, /*exclude_fragment*/ false);
+    in = reclaim_malloc(len + 1);
+    CHECK(b && o && in, "solve: OOM keeping a candidate's URL parse");
+    memcpy(in, input, len);
+    in[len] = 0;
+    flow_parse_add(f, b, in, o);
+}
+
+/* The witness a URL-context sink learns from `s`, the string it parses against `base`: read back through the
+   parses the running candidate's payload entered (flow.h's `cand_parse`), each one earlier than the last, to the
+   earliest whose result's serialization holds the payload and begins the next input once URL §4.4 URL parsing's
+   basic URL parser has removed its leading C0 control or space. A serialization begins with its scheme, so that parse's scheme start
+   is the sink's and the state its input holds the payload in is the one a breakout is derived at. Owned.
+   Named residual. Not covered: a parse whose serialization stands past the start of the next input, and a parse
+   with no base. Next diff builds: the next input's state at that offset carried back through the serializer.
+   Absence shows as: a parked location or request search whose witness input is a URL a page getter serialized,
+   whose record says its state decided the scheme or host. */
+static char *parse_traced_witness(const Flow *f, const char *base, const char *s) {
+    const char *b = base, *in = s;
+    int below = f->cand_parse_n;
+
+    for (;;) {
+        const char *at = in;
+        int hit = -1;
+
+        while (*at && (unsigned char)*at <= 0x20) at++;
+        for (int i = below - 1; i >= 0 && hit < 0; i--) {
+            const char *o = f->cand_parse[3 * i + 2];
+
+            if (strcmp(f->cand_parse[3 * i + 1], in) != 0 && !strncmp(at, o, strlen(o)) && strstr(o, f->cand_payload))
+                hit = i;
+        }
+        if (hit < 0) break;
+        b = f->cand_parse[3 * hit];
+        in = f->cand_parse[3 * hit + 1];
+        below = hit;
+    }
+    return solve_url_witness(b, in);
+}
+
 /* The navigation class's context-escaped rung: whether the delivered URL, parsed against the document base as the
    navigation parses it, is a javascript: one. It runs nothing: the browser's own navigation evaluates it (HTML
    §7.4.2.3.2 "Evaluate a javascript: URL"), and the witness posts only if the breakout made it a program. */
@@ -2787,8 +2840,10 @@ static int url_escape_rung(Cand *e, JSContext *ctx, const char *url) {
 
     url_record_init(&base);
     url_record_init(&u);
+    g_solver_parses++;
     parsed = (!base_s || url_parse(&base, base_s, strlen(base_s), NULL)) &&
              url_parse(&u, url, strlen(url), base_s ? &base : NULL);
+    g_solver_parses--;
     url_record_free(&base);
     escaped = parsed && !strcmp(u.scheme, "javascript");
     if (escaped) escape_reached(e);
@@ -2820,7 +2875,7 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
                 DFAIL("a navigation was written in a realm with no document base URL, which HTML §2.4.1 gives "
                       "every Document; its parse has nothing to resolve against");
             } else {
-                char *w = solve_url_witness(base, url);
+                char *w = parse_traced_witness(flow_running(), base, url);
 
                 learn_witness(e, w);
                 free(w);
@@ -2888,7 +2943,7 @@ static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base, 
         if (filter_survived(s) > 0 && cand_kind_of(e, flow_running()->cand_payload) == CAND_PROBE)
             candidate_measured();
         if (strstr(s, SOLVE_URL_LOCATOR)) {
-            char *w = solve_url_witness(base, s);
+            char *w = parse_traced_witness(flow_running(), base, s);
             learn_witness(e, w);
             free(w);
             derive_from_witness(e);

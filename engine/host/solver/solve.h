@@ -16,6 +16,7 @@
 #include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include "quickjs.h"
 #include "core/fetch/fetch.h"   /* the request a request-class fire reads */
+#include "core/url/url.h"       /* the records a URL parse the solver observes reads and returns */
 struct Flow;
 
 /* The witness every breakout fires: `void(top.opener||top).postMessage(M,String.fromCharCode(42))`, M the
@@ -137,6 +138,11 @@ void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const 
    it, which a door whose request is made in a later task or microtask carries from where it was started:
    detected on an exploring flow, and read for the context probe on a candidate run of the request class. */
 void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at);
+/* URL §4.4 URL parsing: the basic URL parser ran over `input` (`len` bytes) against `base` (NULL for none) and
+   returned `out` (NULL for failure). Kept on the running candidate when its input holds the candidate's payload, so
+   a URL-context sink's witness is read at the earliest parse those bytes entered. Called by core/url's url_parse,
+   the parser's one entry without a state override. */
+void solve_url_parsed(const char *input, size_t len, const UrlRecord *base, const UrlRecord *out);
 /* …and its fire: a candidate run's request leaving the engine (solver/request_observe.h). */
 void solve_request_parked(JSContext *ctx, const FetchRequest *req);
 /* The attacker's answer to a request: `reply` the attacker-server base source its body is

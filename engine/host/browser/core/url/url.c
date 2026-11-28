@@ -35,6 +35,7 @@
 #include "core/url/origin.h"   /* §4.7's origin is a RECORD; this file only ever serializes one */
 #include "core/encoding/encoding.h"   /* §6's "UTF-8 decode without BOM", which §5.1 runs on a percent-decoding */
 #include "solver/concolic.h"   /* §6.1 over unknown input answers at the operator, not at the coercion */
+#include "solver/solve.h"      /* a candidate's payload entering a parse is kept for its sink's witness */
 #include "core/file/blob.h"
 #include "core/url/idna.h"
 #include "core/idl_args.h"
@@ -1370,9 +1371,14 @@ fail:
     return ok;
 }
 
+/* The solver sees every parse made here (solve_url_parsed): an @S candidate's bytes may reach a URL sink through
+   a getter that parses and serializes them, and the sink's breakout is derived where they first entered a parse. */
 bool url_parse(UrlRecord *out, const char *input, size_t len, const UrlRecord *base)
 {
-    return url_parse_into(out, input, len, base, -1, NULL);
+    bool ok = url_parse_into(out, input, len, base, -1, NULL);
+
+    solve_url_parsed(input, len, base, ok ? out : NULL);
+    return ok;
 }
 
 /* url_prefix_state, with the record the prefix's bytes build left in `out` (initialised here; the caller frees). */

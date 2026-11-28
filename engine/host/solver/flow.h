@@ -410,6 +410,12 @@ typedef struct Flow {
        cand_sink_cstr), NULL for none: a fire of this run is labelled with it. Static text. Carried by a fork;
        a rebuilt candidate re-runs the write. */
     const char *cand_sink_pre;
+    /* The URL parses (URL §4.4 URL parsing's basic URL parser) whose input held this candidate's payload, in the
+       order they ran, three owned strings each in `cand_parse`: the base's serialization, the input, and the
+       result's serialization (solve.c's solve_url_parsed). Carried by a fork; a rebuilt candidate re-runs the
+       parses. */
+    char **cand_parse;
+    int cand_parse_n;
     /* This candidate's code has stood at a write a detection of its own search stood at (solve.c's
        cand_note_write), whatever its bytes there: past that point its recorded route has ended at its sink, so
        decide.c's route-end test (solve_candidate_short_of_write) no longer applies. Carried by a fork; a
@@ -2346,6 +2352,10 @@ void  flow_gates_parse(Flow *f, const char *text);
 /* The same four for its co-sources (`cand_co`), each `<n>:<src>` in the text; and its lead, set with them. */
 void  flow_cosource_add(Flow *f, const char *src);
 void  flow_cosources_copy(Flow *dst, const Flow *src);
+/* Appends one parse to `f`'s `cand_parse`, taking the three strings; and copies `src`'s parses onto `dst`, which
+   holds none. */
+void  flow_parse_add(Flow *f, char *base, char *input, char *out);
+void  flow_parses_copy(Flow *dst, const Flow *src);
 char *flow_cosources_text(const Flow *f);
 void  flow_cosources_parse(Flow *f, const char *text);
 /* Record that `f` was asked about the act `key` (consumed), whether it was, and release every such record. */

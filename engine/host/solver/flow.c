@@ -2265,6 +2265,32 @@ void flow_cosources_copy(Flow *dst, const Flow *src)
     dst->cand_lead = src->cand_lead;
 }
 
+void flow_parse_add(Flow *f, char *base, char *input, char *out)
+{
+    char **grown;
+
+    DCHECK(base && input && out, "a candidate's URL parse was kept with a part missing");
+    grown = realloc(f->cand_parse, (size_t)(f->cand_parse_n + 1) * 3 * sizeof *grown);
+    CHECK(grown, "flow: OOM keeping a candidate's URL parse");
+    f->cand_parse = grown;
+    grown[3 * f->cand_parse_n] = base;
+    grown[3 * f->cand_parse_n + 1] = input;
+    grown[3 * f->cand_parse_n + 2] = out;
+    f->cand_parse_n++;
+}
+
+void flow_parses_copy(Flow *dst, const Flow *src)
+{
+    DCHECK(dst->cand_parse_n == 0, "a candidate's URL parses were copied over ones it already had");
+    for (int i = 0; i < src->cand_parse_n; i++) {
+        char *b = reclaim_strdup(src->cand_parse[3 * i]), *in = reclaim_strdup(src->cand_parse[3 * i + 1]),
+             *o = reclaim_strdup(src->cand_parse[3 * i + 2]);
+
+        CHECK(b && in && o, "flow: OOM copying a candidate's URL parse");
+        flow_parse_add(dst, b, in, o);
+    }
+}
+
 char *flow_cosources_text(const Flow *f)
 {
     size_t len = 1, o = 0;
@@ -4510,7 +4536,7 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
                  flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn) +
                  flow_strv_blocks(f->cand_gsrc, f->cand_gn) + flow_strv_blocks(f->cand_gval, f->cand_gn) +
-                 flow_strv_blocks(f->cand_co, f->cand_con);
+                 flow_strv_blocks(f->cand_co, f->cand_con) + flow_strv_blocks(f->cand_parse, 3 * f->cand_parse_n);
     if (f->dyn_n > 0) acc->table_holders++;
     if (!f->dyn_share || f->dyn_share->census_gen != g_rows_census_gen) {
         if (f->dyn_n > 0) acc->tables++;
@@ -9441,6 +9467,8 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->cand_gsrc); free(f->cand_gval);
         for (int k = 0; k < f->cand_con; k++) free(f->cand_co[k]);
         free(f->cand_co);
+        for (int k = 0; k < 3 * f->cand_parse_n; k++) free(f->cand_parse[k]);
+        free(f->cand_parse);
         for (int k = 0; k < f->orphan_chain_n; k++) free(f->orphan_acts[k]);
         free(f->orphan_acts);
         free(f->orphan_chain);
