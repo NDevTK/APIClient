@@ -844,12 +844,13 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
  *
  * SO THE LOAD IS A JOB, which in this engine is a call-root FLOW: preemptible, forkable, parkable. That last
  * one is the point, and it is what the fetch needs. §7.4 step 14 FETCHES the destination, the network belongs
- * to the host, and a host-owed answer SUSPENDS the asking flow — so the load asks `document.fetch<TAB><provenance><TAB><url>`
- * and returns JS_STEP_YIELD, siblings run while the response is in flight, and the job resumes with `{body,
- * csp}` in hand. That is why none of the three callers could have done this themselves: each of them is a
- * place where nothing can suspend, and the job is a place where everything can.
+ * to the host, and §7.4.2.2 step 24.9 fetches in parallel — so the job asks `document.fetch<TAB><provenance><TAB><url>`
+ * as an asynchronous rendezvous and ends, the agent's other tasks run while the response is in flight, and the
+ * response arrives as a task of the same machine with the answer in hand. That is why none of the three callers
+ * could have done this themselves: each of them is a place where nothing can suspend, and the job is a place
+ * where everything can.
  *
- * A HOST THAT DOES NOT ANSWER LEAVES THE FLOW PARKED, which is the honest state and a visible one — the
+ * A HOST THAT DOES NOT ANSWER LEAVES THE FLOW OWED, which is the honest state and a visible one — the
  * navigable exists, named and counted, showing the document it had. The alternative this replaced was a
  * SYNCHRONOUS fetcher the host installed, which only a host with a synchronous network could implement: the
  * product host's network is the trusted zone's and parks on every request, so it installed none and a DCHECK
@@ -876,7 +877,6 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
  * reads §7.2.6's inherited policy off `ctx` — one held in a static would clone the wrong document's. */
 typedef struct {
     JSStepHdr hdr;
-    uint32_t  req;   /* the host-owed response, 0 before it is asked for */
     /* The decoded response every arm's parse reads, and this arm's parse of the Document §7.5.1 created at the
        response (core/loader/document_parse_task.h), whose realm owns it. The parse's load is NULL before the
        response and after §13.2.7, and NULL throughout for a destination with no response. */
@@ -887,8 +887,8 @@ typedef struct {
 
 /* WHERE THIS MACHINE RESTS. It is §7.4 step 14's load as a JOB, and it rests in TWO places because the
    standard's own §7.4.5 hands off to a §7.5 subsection whose work is O(DOCUMENT). The wait for the host's
-   answer is a sub-sequence WITHIN the first (`req` is its cursor) and not a step of its own — no page code of
-   this document runs across it, because the document does not exist yet.
+   answer is no rest of this machine: the job task asks and ends, and the response task enters the first stage
+   with the answer as its argument.
    THE SECOND STAGE IS A STAGE PER ITEM AND NOT A SPAN, which is JSTrampStepDef.steps' own rule: "a span over
    anything of the PAGE'S SIZE (a list, a tree, a string, a collection, a PARSE) is not a range at all: it is a
    stage per step, and the stage that walks returns JS_STEP_YIELD at every turn, so the scheduler is ASKED at
@@ -946,6 +946,36 @@ enum {
     NAV_LOAD_ARG_COUNT
 };
 
+/* The job's operand `i`, borrowed. Both entries of the machine are closures over the same captures: the job
+   task, called with nothing, and the response task, called with the trusted zone's answer. */
+static JSValueConst nav_load_arg(const NavLoadState *s, int i)
+{
+    DCHECK(i >= 0 && i < NAV_LOAD_ARG_COUNT, "a document load's operand was read past the job's captures");
+    return JS_StepClosureData(&s->hdr, i);
+}
+
+/* Whether this entry is the response task: the delivery calls the closure with the answer as its one argument. */
+static bool nav_load_responded(const NavLoadState *s)
+{
+    DCHECK(s->hdr.argc <= 1, "a document load closure was called with more than the response it is delivered");
+    return s->hdr.argc == 1;
+}
+
+static int g_nav_load_stepid = -1;
+
+/* The response task's callee: a fresh closure of this machine over the running job's captures, so the response
+   re-enters at its fetch stage with every operand the job was enqueued with. */
+static JSValue nav_load_response_closure(JSContext *ctx, const NavLoadState *s)
+{
+    JSValueConst data[NAV_LOAD_ARG_COUNT];
+    JSValue fn;
+
+    for (int i = 0; i < NAV_LOAD_ARG_COUNT; i++) data[i] = nav_load_arg(s, i);
+    fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 1, NAV_LOAD_ARG_COUNT, data);
+    CHECK(!JS_IsException(fn), "the document load's response task could not be allocated");
+    return fn;
+}
+
 /* HTML §7.4.5 "Populating a session history entry"'s create navigation params by fetching: the request's
  * destination is "document", set to "navigable's container's local name" when `container` (an element's wrapper,
  * or JS_NULL) is one. Owned. */
@@ -1001,8 +1031,8 @@ static char *nav_main_fetch_referrer_policy(const char *request, const char *ite
 /* nav_main_fetch_referrer_policy over the load job's two slots. Owned. */
 static char *nav_request_referrer_policy(JSContext *ctx, const NavLoadState *s)
 {
-    JSValueConst req = step_arg(&s->hdr, NAV_LOAD_ARG_REQUEST_REFERRER_POLICY);
-    JSValueConst item = step_arg(&s->hdr, NAV_LOAD_ARG_REFERRER_POLICY);
+    JSValueConst req = nav_load_arg(s, NAV_LOAD_ARG_REQUEST_REFERRER_POLICY);
+    JSValueConst item = nav_load_arg(s, NAV_LOAD_ARG_REFERRER_POLICY);
     const char *r, *c = NULL;
     char *out;
 
@@ -1113,7 +1143,7 @@ static void nav_check_embedder_policy_adherence(JSContext *ctx, JSValueConst pro
    caller frees `*ctype` with JS_FreeCString and `*b64` with free. */
 static void nav_post_resource(JSContext *ctx, const NavLoadState *s, const char **ctype, char **b64)
 {
-    JSValueConst res = step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
+    JSValueConst res = nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
     JSValue pb, pt;
     size_t blen = 0;
     uint8_t *bytes;
@@ -1137,10 +1167,10 @@ static void nav_post_resource(JSContext *ctx, const NavLoadState *s, const char 
 static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy, const char *addr,
                              const Origin *origin, SandboxFlags flags, const char *held)
 {
-    const char *prov = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PROVENANCE));
-    const char *drv = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_DRIVEN));
-    const char *pin = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PINNED));
-    const char *iss = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
+    const char *prov = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PROVENANCE));
+    const char *drv = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DRIVEN));
+    const char *pin = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PINNED));
+    const char *iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
     CHECK(prov != NULL && drv != NULL && pin != NULL && iss != NULL,
           "navigable: OOM taking the provenance off a load whose Document is another origin's");
@@ -1197,7 +1227,7 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
 static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     NavLoadState *s = st;
-    JSValueConst proxy = step_arg(&s->hdr, NAV_LOAD_ARG_PROXY);
+    JSValueConst proxy = nav_load_arg(s, NAV_LOAD_ARG_PROXY);
     JSValueConst answer = JS_UNDEFINED;
     const char *addr, *tlu;
     /* Fetch §2.2.6 "Responses"' RESPONSE URL, OWNED — the string the answer above carries, released with
@@ -1325,10 +1355,15 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     STEP_DISPATCH(NAV_LOAD_STAGES, s->hdr.stage, NAV_LOAD_ALGORITHM, JS_STEP_ABRUPT);
 
     STEP_ARM(NAV_LOAD_ABORT);
+    /* The response task enters at the stage that reads its answer; the abort was the job task's. */
+    if (nav_load_responded(s)) {
+        STEP_GOTO(s->hdr.stage, NAV_LOAD_FETCH, &s->abort.fphase, NULL);
+        STEP_JUMP(NAV_LOAD_FETCH);
+    }
     /* §7.4.2.2 step 24.3, queued before step 24.9 populates the entry: the outgoing document's fetches, tasks and
        parser go before this navigation's own fetch is asked, so none of them is counted with it. A §7.4.3
-       reload's outgoing document is aborted instead by §7.5.10 step 2 when §7.4.6.1 unloads it; this job holds
-       the agent from here to that commit, so no task of that document runs between the two moments. */
+       reload's outgoing document is aborted instead by §7.5.10 step 2 when §7.4.6.1 unloads it. Step 24.9's
+       fetch runs in parallel, so the outgoing document's other tasks run until the response's task. */
     {
         int ar = document_abort_and_descendants_run(ctx, proxy, &s->abort, cb_result, out_cb, out_argc);
 
@@ -1340,22 +1375,22 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     STEP_JUMP(NAV_LOAD_FETCH);
 
     STEP_ARM(NAV_LOAD_FETCH);
-    addr = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_URL));
+    addr = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL));
     if (!addr) return JS_STEP_ABRUPT;
     /* CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE's word for this navigation, RIDING THE JOB — asserted once
        here for both readers of it below (the request the host is asked to perform, and §7.1.3.2's swap record
        when the response's opener policy forces a new browsing context group). It is stated by the OPERATION
        that enqueued this load and never asked of the flow running now: this is a task, and the flow that runs
        it need not be the flow that queued it. */
-    DCHECK(JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_PROVENANCE)),
+    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_PROVENANCE)),
            "a document load carried no PROVENANCE — navigable_load_enqueue asserts one on every path and puts "
            "it on the job because §scheduler's \"an operation that becomes a work item takes its inputs with "
            "it\" applies to what a request is evidence of exactly as it applies to its address; the trusted "
            "zone decides whether to spend the network, and whose session, on this one word");
-    DCHECK(JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_DRIVEN)),
+    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_DRIVEN)),
            "a document load carried no DRIVE MARK — navigable_load_enqueue puts one on the job beside the "
            "provenance, and the trusted zone's `actor` row reads it");
-    DCHECK(JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_PINNED)),
+    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_PINNED)),
            "a document load carried no WITNESS MARK — navigable_load_enqueue puts one on the job beside the "
            "provenance, and the trusted zone's navigation default reads it");
     /* IS THERE ANYTHING TO FETCH — one spec fact about the SCHEME, asked where the fetch is. `about:blank` has
@@ -1394,7 +1429,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        Named residual: a cross-origin request the server redirects back to this origin is not covered; the
        zone refuses to join it into the navigating instance, as for a create. The next diff has the zone
        answer that navigation into this instance's navigable. Its absence shows as that refusal in the zone. */
-    if (fetches && !s->req) {
+    if (fetches && !nav_load_responded(s)) {
         UrlRecord req_url;
         const Origin *req_origin = NULL;
 
@@ -1410,7 +1445,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             return JS_STEP_DONE;
         }
     }
-    if (fetches && !s->req) {
+    if (fetches && !nav_load_responded(s)) {
+        JSValue deliver;
         /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB>
            <method><TAB><content-type><TAB><body><TAB><url>` — the address last, as on the pending line, so every
            other token comes first and the URL is the remainder. The provenance says what the load is evidence of,
@@ -1418,9 +1454,9 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            from all three. The destination and referrer policy are §7.4.5's request's. The method, content-type
            and body are §7.4.5 step 6's: `GET`, the empty string and `-` without a POST resource, else `POST`, its
            request content-type and its request body as RFC 4648 §4 base64 (empty for no bytes). */
-        const char *prov = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PROVENANCE));
-        const char *drv = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_DRIVEN));
-        const char *pin = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PINNED));
+        const char *prov = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PROVENANCE));
+        const char *drv = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DRIVEN));
+        const char *pin = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PINNED));
         char *dest = nav_request_destination(ctx, proxy);
         char *refpol = nav_request_referrer_policy(ctx, s);
         const char *ctype = NULL;
@@ -1434,7 +1470,11 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
         sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", prov, drv, pin, dest, refpol,
                 ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
-        s->req = engine_host_request(ctx, op);
+        /* §7.4.2.2 step 24.9's populate fetches in parallel, so this task ends here and the agent runs on. The
+           answer lands at its due point as a task of this flow, which is the closure's other entry. */
+        deliver = nav_load_response_closure(ctx, s);
+        engine_host_request_async(ctx, op, deliver);
+        JS_FreeValue(ctx, deliver);
         free(op);
         free(b64);
         if (ctype) JS_FreeCString(ctx, ctype);
@@ -1444,11 +1484,19 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         JS_FreeCString(ctx, drv);
         JS_FreeCString(ctx, prov);
         JS_FreeCString(ctx, addr);
-        return JS_STEP_YIELD;   /* park on the response; siblings run meanwhile */
+        return JS_STEP_DONE;
     }
-    if (fetches && !engine_host_answered(s->req, &answer)) {
-        JS_FreeCString(ctx, addr);
-        return JS_STEP_YIELD;
+    /* Named residual. Not covered: §7.4.2.5's ongoing navigation, so a later navigation of this navigable begun
+       while this fetch was in flight does not abandon this one. Next diff builds the navigation id on the
+       navigable's record, compared here. Absence shows as a superseded navigation's document committing and
+       running its scripts before the later navigation's document replaces it. */
+    DCHECK(fetches || !nav_load_responded(s), "a document load's response task ran for a destination that fetches "
+                                              "nothing, so no request of this job was handed to the zone");
+    if (fetches) {
+        answer = step_arg(&s->hdr, 0);
+        DCHECK(JS_IsObject(answer) || JS_IsNull(answer),
+               "a document load's response task was delivered something other than the zone's reply record or a "
+               "network error's null");
     }
     /* §7.4.5's `return null` ARM, WHICH IS THE FIRST THING ASKED OF AN ANSWER BECAUSE EVERY FIELD READ
        BELOW IS A FIELD ONLY A RESPONSE HAS. "Create navigation params by fetching" ends its redirect loop
@@ -1474,10 +1522,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        `@WHY ... "cond":"JS_IsString(urlv)"` at this function. The assert was RIGHT — a response with no URL
        is a producer that stopped writing one — and what was missing is that a NETWORK ERROR IS NOT A
        RESPONSE, so it must never reach a line written over one.
-       THE REGISTER IS TAKEN HERE AND NOT LEFT, for the reason the take further down gives: a record the
-       machine is finished with and does not consume is a rendezvous nothing will ever clear, and this exit is
-       as final as that one. The completion is asserted NORMAL on the same argument — the trusted zone
-       answered out of the network, and there is no peer's program here to have thrown in.
        HOW ITS ABSENCE WOULD SHOW: a dev run that aborts at this function's own `url` assert on a document the
        chokepoint refused, which is a crash naming a MISSING RESPONSE FIELD for a request that never got a
        response at all.
@@ -1485,14 +1529,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        `locationURL` of failure and one whose scheme is a fetch scheme — because the arm is then keyed on the
        standard's whole condition rather than on the one disjunct this engine can currently produce. */
     if (fetches && JS_IsNull(answer)) {
-        int completion = ENGINE_COMPLETION_NORMAL;
-        JSValue taken = engine_host_take(ctx, s->req, &completion);
-        DCHECK(completion == ENGINE_COMPLETION_NORMAL,
-               "§5.6's network error was delivered to a document load with a THROW completion — this request "
-               "is answered by the trusted zone out of the network and by `flow_decline_fork`'s refusal arm, "
-               "and neither is a program of a peer's for it to have thrown in");
-        JS_FreeValue(ctx, taken);
-        s->req = 0;
         JS_FreeCString(ctx, addr);
         return JS_STEP_DONE;
     }
@@ -1511,8 +1547,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             const char *peer = JS_ToCString(ctx, peerv);
             JSValue heldv = JS_GetPropertyStr(ctx, answer, "held");
             const char *held = JS_ToCString(ctx, heldv);
-            int completion = ENGINE_COMPLETION_NORMAL;
-            JSValue taken;
 
             DCHECK(JS_IsString(peerv) && peer != NULL && *peer,
                    "the zone answered a document load with a `peer` decision naming no origin — it names the "
@@ -1520,11 +1554,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             DCHECK(JS_IsString(heldv) && held != NULL && *held,
                    "the zone answered a document load with a `peer` decision naming no held response — it states "
                    "the token of the response it holds for the destination on every such answer");
-            taken = engine_host_take(ctx, s->req, &completion);
-            DCHECK(completion == ENGINE_COMPLETION_NORMAL,
-                   "a document load's `peer` decision arrived with a THROW completion — the zone states it");
-            JS_FreeValue(ctx, taken);
-            s->req = 0;
             nav_load_to_peer(ctx, s, proxy, addr, origin_parse(peer), window_proxy_creation_sandbox_flags(proxy),
                              held);
             JS_FreeCString(ctx, held);
@@ -1540,7 +1569,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        determine-the-origin steps 3 and 4 return this record ITSELF for an `about:` destination, and a
        serialization would mint a second one and make the loaded document cross-origin to the document that
        navigated it. */
-    orc = JS_ToUint32(ctx, &oid, step_arg(&s->hdr, NAV_LOAD_ARG_INITIATOR_ORIGIN));
+    orc = JS_ToUint32(ctx, &oid, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_ORIGIN));
     (void)orc;
     DCHECK(orc == 0 && oid != 0, "the document-load job carried no INITIATOR ORIGIN handle — §7.4.2.2 snapshots "
                                  "the source document's origin before anything is fetched, and §7.3.2.1's "
@@ -1566,20 +1595,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                "response it holds for this load, or `-`, and a swap or a peer would otherwise be loaded again");
         held = JS_ToCString(ctx, heldv);
         CHECK(held != NULL && *held, "navigable: OOM reading a document load's held-response token");
-        /* The register is taken as soon as every field above is read, since nothing below reads it. §7.4 step
-           14's response is the host's own, so a throw completion is a host that answered a network request with
-           something other than the network's answer. */
-        {
-            int completion = ENGINE_COMPLETION_NORMAL;
-            JSValue taken = engine_host_take(ctx, s->req, &completion);
-
-            DCHECK(completion == ENGINE_COMPLETION_NORMAL,
-                   "a document load's fetch was answered with a THROW completion — this request is answered by "
-                   "the trusted zone out of the network, and there is no program of a peer's for it to have "
-                   "thrown in");
-            JS_FreeValue(ctx, taken);
-            s->req = 0;
-        }
         /* Fetch §2.2.2's `get`, which JOINS repeated headers with ", " — CSP §2.2's own serialization of a
            policy LIST, which policy_container.c splits apart again. The zone that used to extract this read
            one map entry and could not express two `Content-Security-Policy` headers at all. */
@@ -1654,8 +1669,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        answer is already what makes `dest_url` the ADDRESS below (§7.4.5's srcdoc constructor is written over
        entry's URL), leaves §7.1.4.2's embedder check unasked (its condition is a reserved environment, which
        only create-navigation-params-by-fetching has) and takes the about-base-URL arm. */
-    else if (JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
-        resource = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
+    else if (JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
+        resource = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
         CHECK(resource != NULL, "navigable: OOM taking §7.4.5's document resource off the load job");
         body = (const uint8_t *)resource;
         body_len = strlen(resource);
@@ -1678,7 +1693,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        THE INHERITED HALF IS ALWAYS PRESENT. §7.1.7's `initiatorPolicyContainer is not null` is a question about
        a CONTAINER, not about policy text, and every operation that enqueues a load has a document to clone
        from — so the job carries one whether or not it holds any policies. */
-    DCHECK(JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_CSP)) && JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_SELF_ORIGIN)),
+    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_CSP)) && JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_SELF_ORIGIN)),
            "a document load carried no §7.1.7 POLICY CONTAINER for its initiator — the operation that enqueued "
            "it had a document, every document has a container, and §7.1.7 step 3 asks whether that container "
            "is null rather than whether it holds any policies; a load without one gives an `about:blank` "
@@ -1688,36 +1703,36 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        behind at the enqueue is a clone that silently downgrades a `require-corp` creator's `about:blank` child
        to `unsafe-none` — the item is exactly as much a fact about the OPERATION as the CSP list is, and by the
        time this job runs the only document it could ask is the one being replaced. */
-    DCHECK(JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_INTEGRITY)),
+    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_INTEGRITY)),
            "a document load ran with no §7.1.7 INTEGRITY POLICY item on its job — the enqueue writes the "
            "creator's as a string and the EMPTY one for a creator that stated none, so a non-string here is "
            "an enqueue that stopped writing the slot rather than a container without the item. Read as an "
            "absence it would silently drop the item for exactly the documents whose container is INHERITED, "
            "which is the case this argument exists for");
-    DCHECK(JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_COEP)) &&
-           JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_COEP_ENDPOINT)) &&
-           JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_COEP_REPORT_ONLY)) &&
-           JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_COEP_REPORT_ONLY_ENDPOINT)),
+    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_COEP)) &&
+           JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_COEP_ENDPOINT)) &&
+           JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_COEP_REPORT_ONLY)) &&
+           JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_COEP_REPORT_ONLY_ENDPOINT)),
            "a document load carried no §7.1.4 EMBEDDER POLICY for its initiator's §7.1.7 container — the "
            "container travels whole or it is not a container, and every operation that enqueues a load has a "
            "document whose container holds one (initially a new embedder policy, never absent)");
-    inherited_csp  = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_CSP));
-    DCHECK(JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_CSP_REPORT_ONLY)),
+    inherited_csp  = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_CSP));
+    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_CSP_REPORT_ONLY)),
            "a document load ran with no report-only half of its initiator's CSP list on its job — the enqueue "
            "writes the creator's text or \"\" for none, so a non-string is an enqueue that stopped writing it");
-    inherited_csp_report_only = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_CSP_REPORT_ONLY));
-    inherited_self = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_SELF_ORIGIN));
-    inherited_coep = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_COEP));
-    inherited_coep_endpoint = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_COEP_ENDPOINT));
-    inherited_coep_report_only = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_COEP_REPORT_ONLY));
+    inherited_csp_report_only = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_CSP_REPORT_ONLY));
+    inherited_self = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_SELF_ORIGIN));
+    inherited_coep = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_COEP));
+    inherited_coep_endpoint = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_COEP_ENDPOINT));
+    inherited_coep_report_only = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_COEP_REPORT_ONLY));
     inherited_coep_report_only_endpoint =
-        JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_COEP_REPORT_ONLY_ENDPOINT));
-    inherited_integrity = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_INTEGRITY));
-    DCHECK(JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_REFERRER_POLICY)) ||
-           JS_IsNull(step_arg(&s->hdr, NAV_LOAD_ARG_REFERRER_POLICY)),
+        JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_COEP_REPORT_ONLY_ENDPOINT));
+    inherited_integrity = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INTEGRITY));
+    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_REFERRER_POLICY)) ||
+           JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_REFERRER_POLICY)),
            "a document load ran with neither a §7.1.7 referrer policy item nor the null for none on its job");
-    if (JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_REFERRER_POLICY)))
-        inherited_referrer_policy = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_REFERRER_POLICY));
+    if (JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_REFERRER_POLICY)))
+        inherited_referrer_policy = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_REFERRER_POLICY));
     {
         EmbedderPolicyValue v = EMBEDDER_POLICY_UNSAFE_NONE, ro = EMBEDDER_POLICY_UNSAFE_NONE;
         /* §7.1.4's THREE STRINGS, READ BACK. A token this job carries was written by embedder_policy_value_token
@@ -1756,11 +1771,11 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         /* ASKED OF THE VALUE AND NOT OF THE STRING IT CONVERTS TO. `JS_ToCString(JS_NULL)` answers "null" —
            a five-character URL that parses — so a job that carried no base would have set one silently. The
            absent case is a JS_NULL slot, which is a question about the slot. */
-        DCHECK(JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_ABOUT_BASE)),
+        DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_ABOUT_BASE)),
                "§7.4.2.2 navigated to an `about:` destination with no INITIATOR base URL on the job — §7.4.5 "
                "takes the about base URL from the initiator, and without it every relative URL in the loaded "
                "Document resolves against `about:blank`, whose opaque path makes the parse FAIL");
-        about_base = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_ABOUT_BASE));
+        about_base = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_ABOUT_BASE));
     }
     /* WHERE THE NEW DOCUMENT'S ENVIRONMENT SITS, which HTML §8.1.3.1 answers by asking what this navigable IS
        rather than what it is loading. Navigating a TOP-LEVEL TRAVERSABLE moves the top-level environment to
@@ -1934,11 +1949,11 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                the job rather than off the flow running now is §scheduler's rule again — by here the response
                has come back, and the flow standing at this line need not be the one that navigated. */
             {
-                const char *swap_prov = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PROVENANCE));
-                const char *swap_drv = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_DRIVEN));
-                const char *swap_pin = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PINNED));
+                const char *swap_prov = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PROVENANCE));
+                const char *swap_drv = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DRIVEN));
+                const char *swap_pin = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PINNED));
                 /* …and §7.4.2.2's sourceDocument, the document whose act the navigation is. */
-                const char *swap_iss = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
+                const char *swap_iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
                 CHECK(swap_prov != NULL && swap_drv != NULL && swap_pin != NULL && swap_iss != NULL,
                       "navigable: OOM taking §7.1.3.2's provenance off the load job");
@@ -2044,17 +2059,17 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            them. Written before the parse, so no script of this document observes the entry without it. The
            slot is the question and never the string's length: `<iframe srcdoc="">` carries a real empty
            resource. */
-        if (JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
-            const char *entry_resource = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
+        if (JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
+            const char *entry_resource = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
 
             CHECK(entry_resource != NULL,
                   "navigable: OOM taking §7.4.1.2's document resource off the load job for its session history "
                   "entry");
             session_history_set_active_entry_resource(cctx, entry_resource);
             JS_FreeCString(ctx, entry_resource);
-        } else if (JS_IsArray(step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
+        } else if (JS_IsArray(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
             /* §7.4.5 step 6's POST resource, which a reload of the entry re-sends. */
-            JSValueConst res = step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
+            JSValueConst res = nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
             JSValue pb = JS_GetPropertyUint32(ctx, res, 0), pt = JS_GetPropertyUint32(ctx, res, 1);
             size_t blen = 0;
             uint8_t *bytes = JS_GetArrayBuffer(ctx, &blen, pb);
@@ -2068,7 +2083,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         }
         /* …and §7.4.1.2's request referrer policy, the one this load fetched under, for a reload of the entry. */
         {
-            const char *entry_policy = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_REQUEST_REFERRER_POLICY));
+            const char *entry_policy = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_REQUEST_REFERRER_POLICY));
 
             CHECK(entry_policy != NULL, "navigable: OOM taking §7.4.2.2's referrer policy off the load job for its "
                                         "session history entry");
@@ -2128,8 +2143,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     free(resp_url);
     JS_FreeCString(ctx, addr);
     /* AND THE STAGE ENDS WITH EVERYTHING THIS FRAME OWNED ALREADY RELEASED, which is what makes the rest point
-       below a rest point at all: the creation record is the only thing left alive, the host register has been
-       taken and cleared, and a flow parked here holds no borrowed string and no unanswered request. A load
+       below a rest point at all: the creation record is the only thing left alive, and a flow parked here holds no
+       borrowed string and no unanswered request. A load
        that SWAPPED browsing context groups creates no Document in this heap and has no creation to finish. */
     if (s->parse.load == NULL)
         return JS_STEP_DONE;
@@ -2147,11 +2162,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     DCHECK(s->parse.load != NULL,
            "§7.4 step 14's load resumed at its fill with no load — the fetch stage transfers here only after "
            "nav_create has opened one");
-    /* The fetch stage took and cleared the host register before it transferred; a load still naming one would
-       read as BLOCKED to every pick with nothing left to answer it. */
-    DCHECK(s->req == 0,
-           "§7.4 step 14's load reached its fill still holding a host register — the fetch stage takes and clears "
-           "that id before it transfers, and a flow carrying one is parked on a rendezvous nothing will read");
     switch (document_parse_task_fill(ctx, &s->parse, &s->hdr)) {
     case DOCUMENT_PARSE_FILLED:
         return JS_STEP_YIELD;
@@ -2214,7 +2224,6 @@ static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_loa
                                                 .algorithm = NAV_LOAD_ALGORITHM,
                                                 .steps = NAV_LOAD_STEPS,
                                                 .host_steps = 1 /* minted only as a queued task's callee */ };
-static int g_nav_load_stepid = -1;
 
 /* `inherit_policy` is HTML §7.1.7's CLONE OF THE INITIATING DOCUMENT'S POLICY CONTAINER, and WHOSE it is
    depends on the OPERATION rather than on the navigable's state — the CREATOR's when §7.4 creates a navigable,
@@ -2276,8 +2285,6 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     JSValue coep, coep_endpoint, coep_ro, coep_ro_endpoint, integ, refpol, reqpol, initdoc, cspro;
 
     DCHECK(g_nav_load_stepid >= 0, "a document load was enqueued before navigable_init registered its job");
-    fn = JS_NewCFunction2(ctx, NULL, "load", 11, JS_CFUNC_step, g_nav_load_stepid);
-    CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
     url = JS_NewString(ctx, addr);
     CHECK(!JS_IsException(url), "the document-load job's address could not be allocated");
     /* §7.4.2.2's initiatorOriginSnapshot — "set initiatorOriginSnapshot to sourceDocument's origin" — WHICH IS
@@ -2481,8 +2488,9 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     argv[NAV_LOAD_ARG_DOCUMENT_RESOURCE] = res;
     argv[NAV_LOAD_ARG_REQUEST_REFERRER_POLICY] = reqpol;
     argv[NAV_LOAD_ARG_INITIATOR_DOCUMENT] = initdoc;
-    JS_EnqueueCallTask(ctx, fn, COUNTOF(argv), argv,
-                       TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.2 step 21 */
+    fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 0, COUNTOF(argv), argv);
+    CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
+    JS_EnqueueCallTask(ctx, fn, 0, NULL, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.2 step 24.3's task */
     JS_FreeValue(ctx, reqpol);
     JS_FreeValue(ctx, initdoc);
     JS_FreeValue(ctx, res);
