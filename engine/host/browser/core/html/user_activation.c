@@ -122,7 +122,13 @@ static void ua_set(JSContext *rctx, const char *field, JSValue v)
 /* §6.4.1's INITIAL LAST ACTIVATION TIMESTAMP — positive infinity, "indicating that W has never been
    activated", carried as the EXAMPLE of the source it actually is. concolic_source_wrap is the seam: a host
    with no source overlay (a conformance run) gets the bare positive infinity back and every question below is
-   plain arithmetic, so test262 sees the standard's own answers and forks nothing. */
+   plain arithmetic, so test262 sees the standard's own answers and forks nothing.
+   Named residual. Not covered: the activation an arm over this unknown assumes reached no close watcher manager,
+   which §6.4.2 Processing model's activation notification steps notify, so that world's manager allows one group
+   fewer than a timeline whose activation this engine performed. Next diff builds: the manager's allowance and
+   its next-interaction flag read through this unknown, at a moment before the ask. Absence shows as: a world
+   that answers sticky activation true from this unknown alone grouping two close watchers that a timeline
+   whose activation was performed keeps apart. */
 static JSValue ua_never_activated(JSContext *ctx)
 {
     /* A timestamp or an infinity: a Number. */
