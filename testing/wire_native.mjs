@@ -38,7 +38,7 @@ function replayBinary() {
     mkdirSync(dir, { recursive: true });
     execFileSync('clang', ['-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-I', NET, '-I', join(ROOT, 'engine', 'host'),
                            '-I', join(ROOT, 'engine', 'qjs'), '-I', args['curl-include'],
-                           ...SOURCES, ...args.link, args['curl-lib'],
+                           ...SOURCES, ...args.link, args['curl-lib'], '-lm', '-lpthread',
                            `-Wl,-rpath,${dirname(args['curl-lib'])}`, '-o', bin + '.tmp'], { stdio: 'inherit' });
     execFileSync('mv', [bin + '.tmp', bin]);
   }
