@@ -54,4 +54,12 @@ bool scroll_container_content_clip_axis_is(lxb_dom_element_t *el, bool vertical)
  * `"visible"`. */
 bool scroll_container_propagates_overflow_to_viewport(lxb_dom_element_t *el);
 
+/* css-position-3 §3.4 "Sticky positioning"'s scroll container for one axis of `el`: "the nearest scroll
+ * container with a matching scrollable axis", walked up css-overflow-3 §2.3 "Scrolling Overflow"'s
+ * "containing block chain" (CSS 2.1 §10.1's, link by link). `vertical` selects the y axis, so a single-axis
+ * scroll container answers one axis and the other is asked further up, as §3.4's parenthesis says. NULL is
+ * the viewport: the chain reached the initial containing block, or a `position: fixed` box whose containing
+ * block is the viewport, with no such ancestor. */
+lxb_dom_element_t *scroll_container_nearest_for_axis(lxb_dom_element_t *el, bool vertical);
+
 #endif

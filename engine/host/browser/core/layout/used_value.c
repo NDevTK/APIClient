@@ -5182,6 +5182,18 @@ CssPx used_value_abs_offset_trailing_px(lxb_dom_element_t *el, bool vertical)
    AN INSET IS NOT A SIZE, so nothing here floors at zero: §3.1's `<length>` and `<percentage>` entries both
    end "Negative values are allowed", and a `css_px_max` copied from the limit resolver above would silently
    delete every leftward and upward shift on the web. */
+/* css-position-3 §3.1's sticky `<percentage>`: "relative to the relevant scrollport's size", §3.4's "nearest
+   scroll container with a matching scrollable axis". css-overflow-3 §2.3 "Scrolling Overflow" puts the
+   scrollport at the padding box; Chrome 155.0.8059.84 uses the CONTENT box (`top: 50%` under `height: 100px;
+   padding: 10px` reads 50px), and the initial containing block when no ancestor scrolls that axis. */
+static CssPx uv_sticky_inset_px(lxb_dom_element_t *el, CssLength len, bool vertical)
+{
+    lxb_dom_element_t *sc = scroll_container_nearest_for_axis(el, vertical);
+
+    return css_length_resolve_pct(len, sc == NULL ? used_value_initial_containing_block_px(el, vertical)
+                                                  : used_value_content_px(sc, vertical));
+}
+
 CssPx used_value_inset_length_px(lxb_dom_element_t *el, CssLength len, bool vertical)
 {
     CssPx basis;
@@ -5196,6 +5208,7 @@ CssPx used_value_inset_length_px(lxb_dom_element_t *el, CssLength len, bool vert
               box_subject(el, nbuf, sizeof nbuf));
         return css_px(0.0);
     }
+    if (css_computed_keyword_is(el, "position", CSS_KEYWORD_STICKY)) return uv_sticky_inset_px(el, len, vertical);
     /* §9.3.2's `Percentages:` line, which differs by AXIS and not by member: `left` and `right` "refer to
        width of containing block", `top` and `bottom` "refer to height of containing block". */
     if (!vertical) return css_length_resolve_pct(len, used_value_containing_block_width(el));

@@ -13,6 +13,7 @@
 #include "core/dom/element_view.h"
 #include "core/layout/containment.h"
 #include "core/layout/scroll_container.h"
+#include "core/layout/used_value.h"
 
 /* The computed keyword on one axis, classified once. The scroll-container and content-clip questions differ
    only at `clip`, which is non-scrollable but clips to the padding edge, so both read this one classification
@@ -129,4 +130,20 @@ bool scroll_container_content_clip_axis_is(lxb_dom_element_t *el, bool vertical)
 bool scroll_container_content_clip_is(lxb_dom_element_t *el)
 {
     return scroll_container_content_clip_axis_is(el, false) || scroll_container_content_clip_axis_is(el, true);
+}
+
+lxb_dom_element_t *scroll_container_nearest_for_axis(lxb_dom_element_t *el, bool vertical)
+{
+    lxb_dom_element_t *c = el, *vp;
+
+    DCHECK(el != NULL, "css-position-3 §3.4's scroll container was asked for with no element");
+    for (;;) {
+        /* §10.1's third case ends the chain at the viewport; a fixed box under a transform has an element. */
+        if (css_computed_keyword_is(c, "position", CSS_KEYWORD_FIXED) &&
+            used_value_abs_containing_block(c, &vp) == USED_VALUE_ABS_CB_VIEWPORT)
+            return NULL;
+        c = used_value_containing_block_link(c).element;
+        if (c == NULL) return NULL;
+        if (scroll_container_is(c) && sc_axis_value_is_scrollable(c, vertical)) return c;
+    }
 }

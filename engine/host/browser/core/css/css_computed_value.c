@@ -3760,30 +3760,10 @@ static JSValue css_resolved_inset(JSContext *ctx, lxb_dom_element_t *el, const c
     /* A DECLARED INSET — §3.1's `<length-percentage>`, in any of the three shapes a `CssLength` carries one
        as. Its used value is its own length resolved against the axis basis in every configuration the two
        rewriting rules above do not reach, and where they DO reach it §9's third conjunct is what sends the
-       page here instead of to the solve. A STICKY box is the one member of §9.3.1's positioned set that this
-       cannot answer for a percentage, and it is refused below rather than resolved against the wrong
-       rectangle. */
+       page here instead of to the solve. A sticky box's percentage is resolved against §3.1's scrollport
+       basis rather than the containing block (core/layout/used_value.h). */
     if (len.kind == CSS_LENGTH_ABSOLUTE || len.kind == CSS_LENGTH_PERCENTAGE || len.kind == CSS_LENGTH_CALCULATED) {
         pos = css_computed_keyword(el, "position");
-        if (pos == CSS_KEYWORD_STICKY && len.kind != CSS_LENGTH_ABSOLUTE) {
-            DFAIL("css-position-3 §3.1 \"Box Insets: the top, right, bottom, left, inset-block-start, "
-                  "inset-inline-start, inset-block-end, and inset-inline-end properties\"' `<percentage>` arm "
-                  "gives a STICKY box a different basis from every other positioned box, in its own sentence: "
-                  "\"For sticky positioned boxes, the inset is instead relative to the relevant scrollport's "
-                  "size.\" core/layout/used_value.h answers §10.1's CONTAINING BLOCK and nothing in this tree "
-                  "answers a SCROLLPORT's size, so resolving here would report a percentage of the wrong "
-                  "rectangle — which is a plausible number and therefore worse than no answer. BUILD the "
-                  "scrollport extent beside core/layout/scroll_container.h, whose own subject is the box that "
-                  "establishes one, and give `used_value_inset_length_px` the basis rather than letting it "
-                  "pick: §3.1 states the basis per POSITIONING SCHEME and that entry currently reads only the "
-                  "axis. An ABSOLUTE length needs no basis at all and is answered above this line. THE RELEASE "
-                  "ARM BELOW IS §9's OWN \"OTHERWISE\" AND IS CHOSEN RATHER THAN FALLEN INTO: it reports the "
-                  "percentage AS SPECIFIED, which is a DEFINED answer a page reads as a string and which no "
-                  "other component of this algorithm consumes, so the pair of arms leaves no state behind — "
-                  "the alternative, a percentage of §10.1's rectangle, is a plausible NUMBER and would be read "
-                  "as a measurement");
-            return css_resolved_computed(ctx, el, name);
-        }
         /* NAMED RESIDUAL — WHAT IS NOT COVERED: css-position-3 §3.5.2 "Resolving Overconstrained Insets" is
            stated over the one configuration in which a declared inset's answer is NOT its own length. "If the
            inset-modified containing block size in any axis is less than zero, then the weaker inset in the
