@@ -6090,8 +6090,11 @@ const WASM_TARGET = ["-m64"];
 /* Setjmp lowered to Wasm exception handling, on every compile and link. Emscripten's default lowering sends each
    call in a function that calls setjmp through a JS `invoke_*` import, which JSPI wraps in WebAssembly.Suspending,
    and V8 throws SuspendError for a Suspending import called on a stack no promising export holds, whatever it
-   returns; quickjs.c's fg_write would then run only under qjs_step. `link` refuses an artifact importing one. */
-const WASM_SJLJ = ["-sSUPPORT_LONGJMP=wasm"];
+   returns; quickjs.c's fg_write would then run only under qjs_step. `link` refuses an artifact importing one.
+   The exception handling is the standardized proposal (exnref, `try_table`), which the native host's runtime
+   compiles and emscripten's default legacy opcodes it refuses (wasmtime's code_translator.rs: "legacy exception
+   handling proposal is not supported"); Chrome and emsdk's node run both. */
+const WASM_SJLJ = ["-sSUPPORT_LONGJMP=wasm", "-sWASM_LEGACY_EXCEPTIONS=0"];
 const HOST = join(ENGINE, "host");
 const OUT = join(HOST, "out");
 const EXT_QJS = join(ENGINE, "..", "extension", "lib", "qjs");   // where bridge.js imports the engine from
