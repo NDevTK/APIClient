@@ -1,23 +1,12 @@
-//! The zone's event loop over its sandboxed processes, as Chromium's IO thread message pump is (epoll on
-//! Linux, an I/O completion port on Windows). Each peer is one sandboxed process and the zone's end of its
-//! channel. The pump reads what every peer writes as it arrives, writes what the zone queued as each peer
-//! takes it, and reaps each sandbox as it ends, whichever peer the zone is waiting on, so no peer's
-//! silence, slowness or flood holds another's conversation.
+//! The zone's event loop over its sandboxed processes, as Chromium's IO thread message pump is: each peer is a
+//! sandboxed process and the zone's end of its channel; the pump reads, writes and reaps every peer whichever
+//! one the zone waits on, so no peer's silence or flood holds another. The API is completion-shaped so epoll
+//! (Linux) and one I/O completion port (Windows) both serve it. A peer that closes its channel has END_GRACE
+//! to end itself and is then killed, as Chromium's EnsureProcessTerminated (base/process/kill_posix.cc) does.
 //!
-//! The API is completion-shaped (bytes read, a channel closed, a process ended) rather than readiness-shaped,
-//! so the Windows backend's overlapped reads and job-object notifications on one completion port serve it
-//! as epoll does on Linux.
-//!
-//! A conversation that ends, from either side, ends its process within a bound: a peer that closes its
-//! channel has `END_GRACE` to end itself and is then killed, as Chromium's EnsureProcessTerminated
-//! (base/process/kill_posix.cc) kills a child that has not exited two seconds after its channel failed. The
-//! zone never waits on a process without that bound.
-//!
-//! Named residual. Not covered: the zone drives one instance's calls at a time (host/src/main.rs seats one
-//! instance), so a call on one instance waits for that instance even while the pump serves the rest. Next
-//! diff: the zone's driver issuing each instance's calls and taking answers by `Pump::next_any`, once it
-//! holds an instance per agent cluster. Its absence shows as instances of one run stepping in turn rather
-//! than together.
+//! Named residual. Not covered: the host's driver issues one instance's calls at a time. Next diff: the driver
+//! issuing each instance's calls and taking answers by `Pump::next_any`, once it holds an instance per agent
+//! cluster. Its absence shows as instances of one run stepping in turn rather than together.
 
 use std::cell::RefCell;
 use std::rc::Rc;
