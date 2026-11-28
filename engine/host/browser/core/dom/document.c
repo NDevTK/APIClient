@@ -4024,8 +4024,11 @@ void document_meta_csp_inserted(lxb_dom_element_t *el)
         return;
     }
     /* Step 5, "Enforce the policy policy": CSP §2.2's list grows by one, which the container asserts at its origin
-       (core/frame/policy_container.h). */
-    policy_container_enforce_policy(d->policy, delivered);
+       (core/frame/policy_container.h). The `document` object owns the record, and so the pointer the flow's delta
+       captures. */
+    DCHECK(JS_IsObject(d->doc_obj),
+           "a `<meta http-equiv>` enforced a policy upon a Document before its `document` object existed");
+    policy_container_enforce_policy(d->realm, d->doc_obj, d->policy, delivered);
     free(delivered);
 }
 

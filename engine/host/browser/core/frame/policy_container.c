@@ -35,23 +35,18 @@
  * policy_container_clone does in one heap, so the two are one operation and the transport needs no second
  * representation. Nothing here may be shaped to avoid that transport; see policy_container.h.
  *
- * IT IS NOT YET PER-FLOW, and the place that will make it so is asserted rather than described. A flow that
- * NAVIGATES a frame replaces its policy container while a sibling that did not still holds the old one, so the
- * binding is per-flow state for the same reason the WindowProxy binding is. document_install CRASHES on a
- * second install rather than carrying a comment promising to handle it, and its `@WHY` names the record to
- * build (a COW record like ProxyData's PROXY_REC, captured in the accessor).
+ * THE DOCUMENT'S BINDING TO ITS CONTAINER IS NOT YET PER-FLOW, and the place that will make it so is asserted
+ * rather than described. A flow that NAVIGATES a frame replaces its policy container while a sibling that did
+ * not still holds the old one, so the binding is per-flow state for the same reason the WindowProxy binding is.
+ * document_install CRASHES on a second install rather than carrying a comment promising to handle it, and its
+ * `@WHY` names the record to build (a COW record like ProxyData's PROXY_REC, captured in the accessor).
  *
- * AND THE INSTALL IS NO LONGER THE ONLY WRITE, WHICH IS WHAT MAKES THAT RECORD LOAD-BEARING RATHER THAN
- * HYPOTHETICAL. HTML §4.2.5.3 "Pragma directives" runs at a `<meta>` element's INSERTION, so a flow that
- * inserts one APPENDS a policy to a container the baseline built (policy_container_enforce_policy). That
- * append grows the container IN PLACE — there is one pointer, held by the Document, and a replacement would
- * leave that Document naming one container while the appending flow named another — so a sibling flow that
- * never ran the inserting script reads the grown list. That is the SAFE half of the two ways to be wrong:
- * §2.2 says "multiple policies can be applied to a single resource" and §4.1.2 blocks if ANY of them is
- * violated, so a policy the sibling did not earn can only make its verdict STRICTER — it suppresses a finding
- * rather than fabricating one, which is why the append lands ahead of the record instead of behind it. (The
- * narrowing is that QUANTIFIER's and is nowhere stated as a sentence of §2.2, which is what this line used to
- * put in quotation marks.) The residual is stated at the function, with what would show if it fired.
+ * THE ITEMS A PAGE WRITES AFTER CREATION ARE PER-FLOW. HTML §4.2.5.3 "Pragma directives" appends a policy to
+ * the CSP list at a `<meta>` element's insertion, and §4.2.5.1's meta `referrer` sets the referrer policy; both
+ * run under whichever flow inserted the element. Each item is a pointer to storage that never changes once
+ * built (a CSP list state, a static referrer policy token), so a write builds the new target and swaps the
+ * pointer after capturing it into the running flow's delta (cow_capture_host_state), and a restore names live
+ * storage because the container keeps every CSP list state it built until it is freed.
  *
  * THERE IS NO CSP PARSER IN THIS FILE ANY MORE, AND THAT IS THE POINT. It used to carry one: a `Directive`
  * struct of six booleans, a source-list scan that set them, and a `DCHECK` that ABORTED on any source
@@ -83,21 +78,37 @@
 /* AND OF §7.1.1's SERIALIZATION, for the same reason: turning a live container into the form it crosses a seam
    in turns its CSP list's self-origin RECORD into the bytes that cross with it. */
 #include "core/url/origin.h"
-#include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
-#include "solver/cow.h"   /* cow_capture_host_state: the referrer policy item is per-flow */
+#include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
+#include "solver/cow.h"   /* cow_capture_host_state: the CSP list and the referrer policy are per-flow */
 #include "solver/reclaim.h"
 
+/* One state of a container's CSP list, immutable once built: the serialized ENFORCE policies, comma-delimited,
+   or NULL for none (owned), and §2.2's list parsed over that text and then the container's report text. Every
+   name and value token is a slice of one of the two texts, so a state lives as long as its container. The text
+   is kept because it is what the container travels as (a clone across an instance or a session is this string,
+   re-parsed) and what a report quotes. `base` is the state an append grew this one from (NULL for the
+   creation's) and `added` the offset in `text` of the policy it appended, so an append the same flow history
+   repeats (a replay, a sibling re-running the same parse) reuses the state instead of building a twin. */
+typedef struct PolicyCspState PolicyCspState;
+struct PolicyCspState {
+    char                 *text;
+    CspList               list;
+    const PolicyCspState *base;
+    size_t                added;
+    PolicyCspState       *built_before;   /* the container's chain of every state it built, newest first */
+};
+
 struct PolicyContainer {
-    /* The serialized CSP list, comma-delimited, or NULL for none (OWNED). It is kept because it is what the
-       container TRAVELS as — a clone across an instance or a session is this string, re-parsed — and because a
-       report is worth nothing without the policy text it names. */
-    char    *csp_text;
     /* The serialized REPORT policies (§2.2.2's `Content-Security-Policy-Report-Only`), or NULL (OWNED). They are
-       a second text because §2.2's serialization carries no disposition; the list below parses both. */
+       a second text because §2.2's serialization carries no disposition, and they are the container's because
+       only a header delivers them, so no write after creation changes them. */
     char    *csp_report_text;
-    /* §2.2's CSP LIST, parsed over `csp_text` and then `csp_report_text`. Every name and value token is a SLICE of it, so the two fields
-       are one value with one lifetime: free them together and never reallocate the text under the list. */
-    CspList  csp;
+    /* §2.2's CSP LIST as the running flow's world holds it: a pointer latch over `csp_states`, captured into the
+       flow's delta by the append that moves it (policy_container_enforce_policy). */
+    const PolicyCspState *csp;
+    /* Every CSP list state this container built, newest first (OWNED). A flow's delta can restore any of them,
+       so they are freed with the container and never by an append. */
+    PolicyCspState *csp_states;
     /* §7.1.7's referrer policy, a static token (fetch_referrer_policy_static). HTML §4.2.5.1's meta `referrer` writes
        it under a running flow, so the write captures the pointer into that flow's delta first, and a static target
        is what lets the byte capture restore it. */
@@ -108,7 +119,7 @@ struct PolicyContainer {
        assert exists to catch, and there is one below. */
     EmbedderPolicy embedder;
     /* §7.1.7's INTEGRITY POLICY item, as the SAME PAIR the CSP list is: the TEXT the response's header stated
-       (owned, NULL for none) and the parse over it. They are one value with one lifetime for `csp_text`'s
+       (owned, NULL for none) and the parse over it. They are one value with one lifetime for the CSP list's
        reason exactly — the text is what the container TRAVELS as, so a clone across an instance re-parses it,
        and the parsed form is what every reader wants. Subresource Integrity §3.8's own struct is three lists
        of closed domains, so the parse is POD and neither half of it is freed separately.
@@ -152,11 +163,12 @@ PolicyContainer *policy_container_new(const char *csp_text, const char *csp_repo
                                       const char *integrity_policy_text)
 {
     PolicyContainer *p = lexbor_calloc(1, sizeof *p);
+    PolicyCspState *st = lexbor_calloc(1, sizeof *st);
 
-    CHECK(p != NULL, "policy container: OOM");
+    CHECK(p != NULL && st != NULL, "policy container: OOM");
     if (csp_text && *csp_text) {
-        p->csp_text = reclaim_strdup(csp_text);
-        CHECK(p->csp_text != NULL, "policy container: OOM copying a policy");
+        st->text = reclaim_strdup(csp_text);
+        CHECK(st->text != NULL, "policy container: OOM copying a policy");
     }
     /* THE PARSE RUNS WHETHER OR NOT THERE IS TEXT, because §2.2.2's last step does: a container with no
        policy still holds a CSP LIST, and every list has a self-origin. Running it unconditionally is what
@@ -164,15 +176,15 @@ PolicyContainer *policy_container_new(const char *csp_text, const char *csp_repo
        shape, so no reader has to ask which of the two it is holding. */
     /* `csp_text` is the serialized list of ENFORCE policies: `Content-Security-Policy`, HTML §4.2.5.3's
        `<meta>` ("a disposition of "enforce"") and a creator's clone of those. */
-    csp_list_parse(&p->csp, p->csp_text, p->csp_text ? strlen(p->csp_text) : 0, self_origin,
-                   CSP_DISPOSITION_ENFORCE);
+    csp_list_parse(&st->list, st->text, st->text ? strlen(st->text) : 0, self_origin, CSP_DISPOSITION_ENFORCE);
     /* §2.2.2's second extraction: "with a source of "header", and a disposition of "report"", appended after
        the enforce policies in §2.2.2's own order. */
     if (csp_report_text && *csp_report_text) {
         p->csp_report_text = reclaim_strdup(csp_report_text);
         CHECK(p->csp_report_text != NULL, "policy container: OOM copying a report-only policy");
-        csp_list_append(&p->csp, p->csp_report_text, strlen(p->csp_report_text), CSP_DISPOSITION_REPORT);
+        csp_list_append(&st->list, p->csp_report_text, strlen(p->csp_report_text), CSP_DISPOSITION_REPORT);
     }
+    p->csp = p->csp_states = st;
     /* §7.1.7: "A referrer policy, which is a referrer policy. It is initially the default referrer policy".
        NULL is a creator that states none. */
     p->referrer_policy =
@@ -240,7 +252,8 @@ PolicyContainer *policy_container_clone(const PolicyContainer *src)
            every READER of this container will actually see is the only version of this question worth asking.
            A clone whose source states no policy has none here either, and both sides are then §3.8's "a new
            integrity policy" — equal, so the assert holds for that arm too rather than being skipped for it. */
-        PolicyContainer *clone = policy_container_new(src->csp_text, src->csp_report_text, src->csp.self_origin,
+        PolicyContainer *clone = policy_container_new(src->csp->text, src->csp_report_text,
+                                                     src->csp->list.self_origin,
                                                      src->referrer_policy,
                                                      serialized_embedder_policy_of(&src->embedder),
                                                      src->integrity_policy_text);
@@ -257,13 +270,14 @@ PolicyContainer *policy_container_clone(const PolicyContainer *src)
     }
 }
 
-void policy_container_enforce_policy(PolicyContainer *p, const char *serialized_policy)
+void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyContainer *p,
+                                     const char *serialized_policy)
 {
     /* HTML §4.2.5.3 "Pragma directives"' content security policy state step 5 — see policy_container.h for why
-       an append is the whole of "enforce", and for the residual this shares with document_install's DCHECK. */
-    const Origin *self_origin;
-    size_t old_len, add_len, n_before;
-    char *grown;
+       an append is the whole of "enforce". */
+    const PolicyCspState *cur;
+    PolicyCspState *st;
+    size_t old_len, add_len;
 
     DCHECK(p != NULL,
            "a policy was enforced upon a container that does not exist — CSP §2.2 \"Policies\" gives the list "
@@ -300,50 +314,61 @@ void policy_container_enforce_policy(PolicyContainer *p, const char *serialized_
            "§4.2.5.3 \"Pragma directives\" step 4 strips the directive from every meta-delivered policy, so "
            "this one reached the list without going through that step");
 
-    /* THE SELF-ORIGIN SURVIVES THE RE-PARSE BECAUSE IT IS THE LIST'S AND NOT THE TEXT'S. §2.2.2 states it from
-       OUTSIDE the bytes, so it cannot be recovered by parsing them again — it is carried across by hand, which
-       is the same reason csp_list_parse takes it as an argument at every other site. */
-    self_origin = p->csp.self_origin;
-    n_before = p->csp.n_policies;
-    old_len = p->csp_text ? strlen(p->csp_text) : 0;
-    /* THE PARSE GOES FIRST BECAUSE THE REALLOC BELOW MOVES THE BYTES IT POINTS INTO. Every name and value token
-       of the old list is a SLICE of `csp_text` (csp_directive_list.h: "the parse borrows its text"), so the
-       list is dropped while those slices are still valid rather than left naming a buffer that has moved. */
-    csp_list_free(&p->csp);
-    grown = lexbor_realloc(p->csp_text, old_len + (old_len ? 1 : 0) + add_len + 1);
-    CHECK(grown != NULL, "policy container: OOM enforcing a policy");
-    p->csp_text = grown;
-    /* §2.2's serialization of a policy LIST: comma-delimited. The existing bytes are left exactly where they
-       are, which is what makes this an APPEND at the level of the text as well as of the list. */
-    if (old_len) p->csp_text[old_len++] = ',';
-    memcpy(p->csp_text + old_len, serialized_policy, add_len + 1);
-    csp_list_parse(&p->csp, p->csp_text, old_len + add_len, self_origin, CSP_DISPOSITION_ENFORCE);
-    /* The report policies are re-appended after the re-parse: their text did not move, and the meta policy is
-       an enforce one, so the count below still grows by exactly the one appended. */
-    if (p->csp_report_text)
-        csp_list_append(&p->csp, p->csp_report_text, strlen(p->csp_report_text), CSP_DISPOSITION_REPORT);
-    /* THE INVARIANT, AT ITS ORIGIN: the list GREW BY ONE. It is the whole of "every delivery appends and none
-       replaces" made mechanical — a replace lands on `n_before`, a drop lands below it, and a policy that
-       re-parsed as several lands above it. §2.2.2's "if policy's directive set is not empty, append policy"
-       is what makes +1 exact: the caller's policy has at least one directive (an empty one serializes as NULL
-       and never reaches here) and re-parsing the same bytes yields the same policies it did before. */
-    DCHECK(p->csp.n_policies == n_before + 1,
+    /* An append the same history already made from this state is that state: a replay or a sibling re-running
+       the parse delivers the same policy onto the same list, and the result is the same immutable value. */
+    cur = p->csp;
+    for (st = p->csp_states; st; st = st->built_before)
+        if (st->base == cur && !strcmp(st->text + st->added, serialized_policy)) break;
+    if (!st) {
+        old_len = cur->text ? strlen(cur->text) : 0;
+        st = lexbor_calloc(1, sizeof *st);
+        CHECK(st != NULL, "policy container: OOM enforcing a policy");
+        st->text = lexbor_malloc(old_len + (old_len ? 1 : 0) + add_len + 1);
+        CHECK(st->text != NULL, "policy container: OOM enforcing a policy");
+        /* §2.2's serialization of a policy LIST: comma-delimited, the existing policies first. */
+        if (old_len) {
+            memcpy(st->text, cur->text, old_len);
+            st->text[old_len++] = ',';
+        }
+        memcpy(st->text + old_len, serialized_policy, add_len + 1);
+        st->base = cur;
+        st->added = old_len;
+        /* The self-origin is the list's and not the text's: §2.2.2 states it from outside the bytes, so it is
+           carried across by hand. The report policies are re-appended after the enforce ones, in §2.2.2's order. */
+        csp_list_parse(&st->list, st->text, old_len + add_len, cur->list.self_origin, CSP_DISPOSITION_ENFORCE);
+        if (p->csp_report_text)
+            csp_list_append(&st->list, p->csp_report_text, strlen(p->csp_report_text), CSP_DISPOSITION_REPORT);
+        st->built_before = p->csp_states;
+        p->csp_states = st;
+    }
+    /* THE INVARIANT, AT ITS ORIGIN: the list GREW BY ONE. A replace lands on the old count, a drop below it, and
+       a policy that re-parsed as several above it. §2.2.2's "if policy's directive set is not empty, append
+       policy" is what makes +1 exact: the caller's policy has at least one directive. */
+    DCHECK(st->list.n_policies == cur->list.n_policies + 1,
            "enforcing a policy did not GROW this Document's CSP list by exactly one — CSP §2.2 makes the list "
            "a LIST and §2.2.2 appends to it, so a count that stood still is a delivery that replaced or was "
-           "dropped and a count that jumped is one policy re-parsed as several; either way the Document is now "
-           "judged under a policy set no delivery produced, which is the one input §@S measures every breakout "
-           "against");
-    DCHECK(p->csp.self_origin == self_origin,
+           "dropped and a count that jumped is one policy re-parsed as several");
+    DCHECK(st->list.self_origin == cur->list.self_origin,
            "a CSP list lost its §2.2 SELF-ORIGIN across an append — §2.2.2 states that origin from outside the "
            "bytes, so a re-parse cannot recover one and `'self'` would afterwards match nothing this Document "
            "could ever load");
+    /* The list is the running flow's: its delta takes the pointer first, and the state it names stays live
+       because the container frees none until it is freed itself. */
+    cow_capture_host_state(ctx, owner, &p->csp, sizeof p->csp);
+    p->csp = st;
 }
 
 void policy_container_free(PolicyContainer *p)
 {
+    PolicyCspState *st, *older;
+
     if (!p) return;
-    csp_list_free(&p->csp);   /* frees the parse's arrays; the text it points into is freed next */
-    free(p->csp_text);
+    for (st = p->csp_states; st; st = older) {
+        older = st->built_before;
+        csp_list_free(&st->list);   /* frees the parse's arrays; the text it points into is freed next */
+        free(st->text);
+        free(st);
+    }
     free(p->csp_report_text);
     /* §7.1.4's TWO ENDPOINT STRINGS — the other half of the obligation policy_container_new took on. This line
        and the adopt in the constructor are read together: an item owned by one and not released by the other
@@ -354,13 +379,13 @@ void policy_container_free(PolicyContainer *p)
     free(p);
 }
 
-const char *policy_container_csp(const PolicyContainer *p) { return p ? p->csp_text : NULL; }
+const char *policy_container_csp(const PolicyContainer *p) { return p ? p->csp->text : NULL; }
 
 const char *policy_container_csp_report_only(const PolicyContainer *p) { return p ? p->csp_report_text : NULL; }
 
-const CspList *policy_container_csp_list(const PolicyContainer *p) { return p ? &p->csp : NULL; }
+const CspList *policy_container_csp_list(const PolicyContainer *p) { return p ? &p->csp->list : NULL; }
 
-const Origin *policy_container_self_origin(const PolicyContainer *p) { return p ? p->csp.self_origin : NULL; }
+const Origin *policy_container_self_origin(const PolicyContainer *p) { return p ? p->csp->list.self_origin : NULL; }
 
 const EmbedderPolicy *policy_container_embedder(const PolicyContainer *p) { return p ? &p->embedder : NULL; }
 
@@ -630,17 +655,17 @@ bool policy_allows_inline(CspReporter reporter, const PolicyContainer *p, CspInl
     size_t i;
 
     if (!p) return true;
-    for (i = 0; i < p->csp.n_policies; i++)
-        if (!policy_permits_inline(&p->csp.policies[i], type, element, source, source_len)) {
+    for (i = 0; i < p->csp->list.n_policies; i++)
+        if (!policy_permits_inline(&p->csp->list.policies[i], type, element, source, source_len)) {
             /* §4.2.3: "let violation be the result of executing §2.4.1 … on the current settings object's
                global object, policy and directive name. Set violation's resource to "inline". Set
                violation's element to element." The directive NAME is §6.8.2's over the inline type, which is
                the same one `policy_permits_inline` just asked §6.8.4 about — one answer, asked once. */
-            csp_report_violation_for_global(reporter, &p->csp.policies[i],
+            csp_report_violation_for_global(reporter, &p->csp->list.policies[i],
                                             csp_effective_directive_for_inline_checks(type),
                                             CSP_RESOURCE_INLINE, source, source_len, element);
             /* "If policy's disposition is "enforce", then set result to "Blocked"." */
-            if (csp_policy_is_enforced(&p->csp.policies[i])) allowed = false;
+            if (csp_policy_is_enforced(&p->csp->list.policies[i])) allowed = false;
         }
     return allowed;
 }
@@ -655,14 +680,14 @@ bool policy_allows_string_compilation(CspReporter reporter, const PolicyContaine
     size_t i;
 
     if (!p) return true;
-    for (i = 0; i < p->csp.n_policies; i++)
-        if (!policy_permits_compilation(&p->csp.policies[i], trusted_types_required)) {
+    for (i = 0; i < p->csp->list.n_policies; i++)
+        if (!policy_permits_compilation(&p->csp->list.policies[i], trusted_types_required)) {
             /* Step 4.4: §2.4.1 on global, policy and the literal "script-src", whose resource is "eval"; the
                'report-sample' sample of sourceString is csp_violation.c's, over step 4.1's source list. */
-            csp_report_violation_for_global(reporter, &p->csp.policies[i], "script-src", CSP_RESOURCE_EVAL,
+            csp_report_violation_for_global(reporter, &p->csp->list.policies[i], "script-src", CSP_RESOURCE_EVAL,
                                             source, source_len, NULL);
             /* "If policy's disposition is "enforce", then set result to "Blocked"." */
-            if (csp_policy_is_enforced(&p->csp.policies[i])) allowed = false;
+            if (csp_policy_is_enforced(&p->csp->list.policies[i])) allowed = false;
         }
     return allowed;
 }
@@ -875,10 +900,10 @@ CspRequestVerdict policy_should_block_request(CspReporter reporter, const Policy
        what a browser fires. Returning early was indistinguishable from the standard while §5.5 was unbuilt,
        and is a lost event per policy the moment it is not. The ANSWER is identical either way, which is why
        the early return survived as long as it did. */
-    for (i = 0; i < p->csp.n_policies; i++)
-        if (csp_policy_is_enforced(&p->csp.policies[i]) &&
-            policy_blocks_request(&p->csp.policies[i], url, effective, destination, metadata,
-                                  p->csp.self_origin, redirect_count)) {
+    for (i = 0; i < p->csp->list.n_policies; i++)
+        if (csp_policy_is_enforced(&p->csp->list.policies[i]) &&
+            policy_blocks_request(&p->csp->list.policies[i], url, effective, destination, metadata,
+                                  p->csp->list.self_origin, redirect_count)) {
             /* §4.1.2 STEP 3.3.1 — "execute §5.5 Report a violation on the result of executing §2.4.2 Create
                a violation object for request, and policy on request, and policy".
                THE ADDRESS IS SERIALIZED ONCE AND ONLY IF SOMETHING VIOLATES, because the overwhelming
@@ -890,7 +915,7 @@ CspRequestVerdict policy_should_block_request(CspReporter reporter, const Policy
                       "§2.4.2's resource could not be serialized — an allocation failure while composing a "
                       "violation for a request this walk has already refused");
             }
-            csp_report_violation_for_request(reporter, &p->csp.policies[i], destination, serialized);
+            csp_report_violation_for_request(reporter, &p->csp->list.policies[i], destination, serialized);
             result = CSP_REQUEST_BLOCKED;
         }
     free(serialized);
@@ -916,18 +941,18 @@ void policy_report_violations_for_request(CspReporter reporter, const PolicyCont
         return;   /* §6.8.1's "report" row: no fetch directive governs the request, so nothing violates */
     /* Step 2: "For each policy of CSP list's policies: if policy's disposition is "enforce", then skip to the
        next policy", then §6.7.2.1, and §5.5 over §2.4.2's violation for each one violated. */
-    for (i = 0; i < p->csp.n_policies; i++) {
-        if (csp_policy_is_enforced(&p->csp.policies[i]))
+    for (i = 0; i < p->csp->list.n_policies; i++) {
+        if (csp_policy_is_enforced(&p->csp->list.policies[i]))
             continue;
-        if (!policy_blocks_request(&p->csp.policies[i], url, effective, destination, metadata,
-                                   p->csp.self_origin, redirect_count))
+        if (!policy_blocks_request(&p->csp->list.policies[i], url, effective, destination, metadata,
+                                   p->csp->list.self_origin, redirect_count))
             continue;
         if (!serialized) {
             serialized = url_serialize(url, /*exclude_fragment*/ false);
             CHECK(serialized != NULL, "§2.4.2's resource could not be serialized — an allocation failure while "
                                       "composing a report-only violation");
         }
-        csp_report_violation_for_request(reporter, &p->csp.policies[i], destination, serialized);
+        csp_report_violation_for_request(reporter, &p->csp->list.policies[i], destination, serialized);
     }
     free(serialized);
 }
@@ -947,11 +972,11 @@ CspRequestVerdict policy_request_verdict(const PolicyContainer *p, const UrlReco
         return verdict;
     /* The same per-policy predicate and disposition skip §4.1.2's loop applies, so the first policy it finds
        violated is one of the enforced policies that made the answer Blocked. */
-    for (i = 0; i < p->csp.n_policies && !*governing; i++)
-        if (csp_policy_is_enforced(&p->csp.policies[i]) &&
-            policy_blocks_request(&p->csp.policies[i], url, effective, destination, metadata,
-                                  p->csp.self_origin, redirect_count))
-            *governing = csp_policy_governing_directive(&p->csp.policies[i], effective);
+    for (i = 0; i < p->csp->list.n_policies && !*governing; i++)
+        if (csp_policy_is_enforced(&p->csp->list.policies[i]) &&
+            policy_blocks_request(&p->csp->list.policies[i], url, effective, destination, metadata,
+                                  p->csp->list.self_origin, redirect_count))
+            *governing = csp_policy_governing_directive(&p->csp->list.policies[i], effective);
     DCHECK(*governing != NULL,
            "CSP §4.1.2 answered Blocked and no policy of the list is violated under §6.7.2.1 — the two walks ask "
            "one predicate of one list, and a violated policy always has the §6.8.4 directive that refused it");

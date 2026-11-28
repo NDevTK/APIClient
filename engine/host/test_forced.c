@@ -8902,7 +8902,8 @@ TF_UNIT void csp_element_matching_selftest(void)
 
 /* The container a parsed document ends up with: document_policy_new's created-with list, then HTML §4.2.5.3 step 5
    for each element in tree order, as core/dom/document.c's document_parsed performs it through
-   document_meta_csp_inserted (these trees have no Document record to hold the container). */
+   document_meta_csp_inserted (these trees have no Document record to hold the container, so no object owns it,
+   no flow runs, and the append's owner is JS_UNDEFINED). */
 static PolicyContainer *tf_policy_parsed(lxb_html_document_t *dom, const char *csp, const char *csp_report_only,
                                          const Origin *self_origin, SerializedEmbedderPolicy embedder,
                                          const char *integrity_policy)
@@ -8913,7 +8914,7 @@ static PolicyContainer *tf_policy_parsed(lxb_html_document_t *dom, const char *c
     for (cur = lxb_dom_interface_node(dom)->first_child; cur; ) {
         char *delivered = html_meta_csp_policy(cur);
 
-        if (delivered) { policy_container_enforce_policy(p, delivered); free(delivered); }
+        if (delivered) { policy_container_enforce_policy(NULL, JS_UNDEFINED, p, delivered); free(delivered); }
         if (cur->first_child) { cur = cur->first_child; continue; }
         while (cur && !cur->next) cur = cur->parent;
         if (cur) cur = cur->next;
@@ -9048,7 +9049,7 @@ TF_UNIT void document_policy_selftest(void)
         CHECK(csp_ok(grown, CSP_INLINE_SCRIPT_ATTRIBUTE),
               "the header-delivered 'unsafe-inline' must permit an inline handler BEFORE anything is appended "
               "— a fixture that starts blocked cannot tell an append from a no-op");
-        policy_container_enforce_policy(grown, "script-src 'self'");
+        policy_container_enforce_policy(NULL, JS_UNDEFINED, grown, "script-src 'self'");
         list = policy_container_csp_list(grown);
         CHECK(list != NULL && list->n_policies == 2,
               "enforcing a policy on a container that already held one did not leave TWO — CSP §2.2 makes the "
@@ -9064,7 +9065,7 @@ TF_UNIT void document_policy_selftest(void)
         /* AND ONTO A CONTAINER THAT HELD NONE, which is the common shape: a page with no `Content-Security-
            Policy` header and no parsed `<meta>` whose script installs one. The empty container is a real
            container holding zero policies, so the append is the same operation and not a construction. */
-        policy_container_enforce_policy(empty, "script-src 'self'");
+        policy_container_enforce_policy(NULL, JS_UNDEFINED, empty, "script-src 'self'");
         CHECK(policy_container_csp_list(empty)->n_policies == 1,
               "enforcing the FIRST policy of a document's life left no policy — an empty list is a list, and a "
               "container that cannot take its first append is one no scripted policy ever reaches");

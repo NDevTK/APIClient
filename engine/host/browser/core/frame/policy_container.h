@@ -92,28 +92,21 @@ void policy_container_free(PolicyContainer *p);
  * example is "dynamically inserting a meta element with an http-equiv attribute in the Content security
  * policy state". A policy a script inserts is enforced by every browser and had nowhere to go here.
  *
- * IT GROWS THE CONTAINER IN PLACE rather than building a replacement, and that is an ownership statement:
- * everything a container holds is reachable only through the pointer its Document keeps, so a replacement
- * would leave that Document naming one container while the flow that made the second one named the other.
- * The text is re-composed and the §2.2 list is RE-PARSED WHOLE, because every name and value token of the old
- * parse is a SLICE of the text this append moves.
+ * THE LIST IS THE RUNNING FLOW'S. The append builds a new immutable list state (the old text, a comma, the
+ * policy, and the §2.2 list re-parsed whole over it, since every token of a parse is a slice of its text) and
+ * moves the container's pointer to it after capturing the pointer into the running flow's delta, held by
+ * `owner`, the JS object whose record owns the container. A sibling flow, and a flow rebuilt by replay from a
+ * baseline before the append, read the list their own path delivered. `owner` may be JS_UNDEFINED only for a
+ * container no object owns, which no flow can reach (cow_capture_host_state asserts an owner under a flow).
  *
  * `serialized_policy` is ONE POLICY in §2.2 "Policies"' serialization — the string §2.2.1 "Parse a serialized
  * CSP" takes, not the comma-delimited list §2.2.2 splits — and is BORROWED. It must carry no U+002C
  * (§2.3's `directive-value` grammar excludes it and §2.2 makes it the LIST delimiter, so a comma inside would
  * append TWO policies) and no `sandbox` directive (§4.2.5.3 step 4 removes it, and §7.1.5's CSP-derived
  * sandboxing flags were unioned into the Document's active sandboxing flag set at its CREATION, where nothing
- * can recompute them). Both are asserted here, at the one place a policy can now arrive after that point.
- *
- * NAMED RESIDUAL — the grown list is the DOCUMENT's and not the appending FLOW's. policy_container.c already
- * states that a container is installed once on the pre-boot baseline and is not yet per-flow; an append made
- * by a flow is therefore visible to that flow's siblings, which is the same gap document_install's own DCHECK
- * names ("build it as a COW record, like ProxyData's PROXY_REC, captured by its write accessor"). The next diff is
- * that record, and the append is what makes it load-bearing rather than hypothetical. Its absence shows as a
- * finding emitted by a flow that never ran the inserting script carrying a `cspBlocks` naming a policy that
- * flow's own path never delivered — a SUPPRESSED real finding, which is the safe half of the two directions
- * above and is why this lands ahead of the record rather than behind it. */
-void policy_container_enforce_policy(PolicyContainer *p, const char *serialized_policy);
+ * can recompute them). Both are asserted here, at the one place a policy can now arrive after that point. */
+void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyContainer *p,
+                                     const char *serialized_policy);
 
 /* THE CONTAINER EXPORTS ITS CSP TWICE, and the two are for two different things.
    The TEXT is what the container TRAVELS as and what a report has to quote — §7.4's clone across an instance
