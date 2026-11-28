@@ -18,6 +18,7 @@
 #include "core/loader/script_type.h"   /* ScriptType: which HTML §8.1.4.4 run algorithm runs a row */
 #include "core/timing/task_source.h"   /* TaskSource: the HTML §8.1.7.1 task source, if any, that queued a row */
 #include "solver/step_unit.h"          /* the arms of flow_step; EngineStepUnitRuns counts per arm */
+#include "solver/step_answer.h"        /* what engine_sched_step answers its host */
 #include "solver/reply_record.h"       /* the words a provide states its answer in */
 #include "solver/pending_index.h"      /* PendRequestKey: the identity a provide, a decline and a read name */
 #include "quickjs.h"
@@ -338,16 +339,7 @@ EngineRivalMiss engine_rival_miss(void);
    then resumes the byte-identical frontier. engine_run is these entries in a loop. A step answers one of four
    values and every host keeps them apart: a yield and a stall ask for opposite things, and only the
    engine knows which it meant.
-   ENGINE_STEP_DONE: the frontier is empty and the session's hooks are uninstalled.
-   ENGINE_STEP_YIELD: the session is live and every flow is where it was. */
-#define ENGINE_STEP_DONE   0
-#define ENGINE_STEP_YIELD  2   /* the value the extension bridge's qjs_step speaks */
-/* ENGINE_STEP_STALLED: every flow has run as far as it can, but some are parked on something only the host can
-   supply (a reply the sandbox cannot fetch). The session stays live and parked flows keep their snapshots; the
-   host supplies what is owed (engine_host_owes) and steps again. A stall is a bill: stepping again without
-   paying converts nothing into work, so a driver treats an unpaid stall as its terminator, never a step
-   count. */
-#define ENGINE_STEP_STALLED 3
+   Its answers are solver/step_answer.h's, which a host includes without this header. */
 /* The cooperative slice, in engine work: retired opcodes and regexp back-edges plus host work charged in the
    opcode unit by its input (core/timing/thread_work.h). A thread-sharing floor, never a cap: nothing is dropped
    across it. 54000 units is about 12 ms of the native dev build at thread_work.h's 0.222 us per opcode, and it
