@@ -90915,14 +90915,8 @@ static bool fg_frame_written(JSContext *ctx, TrampFrame *t, bool top)
    and callee_argc ('c') or the activation's argc, and for 'R' its claim and mint timeline; arg_count; the
    caller's argc and argument allocation; strict mode with the constructor bit ('c') or the pending throw; where
    a 'c' frame's arguments are; its pc, live slots, cells and continuation (fg_links). An anchor holds only its
-   continuation. Every caller pointer is the caller's own frame and live end, so none is written. The frames other
-   chains share, the bottom ones (fg_chain_shared), come first as one 'S' record, their count and the index of the
-   suffix the graph holds (FGHeldSuffix); a strict write takes its hold at its end (fg_hold_shared).
-   Named residual. Not covered: a frame its chain holds alone whose buffer a fork shares (a copied frame between
-   the running frame and the shared suffix, tramp_frame_clone_into's `share`) is written by value, so its read
-   builds a second copy of that buffer. Next diff builds: that buffer named by reference as a base's is
-   (fg_held_buf). Absence shows as: the heap census's shared buffers (`frame_shared_bufs`) fewer after a sold
-   member's restore than before its sale, with no frame having run between. */
+   continuation. Every caller pointer is the caller's own frame and live end, so none is written. The bottom
+   frames other chains share come first as one 'S' record (FGHeldSuffix). */
 static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uint32_t n)
 {
     TrampFrame **ts = fg_grow(NULL, sizeof *ts * n);
@@ -90939,6 +90933,8 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
     DCHECK(i == 0, "flow graph: a base's chain is not the length its walk counted");
     cend = ts[0]->caller_sp;
     fg_u32(out, n);
+    /* The shared suffix (fg_chain_shared): its length and the index of the suffix the graph holds, whose hold a
+       strict write takes at its end (fg_hold_shared). */
     while (i < n && ts[i]->chains > 1) i++;
     DCHECKF(i < n && (i == 0 || tramp_buf_shared(s->frame.arg_buf)),
             "flow graph: %u of a chain's %u frames are shared from its bottom, or its base's buffer is its own "
@@ -90961,6 +90957,11 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
         cbuf = tramp_buf_base(top);
         cend = ts[i]->caller_sp;
     }
+    /* Named residual. Not covered: a frame its chain holds alone whose buffer a fork shares (a copied frame
+       between the running frame and the shared suffix, tramp_frame_clone_into's `share`) is written by value, so
+       its read builds a second copy of that buffer. Next diff builds: that buffer named by reference as a base's
+       is (fg_held_buf). Absence shows as: the heap census's shared buffers (`frame_shared_bufs`) fewer after a
+       sold member's restore than before its sale, with no frame having run between. */
     for (uint32_t k = i; k < n; k++)
         DCHECKF(ts[k]->chains == 1, "flow graph: frame %u of %u is shared above a frame its chain holds alone — a "
                 "chain holds every frame below one it holds", (unsigned)k, (unsigned)n);
