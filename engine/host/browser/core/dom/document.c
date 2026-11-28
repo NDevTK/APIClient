@@ -159,16 +159,12 @@ static const CowRecord DOC_SELECTION_REC = { sizeof(JSValue), DOC_SELECTION_VALS
    `addrs`: every address the record has held (doc_addr_intern). An interned string is immutable, and a world reads
    one only through a field it captured, so another world's intern is a string it never names.
    `created`: the realm's chain of documents it created at baseline, newest first, on the realm's active record; read
-   only by the collector's walk and the realm's teardown, which see every world's documents alike.
-   `inert_template`: HTML §4.12.3's associated inert template document, created by the first flow to ask. It is the
-   one owner every world shares, as node_wrap's wrapper is: its wrapper is born at the realm's generation, so a
-   flow's expando on it is captured, and its tree's writes are the DOM delta's. */
+   only by the collector's walk and the realm's teardown, which see every world's documents alike. */
 typedef struct DocBook {
     char            **addrs;
     int               n_addrs;
     int               cap_addrs;
     struct Document  *created;
-    struct Document  *inert_template;
 } DocBook;
 
 typedef struct Document {
@@ -277,13 +273,9 @@ typedef struct Document {
     char               **xfo;
     size_t               n_xfo;
     bool                 xfo_stated;
-    /* HTML §4.12.3's second fact about a template contents owner, whether this is an inert template document ("a
-       Document created by this algorithm"), which ends the recursion (an inert document is its own owner). A field,
-       because nothing about an empty Document can be inspected to tell; the first fact is DocBook's. */
-    int                  is_inert_template;
     /* The next document on the realm's baseline chain (DocBook's `created`). A document a flow creates is owned by
-       that flow's COW delta (dom_cow_note_created_document) and dies with it; one created with capture off, and the
-       inert template document, are the realm's. Written by doc_realm_owns as the record is born. */
+       that flow's COW delta (dom_cow_note_created_document) and dies with it; one created with capture off is the
+       realm's. Written by doc_realm_owns as the record is born. */
     struct Document     *next_created;
 } Document;
 
@@ -473,6 +465,16 @@ static void doc_ref_mark(JSContext *ctx, JSValue *pv, void *arg)
     JS_MarkValue(m->rt, *pv, m->mark);
 }
 
+static Document *doc_inert_rec(const Document *d);
+static void doc_rec_inert(Document *d);
+
+/* One record's references and those of its inert template document's record, which no chain names. */
+static void doc_rec_mark(Document *c, DocMarkArg *m)
+{
+    doc_rec_refs(c, doc_ref_mark, m);
+    if (doc_inert_rec(c)) doc_rec_refs(doc_inert_rec(c), doc_ref_mark, m);
+}
+
 /* What this realm's records hold, answered to the collector: quickjs.h's JS_SetContextMarkHook, asked about every
    realm from inside a collection. It walks exactly what document_free walks: the realm's active record and the
    chain of documents it created at baseline. A record a flow created is owned by that flow's COW delta and reachable
@@ -486,13 +488,13 @@ static void document_realm_mark(JSRuntime *rt, JSContext *ctx, JS_MarkFunc *mark
     m.rt = rt;
     m.mark = mark_func;
     if ((c = doc_of(ctx)) != NULL) {
-        doc_rec_refs(c, doc_ref_mark, &m);
+        doc_rec_mark(c, &m);
         for (c = c->book->created; c; c = c->next_created) {
             DCHECK(c->realm == ctx,
                    "a document record on a realm's baseline chain names a DIFFERENT realm — the chain is what "
                    "that realm's teardown releases, so a foreign record on it would have its references reported "
                    "by one realm's collection and freed by another's teardown");
-            doc_rec_refs(c, doc_ref_mark, &m);
+            doc_rec_mark(c, &m);
         }
     }
     node_wrap_realm_mark(rt, ctx, mark_func);   /* the identity map's references to this realm's wrappers */
@@ -503,6 +505,12 @@ static void document_realm_mark(JSRuntime *rt, JSContext *ctx, JS_MarkFunc *mark
 static Document *doc_rec(const lxb_dom_document_t *dom)
 {
     return dom ? (Document *)dom->user : NULL;
+}
+
+/* The record of HTML §4.12.3's inert template document of `d`'s document, NULL while it has none or no record yet. */
+static Document *doc_inert_rec(const Document *d)
+{
+    return d->dom ? doc_rec(lxb_dom_interface_document(d->dom)->template_contents_owner) : NULL;
 }
 
 /* Whether this value implements `Document`: Web IDL §3.7 "Interfaces"' implementation check step 3 ("If object does
@@ -5106,6 +5114,9 @@ static void doc_rec_release(Document *d)
        a DOMImplementation the page kept outlives this record. */
     dom_implementation_detach(ctx, d->impl);
     doc_rec_refs(d, doc_ref_release, d);   /* the one list; see doc_rec_refs */
+    /* HTML §4.12.3's inert template document is this document's, so its record goes with this one; its tree goes
+       with this document's tree (dom_document_destroy), after the template contents it owns. */
+    if (doc_inert_rec(d)) doc_rec_release(doc_inert_rec(d));
     doc_addrs_free(d);   /* every address this record held; see doc_addr_intern */
     DCHECK(d->book->created == NULL,
            "a Document record was released with the realm's baseline chain still on it — document_free releases "
@@ -5225,62 +5236,55 @@ JSValue document_new(JSContext *ctx, lxb_html_document_t *dom, const char *url, 
            flow's delta against the `document` object doc_finish returns. */
         JSValue w = doc_finish(ctx, d);
 
+        doc_rec_inert(d);
         html_base_element_parsed(ctx, lxb_dom_interface_node(dom));
         return w;
     }
 }
 
-/* HTML §4.12.3's appropriate template contents owner document: the Document that owns the template contents of
- * every `<template>` in `doc`, and why those contents are inert (the owner has no browsing context, so its scripts
- * do not run and its custom elements do not upgrade). DOM §4.5 adopt step 3.4 reaches it through HTML's adopting
- * steps for a template element, which adopt the contents into the owner of the document the template was adopted
- * into.
- * "If document is not a Document created by this algorithm" is the record's flag: an inert document is its own
- * owner, which makes "template elements inside Document objects that are created by this algorithm just reuse the
- * same Document owner" true rather than one inert document per level.
- * The realm owns the inert document, never the running flow's delta. The record naming it is malloc'd C with no
- * COW entry kind, so a delta-owned inert document would be destroyed with the first flow that touched a template
- * while the record sibling flows read still named it. Realm ownership costs nothing observable: template contents
- * are a DocumentFragment, not a child of the owner, so the owner's tree stays empty and no flow reaches a sibling's
- * markup through it ("a single Document to act as its proxy for owning the template contents of all its template
- * elements"). */
-lxb_html_document_t *document_template_contents_owner(JSContext *ctx, lxb_dom_document_t *doc)
+/* HTML §4.12.3's inert template document's record, built in `d`'s realm once both exist: at the ask, or when `d`'s
+   record is built over a tree a parse already gave one (DOMParser and responseXML parse before their record).
+   "If document is an HTML document, then mark newDocument as an HTML document also": the type is `d`'s, the content
+   type §4.5's default, and the interface Document ("creating a document that implements Document"). */
+static void doc_rec_inert(Document *d)
 {
-    Document *d = doc_rec(doc), *inert;
+    lxb_dom_document_t *owner = lxb_dom_interface_document(d->dom)->template_contents_owner;
+    Document *inert;
 
-    DCHECK(d != NULL, "HTML §4.12.3 was asked for the template contents owner of a document with no record — "
-                      "document_install and document_new are the two places one is built, and a tree that came "
-                      "from neither names no realm to create the inert document in");
-    DCHECK(ctx == d->realm, "HTML §4.12.3 creates the inert template document in `document`'s RELEVANT REALM, "
-                            "which is the record's — a caller asking out of another realm of this agent would "
-                            "build it with another document's prototypes and hand a template contents whose "
-                            "nodes answer for the wrong global");
-    if (d->is_inert_template)      /* "a Document created by this algorithm": it is its own owner */
-        return d->dom;
-    if (!d->book->inert_template) {
-        lxb_html_document_t *dom = dom_document_create();
+    if (owner == NULL || doc_rec(owner) != NULL) return;
+    inert = doc_rec_new(d->realm, lxb_html_interface_document(owner), "about:blank", DOCUMENT_IFACE_DOCUMENT,
+                        document_kind(d->is_xml, d->is_xml ? "application/xml" : "text/html"),
+                        /*about_base_url*/ NULL, /*is_iframe_srcdoc*/ false);
+    /* The record holds the wrapper; the page reaches it through a node's ownerDocument. */
+    JS_FreeValue(d->realm, doc_finish(d->realm, inert));
+}
 
+/* HTML §4.12.3's appropriate template contents owner document, lexbor's template constructor's hook and DOM §4.5
+ * adopt step 3.4's: `doc` when "a Document created by this algorithm", otherwise its associated inert template
+ * document, created at the first ask. The inert document is `doc`'s: it borrows `doc`'s name tables, since a parse
+ * into a template's contents compares its tokens' names with those of the elements it creates there, its record is
+ * released with `doc`'s and its tree destroyed after `doc`'s nodes (dom_document_destroy). It is one document every
+ * world shares, created by whichever flow first asks; its wrapper is born at the realm's generation (node_wrap), so
+ * a flow's expando on it is captured, and its tree's writes are the DOM delta's. */
+lxb_dom_document_t *document_template_contents_owner(lxb_dom_document_t *doc)
+{
+    lxb_html_document_t *dom;
+    lxb_dom_document_t *inert;
+
+    DCHECK(doc != NULL && doc->node.owner_document == doc,
+           "HTML §4.12.3 was asked for the template contents owner of a document that is not its own nodes' "
+           "document (a fragment parse's scratch document), whose templates' contents belong to the context's");
+    if (doc->inert_template) return doc;   /* "If document is not a Document created by this algorithm" */
+    if (doc->template_contents_owner == NULL) {
+        dom = dom_document_create();
         CHECK(dom != NULL, "HTML §4.12.3: OOM creating an inert template document");
-        /* "If document is an HTML document, then mark newDocument as an HTML document also." What makes a
-           Document an HTML document is §4.5's type (the fact §4.5's createCDATASection refuses on), so the owner
-           takes `document`'s type rather than comparing its content type, which HTML §7.5.4's text documents would
-           answer backwards. A document that is not an HTML document gets §4.5's defaults, `application/xml` at
-           `about:blank` with no browsing context. The content type is the standard's default either way, never the
-           creator's: §4.12.3 marks the owner an HTML document and does not copy the response's type. */
-        /* The interface is named by §4.12.3 and not inherited from `document`: "Let newDocument be the result of
-           creating a document that implements Document, given document's relevant realm". So an XMLDocument's
-           template contents owner is a Document, and the interface is stated here rather than read off `d`. */
-        inert = doc_rec_new(d->realm, dom, "about:blank", DOCUMENT_IFACE_DOCUMENT,
-                            document_kind(d->is_xml, d->is_xml ? "application/xml" : "text/html"),
-                            /*about_base_url*/ NULL, /*is_iframe_srcdoc*/ false);
-        inert->is_inert_template = 1;
-        doc_realm_owns(d->realm, inert);
-        /* The record holds the wrapper that outlives this; nothing here needs a second reference to a document the
-           page cannot name. */
-        JS_FreeValue(d->realm, doc_finish(d->realm, inert));
-        d->book->inert_template = inert;
+        inert = lxb_dom_interface_document(dom);
+        inert->inert_template = true;
+        lxb_dom_document_names_borrow(inert, doc);
+        doc->template_contents_owner = inert;
+        if (doc_rec(doc)) doc_rec_inert(doc_rec(doc));
     }
-    return d->book->inert_template->dom;
+    return doc->template_contents_owner;
 }
 
 const char *document_url_of(const lxb_dom_document_t *dom)
@@ -5658,6 +5662,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
         JS_FreeValue(ctx, xdp);
         idl_define_global_property_reference(ctx, global, "XMLDocument", xctor);
     }
+    doc_rec_inert(d);   /* a tree parsed before its install */
 }
 
 static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool unstepped)

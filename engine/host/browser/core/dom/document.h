@@ -502,13 +502,12 @@ lxb_dom_node_t *document_target_element(JSContext *ctx);
 JSValue document_new(JSContext *ctx, lxb_html_document_t *dom, const char *url, DocumentInterface iface,
                      DocumentKind kind);
 
-/* HTML §4.12.3's APPROPRIATE TEMPLATE CONTENTS OWNER DOCUMENT for `doc` — the inert Document a `<template>`'s
-   contents belong to, so that a template's markup is NOT live: the owner has no browsing context, which is what
-   the standard means by inert (its scripts do not run, its custom elements do not upgrade). `doc` itself when
-   `doc` is a Document this algorithm created; otherwise `doc`'s associated inert template document, created on
-   the first ask in `doc`'s RELEVANT REALM and remembered on it. Never NULL. The inert document is the REALM's —
-   see the definition for why the flow's delta may not own it. */
-lxb_html_document_t *document_template_contents_owner(JSContext *ctx, lxb_dom_document_t *doc);
+/* HTML §4.12.3's appropriate template contents owner document for `doc`, whose nodes are `doc`'s own (not a fragment
+   parse's scratch document): `doc` itself when §4.12.3 created it, otherwise its associated inert template document,
+   created at the first ask, owned by `doc` and given a record in `doc`'s realm when `doc` has one. Never NULL. It
+   has no browsing context, so a template's markup is inert. lexbor's template constructor asks it through
+   lxb_html_template_contents_owner_set. */
+lxb_dom_document_t *document_template_contents_owner(lxb_dom_document_t *doc);
 
 /* §4.5's `document.URL` FOR ONE DOCUMENT: its ADDRESS. NOT what DOM §4.4's `baseURI` answers — that is the
    document BASE URL (document_base_url_of above), which this used to be mistaken for; the address is only

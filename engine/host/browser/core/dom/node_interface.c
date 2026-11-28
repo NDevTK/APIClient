@@ -109,7 +109,7 @@ static lxb_dom_interface_t *dom_node_interface_free(lxb_dom_interface_t *intrfc)
  * elements, so that they aren't in a browsing context and thus remain inert (e.g. scripts do not run)"
  * (https://html.spec.whatwg.org/multipage/scripting.html#the-template-element). That Document owns them in the
  * standard's sense and reaches them with nothing: the fragment is not a child of it either, so its own tree
- * stays EMPTY (core/dom/document.c says exactly that at `document_template_contents_owner`). So in the entire
+ * stays empty unless a page inserts into it. So in the entire
  * heap the only pointer to a page's template markup is the ELEMENT's `content` field — and
  * `lxb_html_template_element_interface_destroy` destroys that fragment's STRUCT and returns, having freed
  * nothing that was in it. Upstream gets away with it because upstream nukes a per-document arena; this engine
@@ -161,17 +161,10 @@ STATIC_ACTIVATION static int g_second_tree_draining;
 
 static void second_tree_queue_push(lxb_dom_node_t *n)
 {
-    /* THE NODE DOCUMENT MUST STILL HOLD THE AGENT'S HEAP, and this is the one site that can say so. §4.12.3's
-       "establish the template contents" creates the fragment with the INERT owner as its node document, and its
-       adopting steps keep it there — a Document whose own tree is empty, so it is destroyed without ever
-       reaching these nodes and `node_heap_detach` NULLs its `mraw` on the way out. Freeing one of them
-       afterwards hands `lexbor_mraw_free` a NULL arena. The inert owner has to outlive every document whose
-       templates it owns; when this fires, that ordering is what to build, never a skipped free.
-       IT IS REACHED TODAY ONLY THROUGH ADOPT, and that is a fidelity gap rather than a reprieve: lexbor's
-       `lxb_html_template_element_interface_create` stamps the fragment with the document holding the ELEMENT,
-       and core/dom/node.c's §4.5 step 3.4 is the only place this engine writes §4.12.3's answer. When the
-       creation writes it too, every template's contents name the inert owner and this assertion covers them
-       all rather than the adopted ones. */
+    /* The node document must still hold the agent's heap. §4.12.3's "establish the template contents" gives the
+       fragment the inert owner as its node document, a Document whose own tree is usually empty, so its destroy
+       never reaches these nodes and `node_heap_detach` NULLs its `mraw`. dom_document_destroy destroys a
+       document's inert owner after the document's own nodes; a template freed after that is what this names. */
     DCHECK(n->owner_document != NULL && n->owner_document->mraw != NULL,
            "a second tree is being queued for destruction with its NODE DOCUMENT already detached from the "
            "agent's DOM heap. For a <template>'s contents that is the ordering HTML §4.12.3 creates: it gives "
@@ -351,6 +344,8 @@ lxb_html_document_t *dom_document_create(void)
     lxb_dom_document_t *doc;
 
     document_name_index_install();   /* before the first node of any document is linked */
+    /* Before the first template exists: lexbor's template constructor asks HTML §4.12.3's owner through it. */
+    lxb_html_template_contents_owner_set(document_template_contents_owner);
     dom = lxb_html_document_create();
 
     if (dom == NULL)
@@ -427,6 +422,16 @@ void dom_document_destroy(lxb_html_document_t *dom)
     html_parse_document_destroying(doc);
     while ((child = doc->node.first_child) != NULL)
         lxb_dom_node_destroy_deep(child);
+    /* HTML §4.12.3's inert template document is this document's: the contents it owns died with the templates
+       above, and it borrows this document's name tables, which the destroy below frees. */
+    if (doc->template_contents_owner != NULL) {
+        DCHECK(doc->template_contents_owner->inert_template &&
+               doc->template_contents_owner->template_contents_owner == NULL,
+               "a document's template contents owner is not an inert template document, or has one of its own; "
+               "§4.12.3 makes an inert document its own owner");
+        dom_document_destroy(lxb_html_interface_document(doc->template_contents_owner));
+        doc->template_contents_owner = NULL;
+    }
     /* THE DOCUMENT'S OWN NODE IS THE ONE NODE THIS FUNCTION FREES WITHOUT THE DISPATCHER, so it is the one
        node whose wrapper this function has to hand back itself. `lxb_html_document_destroy` frees the struct
        directly, and `document` is a node a page wraps on its very first statement. */

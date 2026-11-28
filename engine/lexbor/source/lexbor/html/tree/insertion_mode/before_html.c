@@ -62,8 +62,10 @@ lxb_html_tree_insertion_mode_before_html_open(lxb_html_tree_t *tree,
             lxb_dom_node_t *node_html;
             lxb_html_element_t *element;
 
+            /* "with the Document as the intended parent" */
             element = lxb_html_tree_create_element_for_token(tree, token,
-                                            LXB_NS_HTML);
+                                            LXB_NS_HTML,
+                                            lxb_dom_interface_node(tree->document));
             if (element == NULL) {
                 tree->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
 
@@ -126,7 +128,8 @@ lxb_html_tree_insertion_mode_before_html_anything_else(lxb_html_tree_t *tree)
 {
     lxb_dom_node_t *node_html;
 
-    node_html = lxb_html_tree_create_node(tree, LXB_TAG_HTML, LXB_NS_HTML);
+    node_html = lxb_html_tree_create_node(tree, &tree->document->dom_document,
+                                          LXB_TAG_HTML, LXB_NS_HTML);
     if (node_html == NULL) {
         tree->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
         return lxb_html_tree_process_abort(tree);

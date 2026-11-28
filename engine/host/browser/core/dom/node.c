@@ -794,8 +794,7 @@ static void node_adopting_steps(JSContext *ctx, NodeAdoptState *s, lxb_dom_node_
        element reaching here without one came from something that built a template interface by hand. */
     DCHECK(t->content != NULL, "a <template> element has no template contents at DOM §4.5 adopt step 3.4");
     if (!t->content) return;
-    node_adopt_push(ctx, s, &t->content->node,
-                    lxb_dom_interface_document(document_template_contents_owner(ctx, doc)));
+    node_adopt_push(ctx, s, &t->content->node, document_template_contents_owner(doc));
 }
 
 void node_adopt_start(JSContext *ctx, NodeAdoptState *s, lxb_dom_node_t *node, lxb_dom_document_t *document)
@@ -3772,11 +3771,15 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
     }
 
     if (phase == NODE_CLONE_PHASE_COPY) {
-        /* ONE NODE PER STEP: copy it into `document` and hang it under the copy of its parent. */
-        s->cnode = clone_a_single_node(s->doc, s->src);
+        /* ONE NODE PER STEP: copy it into `document` and hang it under the copy of its parent. That parent's node
+           document is §4.4's `document` at every level: HTML §4.12.3's cloning steps clone a template's contents
+           "with document set to copy's template contents's node document", the copy's inert owner. */
+        lxb_dom_document_t *doc = s->dst->owner_document;
+
+        s->cnode = clone_a_single_node(doc, s->src);
         pi_attrs_note_cloned(ctx, s->cnode);   /* §4.4's switch copies target and data and NOT the map */
         dom_cow_insert_private(s->croot, s->dst, s->cnode);
-        clone_custom_element_steps(ctx, s->doc, s->src, s->cnode);
+        clone_custom_element_steps(ctx, doc, s->src, s->cnode);
         hdr->stage = base + NODE_CLONE_PHASE_TEMPLATE;
         return JS_STEP_YIELD;
     }

@@ -89,6 +89,13 @@ struct lxb_dom_document {
 
     lxb_dom_document_opt_t                    options;
 
+    /* HTML §4.12.3 "The template element": the associated inert template document, NULL until the appropriate
+       template contents owner document is first asked for, and `inert_template` on a document that algorithm
+       created, which is its own owner. This document owns it and destroys it after its own nodes. */
+    lxb_dom_document_t                        *template_contents_owner;
+    bool                                      inert_template;
+
+    /* The name tables (`tags` and `attrs`, `ns` and `prefix`) are another document's, which destroys them. */
     bool                                      tags_inherited;
     bool                                      ns_inherited;
 
@@ -135,6 +142,13 @@ lxb_dom_document_create(lxb_dom_document_t *owner);
  *
  * @return LXB_STATUS_OK if successful, otherwise an error status value.
  */
+/*
+ * Make `document` read and intern names in `from`'s four name tables, which `from` keeps and destroys. Asked before
+ * `document` holds a node, since its own tables are destroyed here.
+ */
+LXB_API void
+lxb_dom_document_names_borrow(lxb_dom_document_t *document, lxb_dom_document_t *from);
+
 LXB_API lxb_status_t
 lxb_dom_document_init(lxb_dom_document_t *document, lxb_dom_document_t *owner,
                       lxb_dom_interface_create_f create_interface,

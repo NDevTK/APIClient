@@ -213,10 +213,14 @@ lxb_dom_document_clean(lxb_dom_document_t *document)
     if (lxb_dom_interface_node(document)->owner_document == document) {
         lexbor_mraw_clean(document->mraw);
         lexbor_mraw_clean(document->text);
-        lexbor_hash_clean(document->tags);
-        lexbor_hash_clean(document->ns);
-        lexbor_hash_clean(document->attrs);
-        lexbor_hash_clean(document->prefix);
+        if (!document->tags_inherited) {
+            lexbor_hash_clean(document->tags);
+            lexbor_hash_clean(document->attrs);
+        }
+        if (!document->ns_inherited) {
+            lexbor_hash_clean(document->ns);
+            lexbor_hash_clean(document->prefix);
+        }
     }
 
     document->node.first_child = NULL;
@@ -246,12 +250,32 @@ lxb_dom_document_destroy(lxb_dom_document_t *document)
 
     lexbor_mraw_destroy(document->text, true);
     lexbor_mraw_destroy(document->mraw, true);
+    if (!document->tags_inherited) {
+        lexbor_hash_destroy(document->tags, true);
+        lexbor_hash_destroy(document->attrs, true);
+    }
+    if (!document->ns_inherited) {
+        lexbor_hash_destroy(document->ns, true);
+        lexbor_hash_destroy(document->prefix, true);
+    }
+
+    return lexbor_free(document);
+}
+
+void
+lxb_dom_document_names_borrow(lxb_dom_document_t *document, lxb_dom_document_t *from)
+{
     lexbor_hash_destroy(document->tags, true);
     lexbor_hash_destroy(document->ns, true);
     lexbor_hash_destroy(document->attrs, true);
     lexbor_hash_destroy(document->prefix, true);
 
-    return lexbor_free(document);
+    document->tags = from->tags;
+    document->ns = from->ns;
+    document->attrs = from->attrs;
+    document->prefix = from->prefix;
+    document->tags_inherited = true;
+    document->ns_inherited = true;
 }
 
 void

@@ -40,6 +40,17 @@ lxb_html_template_element_contents(lxb_html_template_element_t *template_element
 }
 
 
+/*
+ * HTML §4.12.3 "The template element"'s appropriate template contents owner document of `document`. Creating the
+ * inert template document is the embedder's (it owns how a document is made), so it sets this before any document
+ * exists; the constructor below calls it to establish a template's contents.
+ */
+typedef lxb_dom_document_t *
+(*lxb_html_template_contents_owner_f)(lxb_dom_document_t *document);
+
+LXB_API void
+lxb_html_template_contents_owner_set(lxb_html_template_contents_owner_f owner);
+
 LXB_API lxb_html_template_element_t *
 lxb_html_template_element_interface_create(lxb_html_document_t *document);
 

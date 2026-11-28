@@ -206,9 +206,15 @@ lxb_html_tree_insert_foreign_element(lxb_html_tree_t *tree,
                                      lxb_html_token_t *token, lxb_ns_id_t ns,
                                      bool only_add_stack);
 
+/*
+ * HTML §13.2.6.1 "Creating and inserting nodes"' create an element for a token, given the token, the namespace and
+ * the intended parent, whose node document the element is created in ("Let document be targetParent's node
+ * document"). A template's contents are a parent whose node document is its inert owner.
+ */
 LXB_API lxb_html_element_t *
 lxb_html_tree_create_element_for_token(lxb_html_tree_t *tree,
-                                       lxb_html_token_t *token, lxb_ns_id_t ns);
+                                       lxb_html_token_t *token, lxb_ns_id_t ns,
+                                       lxb_dom_node_t *intended_parent);
 
 LXB_API lxb_status_t
 lxb_html_tree_append_attributes(lxb_html_tree_t *tree,
@@ -364,15 +370,16 @@ lxb_html_tree_build(lxb_html_tree_t *tree, lxb_html_document_t *document,
 /*
  * 13.2.6's ONE NODE FACTORY -- see `create` in lxb_html_tree_dom_cb_t for why the hook is here and not at the
  * five callers. The hook runs only on a node that was actually made; a NULL is an allocation failure and there
- * is nothing to own.
+ * is nothing to own. `document` is the node document 13.2.6.1 names: its target parent's, which is not the
+ * parser's Document inside a template's contents.
  */
 lxb_inline lxb_dom_node_t *
-lxb_html_tree_create_node(lxb_html_tree_t *tree,
+lxb_html_tree_create_node(lxb_html_tree_t *tree, lxb_dom_document_t *document,
                           lxb_tag_id_t tag_id, lxb_ns_id_t ns)
 {
     lxb_dom_node_t *node;
 
-    node = (lxb_dom_node_t *) lxb_html_interface_create(tree->document,
+    node = (lxb_dom_node_t *) lxb_html_interface_create(lxb_html_interface_document(document),
                                                         tag_id, ns);
     if (node != NULL) {
         lxb_html_tree_dom()->create(tree, node);

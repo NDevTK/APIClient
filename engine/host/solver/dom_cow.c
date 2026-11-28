@@ -2361,6 +2361,12 @@ static void cow_tc_create(lxb_html_tree_t *tree, lxb_dom_node_t *node)
            "§13.2.6 announced a CREATION for a node that is already in a tree — the hook is called by the node "
            "factory before the node is anywhere, so a parented node here is an ownership record about to be "
            "taken for the second time, which is a double free at discard");
+    /* HTML §13.2.6.1 creates the node in its target parent's node document, and the token's names are ids in the
+       parser's Document's tables, which a template contents owner borrows (document_template_contents_owner). */
+    if (node->owner_document->tags != tree->document->dom_document.tags)
+        DFAIL("§13.2.6.1 created a node in a document whose name tables are not the parse's: a template the page "
+              "adopted into another document while it was open on the stack of open elements. Build the token's "
+              "names interned into that document at creation, and end tags matched against its elements by name");
     if (d->kind == DOM_PARSE_ROOT_PRIVATE)
         return;
     dom_cow_note_created(node);

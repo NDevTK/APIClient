@@ -252,7 +252,10 @@ lxb_html_tree_insertion_mode_in_head_script(lxb_html_tree_t *tree,
         return lxb_html_tree_process_abort(tree);
     }
 
-    element = lxb_html_tree_create_element_for_token(tree, token, LXB_NS_HTML);
+    /* "with the intended parent being the target parent of the appropriate place for inserting a node" */
+    element = lxb_html_tree_create_element_for_token(tree, token, LXB_NS_HTML,
+                                                     ipos == LXB_HTML_TREE_INSERTION_POSITION_BEFORE
+                                                     ? ap_node->parent : ap_node);
     if (element == NULL) {
         tree->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
 
@@ -323,7 +326,18 @@ lxb_html_tree_insertion_mode_in_head_template(lxb_html_tree_t *tree,
     host = lxb_html_tree_current_node(tree);
     host_is_root = host == lxb_html_tree_open_elements_first(tree);
 
-    element = lxb_html_tree_create_element_for_token(tree, token, LXB_NS_HTML);
+    /* "the target parent of the appropriate place for inserting a node", asked before the element exists and
+       again below, after it, as the standard orders the two. */
+    pos = lxb_html_tree_appropriate_place_inserting_node(tree, NULL, &ipos);
+    if (pos == NULL) {
+        tree->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+
+        return lxb_html_tree_process_abort(tree);
+    }
+
+    element = lxb_html_tree_create_element_for_token(tree, token, LXB_NS_HTML,
+                                                     ipos == LXB_HTML_TREE_INSERTION_POSITION_BEFORE
+                                                     ? pos->parent : pos);
     if (element == NULL) {
         tree->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
 

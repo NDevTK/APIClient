@@ -517,7 +517,10 @@ lxb_html_tree_insert_foreign_element(lxb_html_tree_t *tree,
         return NULL;
     }
 
-    element = lxb_html_tree_create_element_for_token(tree, token, ns);
+    /* "the target parent of the appropriate place for inserting a node" */
+    element = lxb_html_tree_create_element_for_token(tree, token, ns,
+                                                     ipos == LXB_HTML_TREE_INSERTION_POSITION_BEFORE
+                                                     ? pos->parent : pos);
     if (element == NULL) {
         return NULL;
     }
@@ -537,9 +540,11 @@ lxb_html_tree_insert_foreign_element(lxb_html_tree_t *tree,
 
 lxb_html_element_t *
 lxb_html_tree_create_element_for_token(lxb_html_tree_t *tree,
-                                       lxb_html_token_t *token, lxb_ns_id_t ns)
+                                       lxb_html_token_t *token, lxb_ns_id_t ns,
+                                       lxb_dom_node_t *intended_parent)
 {
-    lxb_dom_node_t *node = lxb_html_tree_create_node(tree, token->tag_id, ns);
+    lxb_dom_node_t *node = lxb_html_tree_create_node(tree, intended_parent->owner_document,
+                                                     token->tag_id, ns);
     if (node == NULL) {
         return NULL;
     }
@@ -900,8 +905,9 @@ lxb_html_tree_insert_character_for_data(lxb_html_tree_t *tree,
         goto destroy_str;
     }
 
-    lxb_dom_node_t *text = lxb_html_tree_create_node(tree, LXB_TAG__TEXT,
-                                                     LXB_NS_HTML);
+    /* "creating a text node given targetParent's node document" */
+    lxb_dom_node_t *text = lxb_html_tree_create_node(tree, pos->owner_document,
+                                                     LXB_TAG__TEXT, LXB_NS_HTML);
     if (text == NULL) {
         return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
     }
@@ -940,7 +946,8 @@ lxb_html_tree_insert_comment(lxb_html_tree_t *tree,
 
     lexbor_assert(pos != NULL);
 
-    node = lxb_html_tree_create_node(tree, token->tag_id, pos->ns);
+    /* "creating a comment node given targetParent's node document" */
+    node = lxb_html_tree_create_node(tree, pos->owner_document, token->tag_id, pos->ns);
     comment = lxb_dom_interface_comment(node);
 
     if (comment == NULL) {
@@ -948,7 +955,7 @@ lxb_html_tree_insert_comment(lxb_html_tree_t *tree,
     }
 
     tree->status = lxb_html_token_make_text(token, &comment->char_data.data,
-                                            tree->document->dom_document.text);
+                                            node->owner_document->text);
     if (tree->status != LXB_STATUS_OK) {
         return NULL;
     }
@@ -967,7 +974,8 @@ lxb_html_tree_create_document_type_from_token(lxb_html_tree_t *tree,
     lxb_dom_document_type_t *doc_type;
 
     /* Create */
-    doctype_node = lxb_html_tree_create_node(tree, token->tag_id, LXB_NS_HTML);
+    doctype_node = lxb_html_tree_create_node(tree, &tree->document->dom_document,
+                                             token->tag_id, LXB_NS_HTML);
     if (doctype_node == NULL) {
         return NULL;
     }
@@ -1691,7 +1699,8 @@ lxb_html_tree_adoption_agency_algorithm(lxb_html_tree_t *tree,
             fake_token.base_element = node;
 
             element = lxb_html_tree_create_element_for_token(tree, &fake_token,
-                                                             LXB_NS_HTML);
+                                                             LXB_NS_HTML,
+                                                             common_ancestor);
             if (element == NULL) {
                 *status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
 
@@ -1747,7 +1756,8 @@ lxb_html_tree_adoption_agency_algorithm(lxb_html_tree_t *tree,
         fake_token.base_element = formatting_element;
 
         element = lxb_html_tree_create_element_for_token(tree, &fake_token,
-                                                         LXB_NS_HTML);
+                                                         LXB_NS_HTML,
+                                                         furthest_block);
         if (element == NULL) {
             *status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
 
