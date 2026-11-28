@@ -28,7 +28,7 @@ if (!existsSync(bin)) {
 const hex = (s) => Buffer.from(s, 'utf8').toString('hex');
 const unhex = (h) => Buffer.from(h, 'hex').toString('utf8');
 const rows = JSON.parse(readFileSync(data, 'utf8')).filter((r) => typeof r === 'object' && 'input' in r);
-const control = { input: 'https://a.test/p#frag', base: null, href: 'https://a.test/p#frag', search: '', hash: '#frag' };
+const control = { input: 'https://a.test/p?q#frag', base: null, href: 'https://a.test/p?q#frag', search: '?q', hash: '#frag' };
 const invented = { input: 'https://a.test/p?q', base: null, href: 'https://a.test/p?q', search: '?q', hash: '#invented' };
 const all = [control, invented, ...rows];
 const out = execFileSync(bin, { input: all.map((r) => hex(r.input) + '\t' + (r.base === null ? '-' : hex(r.base))).join('\n') + '\n',
