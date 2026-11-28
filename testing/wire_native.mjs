@@ -46,9 +46,8 @@ if (!args['curl-include']) {
 }
 
 // host/net_process's build.rs links what these name; cargo rebuilds a binary when any of them or a source moved.
-const curlEnv = { APICLIENT_CURL_INCLUDE: args['curl-include'], APICLIENT_CURL_LIB: args['curl-lib'],
-                  APICLIENT_CURL_LIBS: args.link.join(' ') };
-const processBin = hostBin(ROOT, store, 'apiclient-net-process', 'apiclient-net-process', curlEnv);
+const processBin = hostBin(ROOT, store, 'apiclient-net-process', 'apiclient-net-process', {
+  APICLIENT_CURL_INCLUDE: args['curl-include'], APICLIENT_CURL_LIB: args['curl-lib'], APICLIENT_CURL_LIBS: args.link.join(' ') });
 const replayBin = hostExample(ROOT, store, 'apiclient-net', 'net_send_replay');
 
 const run = (cmd, argv, opts = {}) => new Promise((resolve) => {

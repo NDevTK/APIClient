@@ -1,13 +1,15 @@
 //! The native host's first member: one engine instance of the shipped WASM build, seated at one document and
 //! stepped until its frontier is done, its result document printed as `@RESULT <json>`.
 //!
-//!   apiclient-host --engine <qjs.wasm>   < one `document` record
+//!   apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem>
+//!                  < one `document` record
 //!
 //! The record is test_forced.c's `--abi` document record (engine/top_level_facts.mjs's documentRecord composes
 //! it), so the native engine build and this host are seated from one statement of the document and its facts,
 //! and their answers are compared over identical inputs. Fields are tab-separated; bytes cross base64'd.
 
 use std::io::{BufRead, Write};
+use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -15,6 +17,7 @@ use base64::engine::general_purpose::STANDARD;
 use apiclient_check::dfail;
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance};
+use apiclient_net::NetProcess;
 
 fn read_record() -> Vec<u8> {
     let mut line = Vec::new();
@@ -128,9 +131,10 @@ fn seat(inst: &mut EngineInstance, rec: &[u8]) {
     inst.qjs_begin(b"", b"");
 }
 
-/// Steps the frontier until it is done or stalls unpaid. This member has no egress and no peer: a request the
-/// frontier owes or a cross-instance notice is a capability this host does not have yet.
-fn run(inst: &mut EngineInstance) {
+/// Steps the frontier until it is done or stalls unpaid. This member pays no request yet (`_net` is the send it
+/// will pay through) and has no peer: a request the frontier owes or a cross-instance notice is a capability
+/// this host does not have yet.
+fn run(inst: &mut EngineInstance, _net: &mut NetProcess) {
     loop {
         let step = inst.qjs_step();
         if !inst.qjs_host_notices().is_empty() {
@@ -149,8 +153,9 @@ fn run(inst: &mut EngineInstance) {
         );
         if !inst.qjs_pending().is_empty() || !inst.qjs_host_requests().is_empty() {
             dfail!(
-                "the frontier owes a request and this host has no egress decision or send; build the trusted \
-                 zone's network half and pay the pending list through qjs_provide or qjs_decline"
+                "the frontier owes a request and this host pays none; build the payment: the zone's egress \
+                 decision over each pending request, NetProcess::send for one it allows, and qjs_provide or \
+                 qjs_decline with the answer"
             );
             return;
         }
@@ -175,15 +180,23 @@ fn main() {
 
 fn host_main() {
     let args: Vec<String> = std::env::args().collect();
-    let wasm = args
-        .windows(2)
-        .find(|w| w[0] == "--engine")
-        .map(|w| w[1].clone())
-        .expect("usage: apiclient-host --engine <qjs.wasm> < document-record");
+    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> < document-record";
+    let arg = |name: &str| {
+        args.windows(2)
+            .find(|w| w[0] == name)
+            .map(|w| w[1].clone())
+            .expect(USAGE)
+    };
+    let wasm = arg("--engine");
+    // The network process, the zone's only route to the network, runs for the host's lifetime.
+    let mut net = NetProcess::spawn(
+        Path::new(&arg("--net-process")),
+        Path::new(&arg("--ca-bundle")),
+    );
     let mut inst = EngineInstance::new(&wasm);
     let rec = read_record();
     seat(&mut inst, &rec);
-    run(&mut inst);
+    run(&mut inst, &mut net);
     let mut out = std::io::stdout().lock();
     let mut put = |b: &[u8]| {
         out.write_all(b)

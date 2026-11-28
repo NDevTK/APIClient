@@ -9,8 +9,9 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { curlImpersonate } from "./curl_impersonate.mjs";
 import { documentRecord } from "./top_level_facts.mjs";
 
 const run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
@@ -53,25 +54,41 @@ export function buildNativeHost(root, store, dev, out) {
   const crate = join(root, "host");
   const target = cargoTarget(root, store);
   const profile = dev ? "host-dev" : "release";
-  const env = { ...process.env, CARGO_TARGET_DIR: target };
+  const env = { ...process.env, ...curlEnv(store), CARGO_TARGET_DIR: target };
+  const pkgs = ["-p", "apiclient-host", "-p", "apiclient-net-process"];
   const steps = [["fmt", "--check"],
-                 ["clippy", "--locked", "--profile", profile, "--all-targets", "--", "-D", "warnings"],
-                 ["build", "--locked", "--profile", profile, "--bin", "apiclient-host"]];
+                 ["clippy", "--locked", "--profile", profile, ...pkgs, "--all-targets", "--", "-D", "warnings"],
+                 ["build", "--locked", "--profile", profile, ...pkgs, "--bin", "apiclient-host", "--bin", "apiclient-net-process"]];
   for (const args of steps) {
     console.log("[native-host] cargo " + args.join(" ") + " (target " + target + ")");
     const c = run("cargo", args, { cwd: crate, env, stdio: ["ignore", "inherit", "inherit"] });
     if (c.status !== 0) return { ok: false, why: "cargo " + args[0] + " rc=" + c.status };
   }
   copyFileSync(join(target, profile, "apiclient-host"), out);
-  console.log("[native-host] OK -> " + out + " (" + profile + ")");
+  copyFileSync(join(target, profile, "apiclient-net-process"), netProcessBeside(out));
+  console.log("[native-host] OK -> " + out + " and " + netProcessBeside(out) + " (" + profile + ")");
   return { ok: true };
 }
+
+/* What host/net_process's build.rs reads: the stack engine/curl_impersonate.mjs keeps in `store`. */
+export function curlEnv(store) {
+  const t = curlImpersonate(store);
+  return { APICLIENT_CURL_INCLUDE: t.include, APICLIENT_CURL_LIB: t.lib, APICLIENT_CURL_LIBS: t.libs.join(" ") };
+}
+
+/* The network process is installed beside the host binary that starts it. */
+const netProcessBeside = (bin) => join(dirname(bin), "apiclient-net-process");
+
+/* The system's CA bundle, which the network process reads after it sandboxes itself. */
+const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
 /* One run of the host over the fixture document `html` at `url`, against the engine module `wasm`. Answers the
    run's captured stdout, stderr and termination. */
 export function runNativeHost(bin, wasm, url, html) {
+  if (!existsSync(CA_BUNDLE)) throw new Error("[native-host] no CA bundle at " + CA_BUNDLE);
   const rec = documentRecord(url, "native_host", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
-  return run(bin, ["--engine", wasm], { input: rec + "\n" });
+  return run(bin, ["--engine", wasm, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE],
+             { input: rec + "\n" });
 }
 
 /* The fixture document the mode runs: inline script only, so no request leaves it and the run needs no egress.

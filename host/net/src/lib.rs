@@ -3,9 +3,9 @@
 //! zone drives, as Chromium's network service does. The zone hands it one fully computed request, every header
 //! included, and takes the reply's raw bytes back; this crate is that protocol and its client.
 //!
-//! Named residual. Not covered: apiclient-host spawning the process, whose zone sends nothing yet. Next diff:
-//! the zone's egress decision calling `NetProcess::send`. Its absence shows as an apiclient-host that sends
-//! nothing.
+//! Named residual. Not covered: apiclient-host starts the process but pays no request through it. Next diff:
+//! the zone's egress decision over each pending request calling `NetProcess::send`. Its absence shows as the
+//! host's DFAIL on a frontier that owes a request.
 
 pub mod protocol;
 
