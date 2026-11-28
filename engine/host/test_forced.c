@@ -11384,8 +11384,8 @@ static int g_tf_sg_unguarded;
 /* One child of the witness: it opens a step with a capture route current and either writes the guard's probe
    (`activation` 0), opens it with the activation probe set (1), or writes a component record made before the
    step, unopened (2), opened through static_guard_record_open (3) or inside a span static_guard_record_share
-   opened (4), or shares a span running past its record's end (5); `out` receives its stderr. Answers its
-   status. */
+   opened (4), or shares a span running past its record's end (5), or arms with RLIMIT_DATA just above its data
+   and the allocator then filled to that limit, and disarms (6); `out` receives its stderr. Answers its status. */
 static int tf_static_guard_child(int activation, char *out, size_t cap)
 {
     int fds[2], status = 0;
@@ -11403,10 +11403,27 @@ static int tf_static_guard_child(int activation, char *out, size_t cap)
         setrlimit(RLIMIT_CORE, &no_core);
         dup2(fds[1], 2);
         close(fds[0]);
-        volatile char *rec = activation >= 2 ? c_alloc_record(64) : NULL;
+        volatile char *rec = activation >= 2 && activation <= 5 ? c_alloc_record(64) : NULL;
         cow_set_current(cow_delta_new());
         if (activation == 1) static_guard_activation_probe_set(1);
+        if (activation == 6) {
+            FILE *st = fopen("/proc/self/status", "r");
+            char line[256];
+            unsigned long kb = 0;
+
+            CHECK(st != NULL, "the static-guard witness could not read its data size");
+            while (fgets(line, sizeof line, st))
+                if (sscanf(line, "VmData: %lu kB", &kb) == 1) break;
+            fclose(st);
+            CHECK(kb > 0, "the static-guard witness found no VmData line");
+            struct rlimit data = { (rlim_t)kb * 1024 + (16u << 20), RLIM_INFINITY };
+            CHECK(setrlimit(RLIMIT_DATA, &data) == 0, "the static-guard witness could not set RLIMIT_DATA");
+        }
         static_guard_step(1);
+        if (activation == 6) {
+            while (malloc(64 << 10) != NULL) {}
+            static_guard_step(0);   /* the disarm, which must need nothing the full data account refuses */
+        }
         if (activation == 0) static_guard_probe_write();
         if (activation == 3) static_guard_record_open((const void *)rec, 64);
         if (activation == 4) static_guard_record_share((const void *)(rec + 8), 16);
@@ -11455,6 +11472,8 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
     char out_share[8192], out_past[8192];
     int share = tf_static_guard_child(4, out_share, sizeof out_share);
     int past = tf_static_guard_child(5, out_past, sizeof out_past);
+    char out_floor[8192];
+    int floor = tf_static_guard_child(6, out_floor, sizeof out_floor);
     static_guard_set_mode(was);
     int aborted = WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
     int named = strstr(out, "g_static_guard_probe") != NULL;
@@ -11466,16 +11485,19 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
     int share_ok = WIFEXITED(share) && WEXITSTATUS(share) == 0 && strstr(out_share, "part=record") == NULL;
     int past_refused = WIFSIGNALED(past) && WTERMSIG(past) == SIGABRT &&
                        strstr(out_past, "runs past the end of its component record") != NULL;
+    int floor_ok = WIFEXITED(floor) && WEXITSTATUS(floor) == 0;
     printf("@STATICGUARD {\"armed\":1,\"census\":%d,\"childAborted\":%d,\"childExit\":%d,\"named\":%d,"
            "\"idleAborted\":%d,\"idleNamed\":%d,\"recordRefused\":%d,\"recordNamed\":%d,\"openedRetired\":%d,"
-           "\"sharedRetired\":%d,\"sharePastRefused\":%d}\n",
+           "\"sharedRetired\":%d,\"sharePastRefused\":%d,\"dataFloorDisarmed\":%d}\n",
            census, aborted, WIFEXITED(status) ? WEXITSTATUS(status) : -1, named, act_aborted, act_named, rec_refused,
-           rec_named, open_ok, share_ok, past_refused);
+           rec_named, open_ok, share_ok, past_refused, floor_ok);
     CHECK(rec_refused && rec_named, "a flow's write to a component record it never opened was not refused by the "
                                     "guard naming the record arena");
     CHECK(open_ok, "a flow's write to a component record it opened through the capture door was refused");
     CHECK(share_ok, "a flow's write inside a component record span it shared was refused");
     CHECK(past_refused, "a shared span running past its component record's end was not refused naming the record");
+    CHECKF(floor_ok, "the guard's disarm with the data account at RLIMIT_DATA ended its child (status 0x%x): the "
+           "armed statics left that account and their disarm was refused as new data; %s", floor, out_floor);
     CHECK(act_aborted && act_named, "an activation-scoped static left set across a step boundary was not refused "
                                     "by the guard's idle assert naming it");
     CHECK(named && (census ? WIFEXITED(status) && WEXITSTATUS(status) == 0 && strstr(out, "@COWSTATIC part=probe static=")
