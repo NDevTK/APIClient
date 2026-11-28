@@ -1,0 +1,24 @@
+# The trusted zone's decisions over a request: the egress decision and the Origin and Referer it speaks with. It
+# parses attacker-supplied URLs outside any sandbox, with rust-url, a memory-safe WHATWG URL parser.
+[package]
+name = "apiclient-zone"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+url.workspace = true
+
+[dev-dependencies]
+url.workspace = true
+
+[[example]]
+name = "egress_answer"
+path = "../../testing/native/egress_answer.rs"
+
+[[example]]
+name = "request_referrer_answer"
+path = "../../testing/native/request_referrer_answer.rs"
+
+[lints]
+workspace = true

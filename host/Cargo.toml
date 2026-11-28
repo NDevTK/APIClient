@@ -5,7 +5,7 @@
 # them all. Built `--locked` by engine/native_host.mjs.
 [workspace]
 # The send (host/net) joins as "net" in the diff that adds it.
-members = ["check", "engine", "modules/*"]
+members = ["check", "engine", "zone", "modules/*"]
 resolver = "3"
 
 [workspace.package]
@@ -16,12 +16,14 @@ publish = false
 [workspace.dependencies]
 apiclient-check = { path = "check" }
 apiclient-engine = { path = "engine" }
+apiclient-zone = { path = "zone" }
 # Only the features the engine module needs: the Cranelift compiler, and gc with its default collector because
 # the exception-handling proposal (the engine's setjmp lowering) is gated on it. No WASI: an engine instance
 # reaches nothing but the host ABI the engine crate defines.
 wasmtime = { version = "=51.0.0", default-features = false, features = ["runtime", "std", "cranelift", "gc", "gc-drc", "parallel-compilation"] }
 libc = "0.2.191"
 base64 = "0.22.1"
+url = "=2.5.8"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

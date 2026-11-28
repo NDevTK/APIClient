@@ -15,16 +15,32 @@ import { documentRecord } from "./top_level_facts.mjs";
 
 const run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
 
+/* The workspace's target directory for the object store `store`, as the header states. */
+export function cargoTarget(root, store) {
+  const rustc = run("rustc", ["-vV"]);
+  if (rustc.status !== 0) throw new Error("[native-host] rustc is not runnable: " + (rustc.stderr || rustc.error));
+  const id = createHash("sha256").update(readFileSync(join(root, "host", "Cargo.lock"))).update(rustc.stdout)
+    .digest("hex").slice(0, 32);
+  return process.env.CARGO_TARGET_DIR || join(dirname(store.dir), "cargo-host-" + id);
+}
+
+/* An oracle driver under testing/native, built as the example `name` of the workspace package `pkg` in the
+   host-dev profile (debug assertions armed), answering the binary's path. cargo decides what is stale. */
+export function hostExample(root, store, pkg, name) {
+  const target = cargoTarget(root, store);
+  const c = run("cargo", ["build", "--locked", "--profile", "host-dev", "-p", pkg, "--example", name],
+                { cwd: join(root, "host"), env: { ...process.env, CARGO_TARGET_DIR: target },
+                  stdio: ["ignore", "inherit", "inherit"] });
+  if (c.status !== 0) throw new Error("[native-host] cargo did not build the example " + name + " (rc=" + c.status + ")");
+  return join(target, "host-dev", "examples", name);
+}
+
 /* The host crate compiled into `out` in check.h's regime (`dev`: the host-dev profile, debug assertions armed;
    else release), after `cargo fmt --check` and `cargo clippy -D warnings` over every target of the package,
    the drivers under testing/native included. Answers { ok, why }, `why` naming the step that refused. */
 export function buildNativeHost(root, store, dev, out) {
   const crate = join(root, "host");
-  const rustc = run("rustc", ["-vV"]);
-  if (rustc.status !== 0) throw new Error("[native-host] rustc is not runnable: " + (rustc.stderr || rustc.error));
-  const id = createHash("sha256").update(readFileSync(join(crate, "Cargo.lock"))).update(rustc.stdout)
-    .digest("hex").slice(0, 32);
-  const target = process.env.CARGO_TARGET_DIR || join(dirname(store.dir), "cargo-host-" + id);
+  const target = cargoTarget(root, store);
   const profile = dev ? "host-dev" : "release";
   const env = { ...process.env, CARGO_TARGET_DIR: target };
   const steps = [["fmt", "--check"],
