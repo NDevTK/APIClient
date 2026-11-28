@@ -3771,7 +3771,7 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
     }
 
     if (phase == NODE_CLONE_PHASE_COPY) {
-        /* ONE NODE PER STEP: copy it into `document` and hang it under the copy of its parent. That parent's node
+        /* One node per step: copy it into `document` and hang it under the copy of its parent. That parent's node
            document is §4.4's `document` at every level: HTML §4.12.3's cloning steps clone a template's contents
            "with document set to copy's template contents's node document", the copy's inert owner. */
         lxb_dom_document_t *doc = s->dst->owner_document;

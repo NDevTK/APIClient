@@ -552,11 +552,11 @@ static JSValue js_request_clone(JSContext *ctx, JSValueConst this_val, int argc,
     c->headers = JS_UNDEFINED;
     c->signal  = JS_UNDEFINED;   /* placed before the first step that can fail — see the constructor's */
     c->url_unknown = JS_UNDEFINED;
-    /* …AND §2.2.5's RECORD, FOR THE SAME REASON AND ONE MORE: c_alloc_record leaves its nine slots holding the
-       INTEGER 0, not JS_UNDEFINED, and the `js_strdup` below can fail into the finalizer. A free over integer
-       0 is harmless, so this is not what makes the failure path safe — it is what makes the record's STATED
-       state true from here on, which is what `request_str_is` asserts and what a reader of this struct is
-       entitled to assume. `request_record_copy` re-initializes it too; this covers the window before it. */
+    /* And §2.2.5's record, for the same reason and one more: c_alloc_record leaves its nine slots holding the
+       integer 0, not JS_UNDEFINED, and the `js_strdup` below can fail into the finalizer. A free over integer 0 is
+       harmless, so this is not what makes the failure path safe; it makes the record's stated state true from
+       here on, which `request_str_is` asserts. `request_record_copy` re-initializes it too; this covers the
+       window before it. */
     request_record_init(&c->rec);
     JS_SetOpaque(obj, c);
     /* §5.4 clone copies the request, and its blob URL ENTRY is part of what it is — a clone of a request built
