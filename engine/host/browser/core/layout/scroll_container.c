@@ -138,7 +138,8 @@ lxb_dom_element_t *scroll_container_nearest_for_axis(lxb_dom_element_t *el, bool
 
     DCHECK(el != NULL, "css-position-3 §3.4's scroll container was asked for with no element");
     for (;;) {
-        /* §10.1's third case ends the chain at the viewport; a fixed box under a transform has an element. */
+        /* CSS 2.1 §10.1's third case ends the chain at the viewport; a fixed box under a transform has an
+           element. */
         if (css_computed_keyword_is(c, "position", CSS_KEYWORD_FIXED) &&
             used_value_abs_containing_block(c, &vp) == USED_VALUE_ABS_CB_VIEWPORT)
             return NULL;

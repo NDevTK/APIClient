@@ -1576,13 +1576,14 @@ static UvCb uv_cb(lxb_dom_element_t *el)
    view the entry below refuses and names. It is the same walk and the same fact; what differs is that this
    return type carries WHICH EDGE, so a caller can compose an origin from it instead of taking a content edge
    off an element whose rectangle is its padding box. */
-/* The rectangle follows Chromium over the editors' text. css-position-3 §2.1 forms it from "the start-most
-   content edges (in both axes) of the first box fragment of the ancestor, and the end-most content edges of
-   the end-most box fragment(s)"; Chrome 155.0.8059.84 takes PADDING edges (CSS 2.1 §10.1's "padding boxes")
-   from the first fragment's start sides to the last fragment's end sides in the box's `direction`, and an
-   inverted inline extent becomes zero at the start edge. Measured over a `padding: 5px 7px; border: 2px` span
-   on one, two and four lines, `ltr` and `rtl`. A fragment is a border area, and its start or end border is on
-   the first or last fragment only (CSS 2.2 §9.4.2), so the padding edge is that border width inside it. */
+/* The rectangle follows Chromium over the editors' text. css-position-3 §2.1 "Containing Blocks of Positioned
+   Boxes" forms it from "the start-most content edges (in both axes) of the first box fragment of the ancestor,
+   and the end-most content edges of the end-most box fragment(s)"; Chrome 155.0.8059.84 takes PADDING edges
+   (CSS 2.1 §10.1's "padding boxes") from the first fragment's start sides to the last fragment's end sides in
+   the box's `direction`, and an inverted inline extent becomes zero at the start edge. Measured over a
+   `padding: 5px 7px; border: 2px` span on one, two and four lines, `ltr` and `rtl`. A fragment is a border
+   area, and its start or end border is on the first or last fragment only (CSS 2.2 §9.4.2), so the padding
+   edge is that border width inside it. */
 bool used_value_inline_cb_ask(lxb_dom_element_t *anc, lxb_dom_element_t **establishing, UsedValueInlineCb *out)
 {
     LineBoxFragment *f = NULL;
@@ -1593,7 +1594,8 @@ bool used_value_inline_cb_ask(lxb_dom_element_t *anc, lxb_dom_element_t **establ
 
     DCHECKF(anc != NULL && establishing != NULL && out != NULL &&
                 css_display_spells(css_computed_display(anc), CSS_KEYWORD_INLINE),
-            "%s: css-position-3 §2.1's inline-ancestor rectangle was asked of a box that is not an inline box",
+            "%s: css-position-3 §2.1 \"Containing Blocks of Positioned Boxes\"' inline-ancestor rectangle was "
+            "asked of a box that is not an inline box",
             anc == NULL ? "(none)" : box_subject(anc, nbuf, sizeof nbuf));
     if (!line_box_inline_fragments_ask(anc, establishing, &f, &n)) return false;
     DCHECKF(n >= 1 && f != NULL, "%s: an inline box reported no fragment, which line_box.h's contract excludes",
@@ -5241,10 +5243,11 @@ CssPx used_value_abs_offset_trailing_px(lxb_dom_element_t *el, bool vertical)
    AN INSET IS NOT A SIZE, so nothing here floors at zero: §3.1's `<length>` and `<percentage>` entries both
    end "Negative values are allowed", and a `css_px_max` copied from the limit resolver above would silently
    delete every leftward and upward shift on the web. */
-/* css-position-3 §3.1's sticky `<percentage>`: "relative to the relevant scrollport's size", §3.4's "nearest
-   scroll container with a matching scrollable axis". css-overflow-3 §2.3 "Scrolling Overflow" puts the
-   scrollport at the padding box; Chrome 155.0.8059.84 uses the CONTENT box (`top: 50%` under `height: 100px;
-   padding: 10px` reads 50px), and the initial containing block when no ancestor scrolls that axis. */
+/* css-position-3 §3.1's sticky `<percentage>`: "relative to the relevant scrollport's size", css-position-3 §3.4
+   "Sticky positioning"'s "nearest scroll container with a matching scrollable axis". css-overflow-3 §2.3
+   "Scrolling Overflow" puts the scrollport at the padding box; Chrome 155.0.8059.84 uses the CONTENT box
+   (`top: 50%` under `height: 100px; padding: 10px` reads 50px), and the initial containing block when no
+   ancestor scrolls that axis. */
 static CssPx uv_sticky_inset_px(lxb_dom_element_t *el, CssLength len, bool vertical)
 {
     lxb_dom_element_t *sc = scroll_container_nearest_for_axis(el, vertical);
