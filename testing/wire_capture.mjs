@@ -1,0 +1,402 @@
+// A TLS and HTTP endpoint that records what a client puts on the wire, so a send stack can be compared against
+// real Chrome (CLAUDE.md, Architecture: sends are indistinguishable on the wire from the followed Chromium).
+// Per connection it writes one JSON line: the ClientHello as sent (RFC 8446 §4.1.2 Client Hello, extensions in
+// order with GREASE named), the negotiated ALPN, and either the HTTP/2 frames the client sent before and around
+// its requests (RFC 9113 §3.4 HTTP/2 connection preface, §6 frame definitions; header blocks decoded per RFC 7541
+// with each field's representation) or the HTTP/1.1 request head as raw lines. Every request is answered 200.
+//
+//   node testing/wire_capture.mjs <port> <out.jsonl> [cert-dir]   (a self-signed certificate for wire.test, kept in
+//                                                                 cert-dir when one is named)
+//   node testing/wire_capture.mjs --chrome <chrome binary> <out.jsonl> <port>   (Chrome's own navigation, captured)
+//   node testing/wire_capture.mjs --compare <a.jsonl> <b.jsonl>
+"use strict";
+import { createServer } from 'node:net';
+import { TLSSocket } from 'node:tls';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// RFC 7541 Appendix B Huffman code, symbol order 0..256 (256 is EOS).
+const HUFFMAN_CODES = [8184,8388568,268435426,268435427,268435428,268435429,268435430,268435431,268435432,16777194,1073741820,268435433,268435434,1073741821,268435435,268435436,268435437,268435438,268435439,268435440,268435441,268435442,1073741822,268435443,268435444,268435445,268435446,268435447,268435448,268435449,268435450,268435451,20,1016,1017,4090,8185,21,248,2042,1018,1019,249,2043,250,22,23,24,0,1,2,25,26,27,28,29,30,31,92,251,32764,32,4091,1020,8186,33,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,252,115,253,8187,524272,8188,16380,34,32765,3,35,4,36,5,37,38,39,6,116,117,40,41,42,7,43,118,44,8,9,45,119,120,121,122,123,32766,2044,16381,8189,268435452,1048550,4194258,1048551,1048552,4194259,4194260,4194261,8388569,4194262,8388570,8388571,8388572,8388573,8388574,16777195,8388575,16777196,16777197,4194263,8388576,16777198,8388577,8388578,8388579,8388580,2097116,4194264,8388581,4194265,8388582,8388583,16777199,4194266,2097117,1048553,4194267,4194268,8388584,8388585,2097118,8388586,4194269,4194270,16777200,2097119,4194271,8388587,8388588,2097120,2097121,4194272,2097122,8388589,4194273,8388590,8388591,1048554,4194274,4194275,4194276,8388592,4194277,4194278,8388593,67108832,67108833,1048555,524273,4194279,8388594,4194280,33554412,67108834,67108835,67108836,134217694,134217695,67108837,16777201,33554413,524274,2097123,67108838,134217696,134217697,67108839,134217698,16777202,2097124,2097125,67108840,67108841,268435453,134217699,134217700,134217701,1048556,16777203,1048557,2097126,4194281,2097127,2097128,8388595,4194282,4194283,33554414,33554415,16777204,16777205,67108842,8388596,67108843,134217702,67108844,67108845,134217703,134217704,134217705,134217706,134217707,268435454,134217708,134217709,134217710,134217711,134217712,67108846,1073741823];
+const HUFFMAN_LENGTHS = [13,23,28,28,28,28,28,28,28,24,30,28,28,30,28,28,28,28,28,28,28,28,30,28,28,28,28,28,28,28,28,28,6,10,10,12,13,6,8,11,10,10,8,11,8,6,6,6,5,5,5,6,6,6,6,6,6,6,7,8,15,6,12,10,13,6,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,8,7,8,13,19,13,14,6,15,5,6,5,6,5,6,6,6,5,7,7,6,6,6,5,6,7,6,5,5,6,7,7,7,7,7,15,11,14,13,28,20,22,20,20,22,22,22,23,22,23,23,23,23,23,24,23,24,24,22,23,24,23,23,23,23,21,22,23,22,23,23,24,22,21,20,22,22,23,23,21,23,22,22,24,21,22,23,23,21,21,22,21,23,22,23,23,20,22,22,22,23,22,22,23,26,26,20,19,22,23,22,25,26,26,26,27,27,26,24,25,19,21,26,27,27,26,27,24,21,21,26,26,28,27,27,27,20,24,20,21,22,21,21,23,22,22,25,25,24,24,26,23,26,27,26,26,27,27,27,27,27,28,27,27,27,27,27,26,30];
+// RFC 7541 Appendix A static table, index 1..61.
+const STATIC_TABLE = [[":authority",""],[":method","GET"],[":method","POST"],[":path","/"],[":path","/index.html"],[":scheme","http"],[":scheme","https"],[":status","200"],[":status","204"],[":status","206"],[":status","304"],[":status","400"],[":status","404"],[":status","500"],["accept-charset",""],["accept-encoding","gzip, deflate"],["accept-language",""],["accept-ranges",""],["accept",""],["access-control-allow-origin",""],["age",""],["allow",""],["authorization",""],["cache-control",""],["content-disposition",""],["content-encoding",""],["content-language",""],["content-length",""],["content-location",""],["content-range",""],["content-type",""],["cookie",""],["date",""],["etag",""],["expect",""],["expires",""],["from",""],["host",""],["if-match",""],["if-modified-since",""],["if-none-match",""],["if-range",""],["if-unmodified-since",""],["last-modified",""],["link",""],["location",""],["max-forwards",""],["proxy-authenticate",""],["proxy-authorization",""],["range",""],["referer",""],["refresh",""],["retry-after",""],["server",""],["set-cookie",""],["strict-transport-security",""],["transfer-encoding",""],["user-agent",""],["vary",""],["via",""],["www-authenticate",""]];
+
+// RFC 8701 §2 GREASE values are 0x?A?A with both bytes equal.
+const isGrease = (v) => (v & 0x0f0f) === 0x0a0a && (v >> 8) === (v & 0xff);
+const hex16 = (v) => '0x' + v.toString(16).padStart(4, '0');
+const named = (v) => (isGrease(v) ? 'GREASE' : hex16(v));
+
+class Reader {
+  constructor(buf) { this.b = buf; this.o = 0; }
+  u8() { return this.b[this.o++]; }
+  u16() { const v = this.b.readUInt16BE(this.o); this.o += 2; return v; }
+  u24() { const v = this.b.readUIntBE(this.o, 3); this.o += 3; return v; }
+  take(n) { if (this.o + n > this.b.length) throw new Error('short read'); const s = this.b.subarray(this.o, this.o + n); this.o += n; return s; }
+  vec8() { return new Reader(this.take(this.u8())); }
+  vec16() { return new Reader(this.take(this.u16())); }
+  done() { return this.o >= this.b.length; }
+  list16() { const out = []; while (!this.done()) out.push(this.u16()); return out; }
+}
+
+// draft-ietf-tls-trust-anchor-ids-03 §4.1 Overview: a TrustAnchorIDList, each ID a relative OID (§3 Trust Anchor
+// Identifiers), written here in dotted form. The draft leaves the codepoint TBD; 0xca34 is where Chrome sends it.
+function trustAnchorIds(body) {
+  const l = new Reader(body).vec16(); const ids = [];
+  while (!l.done()) {
+    const raw = l.vec8().b; const arcs = []; let v = 0;
+    for (const b of raw) { v = v * 128 + (b & 0x7f); if (!(b & 0x80)) { arcs.push(v); v = 0; } }
+    ids.push(arcs.join('.'));
+  }
+  return ids;
+}
+
+function decodeExtension(type, body) {
+  const r = new Reader(body);
+  switch (type) {
+    case 0: { const l = r.vec16(); const t = l.u8(); return { server_name: t === 0 ? l.vec16().b.toString() : null }; }
+    case 10: return { groups: r.vec16().list16().map(named) };
+    case 11: return { ec_point_formats: [...r.vec8().b] };
+    case 13: return { signature_algorithms: r.vec16().list16().map(named) };
+    case 16: case 17513: case 17613: {
+      const l = r.vec16(); const p = [];
+      while (!l.done()) p.push(l.vec8().b.toString());
+      return { protocols: p };
+    }
+    case 27: return { algorithms: r.vec8().list16().map(hex16) };
+    case 43: return { versions: r.vec8().list16().map(named) };
+    case 45: return { modes: [...r.vec8().b] };
+    case 51: {
+      const l = r.vec16(); const s = [];
+      while (!l.done()) { const g = l.u16(); s.push([named(g), l.vec16().b.length]); }
+      return { key_shares: s };
+    }
+    case 5: return { status_type: r.u8(), rest: body.length - 1 };
+    case 65037: {
+      // draft-ietf-tls-esni-25 §5 The "encrypted_client_hello" Extension: the outer variant carries suite, id, enc, payload.
+      const t = r.u8(); if (t !== 0) return { ech_type: t };
+      const kdf = r.u16(), aead = r.u16(); r.u8();
+      return { ech_type: 0, kdf: hex16(kdf), aead: hex16(aead), enc: r.vec16().b.length, payload: r.vec16().b.length };
+    }
+    default: return body.length <= 8 ? { length: body.length, bytes: body.toString('hex') }
+                                     : { length: body.length, sha256: createHash('sha256').update(body).digest('hex').slice(0, 16),
+                                         ...(type === 0xca34 ? { trust_anchor_ids: trustAnchorIds(body) } : {}) };
+  }
+}
+
+// RFC 8446 §4.1.2: the ClientHello's fields in wire order; random, session id and key material are reduced to lengths.
+function parseClientHello(rec) {
+  const r = new Reader(rec);
+  const handshakes = [];
+  while (!r.done()) {
+    const ct = r.u8(); r.u16(); const frag = r.vec16().b;
+    if (ct !== 22) throw new Error('first record is not a handshake');
+    handshakes.push(frag);
+  }
+  const h = new Reader(Buffer.concat(handshakes));
+  if (h.u8() !== 1) throw new Error('not a ClientHello');
+  const body = new Reader(h.take(h.u24()));
+  const out = { record_length: rec.length, legacy_version: hex16(body.u16()) };
+  body.take(32);
+  out.session_id = body.vec8().b.length;
+  out.cipher_suites = body.vec16().list16().map(named);
+  out.compression = [...body.vec8().b];
+  out.extensions = [];
+  const ex = body.vec16();
+  while (!ex.done()) {
+    const t = ex.u16(); const b = ex.vec16().b;
+    out.extensions.push({ type: named(t), ...decodeExtension(isGrease(t) ? -1 : t, b), ...(isGrease(t) ? { length: b.length } : {}) });
+  }
+  return out;
+}
+
+function huffmanDecode(buf) {
+  const byCode = new Map();
+  for (let s = 0; s < 257; s++) byCode.set(HUFFMAN_LENGTHS[s] + ':' + HUFFMAN_CODES[s], s);
+  let acc = 0, n = 0, out = '';
+  for (const byte of buf) {
+    for (let i = 7; i >= 0; i--) {
+      acc = acc * 2 + ((byte >> i) & 1); n++;
+      const s = byCode.get(n + ':' + acc);
+      if (s !== undefined) { if (s === 256) throw new Error('EOS in string'); out += String.fromCharCode(s); acc = 0; n = 0; }
+    }
+  }
+  if (n > 7 || acc !== 2 ** n - 1) throw new Error('bad huffman padding');
+  return out;
+}
+
+// RFC 7541 §5.1 integer representation with an N-bit prefix.
+function hpackInt(r, first, bits) {
+  const max = (1 << bits) - 1; let v = first & max;
+  if (v < max) return v;
+  let m = 0, b;
+  do { b = r.u8(); v += (b & 0x7f) * 2 ** m; m += 7; } while (b & 0x80);
+  return v;
+}
+
+class HpackDecoder {
+  constructor() { this.dynamic = []; }
+  entry(i) {
+    if (i >= 1 && i <= 61) return STATIC_TABLE[i - 1];
+    const d = this.dynamic[i - 62]; if (!d) throw new Error('hpack index ' + i); return d;
+  }
+  str(r) {
+    const f = r.u8(); const len = hpackInt(r, f, 7); const raw = r.take(len);
+    return (f & 0x80) ? { v: huffmanDecode(raw), huffman: true } : { v: raw.toString('latin1'), huffman: false };
+  }
+  // RFC 7541 §6: each field with the representation the encoder chose.
+  block(buf) {
+    const r = new Reader(buf); const fields = [];
+    while (!r.done()) {
+      const f = r.u8();
+      if (f & 0x80) { const [n, v] = this.entry(hpackInt(r, f, 7)); fields.push([n, v, 'indexed']); continue; }
+      if ((f & 0xe0) === 0x20) { const size = hpackInt(r, f, 5); fields.push(['', String(size), 'table-size-update']); continue; }
+      const incremental = (f & 0xc0) === 0x40;
+      const idx = incremental ? hpackInt(r, f, 6) : hpackInt(r, f, 4);
+      const kind = incremental ? 'incremental' : (f & 0x10) ? 'never-indexed' : 'without-indexing';
+      const name = idx ? { v: this.entry(idx)[0], huffman: null } : this.str(r);
+      const value = this.str(r);
+      if (incremental) this.dynamic.unshift([name.v, value.v]);
+      fields.push([name.v, value.v, kind + (idx ? '/name-indexed' : '') + (value.huffman ? '/huffman' : '')]);
+    }
+    return fields;
+  }
+}
+
+const SETTING_NAMES = { 1: 'HEADER_TABLE_SIZE', 2: 'ENABLE_PUSH', 3: 'MAX_CONCURRENT_STREAMS', 4: 'INITIAL_WINDOW_SIZE',
+                        5: 'MAX_FRAME_SIZE', 6: 'MAX_HEADER_LIST_SIZE', 8: 'ENABLE_CONNECT_PROTOCOL', 9: 'NO_RFC7540_PRIORITIES' };
+const FRAME_NAMES = ['DATA', 'HEADERS', 'PRIORITY', 'RST_STREAM', 'SETTINGS', 'PUSH_PROMISE', 'PING', 'GOAWAY',
+                     'WINDOW_UPDATE', 'CONTINUATION'];
+const frameHeader = (len, type, flags, stream) => {
+  const b = Buffer.alloc(9); b.writeUIntBE(len, 0, 3); b[3] = type; b[4] = flags; b.writeUInt32BE(stream, 5); return b;
+};
+
+function serveH2(tls, conn, flush) {
+  const hpack = new HpackDecoder();
+  let buf = Buffer.alloc(0), prefaced = false, block = null;
+  conn.h2 = { frames: [] };
+  tls.write(frameHeader(0, 4, 0, 0));
+  tls.on('data', (d) => {
+    buf = Buffer.concat([buf, d]);
+    if (!prefaced) {
+      if (buf.length < 24) return;
+      conn.h2.preface = buf.subarray(0, 24).toString('latin1'); buf = buf.subarray(24); prefaced = true;
+    }
+    while (buf.length >= 9) {
+      const len = buf.readUIntBE(0, 3), type = buf[3], flags = buf[4], stream = buf.readUInt32BE(5) & 0x7fffffff;
+      if (buf.length < 9 + len) return;
+      const p = buf.subarray(9, 9 + len); buf = buf.subarray(9 + len);
+      const f = { type: FRAME_NAMES[type] || type, flags, stream };
+      if (type === 4) {
+        f.settings = [];
+        for (let i = 0; i + 6 <= p.length; i += 6) f.settings.push([SETTING_NAMES[p.readUInt16BE(i)] || named(p.readUInt16BE(i)), p.readUInt32BE(i + 2)]);
+        if (!(flags & 1)) tls.write(frameHeader(0, 4, 1, 0));
+      } else if (type === 8) {
+        f.increment = p.readUInt32BE(0) & 0x7fffffff;
+      } else if (type === 2) {
+        f.priority = { exclusive: !!(p[0] & 0x80), dependency: p.readUInt32BE(0) & 0x7fffffff, weight: p[4] + 1 };
+      } else if (type === 1 || type === 9) {
+        let o = 0, pad = 0;
+        if (type === 1 && (flags & 0x08)) { pad = p[0]; o = 1; }
+        if (type === 1 && (flags & 0x20)) {
+          f.priority = { exclusive: !!(p[o] & 0x80), dependency: p.readUInt32BE(o) & 0x7fffffff, weight: p[o + 4] + 1 }; o += 5;
+        }
+        block = Buffer.concat([block || Buffer.alloc(0), p.subarray(o, p.length - pad)]);
+        if (flags & 0x04) {
+          f.fields = hpack.block(block); block = null;
+          // :status 200 is static index 8 (RFC 7541 Appendix A); a body follows on the same stream.
+          tls.write(Buffer.concat([frameHeader(1, 1, 4, stream), Buffer.from([0x88])]));
+          tls.write(Buffer.concat([frameHeader(2, 0, 1, stream), Buffer.from('ok')]));
+        }
+      } else if (type === 6) {
+        if (!(flags & 1)) tls.write(Buffer.concat([frameHeader(8, 6, 1, 0), p]));
+      } else if (type === 7) {
+        f.error = p.readUInt32BE(4);
+      } else if (type === 3) {
+        f.error = p.readUInt32BE(0);
+      } else {
+        f.length = len;
+      }
+      conn.h2.frames.push(f);
+      flush();
+    }
+  });
+}
+
+function serveH1(tls, conn, flush) {
+  let buf = '';
+  conn.h1 = [];
+  tls.on('data', (d) => {
+    buf += d.toString('latin1');
+    let end;
+    while ((end = buf.indexOf('\r\n\r\n')) >= 0) {
+      conn.h1.push(buf.slice(0, end).split('\r\n')); buf = buf.slice(end + 4);
+      tls.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+      flush();
+    }
+  });
+}
+
+// A client that verifies needs the certificate to stay put: `certDir` keeps k.pem and c.pem across runs.
+function serve(port, out, certDir) {
+  const dir = certDir || mkdtempSync(join(tmpdir(), 'wire-capture-'));
+  if (!certDir || !existsSync(join(dir, 'c.pem'))) {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '30',
+                             '-subj', '/CN=wire.test', '-addext', 'subjectAltName=DNS:wire.test',
+                             '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem')], { stdio: 'ignore' });
+  }
+  const key = readFileSync(join(dir, 'k.pem')), cert = readFileSync(join(dir, 'c.pem'));
+  if (!certDir) rmSync(dir, { recursive: true });
+  let seq = 0;
+  const server = createServer((sock) => {
+    const conn = { seq: seq++ };
+    let hello = Buffer.alloc(0);
+    // Every write to the log rewrites this connection's whole line state as a new line; the reader keeps the last per seq.
+    const flush = () => appendFileSync(out, JSON.stringify(conn) + '\n');
+    const onData = (d) => {
+      hello = Buffer.concat([hello, d]);
+      // RFC 8446 §5.1: a handshake message may span records; the hello is complete once its declared length is in.
+      let o = 0, got = 0, complete = false;
+      while (o + 5 <= hello.length) {
+        const len = hello.readUInt16BE(o + 3);
+        if (o + 5 + len > hello.length) break;
+        o += 5 + len; got += len;
+        if (got >= 4 && got >= 4 + hello.readUIntBE(6, 3)) { complete = true; break; }
+      }
+      if (!complete) return;
+      sock.removeListener('data', onData);
+      conn.client_hello = parseClientHello(hello.subarray(0, o));
+      sock.pause();
+      sock.unshift(hello);
+      const tls = new TLSSocket(sock, { isServer: true, key, cert, ALPNProtocols: ['h2', 'http/1.1'] });
+      tls.on('secure', () => {
+        conn.alpn = tls.alpnProtocol; conn.tls_version = tls.getProtocol(); conn.cipher = tls.getCipher().standardName;
+        flush();
+        (conn.alpn === 'h2' ? serveH2 : serveH1)(tls, conn, flush);
+      });
+      tls.on('error', (e) => { conn.error = String(e.message); flush(); });
+      flush();
+    };
+    sock.on('data', onData);
+    sock.on('error', () => {});
+  });
+  server.listen(port, '127.0.0.1');
+}
+
+// The last line written for each connection, in connection order.
+function connections(file) {
+  const bySeq = new Map();
+  for (const l of readFileSync(file, 'utf8').split('\n')) if (l) { const c = JSON.parse(l); bySeq.set(c.seq, c); }
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+// The facts compared between two captures. Which connection carries which request, and how many connections a
+// navigation opens, is the client's pooling, so the transport compares as sets of distinct shapes and the
+// requests compare in arrival order. Chrome permutes ClientHello extensions per connection (BoringSSL's
+// SSL_set_permute_extensions), so extensions compare as a set plus the two ends the permutation keeps; random
+// fields (GREASE values, the ECH payload, padding, a resumption's PSK) compare by kind. A field's HPACK
+// representation depends on the connection's dynamic table, so it compares only where both requests are the
+// same ordinal on their connections.
+function transport(c) {
+  const ch = c.client_hello;
+  const kind = { GREASE: {}, '0xfe0d': null, '0x0015': {}, '0x0029': {} };
+  const ext = (e) => JSON.stringify(e.type in kind ? (kind[e.type] ? { type: e.type } :
+                                                      { type: e.type, ech_type: e.ech_type, kdf: e.kdf, aead: e.aead, enc: e.enc }) : e,
+                                    (k, v) => (typeof v === 'string' && /^0x([0-9a-f])a\1a$/.test(v) ? 'GREASE' : v));
+  const first = c.h2 ? c.h2.frames.findIndex((f) => f.fields) : -1;
+  return { legacy_version: ch.legacy_version, session_id: ch.session_id, cipher_suites: ch.cipher_suites,
+           compression: ch.compression, extensions: ch.extensions.map(ext).sort(),
+           ends: [ch.extensions[0].type, ch.extensions.at(-1).type], alpn: c.alpn, tls: c.tls_version, cipher: c.cipher,
+           h2_preamble: first >= 0 ? JSON.stringify(c.h2.frames.slice(0, first)) : 'no request' };
+}
+
+// The keys on which two transport shapes differ; extensions as the entries each side lacks.
+function transportDiff(x, y) {
+  const out = [];
+  for (const k of Object.keys(x)) {
+    if (k === 'extensions') {
+      const sy = new Set(y[k]), sx = new Set(x[k]);
+      for (const e of x[k]) if (!sy.has(e)) out.push(`extension only in A ${e}`);
+      for (const e of y[k]) if (!sx.has(e)) out.push(`extension only in B ${e}`);
+    } else if (JSON.stringify(x[k]) !== JSON.stringify(y[k])) out.push(`${k}: A ${JSON.stringify(x[k])} B ${JSON.stringify(y[k])}`);
+  }
+  return out;
+}
+
+function requests(cs) {
+  const out = [];
+  for (const c of cs) {
+    let n = 0;
+    if (c.h2) for (const f of c.h2.frames) if (f.fields) out.push({ ordinal: n++, priority: f.priority, flags: f.flags, fields: f.fields });
+    if (c.h1) for (const lines of c.h1) out.push({ ordinal: n++, lines });
+  }
+  return out;
+}
+
+function compare(a, b) {
+  const [CA, CB] = [connections(a), connections(b)].map((cs) => cs.filter((c) => c.client_hello));
+  const diffs = [];
+  // Each distinct transport shape of one side is matched to the other side's nearest shape, and the remaining
+  // differences are listed; a shape both sides share lists none.
+  const shapes = (cs) => { const m = new Map(); for (const c of cs) { const t = transport(c); m.set(JSON.stringify(t), t); } return [...m.values()]; };
+  const [SA, SB] = [shapes(CA), shapes(CB)];
+  const seen = new Set();
+  for (const [from, to, swap] of [[SA, SB, false], [SB, SA, true]]) {
+    for (const t of from) {
+      const near = to.map((u) => (swap ? transportDiff(u, t) : transportDiff(t, u))).sort((p, q) => p.length - q.length)[0];
+      for (const d of near || [`no transport on the other side`]) if (!seen.has(d)) { seen.add(d); diffs.push(`transport: ${d}`); }
+    }
+  }
+  const order = (cs) => new Set(cs.map((c) => c.client_hello.extensions.map((e) => e.type).join())).size > 1;
+  if (CA.length > 1 && CB.length > 1 && order(CA) !== order(CB)) diffs.push(`extension order permuted: A ${order(CA)} B ${order(CB)}`);
+  const [RA, RB] = [requests(CA), requests(CB)];
+  for (let i = 0; i < Math.max(RA.length, RB.length); i++) {
+    const x = RA[i], y = RB[i];
+    if (!x || !y) { diffs.push(`request ${i}: only in ${x ? 'A' : 'B'} ${JSON.stringify(x || y)}`); continue; }
+    if (x.lines || y.lines) { if (JSON.stringify(x.lines) !== JSON.stringify(y.lines)) diffs.push(`request ${i}: A ${JSON.stringify(x.lines)} B ${JSON.stringify(y.lines)}`); continue; }
+    const same = x.ordinal === y.ordinal;
+    const f = (r) => r.fields.map(([n, v, rep]) => (same ? [n, v, rep] : [n, v]));
+    if (JSON.stringify(x.priority) !== JSON.stringify(y.priority)) diffs.push(`request ${i} priority: A ${JSON.stringify(x.priority)} B ${JSON.stringify(y.priority)}`);
+    if (x.flags !== y.flags) diffs.push(`request ${i} flags: A ${x.flags} B ${y.flags}`);
+    const [FA, FB] = [f(x), f(y)];
+    for (let k = 0; k < Math.max(FA.length, FB.length); k++) {
+      if (JSON.stringify(FA[k]) !== JSON.stringify(FB[k])) diffs.push(`request ${i} field ${k}: A ${JSON.stringify(FA[k])} B ${JSON.stringify(FB[k])}`);
+    }
+  }
+  diffs.push(`connections: A ${CA.length} B ${CB.length}; requests: A ${RA.length} B ${RB.length}`);
+  return diffs;
+}
+
+// Real Chrome's navigation to the endpoint: a fresh profile under Xvfb (headless Chrome sends a different
+// user-agent), wire.test mapped to loopback so the hello carries SNI, and the certificate error ignored. Chrome is
+// stopped through the process group it was started in once its requests have had time to arrive.
+async function captureChrome(chrome, out, port) {
+  const { spawn } = await import('node:child_process');
+  serve(port, out);
+  const profile = mkdtempSync(join(tmpdir(), 'wire-capture-profile-'));
+  const child = spawn('xvfb-run', ['-a', chrome, `--user-data-dir=${profile}`, '--no-sandbox', '--no-first-run',
+                                   '--no-default-browser-check', '--no-proxy-server', '--disable-background-networking',
+                                   '--disable-component-update', '--disable-sync', '--ignore-certificate-errors',
+                                   '--host-resolver-rules=MAP wire.test 127.0.0.1', `https://wire.test:${port}/`],
+                      { detached: true, stdio: 'ignore' });
+  await new Promise((r) => setTimeout(r, 8000));
+  process.kill(-child.pid, 'SIGTERM');
+  await new Promise((r) => child.on('exit', r));
+  // The group outlives xvfb-run while Chrome's own processes exit; the profile is removed once none is left.
+  const alive = () => { try { process.kill(-child.pid, 0); return true; } catch { return false; } };
+  while (alive()) await new Promise((r) => setTimeout(r, 200));
+  rmSync(profile, { recursive: true, force: true });
+  process.exit(0);
+}
+
+if (process.argv[2] === '--compare') {
+  const d = compare(process.argv[3], process.argv[4]);
+  for (const l of d) console.log(l);
+  console.log(`${d.length - 1} differences`);
+} else if (process.argv[2] === '--chrome') {
+  await captureChrome(process.argv[3], process.argv[4], Number(process.argv[5]));
+} else {
+  serve(Number(process.argv[2]), process.argv[3], process.argv[4]);
+}
