@@ -1,11 +1,14 @@
 // The native send's wire against real Chrome's: Chrome navigates to testing/wire_capture.mjs's endpoint, then
 // testing/native/net_send_replay.rs sends the same requests, in arrival order with the header lists Chrome sent,
-// through host/net (apiclient-net) in one partition to a fresh endpoint on the same port, and the two captures
-// are compared. The stack is libcurl-impersonate: by default the tree engine/curl_impersonate.mjs builds from
-// pinned sources, or an include directory and a static archive exporting its curl_easy_* (with the libraries
-// it links, in link order) named on the line. The driver is built in the host-dev profile, debug assertions on.
+// through the sandboxed network process (host/net_process, driven over apiclient-net's protocol) in one
+// partition to a fresh endpoint on the same port, and the two captures are compared. The stack is
+// libcurl-impersonate: by default the tree engine/curl_impersonate.mjs builds from pinned sources, from the store
+// APICLIENT_OBJ_STORE names (this checkout's default store, where a miss builds it for hours, only with
+// --build-stack 1); or an include directory and a static archive exporting its curl_easy_* (with the libraries it links, in link order) named on the line.
+// Both binaries are built in the host-dev profile, debug assertions on.
 //
-//   node testing/wire_native.mjs --chrome <binary> [--curl-include <dir> --curl-lib <file> [--link <file>...]]
+//   node testing/wire_native.mjs --chrome <binary> [--build-stack 1]
+//                                [--curl-include <dir> --curl-lib <file> [--link <file>...]]
 "use strict";
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -13,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { curlImpersonate } from '../engine/curl_impersonate.mjs';
-import { hostExample } from '../engine/native_host.mjs';
+import { hostBin, hostExample } from '../engine/native_host.mjs';
 import { objStore } from '../engine/obj_store.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,19 +29,27 @@ for (let i = 2; i < process.argv.length; i += 2) {
   if (k === 'link') args.link.push(v); else args[k] = v;
 }
 if (!args.chrome || !args['curl-include'] !== !args['curl-lib']) {
-  console.log('usage: node testing/wire_native.mjs --chrome <binary> [--curl-include <dir> --curl-lib <file> [--link <file>...]]');
+  console.log('usage: node testing/wire_native.mjs --chrome <binary> [--build-stack 1] [--curl-include <dir> --curl-lib <file> [--link <file>...]]');
   process.exit(2);
 }
 const store = objStore(join(ROOT, 'engine'));
 if (!args['curl-include']) {
+  // A miss builds the stack from source for hours, so this checkout's default store, which a fresh worktree
+  // has empty, is used only when asked.
+  if (!store.shared && args['build-stack'] !== '1') {
+    console.log(`  REFUSED: the stack would come from this checkout's default store ${store.dir}, where a miss ` +
+                'starts an hours-long build. Set APICLIENT_OBJ_STORE to the shared store, or pass --build-stack 1.');
+    process.exit(2);
+  }
   const t = curlImpersonate(store);
   args['curl-include'] = t.include; args['curl-lib'] = t.lib; args.link.unshift(...t.libs);
 }
 
-// host/net's build.rs links what these name; cargo rebuilds the driver when any of them or a source moved.
-const replayBinary = () => hostExample(ROOT, store, 'apiclient-net', 'net_send_replay', {
-  APICLIENT_CURL_INCLUDE: args['curl-include'], APICLIENT_CURL_LIB: args['curl-lib'],
-  APICLIENT_CURL_LIBS: args.link.join(' ') });
+// host/net_process's build.rs links what these name; cargo rebuilds a binary when any of them or a source moved.
+const curlEnv = { APICLIENT_CURL_INCLUDE: args['curl-include'], APICLIENT_CURL_LIB: args['curl-lib'],
+                  APICLIENT_CURL_LIBS: args.link.join(' ') };
+const processBin = hostBin(ROOT, store, 'apiclient-net-process', 'apiclient-net-process', curlEnv);
+const replayBin = hostExample(ROOT, store, 'apiclient-net', 'net_send_replay');
 
 const run = (cmd, argv, opts = {}) => new Promise((resolve) => {
   const c = spawn(cmd, argv, { stdio: ['pipe', 'pipe', 'inherit'], ...opts });
@@ -48,7 +59,6 @@ const run = (cmd, argv, opts = {}) => new Promise((resolve) => {
   if (opts.input !== undefined) c.stdin.end(opts.input);
 });
 
-const bin = replayBinary();
 const work = mkdtempSync(join(tmpdir(), 'wire-native-'));
 const chromeLog = join(work, 'chrome.jsonl'), nativeLog = join(work, 'native.jsonl');
 await run(process.execPath, [CAPTURE, '--chrome', args.chrome, chromeLog, String(PORT)]);
@@ -62,14 +72,14 @@ if (requests.length === 0) { console.log('  CONTROL FAILED: Chrome sent no reque
 const server = spawn(process.execPath, [CAPTURE, String(PORT), nativeLog, work], { stdio: 'inherit' });
 while (!existsSync(join(work, 'c.pem'))) await new Promise((r) => setTimeout(r, 100));
 await new Promise((r) => setTimeout(r, 500));
-const lines = [`endpoint\twire.test:${PORT}:127.0.0.1\t${join(work, 'c.pem')}`];
+const lines = [`endpoint\twire.test:${PORT}:127.0.0.1`];
 for (const r of requests) {
   const pseudo = Object.fromEntries(r.fields.filter(([n]) => n.startsWith(':')).map(([n, v]) => [n, v]));
   lines.push(`request\t${pseudo[':method']}\thttps://${pseudo[':authority']}${pseudo[':path']}\t${r.priority.weight}`);
   for (const [n, v] of r.fields) if (!n.startsWith(':')) lines.push(`header\t${n}\t${v}`);
   lines.push('send');
 }
-const replay = await run(bin, ['https://wire.test'], { input: lines.join('\n') + '\n',
+const replay = await run(replayBin, [processBin, join(work, 'c.pem'), 'https://wire.test'], { input: lines.join('\n') + '\n',
                                                        env: { ...process.env, NO_PROXY: 'wire.test', no_proxy: 'wire.test' } });
 server.kill('SIGTERM');
 await new Promise((r) => server.on('exit', r));

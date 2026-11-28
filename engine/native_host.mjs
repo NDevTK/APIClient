@@ -36,6 +36,16 @@ export function hostExample(root, store, pkg, name, env = {}) {
   return join(target, "host-dev", "examples", name);
 }
 
+/* The binary `name` of the workspace package `pkg`, built as hostExample builds an example, answering its path. */
+export function hostBin(root, store, pkg, name, env = {}) {
+  const target = cargoTarget(root, store);
+  const c = run("cargo", ["build", "--locked", "--profile", "host-dev", "-p", pkg, "--bin", name],
+                { cwd: join(root, "host"), env: { ...process.env, ...env, CARGO_TARGET_DIR: target },
+                  stdio: ["ignore", "inherit", "inherit"] });
+  if (c.status !== 0) throw new Error("[native-host] cargo did not build the binary " + name + " (rc=" + c.status + ")");
+  return join(target, "host-dev", name);
+}
+
 /* The host crate compiled into `out` in check.h's regime (`dev`: the host-dev profile, debug assertions armed;
    else release), after `cargo fmt --check` and `cargo clippy -D warnings` over every target of the package,
    the drivers under testing/native included. Answers { ok, why }, `why` naming the step that refused. */

@@ -1,0 +1,21 @@
+# The network process: libcurl-impersonate bound over FFI and configured to the followed Chrome's wire, driven
+# by the zone over apiclient-net's protocol. build.rs links the stack engine/curl_impersonate.mjs builds, named
+# by APICLIENT_CURL_INCLUDE, APICLIENT_CURL_LIB and APICLIENT_CURL_LIBS (that module's { include, lib, libs }
+# answer).
+[package]
+name = "apiclient-net-process"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "apiclient-net-process"
+path = "src/main.rs"
+
+[dependencies]
+apiclient-check.workspace = true
+apiclient-net.workspace = true
+
+[lints]
+workspace = true

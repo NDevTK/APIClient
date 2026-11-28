@@ -53,6 +53,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "apiclient-net-process"
+version = "0.0.0"
+dependencies = [
+ "apiclient-check",
+ "apiclient-net",
+]
+
+[[package]]
 name = "apiclient-zone"
 version = "0.0.0"
 dependencies = [

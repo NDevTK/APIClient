@@ -5,9 +5,9 @@
 use std::ffi::{c_int, c_long, c_void};
 use std::sync::OnceLock;
 
-use crate::Partition;
 use crate::boringssl;
 use crate::curl::*;
+use crate::stack::Partition;
 
 /// The trust anchor IDs Chrome 155 requests (draft-ietf-tls-trust-anchor-ids), in the order it sends them.
 const TRUST_ANCHORS: &str = "44947.2.1,44947.2.6,44947.2.13,44947.2.14,44947.2.15,44947.2.18,44947.2.19,44947.2.20,\

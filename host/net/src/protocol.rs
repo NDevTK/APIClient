@@ -1,0 +1,468 @@
+//! The network process protocol, version 1: one frame per message over a pipe, a u32 little-endian payload
+//! length and the payload. A payload is the magic `ACNP`, the version as a u16, a kind byte and the kind's
+//! fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every zone message
+//! is answered by exactly one process message carrying its id.
+//!
+//! Each side refuses a frame that does not decode to exactly one well-formed message. The process asserts on
+//! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
+//! process parses every server's bytes and may be compromised.
+
+use crate::{Header, Protocol, Reply, Request, SendError};
+
+const MAGIC: &[u8; 4] = b"ACNP";
+pub const VERSION: u16 = 1;
+
+/// The largest payload either side writes or reads; a reply body above it is a network error.
+pub const MAX_PAYLOAD: usize = 1 << 30;
+
+/// A message from the zone to the network process.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToProcess {
+    /// Sends `request` in the partition `partition` (the top-level site its connections belong to).
+    Send {
+        id: u64,
+        partition: String,
+        request: Request,
+    },
+    /// Test endpoints only: resolves `host:port:address` in `partition` (curl's CURLOPT_RESOLVE syntax).
+    TestEndpoint {
+        id: u64,
+        partition: String,
+        host_port_address: String,
+    },
+}
+
+/// A message from the network process to the zone.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FromProcess {
+    Reply { id: u64, reply: Reply },
+    Error { id: u64, error: SendError },
+    TestEndpointSet { id: u64 },
+}
+
+const SEND: u8 = 1;
+const TEST_ENDPOINT: u8 = 2;
+const REPLY: u8 = 0x81;
+const ERROR: u8 = 0x82;
+const TEST_ENDPOINT_SET: u8 = 0x83;
+
+struct Writer(Vec<u8>);
+
+impl Writer {
+    fn new(kind: u8) -> Writer {
+        let mut w = Writer(Vec::new());
+        w.0.extend_from_slice(MAGIC);
+        w.0.extend_from_slice(&VERSION.to_le_bytes());
+        w.0.push(kind);
+        w
+    }
+    fn u8(&mut self, v: u8) {
+        self.0.push(v);
+    }
+    fn u16(&mut self, v: u16) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn u64(&mut self, v: u64) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn bytes(&mut self, v: &[u8]) {
+        self.u64(v.len() as u64);
+        self.0.extend_from_slice(v);
+    }
+    fn headers(&mut self, hs: &[Header]) {
+        self.u64(hs.len() as u64);
+        for h in hs {
+            self.bytes(&h.name);
+            self.bytes(&h.value);
+        }
+    }
+    /// The frame: the payload behind its length.
+    fn frame(self) -> Vec<u8> {
+        assert!(
+            self.0.len() <= MAX_PAYLOAD,
+            "a network process message of {} bytes is over the protocol's limit",
+            self.0.len()
+        );
+        let mut f = (self.0.len() as u32).to_le_bytes().to_vec();
+        f.extend(self.0);
+        f
+    }
+}
+
+/// Why a payload did not decode.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Malformed(pub String);
+
+struct Reader<'a> {
+    b: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], Malformed> {
+        if self.b.len() < n {
+            return Err(Malformed(format!(
+                "the payload ends {} bytes short",
+                n - self.b.len()
+            )));
+        }
+        let (head, rest) = self.b.split_at(n);
+        self.b = rest;
+        Ok(head)
+    }
+    fn u8(&mut self) -> Result<u8, Malformed> {
+        Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16, Malformed> {
+        Ok(u16::from_le_bytes(
+            self.take(2)?.try_into().expect("two bytes"),
+        ))
+    }
+    fn u64(&mut self) -> Result<u64, Malformed> {
+        Ok(u64::from_le_bytes(
+            self.take(8)?.try_into().expect("eight bytes"),
+        ))
+    }
+    fn bytes(&mut self) -> Result<Vec<u8>, Malformed> {
+        let n = self.u64()?;
+        let n = usize::try_from(n).map_err(|_| Malformed(format!("a byte string of {n} bytes")))?;
+        Ok(self.take(n)?.to_vec())
+    }
+    fn string(&mut self) -> Result<String, Malformed> {
+        String::from_utf8(self.bytes()?)
+            .map_err(|_| Malformed("a string field is not UTF-8".to_owned()))
+    }
+    fn headers(&mut self) -> Result<Vec<Header>, Malformed> {
+        let n = self.u64()?;
+        // Each header is at least its two 8-byte lengths, which bounds a count before anything is allocated.
+        if n > (self.b.len() / 16) as u64 {
+            return Err(Malformed(format!("{n} headers in {} bytes", self.b.len())));
+        }
+        (0..n)
+            .map(|_| {
+                Ok(Header {
+                    name: self.bytes()?,
+                    value: self.bytes()?,
+                })
+            })
+            .collect()
+    }
+    /// The magic, the version and the kind byte.
+    fn open(b: &'a [u8]) -> Result<(Reader<'a>, u8), Malformed> {
+        let mut r = Reader { b };
+        if r.take(4)? != MAGIC {
+            return Err(Malformed("no ACNP magic".to_owned()));
+        }
+        let v = r.u16()?;
+        if v != VERSION {
+            return Err(Malformed(format!(
+                "protocol version {v}, where this side speaks {VERSION}"
+            )));
+        }
+        let kind = r.u8()?;
+        Ok((r, kind))
+    }
+    fn end(self) -> Result<(), Malformed> {
+        if self.b.is_empty() {
+            Ok(())
+        } else {
+            Err(Malformed(format!(
+                "{} bytes follow the message",
+                self.b.len()
+            )))
+        }
+    }
+}
+
+impl ToProcess {
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            ToProcess::Send {
+                id,
+                partition,
+                request: r,
+            } => {
+                let mut w = Writer::new(SEND);
+                w.u64(*id);
+                w.bytes(partition.as_bytes());
+                w.bytes(r.method.as_bytes());
+                w.bytes(r.url.as_bytes());
+                w.headers(&r.headers);
+                match &r.body {
+                    Some(b) => {
+                        w.u8(1);
+                        w.bytes(b);
+                    }
+                    None => w.u8(0),
+                }
+                w.u16(r.priority_weight);
+                w.frame()
+            }
+            ToProcess::TestEndpoint {
+                id,
+                partition,
+                host_port_address,
+            } => {
+                let mut w = Writer::new(TEST_ENDPOINT);
+                w.u64(*id);
+                w.bytes(partition.as_bytes());
+                w.bytes(host_port_address.as_bytes());
+                w.frame()
+            }
+        }
+    }
+
+    pub fn decode(payload: &[u8]) -> Result<ToProcess, Malformed> {
+        let (mut r, kind) = Reader::open(payload)?;
+        let m = match kind {
+            SEND => {
+                let id = r.u64()?;
+                let partition = r.string()?;
+                let method = r.string()?;
+                let url = r.string()?;
+                let headers = r.headers()?;
+                let body = match r.u8()? {
+                    0 => None,
+                    1 => Some(r.bytes()?),
+                    b => return Err(Malformed(format!("a body flag of {b}"))),
+                };
+                let priority_weight = r.u16()?;
+                ToProcess::Send {
+                    id,
+                    partition,
+                    request: Request {
+                        method,
+                        url,
+                        headers,
+                        body,
+                        priority_weight,
+                    },
+                }
+            }
+            TEST_ENDPOINT => ToProcess::TestEndpoint {
+                id: r.u64()?,
+                partition: r.string()?,
+                host_port_address: r.string()?,
+            },
+            k => return Err(Malformed(format!("zone message kind {k:#x}"))),
+        };
+        r.end()?;
+        Ok(m)
+    }
+}
+
+impl FromProcess {
+    pub fn id(&self) -> u64 {
+        match self {
+            FromProcess::Reply { id, .. }
+            | FromProcess::Error { id, .. }
+            | FromProcess::TestEndpointSet { id } => *id,
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            FromProcess::Reply { id, reply } => {
+                let mut w = Writer::new(REPLY);
+                w.u64(*id);
+                w.u16(reply.status);
+                w.u8(match reply.protocol {
+                    Protocol::Http10 => 0,
+                    Protocol::Http11 => 1,
+                    Protocol::H2 => 2,
+                });
+                w.headers(&reply.headers);
+                w.headers(&reply.trailers);
+                w.bytes(&reply.body);
+                w.frame()
+            }
+            FromProcess::Error { id, error } => {
+                let mut w = Writer::new(ERROR);
+                w.u64(*id);
+                let (k, why) = match error {
+                    SendError::Refused(why) => (1, why),
+                    SendError::Network(why) => (2, why),
+                };
+                w.u8(k);
+                w.bytes(why.as_bytes());
+                w.frame()
+            }
+            FromProcess::TestEndpointSet { id } => {
+                let mut w = Writer::new(TEST_ENDPOINT_SET);
+                w.u64(*id);
+                w.frame()
+            }
+        }
+    }
+
+    pub fn decode(payload: &[u8]) -> Result<FromProcess, Malformed> {
+        let (mut r, kind) = Reader::open(payload)?;
+        let m = match kind {
+            REPLY => {
+                let id = r.u64()?;
+                let status = r.u16()?;
+                if !(100..=999).contains(&status) {
+                    return Err(Malformed(format!("a status of {status}")));
+                }
+                let protocol = match r.u8()? {
+                    0 => Protocol::Http10,
+                    1 => Protocol::Http11,
+                    2 => Protocol::H2,
+                    p => return Err(Malformed(format!("protocol {p}"))),
+                };
+                let headers = r.headers()?;
+                let trailers = r.headers()?;
+                let body = r.bytes()?;
+                FromProcess::Reply {
+                    id,
+                    reply: Reply {
+                        status,
+                        protocol,
+                        headers,
+                        trailers,
+                        body,
+                    },
+                }
+            }
+            ERROR => {
+                let id = r.u64()?;
+                let k = r.u8()?;
+                let why = r.string()?;
+                let error = match k {
+                    1 => SendError::Refused(why),
+                    2 => SendError::Network(why),
+                    k => return Err(Malformed(format!("error kind {k}"))),
+                };
+                FromProcess::Error { id, error }
+            }
+            TEST_ENDPOINT_SET => FromProcess::TestEndpointSet { id: r.u64()? },
+            k => return Err(Malformed(format!("process message kind {k:#x}"))),
+        };
+        r.end()?;
+        Ok(m)
+    }
+}
+
+/// Reads one frame's payload from `r`: None at a clean end of stream before a frame starts.
+pub fn read_frame(r: &mut impl std::io::Read) -> std::io::Result<Option<Vec<u8>>> {
+    let mut len = [0u8; 4];
+    let mut got = 0;
+    while got < 4 {
+        match r.read(&mut len[got..])? {
+            0 if got == 0 => return Ok(None),
+            0 => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "a frame length ends early",
+                ));
+            }
+            n => got += n,
+        }
+    }
+    let n = u32::from_le_bytes(len) as usize;
+    if n > MAX_PAYLOAD {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("a frame of {n} bytes"),
+        ));
+    }
+    let mut payload = vec![0u8; n];
+    r.read_exact(&mut payload)?;
+    Ok(Some(payload))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payload(frame: &[u8]) -> &[u8] {
+        assert_eq!(
+            u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize,
+            frame.len() - 4
+        );
+        &frame[4..]
+    }
+
+    #[test]
+    fn round_trips() {
+        let h = |n: &str, v: &str| Header {
+            name: n.into(),
+            value: v.into(),
+        };
+        let to = [
+            ToProcess::Send {
+                id: 7,
+                partition: "https://example.com".into(),
+                request: Request {
+                    method: "POST".into(),
+                    url: "https://example.com/a".into(),
+                    headers: vec![h("content-type", "text/plain"), h("x-empty", "")],
+                    body: Some(b"\0body".to_vec()),
+                    priority_weight: 220,
+                },
+            },
+            ToProcess::TestEndpoint {
+                id: 8,
+                partition: "p".into(),
+                host_port_address: "a:1:127.0.0.1".into(),
+            },
+        ];
+        for m in to {
+            assert_eq!(ToProcess::decode(payload(&m.encode())), Ok(m));
+        }
+        let from = [
+            FromProcess::Reply {
+                id: 7,
+                reply: Reply {
+                    status: 200,
+                    protocol: Protocol::H2,
+                    headers: vec![h("set-cookie", "a=1")],
+                    trailers: vec![],
+                    body: vec![0, 1, 2],
+                },
+            },
+            FromProcess::Error {
+                id: 9,
+                error: SendError::Network("reset".into()),
+            },
+            FromProcess::TestEndpointSet { id: 8 },
+        ];
+        for m in from {
+            assert_eq!(FromProcess::decode(payload(&m.encode())), Ok(m));
+        }
+    }
+
+    /// Truncation at every length, a trailing byte, another version and an unknown kind are each refused.
+    #[test]
+    fn refusals() {
+        let m = FromProcess::Reply {
+            id: 1,
+            reply: Reply {
+                status: 204,
+                protocol: Protocol::Http11,
+                headers: vec![],
+                trailers: vec![],
+                body: vec![],
+            },
+        };
+        let p = m.encode()[4..].to_vec();
+        for n in 0..p.len() {
+            assert!(
+                FromProcess::decode(&p[..n]).is_err(),
+                "a payload cut to {n} bytes decoded"
+            );
+        }
+        let mut longer = p.clone();
+        longer.push(0);
+        assert!(FromProcess::decode(&longer).is_err());
+        let mut v2 = p.clone();
+        v2[4] = 2;
+        assert!(FromProcess::decode(&v2).is_err());
+        let mut kind = p;
+        kind[6] = 0x99;
+        assert!(FromProcess::decode(&kind).is_err());
+        assert!(
+            ToProcess::decode(&m.encode()[4..]).is_err(),
+            "a process message decoded as a zone message"
+        );
+    }
+}
