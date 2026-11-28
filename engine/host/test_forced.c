@@ -57,6 +57,7 @@
                                       the document they claim to be about */
 #include "core/layout/line_box.h"   /* …and CSS 2.2 §9.4.2's own fragment count for a box that section splits */
 #include "core/layout/box_subject.h"   /* the one sentence every layout remedy in this tree is stated against */
+#include "core/layout/used_value.h"    /* CSS 2.1 §10.1's containing block and §10.3.7's solve over it */
 #include "core/dom/attr_list.h"  /* dom_attr_get_ns — the §6.3 rows read back the EXPANDED name */
 #include "core/frame/csp_source_list.h"
 #include "core/frame/navigable.h"
@@ -50629,6 +50630,64 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
            held, vblock ? 1 : 0, vinline ? 1 : 0, hblock ? 1 : 0, hinline ? 1 : 0);
 }
 
+/* css-position-3 §2.1's containing block formed by an inline ancestor, over
+ * `<div style="position:relative;width:max-content">ab <span style="position:relative;…">cd<div abs left:0>
+ * <div abs right:0></span> ef</div>`. The span is one fragment, so the rectangle is its padding box: the
+ * fragment's border area less the two 2px side borders. Armed by the tag and the element `uv_cb` reports;
+ * the negative control is the block's content width, the rectangle a block containing block would give. */
+/* Two pixel answers composed by different sums of the same terms agree to rounding. */
+static bool tf_aicb_near(double a, double b)
+{
+    return a - b < 1e-6 && b - a < 1e-6;
+}
+
+TF_UNIT void abs_inline_cb_selftest(lxb_html_document_t *dom)
+{
+    lxb_dom_document_t *d = lxb_dom_interface_document(dom);
+    lxb_dom_element_t *ifc, *span, *t1, *t2, *anc = NULL, *est = NULL;
+    LineBoxFragment *f = NULL;
+    LayoutJob *job;
+    UsedValueAbsCb tag;
+    CssPx cbw, pad, block, t1r, t2l;
+    size_t n;
+
+    ifc = tf_ib_box(d, tf_ib_body(dom), "div", "position:relative;width:max-content");
+    tf_ib_text(d, lxb_dom_interface_node(ifc), "ab ");
+    span = tf_ib_box(d, lxb_dom_interface_node(ifc), "span",
+                     "position:relative;padding:0 3px;border-left:2px solid;border-right:2px solid");
+    tf_ib_text(d, lxb_dom_interface_node(span), "cd");
+    t1 = tf_ib_box(d, lxb_dom_interface_node(span), "div", "position:absolute;width:5px;height:1px;left:0");
+    t2 = tf_ib_box(d, lxb_dom_interface_node(span), "div", "position:absolute;width:5px;height:1px;right:0");
+    tf_ib_text(d, lxb_dom_interface_node(ifc), " ef");
+    job = tf_job_enter();
+    tag = used_value_abs_containing_block(t1, &anc);
+    CHECKF(tag == USED_VALUE_ABS_CB_INLINE && anc == span,
+           "an absolutely positioned box whose nearest positioned ancestor is an inline `span` got containing "
+           "block tag %d over %s, where css-position-3 §2.1's inline-ancestor case is the span's",
+           (int)tag, anc == span ? "the span" : "another element");
+    n = line_box_inline_fragments(span, &est, &f);
+    CHECKF(n == 1u && est == ifc, "the span reported %zu fragments in %s, where it fits one line of its block",
+           n, est == ifc ? "its block" : "another block");
+    pad = css_px_sub(css_px_sub(f[0].inline_end, f[0].inline_start), css_px(4.0));
+    free(f);
+    cbw = used_value_containing_block_width(t1);
+    block = used_value_content_px(ifc, false);
+    t1r = used_value_abs_offset_trailing_px(t1, false);
+    t2l = used_value_abs_offset_px(t2, false);
+    CHECKF(tf_aicb_near(cbw.px, pad.px) && block.px > cbw.px,
+           "the inline-ancestor containing block is %g px wide where the span's padding box is %g px; the "
+           "block's content width %g px must exceed it, or the two rectangles are not told apart",
+           cbw.px, pad.px, block.px);
+    CHECKF(tf_aicb_near(t1r.px, cbw.px - 5.0) && tf_aicb_near(t2l.px, cbw.px - 5.0),
+           "CSS 2.1 §10.3.7 solved `right` %g px for `left: 0` and `left` %g px for `right: 0` on a 5px box in "
+           "a %g px containing block, where each is that width less 5px",
+           t1r.px, t2l.px, cbw.px);
+    tf_job_leave(job);
+    dom_cow_discard_baseline(lxb_dom_interface_node(ifc));
+    printf("@ABSINLINECB cb=%g padding=%g block=%g right=%g left=%g\n", cbw.px, pad.px, block.px, t1r.px,
+           t2l.px);
+}
+
 /* A ROOT ELEMENT THAT GENERATES NO BOX — core/paint/document_paint.h's own arm, and the ONE keyword that can
  * reach it.
  *
@@ -54368,6 +54427,7 @@ int main(int argc, char **argv) {
        which is the whole reason a vertical element may be appended at all, and it asserts both of them out of
        the tree again before it returns — see the function for the cells it must not ask and why. */
     css_logical_writing_mode_selftest(dom);
+    abs_inline_cb_selftest(dom);
     tf_selftest_tree_remove(dom, selftest_tree);
     /* AFTER the platform init above, because the two rows it checks are declared by window_message_init. */
     message_source_selftest();   /* §9.3.3's sources, and the unforgeable-origin rule that decides their findings */

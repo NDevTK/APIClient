@@ -132,7 +132,7 @@ const PRODUCER = join(ROOT, "engine", "host", "test_forced.c");
    EVERY rung of the ladder — and no stage reads those two files. So the gate's reach is a floor over the runs
    it happens to be handed, which is a fact about the stage list and not about the producer. */
 const ROSTER = [
-  "@A2ENTER", "@A2OK", "@A2REALM", "@CANVAS2D", "@COLDPARK", "@COLDRESUME", "@FACE", "@FLEX", "@GCOMP",
+  "@A2ENTER", "@A2OK", "@A2REALM", "@ABSINLINECB", "@CANVAS2D", "@COLDPARK", "@COLDRESUME", "@FACE", "@FLEX", "@GCOMP",
   "@GLYF", "@GLYPHMARK", "@H", "@HEVENTS", "@HGATED", "@HUNASKED", "@HUNREACHED", "@IMGMARK", "@INLINEBOX",
   "@INLINEBREAK",
   "@LAYOUTJOB", "@LOGICALWM", "@METRICS", "@OCENSUS", "@PAGEERR", "@PAGEERR-EXPLORED", "@PAGEERR-OWNED",
