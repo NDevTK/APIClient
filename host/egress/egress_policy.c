@@ -56,9 +56,17 @@ static int value_index(const SignalDecl *s, const char *value) {
     return -1;
 }
 
+/* Whether `value` is in `list`, which ends at its first NULL or at MAX_VALUES entries. */
 static bool listed(const char *const *list, const char *value) {
     for (int i = 0; i < MAX_VALUES && list[i] != NULL; i++)
         if (strcmp(list[i], value) == 0) return true;
+    return false;
+}
+
+/* Whether `d` is in the NULL-terminated destination set `set`. */
+static bool destination_in(const char *const *set, const char *d) {
+    for (int i = 0; set[i] != NULL; i++)
+        if (strcmp(set[i], d) == 0) return true;
     return false;
 }
 
@@ -274,7 +282,7 @@ bool egress_zone_unwiden(EgressZone *z, const char *origin) {
 static bool destination_script_like(const char *d) {
     static const char *const SET[] = { "audioworklet", "paintworklet", "script", "serviceworker", "sharedworker",
                                        "worker", NULL };
-    return listed(SET, d);
+    return destination_in(SET, d);
 }
 
 /* Fetch §2.2.5's subresource request destinations minus the empty string, which is what a fetch() and an XHR
@@ -285,7 +293,7 @@ static bool destination_script_like(const char *d) {
 static bool destination_subresource(const char *d) {
     static const char *const SET[] = { "audio", "audioworklet", "font", "image", "json", "manifest", "paintworklet",
                                        "script", "style", "text", "track", "video", "xslt", NULL };
-    return listed(SET, d);
+    return destination_in(SET, d);
 }
 
 static EgressVector signal_vector(const EgressZone *z, const EgressFacts *f, EgressUrl *url) {
