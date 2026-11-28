@@ -43,6 +43,7 @@ dependencies = [
  "apiclient-check",
  "apiclient-engine",
  "apiclient-net",
+ "apiclient-sandbox",
  "base64",
 ]
 
@@ -51,6 +52,8 @@ name = "apiclient-net"
 version = "0.0.0"
 dependencies = [
  "apiclient-check",
+ "apiclient-sandbox",
+ "libc",
 ]
 
 [[package]]
@@ -59,6 +62,7 @@ version = "0.0.0"
 dependencies = [
  "apiclient-check",
  "apiclient-net",
+ "apiclient-sandbox",
 ]
 
 [[package]]

@@ -9,9 +9,11 @@
 
 pub mod protocol;
 
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use apiclient_sandbox::{Channel, Role, Sandboxed, Spec};
 
 use protocol::{FromProcess, ToProcess};
 
@@ -77,10 +79,10 @@ pub enum SendError {
 
 /// The running network process and the pipe to it. Requests are answered one at a time, in order.
 pub struct NetProcess {
-    child: Child,
-    /// The pipe's write end; Drop closes it, which the process reads as the end of its work.
-    to: Option<ChildStdin>,
-    from: ChildStdout,
+    /// The sandboxed process; Drop waits for it.
+    child: Option<Sandboxed>,
+    /// The channel to the process; Drop closes it, which the process reads as the end of its work.
+    chan: Option<Channel>,
     next_id: u64,
     /// Why the process is no longer trusted to answer, once it broke the protocol or ended.
     broken: Option<String>,
@@ -90,31 +92,41 @@ impl NetProcess {
     /// Starts the network process `binary`, which verifies servers against the CA bundle `ca_bundle`. A
     /// process that cannot be started is fatal: the zone has no other way to send.
     pub fn spawn(binary: &Path, ca_bundle: &Path) -> NetProcess {
-        let mut child = Command::new(binary)
-            .arg("--ca-bundle")
-            .arg(ca_bundle)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap_or_else(|e| {
-                panic!(
-                    "the network process {} did not start: {e}",
-                    binary.display()
-                )
-            });
-        let to = child
-            .stdin
-            .take()
-            .expect("the network process's stdin was piped");
-        let from = child
-            .stdout
-            .take()
-            .expect("the network process's stdout was piped");
+        NetProcess::start(binary, ca_bundle, &[])
+    }
+
+    /// Test only: the sandbox's armed control. Starts the process with `--sandbox-control exec`, which attempts
+    /// execve(2) once sealed, closes its pipe, and answers how it ended (SIGSYS where the sandbox holds).
+    pub fn sandbox_control_for_test(binary: &Path, ca_bundle: &Path) -> apiclient_sandbox::Exit {
+        let mut p = NetProcess::start(
+            binary,
+            ca_bundle,
+            &[OsStr::new("--sandbox-control"), OsStr::new("exec")],
+        );
+        drop(p.chan.take());
+        p.child.take().expect("the process was just started").wait()
+    }
+
+    fn start(binary: &Path, ca_bundle: &Path, extra: &[&OsStr]) -> NetProcess {
+        let (chan, child_end) = apiclient_sandbox::channel();
+        let env = proxy_env();
+        let env_refs: Vec<&OsStr> = env.iter().map(OsString::as_os_str).collect();
+        let mut args = vec![
+            binary.as_os_str(),
+            OsStr::new("--ca-bundle"),
+            ca_bundle.as_os_str(),
+        ];
+        args.extend_from_slice(extra);
+        let child = Sandboxed::spawn(Spec {
+            role: Role::Network,
+            program: binary,
+            args: &args,
+            env: &env_refs,
+            channel: child_end,
+        });
         NetProcess {
-            child,
-            to: Some(to),
-            from,
+            child: Some(child),
+            chan: Some(chan),
             next_id: 1,
             broken: None,
         }
@@ -128,12 +140,12 @@ impl NetProcess {
         let id = self.next_id;
         self.next_id += 1;
         let frame = m(id).encode();
-        let to = self.to.as_mut().expect("the pipe is open until Drop");
-        let answer = to
+        let mut chan = self.chan.as_ref().expect("the channel is open until Drop");
+        let answer = chan
             .write_all(&frame)
-            .and_then(|()| to.flush())
-            .and_then(|()| protocol::read_frame(&mut self.from))
-            .map_err(|e| format!("the pipe to the network process failed: {e}"))
+            .and_then(|()| chan.flush())
+            .and_then(|()| protocol::read_frame(&mut chan))
+            .map_err(|e| format!("the channel to the network process failed: {e}"))
             .and_then(|p| p.ok_or_else(|| "the network process ended".to_owned()))
             .and_then(|p| {
                 FromProcess::decode(&p)
@@ -155,7 +167,10 @@ impl NetProcess {
     /// Stops trusting the process: it is killed, and every later send answers `why`. The kill's own failure
     /// means the process had already exited, which is the state this establishes.
     fn break_with(&mut self, why: String) -> SendError {
-        let _ = self.child.kill();
+        self.child
+            .as_ref()
+            .expect("the process is held until Drop")
+            .kill();
         self.broken = Some(why.clone());
         SendError::Network(why)
     }
@@ -198,7 +213,40 @@ impl NetProcess {
 impl Drop for NetProcess {
     /// Closing the pipe ends the process's loop; it is then reaped.
     fn drop(&mut self) {
-        drop(self.to.take());
-        let _ = self.child.wait();
+        drop(self.chan.take());
+        let Some(child) = self.child.take() else {
+            return;
+        };
+        let exit = child.wait();
+        debug_assert!(
+            self.broken.is_some() || exit == apiclient_sandbox::Exit::Code(0),
+            "the network process ended with {exit:?} at the end of its work"
+        );
     }
+}
+
+/// The proxy configuration curl reads (curl(1) ENVIRONMENT), each case as this process holds it: the network
+/// process's environment is nothing else, and curl reads the lower-case name of each before the upper-case one.
+fn proxy_env() -> Vec<OsString> {
+    const NAMES: &[&str] = &[
+        "http_proxy",
+        "HTTP_PROXY",
+        "https_proxy",
+        "HTTPS_PROXY",
+        "all_proxy",
+        "ALL_PROXY",
+        "no_proxy",
+        "NO_PROXY",
+    ];
+    NAMES
+        .iter()
+        .filter_map(|n| {
+            std::env::var_os(n).map(|v| {
+                let mut e = OsString::from(n);
+                e.push("=");
+                e.push(v);
+                e
+            })
+        })
+        .collect()
 }

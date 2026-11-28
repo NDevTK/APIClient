@@ -9,8 +9,12 @@ publish.workspace = true
 [lib]
 path = "src/lib.rs"
 
+[dependencies]
+apiclient-sandbox.workspace = true
+
 [dev-dependencies]
 apiclient-check.workspace = true
+libc.workspace = true
 
 # testing/wire_native.mjs's driver: replays Chrome's captured requests through the network process.
 [[example]]

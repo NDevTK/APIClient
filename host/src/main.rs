@@ -166,6 +166,7 @@ fn run(inst: &mut EngineInstance, _net: &mut NetProcess) {
 }
 
 fn main() {
+    apiclient_sandbox::enter_reaper_if_requested();
     apiclient_check::install();
     // The instance runs on a thread whose stack holds the wasm stack wasmtime is configured with.
     let engine = std::thread::Builder::new()

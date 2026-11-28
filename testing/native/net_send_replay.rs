@@ -17,11 +17,23 @@ use std::path::Path;
 use apiclient_net::{Header, NetProcess, Request};
 
 fn main() {
+    apiclient_sandbox::enter_reaper_if_requested();
     apiclient_check::install();
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 4 && args[1] == "--sandbox-control" {
+        // The armed control, then the same process given no work as its control.
+        let armed = NetProcess::sandbox_control_for_test(Path::new(&args[2]), Path::new(&args[3]));
+        let idle = NetProcess::spawn(Path::new(&args[2]), Path::new(&args[3]));
+        drop(idle);
+        println!("sandbox control\texec {armed:?}\tidle Code(0)");
+        std::process::exit(i32::from(
+            armed != apiclient_sandbox::Exit::Terminated(libc::SIGSYS),
+        ));
+    }
     assert!(
         args.len() == 4,
-        "usage: net_send_replay <network process> <ca pem> <top-level site>"
+        "usage: net_send_replay <network process> <ca pem> <top-level site>, or --sandbox-control <network \
+         process> <ca pem>"
     );
     let mut net = NetProcess::spawn(Path::new(&args[1]), Path::new(&args[2]));
     let partition = &args[3];

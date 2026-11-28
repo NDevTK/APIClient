@@ -1,5 +1,5 @@
-//! Starting a sandboxed process: the zone's side. The child is cloned into new user, PID, mount, IPC, UTS and
-//! cgroup namespaces (and a network namespace with nothing in it, unless the spec grants the network), execs
+//! Starting a sandboxed process on Linux: the spawner's side. The child is cloned into new user, PID, mount, IPC,
+//! UTS and cgroup namespaces (and a network namespace with nothing in it, unless the launch grants the network), execs
 //! this host's binary as the namespace's init (`reaper_main`), which forks and execs the program. The init
 //! reaps every process of the namespace and ends with the program's status, so a program that dies by a
 //! signal is reported as such and never runs as PID 1, which the kernel shields from its own signals.
@@ -21,16 +21,7 @@ pub const STATUS_NOT_STARTED: i32 = 127;
 /// The init ends with 128 + the signal that ended the program, as a shell reports one.
 const STATUS_SIGNAL_BASE: i32 = 128;
 
-/// How a sandboxed process ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Exit {
-    Code(i32),
-    Signal(i32),
-    /// A sandbox step failed before the program ran; the init wrote which one on the zone's stderr.
-    NotStarted,
-}
-
-pub struct Spec<'a> {
+pub struct Launch<'a> {
     pub program: &'a Path,
     /// argv, its first element included.
     pub args: &'a [&'a OsStr],
@@ -43,7 +34,7 @@ pub struct Spec<'a> {
     pub network: bool,
 }
 
-pub struct Sandboxed {
+pub struct Process {
     pid: libc::pid_t,
     pidfd: OwnedFd,
     reaped: bool,
@@ -217,9 +208,9 @@ fn child(p: &Prepared) -> ! {
     unreachable!("exit_group returned")
 }
 
-impl Sandboxed {
+impl Process {
     /// Starts `spec.program` in a sandbox. A step the kernel refuses is fatal: nothing runs unsandboxed.
-    pub fn spawn(spec: &Spec<'_>) -> Sandboxed {
+    pub fn spawn(spec: &Launch<'_>) -> Process {
         let mut targets: Vec<RawFd> = spec.fds.iter().map(|&(_, d)| d).collect();
         targets.sort_unstable();
         assert!(
@@ -289,17 +280,12 @@ impl Sandboxed {
             std::io::Error::last_os_error()
         );
         assert!(pidfd >= 0, "clone answered a pid and no pidfd");
-        Sandboxed {
+        Process {
             pid: pid as libc::pid_t,
             // SAFETY: CLONE_PIDFD gave this process the new descriptor.
             pidfd: unsafe { OwnedFd::from_raw_fd(pidfd) },
             reaped: false,
         }
-    }
-
-    /// The init's process ID in the caller's namespace.
-    pub fn pid(&self) -> libc::pid_t {
-        self.pid
     }
 
     /// Ends the sandbox: SIGKILL to its init ends every process in its PID namespace.
@@ -322,7 +308,7 @@ impl Sandboxed {
     }
 
     /// Waits for the sandbox to end and answers how its program ended.
-    pub fn wait(mut self) -> Exit {
+    pub fn wait(mut self) -> crate::Exit {
         let mut status: c_int = 0;
         let r = loop {
             // SAFETY: `status` is writable; the pid is this process's own child.
@@ -339,21 +325,21 @@ impl Sandboxed {
         self.reaped = true;
         if libc::WIFSIGNALED(status) {
             // Only SIGKILL from outside the namespace ends its init.
-            return Exit::Signal(libc::WTERMSIG(status));
+            return crate::Exit::Terminated(libc::WTERMSIG(status));
         }
         assert!(
             libc::WIFEXITED(status),
             "a reaped init either exited or was signaled"
         );
         match libc::WEXITSTATUS(status) {
-            STATUS_NOT_STARTED => Exit::NotStarted,
-            s if s > STATUS_SIGNAL_BASE => Exit::Signal(s - STATUS_SIGNAL_BASE),
-            s => Exit::Code(s),
+            STATUS_NOT_STARTED => crate::Exit::NotStarted,
+            s if s > STATUS_SIGNAL_BASE => crate::Exit::Terminated(s - STATUS_SIGNAL_BASE),
+            s => crate::Exit::Code(s),
         }
     }
 }
 
-impl Drop for Sandboxed {
+impl Drop for Process {
     /// A sandbox nobody waited for is killed and reaped, so no namespace outlives its owner.
     fn drop(&mut self) {
         if !self.reaped {
@@ -418,7 +404,7 @@ fn reaper_main(args: &[CString]) -> ! {
     assert!(rc == 0, "PR_SET_PDEATHSIG failed in the sandbox's init");
     // SAFETY: closing every descriptor this process holds; it needs none to wait.
     unsafe { libc::close_range(0, u32::MAX, 0) };
-    let mut f = crate::seccomp::Filter::new();
+    let mut f = super::seccomp::Filter::new();
     f.allow(libc::SYS_wait4)
         .allow(libc::SYS_exit_group)
         .allow(libc::SYS_rt_sigreturn)

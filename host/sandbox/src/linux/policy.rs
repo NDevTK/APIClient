@@ -1,0 +1,116 @@
+//! Each role's Linux policy, as Chromium's sandbox/policy/linux states one per process type: whether it keeps
+//! the host's network, the files it reads, and its seccomp-bpf allowlist. An allowlist is the set of syscalls
+//! strace(1) recorded the role's process making after the point it seals, plus the abort path; nothing in one
+//! runs another program, maps executable memory, or opens a file for writing.
+
+use super::seccomp::{ArgMask, Filter};
+use crate::Role;
+
+/// Whether `role` keeps the host's network namespace (and TCP connect under Landlock).
+pub(super) fn network(role: Role) -> bool {
+    role == Role::Network
+}
+
+/// The files `role` reads besides the ones its program names. The network stack's traces opened c-ares's
+/// resolver configuration and the certificate directory OpenSSL-style hashed lookups (`<hash>.0`) read; a file
+/// that does not exist is granted nothing and its open still answers ENOENT.
+pub(super) fn files(role: Role) -> &'static [&'static str] {
+    match role {
+        Role::Network => &[
+            "/etc/resolv.conf",
+            "/etc/hosts",
+            "/etc/nsswitch.conf",
+            "/etc/netsvc.conf",
+            "/etc/svc.conf",
+            "/etc/ssl/certs",
+        ],
+        Role::Engine | Role::Chrome => &[],
+    }
+}
+
+/// The rules every role shares: memory without PROT_EXEC, the runtime's signals, randomness, the clock, and
+/// abort(3), which raises SIGABRT on its own thread (a CHECK).
+fn common() -> Filter {
+    let mut f = Filter::new();
+    let no_exec = [ArgMask::clear(2, libc::PROT_EXEC as u64)];
+    for nr in [
+        libc::SYS_read,
+        libc::SYS_write,
+        libc::SYS_close,
+        libc::SYS_brk,
+        libc::SYS_munmap,
+        libc::SYS_mremap,
+        libc::SYS_madvise,
+        libc::SYS_futex,
+        libc::SYS_getrandom,
+        libc::SYS_clock_gettime,
+        libc::SYS_rt_sigaction,
+        libc::SYS_rt_sigprocmask,
+        libc::SYS_rt_sigreturn,
+        libc::SYS_sigaltstack,
+        libc::SYS_gettid,
+        libc::SYS_getpid,
+        libc::SYS_exit,
+        libc::SYS_exit_group,
+    ] {
+        f.allow(nr);
+    }
+    f.allow_if(libc::SYS_mmap, &no_exec)
+        .allow_if(libc::SYS_mprotect, &no_exec)
+        .allow_if(libc::SYS_tgkill, &[ArgMask::eq(2, libc::SIGABRT as u64)]);
+    f
+}
+
+/// The network process, traced over testing/wire_native.mjs's replay, one send through an HTTP proxy and
+/// one direct send: files opened read-only, IPv4 and IPv6 sockets, and the stack's socket and fcntl calls.
+fn network_filter() -> Filter {
+    let mut f = common();
+    for nr in [
+        libc::SYS_fstat,
+        libc::SYS_newfstatat,
+        libc::SYS_lseek,
+        libc::SYS_poll,
+        libc::SYS_eventfd2,
+        libc::SYS_connect,
+        libc::SYS_getsockname,
+        libc::SYS_getsockopt,
+        libc::SYS_setsockopt,
+        libc::SYS_sendto,
+        libc::SYS_recvfrom,
+        libc::SYS_uname,
+    ] {
+        f.allow(nr);
+    }
+    f.allow_if(
+        libc::SYS_openat,
+        &[ArgMask::clear(
+            2,
+            (libc::O_ACCMODE | libc::O_CREAT | libc::O_TRUNC | libc::O_APPEND | libc::O_TMPFILE)
+                as u64,
+        )],
+    );
+    for family in [libc::AF_INET, libc::AF_INET6] {
+        f.allow_if(libc::SYS_socket, &[ArgMask::eq(0, family as u64)]);
+    }
+    for cmd in [libc::F_GETFL, libc::F_SETFL, libc::F_GETFD, libc::F_SETFD] {
+        f.allow_if(libc::SYS_fcntl, &[ArgMask::eq(1, cmd as u64)]);
+    }
+    f
+}
+
+/// The engine process, traced over the native-host fixture after its instance existed: the channel and
+/// memory, nothing else.
+fn engine_filter() -> Filter {
+    common()
+}
+
+pub(super) fn filter(role: Role) -> Filter {
+    match role {
+        Role::Network => network_filter(),
+        Role::Engine => engine_filter(),
+        Role::Chrome => panic!(
+            "the chrome process's seccomp policy is unbuilt: trace the chrome process once it draws and state its \
+             allowlist here"
+        ),
+    }
+}

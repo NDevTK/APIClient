@@ -208,7 +208,7 @@ impl Filter {
             len: u16::try_from(prog.len()).expect("the filter's length fits sock_fprog's u16"),
             filter: prog.as_ptr().cast_mut(),
         };
-        crate::no_new_privs();
+        super::no_new_privs();
         // SAFETY: `fprog` points at `prog`, which outlives the call; the kernel copies the program.
         let r = unsafe {
             libc::syscall(

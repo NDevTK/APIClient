@@ -1,0 +1,90 @@
+//! The Linux backend. A sandboxed program holds its channel on descriptor 3 (and, for the network role, the
+//! spawner's stderr on 2) and nothing else; `policy.rs` states each role's grants and seccomp allowlist.
+
+pub mod landlock;
+mod lockdown;
+mod policy;
+pub mod seccomp;
+mod spawn;
+
+use std::ffi::OsStr;
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+
+pub(crate) use spawn::{Process, enter_reaper_if_requested};
+
+use crate::Role;
+
+pub(crate) type Stream = UnixStream;
+
+/// The descriptor a sandboxed program's channel sits at.
+const CHANNEL_FD: RawFd = 3;
+const STDERR_FD: RawFd = 2;
+
+/// A connected AF_UNIX stream pair, both ends close-on-exec in this process.
+pub(crate) fn stream_pair() -> (UnixStream, UnixStream) {
+    UnixStream::pair().unwrap_or_else(|e| panic!("socketpair failed: {e}"))
+}
+
+/// PR_SET_NO_NEW_PRIVS for the calling thread and its descendants; Landlock and seccomp both require it.
+pub fn no_new_privs() {
+    // SAFETY: integer arguments only.
+    let r = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+    assert!(
+        r == 0,
+        "PR_SET_NO_NEW_PRIVS failed: {}",
+        std::io::Error::last_os_error()
+    );
+}
+
+/// The descriptors `role`'s program holds: its channel, and the spawner's stderr for the network process,
+/// whose records the zone does not relay.
+fn kept(role: Role) -> &'static [RawFd] {
+    match role {
+        Role::Network => &[STDERR_FD, CHANNEL_FD],
+        Role::Engine | Role::Chrome => &[CHANNEL_FD],
+    }
+}
+
+pub(crate) fn spawn(spec: crate::Spec<'_>) -> Process {
+    let chan = spec.channel.0;
+    let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
+    if kept(spec.role).contains(&STDERR_FD) {
+        fds.push((STDERR_FD, STDERR_FD));
+    }
+    let args: Vec<&OsStr> = spec.args.to_vec();
+    Process::spawn(&spawn::Launch {
+        program: spec.program,
+        args: &args,
+        env: spec.env,
+        fds: &fds,
+        network: policy::network(spec.role),
+    })
+}
+
+pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
+    let mut all: Vec<&Path> = read.to_vec();
+    all.extend(policy::files(role).iter().map(Path::new));
+    lockdown::lockdown(
+        kept(role),
+        &landlock::Grants {
+            read: &all,
+            tcp_connect: policy::network(role),
+        },
+    );
+    // SAFETY: lockdown checked descriptor 3 is open and placed by the spawner; this is its one owner.
+    unsafe { UnixStream::from_raw_fd(CHANNEL_FD) }
+}
+
+pub(crate) fn seal(role: Role) {
+    policy::filter(role).install();
+}
+
+/// execve(2) of /bin/true, which every role's allowlist kills.
+pub(crate) fn attempt_exec() {
+    let argv = [c"/bin/true".as_ptr(), std::ptr::null()];
+    let envp = [std::ptr::null()];
+    // SAFETY: a NUL-terminated path and NULL-terminated argument and environment arrays.
+    unsafe { libc::execve(c"/bin/true".as_ptr(), argv.as_ptr(), envp.as_ptr()) };
+}

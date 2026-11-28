@@ -2,22 +2,12 @@
 //! the descriptor table is checked to be exactly the one the spawner placed; for a program granted no file, the
 //! root becomes an empty read-only tmpfs; core dumps and ptrace attachment are refused; every capability is
 //! dropped and cannot be regained; no_new_privs is set; Landlock confines the process to its grants. The
-//! seccomp filter comes last (`Locked::seal`), once the program has made the threads and mappings it needs.
+//! seccomp filter comes last (`crate::Locked::seal`), once the program has made the threads and mappings it needs.
 
 use std::ffi::CStr;
 use std::os::fd::RawFd;
 
-use crate::landlock::{self, Grants};
-
-/// Proof that `lockdown` ran in this process.
-pub struct Locked {
-    _private: (),
-}
-
-/// Proof that the seccomp filter is installed on every thread.
-pub struct Sealed {
-    _private: (),
-}
+use super::landlock::{self, Grants};
 
 fn rc(r: libc::c_long, what: &str) {
     assert!(r == 0, "{what} failed: {}", std::io::Error::last_os_error());
@@ -182,7 +172,7 @@ fn drop_capabilities(last_cap: u32) {
 
 /// Confines this process to `grants`, keeping exactly the descriptors `kept` (each a target the spawner
 /// placed). Must be called first in main, while the process has one thread, so every thread inherits it.
-pub fn lockdown(kept: &[RawFd], grants: &Grants<'_>) -> Locked {
+pub fn lockdown(kept: &[RawFd], grants: &Grants<'_>) {
     assert!(
         threads() == 1,
         "lockdown runs before the process starts a thread, which would escape Landlock"
@@ -224,15 +214,6 @@ pub fn lockdown(kept: &[RawFd], grants: &Grants<'_>) -> Locked {
         );
     }
     drop_capabilities(last_cap);
-    crate::no_new_privs();
+    super::no_new_privs();
     landlock::restrict(grants);
-    Locked { _private: () }
-}
-
-impl Locked {
-    /// Installs `filter` on every thread; nothing after it leaves the allowlist.
-    pub fn seal(self, filter: &crate::seccomp::Filter) -> Sealed {
-        filter.install();
-        Sealed { _private: () }
-    }
 }
