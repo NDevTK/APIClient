@@ -21,7 +21,7 @@ const SOURCES = [join(NET, 'net_send.c'), join(NET, 'chrome_wire.c'), join(ROOT,
 const CAPTURE = join(ROOT, 'testing', 'wire_capture.mjs');
 const PORT = 48460;
 
-const args = { link: [] };
+const args = { link: [], after: [] };
 for (let i = 2; i < process.argv.length; i += 2) {
   const k = process.argv[i].replace(/^--/, ''), v = process.argv[i + 1];
   if (k === 'link') args.link.push(v); else args[k] = v;
@@ -32,20 +32,22 @@ if (!args.chrome || !args['curl-include'] !== !args['curl-lib']) {
 }
 if (!args['curl-include']) {
   const t = curlImpersonate(objStore(join(ROOT, 'engine')));
-  args['curl-include'] = t.include; args['curl-lib'] = t.lib; args.link.push(...t.libs);
+  // A static archive is searched once, so the libraries it needs follow it on the line.
+  args['curl-include'] = t.include; args['curl-lib'] = t.lib; args.after.push(...t.libs);
 }
 
 function replayBinary() {
   const h = createHash('sha256');
   for (const f of [...SOURCES, join(NET, 'net_send.h'), join(NET, 'chrome_wire.h')]) h.update(f).update(readFileSync(f));
-  h.update(readFileSync(join(ROOT, 'engine', 'host', 'check.h'))).update(args['curl-lib']).update(args.link.join());
+  h.update(readFileSync(join(ROOT, 'engine', 'host', 'check.h'))).update(args['curl-lib']).update(args.link.join())
+    .update(args.after.join());
   const dir = join(ROOT, 'engine', '.work', 'wire-native');
   const bin = join(dir, 'net_send_replay-' + h.digest('hex').slice(0, 16));
   if (!existsSync(bin)) {
     mkdirSync(dir, { recursive: true });
     execFileSync('clang', ['-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-I', NET, '-I', join(ROOT, 'engine', 'host'),
                            '-I', join(ROOT, 'engine', 'qjs'), '-I', args['curl-include'],
-                           ...SOURCES, ...args.link, args['curl-lib'], '-lm', '-lpthread',
+                           ...SOURCES, ...args.link, args['curl-lib'], ...args.after, '-lm', '-lpthread',
                            `-Wl,-rpath,${dirname(args['curl-lib'])}`, '-o', bin + '.tmp'], { stdio: 'inherit' });
     execFileSync('mv', [bin + '.tmp', bin]);
   }
