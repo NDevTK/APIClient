@@ -8103,9 +8103,10 @@ static int engine_orphan_claim_open(void) {
     Flow *fl;
     int i;
 
-    /* A stub's claim is its body's to open: a stub runs nothing and takes no function. */
+    /* A stub's claim is its body's to open: a stub runs nothing and takes no function. A member a sale's pick
+       rebuilt is handed its body by its replay's own take (engine_orphan_seed_taken), never by a route. */
     for (i = 0; (fl = flow_at(i)) != NULL; i++)
-        if (!flow_cold(fl) && fl->orphan_want && JS_IsUndefined(fl->orphan_claim_fn)) return 1;
+        if (!flow_cold(fl) && !fl->rebuilt && fl->orphan_want && JS_IsUndefined(fl->orphan_claim_fn)) return 1;
     return 0;
 }
 
@@ -8250,6 +8251,11 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
 
     for (i = 0; (fl = flow_at(i)) != NULL; i++) {
         if (flow_cold(fl) || !fl->orphan_want || !JS_IsUndefined(fl->orphan_claim_fn)) continue;
+        /* A member a sale's pick rebuilt re-executes the path that minted it, so the take its record names hands
+           it the closure that take handed, at that take (engine_orphan_seed_taken). Handed one here, by a birth or
+           by an earlier take of the same body, it would hold a closure its record did not take and build its call
+           at the step after that earlier take. */
+        if (fl->rebuilt) continue;
         open++;
         /* The claim is for the next member of the chain only: the calls are built in the order they were seeded. */
         DCHECK(fl->orphan_claim_at < fl->orphan_chain_n,
@@ -16392,9 +16398,10 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     flow_seed(f);
     pending_free(ctx, &stand_ins);
     flow_rebuild_end(f);
-    /* A drive's stub waits for its body (flow_release_bulk), which its replay's compile or take hands it: the
-       claim is open again, so the routing latch is too (engine_orphan_claim_open skips a stub's claim). */
-    if (f->orphan_want) g_orphan_claims_closed = 0;
+    /* A drive's stub waits for its body (flow_release_bulk). A sale's stub is handed it by its replay's take at its
+       own seed, so the routing latch stays as it stands (engine_orphan_route skips a rebuilt claimant); a resumed
+       stub's claim is inherited, which its replay's compile hands it, so the latch opens. */
+    if (f->orphan_want && !f->rebuilt) g_orphan_claims_closed = 0;
     if (f->orphan_want && f->rebuilt) g_orphan_waits_rebuilt += f->orphan_chain_n;
 }
 
