@@ -4,6 +4,11 @@
 //! returns with its content codings decoded, as the followed Chromium's network service decodes them (Fetch
 //! §4.7 HTTP-network fetch: a response's body is its bytes after "handle content codings"), its header list as
 //! the server sent it.
+//!
+//! Named residual. Not covered: Chrome's HTTP/1.1 head beyond what HTTP/2 shares (`Host` then
+//! `Connection: keep-alive` first, its own field names in Title-Case and a page's as written), and `priority`
+//! dropped where TLS negotiates HTTP/1.1. Next diff: the HTTP/1.1 head composed from the CfT 155 capture.
+//! Its absence shows as an HTTP/1.1 request whose field names or order differ from Chrome's.
 
 use std::ffi::{CStr, CString, c_char, c_long, c_void};
 use std::ptr::{self, NonNull};
@@ -287,13 +292,23 @@ impl Partition {
         if (get || head) && r.body.is_some() {
             return refuse(format!("a {} request has a body", r.method));
         }
+        // Chrome speaks HTTP/1.1 over cleartext and never asks to upgrade it to HTTP/2; HTTP/2 comes from ALPN over
+        // TLS. The `priority` field is HTTP/2's (net/spdy/spdy_http_utils.cc appends it there), and a bodyless
+        // request other than a POST or PUT carries no Content-Length (Fetch §4.6 HTTP-network-or-cache fetch).
+        // Measured against Chrome for Testing 155.0.8059.84 over cleartext HTTP/1.1 (lane host7, 2026-11-28).
+        let cleartext = r.url.starts_with("http:");
+        let bodyless = r.body.is_none() && r.method != "POST" && r.method != "PUT";
         let Ok(url) = CString::new(r.url.as_str()) else {
             return refuse("the URL holds a NUL byte".to_owned());
         };
         let method = CString::new(r.method.as_str()).expect("a token holds no NUL");
         let mut lines = Vec::with_capacity(r.headers.len() + 3);
         let mut order = Vec::new();
-        for h in &r.headers {
+        for h in r
+            .headers
+            .iter()
+            .filter(|h| !(cleartext && h.name.eq_ignore_ascii_case(b"priority")))
+        {
             if !is_token(&h.name) || !is_header_value(&h.value) {
                 return refuse(format!(
                     "{:?}: {:?} is not a header (Fetch §2.2.2 Headers)",
@@ -336,6 +351,12 @@ impl Partition {
         let mut c = Collect::default();
         let collect: *mut Collect = &mut c;
         self.set_ptr(curl::CURLOPT_URL, url.as_ptr().cast());
+        let version = if cleartext {
+            curl::CURL_HTTP_VERSION_1_1
+        } else {
+            curl::CURL_HTTP_VERSION_2_0
+        };
+        self.set_long(curl::CURLOPT_HTTP_VERSION, version as c_long);
         self.set_ptr(curl::CURLOPT_HTTPHEADER, list.cast());
         // curl-impersonate refuses an empty order; a request with no header field has no order to state.
         let order_ptr = if r.headers.is_empty() {
@@ -354,6 +375,10 @@ impl Partition {
             self.set_long(curl::CURLOPT_HTTPGET, 1);
             self.set_long(curl::CURLOPT_NOBODY, c_long::from(head));
             self.set_ptr(curl::CURLOPT_CUSTOMREQUEST, ptr::null());
+        } else if bodyless {
+            self.set_long(curl::CURLOPT_HTTPGET, 1);
+            self.set_long(curl::CURLOPT_NOBODY, 0);
+            self.set_ptr(curl::CURLOPT_CUSTOMREQUEST, method.as_ptr().cast());
         } else {
             let body = r.body.as_deref().unwrap_or_default();
             self.set_long(curl::CURLOPT_NOBODY, 0);

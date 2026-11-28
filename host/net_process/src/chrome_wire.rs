@@ -73,7 +73,6 @@ pub(crate) fn apply(p: &Partition) {
     // ClientHello: cipher suites, groups (X25519MLKEM768 first, two key shares), signature algorithms with
     // ML-DSA, brotli certificate compression, ALPN h2/http1.1, ALPS on its new codepoint 0x44cd, session
     // tickets, SCT and OCSP status requests, GREASE, and BoringSSL's per-connection extension permutation.
-    p.set_long(CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2_0 as c_long);
     p.set_long(
         CURLOPT_SSLVERSION,
         (CURL_SSLVERSION_TLSv1_2 | CURL_SSLVERSION_MAX_DEFAULT) as c_long,
