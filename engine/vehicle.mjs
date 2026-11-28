@@ -11,7 +11,8 @@
  *     differently and the two runs then take different paths through one document.
  *   node engine/vehicle.mjs --native <bin> --wasm <qjs.js> [--wasm-node <node>] [--cpu <s>] [--jobs <n>]
  *                           --out <dir> <doc>...
- * runs each named document on both hosts under the CPU budget and prints one comparison per document. */
+ * runs each named document on both hosts under the CPU budget and prints one comparison per document;
+ * abiReading and compareAbiRuns compare one document run through the `qjs_*` ABI on both hosts. */
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -213,6 +214,65 @@ export function compareVehicle(doc, nat, veh) {
               : ``);
   }
   return { defect, answered, compared, uncompared, work };
+}
+
+/* One run of a document through the `qjs_*` ABI: the native engine program's `--abi` entry or the native host
+   over the shipped module. `out` is its whole stdout and stderr, `status` and `signal` its termination. The
+   ABI streams a partial `@RESULT` at each census, so the run's answer is the last one, and only a run that
+   exited 0 completed. */
+export function abiReading(out, status, signal, where) {
+  let result = null, quantum = null, cold = null, retired = null;
+  for (const line of out.split("\n")) {
+    if (line.startsWith("@QUANTUM ") && quantum === null) quantum = sliceOf(line.slice(9), where);
+    if (!line.startsWith("@RESULT ")) continue;
+    result = JSON.parse(line.slice(8));
+    if (!result._cold || typeof result._cold !== "object" || !Number.isInteger(result._workRetired))
+      throw new Error(`${where}: a result document carries no \`_cold\` census or no integer \`_workRetired\` — ` +
+                      `solver/result.c composes both into every result, so the composer and this reader disagree`);
+    cold = { census: result._cold, terminal: true };
+    retired = result._workRetired;
+  }
+  const completed = status === 0 && signal === null && result !== null;
+  return { result: completed ? result : null, crash: crashIdentity(out, signal), status, signal, quantum,
+           cold: completed ? cold : null, retired: completed ? retired : null,
+           work: completed ? coldWork(cold, where) : null };
+}
+
+/* The comparison of one document's ABI runs on the native engine program and on the native host, in
+   compareVehicle's shape. The answers are the result document's fields without a leading underscore (the
+   underscored ones are telemetry: times, heap and RAM sizes, digests of the binary); every one is compared
+   when both runs completed. The work rows are compared when both hosts announce one slice. */
+export function compareAbiRuns(doc, nat, veh) {
+  const compared = [], uncompared = [];
+  let defect = null, answered = false;
+  const fail = (s) => { if (defect === null) defect = `${doc}: ${s}`; };
+  const ended = (r) => r.signal ?? `exit ${r.status}`;
+  if (nat.result !== null && veh.result !== null) {
+    answered = true;
+    const keys = Object.keys(nat.result).filter((k) => !k.startsWith("_"));
+    const k = keys.find((n) => JSON.stringify(nat.result[n]) !== JSON.stringify(veh.result[n])) ??
+              Object.keys(veh.result).find((n) => !n.startsWith("_") && !(n in nat.result));
+    if (k !== undefined) fail(`the answers differ; first field: ${k}`);
+    else compared.push(`the ${keys.length} answer field(s) of the result document`);
+    if (nat.quantum !== null && nat.quantum === veh.quantum) {
+      const w = workRows(doc, nat, veh, ["native", "wasm"]);
+      if (w.differing.length)
+        fail(`the two hosts retired different work (native|wasm): ` + w.differing.join(" "));
+      else compared.push(`${w.rows.length + 1} work row(s), the pick digest ${nat.cold.census.pickDigest} among them`);
+    } else uncompared.push(`the work (slices: native ${nat.quantum ?? "no @QUANTUM"}; wasm ${veh.quantum ?? "no @QUANTUM"})`);
+  } else if (nat.crash !== null && veh.crash !== null) {
+    answered = true;
+    if (nat.crash !== veh.crash) fail(`the crashes differ: native ${nat.crash}; wasm ${veh.crash}`);
+    else compared.push(`the crash ${nat.crash}`);
+  } else if (nat.result !== null && veh.crash !== null) {
+    answered = true;
+    fail(`wasm crashed at ${veh.crash} and native completed`);
+  } else if (veh.result !== null && nat.crash !== null) {
+    answered = true;
+    fail(`native crashed at ${nat.crash} and wasm completed`);
+  } else uncompared.push(`the answers (native ${nat.result !== null ? "completed" : "ended " + ended(nat)}; wasm ` +
+                         `${veh.result !== null ? "completed" : "ended " + ended(veh)}, neither with a crash identity)`);
+  return { defect, answered, compared, uncompared, work: `native ${workText(nat)}; wasm ${workText(veh)}` };
 }
 
 /* The node that runs the wasm64 artifact: emsdk's own (its `.emscripten` config's NODE_JS), because the final

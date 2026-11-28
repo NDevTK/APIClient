@@ -19,7 +19,8 @@ import { stampArtifact, readStamp, gateRevision, revisionLines, revisionMoved } 
 import { probeTables } from "./probe_rows.mjs";
 import { abortRecord, crashIdentity } from "./abort_record.mjs";
 import { curDeepTermSplit, neverPickedTermSplit } from "./wfq_gap.mjs";
-import { vehicleReading, compareVehicle, emsdkNode, fixtureDocArgs, JSPI_NODE_FLAGS } from "./vehicle.mjs";
+import { vehicleReading, compareVehicle, abiReading, compareAbiRuns, emsdkNode, fixtureDocArgs,
+         JSPI_NODE_FLAGS } from "./vehicle.mjs";
 import { compareRegimes, comparePressure, compareSlicing } from "./regimeparity.mjs";
 import { lexborSourceId, lexborNativeArchive } from "./lexbor_source.mjs";
 import { objStore, toolIdentity } from "./obj_store.mjs";
@@ -28,7 +29,7 @@ import { spawnBudgeted, BUDGET_NOT_INSTALLED } from "./child_run.mjs";
 import { composerFields, defFields } from "./census_rows.mjs";
 import { NATIVE_HOST_LIBS } from "./native_libs.mjs";
 import { writeReachTable } from "./reach_table.mjs";
-import { buildNativeHost, runNativeHost, HOST_FIXTURE } from "./native_host.mjs";
+import { buildNativeHost, runNativeHost, runNativeEngine, HOST_FIXTURE } from "./native_host.mjs";
 
 /* Source-derived facts. Readers below take contracts from engine/host's own sources (a census's row set from
    its declaration, a tuning constant, a census's reserved key) instead of restating them. Every such fact is
@@ -8613,28 +8614,54 @@ const FINDINGS = [];
 
 /* `native-host`: the native host (the Rust crate host/) linted and compiled, and run once over the
    fixture document HOST_FIXTURE against the production ABI artifact linked above; it prints the engine's result
-   document and ends the build there. A run that exits non-zero or prints no `@RESULT` is a DEFECT of the
-   vehicle's own machinery. */
+   document. A run that exits non-zero or prints no `@RESULT` is a DEFECT of the vehicle's own machinery. The
+   native engine program, in the artifact's regime, then runs the same document through its `--abi` entry, and
+   the vehicle stage compares the two runs' answers and work (engine/vehicle.mjs's compareAbiRuns). */
 if (NATIVE_HOST_MODE) {
   const label = "native host (" + WASM_REGIME + ")";
   const out = join(OUT, "apiclient-host");
-  let stage;
-  if (ABI_LINK.code) stage = skipped(label, "the production ABI link did not link");
+  const doc = "native-host fixture";
+  const stages = [];
+  let hostRun = null;
+  if (ABI_LINK.code) stages.push(onHost(skipped(label, "the production ABI link did not link"), STAGE_HOST.WASM));
   else {
     const linked = buildNativeHost(ROOT, OBJ_STORE, WASM_REGIME === "dev", out);
+    let stage;
     if (!linked.ok) stage = { label, verdict: "FAILED — " + linked.why, code: 1, kind: STAGE_KIND.DEFECT };
     else {
       const r = runNativeHost(out, ABI_WASM, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE);
       process.stdout.write(r.stdout || "");
       process.stderr.write(r.stderr || "");
+      hostRun = abiReading((r.stdout || "") + (r.stderr || ""), r.status, r.signal, label);
       const answered = /^@RESULT /m.test(r.stdout || "");
       stage = r.status === 0 && answered
         ? { label, verdict: "PASS", code: 0, kind: null }
         : { label, verdict: `DEFECT — the host ended with status ${r.status} signal ${r.signal}` +
                             (answered ? "" : " and printed no @RESULT"), code: 1, kind: STAGE_KIND.DEFECT };
     }
+    stages.push(onHost(stage, STAGE_HOST.WASM));
   }
-  report([...STAGES, onHost(stage, STAGE_HOST.WASM)], FINDINGS);
+  const nat = await nativeProgram("none", WASM_REGIME, "none");
+  stages.push(onHost(nat.stage, STAGE_HOST.NATIVE));
+  let natRun = null;
+  if (nat.bin !== null) {
+    const r = await runNativeEngine(nat.bin, HOST_FIXTURE.url, HOST_FIXTURE.html);
+    writeFileSync(join(OUT, "native-host-fixture.native.log"), r.stdout + r.stderr);
+    natRun = abiReading(r.stdout + r.stderr, r.status, r.signal, "the native engine's --abi run");
+  }
+  const pair = `vehicle (${doc})`;
+  if (hostRun === null) stages.push(onHost(skipped(pair, "the native host did not run"), STAGE_HOST.PAIR));
+  else if (natRun === null) stages.push(onHost(skipped(pair, "the native engine program did not link"), STAGE_HOST.PAIR));
+  else {
+    const c = compareAbiRuns(doc, natRun, hostRun);
+    console.log(`[build] ${pair}: compared ${c.compared.join("; ") || "nothing"}` +
+                (c.uncompared.length ? `; not compared: ${c.uncompared.join("; ")}` : ``) + ` — work: ${c.work}`);
+    stages.push(onHost(c.defect !== null ? { label: pair, verdict: `DEFECT — ${c.defect}`, code: 1, kind: STAGE_KIND.DEFECT }
+                       : !c.answered ? { label: pair, verdict: `NOT ASKED — ${c.uncompared.join("; ")}`, code: 1,
+                                         kind: STAGE_KIND.NOT_ASKED }
+                       : { label: pair, verdict: "PASS", code: 0, kind: null }, STAGE_HOST.PAIR));
+  }
+  report([...STAGES, ...stages], FINDINGS);
 }
 
 /* ── THE VERDICT RUN, ON THE HOST THAT CAN MEASURE CPU ────────────────────────────────────────────────────
