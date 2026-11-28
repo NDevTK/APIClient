@@ -79,8 +79,10 @@
    in turns its CSP list's self-origin RECORD into the bytes that cross with it. */
 #include "core/url/origin.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
+#include "solver/c_alloc.h"   /* c_alloc_record: the container is a component record block */
 #include "solver/cow.h"   /* cow_capture_host_state: the CSP list and the referrer policy are per-flow */
 #include "solver/reclaim.h"
+#include "solver/static_guard.h"   /* static_guard_record_share: the state chain every world shares */
 
 /* One state of a container's CSP list, immutable once built: the serialized ENFORCE policies, comma-delimited,
    or NULL for none (owned), and §2.2's list parsed over that text and then the container's report text. Every
@@ -162,10 +164,12 @@ PolicyContainer *policy_container_new(const char *csp_text, const char *csp_repo
                                       const char *referrer_policy, SerializedEmbedderPolicy embedder,
                                       const char *integrity_policy_text)
 {
-    PolicyContainer *p = lexbor_calloc(1, sizeof *p);
+    /* A component record (solver/c_alloc.h): in the native dev build a flow's write that skips the capture of an
+       item faults at its site. */
+    PolicyContainer *p = c_alloc_record(sizeof *p);
     PolicyCspState *st = lexbor_calloc(1, sizeof *st);
 
-    CHECK(p != NULL && st != NULL, "policy container: OOM");
+    CHECK(st != NULL, "policy container: OOM");
     if (csp_text && *csp_text) {
         st->text = reclaim_strdup(csp_text);
         CHECK(st->text != NULL, "policy container: OOM copying a policy");
@@ -338,6 +342,9 @@ void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyC
         csp_list_parse(&st->list, st->text, old_len + add_len, cur->list.self_origin, CSP_DISPOSITION_ENFORCE);
         if (p->csp_report_text)
             csp_list_append(&st->list, p->csp_report_text, strlen(p->csp_report_text), CSP_DISPOSITION_REPORT);
+        /* The chain only grows and every world reads it alike (an append finds an equal state or builds one), so it
+           is shared rather than captured. */
+        static_guard_record_share(&p->csp_states, sizeof p->csp_states);
         st->built_before = p->csp_states;
         p->csp_states = st;
     }
@@ -376,7 +383,7 @@ void policy_container_free(PolicyContainer *p)
        loop. */
     embedder_policy_free(&p->embedder);
     free(p->integrity_policy_text);   /* the parse points at nothing of its own — SRI §3.8's struct is POD */
-    free(p);
+    c_free_record(p);
 }
 
 const char *policy_container_csp(const PolicyContainer *p) { return p ? p->csp->text : NULL; }

@@ -1076,6 +1076,8 @@ static void cow_state_restore(JSContext *ctx, const CowEntry *e, void *blob) {
            two switches away from where it lands. */
         DCHECK(blob != NULL, "a component's state was re-applied before any unapply had recorded one — the "
                              "context switch that parked this flow did not run");
+        if (e->state_kind == COW_STATE_HOST)
+            static_guard_record_open(e->target, e->a_len);   /* the time travel's own write is the latch's door */
         memcpy(e->target, blob, e->a_len);
         break;
     case COW_STATE_HOST_REC: {
@@ -1644,7 +1646,12 @@ void cow_capture_module_eval(JSContext *ctx, void *mod) {
    whatever now occupies them. The flow-private skip is the same generational test every other capture uses. */
 void cow_capture_host_state_at(JSContext *ctx, JSValueConst owner, void *p, size_t n,
                                const char *file, int line) {
-    CowDelta *d = cow_state_ask(COW_STATE_HOST);
+    CowDelta *d;
+
+    /* A latch in a component record is written through this door as a record is through the record capture: it
+       opens the latch's span of the record arena (static_guard.h) for the rest of the step. */
+    if (p != NULL) static_guard_record_open(p, n);
+    d = cow_state_ask(COW_STATE_HOST);
     if (!d) return;
     DCHECKF(p != NULL && n > 0,
             "a component asked to capture no state, at %s:%d — the call site has nothing to isolate",
