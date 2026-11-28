@@ -1,5 +1,5 @@
 //! The facts the egress decision reads off a request's address: its origin's serialization, its host, and
-//! whether authority rides in it. Parsed with rust-url (URL §4.4 basic URL parser).
+//! whether authority rides in it. Parsed with rust-url (URL §4.4 URL parsing, the basic URL parser).
 
 use url::Url;
 
@@ -64,6 +64,10 @@ fn authority_marker(u: &Url) -> Option<&'static str> {
 
 impl EgressUrl {
     /// Parses `href` as an absolute URL, answering the parser's failure as its error.
+    /// Named residual. Not covered: absolute inputs rust-url 2.5.8 parses otherwise than the URL Standard
+    /// (file-scheme hosts and paths, `^` in the path percent-encode set, an opaque path's trailing spaces);
+    /// none changes an http(s) or ws(s) origin. Next diff: url 2.5.9, which fixes the drive-letter hosts and
+    /// `^`, once it has been out two weeks. Its absence shows as zone rows differing in testing/url_rows.mjs.
     pub fn read(href: &str) -> Result<EgressUrl, url::ParseError> {
         let u = Url::parse(href)?;
         Ok(EgressUrl {

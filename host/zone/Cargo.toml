@@ -20,5 +20,9 @@ path = "../../testing/native/egress_answer.rs"
 name = "request_referrer_answer"
 path = "../../testing/native/request_referrer_answer.rs"
 
+[[example]]
+name = "zone_url_rows"
+path = "../../testing/native/zone_url_rows.rs"
+
 [lints]
 workspace = true
