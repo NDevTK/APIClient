@@ -50558,7 +50558,7 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
     tf_wm_partner(horz, "horizontal-tb", "width", "inline-size", &held);
     tf_wm_partner(horz, "horizontal-tb", "height", "block-size", &held);
 
-    /* 4. css-writing-modes-4 §6.4's INLINE-START AND INLINE-END ROWS in the `vertical-rl, sideways-rl` column:
+    /* 4. css-writing-modes-4 §6.4's inline-start and inline-end rows in the `vertical-rl, sideways-rl` column:
        `top`/`bottom` under `ltr` and `bottom`/`top` under `rtl`. The arming pair is `text-orientation`'s
        computed value: `mixed` (§5.1's `Initial:`) on the undeclared element and `upright` on the declared one,
        so the `upright` cells below keep `rtl` with the declaration delivered. */
@@ -50586,7 +50586,7 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
            "passing, which is the one way a count of agreements can shrink without any of them failing",
            held);
 
-    /* 5. AND THE AXIS ENTRY THE LAYOUT TREE ALREADY CALLS, which is the same two dimension rows reached
+    /* 5. And the axis entry the layout tree already calls, which is the same two dimension rows reached
        through the export rather than through a property name — core/layout/flex_item.c, flex_cross_size.c and
        flex_line.c each ask it. css-writing-modes-4 §6.1 "Abstract Dimensions" defines the block axis as "the
        vertical axis in horizontal writing modes and the horizontal axis in vertical writing modes", so the
