@@ -2851,6 +2851,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/strsearch.h"
 #include "fixture/rxsearch.h"
 #include "fixture/tabytes.h"
+#include "fixture/mediasrc.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -3868,6 +3869,7 @@ TF_DOCS[] = {
     { "navrealm", HTML_NAVREALM },
     { "frameorder", HTML_FRAMEORDER },
     { "tabytes", HTML_TABYTES },
+    { "mediasrc", HTML_MEDIASRC },
 #if !APICLIENT_DEV
     { "gapsite", HTML_GAPSITE },
 #endif
@@ -38954,6 +38956,30 @@ TF_UNIT void probes_tabytes(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `mediasrc` document (fixture/mediasrc.h): `loadstart` is queued before attribute mode asks
+   anything, the failed arms (the empty string, a urlRecord that is failure, an unusable resource) each run the
+   dedicated media source failure steps, and a URL that parses and loads reaches `loadedmetadata`. */
+TF_UNIT void probes_mediasrc(const char *js, Probe *tab, int *n) {
+    const char *ls_why = NULL, *er_why = NULL, *md_why = NULL;
+    int ls_tt = 1, er_tt = 1, md_tt = 1;
+
+    fold_row(&ls_tt, &ls_why, emitted_record_has(js, "/api/ms-loadstart", "\"driven\":false"),
+             "NOT REACHED: no `loadstart` listener ran — §4.8.11.5 step 13 queues it in every mode, before "
+             "attribute mode asks anything of `src`");
+    fold_row(&er_tt, &er_why, param_value_is(js, "/api/ms-error", "code", "4"),
+             "no `error` listener read MEDIA_ERR_SRC_NOT_SUPPORTED: the arm where `location.hash.slice(1)` is "
+             "the empty string did not reach attribute mode's failed with attribute step");
+    fold_row(&md_tt, &md_why, emitted_record_has(js, "/api/ms-meta", "\"driven\":false"),
+             "NOT REACHED: no `loadedmetadata` listener ran — the arm where the fragment is a URL that parses "
+             "against the document base URL never reached the media data processing steps");
+    const Probe rows[] = {
+        { "ms-loadstart", ls_tt, "/api/ms-loadstart", SESS_EXPLORE, ls_why },
+        { "ms-error", er_tt, "/api/ms-error", SESS_EXPLORE, er_why },
+        { "ms-meta", md_tt, "/api/ms-meta", SESS_EXPLORE, md_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* Fill `out` with the rows this invocation carries and answer how many. Every row's `ok` is computed by the
    functions above from the same bytes, so the mid-run report and the final one are the same function of
    them. */
@@ -39422,6 +39448,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_msgchaincoop);
     PROBES_DOC(probes_clickhash);
     PROBES_DOC(probes_tabytes);
+    PROBES_DOC(probes_mediasrc);
 #undef PROBES_DOC
     /* EVERY ROW NAMES THE STATEMENT IT IS ABOUT, and the two cold sessions are two answers and not one: they run
        the same document and one is about what a park WROTE while the other is about what a resume REBUILT. */
