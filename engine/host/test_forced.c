@@ -2528,6 +2528,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/rangedelrest.h"
 #include "fixture/openrest.h"
 #include "fixture/opensel.h"
+#include "fixture/tplowner.h"
 #include "fixture/shadowattachrest.h"
 #include "fixture/htmlbytesrest.h"
 #include "fixture/compilestrrest.h"
@@ -3510,6 +3511,7 @@ TF_DOCS[] = {
     { "rangedelrest", HTML_RANGEDELREST },
     { "openrest", HTML_OPENREST },
     { "opensel", HTML_OPENSEL },
+    { "tplowner", HTML_TPLOWNER },
     { "shadowattachrest", HTML_SHADOWATTACHREST },
     { "htmlbytesrest", HTML_HTMLBYTESREST },
     { "compilestrrest", HTML_COMPILESTRREST },
@@ -22945,6 +22947,37 @@ TF_UNIT void probes_opensel(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `tplowner` document (fixture/tplowner.h). template-owner-inert: a created and a parsed template's
+   contents name one inert document, not the page, with no browsing context and no document element, and a
+   template of a document with no browsing context has an owner of its own (HTML §4.12.3). template-owner-no-fetch:
+   the `<img>` in the parsed template's contents was never fetched. */
+TF_UNIT void probes_tplowner(const char *js, Probe *tab, int *n) {
+    const char *why = NULL, *fwhy = NULL;
+    int tt = 1, ft = 1;
+
+    fold_row(&tt, &why, param_value_count(js, "/api/to-owner", "c") > 0,
+             "NOT REACHED: no /api/to-owner record, so the page did not report its templates' owners");
+    fold_row(&tt, &why, param_value_is(js, "/api/to-owner", "c", "1") && param_value_is(js, "/api/to-owner", "p", "1"),
+             "HTML §4.12.3 establish the template contents step 1: a template's contents name the page, not its "
+             "appropriate template contents owner document");
+    fold_row(&tt, &why, param_value_is(js, "/api/to-owner", "s", "1") && param_value_is(js, "/api/to-owner", "b", "1"),
+             "a created and a parsed template of one document do not share its associated inert template document");
+    fold_row(&tt, &why, param_value_is(js, "/api/to-owner", "v", "1") && param_value_is(js, "/api/to-owner", "e", "1"),
+             "the template contents owner has a browsing context or a document element; §4.12.3 creates it empty "
+             "with a null browsing context");
+    fold_row(&tt, &why, param_value_is(js, "/api/to-owner", "n", "1"),
+             "a template of a document with no browsing context shares the page's owner or names its own document");
+    fold_row(&ft, &fwhy, param_value_count(js, "/api/to-owner", "c") > 0,
+             "NOT REACHED: no /api/to-owner record, so the page's script did not run after the template");
+    fold_row(&ft, &fwhy, strstr(js, "\"url\":\"/api/to-inert-img\"") == NULL,
+             "the `<img>` in a template's contents was fetched: its node document has a browsing context");
+    const Probe rows[] = {
+        { "template-owner-inert", tt, "toParsed", SESS_EXPLORE, why },
+        { "template-owner-no-fetch", ft, "toParsed", SESS_EXPLORE, fwhy },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `shadowattachrest` document (fixture/shadowattachrest.h). attachshadow-rests: the attaching
    arm's attachShadow over a declarative shadow root of 100,002 children rests inside the call
    (`sliceOverrunGapWork` under one quantum), and the arm then reads the same root returned and empty, the span
@@ -39182,6 +39215,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_rangedelrest);
     PROBES_DOC(probes_openrest);
     PROBES_DOC(probes_opensel);
+    PROBES_DOC(probes_tplowner);
     PROBES_DOC(probes_shadowattachrest);
     PROBES_DOC(probes_htmlbytesrest);
     PROBES_DOC(probes_compilerest);
