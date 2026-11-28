@@ -1022,9 +1022,9 @@ static char *number_to_parts(const IntlHostRequest *req)
 
 /* ---- time zones ------------------------------------------------------------------------------------------ */
 
-/* §6.5.2 GetAvailableNamedTimeZoneIdentifier ( timeZoneIdentifier )'s [[PrimaryIdentifier]], or NULL, as Chromium
-   answers it: ICU's CLDR canonical ID, where the editors' text (§6.5.1 AvailableNamedTimeZoneIdentifiers) names
-   the IANA primary. Measured in Chrome for Testing 155.0.8059.84 on Linux: Asia/Kolkata resolves to Asia/Calcutta,
+/* ECMA-402 §6.5.2 GetAvailableNamedTimeZoneIdentifier ( timeZoneIdentifier )'s [[PrimaryIdentifier]], or NULL, as
+   Chromium answers it: ICU's CLDR canonical ID, where the editors' text (§6.5.1 AvailableNamedTimeZoneIdentifiers)
+   names the IANA primary. Measured in Chrome for Testing 155.0.8059.84 on Linux: Asia/Kolkata resolves to Asia/Calcutta,
    Europe/Kyiv to Europe/Kiev, EST to America/Panama, and Etc/Universal, Zulu and Etc/GMT0 to UTC. */
 static char *primary_time_zone(const char *tz, size_t len)
 {
@@ -1392,6 +1392,18 @@ static UDateFormat *date_formatter(const IntlHostRequest *req)
     return f;
 }
 
+/* A formatted date's U+202F NARROW NO-BREAK SPACE and U+2009 THIN SPACE as U+0020, as V8's ReplaceUnicodeSpaces
+   rewrites every format and formatToParts result (src/objects/js-date-time-format.cc at the v8_revision Chromium
+   155.0.8059.84's DEPS pins). Measured in Chrome for Testing 155.0.8059.84 on Linux: en-US's { hour: "numeric" }
+   formats 0 as "12 AM" with U+0020, where this data's pattern carries U+202F. */
+static void date_spaces_as_chromium(UChar *u, int32_t n)
+{
+    int32_t i;
+
+    for (i = 0; i < n; i++)
+        if (u[i] == 0x202F || u[i] == 0x2009) u[i] = 0x20;
+}
+
 static char *date_format(const IntlHostRequest *req)
 {
     UDateFormat *f = date_formatter(req);
@@ -1403,6 +1415,7 @@ static char *date_format(const IntlHostRequest *req)
     udat_close(f);
 
     CHECKF(U_SUCCESS(st), "ICU could not format a date: %s", u_errorName(st));
+    date_spaces_as_chromium(out, n);
     s = to_u8(out, n);
     a = answer_string(s);
     free(s);
@@ -1454,6 +1467,7 @@ static char *date_to_parts(const IntlHostRequest *req)
     }
     ufieldpositer_close(it);
     udat_close(f);
+    date_spaces_as_chromium(out, n);
     a = parts_answer(out, n, types);
     return a;
 }
