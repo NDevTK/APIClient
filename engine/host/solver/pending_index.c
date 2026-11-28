@@ -3,6 +3,7 @@
 #include "solver/pending.h"   /* the session's context; this file allocates no realm state of its own */
 #include "check.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "solver/reclaim.h"
@@ -33,6 +34,7 @@ struct PendIndexNode {
     char             *referrer;
     char             *headers;   /* the header list's digest word, or "-" */
     char             *body;      /* the body's digest word, or "-" */
+    char             *occurrence;   /* the occurrence word */
     char             *url;
     uint32_t          hash;
     PendIndexMember **mem;
@@ -182,6 +184,8 @@ static uint32_t pend_hash_pair(const PendRequestKey *k)
     h = pend_hash_bytes("\t", h);
     h = pend_hash_bytes(k->body, h);
     h = pend_hash_bytes("\t", h);
+    h = pend_hash_bytes(k->occurrence, h);
+    h = pend_hash_bytes("\t", h);
     return pend_hash_bytes(k->url, h);
 }
 
@@ -189,12 +193,14 @@ static int pend_node_is(const PendIndexNode *n, uint32_t h, const PendRequestKey
 {
     return n->hash == h && !strcmp(n->method, k->method) && !strcmp(n->mode, k->mode) &&
            !strcmp(n->referrer_policy, k->referrer_policy) && !strcmp(n->referrer, k->referrer) &&
-           !strcmp(n->headers, k->headers) && !strcmp(n->body, k->body) && !strcmp(n->url, k->url);
+           !strcmp(n->headers, k->headers) && !strcmp(n->body, k->body) && !strcmp(n->occurrence, k->occurrence) &&
+           !strcmp(n->url, k->url);
 }
 
 static int pend_key_whole(const PendRequestKey *k)
 {
-    return k && k->method && k->mode && k->referrer_policy && k->referrer && k->headers && k->body && k->url;
+    return k && k->method && k->mode && k->referrer_policy && k->referrer && k->headers && k->body &&
+           k->occurrence && pending_index_occurrence_word_is(k->occurrence) && k->url;
 }
 
 static uint32_t pend_hash_ptr(JSValueConst rec)
@@ -392,8 +398,10 @@ void pending_index_key(JSValueConst rec, const PendRequestKey *k)
         n->referrer = reclaim_strdup(k->referrer);
         n->headers = reclaim_strdup(k->headers);
         n->body = reclaim_strdup(k->body);
+        n->occurrence = reclaim_strdup(k->occurrence);
         n->url = reclaim_strdup(k->url);
-        CHECK(n->method && n->mode && n->referrer_policy && n->referrer && n->headers && n->body && n->url,
+        CHECK(n->method && n->mode && n->referrer_policy && n->referrer && n->headers && n->body &&
+              n->occurrence && n->url,
               "engine: OOM recording an outstanding request's identity");
         n->hash = h;
         b = h & (g_pair_buckets - 1);
@@ -556,6 +564,7 @@ void pending_index_node_key(const PendIndexNode *n, PendRequestKey *k)
     k->referrer = n->referrer;
     k->headers = n->headers;
     k->body = n->body;
+    k->occurrence = n->occurrence;
     k->url = n->url;
 }
 const char *pending_index_node_url(const PendIndexNode *n)
@@ -606,6 +615,33 @@ long pending_index_node_answered(const PendIndexNode *n)
 {
     DCHECK(n != NULL, "a request's answered count was read off no node");
     return n->answered;
+}
+
+int pending_index_occurrence_word_is(const char *w)
+{
+    size_t n = w ? strlen(w) : 0;
+    long long v = 0;
+
+    if (n == 0 || n > PEND_OCCURRENCE_WORD - 2 || (w[0] == '0' && n > 1)) return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (w[i] < '0' || w[i] > '9') return 0;
+        v = v * 10 + (w[i] - '0');
+    }
+    return v <= 0x7fffffffLL;
+}
+
+void pending_index_occurrence_word(int occurrence, char out[PEND_OCCURRENCE_WORD])
+{
+    DCHECKF(occurrence >= 0, "an occurrence word was asked of %d — an occurrence counts from 0", occurrence);
+    snprintf(out, PEND_OCCURRENCE_WORD, "%d", occurrence);
+}
+
+int pending_index_in_node(JSValueConst rec, const PendIndexNode *n)
+{
+    PendIndexMember *m = pend_member(rec);
+
+    DCHECK(n != NULL, "a record's membership was asked of no node");
+    return m != NULL && m->node == n;
 }
 
 PendIndexNode *pending_index_find(const PendRequestKey *k)
@@ -667,6 +703,7 @@ void pending_index_reset(JSContext *ctx)
         free(n->referrer);
         free(n->headers);
         free(n->body);
+        free(n->occurrence);
         free(n->url);
         free(n->mem);
         pend_node_lines_clear(n);

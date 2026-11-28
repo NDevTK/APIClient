@@ -429,13 +429,15 @@ for (;;) {
   let filled = 0;
   for (const line of pending) {
     const t = line.split("\t");
-    if (t.length !== 15 || t.some((x, i) => i !== 1 && i !== 8 && x === ""))
+    if (t.length !== 16 || t.some((x, i) => i !== 1 && i !== 8 && x === ""))
       fail("a pending line is not `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>" +
-           "DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>ADDRESS<TAB>ASKERS<TAB>URL` — qjs_pending " +
-           "joins the fifteen and the reply is delivered against (method, mode, referrer policy, referrer, headers, body, url), " +
+           "DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>" +
+           "ADDRESS<TAB>ASKERS<TAB>URL` — qjs_pending joins the sixteen and the reply is delivered against (method, " +
+           "mode, referrer policy, referrer, headers, body, occurrence, url), " +
            "so a short line makes a token the address. The empty DESTINATION is Fetch §2.2.5's own default and the empty " +
            "REFERRER POLICY is Referrer Policy §3's, and they are the fields that may be empty");
-    const [method, , initiator, provenance, , driven, , mode, referrerPolicy, referrer, headersKey, bodyKey, , , u] = t;
+    const [method, , initiator, provenance, , driven, , mode, referrerPolicy, referrer, headersKey, bodyKey,
+           occurrence, , , u] = t;
     if (driven !== "driven" && driven !== "undriven")
       fail(`a pending line states the drive mark \`${driven}\`, which is neither token solver/engine.h ` +
            "declares — the vocabulary moved under every host that reads it");
@@ -477,8 +479,9 @@ for (;;) {
       emit({ n, at: "reply", method, url: abs, networkError: rep.note });
       /* Whether a failed request left is not known here; the page is the session's own document. */
       M.ccall("qjs_provide", "void", ["number", "number", "number", "number", "number", "number", "number",
-                                      "number", "number", "number", "number", "number"],
-              [cs(method), cs(mode), cs(referrerPolicy), cs(referrer), cs(headersKey), cs(bodyKey), cs(u),
+                                      "number", "number", "number", "number", "number", "number"],
+              [cs(method), cs(mode), cs(referrerPolicy), cs(referrer), cs(headersKey), cs(bodyKey), cs(occurrence),
+               cs(u),
                cs("unknown"), cs("observed"), cs("null"), 0, 0]);
     } else {
       const b = rep.bytes;
@@ -486,8 +489,9 @@ for (;;) {
       M.HEAPU8.set(b, p);
       try {
         M.ccall("qjs_provide", "void", ["number", "number", "number", "number", "number", "number", "number",
-                                        "number", "number", "number", "number", "number"],
-                [cs(method), cs(mode), cs(referrerPolicy), cs(referrer), cs(headersKey), cs(bodyKey), cs(u),
+                                        "number", "number", "number", "number", "number", "number"],
+                [cs(method), cs(mode), cs(referrerPolicy), cs(referrer), cs(headersKey), cs(bodyKey), cs(occurrence),
+                 cs(u),
                  cs("sent"), cs("observed"), cs(JSON.stringify(rep.meta)), p, b.length]);
       } finally { M._free(p); }
       emit({ n, at: "reply", method, url: abs, status: rep.meta.status,

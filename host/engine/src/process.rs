@@ -382,6 +382,7 @@ fn owned(id: &RequestIdentity<'_>) -> [Vec<u8>; IDENTITY] {
         id.referrer.to_vec(),
         id.headers.to_vec(),
         id.body.to_vec(),
+        id.occurrence.to_vec(),
         id.url.to_vec(),
     ]
 }

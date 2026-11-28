@@ -699,14 +699,14 @@ try {
        joined the line after the provenance and is answered the same way and for the same reason. */
     for (const line of (await opener.renderer.getPending()).requests.split('\n').filter(Boolean)) {
       const t = line.split('\t');
-      if (t.length !== 15 || t[0] === '' || t[14] === '')
+      if (t.length !== 16 || t[0] === '' || t[15] === '')
         fail('a pending line is not `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>' +
-             'DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>ADDRESS<TAB>ASKERS<TAB>URL`, and the ' +
-             `reply is delivered against the identity it names: ${line}`);
-      const method = t[0], mode = t[7], referrerPolicy = t[8], referrer = t[9], u = t[14];
+             'DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>' +
+             `ADDRESS<TAB>ASKERS<TAB>URL\`, and the reply is delivered against the identity it names: ${line}`);
+      const method = t[0], mode = t[7], referrerPolicy = t[8], referrer = t[9], u = t[15];
       console.log(`${TAG}   pending: ${method} ${u}`);
       await opener.renderer.provide({
-        method, mode, referrerPolicy, referrer, headers: t[10], requestBody: t[11], url: u,
+        method, mode, referrerPolicy, referrer, headers: t[10], requestBody: t[11], occurrence: t[12], url: u,
         how: 'answered-locally', reach: 'observed',
         reply: JSON.stringify({ status: 200, statusText: 'OK', headers: [],
                                 urlList: [new URL(u, OPENER_ADDR).href], computedType: 'application/json',

@@ -1184,7 +1184,7 @@ async function main() {
      method and URL Standard §4.4 "URL parsing" removes every ASCII tab from an address, so a fetch key always
      holds exactly one and a request key can hold none. */
   /* `id` is a park's identity in the order the engine's entries take it: method, mode, referrer policy,
-     referrer, header list digest word, body digest word, address. */
+     referrer, header list digest word, body digest word, occurrence word, address. */
   const fetchKey = (id) => id.join('\t');
   const isFetchKey = (key) => key.includes('\t');
 
@@ -1382,7 +1382,7 @@ async function main() {
 
   const workFetch = async (e, id, judged, destination, initiator, provenance, pinned, driven, credentials,
                            address, askers, content, send) => {
-    const [method, mode, referrerPolicy, referrer, , , url] = id;
+    const [method, mode, referrerPolicy, referrer, , , , url] = id;
     const abs = new URL(url, e.docUrl).href;
     /* Every answer this function has leaves through one door into the send's owed entry: a method refusal,
        the two shapes of a firing refusal, and the reply. The key is released when a read writes the entry
@@ -2406,16 +2406,17 @@ async function main() {
     }
     const f = line.split('\t');
     if (f[0] === 'fetch') {
-      if (f.length !== 17)
+      if (f.length !== 18)
         throw new Error('the host announced a fetch that is not ' +
                         '`fetch<TAB>METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>' +
-                        'MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>ADDRESS<TAB>ASKERS<TAB>URL<TAB>CONTENT`: ' +
+                        'MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>ASKERS<TAB>URL<TAB>' +
+                        'CONTENT`: ' +
                         `${line} — the bill is ` +
                         'the pending line verbatim and this zone splits it where the engine joined it, so a ' +
                         'short record is the two grammars having parted');
       const [, method, destination, initiator, provenance, pinned, driven, credentials, mode, referrerPolicy,
-             referrer, headersKey, bodyKey, address, askerSet, url, contentField] = f;
-      const id = [method, mode, referrerPolicy, referrer, headersKey, bodyKey, url];
+             referrer, headersKey, bodyKey, occurrence, address, askerSet, url, contentField] = f;
+      const id = [method, mode, referrerPolicy, referrer, headersKey, bodyKey, occurrence, url];
       /* The header list and body the two digest words name (test_forced.c's abi_say_fetches). */
       const content = fetchContent(headersKey, bodyKey, contentField, line);
       /* The asking documents (solver/engine.h's ASKERS), each named once; workFetch judges the line by them. */
@@ -2447,7 +2448,7 @@ async function main() {
       if (e.answered.has(key)) return;
       const send = { controller: new AbortController(), entry: owe(e, key) };
       /* The pending line this send is worked from, verbatim: a refusal answers it (declineRequest). */
-      const judged = f.slice(1, 16).join('\t');
+      const judged = f.slice(1, 17).join('\t');
       track(e, key, workFetch(e, id, judged, destination, initiator, provenance, pinned,
                                                 driven, credentials, address, askers, content, send));
     } else if (f[0] === 'request') {

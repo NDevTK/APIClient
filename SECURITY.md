@@ -286,9 +286,9 @@ fetch skips the browser's own CORS, so `safeFetch` runs Fetch §4.1 "Main fetch"
   builds Fetch §2.2.6's opaque filtered response (`response_new_opaque`, `fetch_reply_type`); for an element (a
   classic script, an image, a stylesheet) the bytes are delivered for that element to consume.
 - The mode is part of the request's identity: the engine keys its pending register on (method, mode, referrer
-  policy, referrer, header list digest, body digest, url) (`PendRequestKey` in `solver/pending_index.h`,
-  `engine_provide`), so a `<script src=u>` and a `fetch(u)` are two requests with two
-  answers. The pending channel carries `same-origin`, `cors`, `no-cors` and `websocket` (`pendingRequest` in
+  policy, referrer, header list digest, body digest, occurrence, url) (`PendRequestKey` in
+  `solver/pending_index.h`, `engine_provide`), so a `<script src=u>` and a `fetch(u)` are two requests with two
+  answers, and so are two outstanding `fetch(u)` calls of one path, which the occurrence tells apart. The pending channel carries `same-origin`, `cors`, `no-cors` and `websocket` (`pendingRequest` in
   `bridge.js` CHECKs it), because its reply returns to the asking page. A `websocket` line is a WebSocket's
   opening handshake (WebSockets §2.2 Opening handshake), judged by the signal table like every request and
   never sent: one every gate admits is declined `blocked-transport:websocket`, since the zone opens no

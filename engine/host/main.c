@@ -1904,11 +1904,12 @@ QJS_EXPORT void qjs_teardown(void)
  * reports no pending fetches while a flow is parked on one that never arrives. */
 
 /* What the trusted zone still owes the frontier, as `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>
-   PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>ADDRESS<TAB>
-   ASKERS<TAB>URL` lines; engine_pending_split is the authority on the grammar. The method, the mode, the referrer
-   pair and the header list's and body's digest words are part of the request's identity (solver/engine.h), so a
-   GET and a POST to one address are two requests; the zone issues each line as it names it and hands (method,
-   mode, referrer policy, referrer, headers, body, url) back to qjs_provide. The destination is Fetch §2.2.5
+   PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>
+   ADDRESS<TAB>ASKERS<TAB>URL` lines; engine_pending_split is the authority on the grammar. The method, the mode, the
+   referrer pair, the header list's and body's digest words and the occurrence are part of the request's identity
+   (solver/engine.h), so a GET and a POST to one address are two requests, and so are two outstanding fetches of
+   one path; the zone issues each line as it names it and hands (method, mode, referrer policy, referrer, headers,
+   body, occurrence, url) back to qjs_provide. The destination is Fetch §2.2.5
    Requests' and travels on this line, so the chokepoint classifies a document's own `<script src>` as well as a
    dynamic `import()`. */
 QJS_EXPORT const char *qjs_pending(void)
@@ -1939,14 +1940,14 @@ QJS_EXPORT const char *qjs_pending_awaits(void)
 /* See qjs_abi.h. The content is read off the park the line is judged as (engine_pending_request). */
 QJS_EXPORT const char *qjs_request(const char *method, const char *mode, const char *referrer_policy,
                                    const char *referrer, const char *headers, const char *body,
-                                   const char *url)
+                                   const char *occurrence, const char *url)
 {
     static char *text;
-    PendRequestKey key = { method, mode, referrer_policy, referrer, headers, body, url };
+    PendRequestKey key = { method, mode, referrer_policy, referrer, headers, body, occurrence, url };
 
     DCHECK(g_begun, "a request's content was asked of an engine that never ran");
     CHECK(method != NULL && mode != NULL && referrer_policy != NULL && referrer != NULL && headers != NULL &&
-          body != NULL && url != NULL, "qjs_request was handed part of a request identity");
+          body != NULL && occurrence != NULL && url != NULL, "qjs_request was handed part of a request identity");
     free(text);
     text = engine_pending_request(g_ctx, &key);
     return text ? text : "null";
@@ -1954,18 +1955,19 @@ QJS_EXPORT const char *qjs_request(const char *method, const char *mode, const c
 
 QJS_EXPORT void qjs_provide(const char *method, const char *mode, const char *referrer_policy,
                             const char *referrer, const char *headers, const char *request_body,
-                            const char *url, const char *how, const char *reach,
+                            const char *occurrence, const char *url, const char *how, const char *reach,
                             const char *reply, const char *body, unsigned body_len)
 {
-    PendRequestKey key = { method, mode, referrer_policy, referrer, headers, request_body, url };
+    PendRequestKey key = { method, mode, referrer_policy, referrer, headers, request_body, occurrence, url };
 
     DCHECK(g_begun, "a reply was provided to an engine that never ran");
     /* The request this answers is its identity, in the order the join emitted it; a zone calling with fewer
        fields lands its URL in another field, which engine_provide's mappings refuse. */
     DCHECK(method != NULL && mode != NULL && referrer_policy != NULL && referrer != NULL && headers != NULL &&
-           request_body != NULL,
+           request_body != NULL && occurrence != NULL,
            "a reply was provided with part of the identity qjs_pending's line states (method, mode, referrer "
-           "policy, referrer, headers, body, url); a host sending less is answering a request it cannot name");
+           "policy, referrer, headers, body, occurrence, url); a host sending less is answering a request it "
+           "cannot name");
     DCHECK(reply != NULL, "a reply was provided with no text at all — a network error is the JSON `null`, "
                           "which is a value the engine's delivery distinguishes from a reply it never got");
     {

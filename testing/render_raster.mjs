@@ -281,7 +281,8 @@ const PROGRAM_DESTINATIONS = new Set(['script', 'style', 'worker', 'sharedworker
 
 /* The fields of solver/engine.h's pending line, in engine_pending_split's order. */
 const PENDING_FIELDS = ['method', 'destination', 'initiator', 'provenance', 'pinned', 'driven', 'credentials',
-                        'mode', 'referrerPolicy', 'referrer', 'headersKey', 'bodyKey', 'address', 'askers', 'url'];
+                        'mode', 'referrerPolicy', 'referrer', 'headersKey', 'bodyKey', 'occurrence', 'address',
+                        'askers', 'url'];
 function splitPending(line) {
   /* Split where the engine joined it. No field can hold a TAB (URL Standard §4.4 URL parsing removes them and
      the rest are tokens), so a line with another field count is a grammar this host does not share, and
@@ -330,9 +331,9 @@ async function serveOne(M, cs, req, docOrigin, log) {
   } catch (e) {
     /* Whether a failed request left is not known here; the page is the session's own document. */
     M.ccall('qjs_provide', 'void', ['number', 'number', 'number', 'number', 'number', 'number', 'number',
-                                    'number', 'number', 'number', 'number', 'number'],
+                                    'number', 'number', 'number', 'number', 'number', 'number'],
             [cs(req.method), cs(req.mode), cs(req.referrerPolicy), cs(req.referrer), cs(req.headersKey),
-             cs(req.bodyKey), cs(req.url), cs('unknown'), cs('observed'), cs('null'), 0, 0]);
+             cs(req.bodyKey), cs(req.occurrence), cs(req.url), cs('unknown'), cs('observed'), cs('null'), 0, 0]);
     log.push({ url: req.url, destination: req.destination, action: 'network-error',
                why: (e && e.message) || String(e) });
     return;
@@ -358,9 +359,9 @@ async function serveOne(M, cs, req, docOrigin, log) {
   const bp = heapAlloc(M, body.length + 1, 'the body of ' + req.url);
   M.HEAPU8.set(body, bp); M.HEAPU8[bp + body.length] = 0;
   M.ccall('qjs_provide', 'void', ['number', 'number', 'number', 'number', 'number', 'number', 'number',
-                                  'number', 'number', 'number', 'number', 'number'],
+                                  'number', 'number', 'number', 'number', 'number', 'number'],
           [cs(req.method), cs(req.mode), cs(req.referrerPolicy), cs(req.referrer), cs(req.headersKey),
-           cs(req.bodyKey), cs(req.url), cs('sent'), cs('observed'), cs(reply), bp, body.length]);
+           cs(req.bodyKey), cs(req.occurrence), cs(req.url), cs('sent'), cs('observed'), cs(reply), bp, body.length]);
   log.push({ url: req.url, destination: req.destination, action: 'provide',
              status: r.status, bytes: body.length });
 }

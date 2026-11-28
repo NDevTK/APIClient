@@ -30,10 +30,10 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_begin", "(i64,i64)"),
     ("qjs_step", "i32()"),
     ("qjs_pending", "i64()"),
-    ("qjs_request", "i64(i64,i64,i64,i64,i64,i64,i64)"),
+    ("qjs_request", "i64(i64,i64,i64,i64,i64,i64,i64,i64)"),
     (
         "qjs_provide",
-        "(i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i32)",
+        "(i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i32)",
     ),
     ("qjs_decline", "(i64,i64)"),
     ("qjs_host_requests", "i64()"),
@@ -122,11 +122,13 @@ pub struct RequestIdentity<'a> {
     pub referrer: &'a [u8],
     pub headers: &'a [u8],
     pub body: &'a [u8],
+    /// The request's occurrence word (solver/pending_index.h's PendRequestKey).
+    pub occurrence: &'a [u8],
     pub url: &'a [u8],
 }
 
 impl RequestIdentity<'_> {
-    fn fields(&self) -> [&[u8]; 7] {
+    fn fields(&self) -> [&[u8]; 8] {
         [
             self.method,
             self.mode,
@@ -134,6 +136,7 @@ impl RequestIdentity<'_> {
             self.referrer,
             self.headers,
             self.body,
+            self.occurrence,
             self.url,
         ]
     }

@@ -77,7 +77,7 @@ pub enum Call {
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
-pub const IDENTITY: usize = 7;
+pub const IDENTITY: usize = 8;
 
 /// What a call is answered with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

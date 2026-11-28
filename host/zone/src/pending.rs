@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 
 use crate::egress_policy::{Body, Bytes, Driven, Pinned, Reach};
 
-/// The fifteen fields of one line, in the engine's order. `line` is the line verbatim, which `qjs_decline`
+/// The sixteen fields of one line, in the engine's order. `line` is the line verbatim, which `qjs_decline`
 /// answers and whose identity fields `qjs_provide` hands back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingLine {
@@ -27,6 +27,9 @@ pub struct PendingLine {
     pub referrer: String,
     pub headers_key: String,
     pub body_key: String,
+    /// The request's occurrence word: two outstanding requests of one path with the other fields equal are two
+    /// requests, told apart by it (solver/pending_index.h's PendRequestKey).
+    pub occurrence: String,
     pub address: Bytes,
     /// The asking documents, by world name.
     pub askers: Vec<String>,
@@ -89,6 +92,14 @@ pub fn is_token(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
+/// solver/pending_index.h's occurrence word: "0", or a decimal numeral with no leading zero below 2^31.
+fn occurrence_word(w: &str) -> bool {
+    !w.is_empty()
+        && w.bytes().all(|b| b.is_ascii_digit())
+        && (w == "0" || !w.starts_with('0'))
+        && w.parse::<i32>().is_ok()
+}
+
 fn digest_word(w: &str) -> bool {
     w == "-"
         || (w.len() == 64
@@ -99,10 +110,10 @@ fn digest_word(w: &str) -> bool {
 impl PendingLine {
     /// One line without its newline, or the clause that refuses it.
     pub fn parse(line: &str) -> Result<PendingLine, String> {
-        let f: Vec<&str> = line.splitn(15, '\t').collect();
-        if f.len() != 15 {
+        let f: Vec<&str> = line.splitn(16, '\t').collect();
+        if f.len() != 16 {
             return Err(format!(
-                "a pending line carries {} fields where the grammar has 15",
+                "a pending line carries {} fields where the grammar has 16",
                 f.len()
             ));
         }
@@ -156,14 +167,17 @@ impl PendingLine {
                 "a pending line's header list or body digest is not a digest word".to_owned(),
             );
         }
-        let address = match f[12] {
+        if !occurrence_word(f[12]) {
+            return bad("occurrence", f[12]);
+        }
+        let address = match f[13] {
             "concrete" => Bytes::Concrete,
             "example" => Bytes::Example,
             v => return bad("address class", v),
         };
-        let askers: Vec<String> = f[13].split(',').map(str::to_owned).collect();
+        let askers: Vec<String> = f[14].split(',').map(str::to_owned).collect();
         if askers.iter().any(String::is_empty) {
-            return bad("asking documents", f[13]);
+            return bad("asking documents", f[14]);
         }
         Ok(PendingLine {
             line: line.to_owned(),
@@ -179,9 +193,10 @@ impl PendingLine {
             referrer: f[9].to_owned(),
             headers_key: f[10].to_owned(),
             body_key: f[11].to_owned(),
+            occurrence: f[12].to_owned(),
             address,
             askers,
-            url: f[14].to_owned(),
+            url: f[15].to_owned(),
         })
     }
 
@@ -324,7 +339,7 @@ mod tests {
     use super::*;
 
     const LINE: &str = "GET\tscript\tparser\tobserved\tunpinned\tundriven\tsame-origin\tno-cors\t\
-                        strict-origin-when-cross-origin\thttps://a.test/\t-\t-\tconcrete\td1\thttps://a.test/x.js";
+                        strict-origin-when-cross-origin\thttps://a.test/\t-\t-\t0\tconcrete\td1\thttps://a.test/x.js";
 
     #[test]
     fn a_line_and_its_refusals() {
@@ -335,6 +350,8 @@ mod tests {
         assert!(PendingLine::parse(&LINE.replace("parser", "script")).is_err());
         assert!(PendingLine::parse(&LINE.replace("no-cors", "nope")).is_err());
         assert!(PendingLine::parse("GET\tscript").is_err());
+        assert_eq!(p.occurrence, "0");
+        assert!(PendingLine::parse(&LINE.replace("\t0\t", "\t01\t")).is_err());
     }
 
     #[test]

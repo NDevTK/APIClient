@@ -95,10 +95,10 @@ QJS_EXPORT const char *qjs_pending_awaits(void);
    with no outstanding park. Valid until the next call. */
 QJS_EXPORT const char *qjs_request(const char *method, const char *mode, const char *referrer_policy,
                                    const char *referrer, const char *headers, const char *body,
-                                   const char *url);
+                                   const char *occurrence, const char *url);
 QJS_EXPORT void qjs_provide(const char *method, const char *mode, const char *referrer_policy,
                             const char *referrer, const char *headers, const char *request_body,
-                            const char *url, const char *how, const char *reach,
+                            const char *occurrence, const char *url, const char *how, const char *reach,
                             const char *reply, const char *body, unsigned body_len);
 /* …AND HOW IT REFUSES ONE, WHICH IS THE OTHER HALF OF PAYING AND NOT A KIND OF FAILURE. `qjs_provide` with the
    JSON `null` is Fetch §5.6 "Fetch methods"' NETWORK ERROR, and that is the honest answer wherever a real

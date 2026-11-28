@@ -4555,7 +4555,7 @@ function engineKey(eng, tree) {
    states it (RFC 9112 §3 Request Line), because the engine's pending register is keyed on both, so a GET and a
    POST to one address cannot collect each other's bodies. */
 async function engineProvide(eng, id, rep, reach) {
-  const [method, mode, referrerPolicy, referrer, headers, requestBody, url] = id;
+  const [method, mode, referrerPolicy, referrer, headers, requestBody, occurrence, url] = id;
   /* A decline may not arrive here: `provide` settles the park, and `reply: "null"` settles it with a network
      error. A decline is delivered through engineDecline, which keeps the flow parked. */
   DCHECK(!(rep && rep.refusal),
@@ -4574,7 +4574,7 @@ async function engineProvide(eng, id, rep, reach) {
      Named residual. Not covered: a network error states `unknown`, because `fetched` folds a refusal made before
      any send with a failure after one. Next diff builds: that fact on safeFetch's `network` refusal, stated here
      as `sent` or `answered-locally`. Absence shows as: every network error's record stating `unknown`. */
-  await eng.r.renderer.provide({ method, mode, referrerPolicy, referrer, headers, requestBody, url,
+  await eng.r.renderer.provide({ method, mode, referrerPolicy, referrer, headers, requestBody, occurrence, url,
                                  how: rep === null ? "unknown" : "sent", reach,
                                  reply: JSON.stringify(rep === null ? null : rep.meta),
                                  body: rep === null ? null : rep.bytes });
@@ -4762,7 +4762,7 @@ function pendingRequest(line) {
      the caller checks each names a document of the asking instance. */
   return { method: f[0], destination: f[1], initiator: f[2], provenance: f[3], pinned: f[4], driven: f[5],
            credentials: f[6], mode: f[7], referrerPolicy: f[8], referrer: f[9], headersKey: f[10], bodyKey: f[11],
-           address: f[12], askers: f[13].split(","), url: f[14] };
+           occurrence: f[12], address: f[13], askers: f[14].split(","), url: f[15] };
 }
 /* Referrer Policy §3 "Referrer Policies", the empty string included. */
 const _REFERRER_POLICIES = ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin",
@@ -4782,23 +4782,26 @@ const PENDING_TOKENS = Object.freeze([
   [7, "mode", ["same-origin", "cors", "no-cors", "websocket"]],
   [8, "referrer policy", _REFERRER_POLICIES],
   /* core/fetch/fetch.h's address class; an address with no bytes is never listed. */
-  [12, "address class", ["concrete", "example"]]]);
+  [13, "address class", ["concrete", "example"]]]);
 /* A key digest word of the line (solver/pending_index.h): "-" for an empty header list or a null body, else a
    SHA-256 in lowercase hex. */
 const _PENDING_DIGEST_WORD = /^(?:-|[0-9a-f]{64})$/;
 /* The line's shape, or what breaks it, worded to follow "whose". */
 function pendingLineRefusal(f) {
-  if (!(f.length === 15 && f[0] !== "" && f[7] !== "" && f[9] !== "" && f[13] !== "" && f[14] !== ""))
+  if (!(f.length === 16 && f[0] !== "" && f[7] !== "" && f[9] !== "" && f[14] !== "" && f[15] !== ""))
     return "fields are not METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>" +
-           "CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>ADDRESS<TAB>ASKERS<TAB>URL";
+           "CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>" +
+           "ASKERS<TAB>URL";
+  if (!/^(?:0|[1-9][0-9]{0,9})$/.test(f[12]) || Number(f[12]) > 0x7fffffff)
+    return "occurrence `" + f[12] + "` is not a decimal index";
   for (const k of [10, 11])
     if (!_PENDING_DIGEST_WORD.test(f[k])) return (k === 10 ? "header list" : "body") + " digest word `" + f[k] + "` is neither - nor a SHA-256 in hex";
   for (const [k, name, words] of PENDING_TOKENS)
     if (words.indexOf(f[k]) < 0) return name + " `" + f[k] + "` is none of " + words.join(", ");
   if (f[9] !== "no-referrer" && !URL.canParse(f[9])) return "referrer `" + f[9] + "` is neither no-referrer nor a URL";
-  const askers = f[13].split(",");
+  const askers = f[14].split(",");
   if (!askers.every((a, n) => a !== "" && askers.indexOf(a) === n))
-    return "asker set `" + f[13] + "` is not a comma-joined set of document names";
+    return "asker set `" + f[14] + "` is not a comma-joined set of document names";
   return null;
 }
 /* The door every send is issued through without waiting: the engine runs on while the wire answers, and the
@@ -4938,10 +4941,11 @@ async function engineDeliverStreamRecord(eng, rec, last) {
            (h.type === "basic" || h.type === "cors"),
            "a streamed send's head is missing or short of a field — safeFetch's `onHead` states status, status " +
            "message, header map, URL list and a basic or cors type before it reads the body");
-    const [method, mode, referrerPolicy, referrer, headers, requestBody, url] = rec.pair;
+    const [method, mode, referrerPolicy, referrer, headers, requestBody, occurrence, url] = rec.pair;
     DCHECK(typeof rec.reach === "string",
            "a streamed head is being provided with no reach for its asking documents");
-    await eng.r.renderer.provide({ method, mode, referrerPolicy, referrer, headers, requestBody, url, how: "sent",
+    await eng.r.renderer.provide({ method, mode, referrerPolicy, referrer, headers, requestBody, occurrence, url,
+                                   how: "sent",
                                    reach: rec.reach,
                                    reply: JSON.stringify({ status: h.status, statusText: h.statusText,
                                                            headers: Object.entries(h.headers),
@@ -5010,9 +5014,9 @@ async function engineIssueLines(eng, requests, awaited) {
     /* A refused line retires the instance; nothing more of this list is issued. */
     if (typeof req === "string") { engineRefuse(eng, req); return; }
     const { method, destination, provenance, pinned, driven, credentials, mode, referrerPolicy, referrer, address,
-            headersKey, bodyKey, askers, url } = req;
+            headersKey, bodyKey, occurrence, askers, url } = req;
     /* The identity the answer is delivered under, in the order every renderer method takes it. */
-    const id = [method, mode, referrerPolicy, referrer, headersKey, bodyKey, url];
+    const id = [method, mode, referrerPolicy, referrer, headersKey, bodyKey, occurrence, url];
     /* The ask is counted at the call, before the gate, so the census separates a request nobody made from one
        the gate refused: `declined: {}` beside a nonzero `asked` says the policy refused nothing (an empty
        surface is then about the driving), while `asked: 0` says this loop never ran. */
@@ -5265,10 +5269,10 @@ function requestBodyOf(q) {
   return { body: bytes, bodyClass: q.bodyClass };
 }
 async function pendingRequestContent(eng, id) {
-  const [method, mode, referrerPolicy, referrer, headers, requestBody, url] = id;
+  const [method, mode, referrerPolicy, referrer, headers, requestBody, occurrence, url] = id;
   if (headers === "-" && requestBody === "-") return { headers: [], body: null, bodyClass: "none" };
   const text = (await eng.r.renderer.getRequest({ method, mode, referrerPolicy, referrer, headers, requestBody,
-                                                  url })).request;
+                                                  occurrence, url })).request;
   let q;
   try { q = JSON.parse(text); } catch (_) { q = undefined; }
   const head = "content.mojom.Renderer.GetRequest answered " + method + " " + url + " with ";

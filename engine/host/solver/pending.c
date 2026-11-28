@@ -1014,9 +1014,9 @@ static void pend_index_sync(JSValueConst e, int field)
 
     /* The header list and the body are in the key by their digests, read at the keying write below, so the
        park writes both before the address and the method. */
-    DCHECK((field != PEND_HEADERS && field != PEND_BODY) || !pending_index_keyed(e),
-           "a request's header list or body was written after the outstanding set was keyed on it — the key "
-           "holds their digests, so the host would be shown one request and handed another's content");
+    DCHECK((field != PEND_HEADERS && field != PEND_BODY && field != PEND_OCCURRENCE) || !pending_index_keyed(e),
+           "a request's header list, body or occurrence was written after the outstanding set was keyed on it — "
+           "the key holds them, so the host would be shown one request and handed another's content");
     if (field != PEND_URL && field != PEND_METHOD && field != PEND_MODE && field != PEND_REFERRER_POLICY &&
         field != PEND_REFERRER && field != PEND_HAVE_VALUE && field != PEND_DECLINED) return;
     if (!pending_index_tracked(e)) return;   /* answered, refused, synchronous, or dropped by every register */
@@ -1094,11 +1094,16 @@ static void pend_index_sync(JSValueConst e, int field)
         JSValue dv = pending_get(e, PEND_MODE);
         JSValue pv = pending_get(e, PEND_REFERRER_POLICY), rv = pending_get(e, PEND_REFERRER);
         PendRequestKey k;
-        char hw[PEND_DIGEST_WORD], bw[PEND_DIGEST_WORD];
+        char hw[PEND_DIGEST_WORD], bw[PEND_DIGEST_WORD], ow[PEND_OCCURRENCE_WORD];
+        int occurrence = (int)pending_get_int(e, PEND_OCCURRENCE);
         DCHECK(JS_IsString(dv) && JS_IsString(pv) && JS_IsString(rv),
                "a request's METHOD and ADDRESS were written with no MODE, REFERRER POLICY or REFERRER on the "
                "record — the outstanding set is keyed on all five because two requests differing in any of "
                "them are two requests, and pending_park_request writes the other three before the pair");
+        DCHECKF(occurrence >= 0,
+                "a request's METHOD and ADDRESS were written with the occurrence %d — pending_park_request "
+                "states it before the pair, and two outstanding requests of one path are two members only "
+                "under two occurrences", occurrence);
         k.url = JS_ToCString(pend_ctx(), uv);
         k.method = JS_ToCString(pend_ctx(), mv);
         k.mode = JS_IsString(dv) ? JS_ToCString(pend_ctx(), dv) : NULL;
@@ -1107,8 +1112,10 @@ static void pend_index_sync(JSValueConst e, int field)
         CHECK(k.url && k.method && k.mode && k.referrer_policy && k.referrer,
               "engine: OOM naming an outstanding request");
         pending_request_digests(e, hw, bw);
+        pending_index_occurrence_word(occurrence, ow);
         k.headers = hw;
         k.body = bw;
+        k.occurrence = ow;
         pending_index_key(e, &k);
         JS_FreeCString(pend_ctx(), k.referrer);
         JS_FreeCString(pend_ctx(), k.referrer_policy);

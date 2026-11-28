@@ -507,8 +507,9 @@
           { name: "requests", type: "string",
             why: "the REQUESTS flows are parked on — one " +
                  "`METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>" +
-                 "REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>ADDRESS<TAB>ASKERS<TAB>URL` line each (HEADERS " +
-                 "and BODY the digest words of the request's header list and body, ASKERS the comma-joined " +
+                 "REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>ASKERS<TAB>URL` line " +
+                 "each (HEADERS and BODY the digest words of the request's header list and body, OCCURRENCE its " +
+                 "occurrence word, ASKERS the comma-joined " +
                  "names of the documents whose parks it folds, which this zone judges it by), " +
                  "newline-joined, \"\" for none, deduped by the PAIR. The field was `urls` and the list was addresses alone, which is a " +
                  "request named by half of itself: a page that issues a GET and a POST to one address parks " +
@@ -565,6 +566,7 @@
           { name: "referrer", type: "string", retained: false, why: "the line's referrer" },
           { name: "headers", type: "string", retained: false, why: "the line's header list digest word" },
           { name: "requestBody", type: "string", retained: false, why: "the line's body digest word" },
+          { name: "occurrence", type: "string", retained: false, why: "the line's occurrence word" },
           { name: "url", type: "string", retained: false, why: "the line's address" }],
         reply: [
           { name: "request", type: "string",
@@ -598,6 +600,9 @@
           { name: "requestBody", type: "string", retained: false,
             why: "the digest word of the request's body as GetPending named it, part of the same key: two " +
                  "bodies to one address are two requests" },
+          { name: "occurrence", type: "string", retained: false,
+            why: "the request's occurrence word as GetPending named it, part of the same key: two outstanding " +
+                 "fetches of one path are two requests (solver/pending_index.h's PendRequestKey)" },
           { name: "url", type: "string", retained: false,
             why: "the TARGET half of the same request, matched with the method against what a flow parked on " +
                  "— the engine's own qjs_provide DFAILs on a pair nothing is parked on, which is what an " +

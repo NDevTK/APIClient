@@ -211,8 +211,8 @@ async function drive(gluePath, html, steps) {
     code = step;
     for (const line of str('qjs_pending').split('\n').filter(Boolean)) {
       const t = line.split('\t');
-      if (t.length !== 15) fail('a pending line is not the ABI\'s fifteen tab-separated fields: ' + line);
-      if (!seen.has(t[14])) seen.set(t[14], t[0]);
+      if (t.length !== 16) fail('a pending line is not the ABI\'s sixteen tab-separated fields: ' + line);
+      if (!seen.has(t[15])) seen.set(t[15], t[0]);
     }
     if (step === 0) break;
   }

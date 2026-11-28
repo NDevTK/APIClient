@@ -73,11 +73,16 @@ void pending_index_ref(JSValueConst rec);
 void pending_index_unref(JSValueConst rec);
 
 /* A request's identity in the outstanding set: Fetch §2.2.5's method, mode, referrer policy, referrer, header
-   list, body and URL, in the spellings the pending line carries. Two requests that differ in any of them are
-   two requests: Fetch §4.1 "Main fetch" answers two modes differently, two referrers are two `Referer`
-   headers, and two header lists or two bodies are two messages to the server. `headers` and `body` are
+   list, body and URL, in the spellings the pending line carries, and its occurrence. Two requests that differ in
+   any of them are two requests: Fetch §4.1 "Main fetch" answers two modes differently, two referrers are two
+   `Referer` headers, and two header lists or two bodies are two messages to the server. `headers` and `body` are
    pending_request_digest's words: "-" for an empty header list or a null body, else the lowercase hex SHA-256
-   of the list's `name:value\n` lines in order, or of the body's bytes. BORROWED. */
+   of the list's `name:value\n` lines in order, or of the body's bytes.
+   `occurrence` is a decimal word (pending_index_occurrence_word_is): the lowest index no other outstanding
+   request of the same seven fields on the asking flow's register holds (engine.c's pending_park_request). Each
+   `fetch()` is its own request (Fetch §5.6 "Fetch methods" runs §4.1 "Fetching" per call), so two outstanding
+   on one path are two members of the set; one record shared by a fork's arms is one, and two worlds' requests
+   at one occurrence share a send. BORROWED. */
 typedef struct PendRequestKey {
     const char *method;
     const char *mode;
@@ -85,10 +90,19 @@ typedef struct PendRequestKey {
     const char *referrer;
     const char *headers;
     const char *body;
+    const char *occurrence;
     const char *url;
 } PendRequestKey;
 /* The width of a digest word: 64 hex digits and the terminator. */
 #define PEND_DIGEST_WORD 65
+/* The width of an occurrence word: a non-negative int32 in decimal and the terminator. */
+#define PEND_OCCURRENCE_WORD 12
+/* Whether `w` is an occurrence word: "0", or a decimal numeral with no leading zero below 2^31. */
+int pending_index_occurrence_word_is(const char *w);
+/* `occurrence` as its word, into `out` (PEND_OCCURRENCE_WORD bytes). */
+void pending_index_occurrence_word(int occurrence, char out[PEND_OCCURRENCE_WORD]);
+/* Whether the keyed record `rec` is a member of `n`. */
+int pending_index_in_node(JSValueConst rec, const PendIndexNode *n);
 
 /* THIS RECORD IS NOW A COMPLETE OUTSTANDING REQUEST — key it under its PendRequestKey. The strings are COPIED:
    the node outlives every record that named it (see `answered` below), so it cannot borrow a register's

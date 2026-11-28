@@ -558,6 +558,58 @@ static void decline_log_take(JSContext *ctx, Flow *f, JSValueConst e, JSValueCon
     JS_FreeCString(ctx, why);
 }
 
+/* The occurrence the park `e` on `f`, about to state the address `url` and the method `method`, is keyed at
+   (solver/pending_index.h's PendRequestKey): the lowest index at which no other outstanding record of `f`'s
+   register is keyed under the same request. Each `fetch()` runs Fetch §4.1 "Fetching" anew (Fetch §5.6 "Fetch
+   methods"), so two outstanding requests of one path are two members of the set, while a fork's arms, which
+   share one record, and two worlds asking at one occurrence share one send.
+   Named residual. Not covered: a keyed request that no register of its path names any more (its flow sold or
+   its fetch aborted) still holds its occurrence, so a later request of that path at the same occurrence shares
+   its send. Next diff builds: the asking path on the member, so a node admits a record of a path only beside
+   members of other paths. Absence shows as: a page that aborts a fetch and asks the same request again reaches
+   the server once where Chrome sends twice. */
+static int park_occurrence(JSContext *ctx, Flow *f, JSValueConst e, const char *method, const char *url)
+{
+    JSValue mv = pending_get(e, PEND_MODE), pv = pending_get(e, PEND_REFERRER_POLICY);
+    JSValue rv = pending_get(e, PEND_REFERRER);
+    char hw[PEND_DIGEST_WORD], bw[PEND_DIGEST_WORD], ow[PEND_OCCURRENCE_WORD];
+    PendRequestKey k;
+    int occurrence = 0, n = pending_count(f->pending);
+
+    DCHECK(JS_IsString(mv) && JS_IsString(pv) && JS_IsString(rv),
+           "a park's occurrence was asked before its mode, referrer policy and referrer were written");
+    k.method = method;
+    k.url = url;
+    k.mode = JS_ToCString(ctx, mv);
+    k.referrer_policy = JS_ToCString(ctx, pv);
+    k.referrer = JS_ToCString(ctx, rv);
+    CHECK(k.mode != NULL && k.referrer_policy != NULL && k.referrer != NULL,
+          "engine: OOM reading a park's request identity");
+    pending_request_digests(e, hw, bw);
+    k.headers = hw;
+    k.body = bw;
+    k.occurrence = ow;
+    for (;; occurrence++) {
+        PendIndexNode *node;
+        int held = 0;
+
+        pending_index_occurrence_word(occurrence, ow);
+        node = pending_index_find(&k);
+        for (int i = 0; node && !held && i < n; i++) {
+            JSValue other = pending_entry(f->pending, i);
+
+            held = pending_index_in_node(other, node);
+            JS_FreeValue(ctx, other);
+        }
+        if (!held) break;
+    }
+    JS_FreeCString(ctx, k.mode);
+    JS_FreeCString(ctx, k.referrer_policy);
+    JS_FreeCString(ctx, k.referrer);
+    JS_FreeValue(ctx, mv); JS_FreeValue(ctx, pv); JS_FreeValue(ctx, rv);
+    return occurrence;
+}
+
 static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const FetchRequest *req)
 {
     JSValue reply = JS_UNDEFINED;
@@ -723,6 +775,9 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
     if (req->body) pending_set_bytes(e, PEND_BODY, req->body, req->body_len);
     pending_set_int(e, PEND_BODY_CLASS, (int)req->body_class);
     recorded = reply_trail_recorded(ctx, f, e, req->method, use_url);
+    /* The occurrence completes the identity before the pair keys it; a park its path's record answers is never
+       keyed and states none. */
+    if (!recorded) pending_set_int(e, PEND_OCCURRENCE, park_occurrence(ctx, f, e, req->method, use_url));
     pending_set(e, PEND_URL, JS_NewString(ctx, use_url));
     pending_set(e, PEND_METHOD, JS_NewString(ctx, req->method));
     /* Named residual. Not covered: the method's class reaches no host — the pending line carries no class word
@@ -4860,8 +4915,8 @@ static int pend_line_absorbs(const PendLineFold *judged, const char *askers, JSV
    outstanding requests and not every register entry of every flow, and the identity's strings are the
    node's own copies, parsed once at the park. The buffer is this function's, valid until the next call. Each
    line is `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>
-   REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>ADDRESS<TAB>ASKERS<TAB>URL`, HEADERS and BODY being the key's
-   digest words and ASKERS the comma-joined names of the documents whose parks the line folds
+   REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>ASKERS<TAB>URL`, HEADERS and BODY
+   being the key's digest words, OCCURRENCE its occurrence word, and ASKERS the comma-joined names of the documents whose parks the line folds
    (engine_asker_name), each once. `awaits` selects the requests awaited from an earlier session's send
    (pending_index_node_awaited) instead of those to be sent; the two lists partition the keyed records. */
 typedef struct { char *join, *askers; size_t cap, acap; } PendJoin;
@@ -4943,13 +4998,13 @@ static const char *pending_join(PendJoin *pj, bool awaits) {
         {
             size_t at = n_out;
             const char *ini = fold.parser ? PENDING_INITIATOR_PARSER : PENDING_INITIATOR_SCRIPT;
-            const char *f[14];
+            const char *f[15];
             f[0] = m; f[1] = NULL; f[2] = ini; f[3] = engine_provenance_token(fold.prov);
             f[4] = engine_pinned_token(fold.pinned); f[5] = engine_driven_token(fold.driven);
             f[6] = fetch_credentials_token(fold.cred); f[7] = o; f[8] = rp; f[9] = r;
-            f[10] = nk.headers; f[11] = nk.body;
-            f[12] = fetch_address_token(fold.address); f[13] = pj->askers;
-            for (int k = 0; k < 14; k++) {
+            f[10] = nk.headers; f[11] = nk.body; f[12] = nk.occurrence;
+            f[13] = fetch_address_token(fold.address); f[14] = pj->askers;
+            for (int k = 0; k < 15; k++) {
                 if (k == 1) join_put(&pj->join, &n_out, &pj->cap, fold.dst, fold.dl);
                 else        join_put(&pj->join, &n_out, &pj->cap, f[k], strlen(f[k]));
                 join_put(&pj->join, &n_out, &pj->cap, "\t", 1);
@@ -4991,14 +5046,14 @@ void engine_pending_split(char *line, const char **method, const char **destinat
                           const char **provenance, const char **pinned, const char **driven,
                           const char **credentials, const char **mode, const char **referrer_policy,
                           const char **referrer, const char **headers, const char **body,
-                          const char **address, const char **askers, const char **url) {
+                          const char **occurrence, const char **address, const char **askers, const char **url) {
     const char **field[] = { method, destination, initiator, provenance, pinned, driven, credentials, mode,
-                             referrer_policy, referrer, headers, body, address, askers, url };
+                             referrer_policy, referrer, headers, body, occurrence, address, askers, url };
     enum { NFIELDS = sizeof field / sizeof field[0] };
     char *at = line;
 
     DCHECK(line && method && destination && initiator && provenance && pinned && driven && credentials && mode &&
-           referrer_policy && referrer && headers && body && address && askers && url,
+           referrer_policy && referrer && headers && body && occurrence && address && askers && url,
            "a pending line was split with nowhere to put its fields");
     /* A CHECK per TAB, not a DCHECK: release has no defined answer, because the fields key the delivery and
        decide what fires, and a line not in this engine's grammar would decide them from the wrong field. A URL
@@ -5008,7 +5063,8 @@ void engine_pending_split(char *line, const char **method, const char **destinat
         CHECKF(tab != NULL,
                "engine: a host split a pending line carrying %d TABs where engine_pending_fetches writes %d "
                "(`METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>"
-               "MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>ADDRESS<TAB>ASKERS<TAB>URL`) — the host is "
+               "MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>ASKERS<TAB>URL`) "
+               "— the host is "
                "reading another grammar, "
                "and field %d would be decided from the wrong bytes", k, NFIELDS - 1, k + 1);
         *tab = 0;
@@ -5030,6 +5086,9 @@ void engine_pending_split(char *line, const char **method, const char **destinat
     DCHECK(pend_digest_word_is(*headers) && pend_digest_word_is(*body),
            "a pending line's HEADERS or BODY is not a key digest word — the join writes \"-\" or a SHA-256 in "
            "hex, and the host hands both back as part of the identity a reply is delivered under");
+    DCHECK(pending_index_occurrence_word_is(*occurrence),
+           "a pending line's OCCURRENCE is not an occurrence word — the join writes a decimal index, and the host "
+           "hands it back as part of the identity a reply is delivered under");
     DCHECK(!strcmp(*address, fetch_address_token(FETCH_ADDRESS_CONCRETE)) ||
            !strcmp(*address, fetch_address_token(FETCH_ADDRESS_EXAMPLE)),
            "a pending line's address class is neither `concrete` nor `example` — only an address this run has "
@@ -5194,9 +5253,12 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
            "operands are shifted by one");
     /* The mode the line stated, handed back; the mapping is fatal on a word Fetch §2.2.5 does not define. */
     DCHECK(mode != NULL && referrer_policy != NULL && referrer != NULL && key->headers != NULL &&
-           key->body != NULL,
-           "a reply was provided with no MODE, REFERRER POLICY, REFERRER, HEADERS or BODY — the reply seam is "
-           "keyed on every identity field the pending line states");
+           key->body != NULL && key->occurrence != NULL,
+           "a reply was provided with no MODE, REFERRER POLICY, REFERRER, HEADERS, BODY or OCCURRENCE — the reply "
+           "seam is keyed on every identity field the pending line states");
+    DCHECK(pending_index_occurrence_word_is(key->occurrence),
+           "a reply was provided with an OCCURRENCE that is not an occurrence word — the host's operands are "
+           "shifted");
     (void)fetch_mode_of_token(mode);
     /* One lookup in the frontier's outstanding set (solver/pending_index.h) rather than a walk of every flow's
        register: the walked set does not shrink (a flow keeps an answered entry until it delivers, and @S
@@ -5507,7 +5569,7 @@ char *engine_pending_request(JSContext *ctx, const PendRequestKey *key) {
  * written here. Every flow parked on a refused record is askable again, or its fork would never be taken. */
 int engine_decline(JSContext *ctx, const char *line, const char *reason) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers, *body, *address, *askers;
+    const char *referrer_policy, *referrer, *headers, *body, *occurrence, *address, *askers;
     char *one;
     PendRequestKey key;
     PendLineFold judged;
@@ -5529,12 +5591,12 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
     one = strdup(line);
     CHECK(one != NULL, "engine: OOM reading a refused line");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers, &body, &address, &askers, &url);
+                         &mode, &referrer_policy, &referrer, &headers, &body, &occurrence, &address, &askers, &url);
     DCHECK(method_is_token(method),
            "a refusal names a method that is not a token (Fetch §2.2.1, RFC 9110 §5.6.2) — the host's operands are "
            "shifted by one");
     (void)fetch_mode_of_token(mode);
-    key = (PendRequestKey){ method, mode, referrer_policy, referrer, headers, body, url };
+    key = (PendRequestKey){ method, mode, referrer_policy, referrer, headers, body, occurrence, url };
     pend_line_fold_of_line(&judged, destination, initiator, provenance, pinned, driven, credentials, address);
     node = pending_index_find(&key);
     matched = node ? pending_index_node_count(node) : 0;

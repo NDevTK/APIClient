@@ -75,7 +75,8 @@ fn identity(id: &[Vec<u8>; IDENTITY]) -> RequestIdentity<'_> {
         referrer: &id[3],
         headers: &id[4],
         body: &id[5],
-        url: &id[6],
+        occurrence: &id[6],
+        url: &id[7],
     }
 }
 

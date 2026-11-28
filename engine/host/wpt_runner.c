@@ -449,7 +449,7 @@ typedef struct {
     char    *mode;             /* Fetch §2.2.5's request mode, the line's own word */
     char    *referrer_policy;  /* …and the line's referrer policy, referrer and digest words, the rest of the key */
     char    *referrer;
-    char    *headers_key, *body_key;
+    char    *headers_key, *body_key, *occurrence;
     char    *authority;        /* which pool this request draws its connection from */
     uint64_t conn;             /* the connection carrying it; 0 before it has one */
     int      reused;           /* it was put on an already-open connection; see §9.3.1 Retrying Requests */
@@ -501,7 +501,8 @@ static bool wpt_request_asked(const PendRequestKey *k)
             !strcmp(g_inflight[i].method, method) && !strcmp(g_inflight[i].mode, mode) &&
             !strcmp(g_inflight[i].referrer_policy, referrer_policy) &&
             !strcmp(g_inflight[i].referrer, referrer) && !strcmp(g_inflight[i].headers_key, k->headers) &&
-            !strcmp(g_inflight[i].body_key, k->body) && !strcmp(g_inflight[i].url, url)) return true;
+            !strcmp(g_inflight[i].body_key, k->body) && !strcmp(g_inflight[i].occurrence, k->occurrence) &&
+            !strcmp(g_inflight[i].url, url)) return true;
     return false;
 }
 
@@ -613,10 +614,10 @@ static void wpt_request_attach(WptRequest *r, int force_new)
 
 /* Begin one request against the corpus server and return, whatever stage it reaches. The socket is non-blocking
    from before the connect, so no stage below can hold this thread. */
-/* `headers_key` and `body_key` are a network park's digest words off its pending line, NULL for a request
-   answered by id. */
+/* `headers_key`, `body_key` and `occurrence` are a network park's digest and occurrence words off its pending
+   line, NULL for a request answered by id. */
 static uint64_t wpt_request_begin(const FetchRequest *req, int deliver, uint32_t id, const char *headers_key,
-                                  const char *body_key)
+                                  const char *body_key, const char *occurrence)
 {
     UrlRecord base, rec;
     char *path = NULL, *authority = NULL;
@@ -639,7 +640,9 @@ static uint64_t wpt_request_begin(const FetchRequest *req, int deliver, uint32_t
     r->referrer = strdup(req->referrer ? req->referrer : "");
     r->headers_key = strdup(headers_key ? headers_key : "");
     r->body_key = strdup(body_key ? body_key : "");
-    CHECK(r->method && r->url && r->mode && r->referrer_policy && r->referrer && r->headers_key && r->body_key,
+    r->occurrence = strdup(occurrence ? occurrence : "");
+    CHECK(r->method && r->url && r->mode && r->referrer_policy && r->referrer && r->headers_key && r->body_key &&
+          r->occurrence,
           "wpt: OOM recording a request in flight");
 
     url_record_init(&base);
@@ -1107,7 +1110,7 @@ static void wpt_request_release(int i)
     WptConn *c = r->conn ? wpt_conn_find(r->conn) : NULL;
 
     if (c) { c->owner = 0; wpt_conn_release(c); }
-    free(r->method); free(r->mode); free(r->referrer_policy); free(r->referrer); free(r->headers_key); free(r->body_key); free(r->url); free(r->authority); free(r->out); free(r->body);
+    free(r->method); free(r->mode); free(r->referrer_policy); free(r->referrer); free(r->headers_key); free(r->body_key); free(r->occurrence); free(r->url); free(r->authority); free(r->out); free(r->body);
     free(r->reason);
     header_list_free(&r->hdrs);
     g_inflight[i] = g_inflight[--g_inflight_n];
@@ -1224,7 +1227,7 @@ static int wpt_request_finish(JSContext *ctx, WptRequest *r)
         } else {
             /* This host is the server the request reaches, and its one document is the session's own. */
             PendRequestKey key = { r->method, r->mode, r->referrer_policy, r->referrer, r->headers_key,
-                                   r->body_key, r->url };
+                                   r->body_key, r->occurrence, r->url };
 
             filled = engine_provide(ctx, &key, REPLY_HOW_TOKEN_SENT, PENDING_PROVENANCE_OBSERVED, reply);
             /* A reply for a pair with no outstanding park is asserted by engine_provide; a park dropped before
@@ -1304,7 +1307,7 @@ static int wpt_net_pump(JSContext *ctx, int block)
    delivery turns into `fetch`'s TypeError, the answer a real network error gives. */
 static char *wpt_http(const FetchRequest *req, size_t *plen, int *pstatus, HeaderList *phdrs)
 {
-    uint64_t seq = wpt_request_begin(req, WPT_DELIVER_SYNC, 0, NULL, NULL);
+    uint64_t seq = wpt_request_begin(req, WPT_DELIVER_SYNC, 0, NULL, NULL, NULL);
     WptRequest *r;
     char *body;
     int i;
@@ -1351,7 +1354,7 @@ static int wpt_issue_pending(void)
     for (p = list; *p; ) {
         char *end = strchr(p, '\n');
         const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-        const char *referrer_policy, *referrer, *headers_key, *body_key, *address, *askers;
+        const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *askers;
         FetchRequest req = {0};   /* §2.2.5 metadata stated as "nothing yet": these are the runner's own
                                      HTTP client requests and reach no park, so a zero is the named abort a
                                      future reader gets rather than a stack address it would compare bytes at */
@@ -1367,7 +1370,8 @@ static int wpt_issue_pending(void)
            is the vocabulary assert, since a runner reading a field it never checked would see the producer drift
            first. */
         engine_pending_split(p, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                             &mode, &referrer_policy, &referrer, &headers_key, &body_key, &address, &askers, &url);
+                             &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address,
+                             &askers, &url);
         DCHECK(!strcmp(driven, PENDING_DRIVEN_YES) || !strcmp(driven, PENDING_DRIVEN_NO),
                "the pending join stated a drive mark that is neither token engine.h declares");
         DCHECK(!strcmp(initiator, PENDING_INITIATOR_PARSER) || !strcmp(initiator, PENDING_INITIATOR_SCRIPT),
@@ -1385,7 +1389,7 @@ static int wpt_issue_pending(void)
         /* An entry stays listed until it is answered and this host visits the list at every slice, so without
            this the page's one `fetch` would become one request per slice at the server. */
         {
-            PendRequestKey key = { method, mode, referrer_policy, referrer, headers_key, body_key, url };
+            PendRequestKey key = { method, mode, referrer_policy, referrer, headers_key, body_key, occurrence, url };
 
             if (wpt_request_asked(&key)) { p = end + 1; continue; }
             if (wpt_serve_report(&key)) { issued++; p = end + 1; continue; }
@@ -1415,7 +1419,7 @@ static int wpt_issue_pending(void)
         req.body_len = rec >= 0 ? g_owed[rec].body_len : 0;
         /* this runner's own wire request reaches no park, so the class is only the record's shape */
         req.body_class = req.body ? FETCH_BODY_CONCRETE : FETCH_BODY_NONE;
-        wpt_request_begin(&req, WPT_DELIVER_FETCH, 0, headers_key, body_key);
+        wpt_request_begin(&req, WPT_DELIVER_FETCH, 0, headers_key, body_key, occurrence);
         issued++;
         p = end + 1;
     }
@@ -2145,7 +2149,7 @@ static bool wpt_answer_host_requests(JSContext *ctx)
                 }
                 req.headers = ctl;
                 req.body_class = req.body ? FETCH_BODY_CONCRETE : FETCH_BODY_NONE;
-                wpt_request_begin(&req, WPT_DELIVER_DOCUMENT, id, NULL, NULL);
+                wpt_request_begin(&req, WPT_DELIVER_DOCUMENT, id, NULL, NULL, NULL);
                 if (ctl != &none) { header_list_free(ctl); free(ctl); free((void *)req.body); }
                 answered = true;
             }
@@ -2229,7 +2233,7 @@ static bool wpt_answer_host_requests(JSContext *ctx)
                BLOCKS a flow": the flow blocks, the thread it shares with every other flow of the document does
                not. The whole request is serialized into the record before this returns, so nothing borrowed here
                outlives the call. */
-            wpt_request_begin(&req, WPT_DELIVER_XHR, id, NULL, NULL);
+            wpt_request_begin(&req, WPT_DELIVER_XHR, id, NULL, NULL, NULL);
             answered = true;
             header_list_free(&hdrs);
             if (method) JS_FreeCString(ctx, method);

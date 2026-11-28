@@ -1047,9 +1047,9 @@ char *engine_record_head(const char *op, const char *doc, const struct Flow *f);
 
 /* What the host still owes the frontier's network parks: one `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>
  * PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>
- * ADDRESS<TAB>ASKERS<TAB>URL` line per outstanding request, newline-terminated, "" for none, deduped by the
- * request's identity (solver/pending_index.h's PendRequestKey, whose digest words HEADERS and BODY are and
- * whose content engine_pending_request reads); engine_pending_split is the authority on the shape, and the
+ * OCCURRENCE<TAB>ADDRESS<TAB>ASKERS<TAB>URL` line per outstanding request, newline-terminated, "" for none, deduped
+ * by the request's identity (solver/pending_index.h's PendRequestKey, whose digest words HEADERS and BODY are,
+ * whose occurrence word OCCURRENCE is, and whose content engine_pending_request reads); engine_pending_split is the authority on the shape, and the
  * buffer is valid until the next call. The destination (Fetch
  * §2.2.5) lets the chokepoint apply CORB to every park; the credentials mode (`fetch_credentials_token`) says
  * whose session pays, and `same-origin` is resolved by the trusted zone. The referrer policy is the request's
@@ -1067,7 +1067,7 @@ const char *engine_pending_fetches(void);
    buffer is valid until the next call. */
 const char *engine_pending_awaits(void);
 /* Split one engine_pending_fetches line where it was joined, so hosts do not each re-derive the grammar. `line`
-   is the host's own mutable copy of one line without its newline; each TAB becomes a NUL and the fifteen fields
+   is the host's own mutable copy of one line without its newline; each TAB becomes a NUL and the sixteen fields
    are returned pointing into it. Every out-parameter is required (asserted): a host that skipped the
    destination would fetch a script as data, one that skipped the provenance would carry a forced reply as an
    observation, one that skipped the credentials mode would decide by silence whose session pays, and one that
@@ -1076,7 +1076,8 @@ void engine_pending_split(char *line, const char **method, const char **destinat
                           const char **initiator, const char **provenance, const char **pinned,
                           const char **driven, const char **credentials, const char **mode,
                           const char **referrer_policy, const char **referrer, const char **headers,
-                          const char **body, const char **address, const char **askers, const char **url);
+                          const char **body, const char **occurrence, const char **address,
+                          const char **askers, const char **url);
 /* The header list and body of the outstanding request `key` names, as the JSON text
    `{"headers":[[name,value,class],…],"body":<RFC 4648 §4 base64>|null,"bodyClass":<word>}`, for the host to
    send what the page composed (Fetch §2.2.5 "Requests"' header list and body). A header's `class` is

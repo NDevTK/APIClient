@@ -171,6 +171,7 @@ pub fn pay_line(
         referrer: p.referrer.as_bytes(),
         headers: p.headers_key.as_bytes(),
         body: p.body_key.as_bytes(),
+        occurrence: p.occurrence.as_bytes(),
         url: p.url.as_bytes(),
     };
     let content = if p.has_content() {
