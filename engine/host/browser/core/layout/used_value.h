@@ -308,17 +308,27 @@ UsedValueCbLink used_value_containing_block_link(lxb_dom_element_t *el);
 lxb_dom_element_t *used_value_stacking_container(lxb_dom_element_t *el);
 
 /* ---- §10.1's third and fourth cases, as a rectangle a caller can compose an origin from ----------------
-   The view the entry above refuses. The tag says which of three rectangles it is; `*element` is the ancestor
-   for the padding-edge case and NULL for the other two. `uv_cb` decides §10.1's four cases once and both views
-   read it. */
+   The view the entry above refuses. The tag says which of four rectangles it is; `*element` is the ancestor
+   for the padding-edge and inline cases and NULL for the other two. `uv_cb` decides §10.1's four cases once
+   and both views read it. */
 typedef enum {
     USED_VALUE_ABS_CB_INITIAL = 0,   /* §10.1's fourth case's last sentence — "if there is no such ancestor,
                                         the containing block is the initial containing block". No element. */
     USED_VALUE_ABS_CB_VIEWPORT,      /* §10.1's third case: a `position: fixed` box's. No element. */
-    USED_VALUE_ABS_CB_PADDING_EDGE   /* §10.1's fourth case: `*element`'s padding edge. */
+    USED_VALUE_ABS_CB_PADDING_EDGE,  /* §10.1's fourth case: `*element`'s padding edge. */
+    USED_VALUE_ABS_CB_INLINE         /* the same case over an inline `*element`: `used_value_inline_cb_ask`. */
 } UsedValueAbsCb;
 
 UsedValueAbsCb used_value_abs_containing_block(lxb_dom_element_t *el, lxb_dom_element_t **element);
+
+/* css-position-3 §2.1 "Containing Blocks of Positioned Boxes"' rectangle for an absolutely positioned box whose
+   containing block an INLINE box `anc` establishes, in core/layout/line_box.h's fragment frame: offsets from
+   `*establishing`'s content box origin. Physical sides; `right >= left` and `bottom >= top`. False ("not yet")
+   as `line_box_inline_fragments_ask`, with nothing written. */
+typedef struct {
+    CssPx left, top, right, bottom;
+} UsedValueInlineCb;
+bool used_value_inline_cb_ask(lxb_dom_element_t *anc, lxb_dom_element_t **establishing, UsedValueInlineCb *out);
 
 /* CSS 2.1 §10.3.7's and §10.6.4's used `left` (or `top`): the distance from the leading edge of the rectangle
    above to this box's leading margin edge, solved by those sections' one constraint equation with the size

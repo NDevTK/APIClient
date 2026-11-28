@@ -719,8 +719,20 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, bool for
         *out = vertical ? o.y : o.x;
         return true;
     }
+    case USED_VALUE_ABS_CB_INLINE: {
+        /* The same case over an inline ancestor: its rectangle sits in the establishing block's content box,
+           placed as `flow_inline_fragment_rects_ask` places a fragment. */
+        lxb_dom_element_t *est = NULL;
+        UsedValueInlineCb r;
+        FlowPoint o;
+
+        if (!used_value_inline_cb_ask(anc, &est, &r) || !flow_border_box_origin_ask(est, &o)) return false;
+        *out = vertical ? css_px_add(css_px_add(o.y, used_value_leading_edge_px(est, true)), r.top)
+                        : css_px_add(css_px_add(o.x, used_value_leading_edge_px(est, false)), r.left);
+        return true;
     }
-    DFAILF("%s: §10.1 gives an absolutely positioned box one of three rectangles and this is a fourth",
+    }
+    DFAILF("%s: §10.1 gives an absolutely positioned box one of four rectangles and this is a fifth",
            box_subject(el, nbuf, sizeof nbuf));
     *out = css_px(0.0);
     return true;
