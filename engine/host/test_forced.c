@@ -20749,14 +20749,17 @@ TF_UNIT void probes_websocket(const char *js, Probe *tab, int *n) {
              "the page's unforced run would not admit it");
     rows[k] = (Probe){ "ws-handshake-line", tt[k], "/api/wsfail", SESS_EXPLORE, why[k] };
     k++;
-    /* A handshake withdrawn in the task that asked for it is never shown to the zone. */
+    /* WebSockets §3.1 "Interface definition"'s constructor establishes the connection in parallel, so the
+       handshake of a socket close() fails in the task that built it was handed to the zone already
+       (solver/engine.c's host_send_hand) and is shown; the failure is the page's answer. */
     tt[k] = 1;
     fold_row(&tt[k], &why[k], param_value_is(js, "/api/wsclosing", "b", "9"),
              "NOT REACHED: no /api/wsclosing record, so the closed socket's events did not fire");
     fold_row(&tt[k], &why[k],
-             !tf_seen_line("https://x.test/api/ws/closing", PENDING_PINNED_NO, NULL) &&
-                 !tf_seen_line("https://x.test/api/ws/closing", PENDING_PINNED_YES, NULL),
-             "the zone was shown the handshake of a socket closed before the task that built it ended");
+             tf_seen_line("https://x.test/api/ws/closing", PENDING_PINNED_NO, NULL) ||
+                 tf_seen_line("https://x.test/api/ws/closing", PENDING_PINNED_YES, NULL),
+             "the handshake of a socket closed in the task that built it was never shown to the zone — the "
+             "close took back a request the constructor had already handed over in parallel");
     rows[k] = (Probe){ "ws-close-withdraws", tt[k], "/api/wsclosing", SESS_EXPLORE, why[k] };
     k++;
     /* A handshake on a forced path is listed forced, refused by this fixture's zone, and both arms run: the
