@@ -1,4 +1,4 @@
-/* The row driver for testing/lexbor_url_rows.mjs: one URL record per line of stdin, parsed by Lexbor's URL
+/* The row driver for testing/url_rows.mjs: one URL record per line of stdin, parsed by Lexbor's URL
    module and answered as its serializations. A line is `<input hex>\t<base hex or ->`; the answer is
    `failure`, or `<href hex>\t<search hex>\t<hash hex>`, where search and hash are URL §6.1's getters over
    lxb_url_serialize_query and lxb_url_serialize_fragment. */
