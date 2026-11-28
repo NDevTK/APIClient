@@ -312,11 +312,14 @@ static void js_module_fulfilled_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->buf(ctx, (void **)&s->list.tab, (size_t)s->list.size * sizeof(*s->list.tab));
 }
 
+/* Plain past what the visit names: counts and cursors, and module records (`body`, the elements of `list.tab`),
+   which the realm's module list keeps for the realm's life, so a byte copy names them in this process. */
 static const JSTrampStepDef js_module_fulfilled_def = {
     sizeof(JSModuleFulfilled), js_module_fulfilled_step, NULL, 0,
     .visit = js_module_fulfilled_visit,
     .algorithm = "16.2.1.6.1.3.4 AsyncModuleExecutionFulfilled ( module )",
-    .steps = js_module_fulfilled_steps
+    .steps = js_module_fulfilled_steps,
+    .plain_rest = 1
 };
 
 /* 16.2.1.6.1.3.2 ExecuteAsyncModule ( module )'s PerformPromiseThen: AsyncModuleExecutionFulfilled and
