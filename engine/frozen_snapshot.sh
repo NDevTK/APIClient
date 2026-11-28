@@ -838,16 +838,40 @@ if [ -z "${FROZEN_SNAPSHOT_SLOT:-}" ]; then
   case "$LANE" in
     coord-*) FROZEN_SNAPSHOT_SLOT=coord; exec 9>"$ROOT/slots/coord"
              flock -n 9 || { echo "slot       the coordinator's slot is held; waiting"; flock 9; } ;;
-    *) _i=0
-       while [ "$_i" -lt "$SLOTS" ]; do
-         exec 9>"$ROOT/slots/$_i"
-         if flock -n 9; then FROZEN_SNAPSHOT_SLOT=$_i; break; fi
-         _i=$((_i + 1))
+    # Lane runs are served first come, first served: each takes a ticket, and only the oldest live ticket may
+    # take a free slot, so a newcomer never passes a waiter. A ticket whose holder died is skipped.
+    *) mkdir -p "$ROOT/slots/queue"
+       exec 8>"$ROOT/slots/queue/.lock"
+       flock 8
+       _ticket=$(( $(cat "$ROOT/slots/queue/.next" 2>/dev/null || echo 0) ))
+       echo $((_ticket + 1)) > "$ROOT/slots/queue/.next"
+       echo $$ > "$ROOT/slots/queue/$_ticket"
+       flock -u 8
+       _said=
+       while [ -z "${FROZEN_SNAPSHOT_SLOT:-}" ]; do
+         flock 8
+         _head=
+         for _t in $(ls "$ROOT/slots/queue" | sort -n); do
+           if kill -0 "$(cat "$ROOT/slots/queue/$_t" 2>/dev/null || echo 0)" 2>/dev/null; then _head=$_t; break; fi
+           rm -f "$ROOT/slots/queue/$_t"
+         done
+         if [ "$_head" = "$_ticket" ]; then
+           _i=0
+           while [ "$_i" -lt "$SLOTS" ]; do
+             exec 9>"$ROOT/slots/$_i"
+             if flock -n 9; then FROZEN_SNAPSHOT_SLOT=$_i; rm -f "$ROOT/slots/queue/$_ticket"; break; fi
+             exec 9>&-
+             _i=$((_i + 1))
+           done
+         fi
+         flock -u 8
+         if [ -z "${FROZEN_SNAPSHOT_SLOT:-}" ]; then
+           [ -n "$_said" ] || echo "slot       all $SLOTS lane slot(s) are held; queued as ticket $_ticket"
+           _said=1
+           sleep 2
+         fi
        done
-       if [ -z "${FROZEN_SNAPSHOT_SLOT:-}" ]; then
-         FROZEN_SNAPSHOT_SLOT=$(( $$ % SLOTS )); exec 9>"$ROOT/slots/$FROZEN_SNAPSHOT_SLOT"
-         echo "slot       all $SLOTS lane slot(s) are held; waiting for slot $FROZEN_SNAPSHOT_SLOT"; flock 9
-       fi ;;
+       exec 8>&- ;;
   esac
   export FROZEN_SNAPSHOT_SLOT
   echo "slot       $FROZEN_SNAPSHOT_SLOT"
