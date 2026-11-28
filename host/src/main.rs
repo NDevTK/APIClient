@@ -14,7 +14,7 @@ use base64::engine::general_purpose::STANDARD;
 
 use apiclient_check::dfail;
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
-use apiclient_engine::instance::EngineInstance;
+use apiclient_engine::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance};
 
 fn read_record() -> Vec<u8> {
     let mut line = Vec::new();
@@ -162,6 +162,18 @@ fn run(inst: &mut EngineInstance) {
 
 fn main() {
     apiclient_check::install();
+    // The instance runs on a thread whose stack holds the wasm stack wasmtime is configured with.
+    let engine = std::thread::Builder::new()
+        .name(String::from("engine"))
+        .stack_size(ENGINE_THREAD_STACK_BYTES)
+        .spawn(host_main)
+        .expect("the OS refused the engine instance's thread");
+    if engine.join().is_err() {
+        panic!("the engine instance's thread ended in a panic");
+    }
+}
+
+fn host_main() {
     let args: Vec<String> = std::env::args().collect();
     let wasm = args
         .windows(2)

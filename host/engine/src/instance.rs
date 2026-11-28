@@ -35,6 +35,15 @@ pub struct EngineInstance {
     pub(super) exports: ExportTable,
 }
 
+/// The native stack wasm frames may take, on the thread `ENGINE_THREAD_STACK_BYTES` sizes. The engine's own
+/// calls trampoline onto its heap stack, so few C frames are live; but Cranelift without its optimizer and with
+/// its single-pass allocator gives JS_CallInternal a frame of tens of MiB, of which a call touches only what it
+/// uses, so the reservation is address space and the committed stack stays small. A frame past it traps, and
+/// the trap is reported as the instance failing.
+pub const WASM_STACK_BYTES: usize = 1 << 30;
+/// The thread an engine instance runs on: the wasm stack and room for the host's own frames beneath it.
+pub const ENGINE_THREAD_STACK_BYTES: usize = WASM_STACK_BYTES + (8 << 20);
+
 /// The link's target (engine/build.mjs's WASM_TARGET and WASM_SJLJ): Memory64 and the exception-handling
 /// proposal. Cranelift without its optimizer and with its single-pass register allocator: the engine's
 /// interpreter loop is one function of about 1.9 MB of wasm code (JS_CallInternal), and the default pipeline's
@@ -42,6 +51,9 @@ pub struct EngineInstance {
 /// GC types and the setjmp lowering (fg_write) holds an exnref.
 fn runtime_config() -> Config {
     let mut config = Config::new();
+    config.max_wasm_stack(WASM_STACK_BYTES);
+    // Validated against max_wasm_stack even though this build runs no async stacks.
+    config.async_stack_size(ENGINE_THREAD_STACK_BYTES);
     config.wasm_memory64(true);
     config.wasm_exceptions(true);
     config.cranelift_opt_level(OptLevel::None);
@@ -54,6 +66,11 @@ fn runtime_config() -> Config {
 }
 
 impl EngineInstance {
+    /// Named residual. Not covered: the instance runs inside this process, so the WASM sandbox is its only
+    /// wall. Next diff: a zone process that spawns one OS-sandboxed (seccomp-bpf and Landlock) engine process per
+    /// agent cluster and speaks the typed ABI below to it over IPC, with this constructor the child's entry.
+    /// Its absence shows as an engine instance's thread in the zone's own process (`apiclient-host` holds both).
+    ///
     /// Compiles the module at `wasm_path`, defines every import it declares from `imports.rs` (refusing one the
     /// host has no entry for, or one whose type differs), resolves every export the host calls against its
     /// declared type, instantiates it and runs its constructors.

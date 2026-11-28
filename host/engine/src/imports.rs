@@ -5,7 +5,7 @@
 
 use std::io::Write;
 
-use wasmtime::{Caller, Error, Extern, Linker, Memory, Result};
+use wasmtime::{Caller, Error, Extern, Linker, Memory, Result, WasmBacktrace};
 
 use super::instance::{guest_c_string, guest_range, guest_range_mut};
 
@@ -81,11 +81,13 @@ fn clock(id: libc::clockid_t) -> libc::timespec {
     ts
 }
 
-/// WASI clock_time_get: realtime (0) or monotonic (1) nanoseconds.
+/// WASI clock_time_get as emscripten's glue answers it (src/lib/libwasi.js): the four WASI clocks are valid,
+/// realtime (0) is the wall clock, and the other three, the CPU-time ones included, are the monotonic clock.
+/// The engine's pricing label (solver/quantum.c's quantum_measure) states that answer and checks it.
 fn clock_time_get(mut caller: Caller<'_, ()>, id: i32, _precision: i64, time: i64) -> i32 {
     let which = match id {
         0 => libc::CLOCK_REALTIME,
-        1 => libc::CLOCK_MONOTONIC,
+        1..=3 => libc::CLOCK_MONOTONIC,
         _ => return WASI_INVAL,
     };
     let ts = clock(which);
@@ -226,6 +228,23 @@ fn gmtime_js(mut caller: Caller<'_, ()>, t: i64, tm_at: i64) -> i32 {
     0
 }
 
+/// emscripten's emscripten_return_address (src/lib/libstack_trace.js), which `__builtin_return_address(level)`
+/// lowers to: the call site in the frame `level + 1` below the importing function, as a code offset into the
+/// module, which is what the glue's convertFrameToPC answers from a stack trace. 0 where no such frame is on the
+/// stack, as convertFrameToPC answers a frame it cannot read.
+fn return_address(caller: Caller<'_, ()>, level: i32) -> i64 {
+    let level = usize::try_from(level)
+        .expect("__builtin_return_address takes a constant level of 0 or more");
+    let trace = WasmBacktrace::capture(&caller);
+    trace
+        .frames()
+        .get(level + 1)
+        .and_then(|f| f.module_offset())
+        .map_or(0, |off| {
+            i64::try_from(off).expect("a module code offset is below 2^63")
+        })
+}
+
 /// An import the host has not built: a `dfail!` naming it and what replaces it, and a trap as its release arm,
 /// since the engine cannot continue without the answer.
 fn unbuilt<T>(msg: &'static str) -> Result<T> {
@@ -264,8 +283,9 @@ pub fn define(l: &mut Linker<()>) {
         ENV,
         "emscripten_get_heap_max",
     );
-    // The host-service probes (ram_limit.c's rl_platform_room_stated, spill_js.c's spill_js_stated): whether the
-    // host states the service. This host states neither yet, so the engine takes its no-service arm.
+    // The host-service probes (ram_limit.c's rl_platform_room_stated, spill_js.c's spill_js_stated, main.c's
+    // qjs_host_turn_stated): whether the host states the service. This host states none yet, so the engine
+    // takes its no-service arm.
     define_or_die(
         l.func_wrap(ENV, "rl_platform_room_stated", || 0i32),
         ENV,
@@ -323,6 +343,11 @@ pub fn define(l: &mut Linker<()>) {
         "intl_host_v8_take",
     );
     define_or_die(
+        l.func_wrap(ENV, "qjs_host_turn_stated", || 0i32),
+        ENV,
+        "qjs_host_turn_stated",
+    );
+    define_or_die(
         l.func_wrap(ENV, "__asyncjs__qjs_host_turn_wait", || {
             unbuilt::<()>(HOST_TURN_WAIT)
         }),
@@ -366,6 +391,11 @@ pub fn define(l: &mut Linker<()>) {
         }),
         ENV,
         "_tzset_js",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "emscripten_return_address", return_address),
+        ENV,
+        "emscripten_return_address",
     );
     define_or_die(l.func_wrap(ENV, "_gmtime_js", gmtime_js), ENV, "_gmtime_js");
     define_or_die(
