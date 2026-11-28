@@ -51668,7 +51668,8 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
 {
     static const char *const base[] = { "bytecode", "stepRoot", "asyncCall", "holdsEval" };
     static const char *const frame[] = { "call", "async", "generator", "asyncGeneratorCreate",
-                                         "asyncGeneratorDrive", "anchor", "callHoldsEval", "asyncResume" };
+                                         "asyncGeneratorDrive", "anchor", "callHoldsEval", "asyncResume",
+                                         "asyncShared", "asyncHeld" };
     static const char *const field[] = { "strbuf", "slots", "atom", "array", "shared", "maprec",
                                          "reexec", "tree", "machine", "views" };
     static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell", "host",
@@ -51696,7 +51697,10 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
         DCHECKF(id >= 0 && id < (int)countof(base), "flow graph: a gap names base kind %d, which has no name", id);
         snprintf(buf, cap, "frameBase %s", base[id]);
         break;
-    case FG_GAP_FRAME:        snprintf(buf, cap, "frame %s", frame[id]); break;
+    case FG_GAP_FRAME:
+        DCHECKF(id >= 0 && id < (int)countof(frame), "flow graph: a gap names frame kind %d, which has no name", id);
+        snprintf(buf, cap, "frame %s", frame[id]);
+        break;
     case FG_GAP_CONT:         snprintf(buf, cap, "cont %s", fg_cont_name(id)); break;
     case FG_GAP_REQUESTER:    snprintf(buf, cap, "requester %s", fg_cont_name(id)); break;
     case FG_GAP_STEP:         snprintf(buf, cap, "step %s", ((const JSTrampStepDef *)gap->ref)->algorithm); break;
@@ -90179,7 +90183,7 @@ static void js_reaction_park_free(JSContext *ctx, void *opaque)
    diff builds: that part's writer, which writes each slot and follows each link it owns. Absence shows as:
    `requester` gaps, and a `frame`, `cont` or `step` gap for each unwritten part. */
 enum { FG_FRAME_CALL, FG_FRAME_ASYNC, FG_FRAME_GENERATOR, FG_FRAME_AGEN_CREATE, FG_FRAME_AGEN_DRIVE, FG_FRAME_ANCHOR,
-       FG_FRAME_CALL_EVAL, FG_FRAME_ASYNC_RESUME };
+       FG_FRAME_CALL_EVAL, FG_FRAME_ASYNC_RESUME, FG_FRAME_ASYNC_SHARED, FG_FRAME_ASYNC_HELD };
 enum { FG_SF_STRBUF, FG_SF_SLOTS, FG_SF_ATOM, FG_SF_ARRAY, FG_SF_SHARED, FG_SF_MAPREC,
        FG_SF_REEXEC, FG_SF_TREE, FG_SF_MACHINE, FG_SF_VIEWS };
 
@@ -90667,6 +90671,22 @@ static bool fg_frame_async_written(const TrampFrame *t)
            && !as->func_state.park_fn && fg_cont_written(t->cont_kind, t->cont_state);
 }
 
+/* An async body's frame fg_frame_written refuses, by the first holder or part that refuses it: a resume frame's;
+   a create frame whose activation holds a reference beyond its chains' (an open cell over one of its locals);
+   one other chains share (a fork's dormant suffix, tramp_frame_share); any other part (its state or
+   continuation). */
+static int fg_frame_async_gap(const TrampFrame *t)
+{
+    const int refs = JS_REF_COUNT((JSAsyncFunctionData *)t->async_data);
+
+    DCHECKF(refs >= t->chains, "flow graph: an async body's activation holds %d references against the %d chains "
+            "that hold its frame, each of which owns one", refs, t->chains);
+    if (JS_IsUndefined(t->async_promise)) return FG_FRAME_ASYNC_RESUME;
+    if (refs > t->chains) return FG_FRAME_ASYNC_HELD;
+    if (t->chains > 1) return FG_FRAME_ASYNC_SHARED;
+    return FG_FRAME_ASYNC;
+}
+
 /* Whether a heap frame is the one an await continuation pushed (do_async_resume_tramp): an active activation
    whose frame stands on this chain, unparked, with no direct eval standing in it, and a continuation
    fg_cont_written writes. Its other holders (the continuation's resolving functions, a delta's swap) are the
@@ -90985,7 +91005,7 @@ static void fg_frame_base(FGWriter *w, JSAsyncFunctionState *s)
 
         if (!fg_frame_written(w->ctx, t, t == s->tramp_top))
             fg_frame_gap(w, FG_GAP_FRAME,
-                         t->async_data ? (JS_IsUndefined(t->async_promise) ? FG_FRAME_ASYNC_RESUME : FG_FRAME_ASYNC)
+                         t->async_data ? fg_frame_async_gap(t)
                          : t->gen_data ? FG_FRAME_GENERATOR
                          : agd ? (t->cont_kind == CONT_AGEN_CREATE ? FG_FRAME_AGEN_CREATE : FG_FRAME_AGEN_DRIVE)
                          : !t->local_buf ? FG_FRAME_ANCHOR : t->sf.eval_hold ? FG_FRAME_CALL_EVAL : FG_FRAME_CALL,
