@@ -2,7 +2,7 @@
    BoringSSL and nghttp2, configured to the followed Chrome's wire by chrome_wire.c). The zone computes every header
    for the one request, Origin, Referer and Cookie included; this file adds none, keeps no cookies and decodes no
    content coding, so what leaves is what the zone composed and what returns is what the server sent.
-   Named residual. Not covered: linking into apiclient-host, which compiles host/*.c and builds no network stack.
+   Named residual. Not covered: linking into apiclient-host, which compiles the .c files directly in host/ and builds no stack.
    Next diff: engine/native_host.mjs builds libcurl-impersonate from its pinned source, and this file and
    chrome_wire.c move into host/. Its absence shows as an apiclient-host that sends nothing. */
 #ifndef APICLIENT_HOST_NET_SEND_H
