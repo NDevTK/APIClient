@@ -11,6 +11,7 @@
 #include "core/crypto/subtle_crypto.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/c_alloc.h"   /* c_alloc_record: the draw counts are a component record block */
 #include "solver/cow.h"       /* the §10.1 draw position is shared baseline state a flow mutates */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -118,7 +119,7 @@ static void crypto_finalizer(JSRuntime *rt, JSValue val)
     CryptoStream *s = JS_GetAnyOpaque(val, &cid);
 
     (void)rt;
-    free(s);
+    c_free_record(s);
 }
 
 /* §10.1.1 STEP 1'S NINE TYPES ARE A RANGE OF JSTypedArrayEnum, AND THAT IS ASSERTED AT COMPILE TIME rather
@@ -317,8 +318,8 @@ static void crypto_install_realm(JSContext *ctx)
        every sibling would get a stream of its own — the same reason core/realm.h builds this whole object
        eagerly. They start at zero in every realm, which crypto.h argues for as a schedule-independence trade
        rather than an oversight. */
-    stream = lexbor_calloc(1, sizeof *stream);
-    CHECK(stream != NULL, "this realm's §10.1 draw counts could not be allocated");
+    /* A component record block (solver/c_alloc.h), so the record guard faults a draw that skips the capture. */
+    stream = c_alloc_record(sizeof *stream);
     JS_SetOpaque(obj, stream);
     realm_value_set(ctx, g_obj_slot, obj);
 
