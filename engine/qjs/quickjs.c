@@ -30492,7 +30492,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        other way — "narg_alloc 0, therefore no arguments" — is what handed every ordinary call a
                        NULL arg_buf and segfaulted the engine. It is asserted below rather than reasoned about
                        again. */
-                    narg_buf = (call_args_owned || tramp_cont_kind != CONT_NONE)
+                    /* An empty list borrows nothing: a zero-length view would name the caller's buffer as it
+                       stood at the call, which a fork that shares or copies that dormant buffer never repoints
+                       (tramp_arg_frame), and the flow graph's writer could not place it. */
+                    narg_buf = (call_args_owned || tramp_cont_kind != CONT_NONE || eff_argc == 0)
                              ? NULL : (JSValue *)call_argv;   /* else: the caller's stack (borrowed) */
                     /* THE ASSERT NAMES THE TWO DEREFERENCES, NOT THE FORMULA THAT MAKES THEM SAFE TODAY.
                        `OP_get_arg idx` indexes arg_buf[idx] for idx in [0, arg_count) — the DECLARED parameter
@@ -31443,7 +31446,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        (cs->outer non-NULL — con_outer has already moved onto the construct by here). Every
                        other construct borrows the caller's operand stack or the derived frame's argv, which is
                        the ordinary `new C(a,b)` and must keep its buffer. */
-                    narg_buf = (con_args_owned || cs->outer) ? NULL : (JSValue *)con_args;
+                    narg_buf = (con_args_owned || cs->outer || eff_argc == 0) ? NULL : (JSValue *)con_args;
                     /* BOTH COUNTS, for the reason do_tramp_call's twin states: arg_buf[idx] is indexed over the
                        DECLARED arg_count and argv[0, argc) over eff_argc, and eff_argc alone was true only via
                        the narg_alloc formula rather than of the dereferences themselves. */
