@@ -59,6 +59,7 @@
 #include "core/idl_lang_types.h"
 #include "core/agent_state.h"
 #include "core/file/storage_manager.h"
+#include "core/frame/followed_chromium.h"
 #include "core/frame/navigator.h"
 #include "core/frame/navigator_beacon.h"
 #include "core/html/user_activation.h"
@@ -69,13 +70,15 @@
 #include "core/realm.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-/* A real desktop Chrome's identity, used as the EXAMPLE for the environment members. §8.10.1.1's appVersion
-   getter steps are a SUBSTRING of this rather than a second string: "Let trail be the substring of userAgent
-   that follows the `Mozilla/` prefix", and in Chrome mode the answer is that trail whole. Two constants that
-   could disagree would be one fact answered from two places; the split is where the spec puts it. */
-#define NAV_UA_PREFIX "Mozilla/"
-#define NAV_UA_REST   "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " \
-                      "Chrome/131.0.0.0 Safari/537.36"
+/* The followed Chromium's identity, the example for the environment members, from engine/followed_chromium.json,
+   which the host's User-Agent request field also reads. §8.10.1.1's appVersion getter steps are a substring of
+   it: "Let trail be the substring of userAgent that follows the `Mozilla/` prefix", which in Chrome mode is the
+   whole trail.
+   Named residual. Not covered: a host on an OS other than Linux x86_64, the one platform row measured. Next
+   diff: the host states its platform row at instance creation and the engine answers that row. Its absence
+   shows as navigator.platform disagreeing with the Sec-CH-UA-Platform request field the host sends. */
+#define NAV_UA_PREFIX FOLLOWED_CHROMIUM_UA_PREFIX
+#define NAV_UA_REST   FOLLOWED_CHROMIUM_UA_REST
 #define NAV_UA        NAV_UA_PREFIX NAV_UA_REST
 
 /* THE MEMBER LIST, IN ONE PLACE, because it is read THREE times — the magic a getter carries is an index into
@@ -552,7 +555,7 @@ static JSValue nav_build_values(JSContext *ctx)
            "that fails the test would make appVersion answer a substring the spec says is not its value");
     nav_env(ctx, rec, NAV_USER_AGENT,  JS_NewString(ctx, NAV_UA));
     nav_env(ctx, rec, NAV_APP_VERSION, JS_NewString(ctx, NAV_UA_REST));
-    nav_env(ctx, rec, NAV_PLATFORM,    JS_NewString(ctx, "Win32"));
+    nav_env(ctx, rec, NAV_PLATFORM,    JS_NewString(ctx, FOLLOWED_CHROMIUM_PLATFORM));
     nav_env(ctx, rec, NAV_ON_LINE,     JS_TRUE);
     nav_env(ctx, rec, NAV_COOKIE_ENABLED,    JS_TRUE);
     nav_env(ctx, rec, NAV_PDF_VIEWER_ENABLED, JS_TRUE);

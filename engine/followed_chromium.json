@@ -1,0 +1,22 @@
+{
+  "measured": "Chrome for Testing 155.0.8059.84 on Linux x86_64 under Xvfb, its navigator values and request fields recorded by testing/wire_capture.mjs --site testing/fetch_metadata_site.mjs",
+  "fullVersion": "155.0.8059.84",
+  "brands": [
+    { "brand": "Chromium", "version": "155", "fullVersion": "155.0.8059.84" },
+    { "brand": "Not(A:Brand", "version": "24", "fullVersion": "24.0.0.0" }
+  ],
+  "platforms": {
+    "linux-x86_64": {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "platform": "Linux x86_64",
+      "uaPlatform": "Linux",
+      "platformVersion": "",
+      "architecture": "x86",
+      "bitness": "64",
+      "model": "",
+      "mobile": false,
+      "formFactors": ["Desktop"],
+      "wow64": false
+    }
+  }
+}
