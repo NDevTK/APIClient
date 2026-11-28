@@ -94,6 +94,7 @@ typedef enum {
     X(FLEX_WRAP,           "flex-wrap",           LXB_CSS_PROPERTY_FLEX_WRAP,      KEYWORD, ALL, FLEX_WRAP)       \
     X(DIRECTION,           "direction",           LXB_CSS_PROPERTY_DIRECTION,      KEYWORD, ALL, DIRECTION)       \
     X(WRITING_MODE,        "writing-mode",        LXB_CSS_PROPERTY_WRITING_MODE,   KEYWORD, ALL, WRITING_MODE)    \
+    X(TEXT_ORIENTATION,    "text-orientation",    LXB_CSS_PROPERTY_TEXT_ORIENTATION, KEYWORD, ALL, TEXT_ORIENTATION) \
     X(CAPTION_SIDE,        "caption-side",        LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, CAPTION_SIDE)    \
     X(TABLE_LAYOUT,        "table-layout",        LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, TABLE_LAYOUT)    \
     X(BORDER_COLLAPSE,     "border-collapse",     LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, BORDER_COLLAPSE) \

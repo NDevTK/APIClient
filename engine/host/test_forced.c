@@ -50446,13 +50446,12 @@ TF_UNIT void box_paint_inline_break_selftest(JSContext *ctx, lxb_html_document_t
  * predecessor had never been measured, which is CLAUDE.md's "Do subproblems IN ORDER" read in the direction
  * that matters: the table is first because everything else is written over it.
  *
- * AND IT CANNOT ABORT, WHICH IS A PROPERTY OF WHICH CELLS ARE ASKED AND IS DERIVED CELL BY CELL BELOW RATHER
- * THAN HOPED FOR. core/css/css_logical.c answers a BLOCK side and either DIMENSION for all five writing modes
- * without ever reading a used direction. css-writing-modes-4 §6.2 "Flow-relative Directions"' closing Note is
- * why — "determining the block-start and block-end sides of a box depends only on the writing-mode property" —
- * and `css_logical_init` asserts the table agrees with that Note column by column. So the forward lookups here
- * take `logical_physical_role`'s `LG_DIR_LTR` shortcut, and the inverse ones match in the two BLOCK columns
- * that are tried first. Nothing below reaches `logical_used_direction`.
+ * core/css/css_logical.c answers a BLOCK side and either DIMENSION for all five writing modes without reading
+ * a used direction. css-writing-modes-4 §6.2 "Flow-relative Directions"' closing Note is why — "determining
+ * the block-start and block-end sides of a box depends only on the writing-mode property" — and
+ * `css_logical_init` asserts the table agrees with that Note column by column. So the block and dimension
+ * lookups here take `logical_physical_role`'s `LG_DIR_LTR` shortcut, and only the inline-side cells of step 4
+ * reach `logical_direction`.
  *
  * THE `horizontal-tb` SIBLING IS THE NEGATIVE CONTROL AND IS THE WHOLE REASON THE EQUALITIES MEAN ANYTHING.
  * A lookup that ignored the writing mode entirely would satisfy any single column of assertions; what it
@@ -50461,26 +50460,12 @@ TF_UNIT void box_paint_inline_break_selftest(JSContext *ctx, lxb_html_document_t
  * vertical element and `margin-top` on the control, which css-writing-modes-4 §6.4's table gives as `right`
  * and `top`.
  *
- * NAMED RESIDUAL — THE INLINE-AXIS CELLS OF THE FOUR VERTICAL COLUMNS ARE NOT ASKED, AND ASKING THEM ABORTS.
- * WHAT IS NOT COVERED: css-writing-modes-4 §6.4 gives `inline-start` and `inline-end` a cell per writing mode
- * AND per direction, and in a vertical mode core/css/css_logical.c refuses both halves of that pair by name —
- * forward, because `logical_physical_role` reads the used direction for an inline side; inverse, because a
- * physical `top` or `bottom` matches neither BLOCK column and falls through to the same read. Its own `DFAIL`
- * says what the read needs: css-writing-modes-4 §6.4's closing Note makes the used direction a question about
- * `text-orientation` in a vertical mode ("in vertical writing modes, a text-orientation value of upright
- * forces the used direction to ltr"), and this engine computes no value for that property.
- * WHAT THE NEXT DIFF BUILDS: `text-orientation` as one row of core/css/css_computed_value.c's as-specified arm
- * — css-writing-modes-4 §5.1 "Orienting Text: the text-orientation property" gives `Value: mixed | upright |
- * sideways`, `Initial: mixed`, `Inherited: yes` and `Computed value: specified value`, and lexbor's registry
- * carries the property — plus the matching row of `css_shorthand_complete_for`, after which
- * css-writing-modes-4 §6.4's used direction is answerable and the eight inline cells join the sixteen asked here.
- * HOW ITS ABSENCE WOULD BE OBSERVED: a reader who completes the table in this row meets that `DFAIL` rather
- * than a wrong answer, so the absence shows as this host aborting in core/css/css_logical.c and never as a
- * mapping quietly resolved against the wrong column.
- * RETIREMENT: this record goes when a cell of css-writing-modes-4 §6.4's inline-axis rows is asserted here in
- * a vertical writing mode.
+ * THE INLINE-AXIS CELLS read the direction column. `vertical-rl` is asked under `ltr`, under `rtl`, and under
+ * `rtl` with `text-orientation: upright`, and `sideways-rl` under `rtl` with `upright`. Both `upright` cases
+ * keep the `rtl` column: css-writing-modes-4 §5.1 "Orienting Text: the text-orientation property" says
+ * `upright` makes the used direction ltr, and Chrome 155 maps by the computed one (core/css/css_logical.c).
  *
- * Both elements are discarded again (dom_cow_discard_baseline), which is the one way this row could break every
+ * Every element is discarded again (dom_cow_discard_baseline), which is the one way this row could break every
  * row after it: a `vertical-rl` element left in the fixture's own active document is an element that every later
  * paint walks, and core/layout/line_box.c's refusal is on that walk. */
 static void tf_wm_partner(lxb_dom_element_t *el, const char *mode, const char *from, const char *to,
@@ -50505,8 +50490,8 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
 {
     lxb_dom_document_t *d = lxb_dom_interface_document(dom);
     lxb_dom_node_t *body = tf_ib_body(dom);
-    lxb_dom_element_t *vert, *horz;
-    CssKeyword wm_v, wm_h;
+    lxb_dom_element_t *vert, *horz, *vrtl, *vup, *sup;
+    CssKeyword wm_v, wm_h, to_v, to_up;
     unsigned held = 0;
     bool vblock, vinline, hblock, hinline, armed;
 
@@ -50514,6 +50499,9 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
 
     vert = tf_ib_box(d, body, "p", "writing-mode:vertical-rl");
     horz = tf_ib_box(d, body, "p", NULL);
+    vrtl = tf_ib_box(d, body, "p", "writing-mode:vertical-rl;direction:rtl");
+    vup = tf_ib_box(d, body, "p", "writing-mode:vertical-rl;direction:rtl;text-orientation:upright");
+    sup = tf_ib_box(d, body, "p", "writing-mode:sideways-rl;direction:rtl;text-orientation:upright");
     job = tf_job_enter();
 
     /* THE ARMING CHECK, AND IT IS THE ONE ASSERTION HERE THAT IS NOT ABOUT THE TABLE. Every equality below is
@@ -50570,15 +50558,35 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
     tf_wm_partner(horz, "horizontal-tb", "width", "inline-size", &held);
     tf_wm_partner(horz, "horizontal-tb", "height", "block-size", &held);
 
-    CHECKF(held == 16u,
+    /* 4. css-writing-modes-4 §6.4's INLINE-START AND INLINE-END ROWS in the `vertical-rl, sideways-rl` column:
+       `top`/`bottom` under `ltr` and `bottom`/`top` under `rtl`. The arming pair is `text-orientation`'s
+       computed value: `mixed` (§5.1's `Initial:`) on the undeclared element and `upright` on the declared one,
+       so the `upright` cells below keep `rtl` with the declaration delivered. */
+    to_v = css_computed_keyword(vert, "text-orientation");
+    to_up = css_computed_keyword(vup, "text-orientation");
+    CHECKF(to_v == CSS_KEYWORD_MIXED && to_up == CSS_KEYWORD_UPRIGHT,
+           "`text-orientation` computed `%s` on an element that declares nothing and `%s` on one declaring "
+           "`upright`, where css-writing-modes-4 §5.1 gives `Initial: mixed` and `Computed value: specified "
+           "value`", css_keyword_name(to_v), css_keyword_name(to_up));
+    tf_wm_partner(vert, "vertical-rl ltr", "margin-inline-start", "margin-top", &held);
+    tf_wm_partner(vert, "vertical-rl ltr", "margin-inline-end", "margin-bottom", &held);
+    tf_wm_partner(vert, "vertical-rl ltr", "padding-top", "padding-inline-start", &held);
+    tf_wm_partner(vrtl, "vertical-rl rtl", "margin-inline-start", "margin-bottom", &held);
+    tf_wm_partner(vrtl, "vertical-rl rtl", "padding-top", "padding-inline-end", &held);
+    tf_wm_partner(vup, "vertical-rl rtl upright", "margin-inline-start", "margin-bottom", &held);
+    tf_wm_partner(vup, "vertical-rl rtl upright", "padding-bottom", "padding-inline-start", &held);
+    tf_wm_partner(sup, "sideways-rl rtl upright", "margin-inline-start", "margin-bottom", &held);
+
+    CHECKF(held == 24u,
            "this row asked %u of css-writing-modes-4 §6.4 \"Abstract-to-Physical Mappings\"' cells where it "
-           "spells SIXTEEN — eight on each of its two elements, which is the block-side pair forward, the same "
-           "pair inverted through a second css-logical-1 §4 group, and both dimension rows in both directions. "
+           "spells TWENTY-FOUR — eight on each of its first two elements, which is the block-side pair "
+           "forward, the same pair inverted through a second css-logical-1 §4 group, and both dimension rows in "
+           "both directions, then eight inline-side cells over four used directions. "
            "A lower number is a call deleted from the sequence above and every remaining equality still "
            "passing, which is the one way a count of agreements can shrink without any of them failing",
            held);
 
-    /* 4. AND THE AXIS ENTRY THE LAYOUT TREE ALREADY CALLS, which is the same two dimension rows reached
+    /* 5. AND THE AXIS ENTRY THE LAYOUT TREE ALREADY CALLS, which is the same two dimension rows reached
        through the export rather than through a property name — core/layout/flex_item.c, flex_cross_size.c and
        flex_line.c each ask it. css-writing-modes-4 §6.1 "Abstract Dimensions" defines the block axis as "the
        vertical axis in horizontal writing modes and the horizontal axis in vertical writing modes", so the
@@ -50600,13 +50608,16 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
            vblock ? 1 : 0, vinline ? 1 : 0, hblock ? 1 : 0, hinline ? 1 : 0);
 
     /* AND OUT AGAIN: core/layout/line_box.c refuses a box whose computed `writing-mode` is not `horizontal-tb`,
-       so a `vertical-rl` element still in this document would abort the next row that paints it. The discard
-       destroys both, so no later walk can reach them. */
+       so a vertical element still in this document would abort the next row that paints it. The discard
+       destroys every one, so no later walk can reach them. */
     tf_job_leave(job);
     dom_cow_discard_baseline(lxb_dom_interface_node(vert));
     dom_cow_discard_baseline(lxb_dom_interface_node(horz));
+    dom_cow_discard_baseline(lxb_dom_interface_node(vrtl));
+    dom_cow_discard_baseline(lxb_dom_interface_node(vup));
+    dom_cow_discard_baseline(lxb_dom_interface_node(sup));
 
-    /* THE ROW. Sixteen of css-writing-modes-4 §6.4's cells and four of
+    /* THE ROW. Twenty-four of css-writing-modes-4 §6.4's cells and four of
        css-writing-modes-4 §6.1's axes, over one
        document holding two writing modes. ON AN ARTIFACT BUILT BEFORE THIS FUNCTION EXISTED THE ROW IS ABSENT
        ENTIRELY rather than a row of zeros — `grep -c '@LOGICALWM'` answers 0 there, which is this row's own

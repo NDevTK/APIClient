@@ -2987,6 +2987,10 @@ bool css_shorthand_complete_for(const char *longhand)
         "overflow-x", "overflow-y", "display", "float", "clear", "position", "box-sizing", "color",
         "white-space", "tab-size",
         "direction", "writing-mode", "transform", "visibility",
+        /* `text-orientation` — css-writing-modes-4 §5.1 declares it standalone. §5.1.3 "Obsolete: the SVG1.1
+           glyph-orientation-vertical property" lets a UA alias that property as its shorthand, optionally; this
+           engine does not support it, so lexbor drops its declarations and none sets this longhand. */
+        "text-orientation",
         /* `contain` — css-contain-2 §2 declares it standalone and no shorthand sets it. */
         "contain",
         /* CSS Conditional 5 §5.3's `container`, in the table above, is the only shorthand over these two. */

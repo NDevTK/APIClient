@@ -41,8 +41,8 @@
  * block-start and block-end sides of a box depends only on the writing-mode property, determining the
  * inline-start and inline-end sides of a box depends not only on the writing-mode property but also the
  * direction property." So a `margin-top` query in a vertical writing mode resolves through the block axis and
- * never reads a direction, and only an inline-axis query reaches the used direction — which is where the one
- * capability this component does not have crashes by name.
+ * never reads a direction, and only an inline-axis query reaches the direction (css_logical.c states why that
+ * is the computed one).
  *
  * WHAT IS NOT COVERED — css-logical-1 §4.6 "Flow-Relative Corner Rounding"'s `border-start-start-radius` and
  * its three siblings are absent from the table below, and they are absent because they are a different SHAPE
@@ -109,7 +109,7 @@ typedef enum {
 /* WHICH PHYSICAL AXIS `axis` IS ON `el` — true for the vertical one — through css-writing-modes-4 §6.4
  * "Abstract-to-Physical Mappings"' DIMENSION rows, the same table `css_logical_partner_of` reads for a
  * property name. §6.1 names no direction in either definition and `css_logical_init` asserts the table agrees,
- * so this reads the writing mode alone and never reaches the used direction a vertical mode cannot yet give.
+ * so this reads the writing mode alone and never reaches the used direction.
  *
  * SEVERAL SITES IN THIS TREE NAMED §7.4 "Flow-Relative Mappings" AS A MAPPING TO BUILD, AND §7.4 IS NOT A
  * MAPPING TABLE. The population is stated as a PROPERTY rather than a count, because a count of sites shrinks

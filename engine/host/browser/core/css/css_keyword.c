@@ -194,6 +194,9 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     case CSS_KEYWORDS_WRITING_MODE:
         return k == CSS_KEYWORD_HORIZONTAL_TB || k == CSS_KEYWORD_VERTICAL_RL || k == CSS_KEYWORD_VERTICAL_LR ||
                k == CSS_KEYWORD_SIDEWAYS_RL || k == CSS_KEYWORD_SIDEWAYS_LR;
+    /* css-writing-modes-4 §5.1 "Orienting Text: the text-orientation property": `mixed | upright | sideways`. */
+    case CSS_KEYWORDS_TEXT_ORIENTATION:
+        return k == CSS_KEYWORD_MIXED || k == CSS_KEYWORD_UPRIGHT || k == CSS_KEYWORD_SIDEWAYS;
     /* css-tables-3 §3.5.1 "The Table-Layout property": `auto | fixed`. */
     case CSS_KEYWORDS_TABLE_LAYOUT:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_FIXED;

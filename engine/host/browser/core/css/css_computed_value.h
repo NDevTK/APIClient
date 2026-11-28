@@ -457,8 +457,8 @@ CssPx css_font_size_px(lxb_dom_element_t *el);
    IT MEASURES THE GLYPH THAT GETS DRAWN, .notdef included — `font_metrics_advance_measure_em`, NOT
    `font_metrics_typical_advance_measure_em`, which is §6.1.1's `ch`/`ic` answer and a different question. See
    the definition, and font_metrics.h, for what answering either with the other reports.
-   A VERTICAL WRITING MODE CRASHES in the direction resolution this shares with `ch` and `ic`, which is where
-   css-writing-modes-4 §5.1's `text-orientation` is named as the row to add. */
+   A `vertical-rl` or `vertical-lr` writing mode crashes in the direction resolution this shares with `ch` and
+   `ic`, which names what reading css-writing-modes-4 §5.1's `text-orientation` there needs. */
 CssPx css_font_advance_measure_px(lxb_dom_element_t *el, InstalledFont face, uint32_t codepoint);
 
 /* The two per-element operands of that entry, read once: `el`'s computed `font-size` and `writing-mode`. A

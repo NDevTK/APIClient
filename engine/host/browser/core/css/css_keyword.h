@@ -96,6 +96,9 @@
     X(VERTICAL_LR,        "vertical-lr") \
     X(SIDEWAYS_RL,        "sideways-rl") \
     X(SIDEWAYS_LR,        "sideways-lr") \
+    X(MIXED,              "mixed") \
+    X(UPRIGHT,            "upright") \
+    X(SIDEWAYS,           "sideways") \
     X(SEPARATE,           "separate") \
     X(COLLAPSE,           "collapse") \
     X(VISIBLE,            "visible") \
@@ -197,6 +200,7 @@ typedef enum {
     CSS_KEYWORDS_FLEX_WRAP,
     CSS_KEYWORDS_DIRECTION,
     CSS_KEYWORDS_WRITING_MODE,
+    CSS_KEYWORDS_TEXT_ORIENTATION,
     CSS_KEYWORDS_TABLE_LAYOUT,
     CSS_KEYWORDS_BORDER_COLLAPSE,
     CSS_KEYWORDS_CAPTION_SIDE,

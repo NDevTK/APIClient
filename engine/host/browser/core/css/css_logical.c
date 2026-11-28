@@ -19,9 +19,8 @@
 typedef enum { LG_WM_HORIZONTAL_TB = 0, LG_WM_VERTICAL_RL, LG_WM_VERTICAL_LR, LG_WM_SIDEWAYS_RL,
                LG_WM_SIDEWAYS_LR, LG_WM_N } LgWritingMode;
 
-/* css-writing-modes-4 §2.1 "Specifying Directionality: the direction property"'s two values. The one read
-   here is §6.4's own — "based on the USED direction and writing-mode" — which `logical_used_direction`
-   derives. */
+/* css-writing-modes-4 §2.1 "Specifying Directionality: the direction property"'s two values, which
+   `logical_direction` reads. */
 typedef enum { LG_DIR_LTR = 0, LG_DIR_RTL, LG_DIR_N } LgDirection;
 
 /* The four PHYSICAL sides and the four FLOW-RELATIVE ones (css-writing-modes-4 §6.2 "Flow-relative
@@ -199,29 +198,16 @@ static LgWritingMode logical_writing_mode(lxb_dom_element_t *el)
     }
 }
 
-/* css-writing-modes-4 §6.4's USED direction, which is not always the computed one. §6.4's own closing Note:
-   "The used direction depends on the computed writing-mode and text-orientation: in vertical writing modes, a
-   text-orientation value of upright forces the used direction to ltr."
-   THE VERTICAL ARM CRASHES AND THE HORIZONTAL ONE IS COMPLETE, which is where css-writing-modes-4 §6.2's own
-   split pays: only an INLINE-axis question ever reaches here, so a `margin-top` or a `block-size` resolves in
-   every one of the five writing modes without it. */
-static LgDirection logical_used_direction(lxb_dom_element_t *el, LgWritingMode wm)
+/* The direction css-writing-modes-4 §6.4's table is read in, which follows Chromium over the editors' text.
+   §5.1 "Orienting Text: the text-orientation property" says `upright` "causes the used value of direction to
+   be ltr" in a vertical typographic mode, and §6.4 maps "based on the used direction". Chrome 155.0.8059.84
+   maps flow-relative properties by the COMPUTED direction instead: under `writing-mode: vertical-rl;
+   direction: rtl; text-orientation: upright`, `margin-inline-start: 7px` computes `margin-bottom: 7px` and lays
+   the box out with it, exactly as under `mixed`. So `text-orientation` is not read here. */
+static LgDirection logical_direction(lxb_dom_element_t *el)
 {
     CssKeyword dir;
 
-    if (wm != LG_WM_HORIZONTAL_TB)
-        DFAIL("css-writing-modes-4 §6.4 \"Abstract-to-Physical Mappings\"'s USED direction was asked for on "
-              "an element in a VERTICAL writing mode, and its Note makes that a question about "
-              "`text-orientation` — \"in vertical writing modes, a text-orientation value of upright forces "
-              "the used direction to ltr\" — which this engine has no computed value for: "
-              "core/css/css_computed_value.c's `css_computed_models` carries no row for it, so asking would "
-              "abort one component over. BUILD that row: css-writing-modes-4 §5.1 \"Orienting Text: the "
-              "text-orientation property\" gives `Value: mixed | upright | sideways`, `Initial: mixed`, "
-              "`Inherited: yes` and `Computed value: specified value`, and lexbor's registry carries the "
-              "property — so it is ONE KEYWORD-shaped row of core/css/css_property_id.h's table and one of "
-              "css_shorthand_complete_for, the same row core/css/css_computed_value.c's `ch`-unit "
-              "advance-direction crash already names. The BLOCK axis needs none of this and is answered for "
-              "every writing mode above");
     dir = css_computed_keyword(el, "direction");
     switch (dir) {
     case CSS_KEYWORD_LTR: return LG_DIR_LTR;
@@ -289,7 +275,7 @@ static LgRole logical_physical_role(lxb_dom_element_t *el, LgRole abstract)
            not read for them — the two columns of a writing mode carry the same cell there, which
            `css_logical_init` asserts. */
         LgDirection dir = (abstract == LG_BLOCK_START || abstract == LG_BLOCK_END)
-                              ? LG_DIR_LTR : logical_used_direction(el, wm);
+                              ? LG_DIR_LTR : logical_direction(el);
 
         return LG_SIDE[wm][dir][LG_ABSTRACT_SIDE_AT(abstract)];
     }
@@ -308,12 +294,11 @@ static LgRole logical_abstract_role(lxb_dom_element_t *el, LgRole physical)
 
     if (!LG_IS_SIDE(physical))
         return LG_DIM[wm][LG_DIR_LTR][0] == physical ? LG_BLOCK_DIM : LG_INLINE_DIM;
-    /* THE BLOCK SIDES ARE TRIED FIRST AND THAT IS NOT AN OPTIMISATION — it is what keeps a `margin-top`
-       query out of `logical_used_direction` in a vertical writing mode, where §6.2's Note says the answer
-       does not depend on a direction and this engine cannot yet compute the used one. */
+    /* The block sides are tried first because §6.2's Note makes them independent of the direction, so a
+       `margin-top` query in a vertical writing mode never reads `direction`. */
     for (i = 0; i < 2; i++)
         if (LG_SIDE[wm][LG_DIR_LTR][i] == physical) return (LgRole)(LG_BLOCK_START + i);
-    dir = logical_used_direction(el, wm);
+    dir = logical_direction(el);
     for (i = 2; i < 4; i++)
         if (LG_SIDE[wm][dir][i] == physical) return (LgRole)(LG_BLOCK_START + i);
     DFAIL("css-writing-modes-4 §6.4 \"Abstract-to-Physical Mappings\" was inverted over a physical side that "
@@ -411,8 +396,7 @@ void css_logical_init(void)
         }
     /* css-writing-modes-4 §6.2 "Flow-relative Directions"' closing Note, asserted rather than assumed:
        "determining the block-start and block-end sides of a box depends only on the writing-mode property".
-       The whole reason a `margin-top` resolves in a vertical writing mode this engine cannot yet give a USED
-       direction is that these two cells do not move with the direction column. */
+       The block-axis lookups read the `ltr` column outright on the strength of it. */
     for (wm = 0; wm < LG_WM_N; wm++) {
         DCHECK(LG_SIDE[wm][LG_DIR_LTR][0] == LG_SIDE[wm][LG_DIR_RTL][0] &&
                    LG_SIDE[wm][LG_DIR_LTR][1] == LG_SIDE[wm][LG_DIR_RTL][1],

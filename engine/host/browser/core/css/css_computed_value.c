@@ -920,7 +920,7 @@ static lxb_dom_node_t *css_cv_root_element(lxb_dom_element_t *el)
    typeset upright, so the glyph is rotated a quarter turn and the distance it advances DOWN the line is still
    its horizontal advance — §6.1.1's general case, the same answer for a different reason. Only `vertical-rl`
    and `vertical-lr` can be set upright, where the vertical advance is the one, and which of the two they take
-   is `text-orientation` — a property this component models no entry for, so that arm crashes.
+   is `text-orientation`, which this resolution does not yet read, so that arm crashes.
    IT TAKES THE CODEPOINT BECAUSE THE ANSWER IS PER CHARACTER AND NOT PER ELEMENT, which is not a
    generalisation made in advance: css-writing-modes-4 §5.1 "Orienting Text: the text-orientation property"
    gives the property an `Initial:` line of `mixed`, and §5.1.2 "Mixed Vertical Orientations" says that under
@@ -952,11 +952,8 @@ static FontMetricsAdvanceDirection css_cv_advance_direction_in(CssKeyword wm, ui
               "\"to 1em when it would be typeset upright (i.e. writing-mode is vertical-rl or vertical-lr and "
               "TEXT-ORIENTATION IS UPRIGHT)\", against 0.5em otherwise — the assumed \"0\" glyph being \"0.5em "
               "wide by 1em tall\". css-writing-modes-4 §5.1 \"Orienting Text: the text-orientation property\" "
-              "gives it `Value: mixed | upright | sideways`, `Initial: mixed`, `Inherited: yes` and `Computed "
-              "value: specified value`, and lexbor's property registry carries it — so this is ONE ROW of "
-              "core/css/css_property_id.h's table, KEYWORD-shaped over a keyword set of its own, and one of "
-              "css_shorthand_complete_for, exactly as `writing-mode` and `direction` are. `sideways` and "
-              "`mixed`-when-sideways then take the "
+              "is core/css/css_property_id.h's KEYWORD row `text-orientation`; this resolution and "
+              "CssFontAdvanceBasis do not read it yet. `sideways` and `mixed`-when-sideways take the "
               "HORIZONTAL advance and not a rotated vertical one — css-writing-modes-4 §5.1.1 \"Vertical "
               "Typesetting and Font Features\" defines sideways typesetting as character units \"typeset as a "
               "run rotated 90° clockwise from their upright orientation, USING HORIZONTAL METRICS and "
@@ -964,7 +961,7 @@ static FontMetricsAdvanceDirection css_cv_advance_direction_in(CssKeyword wm, ui
               "`upright` is the third and needs the vertical one. `mixed` is the INITIAL value and is the "
               "reason this function takes a codepoint: §5.1.2 \"Mixed Vertical Orientations\" makes it a "
               "per-character answer off [UAX50]'s Vertical_Orientation property — upright for U, Tu and Tr, "
-              "sideways for R — so building this arm is that property's data table as well as the row above, "
+              "sideways for R — so building this arm is that property's data table as well as reading the row, "
               "and the crash is here rather than at the callee because the callee is handed the RESOLVED "
               "direction and has no element to resolve one from");
     return FONT_METRICS_ADVANCE_HORIZONTAL;
