@@ -190,6 +190,7 @@
 #include <stdlib.h>
 #include <errno.h>   /* `abi_paint`'s file I/O — the one place this host's failures are the DISK's */
 #include <fcntl.h>   /* fallocate: the disk tier gives a dropped entry's blocks back */
+#include <sys/mman.h>       /* static_guard_selftest's data-floor child fills the data account by mapping */
 #include <sys/resource.h>   /* RLIMIT_AS: the address-space ceiling native_ceiling_arm gives this host */
 #include <signal.h>         /* SIGABRT, the nested-entry child's expected end */
 #include <sys/wait.h>       /* nested_entry_selftest's children, whose abort is the answer it reads */
@@ -11386,7 +11387,7 @@ static int g_tf_sg_unguarded;
    (`activation` 0), opens it with the activation probe set (1), or writes a component record made before the
    step, unopened (2), opened through static_guard_record_open (3) or inside a span static_guard_record_share
    opened (4), or shares a span running past its record's end (5), or arms with RLIMIT_DATA just above its data
-   and the allocator then filled to that limit, and disarms (6); `out` receives its stderr. Answers its status. */
+   and the data account then filled to that limit, and disarms (6); `out` receives its stderr. Answers its status. */
 static int tf_static_guard_child(int activation, char *out, size_t cap)
 {
     int fds[2], status = 0;
@@ -11422,7 +11423,9 @@ static int tf_static_guard_child(int activation, char *out, size_t cap)
         }
         static_guard_step(1);
         if (activation == 6) {
-            while (malloc(64 << 10) != NULL) {}
+            /* Private writable mappings, which the data account counts, taken straight from the kernel: malloc is
+               c_alloc's, whose refusal would ask the reclaim edge for a sale. */
+            while (mmap(NULL, 64 << 10, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) != MAP_FAILED) {}
             static_guard_step(0);   /* the disarm, which must need nothing the full data account refuses */
         }
         if (activation == 0) static_guard_probe_write();
