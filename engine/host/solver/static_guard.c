@@ -8,6 +8,7 @@
 #include <execinfo.h>
 #include <fcntl.h>
 #include <link.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -188,6 +189,35 @@ static void sg_load_symbols(uintptr_t relro_lo, uintptr_t relro_hi) {
     qsort(g_sg_act_objs.v, g_sg_act_objs.n, sizeof *g_sg_act_objs.v, sg_cmp);
 }
 
+/* Replaces [lo, hi) by a shared anonymous mapping holding the same bytes, at `prot`. Linux's RLIMIT_DATA account
+   takes private writable mappings only, so a private page the guard arms read-only leaves it and its disarm is new
+   data the limit refuses once the heap has taken the room; a shared page is never in it, as the record arena's
+   are not (solver/c_alloc.c). The copy is made before mremap moves it over the old pages in one call, so the range
+   is never seen unmapped or zeroed. */
+static void sg_share(uintptr_t lo, uintptr_t hi, int prot) {
+    size_t n = hi - lo;
+    void *m = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+
+    CHECK(m != MAP_FAILED, "static guard: no shared mapping for the guarded statics");
+    memcpy(m, (const void *)lo, n);
+    CHECK(prot == (PROT_READ | PROT_WRITE) || mprotect(m, n, prot) == 0,
+          "static guard: protecting the guarded statics' shared copy failed");
+    CHECK(mremap(m, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, (void *)lo) == (void *)lo,
+          "static guard: moving the shared copy over the guarded statics failed");
+}
+/* Every range the guard protects, shared. */
+static void sg_share_ranges(int prot) {
+    for (int i = 0; i < SG_RANGES; i++)
+        if (g_sg_on[i / 2] && g_sg_range[i].hi > g_sg_range[i].lo) sg_share(g_sg_range[i].lo, g_sg_range[i].hi, prot);
+}
+/* A forked child inherits the parent's shared pages, so its statics would be the parent's: they are copied into
+   mappings of its own, at the protection the guard's state gives them. */
+static void sg_fork_child(void) {
+    DCHECKF(g_sg_step_n == 0, "a fork happened while %d page(s) were unprotected for one retiring instruction",
+            g_sg_step_n);
+    sg_share_ranges(g_sg_armed ? PROT_READ : PROT_READ | PROT_WRITE);
+}
+
 static void sg_protect(int prot) {
     for (int i = 0; i < SG_RANGES; i++)
         if (g_sg_on[i / 2] && g_sg_range[i].hi > g_sg_range[i].lo)
@@ -366,6 +396,8 @@ static void sg_init(void) {
         }
         if (!c_alloc_record_arena(&g_sg_rec.lo, &g_sg_rec.hi)) g_sg_rec_on = 0;
     }
+    sg_share_ranges(PROT_READ | PROT_WRITE);
+    CHECK(pthread_atfork(NULL, NULL, sg_fork_child) == 0, "static guard: pthread_atfork");
     { void *warm[1]; (void)backtrace(warm, 1); }   /* backtrace's first call loads the unwinder; not in a handler */
     CHECK(sigaltstack(&ss, NULL) == 0, "static guard: sigaltstack");
     memset(&sa, 0, sizeof sa);
