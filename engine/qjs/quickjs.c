@@ -6356,7 +6356,6 @@ static void js_record_free(JSRuntime *rt, const JSRecordLayout *l, void *p)
 /* Frees a record laid out by `l` itself, whose storage is the layout's allocator's where it names one. */
 static void js_record_free_self(JSRuntime *rt, const JSRecordLayout *l, void *p)
 {
-    DCHECK(!l->allocator || !l->runtime_memory, "a record layout names both a host allocator and runtime memory");
     if (l->allocator) l->allocator->release(p); else js_record_free(rt, l, p);
 }
 static void js_record_release(JSRuntime *rt, void *rec, const JSRecordLayout *l)
@@ -12082,7 +12081,9 @@ size_t JS_RecordHeldBlocks(JSRuntime *rt, size_t (*block)(const void *p))
             p = (JSObject *)gp;
             if (!rt->class_array[p->class_id].record || !p->u.opaque) continue;
             l = js_record_concrete(rt->class_array[p->class_id].record, p->u.opaque);
+            /* A host allocator's record is the host's block whichever allocator its fields' blocks come from. */
             if (!l->runtime_memory) n += block(p->u.opaque) + js_record_blocks(p->u.opaque, l, block);
+            else if (l->allocator) n += block(p->u.opaque);
         }
     return n;
 }
@@ -12208,7 +12209,8 @@ void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out)
                 if (l && p->u.opaque) {
                     l = js_record_concrete(l, p->u.opaque);
                     if (l->runtime_memory)
-                        n += js_block_backing(p->u.opaque) + js_record_blocks(p->u.opaque, l, js_block_backing);
+                        n += (l->allocator ? 0 : js_block_backing(p->u.opaque)) +
+                             js_record_blocks(p->u.opaque, l, js_block_backing);
                 }
                 out->own[js_heap_object_owner(p->class_id)] += n;
                 if (p->flow_gen)

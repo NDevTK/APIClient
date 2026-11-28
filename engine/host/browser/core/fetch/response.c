@@ -30,6 +30,7 @@
 #include "core/fetch/body.h"
 #include "core/streams/readable_stream.h"
 #include "solver/reclaim.h"
+#include "solver/c_alloc.h"   /* c_alloc_record: the record arena the record guard watches */
 
 static JSClassID g_response_class;
 static int       g_ctor_stepid = -1, g_json_stepid = -1, g_redirect_stepid = -1, g_clone_stepid = -1;
@@ -116,8 +117,10 @@ static const JSRecordField RESPONSE_FIELDS[] = {
     { RD_OFF(body.bytes), JS_REC_POD_ARRAY, 1, response_bytes_count, NULL },
     { RD_OFF(body.span), JS_REC_INLINE_ARRAY, 0, response_span_count, &body_span_layout },
 };
+/* The record itself is a component record block (c_record_allocator), so the record guard sees a write to it that
+   skips a capture; the blocks its fields own are the runtime's, as a step machine's copy of a body is. */
 static const JSRecordLayout RESPONSE_LAYOUT = { sizeof(ResponseData), RESPONSE_VALS, 4, RESPONSE_FIELDS, 3,
-                                                .runtime_memory = true };
+                                                .runtime_memory = true, .allocator = &c_record_allocator };
 #undef RD_OFF
 
 static ResponseData *response_of(JSValueConst v) { return JS_GetOpaque(v, g_response_class); }
@@ -471,8 +474,7 @@ static JSValue response_alloc(JSContext *ctx, ResponseData **pd)
     }
     if (JS_IsException(obj))
         return obj;
-    d = js_mallocz(ctx, sizeof(*d));
-    if (!d) { JS_FreeValue(ctx, obj); return JS_EXCEPTION; }
+    d = c_alloc_record(sizeof(*d));
     d->headers = JS_UNDEFINED;
     /* §2.2.6's "Unless stated otherwise, it is « »" — a new response HAS a URL list, an empty one, so it is
        built HERE rather than left as a tag the getters would have to test for. The zeroed record's JSValue is

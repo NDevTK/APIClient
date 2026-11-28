@@ -29,6 +29,7 @@
 #include "quickjs-step.h"
 #include "core/agent_state.h"
 #include "solver/concolic.h"
+#include "solver/c_alloc.h"   /* c_alloc_record: the record arena the record guard watches */
 #include "core/dom/abort.h"
 #include "core/fetch/fetch.h"
 #include "core/file/blob.h"
@@ -77,7 +78,8 @@ static int       g_request_body_handle = -1;
    the pair, because it keeps the internal reference gc_decref subtracts, so gc_scan reads the record as rooted
    from OUTSIDE the heap and it is never collected at all — silent. */
 /* Everything a RequestData owns, and the record itself: the finalizer's, and the constructor's for a record it
-   built and never attached to a Request. */
+   built and never attached to a Request. The record is a component record block (c_alloc_record), so the record
+   guard sees a write to it that skips a capture; the blocks it owns are the runtime's. */
 static void request_data_free(JSRuntime *rt, RequestData *d)
 {
     JS_FreeValueRT(rt, d->headers);
@@ -87,7 +89,7 @@ static void request_data_free(JSRuntime *rt, RequestData *d)
     js_free_rt(rt, d->url);
     request_record_free(rt, &d->rec);
     body_state_free(rt, &d->body);
-    js_free_rt(rt, d);
+    c_free_record(d);
 }
 
 static void request_finalizer(JSRuntime *rt, JSValue val)
@@ -197,7 +199,7 @@ bool request_str_is(JSContext *ctx, JSValueConst v, const char *lit)
     DCHECK(JS_IsString(v),
            "a §2.2.5 request record field was byte-compared and is not a string — request_init_apply fills all "
            "nine with §5.4's own strings or fails, and request_record_init leaves JS_UNDEFINED, so a "
-           "non-string here is a record read before the step that filled it (or one a `js_mallocz` left "
+           "non-string here is a record read before the step that filled it (or one a zeroing allocation left "
            "holding the integer 0, which request.h names as the state this record may never be in)");
     c = JS_ToCStringLen(ctx, &n, v);
     CHECK(c != NULL, "OOM reading a §2.2.5 request record field the engine itself built as a string");
@@ -546,12 +548,11 @@ static JSValue js_request_clone(JSContext *ctx, JSValueConst this_val, int argc,
     }
     if (JS_IsException(obj))
         return obj;
-    c = js_mallocz(ctx, sizeof(*c));
-    if (!c) { JS_FreeValue(ctx, obj); return JS_EXCEPTION; }
+    c = c_alloc_record(sizeof(*c));
     c->headers = JS_UNDEFINED;
     c->signal  = JS_UNDEFINED;   /* placed before the first step that can fail — see the constructor's */
     c->url_unknown = JS_UNDEFINED;
-    /* …AND §2.2.5's RECORD, FOR THE SAME REASON AND ONE MORE: `js_mallocz` leaves its nine slots holding the
+    /* …AND §2.2.5's RECORD, FOR THE SAME REASON AND ONE MORE: c_alloc_record leaves its nine slots holding the
        INTEGER 0, not JS_UNDEFINED, and the `js_strdup` below can fail into the finalizer. A free over integer
        0 is harmless, so this is not what makes the failure path safe — it is what makes the record's STATED
        state true from here on, which is what `request_str_is` asserts and what a reader of this struct is
@@ -1227,13 +1228,12 @@ static int js_request_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
            re-enters this stage at its top: everything up to request_init_apply's answer is re-run, so it lives
            in `d`, which a fork or a throw frees, and nothing reaches this machine's state until the record is
            complete. */
-        d = js_mallocz(ctx, sizeof(*d));
-        if (!d) return -1;
+        d = c_alloc_record(sizeof(*d));
         d->headers = JS_UNDEFINED;
         d->blob_entry = JS_UNDEFINED;
         d->signal = JS_UNDEFINED;
         d->url_unknown = JS_UNDEFINED;
-        /* §2.2.5's record in its stated state before §5.4 steps 10-27 fill it; `js_mallocz` leaves its slots
+        /* §2.2.5's record in its stated state before §5.4 steps 10-27 fill it; c_alloc_record leaves its slots
            holding the integer 0, which request_init_apply refuses. */
         request_record_init(&d->rec);
 

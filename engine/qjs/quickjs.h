@@ -995,7 +995,8 @@ typedef struct JSLiveCounts {
 JS_EXTERN void JS_GetLiveCounts(JSRuntime *rt, JSLiveCounts *out);
 JS_EXTERN int JS_LiveCountsAgree(JSRuntime *rt, const JSMemoryUsage *walk);
 /* The C library blocks the live objects' records own (a class's JSRecordLayout not in runtime memory): each
-   record and everything its layout says it owns, measured by `block` as JS_FlowGraphBlocks's is. One walk of
+   record and everything its layout says it owns, and a record a host allocator holds whose fields' blocks are the
+   runtime's, measured by `block` as JS_FlowGraphBlocks's is. One walk of
    every GC object list, allocating nothing; the values a record names are the runtime's. */
 JS_EXTERN size_t JS_RecordHeldBlocks(JSRuntime *rt, size_t (*block)(const void *p));
 /* Visits the record of every live object of class `id` with the blocks its layout owns beneath it, measured by
@@ -1215,11 +1216,12 @@ typedef struct JSClassExoticMethods {
    slots; `fields` names the owned pointers, each by its kind. A count is a function of the record, because a
    record states some of its lengths through other fields (a pair array is twice its count). The record and every
    pointer it owns come from one allocator: the C allocator (free()), or the runtime's (js_free_rt) where
-   `runtime_memory` says so; a layout naming an `allocator` takes the record itself from that one instead. */
+   `runtime_memory` says so; a layout naming an `allocator` takes the record itself from that one instead, and its
+   fields' blocks still from the allocator `runtime_memory` names. */
 typedef struct JSRecordLayout JSRecordLayout;
 /* A host's own allocator for the records of a layout (JSRecordLayout.allocator): `alloc` answers a zeroed block of
    `n` bytes and never NULL, `release` takes one back. Only the record itself comes from it; the blocks its fields own
-   stay the C allocator's. */
+   stay the allocator `runtime_memory` names. */
 typedef struct JSRecordAllocator {
     void *(*alloc)(size_t n);
     void (*release)(void *p);
@@ -1317,8 +1319,7 @@ struct JSRecordLayout {
        layout whose plain bytes name nothing process-local. */
     const JSRecordCrossName *cross_names;
     int n_cross_names;
-    /* Where the record itself is allocated and freed, NULL for the allocator `runtime_memory` names. Not with
-       `runtime_memory`. */
+    /* Where the record itself is allocated and freed, NULL for the allocator `runtime_memory` names. */
     const JSRecordAllocator *allocator;
 };
 
