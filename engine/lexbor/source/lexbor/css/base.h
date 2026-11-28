@@ -14,6 +14,7 @@ extern "C" {
 
 #include "lexbor/core/base.h"
 #include "lexbor/core/mraw.h"
+#include "lexbor/core/dobject.h"
 #include "lexbor/core/str.h"
 
 

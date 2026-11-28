@@ -25,16 +25,14 @@
  *     the chunk (`mem->chunk->next = …; mem->chunk = …`), and `lexbor_array_push` re-reads `array->list` and
  *     `array->length` after `lexbor_array_expand` returns. No structure is left half-updated across the
  *     allocation that refuses, so the reclaim never observes one.
- *   - the FREE path does not re-enter the pool whose allocation is suspended. Destroying a node is
- *     `lexbor_dobject_free` (a push onto `dobject->cache`, an array) and `lexbor_mraw_free` (an insert into
- *     `mraw->cache`, a BST with its own pools); neither calls `lexbor_mem_alloc` on the `mem` the outer call is
- *     inside of.
+ *   - the FREE path asks no allocator. Destroying a node is `lexbor_dobject_free` and `lexbor_mraw_free`, each
+ *     of which keeps the freed block on a cache linked through the block's own bytes (lexbor/core/dobject.h,
+ *     lexbor/core/mraw.h), so neither re-enters the pool whose allocation is suspended.
  *   - and the nodes it frees are the TAIL FLOW's own creations, which per-flow COW isolation guarantees the
  *     running flow's operation cannot be holding: a flow's created nodes are recorded in its own delta and are
  *     detached the moment it is switched out.
- * The one-deep latch inside JS_ReclaimMemory closes the rest: an allocation made BY the reclaim (an array
- * expanding as a node returns to its cache) refuses without asking again, so lexbor's own status-returning
- * error path handles it exactly as it does today. That is the same reason the runtime's edge refuses during a
+ * The one-deep latch inside JS_ReclaimMemory closes the rest: an allocation made BY the reclaim refuses without
+ * asking again, so lexbor's own status-returning error path handles it exactly as it does today. That is the same reason the runtime's edge refuses during a
  * collection — a callback that freed an object while the collector walked its list would unlink a node out of
  * the walk — and it is deliberately ONE mechanism rather than a second reclaimer with its own guards. */
 #ifndef ENGINE_HOST_SOLVER_RECLAIM_H

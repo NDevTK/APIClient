@@ -11,6 +11,7 @@
 extern "C" {
 #endif
 
+#include "lexbor/core/dobject.h"
 #include "lexbor/style/base.h"
 
 

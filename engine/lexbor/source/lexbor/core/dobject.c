@@ -28,7 +28,8 @@ lexbor_dobject_init(lexbor_dobject_t *dobject,
         return LXB_STATUS_ERROR_OBJECT_IS_NULL;
     }
 
-    if (chunk_size == 0 || struct_size == 0) {
+    /* A freed object holds the cache's link, so it must fit a pointer. */
+    if (chunk_size == 0 || struct_size < sizeof(void *)) {
         return LXB_STATUS_ERROR_WRONG_ARGS;
     }
 
@@ -50,12 +51,8 @@ lexbor_dobject_init(lexbor_dobject_t *dobject,
                               dobject->mem->chunk->size);
 #endif
 
-    /* Array */
-    dobject->cache = lexbor_array_create();
-
-    status = lexbor_array_init(dobject->cache, chunk_size);
-    if (status)
-        return status;
+    dobject->cache = NULL;
+    dobject->cache_length = 0;
 
     return LXB_STATUS_OK;
 }
@@ -67,7 +64,8 @@ lexbor_dobject_clean(lexbor_dobject_t *dobject)
         dobject->allocated = 0UL;
 
         lexbor_mem_clean(dobject->mem);
-        lexbor_array_clean(dobject->cache);
+        dobject->cache = NULL;
+        dobject->cache_length = 0;
     }
 }
 
@@ -78,7 +76,8 @@ lexbor_dobject_destroy(lexbor_dobject_t *dobject, bool destroy_self)
         return NULL;
 
     dobject->mem = lexbor_mem_destroy(dobject->mem, true);
-    dobject->cache = lexbor_array_destroy(dobject->cache, true);
+    dobject->cache = NULL;
+    dobject->cache_length = 0;
 
     if (destroy_self == true) {
         return lexbor_free(dobject);
@@ -92,17 +91,18 @@ lexbor_dobject_alloc(lexbor_dobject_t *dobject)
 {
     void *data;
 
-    if (lexbor_array_length(dobject->cache) != 0) {
-        dobject->allocated++;
+    if (dobject->cache != NULL) {
+        data = dobject->cache;
 
 #if defined(LEXBOR_HAVE_ADDRESS_SANITIZER)
-        data = lexbor_array_pop(dobject->cache);
         ASAN_UNPOISON_MEMORY_REGION(data, dobject->struct_size);
+#endif
+
+        memcpy(&dobject->cache, data, sizeof(void *));
+        dobject->cache_length--;
+        dobject->allocated++;
 
         return data;
-#else
-        return lexbor_array_pop(dobject->cache);
-#endif
     }
 
     data = lexbor_mem_alloc(dobject->mem, dobject->struct_size);
@@ -138,16 +138,16 @@ lexbor_dobject_free(lexbor_dobject_t *dobject, void *data)
         return NULL;
     }
 
+    memcpy(data, &dobject->cache, sizeof(void *));
+    dobject->cache = data;
+    dobject->cache_length++;
+    dobject->allocated--;
+
 #if defined(LEXBOR_HAVE_ADDRESS_SANITIZER)
     ASAN_POISON_MEMORY_REGION(data, dobject->struct_size);
 #endif
 
-    if (lexbor_array_push(dobject->cache, data) == LXB_STATUS_OK) {
-        dobject->allocated--;
-        return NULL;
-    }
-
-    return data;
+    return NULL;
 }
 
 void *

@@ -13,6 +13,7 @@ extern "C" {
 
 #include "lexbor/core/sbst.h"
 #include "lexbor/core/array_obj.h"
+#include "lexbor/core/dobject.h"
 
 #include "lexbor/html/base.h"
 #include "lexbor/html/token.h"

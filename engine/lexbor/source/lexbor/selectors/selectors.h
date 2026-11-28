@@ -16,6 +16,7 @@ extern "C" {
 #include "lexbor/dom/dom.h"
 #include "lexbor/css/selectors/selectors.h"
 #include "lexbor/core/array_obj.h"
+#include "lexbor/core/dobject.h"
 
 
 typedef enum {

@@ -15,7 +15,6 @@ extern "C" {
 
 #include "lexbor/core/base.h"
 #include "lexbor/core/mem.h"
-#include "lexbor/core/bst.h"
 
 
 #define lexbor_mraw_meta_size()                                                \
@@ -25,10 +24,31 @@ extern "C" {
     : sizeof(size_t))
 
 
+/* A free block's node, written into the block's own data bytes, so a free asks no allocator: a free inside a
+   reclaim at the RAM floor gives memory back rather than asking for it. `next` links the other free blocks of
+   one size; a block at least as large as the node is also a member of the tree of free sizes (`left`, `right`,
+   `parent`), one member per size, keyed by the size in its header. A smaller block holds `next` alone and is
+   kept on its size's list in `cache_small`. */
+typedef struct lexbor_mraw_free lexbor_mraw_free_t;
+
+struct lexbor_mraw_free {
+    lexbor_mraw_free_t *next;
+    lexbor_mraw_free_t *left;
+    lexbor_mraw_free_t *right;
+    lexbor_mraw_free_t *parent;
+};
+
+/* The sizes below the node's, one aligned step apart from the first step: a block's data is at least one step
+   (lexbor_mraw_alloc rounds a request of none up to it). */
+#define LEXBOR_MRAW_FREE_SMALL                                                 \
+    (sizeof(lexbor_mraw_free_t) / LEXBOR_MEM_ALIGN_STEP - 1)
+
 typedef struct {
-    lexbor_mem_t *mem;
-    lexbor_bst_t *cache;
-    size_t       ref_count;
+    lexbor_mem_t       *mem;
+    lexbor_mraw_free_t *cache;
+    lexbor_mraw_free_t *cache_small[LEXBOR_MRAW_FREE_SMALL];
+    size_t             cache_length;   /* the free blocks held, on the tree and the lists */
+    size_t             ref_count;
 }
 lexbor_mraw_t;
 

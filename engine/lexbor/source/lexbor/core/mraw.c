@@ -28,6 +28,153 @@ lexbor_mraw_realloc_tail(lexbor_mraw_t *mraw, void *data, void *begin,
                          bool *is_valid);
 
 
+/* The cache of free blocks (mraw.h's lexbor_mraw_free_t), kept in the blocks themselves. */
+
+/* Under ASan a free block's node and header stay addressable and the rest of its data is poisoned. */
+static void
+lexbor_mraw_cache_poison(void *data, size_t size)
+{
+#if defined(LEXBOR_HAVE_ADDRESS_SANITIZER)
+    uint8_t *real_data = ((uint8_t *) data) - lexbor_mraw_meta_size();
+    size_t node = size < sizeof(lexbor_mraw_free_t)
+                  ? sizeof(void *) : sizeof(lexbor_mraw_free_t);
+
+    ASAN_UNPOISON_MEMORY_REGION(real_data, lexbor_mraw_meta_size() + node);
+    ASAN_POISON_MEMORY_REGION(((uint8_t *) data) + node, size - node);
+#else
+    (void) data;
+    (void) size;
+#endif
+}
+
+/* Moves `from`'s place in the tree to `to` (NULL leaves the place empty). */
+static void
+lexbor_mraw_cache_transplant(lexbor_mraw_t *mraw, lexbor_mraw_free_t *from,
+                             lexbor_mraw_free_t *to)
+{
+    if (from->parent == NULL) {
+        mraw->cache = to;
+    }
+    else if (from->parent->left == from) {
+        from->parent->left = to;
+    }
+    else {
+        from->parent->right = to;
+    }
+
+    if (to != NULL) {
+        to->parent = from->parent;
+    }
+}
+
+/* Keeps the free block `data` of data size `size` (at least one aligned step). */
+static void
+lexbor_mraw_cache_put(lexbor_mraw_t *mraw, void *data, size_t size)
+{
+    lexbor_mraw_free_t *node = data, *at, **slot;
+
+    lexbor_mraw_cache_poison(data, size);
+    mraw->cache_length++;
+
+    if (size < sizeof(lexbor_mraw_free_t)) {
+        slot = &mraw->cache_small[size / LEXBOR_MEM_ALIGN_STEP - 1];
+        node->next = *slot;
+        *slot = node;
+        return;
+    }
+
+    node->next = node->left = node->right = node->parent = NULL;
+
+    for (slot = &mraw->cache, at = NULL; *slot != NULL;) {
+        size_t at_size = lexbor_mraw_data_size(*slot);
+
+        if (size == at_size) {
+            node->next = (*slot)->next;
+            (*slot)->next = node;
+            return;
+        }
+
+        at = *slot;
+        slot = size > at_size ? &at->right : &at->left;
+    }
+
+    node->parent = at;
+    *slot = node;
+}
+
+/* Takes the free block of data size `size` (aligned, at least one step), or else of the smallest larger size
+   held; NULL when none is held. */
+static void *
+lexbor_mraw_cache_take(lexbor_mraw_t *mraw, size_t size)
+{
+    lexbor_mraw_free_t *at, *best = NULL, *min;
+
+    if (size < sizeof(lexbor_mraw_free_t)) {
+        for (size_t k = size / LEXBOR_MEM_ALIGN_STEP - 1;
+             k < LEXBOR_MRAW_FREE_SMALL; k++)
+        {
+            if (mraw->cache_small[k] != NULL) {
+                at = mraw->cache_small[k];
+                mraw->cache_small[k] = at->next;
+                mraw->cache_length--;
+                return at;
+            }
+        }
+    }
+
+    for (at = mraw->cache; at != NULL;) {
+        size_t at_size = lexbor_mraw_data_size(at);
+
+        if (size == at_size) {
+            best = at;
+            break;
+        }
+
+        if (size > at_size) {
+            at = at->right;
+        }
+        else {
+            best = at;
+            at = at->left;
+        }
+    }
+
+    if (best == NULL) {
+        return NULL;
+    }
+
+    mraw->cache_length--;
+
+    if (best->next != NULL) {
+        at = best->next;
+        best->next = at->next;
+        return at;
+    }
+
+    if (best->left == NULL) {
+        lexbor_mraw_cache_transplant(mraw, best, best->right);
+    }
+    else if (best->right == NULL) {
+        lexbor_mraw_cache_transplant(mraw, best, best->left);
+    }
+    else {
+        for (min = best->right; min->left != NULL; min = min->left) {}
+
+        if (min->parent != best) {
+            lexbor_mraw_cache_transplant(mraw, min, min->right);
+            min->right = best->right;
+            min->right->parent = min;
+        }
+
+        lexbor_mraw_cache_transplant(mraw, best, min);
+        min->left = best->left;
+        min->left->parent = min;
+    }
+
+    return best;
+}
+
+
 lexbor_mraw_t *
 lexbor_mraw_create(void)
 {
@@ -59,14 +206,9 @@ lexbor_mraw_init(lexbor_mraw_t *mraw, size_t chunk_size)
     ASAN_POISON_MEMORY_REGION(mraw->mem->chunk->data, mraw->mem->chunk->size);
 #endif
 
-    /* Cache */
-    mraw->cache = lexbor_bst_create();
-
-    status = lexbor_bst_init(mraw->cache, 512);
-    if (status) {
-        return status;
-    }
-
+    mraw->cache = NULL;
+    memset(mraw->cache_small, 0, sizeof(mraw->cache_small));
+    mraw->cache_length = 0;
     mraw->ref_count = 0;
 
     return LXB_STATUS_OK;
@@ -77,8 +219,10 @@ lexbor_mraw_clean(lexbor_mraw_t *mraw)
 {
     if (mraw != NULL) {
         lexbor_mem_clean(mraw->mem);
-        lexbor_bst_clean(mraw->cache);
 
+        mraw->cache = NULL;
+        memset(mraw->cache_small, 0, sizeof(mraw->cache_small));
+        mraw->cache_length = 0;
         mraw->ref_count = 0;
     }
 }
@@ -91,7 +235,8 @@ lexbor_mraw_destroy(lexbor_mraw_t *mraw, bool destroy_self)
     }
 
     mraw->mem = lexbor_mem_destroy(mraw->mem, true);
-    mraw->cache = lexbor_bst_destroy(mraw->cache, true);
+    mraw->cache = NULL;
+    mraw->cache_length = 0;
 
     if (destroy_self) {
         return lexbor_free(mraw);
@@ -148,9 +293,9 @@ lexbor_mraw_mem_alloc(lexbor_mraw_t *mraw, size_t length)
                                       diff + lexbor_mraw_meta_size());
 #endif
 
-            lexbor_bst_insert(mraw->cache,
-                              lexbor_bst_root_ref(mraw->cache), diff,
-                              lexbor_mraw_data_begin(&chunk->data[chunk->length]));
+            lexbor_mraw_cache_put(mraw,
+                                  lexbor_mraw_data_begin(&chunk->data[chunk->length]),
+                                  diff);
 
             chunk->length = chunk->size;
         }
@@ -181,12 +326,11 @@ lexbor_mraw_alloc(lexbor_mraw_t *mraw, size_t size)
 {
     void *data;
 
-    size = lexbor_mem_align(size);
+    /* Every block's data holds at least a free block's `next`. */
+    size = size != 0 ? lexbor_mem_align(size) : LEXBOR_MEM_ALIGN_STEP;
 
-    if (mraw->cache->tree_length != 0) {
-        data = lexbor_bst_remove_close(mraw->cache,
-                                       lexbor_bst_root_ref(mraw->cache),
-                                       size, NULL);
+    if (mraw->cache_length != 0) {
+        data = lexbor_mraw_cache_take(mraw, size);
         if (data != NULL) {
 
 #if defined(LEXBOR_HAVE_ADDRESS_SANITIZER)
@@ -342,8 +486,7 @@ lexbor_mraw_realloc(lexbor_mraw_t *mraw, void *data, size_t new_size)
 #endif
             mraw->ref_count--;
 
-            lexbor_bst_insert(mraw->cache, lexbor_bst_root_ref(mraw->cache),
-                              size, data);
+            lexbor_mraw_cache_put(mraw, data, size);
             return NULL;
         }
 
@@ -360,8 +503,8 @@ lexbor_mraw_realloc(lexbor_mraw_t *mraw, void *data, size_t new_size)
 #if defined(LEXBOR_HAVE_ADDRESS_SANITIZER)
             ASAN_POISON_MEMORY_REGION(begin, new_size + lexbor_mraw_meta_size());
 #endif
-            lexbor_bst_insert(mraw->cache, lexbor_bst_root_ref(mraw->cache),
-                              new_size, lexbor_mraw_data_begin(begin));
+            lexbor_mraw_cache_put(mraw, lexbor_mraw_data_begin(begin),
+                                  new_size);
         }
 
         return data;
@@ -391,8 +534,7 @@ lexbor_mraw_free(lexbor_mraw_t *mraw, void *data)
     ASAN_POISON_MEMORY_REGION(real_data, size + lexbor_mraw_meta_size());
 #endif
 
-    lexbor_bst_insert(mraw->cache, lexbor_bst_root_ref(mraw->cache),
-                      size, data);
+    lexbor_mraw_cache_put(mraw, data, size);
 
     mraw->ref_count--;
 

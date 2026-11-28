@@ -16,9 +16,13 @@ extern "C" {
 #include "lexbor/core/array.h"
 
 
+/* A pool of objects of one size. A freed object is kept on `cache`, a list linked through the freed objects'
+   own first bytes, so a free asks no allocator: a free inside a reclaim at the RAM floor gives memory back
+   rather than asking for it. `struct_size` is at least a pointer (lexbor_dobject_init refuses less). */
 typedef struct {
     lexbor_mem_t   *mem;
-    lexbor_array_t *cache;
+    void           *cache;
+    size_t         cache_length;
 
     size_t         allocated;
     size_t         struct_size;
@@ -66,7 +70,7 @@ lexbor_dobject_allocated(lexbor_dobject_t *dobject)
 lxb_inline size_t
 lexbor_dobject_cache_length(lexbor_dobject_t *dobject)
 {
-    return lexbor_array_length(dobject->cache);
+    return dobject->cache_length;
 }
 
 /*
