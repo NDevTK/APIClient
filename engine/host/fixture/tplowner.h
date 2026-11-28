@@ -1,4 +1,4 @@
-/* THE TEMPLATE-OWNER DOCUMENT: HTML §4.12.3's template contents owner, read off a parsed `<template>`, one
+/* THE TEMPLATE-OWNER DOCUMENT: the template contents owner of HTML §4.12.3, read off a parsed `<template>`, one
    createElement made, and one made in a document with no browsing context. "When a template element is created,
    the user agent must run the following steps to establish the template contents: Let document be the template
    element's node document's appropriate template contents owner document", so every template's contents name an
@@ -21,7 +21,8 @@ static const char HTML_TPLOWNER[] =
     "var toD = document.implementation.createHTMLDocument(''), toT = toD.createElement('template');"
     "fetch('/api/to-owner?c=' + (toOC !== document ? 1 : 0) + '&p=' + (toOP !== document ? 1 : 0) +"
     "      '&s=' + (toOC === toOP ? 1 : 0) + '&v=' + (toOC.defaultView === null ? 1 : 0) +"
-    "      '&e=' + (toOC.documentElement === null ? 1 : 0) + '&b=' + (toP.content.firstChild.ownerDocument === toOP ? 1 : 0) +"
+    "      '&e=' + (toOC.documentElement === null ? 1 : 0) +"
+    "      '&b=' + (toP.content.firstChild.ownerDocument === toOP ? 1 : 0) +"
     "      '&n=' + (toT.content.ownerDocument !== toD && toT.content.ownerDocument !== toOC ? 1 : 0));"
     "</script>"
     TF_CANVAS_INK
