@@ -964,7 +964,7 @@ typedef struct {
     uint8_t   mode;
 } MediaSelect;
 
-/* THE QUESTIONS §4.8.11.5'S RESOURCE STEPS ASK OF AN ATTRIBUTE VALUE, in the order children mode's process
+/* The questions §4.8.11.5's resource steps ask of an attribute value, in the order children mode's process
    candidate asks them; attribute mode asks the first and the third. Each is a predicate over the value with
    the spec's own partition, asked as §7.1.2 ToBoolean through step_tobool_run, so an unknown value forks into
    every outcome its domain permits and a known one answers with no fork. */
@@ -1139,7 +1139,7 @@ static bool media_type_renderable(JSContext *ctx, const char *type)
     return device_can_play(type)[0] != 0;
 }
 
-/* A PREDICATE OVER A PRESENT CONTENT ATTRIBUTE'S VALUE `v` (borrowed): `test` run on the value's bytes, or,
+/* A predicate over a present content attribute's value `v` (borrowed): `test` run on the value's bytes, or,
    for an unknown, the derivation `op` of it whose example is `test` run on its example and which carries no
    example where it has none. Owned. */
 static JSValue media_value_pred(JSContext *ctx, JSValueConst v, const char *op,
@@ -1668,7 +1668,7 @@ static const JSTrampStepDef media_select_def = {
 
 /* "Invoke the media element's resource selection algorithm."
  *
- * STEPS 1-2 RUN HERE, IN THE INVOKING TASK, and the job is what step 3's "await a stable state" awaits. That
+ * Steps 1-2 run here, in the invoking task, and the job is what step 3's "await a stable state" awaits. That
  * is what the algorithm's own first paragraph says — "one of the first steps in the algorithm is to return and
  * continue running the remaining steps in parallel", and the step that returns is step 3, not step 1.
  *
@@ -1680,7 +1680,7 @@ static const JSTrampStepDef media_select_def = {
  * §scheduler's double-load, arriving for the same reason it always does: a step that became a work item was
  * read at the wrong time.
  *
- * AND THE JOB IS A MICROTASK, WHICH IS THE ONE THING ABOUT THIS FUNCTION THAT MUST NOT BE "CORRECTED". Step 3
+ * And the job is a microtask, which is the one thing about this function that must not be "corrected". Step 3
  * is "AWAIT A STABLE STATE, allowing the task that invoked this algorithm to continue", and HTML §8.1.7.3
  * defines that in one sentence: "when an algorithm running in parallel is to AWAIT A STABLE STATE, the user
  * agent must QUEUE A MICROTASK that runs the following steps". It is not §4.8.11's media element task source —
@@ -1694,19 +1694,6 @@ static void media_invoke_selection(JSContext *ctx, JSValueConst el)
     JSValue fn, st = media_state(ctx, el);
 
     DCHECK(g_select_stepid >= 0, "§4.8.11.5 was invoked before its machine was registered");
-    /* §4.8.11.5'S "ALWAYS INVOKED AS PART OF A TASK" IS NOW TRUE HERE BY CONSTRUCTION, AND THE ASSERTION THAT
-       SAID OTHERWISE IS GONE WITH THE TWO THINGS IT NAMED. It stood here because step 3's await-a-stable-state
-       is, per §8.1.7.3, a microtask the USER AGENT queues from an algorithm running in parallel — and
-       §4.8.11.2's "if a media element is created with a src attribute, the user agent must IMMEDIATELY invoke
-       the media element's resource selection algorithm" brought every `<video src>` in a page's own markup
-       through media_element_parsed's walk, inside qjs_init, before the frontier exists. quickjs's platform enqueue
-       routed an ownerless callback to the baseline list only when it was a TASK, so the microtask fell onto the
-       global job list this engine never drains and qjs_begin aborted on it.
-       Both halves this comment asked for have landed: the routing condition no longer asks `is_task`, and the
-       adoption loop no longer asserts the list holds tasks only — it hands the hook the entry's own `is_task`,
-       so a microtask is adopted onto the first flow as the microtask it was queued as. This line is deleted
-       rather than relaxed: the invariant it protected is now established by the mechanism instead of by a
-       caller remembering, which is the only reason an assertion may go. */
     st_set_int(ctx, st, "networkState", NETWORK_NO_SOURCE);   /* step 1 */
     st_set_bool(ctx, st, "showPoster", true);                 /* step 2 */
     /* A new run of the algorithm is not the run that parked at step 14's children mode waiting step, so the

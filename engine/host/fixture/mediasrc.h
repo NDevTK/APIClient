@@ -1,4 +1,4 @@
-/* THE MEDIA SOURCE DOCUMENT: a `<video>` whose `src` is the fragment. HTML §4.8.11.5 "Loading the media
+/* The media source document: a `<video>` whose `src` is the fragment. HTML §4.8.11.5 "Loading the media
    resource"'s attribute mode asks three things of that value — whether it is the empty string (step 1), whether
    urlRecord is failure (steps 2-5) and whether the fetched resource is usable — so the one write partitions
    into the empty string's `error`, the failed parse's `error`, and a URL's load with its own fetch outcome. Each
