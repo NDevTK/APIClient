@@ -3830,11 +3830,11 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
     DomUndo *e = NULL;
     uint64_t roots, count;
 
-    DCHECK(!g_dom_capture, "a DOM delta was read with capture on — its nodes would be recorded as a running "
-                           "flow's creations");
     DCHECK(x && x->node, "a DOM delta's cross-session read was given no names to read it with");
     roots = dxi_num(&in);
     CHECK(roots == 0 || x->built, "dom-cow: a DOM delta's record describes nodes to a read that builds none");
+    DCHECK(roots == 0 || !g_dom_capture, "a DOM delta's nodes were built with capture on — they would be recorded "
+                                         "as a running flow's creations");
     for (uint64_t r = 0; r < roots; r++) dxi_tree(&in, x);
     count = dxi_num(&in);
     CHECK(count <= (uint64_t)INT32_MAX, "dom-cow: a DOM delta's cross-session record holds more entries than a delta");
