@@ -338,6 +338,12 @@ void pending_index_track(JSValueConst rec)
 
 int pending_index_tracked(JSValueConst rec) { return pend_member(rec) != NULL; }
 
+int pending_index_namers(JSValueConst rec)
+{
+    const PendIndexMember *m = pend_member(rec);
+    return m ? m->namers : 0;
+}
+
 int pending_index_keyed(JSValueConst rec)
 {
     PendIndexMember *m = pend_member(rec);

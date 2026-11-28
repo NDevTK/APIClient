@@ -925,8 +925,14 @@ JSValue pending_fork(JSValueConst reg);
    that carries the request's identity, grade, slot and document and no resolve capability, script element or
    unknown-address value, so it retains nothing of the flow's heap. Each is tracked and keyed like a park, so its
    pair stays listed while the flow's own register is released, the reply fills and stamps it, and no cancel is
-   sent. JS_UNDEFINED when no entry is keyed. Built before `reg` is released. */
+   sent. JS_UNDEFINED when no entry is keyed. Built before `reg` is released, for a written stub, whose bytes name
+   the register's records and whose restore reads them back whole. */
 JSValue pending_stand_ins(JSValueConst reg);
+/* The same register for an unwritten stub, whose register nothing reads again (its rebuild replays), made from
+   `*preg` itself so it asks the allocator for nothing: the keyed records stay in it, in order, each that no other
+   register names stripped of those same fields, and every other entry is given back as pending_remove gives one
+   back. Takes `*preg` (left JS_UNDEFINED). */
+JSValue pending_stand_ins_take(JSValue *preg);
 /* Each record's standing in the outstanding set, for a register a sale or a park writes: 0 untracked, 1 tracked,
    2 keyed. `*out` is malloc'd, one byte per record; returns the count. */
 int     pending_track_states(JSValueConst reg, uint8_t **out);

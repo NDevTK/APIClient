@@ -63,6 +63,8 @@ void pending_index_track(JSValueConst rec);
 int  pending_index_tracked(JSValueConst rec);
 /* HAS IT AN ADDRESS THE HOST CAN BE SHOWN — tracked AND keyed under its PendRequestKey. */
 int  pending_index_keyed(JSValueConst rec);
+/* How many registers name a tracked record; 0 for an untracked one. */
+int  pending_index_namers(JSValueConst rec);
 
 /* Another register names it: one call per shared record at a fork, or a restored register naming a keyed record
    no register named while its flow was away. */

@@ -16560,8 +16560,10 @@ static int engine_sale_release(Flow *tail) {
     SALE_STEP(funded, "engine_trail_arrivals", engine_trail_arrivals(tail));
     SALE_STEP(funded, "flow_sale_begin", flow_sale_begin(tail));
     /* The stand-ins before the bulk release frees the register, so each park the stub still owes its replay is
-       named by a register that is restored with it. */
-    SALE_STEP(funded, "pending_stand_ins", stand_ins = pending_stand_ins(tail->pending));
+       named by a register that is restored with it. A written stub's bytes name its records, so its stand-ins are
+       copies (its sale is funded); an unwritten one's register becomes its stand-ins in place. */
+    SALE_STEP(funded, "pending_stand_ins", stand_ins = tail->sold ? pending_stand_ins(tail->pending)
+                                                                    : pending_stand_ins_take(&tail->pending));
     /* What the release leaves counted is where a cycle the member alone held now is: the scope notes it, above
        the generation the member last forked at, and owes a collection over that neighbourhood (quickjs.h). */
     /* A scope's notes are storage its releases grow, which only a funded sale has: one without a block releases

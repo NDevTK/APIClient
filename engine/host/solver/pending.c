@@ -1722,9 +1722,6 @@ JSValue pending_stand_ins(JSValueConst reg)
         if (!pending_index_keyed(e)) { JS_FreeValue(pend_ctx(), e); continue; }
         DCHECK(pending_get_int(e, PEND_SLOT) > 0 && !pending_get_int(e, PEND_HAVE_VALUE),
                "a keyed park carries no slot on its flow's path, or already holds its reply");
-        /* Named residual. Not covered: a stand-in refused at the floor, since the copy is made before the bulk is
-           given back. Next diff builds: a sale that allocates nothing, its stand-ins cut from memory the sale
-           reserved. Absence shows as: this allocation's CHECK on a run that sells at the allocator's refusal. */
         c = pend_entry_copy(e);
         if (!JS_IsObject(out)) out = pend_register_new();
         cow_engine_write_begin();
@@ -1738,6 +1735,53 @@ JSValue pending_stand_ins(JSValueConst reg)
         JS_FreeValue(pend_ctx(), e);
     }
     return out;
+}
+
+JSValue pending_stand_ins_take(JSValue *preg)
+{
+    static const int strip[] = { PEND_RESOLVE, PEND_SCRIPT_EL, PEND_ADDRESS_VALUE, PEND_ADDRESS_URL };
+    JSValue reg = *preg;
+    int n, i, k = 0;
+
+    *preg = JS_UNDEFINED;
+    if (!JS_IsObject(reg)) return JS_UNDEFINED;
+    pend_atoms();
+    n = pend_len(reg);
+    for (i = 0; i < n; i++) {
+        JSValue e = pending_entry(reg, i);
+
+        if (!pending_index_keyed(e)) {
+            /* Given back as pending_remove gives an entry back: its blocking count, then its naming. */
+            if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && pend_owed(e)) {
+                int cls = pending_get_int(e, PEND_ASYNC) ? PEND_RV_ASYNC : PEND_RV_SYNC;
+                pend_rv_owed_set(reg, cls, pend_rv_owed(reg, cls) - 1);
+            }
+            pending_index_unref(e);
+            JS_FreeValue(pend_ctx(), e);
+            continue;
+        }
+        DCHECK(pending_get_int(e, PEND_SLOT) > 0 && !pending_get_int(e, PEND_HAVE_VALUE) &&
+                   pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ,
+               "a keyed park carries no slot on its flow's path, already holds its reply, or is a host request");
+        /* A record another register names keeps what it holds for that register's flow; one only this register
+           names gives up what would retain the sold flow's heap. The fields exist on every record, so the writes
+           replace values and grow nothing. */
+        cow_engine_write_begin();
+        if (pending_index_namers(e) == 1)
+            for (size_t s = 0; s < sizeof strip / sizeof strip[0]; s++) pend_put(e, strip[s], JS_UNDEFINED);
+        JS_SetPropertyUint32(pend_ctx(), reg, (uint32_t)k++, e);
+        cow_engine_write_end();
+    }
+    DCHECK(pend_rv_owed(reg, PEND_RV_SYNC) + pend_rv_owed(reg, PEND_RV_ASYNC) == 0 && pend_rv_at(reg) < 0,
+           "a sold register still counts a rendezvous it is owed after every host request left it");
+    if (k == 0) {
+        JS_FreeValue(pend_ctx(), reg);
+        return JS_UNDEFINED;
+    }
+    cow_engine_write_begin();
+    JS_SetProperty(pend_ctx(), reg, g_len_atom, JS_NewInt32(pend_ctx(), k));
+    cow_engine_write_end();
+    return reg;
 }
 
 /* A restore installs a register without placing it in the owed set, so the register it installs owes no
