@@ -1162,8 +1162,17 @@ static long cons_entry_bytes(const Cons *e) {
    that is not a written stub (concolic_pins_blob_rest), and each segment above it with a reach of its own. A
    segment no holder reaches has only written stubs above it, so its entries may move to the disk tier (`out`, the
    tier's key for `out_len` bytes in the cross-session form, `e` and `hash` NULL) until a restore reaches it. */
+/* `depth` is the segment's height in its chain, 1 at the bottom. A segment at depth d spans the lowbit(d) segments
+   from itself down (itself included), and `span` indexes the nearest copy of every key those segments hold, so a
+   chain lookup probes one index per set bit of the depth rather than one per segment, and `span_below` is the
+   segment under the span. The span is a cache over immutable segments, built at the first lookup that reaches it
+   (cons_seg_span_build) and dropped when the segment's entries move to the disk tier; a span of one segment is the
+   segment's own index and builds nothing. A slot names a segment and an entry index, which survive the members'
+   moves to the disk tier and back, where an entry's address does not. */
+typedef struct { struct ConsSeg *seg; int idx; } ConsSpanSlot;
 typedef struct ConsSeg { Cons *e; int n; int *hash; int hash_cap; struct ConsSeg *base; int refcount; long bytes;
-                         uint64_t serial; int reach; uint64_t out; size_t out_len; } ConsSeg;
+                         uint64_t serial; int reach; uint64_t out; size_t out_len;
+                         int depth; ConsSpanSlot *span; int span_cap; struct ConsSeg *span_below; } ConsSeg;
 static uint64_t g_cons_seg_serial;
 /* The frozen constraint chain's own census, the twin of cow.c's and dom_cow.c's, counted where a segment's
    lifetime begins and ends. */
@@ -1257,16 +1266,73 @@ static void cons_hash_rebuild(void) {   /* size to >= 2*n (power of two), re-ins
     memset(g_pins_hash, 0, (size_t)g_pins_hash_cap * sizeof(int));
     for (i = 0; i < g_pins_n; i++) cons_hash_put(i);
 }
-/* The whole constraint this flow can see, nearest-first: the head, then each frozen segment from the newest
-   down. A head entry shadows the segment entry it was copied up from, so the fact this arm narrowed answers. */
+static int cons_seg_span_len(const ConsSeg *s) { return s->depth & -s->depth; }
+static long cons_seg_span_bytes(const ConsSeg *s) { return (long)s->span_cap * (long)sizeof(ConsSpanSlot); }
+/* The span index of `s` (see the struct), over segments the running flow's chain reaches, so their entries are
+   here. Built into locals and published after: the allocation can sell a flow (solver/reclaim.h), and a lookup the
+   sale makes may build this span first, in which case that one stands and this one is freed. */
+static void cons_seg_span_build(ConsSeg *s) {
+    int len = cons_seg_span_len(s), total = 0, cap = 16, k;
+    ConsSeg *t = s;
+    ConsSpanSlot *slot;
+    uint32_t m;
+
+    DCHECK(len > 1 && s->span == NULL, "a span index was built for a one-segment span or built twice");
+    for (k = 0; k < len; k++, t = t->base) {
+        DCHECK(t != NULL && t->out == 0 && t->reach > 0,
+               "a span index reaches below its chain's bottom, or over a segment whose entries are not here");
+        total += t->n;
+    }
+    DCHECK(t ? t->depth == s->depth - len : s->depth == len,
+           "a constraint segment's depth is not one more than the depth of the segment under it");
+    while (cap < total * 2) cap *= 2;
+    slot = reclaim_calloc((size_t)cap, sizeof *slot);
+    CHECK(slot != NULL, "concolic: OOM building a path-constraint span index");
+    if (s->span) { free(slot); return; }
+    m = (uint32_t)cap - 1;
+    for (t = s, k = 0; k < len; k++, t = t->base)
+        for (int i = 0; i < t->n; i++) {
+            const char *key = t->e[i].key;
+            uint32_t h = cons_hash(key) & m;
+
+            while (slot[h].seg && strcmp(slot[h].seg->e[slot[h].idx].key, key)) h = (h + 1) & m;
+            if (!slot[h].seg) slot[h] = (ConsSpanSlot){ t, i };   /* a nearer segment's copy stands */
+        }
+    s->span = slot; s->span_cap = cap; s->span_below = t;
+    g_cons_seg_bytes_live += cons_seg_span_bytes(s);
+}
+static void cons_seg_span_drop(ConsSeg *s) {
+    g_cons_seg_bytes_live -= cons_seg_span_bytes(s);
+    free(s->span);
+    s->span = NULL; s->span_cap = 0; s->span_below = NULL;
+}
+/* The whole constraint this flow can see, nearest-first: the head, then the frozen chain from the newest segment
+   down, one span at a time. A head entry shadows the segment entry it was copied up from, so the fact this arm
+   narrowed answers. */
 static const Cons *cons_chain_find(const char *key, uint32_t kh) {
-    ConsSeg *s;
-    for (s = g_pins_base; s; s = s->base) {
-        int i;
+    ConsSeg *s = g_pins_base;
+    while (s) {
         DCHECK(s->out == 0 && s->reach > 0, "the running flow's constraint chain holds a segment no holder reaches "
                                             "or whose entries are on the disk tier");
-        i = cons_index_find(s->e, s->hash, s->hash_cap, key, kh);
-        if (i >= 0) return &s->e[i];
+        if (cons_seg_span_len(s) == 1) {
+            int i = cons_index_find(s->e, s->hash, s->hash_cap, key, kh);
+
+            if (i >= 0) return &s->e[i];
+            s = s->base;
+            continue;
+        }
+        if (!s->span) cons_seg_span_build(s);
+        {
+            uint32_t m = (uint32_t)s->span_cap - 1, h = kh & m;
+
+            for (; s->span[h].seg; h = (h + 1) & m) {
+                const ConsSpanSlot *q = &s->span[h];
+
+                DCHECK(q->seg->out == 0, "a span index names a segment whose entries are on the disk tier");
+                if (!strcmp(q->seg->e[q->idx].key, key)) return &q->seg->e[q->idx];
+            }
+        }
+        s = s->span_below;
     }
     return NULL;
 }
@@ -1912,6 +1978,7 @@ static void cons_seg_unref(ConsSeg *s) {
             g_cons_seg_bytes_live -= s->bytes;
             for (i = 0; i < s->n; i++) cons_entry_free(&s->e[i]);
         }
+        if (s->span) cons_seg_span_drop(s);
         free(s->e); free(s->hash); free(s);
         s = base;
     }
@@ -2024,6 +2091,8 @@ void *concolic_pins_suspend(void) {
         }
         s->e = g_pins; s->n = g_pins_n; s->hash = g_pins_hash; s->hash_cap = g_pins_hash_cap;
         s->base = g_pins_base; s->refcount = 2;   /* the running flow + this blob */
+        s->depth = s->base ? s->base->depth + 1 : 1;
+        s->span = NULL; s->span_cap = 0; s->span_below = NULL;
         s->serial = ++g_cons_seg_serial;
         /* Both holders reach the new segment, which reaches its base, so the running flow's direct hold on the base
            moves up to it. */
@@ -2378,6 +2447,7 @@ int concolic_pins_chain_spill(const void *blob) {
         for (int i = 0; i < s->n; i++) cons_entry_free(&s->e[i]);
         free(s->e); free(s->hash);
         s->e = NULL; s->hash = NULL;
+        if (s->span) cons_seg_span_drop(s);
         s->out_len = o.n;
         g_cons_seg_bytes_live -= s->bytes - (long)sizeof *s;
         g_cons_seg_out++; g_cons_seg_out_bytes += (long)o.n; g_cons_seg_spills++;
@@ -2446,6 +2516,8 @@ void *concolic_pins_seg_read(const uint8_t *bytes, size_t len, void *below) {
     CHECK(s != NULL, "concolic: OOM rebuilding a frozen path constraint segment");
     s->e = e; s->n = n; s->hash = hash; s->hash_cap = cap;
     s->base = below; s->refcount = 1;
+    s->depth = below ? ((ConsSeg *)below)->depth + 1 : 1;
+    s->span = NULL; s->span_cap = 0; s->span_below = NULL;
     s->serial = ++g_cons_seg_serial;
     s->reach = 0; s->out = 0; s->out_len = 0;   /* its holders are the blobs and segments built over it */
     if (below) ((ConsSeg *)below)->refcount++;
