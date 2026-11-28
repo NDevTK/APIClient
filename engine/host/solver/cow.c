@@ -1960,6 +1960,11 @@ static bool cow_record_names_slot(const void *p, const CowRecord *rec, const JSV
     return false;
 }
 
+bool cow_gen_is_running_flows(uint32_t gen) {
+    if (cow_hooks_off() || !g_current) return true;
+    return gen > g_current->fork_gen;
+}
+
 /* Whether the running flow may write the record `p` that `owner` owns: no delta is routed, `owner` was created after
    the flow's last fork, or the flow's head holds the record's entry. Asked from the DCHECK below and nowhere else. */
 static bool cow_host_record_held(JSValueConst owner, const void *p) {

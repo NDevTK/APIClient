@@ -422,6 +422,13 @@ void      cow_record_set_at(JSContext *ctx, JSValueConst owner, void *p, const C
 /* The session's context, for the captures that have no call-site one. The DOM delta's twin is dom_cow_set_ctx. */
 void      cow_set_ctx(JSContext *ctx);
 
+/* Whether C storage a component built at flow generation `gen` (JS_FlowGen() at its birth) is the running flow's
+   own: no delta is routed, or it was born after the flow's last fork. It is the flow-private test
+   cow_capture_host_record makes of an owner object, for a component whose per-flow state is a pointer latch over
+   storage it builds: storage this answers true for no other world names, so the flow writes it in place, and any
+   other is copied and the latch captured before the copy is written. */
+bool      cow_gen_is_running_flows(uint32_t gen);
+
 /* THE SCHEDULER'S OWN BOOKKEEPING IS NOT A FLOW'S WRITE, and this is what says so at the write.
  *
  * The flows' pending register (solver/pending.h) is a JS object graph the SCHEDULER owns: it records what the

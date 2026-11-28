@@ -1,4 +1,4 @@
-/* THE FORMDATA-FORK DOCUMENT: XHR §5 "Interface FormData"'s entry list written across a fork. The page builds a
+/* THE FORMDATA-FORK DOCUMENT: XHR §4 "Interface FormData"'s entry list written across a fork. The page builds a
    FormData holding `k=base`, then forks on `location.hash`. The example's arm runs `append('x', '1')` and
    `set('k', 'arm')` from a task, so its list is « (k, arm), (x, 1) ». The other arm never writes the FormData and
    reads it, in the boot script and from a later task, by which time the scheduler may have run the writing arm's

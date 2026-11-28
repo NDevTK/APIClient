@@ -45,7 +45,9 @@
 #include "core/agent_state.h"
 #include "core/realm.h"
 #include "core/idl_iter.h"
+#include "solver/c_alloc.h"   /* c_alloc_record: the FormData's record is a component record block */
 #include "solver/concolic.h"
+#include "solver/cow.h"       /* the entry list is per-flow state, a pointer latch over the lists this record built */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* HTML §4.10.22.4 Constructing the entry list's ENTRY: a name, and a value that is EITHER a USVString OR a File. It was the URL Standard's urlencoded
@@ -59,9 +61,25 @@
    case `name` holds that unknown's display shape: the bytes the serializers and the form submission write,
    as they write an unknown value's (fd_entry_bytes). */
 typedef struct { char *name; size_t nlen; JSValue uname; JSValue value; } FdEntry;
-typedef struct { FdEntry *e; int n, cap; } FdList;
-typedef struct { FdList list; } FormDataObj;
+/* XHR §4's entry list is per-flow state: the record's `list` is a pointer latch over the lists the record has built.
+   A list born at a flow generation the running flow owns (cow_gen_is_running_flows over `born`) is written in place;
+   any other is copied first and the latch captured (fd_list_w), so a sibling keeps the list its world names. Every
+   list is kept, chained from the record's first through `next_built`, and marked and freed with the record, because
+   a parked world may name any of them; the chain is bookkeeping no world reads, so it lives in the lists and the
+   record holds only `root`, written at its birth. */
+typedef struct FdList { FdEntry *e; int n, cap; uint32_t born; struct FdList *next_built; } FdList;
+typedef struct { FdList *list; FdList *root; } FormDataObj;
 
+static FdList *fd_list_new(void)
+{
+    FdList *l = lexbor_calloc(1, sizeof *l);
+
+    CHECK(l, "formdata: OOM building an entry list");
+    l->born = JS_FlowGen();
+    return l;
+}
+
+/* One list and its entries; the chain is the caller's. */
 static void fd_list_free(JSRuntime *rt, FdList *l)
 {
     int i;
@@ -71,8 +89,7 @@ static void fd_list_free(JSRuntime *rt, FdList *l)
         JS_FreeValueRT(rt, l->e[i].value);
     }
     free(l->e);
-    l->e = NULL;
-    l->n = l->cap = 0;
+    free(l);
 }
 
 /* Takes ownership of `uname` (JS_UNDEFINED, or the unknown `name` is the shape of) and of `value`. */
@@ -88,6 +105,25 @@ static void fd_list_append(FdList *l, const char *name, size_t nlen, JSValue una
     l->e[l->n].uname = uname;
     l->e[l->n].value = value;
     l->n++;
+}
+
+/* The running flow's list of the FormData `obj`, to write: its own in place, or a copy of the one its world names,
+   chained from the record's first and latched after the capture. */
+static FdList *fd_list_w(JSContext *ctx, JSValueConst obj, FormDataObj *d)
+{
+    FdList *from = d->list, *l;
+    int i;
+
+    if (cow_gen_is_running_flows(from->born)) return from;
+    l = fd_list_new();
+    for (i = 0; i < from->n; i++)
+        fd_list_append(l, from->e[i].name, from->e[i].nlen, JS_DupValue(ctx, from->e[i].uname),
+                       JS_DupValue(ctx, from->e[i].value));
+    l->next_built = d->root->next_built;
+    d->root->next_built = l;
+    cow_capture_host_state(ctx, obj, &d->list, sizeof d->list);
+    d->list = l;
+    return l;
 }
 
 /* THE ENTRY'S VALUE AS BYTES, for the two serializers. A string entry is its UTF-8; a File entry is its
@@ -140,7 +176,12 @@ static void form_data_finalizer(JSRuntime *rt, JSValue val)
     FormDataObj *d = JS_GetAnyOpaque(val, &id);
 
     (void)id;
-    if (d) { fd_list_free(rt, &d->list); free(d); }
+    if (d) {
+        FdList *l = d->root, *next;
+
+        for (; l; l = next) { next = l->next_built; fd_list_free(rt, l); }
+        c_free_record(d);
+    }
 }
 
 /* An entry's value may be a File, whose own properties can reach back to this FormData — a real cycle, which
@@ -149,14 +190,16 @@ static void form_data_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark
 {
     JSClassID id = 0;
     FormDataObj *d = JS_GetAnyOpaque(val, &id);
+    const FdList *l;
     int i;
 
     (void)id;
     if (!d) return;
-    for (i = 0; i < d->list.n; i++) {
-        JS_MarkValue(rt, d->list.e[i].uname, mark_func);
-        JS_MarkValue(rt, d->list.e[i].value, mark_func);
-    }
+    for (l = d->root; l; l = l->next_built)   /* every world's list (see FdList) */
+        for (i = 0; i < l->n; i++) {
+            JS_MarkValue(rt, l->e[i].uname, mark_func);
+            JS_MarkValue(rt, l->e[i].value, mark_func);
+        }
 }
 
 static FormDataObj *form_data_of(JSContext *ctx, JSValueConst v)
@@ -181,10 +224,10 @@ JSValue form_data_new(JSContext *ctx, const UrlEncodedList *entries)
     }
     if (JS_IsException(obj))
         return obj;
-    d = lexbor_calloc(1, sizeof *d);
-    CHECK(d, "formdata: OOM building a FormData");
+    d = c_alloc_record(sizeof *d);
+    d->root = d->list = fd_list_new();
     for (i = 0; entries && i < entries->n; i++)
-        fd_list_append(&d->list, entries->e[i].name, entries->e[i].nlen, JS_UNDEFINED,
+        fd_list_append(d->list, entries->e[i].name, entries->e[i].nlen, JS_UNDEFINED,
                        JS_NewStringLen(ctx, entries->e[i].value, entries->e[i].vlen));
     JS_SetOpaque(obj, d);
     return obj;
@@ -205,9 +248,9 @@ JSValue form_data_clone(JSContext *ctx, JSValueConst src)
                          "the union's, and it runs before this");
     if (JS_IsException(obj)) return obj;
     to = JS_GetOpaque(obj, g_fd_class);
-    for (i = 0; from && i < from->list.n; i++)
-        fd_list_append(&to->list, from->list.e[i].name, from->list.e[i].nlen,
-                       JS_DupValue(ctx, from->list.e[i].uname), JS_DupValue(ctx, from->list.e[i].value));
+    for (i = 0; from && i < from->list->n; i++)
+        fd_list_append(to->list, from->list->e[i].name, from->list->e[i].nlen,
+                       JS_DupValue(ctx, from->list->e[i].uname), JS_DupValue(ctx, from->list->e[i].value));
     return obj;
 }
 
@@ -326,9 +369,9 @@ JSValue form_data_parse_multipart(JSContext *ctx, const char *body, size_t len,
             JSValue f = file_new(ctx, part, part_len, ctype ? ctype : "", ctype_len,
                                  filename, filename_len, 0);
             if (JS_IsException(f)) goto fail;
-            fd_list_append(&d->list, name, name_len, JS_UNDEFINED, f);
+            fd_list_append(d->list, name, name_len, JS_UNDEFINED, f);
         } else {
-            fd_list_append(&d->list, name, name_len, JS_UNDEFINED, JS_NewStringLen(ctx, part, part_len));
+            fd_list_append(d->list, name, name_len, JS_UNDEFINED, JS_NewStringLen(ctx, part, part_len));
         }
         pos = (size_t)(next - body) + dlen;
     }
@@ -357,22 +400,23 @@ void form_data_append_entry(JSContext *ctx, JSValueConst fd, const char *name, s
 {
     FormDataObj *d = JS_GetOpaque(fd, g_fd_class);
 
-    (void)ctx;
     DCHECK(d != NULL, "an entry was appended to something that is not a FormData — §4.10.22.4 step 4 builds one");
-    fd_list_append(&d->list, name, nlen, JS_UNDEFINED, value);
+    fd_list_append(fd_list_w(ctx, fd, d), name, nlen, JS_UNDEFINED, value);
 }
 
 void form_data_append_all(JSContext *ctx, JSValueConst dst, JSValueConst src)
 {
     FormDataObj *to = JS_GetOpaque(dst, g_fd_class), *from = JS_GetOpaque(src, g_fd_class);
+    FdList *l;
     int i;
 
     DCHECK(to != NULL && from != NULL,
            "HTML §4.13.7.3's entry construction was handed something that is not a FormData — the union's brand test "
            "runs before this");
-    for (i = 0; i < from->list.n; i++)
-        fd_list_append(&to->list, from->list.e[i].name, from->list.e[i].nlen,
-                       JS_DupValue(ctx, from->list.e[i].uname), JS_DupValue(ctx, from->list.e[i].value));
+    l = fd_list_w(ctx, dst, to);
+    for (i = 0; i < from->list->n; i++)
+        fd_list_append(l, from->list->e[i].name, from->list->e[i].nlen,
+                       JS_DupValue(ctx, from->list->e[i].uname), JS_DupValue(ctx, from->list->e[i].value));
 }
 
 int form_data_entry_count(JSValueConst fd)
@@ -380,24 +424,24 @@ int form_data_entry_count(JSValueConst fd)
     FormDataObj *d = JS_GetOpaque(fd, g_fd_class);
 
     DCHECK(d != NULL, "an entry list was counted on something that is not a FormData");
-    return d->list.n;
+    return d->list->n;
 }
 
 const char *form_data_entry_name(JSValueConst fd, int i, size_t *plen)
 {
     FormDataObj *d = JS_GetOpaque(fd, g_fd_class);
 
-    DCHECK(d != NULL && i >= 0 && i < d->list.n, "an entry was asked for past the end of the list");
-    *plen = d->list.e[i].nlen;
-    return d->list.e[i].name;
+    DCHECK(d != NULL && i >= 0 && i < d->list->n, "an entry was asked for past the end of the list");
+    *plen = d->list->e[i].nlen;
+    return d->list->e[i].name;
 }
 
 JSValueConst form_data_entry_value(JSValueConst fd, int i)
 {
     FormDataObj *d = JS_GetOpaque(fd, g_fd_class);
 
-    DCHECK(d != NULL && i >= 0 && i < d->list.n, "an entry was asked for past the end of the list");
-    return d->list.e[i].value;
+    DCHECK(d != NULL && i >= 0 && i < d->list->n, "an entry was asked for past the end of the list");
+    return d->list->e[i].value;
 }
 
 /* HTML §4.10.22.8's multipart/form-data encoding algorithm, STEP 1: "Replace every occurrence of U+000D (CR)
@@ -522,7 +566,7 @@ char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, int enc, ch
     unsigned attempt;
 
     DCHECK(d != NULL, "the multipart serializer was handed something that is not a FormData");
-    l = &d->list;
+    l = d->list;
 
     parts = lexbor_calloc((size_t)(l->n > 0 ? l->n : 1), sizeof *parts);
     CHECK(parts, "formdata: OOM preparing a multipart body's parts");
@@ -627,8 +671,8 @@ bool form_data_holds_unknown(JSValueConst fd)
     int i;
 
     DCHECK(d != NULL, "an entry list was asked for unknowns on something that is not a FormData");
-    for (i = 0; i < d->list.n; i++)
-        if (!JS_IsUndefined(d->list.e[i].uname) || concolic_is(d->list.e[i].value)) return true;
+    for (i = 0; i < d->list->n; i++)
+        if (!JS_IsUndefined(d->list->e[i].uname) || concolic_is(d->list->e[i].value)) return true;
     return false;
 }
 
@@ -640,15 +684,15 @@ void form_data_name_value_pairs(JSContext *ctx, JSValueConst fd, UrlEncodedList 
     DCHECK(d != NULL, "an entry list was converted to pairs on something that is not a FormData");
     DCHECK(!form_data_holds_unknown(fd), "§4.10.22.6 was asked to convert an entry list that holds an unknown, "
                                          "whose bytes the pairs would carry as its display shape");
-    for (i = 0; i < d->list.n; i++) {
+    for (i = 0; i < d->list->n; i++) {
         const char *cstr = NULL, *fname = NULL, *bytes;
         size_t vlen = 0, nn = 0, vn = 0;
         char *name, *value;
 
-        bytes = fd_entry_bytes(ctx, &d->list.e[i], &vlen, &fname, &cstr);
+        bytes = fd_entry_bytes(ctx, &d->list->e[i], &vlen, &fname, &cstr);
         CHECK(bytes != NULL, "formdata: OOM reading an entry for §4.10.22.6");
         if (fname) { bytes = fname; vlen = strlen(fname); }                  /* step 2.2: a File's name */
-        name = fd_normalize_newlines(d->list.e[i].name, d->list.e[i].nlen, &nn);   /* step 2.1 */
+        name = fd_normalize_newlines(d->list->e[i].name, d->list->e[i].nlen, &nn);   /* step 2.1 */
         value = fd_normalize_newlines(bytes, vlen, &vn);                      /* step 2.3 */
         url_encoded_list_append(out, name, nn, 0, value, vn, 0);              /* step 2.4 */
         free(name);
@@ -727,6 +771,7 @@ static JSValue js_form_data_member(JSContext *ctx, JSValueConst this_val, int ar
                                    int magic)
 {
     FormDataObj *d = form_data_of(ctx, this_val);
+    FdList *l;
     const char *name = NULL;
     size_t nn = 0;
     JSValue value = JS_UNDEFINED, r = JS_UNDEFINED;
@@ -748,7 +793,7 @@ static JSValue js_form_data_member(JSContext *ctx, JSValueConst this_val, int ar
         value = fd_entry_value(ctx, argc > 1 ? argv[1] : JS_UNDEFINED, argc > 2 ? argv[2] : JS_UNDEFINED,
                                argc > 2 && !JS_IsUndefined(argv[2]));
         if (JS_IsException(value)) return JS_EXCEPTION;
-        fd_list_append(&d->list, shape, strlen(shape), JS_DupValue(ctx, argv[0]), value);
+        fd_list_append(fd_list_w(ctx, this_val, d), shape, strlen(shape), JS_DupValue(ctx, argv[0]), value);
         return JS_UNDEFINED;
     }
     name = JS_ToCStringLen(ctx, &nn, argc > 0 ? argv[0] : JS_UNDEFINED);
@@ -759,65 +804,67 @@ static JSValue js_form_data_member(JSContext *ctx, JSValueConst this_val, int ar
                                argc > 2 && !JS_IsUndefined(argv[2]));
         if (JS_IsException(value)) { JS_FreeCString(ctx, name); return JS_EXCEPTION; }
     }
-#define FD_NAME_IS(i) fd_name_is(&d->list.e[i], name, nn, magic)
+    /* The list this member reads, or writes after every conversion that can run page code. */
+    l = magic == FD_APPEND || magic == FD_DELETE || magic == FD_SET ? fd_list_w(ctx, this_val, d) : d->list;
+#define FD_NAME_IS(i) fd_name_is(&l->e[i], name, nn, magic)
 
     switch (magic) {
     case FD_APPEND:
-        fd_list_append(&d->list, name, nn, JS_UNDEFINED, value);
+        fd_list_append(l, name, nn, JS_UNDEFINED, value);
         value = JS_UNDEFINED;   /* the list owns it now */
         break;
     case FD_DELETE:
-        for (i = 0, w = 0; i < d->list.n; i++) {
+        for (i = 0, w = 0; i < l->n; i++) {
             if (FD_NAME_IS(i)) {
-                free(d->list.e[i].name); JS_FreeValue(ctx, d->list.e[i].uname); JS_FreeValue(ctx, d->list.e[i].value);
+                free(l->e[i].name); JS_FreeValue(ctx, l->e[i].uname); JS_FreeValue(ctx, l->e[i].value);
                 continue;
             }
-            d->list.e[w++] = d->list.e[i];
+            l->e[w++] = l->e[i];
         }
-        d->list.n = w;
+        l->n = w;
         break;
     case FD_GET:
         r = JS_NULL;   /* XHR §4: absent is null, not "" */
-        for (i = 0; i < d->list.n; i++)
-            if (FD_NAME_IS(i)) { r = JS_DupValue(ctx, d->list.e[i].value); break; }
+        for (i = 0; i < l->n; i++)
+            if (FD_NAME_IS(i)) { r = JS_DupValue(ctx, l->e[i].value); break; }
         break;
     case FD_GETALL: {
         uint32_t k = 0;
         r = JS_NewArray(ctx);
         if (JS_IsException(r)) break;
-        for (i = 0; i < d->list.n; i++)
+        for (i = 0; i < l->n; i++)
             if (FD_NAME_IS(i))
-                JS_SetPropertyUint32(ctx, r, k++, JS_DupValue(ctx, d->list.e[i].value));
+                JS_SetPropertyUint32(ctx, r, k++, JS_DupValue(ctx, l->e[i].value));
         break;
     }
     case FD_HAS:
         r = JS_FALSE;
-        for (i = 0; i < d->list.n; i++) if (FD_NAME_IS(i)) { r = JS_TRUE; break; }
+        for (i = 0; i < l->n; i++) if (FD_NAME_IS(i)) { r = JS_TRUE; break; }
         break;
     default: {
         /* XHR §4 set(): the FIRST entry with this name keeps its POSITION and takes the new value, and every other
            entry with that name is removed. Deleting then appending would move it to the end. */
         int found = -1;
         DCHECK(magic == FD_SET, "a FormData member was declared with a magic this component does not answer");
-        for (i = 0, w = 0; i < d->list.n; i++) {
+        for (i = 0, w = 0; i < l->n; i++) {
             if (FD_NAME_IS(i)) {
                 if (found < 0) {
                     found = w;
-                    JS_FreeValue(ctx, d->list.e[i].value);
-                    d->list.e[i].value = value;
+                    JS_FreeValue(ctx, l->e[i].value);
+                    l->e[i].value = value;
                     value = JS_UNDEFINED;
-                    d->list.e[w++] = d->list.e[i];
+                    l->e[w++] = l->e[i];
                 } else {
-                    free(d->list.e[i].name);
-                    JS_FreeValue(ctx, d->list.e[i].uname);
-                    JS_FreeValue(ctx, d->list.e[i].value);
+                    free(l->e[i].name);
+                    JS_FreeValue(ctx, l->e[i].uname);
+                    JS_FreeValue(ctx, l->e[i].value);
                 }
                 continue;
             }
-            d->list.e[w++] = d->list.e[i];
+            l->e[w++] = l->e[i];
         }
-        d->list.n = w;
-        if (found < 0) { fd_list_append(&d->list, name, nn, JS_UNDEFINED, value); value = JS_UNDEFINED; }
+        l->n = w;
+        if (found < 0) { fd_list_append(l, name, nn, JS_UNDEFINED, value); value = JS_UNDEFINED; }
         break;
     }
     }
@@ -833,16 +880,16 @@ static int form_data_pair_count(JSContext *ctx, JSValueConst target)
 {
     FormDataObj *d = JS_GetOpaque(target, g_fd_class);
     (void)ctx;
-    return d ? d->list.n : -1;
+    return d ? d->list->n : -1;
 }
 
 static void form_data_pair_at(JSContext *ctx, JSValueConst target, int i, JSValue *key, JSValue *value)
 {
     FormDataObj *d = JS_GetOpaque(target, g_fd_class);
-    DCHECK(d != NULL && i < d->list.n, "a FormData entry was asked for past the end of the list");
-    *key = JS_IsUndefined(d->list.e[i].uname) ? JS_NewStringLen(ctx, d->list.e[i].name, d->list.e[i].nlen)
-                                               : JS_DupValue(ctx, d->list.e[i].uname);
-    *value = JS_DupValue(ctx, d->list.e[i].value);   /* a File entry yields the File, not a copy of its bytes */
+    DCHECK(d != NULL && i < d->list->n, "a FormData entry was asked for past the end of the list");
+    *key = JS_IsUndefined(d->list->e[i].uname) ? JS_NewStringLen(ctx, d->list->e[i].name, d->list->e[i].nlen)
+                                               : JS_DupValue(ctx, d->list->e[i].uname);
+    *value = JS_DupValue(ctx, d->list->e[i].value);   /* a File entry yields the File, not a copy of its bytes */
 }
 
 static const IdlPairIterOps FD_PAIR_OPS = { form_data_pair_count, form_data_pair_at, "FormData" };
