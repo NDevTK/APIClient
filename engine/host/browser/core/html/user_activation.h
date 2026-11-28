@@ -7,14 +7,14 @@
  * §6.5 Activation behavior of elements' `element.click()` mints an UNTRUSTED event, so a page cannot activate
  * itself. (The number here used to be §3.2.2, which is "Elements in the DOM" and defines no method.) The other
  * half was the defect — "there is no source of activation" is a fact about this engine's INPUTS, and it was
- * written down as a fact about the STATE. Those differ everywhere it matters: the state has two timestamps with two different
- * lifetimes, an ordering between them, a consumption that makes one false while the other stays true, and a
+ * written down as a fact about the STATE. Those differ everywhere it matters: the state has a timestamp and two booleans with
+ * different lifetimes, a consumption that makes one state false while another stays true, and a
  * per-Window identity that a notification propagates across a navigable subtree. A constant models none of it,
  * and every algorithm that reads it — the unload prompt, §7.3.1.7's popup rules, §7.4.2.1's source snapshot
  * params, §6.10's close watchers — would each have grown its own copy of the same excuse.
  *
- * SO THE STATE IS REAL AND IT STARTS INACTIVE. Every Window this agent builds carries §6.4.1's two timestamps
- * at their spec-initial values, the three boolean states are COMPUTED from them at the moment they are asked,
+ * So the state is real and it starts inactive. Every Window this agent builds carries §6.4.1's three values
+ * at their spec-initial values, the three boolean states are answered from them at the moment they are asked,
  * and §6.4.2's notification and both consumptions are here for the moment an activation exists to report. What
  * this engine does not yet have is the SOURCE: it dispatches no trusted `keydown`/`mousedown`/`pointerdown`/
  * `pointerup`/`touchend`, so no ACTIVATION TRIGGERING INPUT EVENT is fired here and every read answers false — the same
@@ -79,13 +79,13 @@
 void user_activation_init(JSContext *ctx);
 void user_activation_free(void);
 
-/* §6.4.1's THREE BOOLEAN STATES, each asked of the Window whose realm is `ctx` and each COMPUTED from the two
-   timestamps at the moment of the question — never stored, because "has the transient state expired" is a
-   comparison against the current high resolution time and a stored boolean would answer with the time it was
-   written at.
+/* §6.4.1's THREE BOOLEAN STATES, each asked of the Window whose realm is `ctx`. Sticky and history-action
+   activation are the record's two booleans; transient activation is computed from the last activation timestamp
+   at the moment of the question, because "has the transient state expired" is a comparison against the current
+   high resolution time.
      STICKY      — the user has interacted with this Window at least once since it was created. Once true it
-                   never goes back to false, INCLUDING across a consumption (§6.4.2's consume sets the
-                   timestamp to negative infinity, which is still "not in the future").
+                   never goes back to false, INCLUDING across a consumption (§6.4.2's consume writes only the
+                   timestamp).
      TRANSIENT   — the user has interacted RECENTLY: within the transient activation duration, and not since
                    consumed.
      HISTORY-ACTION — an interaction has happened that no history-action-consuming API has spent yet. It has no
@@ -100,8 +100,8 @@ void user_activation_free(void);
    live in a C local. It starts at zero and is left at zero once an answer is delivered, so one byte serves any
    number of successive questions.
      THE TWO QUESTIONS ARE CHAINED RATHER THAN INDEPENDENT, and that is what keeps the worlds consistent:
-   transient activation IMPLIES sticky activation (both are "now is at or past the last activation timestamp",
-   and transient adds an upper bound), so asking "recently?" only inside the arm that already said "ever?"
+   transient activation IMPLIES sticky activation (its first conjunct, "now is at or past the last activation
+   timestamp", holds exactly where has sticky activation is true, and transient adds an upper bound), so asking "recently?" only inside the arm that already said "ever?"
    produces three worlds — never interacted, interacted long ago, interacted just now — and no fourth one that
    contradicts itself.
      A STAGE PER QUESTION IS THE CALLER'S OBLIGATION. `h`'s own fork phase remembers that ONE request is
@@ -131,12 +131,11 @@ void user_activation_notify(JSContext *ctx);
                           brings it back.
 
    ONLY THE FIRST IS A REQUEST, and the asymmetry is the two algorithms' own. §6.4.2's consume asks a question
-   per Window — "if window's last activation timestamp is not positive infinity" — and over an unknown
-   timestamp that question IS §6.4.1's sticky activation (a timestamp is never in the future, so "not positive
-   infinity" and "now is at or past it" are the same test), so it is asked once through the same seam and every
-   Window in the walk is written under the one answer. The history-action consumption asks NOTHING: it COPIES
-   the last activation timestamp onto the last history-action activation timestamp, which is correct in every
-   world without deciding which world this is. */
+   per Window — "if window's last activation timestamp is not positive infinity" — which is that Window's has
+   sticky activation, so where the boolean is still the unknown it is asked once through the same seam and every
+   such Window in the walk is written under the one answer. The history-action consumption asks NOTHING: it sets
+   has history-action activation to false, which is correct in every world without deciding which world this
+   is. */
 int  user_activation_consume_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase);
 
 /* What the running flow has settled about an activation of `wctx`'s Window outside the notifications this

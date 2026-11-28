@@ -21,25 +21,19 @@
 #include "solver/decide.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-/* §6.4.1's TWO PER-WINDOW VALUES, and the initial value of each is the whole of what "never activated" means.
- *
- * A LAST ACTIVATION TIMESTAMP is "either a DOMHighResTimeStamp, positive infinity (indicating that W has never
- * been activated), or negative infinity (indicating that the activation has been consumed). Initially positive
- * infinity." Three states in ONE double, and the arithmetic is the reason: every question §6.4.1 asks is a
- * COMPARISON against it, and both infinities answer all three comparisons correctly with no case analysis at
- * all. Never-activated is a moment in the infinite future, so `now is at or past it` is false — not sticky, not
- * transient. Consumed is a moment in the infinite past, so `now is at or past it` is TRUE (sticky survives a
- * consumption, which is exactly what §6.4.1 says) while `now is before it plus the duration` is false, because
- * negative infinity plus anything finite is still negative infinity — not transient. A `bool consumed` field
- * beside a timestamp would have been the same three states with two of them able to disagree.
- *
- * A LAST HISTORY-ACTION ACTIVATION TIMESTAMP is "either a DOMHighResTimeStamp or positive infinity, initially
- * positive infinity", and it is never compared against the clock: §6.4.1's history-action activation is the
- * two timestamps being UNEQUAL. Both start at positive infinity, so a Window nothing has touched has no
- * history-action activation; a notification moves one and not the other, so it acquires one; the consumption
- * copies one onto the other, so it loses it again with no time limit anywhere in the question. */
+/* HTML §6.4.1 Data model's three per-Window values: a last activation timestamp ("either a DOMHighResTimeStamp,
+   positive infinity (indicating that W has never been activated), or negative infinity (indicating that the
+   activation has been consumed). Initially positive infinity."), a has history-action activation boolean and a
+   has sticky activation boolean, both initially false. Only transient activation compares the timestamp against
+   the clock; sticky and history-action activation are the booleans.
+   Where the timestamp is the unknown the record was born holding, each boolean holds that unknown too: its
+   initial value is whether the user interacted, which is the sticky question over the unknown (ua_flag_run).
+   The record keeps an invariant the walks below rely on: the timestamp is positive infinity exactly where has
+   sticky activation is false, because the notification writes both and the consumption leaves positive infinity
+   alone. */
 #define UA_LAST    "lastActivation"
-#define UA_HISTORY "lastHistoryActionActivation"
+#define UA_HISTORY "hasHistoryActionActivation"
+#define UA_STICKY  "hasStickyActivation"
 /* The unknown the record was born holding, kept after a notification overwrites UA_LAST, so the answer a flow
    settled about it can still be read (user_activation_assumed). Written once, at the realm's install. */
 #define UA_SOURCE  "activationSource"
@@ -63,7 +57,6 @@
 #define UA_SRC         "window.userActivation"
 #define UA_OP_STICKY    "HTML §6.4.1 sticky activation"
 #define UA_OP_TRANSIENT "HTML §6.4.1 transient activation"
-#define UA_OP_HISTORY   "HTML §6.4.1 history-action activation"
 
 /* THE TWO QUESTIONS user_activation_transient_run ASKS IN SEQUENCE, as the caller's phase byte spells them.
    Zero is "ask the first", which is what a zeroed byte already reads as and what every answered question
@@ -81,19 +74,31 @@ static JSValue ua_record(JSContext *ctx)
     return rec;
 }
 
-/* ONE OF THE TWO TIMESTAMPS, OWNED. Either a real number — a DOMHighResTimeStamp this engine's own §6.4.2
-   notification wrote, or one of the two infinities — or the CONCOLIC the record was born holding, which is
-   "the user may or may not have interacted and this engine has no way to see which". */
+/* The last activation timestamp or the activation source, OWNED. Either a real number — a DOMHighResTimeStamp
+   this engine's own §6.4.2 notification wrote, or one of the two infinities — or a concolic: the source the
+   record was born holding ("the user may or may not have interacted and this engine has no way to see which"),
+   or a moment of an unknown clock a notification stored. */
 static JSValue ua_ts(JSContext *ctx, const char *field)
 {
     JSValue rec = ua_record(ctx), v = JS_GetPropertyStr(ctx, rec, field);
 
     JS_FreeValue(ctx, rec);
     DCHECK(JS_IsNumber(v) || concolic_is(v),
-           "a §6.4.1 activation timestamp is neither a number nor the unknown it was born as — the record holds "
-           "two DOMHighResTimeStamps, the two infinities and the source the initial value is, and nothing else "
-           "ever writes it");
+           "a §6.4.1 activation timestamp is neither a number nor a concolic — the record holds a "
+           "DOMHighResTimeStamp, the two infinities or the source the initial value is, and nothing else ever "
+           "writes it");
     return v;
+}
+
+/* Whether `v` is this realm's activation source itself, by identity. */
+static bool ua_is_source(JSContext *ctx, JSValueConst v)
+{
+    JSValue src = ua_ts(ctx, UA_SOURCE);
+    bool same = concolic_is(src) && JS_VALUE_GET_TAG(v) == JS_VALUE_GET_TAG(src) &&
+                JS_VALUE_GET_PTR(v) == JS_VALUE_GET_PTR(src);
+
+    JS_FreeValue(ctx, src);
+    return same;
 }
 
 /* A TIMESTAMP THIS ENGINE KNOWS THE VALUE OF. Every caller has already established that the value is not the
@@ -111,7 +116,7 @@ static double ua_number(JSContext *ctx, JSValueConst v)
 }
 
 /* WRITTEN INTO THE REALM WHOSE WINDOW IT IS, which is why every writer below takes a realm rather than acting
-   on the asking one: §6.4.2's notification and consumptions each set the timestamps of a SET of Windows, and
+   on the asking one: §6.4.2's notification and consumptions each set the values of a SET of Windows, and
    every one of them is a different realm in this agent. The write is an ordinary property write, so the heap
    COW captures it into the running flow's delta — one arm consuming an activation leaves its sibling's.
    `v` is CONSUMED. */
@@ -172,94 +177,82 @@ static JSValue ua_now(JSContext *ctx)
     return hr_time_current(ctx);
 }
 
+/* One of §6.4.1's two booleans of this realm's Window: the value where this engine wrote it, and otherwise the
+   sticky question over the activation source the field holds, which is the one fact both booleans start as. */
+static int ua_flag_run(JSContext *ctx, JSStepHdr *h, const char *field, bool *out)
+{
+    JSValue rec = ua_record(ctx), v = JS_GetPropertyStr(ctx, rec, field);
+
+    JS_FreeValue(ctx, rec);
+    if (JS_IsBool(v)) {
+        *out = JS_VALUE_GET_BOOL(v);
+        return 0;
+    }
+    DCHECK(ua_is_source(ctx, v), "a §6.4.1 activation boolean holds neither a boolean nor its realm's activation "
+                                 "source — the install writes one of the two and only the notification and the "
+                                 "consumptions write it after");
+    return ua_ask(ctx, h, v, UA_OP_STICKY, out);
+}
+
 int user_activation_sticky_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, bool *out)
 {
-    /* "When the current high resolution time given W is greater than or equal to the last activation timestamp
-       in W, W is said to have sticky activation." */
-    JSValue last = ua_ts(ctx, UA_LAST);
-
+    /* "When W's has sticky activation is true, then W is said to have sticky activation." */
     DCHECK(*phase == UA_PH_STICKY,
            "§6.4.1's sticky-activation question was asked on a phase byte the transient chain left mid-question "
            "— the two questions would then answer each other, since the second is only ever asked inside the "
            "first's true arm");
-    if (!concolic_is(last)) {
-        JSValue now = ua_now(ctx);
-
-        if (!concolic_is(now)) {
-            *out = ua_number(ctx, now) >= ua_number(ctx, last);
-            JS_FreeValue(ctx, now);
-            JS_FreeValue(ctx, last);
-            return 0;
-        }
-        /* THE UNKNOWN OPERAND IS THE CURRENT TIME rather than the stored timestamp, and the fork is the same
-           fork: `ua_ask` keys it by (this value's identity, this clause), so the question a replay re-asks is
-           "is the clock past this Window's last activation" and not "which of the two operands was unknown". */
-        JS_FreeValue(ctx, last);
-        return ua_ask(ctx, h, now, UA_OP_STICKY, out);
-    }
-    return ua_ask(ctx, h, last, UA_OP_STICKY, out);
+    return ua_flag_run(ctx, h, UA_STICKY, out);
 }
 
 int user_activation_transient_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, bool *out)
 {
-    /* "... greater than or equal to the last activation timestamp in W, and less than the last activation
-       timestamp in W plus the transient activation duration" — a CONJUNCTION, and evaluating it left to right
-       is what keeps the two worlds it opens consistent. The first conjunct is sticky activation exactly; the
-       second is only asked where the first said yes, so no flow ever holds "recently but never". */
-    JSValue last = ua_ts(ctx, UA_LAST);
+    /* "When the current high resolution time given W is greater than or equal to the last activation timestamp
+       in W, and less than the last activation timestamp in W plus the transient activation duration" — a
+       conjunction, asked left to right so no flow holds "recently but never". The first conjunct is has sticky
+       activation: a timestamp is a moment the clock has already passed, or an infinity, and it is positive
+       infinity exactly where the boolean is false (the record's invariant). */
+    JSValue last;
     int rc;
 
-    if (!concolic_is(last)) {
-        JSValue nowv = ua_now(ctx);
-
-        if (!concolic_is(nowv)) {
-            double l = ua_number(ctx, last), now = ua_number(ctx, nowv);
-
-            JS_FreeValue(ctx, nowv);
-            JS_FreeValue(ctx, last);
-            DCHECK(*phase == UA_PH_STICKY,
-                   "§6.4.1's transient-activation question resumed mid-chain over a timestamp that is no "
-                   "longer unknown — the second conjunct's answer is owed to a flow that is standing inside "
-                   "the first's true arm, and arithmetic cannot deliver it");
-            *out = now >= l && now < l + UA_TRANSIENT_ACTIVATION_DURATION_MS;
-            return 0;
-        }
-        /* THE CONJUNCTION, WITH THE CLOCK AS THE UNKNOWN OPERAND — the same two ordered questions as below,
-           over the same phase byte, so a flow parked between them resumes into the same place. Left to
-           right, and the second is asked only inside the first's true arm, so no flow ever holds "recently
-           but never". */
-        JS_FreeValue(ctx, last);
-        if (*phase == UA_PH_STICKY) {
-            bool sticky = false;
-
-            rc = ua_ask(ctx, h, JS_DupValue(ctx, nowv), UA_OP_STICKY, &sticky);
-            if (rc) { JS_FreeValue(ctx, nowv); return rc; }
-            if (!sticky) {
-                JS_FreeValue(ctx, nowv);
-                *out = false;
-                return 0;
-            }
-            *phase = UA_PH_RECENT;
-        }
-        rc = ua_ask(ctx, h, nowv, UA_OP_TRANSIENT, out);
-        if (rc) return rc;
-        *phase = UA_PH_STICKY;
-        return 0;
-    }
     if (*phase == UA_PH_STICKY) {
         bool sticky = false;
 
-        rc = ua_ask(ctx, h, JS_DupValue(ctx, last), UA_OP_STICKY, &sticky);
-        if (rc) { JS_FreeValue(ctx, last); return rc; }
+        rc = ua_flag_run(ctx, h, UA_STICKY, &sticky);
+        if (rc) return rc;
         if (!sticky) {                      /* the first conjunct is false, so the second is never asked */
-            JS_FreeValue(ctx, last);
             *out = false;
             return 0;
         }
         *phase = UA_PH_RECENT;
     }
     DCHECK(*phase == UA_PH_RECENT, "§6.4.1's transient-activation question resumed in a phase it never parks in");
-    rc = ua_ask(ctx, h, last, UA_OP_TRANSIENT, out);
+    last = ua_ts(ctx, UA_LAST);
+    if (concolic_is(last)) {
+        rc = ua_ask(ctx, h, last, UA_OP_TRANSIENT, out);
+    } else {
+        double l = ua_number(ctx, last);
+        JSValue nowv;
+
+        JS_FreeValue(ctx, last);
+        DCHECK(l != INFINITY, "§6.4.1's transient question reached a never-activated timestamp in a Window whose "
+                              "has sticky activation is true — the notification writes both, and the consumption "
+                              "leaves positive infinity alone");
+        if (l == -INFINITY) {               /* consumed: the infinite past plus the duration is still before now */
+            *out = false;
+            *phase = UA_PH_STICKY;
+            return 0;
+        }
+        nowv = ua_now(ctx);
+        if (concolic_is(nowv)) {
+            rc = ua_ask(ctx, h, nowv, UA_OP_TRANSIENT, out);
+        } else {
+            double now = ua_number(ctx, nowv);
+
+            JS_FreeValue(ctx, nowv);
+            *out = now >= l && now < l + UA_TRANSIENT_ACTIVATION_DURATION_MS;
+            rc = 0;
+        }
+    }
     if (rc) return rc;
     *phase = UA_PH_STICKY;                  /* the chain is finished; the byte is ready for the next question */
     return 0;
@@ -267,46 +260,9 @@ int user_activation_transient_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, 
 
 int user_activation_history_action_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, bool *out)
 {
-    /* "When the last history-action activation timestamp of W is not equal to the last activation timestamp of
-       W, then W is said to have history-action activation." */
-    JSValue last = ua_ts(ctx, UA_LAST), hist = ua_ts(ctx, UA_HISTORY);
-    int rc;
-
-    if (!concolic_is(last) && !concolic_is(hist)) {
-        *out = ua_number(ctx, hist) != ua_number(ctx, last);
-        JS_FreeValue(ctx, last);
-        JS_FreeValue(ctx, hist);
-        return 0;
-    }
-    /* THE HISTORY-ACTION CONSUMPTION COPIED ONE ONTO THE OTHER, so the two hold the IDENTICAL value and the
-       question is answered by identity rather than by a fork: equal, so no history-action activation. This is
-       the whole reason that consumption needs to decide nothing — the copy is correct in every world. */
-    if (JS_VALUE_GET_TAG(last) == JS_VALUE_GET_TAG(hist) && JS_VALUE_GET_PTR(last) == JS_VALUE_GET_PTR(hist)) {
-        JS_FreeValue(ctx, last);
-        JS_FreeValue(ctx, hist);
-        *out = false;
-        return 0;
-    }
-    /* THE UNCONSUMED CASE, and it is not a new question. The only writer of the history-action timestamp is the
-       consumption above, so a Window that has not had one still holds §6.4.1's initial positive infinity, and
-       "the last activation timestamp is not positive infinity" is sticky activation said the other way round —
-       a timestamp is never in the future, so "not positive infinity" and "now is at or past it" are one test.
-       Asking it as sticky is what stops this from opening a fourth world contradicting the other three. */
-    if (concolic_is(last) && !concolic_is(hist) && ua_number(ctx, hist) == INFINITY) {
-        JS_FreeValue(ctx, last);
-        JS_FreeValue(ctx, hist);
-        return user_activation_sticky_run(ctx, h, phase, out);
-    }
-    /* A CONSUMED history-action timestamp against a LATER real activation: one of the two is the unknown and
-       they are different values, so this is its own question over that unknown. */
-    {
-        JSValue unknown = concolic_is(last) ? last : hist;
-        JSValue known = concolic_is(last) ? hist : last;
-
-        JS_FreeValue(ctx, known);
-        rc = ua_ask(ctx, h, unknown, UA_OP_HISTORY, out);   /* ua_ask consumes `unknown` */
-    }
-    return rc;
+    /* "When W's has history-action activation is true, then W is said to have history-action activation." */
+    DCHECK(*phase == UA_PH_STICKY, "§6.4.1's history-action question was asked on a phase byte left mid-question");
+    return ua_flag_run(ctx, h, UA_HISTORY, out);
 }
 
 int user_activation_assumed(JSContext *wctx)
@@ -341,13 +297,8 @@ int user_activation_assumed(JSContext *wctx)
 
 /* HTML §6.4.2 Processing model's activation notification step 5, for one window: four sub-steps. 5.1 sets the
    last activation timestamp; 5.2 and 5.3 set the has history-action activation and has sticky activation
-   booleans, which this record derives from its two timestamps (§6.4.1's three questions above); 5.4 notifies
-   §6.10.2's close watcher manager, which §6.10.2 gives to the Window, so §6.12's popovers and §4.11.4's dialogs
-   establish into it without the CloseWatcher interface.
-   Named residual. Not covered: the living standard's two booleans of §6.4.1 Data model; this record answers
-   them from the timestamps, which can fork where the booleans would not. Next diff builds: the two booleans on
-   the record, written by 5.2, 5.3 and both consumptions. Absence shows as: a sticky or history-action fork over
-   the clock or the history timestamp for a Window whose activation this engine performed. */
+   booleans; 5.4 notifies §6.10.2's close watcher manager, which §6.10.2 gives to the Window, so §6.12's popovers
+   and §4.11.4's dialogs establish into it without the CloseWatcher interface. */
 static void ua_activate(JSContext *rctx)
 {
     /* Step 5.1 — and this is the write that turns the unknown into a fact. Once a trusted input event has
@@ -369,6 +320,8 @@ static void ua_activate(JSContext *rctx)
        clock. Storing the value is what keeps those two facts apart; flattening it here would report an
        activation at a moment nothing computed. */
     ua_set(rctx, UA_LAST, ua_now(rctx));
+    ua_set(rctx, UA_HISTORY, JS_TRUE);   /* step 5.2 */
+    ua_set(rctx, UA_STICKY, JS_TRUE);    /* step 5.3 */
     /* Step 5.4 — "Notify the close watcher manager about user activation given window." It is THIS window's
        manager, which is why it takes the same realm step 5.1 wrote: §6.4.2's step 5 walks a SET of Windows and
        every one of them is a different realm in this agent, so a manager notified out of the asking realm
@@ -387,12 +340,12 @@ static JSContext *ua_window_realm(JSContext *ctx, JSValueConst proxy)
 {
     DCHECK(!window_proxy_is_remote(proxy),
            "§6.4.2's activation walk reached a navigable whose ACTIVE WINDOW is a PEER instance's — its "
-           "§6.4.1 timestamps live in that instance's heap, so the write has to be POSTED to the instance "
+           "§6.4.1 values live in that instance's heap, so the write has to be POSTED to the instance "
            "holding that document (window_proxy_doc names which one) exactly as a cross-instance read is");
     DCHECK(window_proxy_materialized(proxy),
            "§6.4.2's activation walk reached a navigable whose realm is still DEFERRED — §7.4 created its "
            "Window and this step sets that Window's last activation timestamp, so BUILD the deferred Window's "
-           "activation state: carry §6.4.1's two timestamps on the NAVIGABLE and hand them to the realm when "
+           "activation state: carry §6.4.1's three values on the NAVIGABLE and hand them to the realm when "
            "it materializes, never materialize a realm from this walk (window_proxy.h: materializing every "
            "navigable a frontier ever created in order to look at it is the heap exhaustion the deferral "
            "exists to avoid)");
@@ -486,15 +439,13 @@ void user_activation_notify(JSContext *ctx)
    `history` picks which of the two fields step 5 writes, because the two algorithms differ in that one line
    and writing the walk twice would be two chances to get the SET wrong — and the set is the half of this that
    is a security property.
-   `sticky` IS THE ANSWER §6.4.1's STICKY-ACTIVATION QUESTION WAS GIVEN, asked ONCE by the caller before the
-   walk begins. §6.4.2's step 5 condition — "if window's last activation timestamp is not positive infinity" —
-   is that question said the other way round for a Window whose timestamp is UNKNOWN, and every Window in this
-   agent shares the one source, so one answer serves the whole walk and the walk itself asks nothing and cannot
-   suspend. A Window whose timestamp this engine WROTE is decided by the arithmetic instead, because there is
-   nothing unknown left about it.
-   `probe` reports whether any Window in the set still holds the unknown, WITHOUT writing anything — it is how
-   the caller knows whether the question is worth asking at all, so a page every Window of which has a real
-   timestamp forks nothing. */
+   The transient consumption's step 5 condition, "if window's last activation timestamp is not positive
+   infinity", is that Window's has sticky activation (the record's invariant). Where the boolean still holds the
+   activation source, `sticky` is the answer the caller got to the sticky question over it, asked once before the
+   walk: every Window of this agent shares the one source, so the walk itself asks nothing and cannot suspend.
+   `probe` reports whether any Window in the set still holds the source, WITHOUT writing anything — it is how
+   the caller knows whether the question is worth asking at all, so a page every Window of which this engine
+   activated or consumed forks nothing. */
 static bool ua_consume_page(JSContext *ctx, bool history, bool sticky, bool probe)
 {
     bool any_unknown = false;
@@ -531,7 +482,7 @@ static bool ua_consume_page(JSContext *ctx, bool history, bool sticky, bool prob
                prevent, arriving by the one door the walk does not cover. */
             DFAIL("§6.4.2's consumption reached a navigable whose realm is still DEFERRED, and its Window's "
                   "activation state has nowhere to be spent — BUILD what ua_window_realm's own assert names: "
-                  "carry §6.4.1's two timestamps on the NAVIGABLE and hand them to the realm when it "
+                  "carry §6.4.1's three values on the NAVIGABLE and hand them to the realm when it "
                   "materializes, so a consumption reaches a Window that has not run any code yet. Never "
                   "materialize a realm from this walk (window_proxy.h: materializing every navigable a frontier "
                   "ever created in order to look at it is the heap exhaustion the deferral exists to avoid)");
@@ -543,19 +494,25 @@ static bool ua_consume_page(JSContext *ctx, bool history, bool sticky, bool prob
                "instance holding that document exactly as a cross-instance read is posted");
         nctx = window_proxy_realm(ctx, nav);
         if (history) {
-            /* "set window's last history-action activation timestamp to window's last activation timestamp" —
-               a COPY, which is correct in every world at once: whatever the last activation timestamp turns
-               out to have been, the two are afterwards the identical value and §6.4.1's history-action question
-               is answered by that identity rather than by a decision this walk had to take. */
-            if (!probe) ua_set(nctx, UA_HISTORY, ua_ts(nctx, UA_LAST));
+            /* "set window's has history-action activation to false" */
+            if (!probe) ua_set(nctx, UA_HISTORY, JS_FALSE);
         } else {
             /* "if window's last activation timestamp is not positive infinity, then set it to negative
                infinity" — a Window that was never activated STAYS never-activated, so a consumption cannot
                hand a page sticky activation it never earned. */
+            JSValue rec = ua_record(nctx), flag = JS_GetPropertyStr(nctx, rec, UA_STICKY);
             JSValue last = ua_ts(nctx, UA_LAST);
-            bool unknown = concolic_is(last);
-            bool activated = unknown ? sticky : (ua_number(nctx, last) != INFINITY);
+            bool unknown = !JS_IsBool(flag);
+            bool activated = unknown ? sticky : JS_VALUE_GET_BOOL(flag);
 
+            JS_FreeValue(nctx, rec);
+            DCHECK(!unknown || ua_is_source(nctx, flag),
+                   "a §6.4.1 has sticky activation holds neither a boolean nor its realm's activation source");
+            DCHECK(unknown || concolic_is(last) || (ua_number(nctx, last) == INFINITY) == !activated,
+                   "a §6.4.1 record's last activation timestamp is positive infinity where has sticky activation "
+                   "is true, or finite where it is false — the notification writes both and nothing else writes "
+                   "positive infinity");
+            JS_FreeValue(nctx, flag);
             JS_FreeValue(nctx, last);
             if (unknown) any_unknown = true;
             if (!probe && activated) ua_set(nctx, UA_LAST, JS_NewFloat64(nctx, -INFINITY));
@@ -578,8 +535,10 @@ int user_activation_consume_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase)
        exploring a world the known state contradicts. The probe runs the same walk with the same set — one
        algorithm, not a second one that could disagree about which navigables are in it — and writes nothing. */
     if (ua_consume_page(ctx, false, false, /*probe*/ true)) {
-        int rc = user_activation_sticky_run(ctx, h, phase, &sticky);
+        int rc;
 
+        DCHECK(*phase == UA_PH_STICKY, "§6.4.2's consumption asked its question on a phase byte left mid-question");
+        rc = ua_ask(ctx, h, ua_ts(ctx, UA_SOURCE), UA_OP_STICKY, &sticky);
         if (rc) return rc;
     }
     ua_consume_page(ctx, false, sticky, /*probe*/ false);
@@ -794,16 +753,17 @@ static void user_activation_install_realm(JSContext *ctx)
     CHECK(!JS_IsException(rec), "user activation: OOM building a realm's §6.4.1 record");
     /* THE UNKNOWN IS BAKED INTO THE BASELINE, which is where it belongs: whether the user has interacted with
        this page is not a fact any flow established, so a value minted on the first READ would make whichever
-       flow asked first the source of every sibling's answer. The history-action timestamp is NOT unknown —
-       its only writer is §6.4.2's history-action consumption, so positive infinity here is a fact about what
-       this engine has done rather than about what the user has. */
+       flow asked first the source of every sibling's answer. The two booleans start as that same unknown, or
+       as false where a host with no source overlay gives the plain positive infinity. */
     {
         JSValue src = ua_never_activated(ctx);
+        bool unknown = concolic_is(src);
 
         JS_SetPropertyStr(ctx, rec, UA_SOURCE, JS_DupValue(ctx, src));
+        JS_SetPropertyStr(ctx, rec, UA_HISTORY, unknown ? JS_DupValue(ctx, src) : JS_FALSE);
+        JS_SetPropertyStr(ctx, rec, UA_STICKY, unknown ? JS_DupValue(ctx, src) : JS_FALSE);
         JS_SetPropertyStr(ctx, rec, UA_LAST, src);
     }
-    JS_SetPropertyStr(ctx, rec, UA_HISTORY, JS_NewFloat64(ctx, INFINITY));
     realm_value_set(ctx, g_slot, rec);
 
     prev = JS_GetClassProto(ctx, g_ua_class);
@@ -849,7 +809,7 @@ void user_activation_init(JSContext *ctx)
     JSClassDef d = { "UserActivation", .finalizer = ua_finalizer, .gc_mark = ua_gc_mark };
 
     DCHECK(g_slot == JS_INVALID_CLASS_ID, "user_activation_init ran twice — the record's slot is declared once per AGENT");
-    g_slot = realm_value_declare(ctx, "HTML §6.4.1 the Window's user activation timestamps");
+    g_slot = realm_value_declare(ctx, "HTML §6.4.1 the Window's user activation values");
     /* THE CLASS IS BOTH THE PER-REALM PROTOTYPE SLOT AND THE BRAND: the one object per realm WEARS it, so
        §3.7.6 Attributes' check is a class-id comparison and a page cannot forge one. */
     JS_NewClassID(JS_GetRuntime(ctx), &g_ua_class);
@@ -874,7 +834,7 @@ void user_activation_init(JSContext *ctx)
        and named to no declaration, which is the direction that file's conservation identity aborts
        on. */
     agent_state_realm_slot("element", &g_slot,
-                           "HTML §6.4.1's per-realm user-activation timestamps slot");
+                           "HTML §6.4.1's per-realm user-activation values slot");
     agent_state_realm_slot("element", &g_obj_slot,
                            "HTML §6.4.4's per-realm associated UserActivation slot");
     realm_declare_intrinsic(user_activation_install_realm);
