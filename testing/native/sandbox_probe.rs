@@ -8,416 +8,430 @@
 //! `holds`. The namespace rows spawn this binary through `Sandboxed::spawn` in the engine role (armed) and the
 //! network role (control), as the zone spawns its processes.
 
-use std::ffi::OsStr;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+/// The Linux backend's probe; the Windows backend is unbuilt (host/sandbox/src/lib.rs), so it has none.
+#[cfg(target_os = "linux")]
+mod probe {
+    use std::ffi::OsStr;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::path::Path;
 
-use apiclient_sandbox::linux::landlock::{self, Grants};
-use apiclient_sandbox::linux::seccomp::{ArgMask, Filter};
-use apiclient_sandbox::{
-    Exit, Role, Sandboxed, Spec, channel, enter_reaper_if_requested, lockdown,
-};
+    use apiclient_sandbox::linux::landlock::{self, Grants};
+    use apiclient_sandbox::linux::seccomp::{ArgMask, Filter};
+    use apiclient_sandbox::{
+        Exit, Role, Sandboxed, Spec, channel, enter_reaper_if_requested, lockdown,
+    };
 
-/// How a forked case ended.
-#[derive(Debug, PartialEq, Eq)]
-enum End {
-    Exit(i32),
-    Signal(i32),
-}
-
-/// Runs `f` in a forked child (this binary is single-threaded at each call) and answers how it ended.
-fn forked(f: impl FnOnce() -> i32) -> End {
-    // SAFETY: the process is single-threaded here; the child runs `f` and exits.
-    let pid = unsafe { libc::fork() };
-    assert!(pid >= 0, "fork failed");
-    if pid == 0 {
-        let code = f();
-        // SAFETY: ends the child without running the parent's exit handlers.
-        unsafe { libc::_exit(code) };
+    /// How a forked case ended.
+    #[derive(Debug, PartialEq, Eq)]
+    enum End {
+        Exit(i32),
+        Signal(i32),
     }
-    let mut st = 0;
-    // SAFETY: `st` is writable and `pid` this process's child.
-    let r = unsafe { libc::waitpid(pid, &mut st, 0) };
-    assert!(r == pid, "waitpid failed");
-    if libc::WIFSIGNALED(st) {
-        End::Signal(libc::WTERMSIG(st))
-    } else {
-        End::Exit(libc::WEXITSTATUS(st))
+
+    /// Runs `f` in a forked child (this binary is single-threaded at each call) and answers how it ended.
+    fn forked(f: impl FnOnce() -> i32) -> End {
+        // SAFETY: the process is single-threaded here; the child runs `f` and exits.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "fork failed");
+        if pid == 0 {
+            let code = f();
+            // SAFETY: ends the child without running the parent's exit handlers.
+            unsafe { libc::_exit(code) };
+        }
+        let mut st = 0;
+        // SAFETY: `st` is writable and `pid` this process's child.
+        let r = unsafe { libc::waitpid(pid, &mut st, 0) };
+        assert!(r == pid, "waitpid failed");
+        if libc::WIFSIGNALED(st) {
+            End::Signal(libc::WTERMSIG(st))
+        } else {
+            End::Exit(libc::WEXITSTATUS(st))
+        }
     }
-}
 
-fn errno() -> i32 {
-    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
-}
-
-/// 0 where `open` of `p` succeeds, else its errno.
-fn open_errno(p: &Path) -> i32 {
-    match std::fs::File::open(p) {
-        Ok(_) => 0,
-        Err(e) => e.raw_os_error().unwrap_or(-1),
+    fn errno() -> i32 {
+        std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
     }
-}
 
-struct Row {
-    layer: &'static str,
-    armed: String,
-    control: String,
-    holds: bool,
-}
-
-fn row(
-    layer: &'static str,
-    armed: impl std::fmt::Debug,
-    control: impl std::fmt::Debug,
-    holds: bool,
-) -> Row {
-    Row {
-        layer,
-        armed: format!("{armed:?}"),
-        control: format!("{control:?}"),
-        holds,
+    /// 0 where `open` of `p` succeeds, else its errno.
+    fn open_errno(p: &Path) -> i32 {
+        match std::fs::File::open(p) {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        }
     }
-}
 
-const NOT_PRIVS: Grants<'static> = Grants {
-    read: &[],
-    tcp_connect: false,
-};
+    struct Row {
+        layer: &'static str,
+        armed: String,
+        control: String,
+        holds: bool,
+    }
 
-fn probe_no_new_privs() -> Row {
-    // SAFETY: integer arguments only.
-    let get = || unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) };
-    let armed = forked(|| {
-        apiclient_sandbox::linux::no_new_privs();
-        get()
-    });
-    let control = forked(get);
-    row(
-        "no_new_privs",
-        &armed,
-        &control,
-        armed == End::Exit(1) && control == End::Exit(0),
-    )
-}
+    fn row(
+        layer: &'static str,
+        armed: impl std::fmt::Debug,
+        control: impl std::fmt::Debug,
+        holds: bool,
+    ) -> Row {
+        Row {
+            layer,
+            armed: format!("{armed:?}"),
+            control: format!("{control:?}"),
+            holds,
+        }
+    }
 
-fn probe_seccomp() -> Row {
-    let mut kill_getppid = Filter::new();
-    kill_getppid
-        .allow(libc::SYS_exit_group)
-        .allow(libc::SYS_exit);
-    // An allowlist without getppid: the armed case calls it and must die by SIGSYS.
-    let armed = forked(|| {
-        kill_getppid.install();
-        // SAFETY: getppid takes no argument.
-        unsafe { libc::syscall(libc::SYS_getppid) };
-        0
-    });
-    // The same allowlist with getppid added: the call returns and the case exits 0.
-    let mut with_getppid = Filter::new();
-    with_getppid
-        .allow(libc::SYS_exit_group)
-        .allow(libc::SYS_exit)
-        .allow(libc::SYS_getppid);
-    let control = forked(|| {
-        with_getppid.install();
-        // SAFETY: as above.
-        unsafe { libc::syscall(libc::SYS_getppid) };
-        0
-    });
-    row(
-        "seccomp-bpf allowlist",
-        &armed,
-        &control,
-        armed == End::Signal(libc::SIGSYS) && control == End::Exit(0),
-    )
-}
+    const NOT_PRIVS: Grants<'static> = Grants {
+        read: &[],
+        tcp_connect: false,
+    };
 
-fn probe_seccomp_args() -> Row {
-    // A rule on an argument: getpriority(PRIO_PROCESS, 0) allowed, any other `which` killed.
-    let mut f = Filter::new();
-    f.allow(libc::SYS_exit_group).allow_if(
-        libc::SYS_getpriority,
-        &[ArgMask::eq(0, libc::PRIO_PROCESS as u64)],
-    );
-    let armed = forked(|| {
-        f.install();
-        // SAFETY: integer arguments.
-        unsafe { libc::syscall(libc::SYS_getpriority, libc::PRIO_USER, 0) };
-        0
-    });
-    let control = forked(|| {
-        f.install();
-        // SAFETY: as above.
-        unsafe { libc::syscall(libc::SYS_getpriority, libc::PRIO_PROCESS, 0) };
-        0
-    });
-    row(
-        "seccomp-bpf argument rule",
-        &armed,
-        &control,
-        armed == End::Signal(libc::SIGSYS) && control == End::Exit(0),
-    )
-}
-
-fn probe_landlock_fs(file: &Path) -> Row {
-    let armed = forked(|| {
-        landlock::restrict(&NOT_PRIVS);
-        open_errno(file)
-    });
-    let control = forked(|| {
-        landlock::restrict(&Grants {
-            read: &[file],
-            tcp_connect: false,
+    fn probe_no_new_privs() -> Row {
+        // SAFETY: integer arguments only.
+        let get = || unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) };
+        let armed = forked(|| {
+            apiclient_sandbox::linux::no_new_privs();
+            get()
         });
-        open_errno(file)
-    });
-    row(
-        "landlock filesystem",
-        &armed,
-        &control,
-        armed == End::Exit(libc::EACCES) && control == End::Exit(0),
-    )
-}
+        let control = forked(get);
+        row(
+            "no_new_privs",
+            &armed,
+            &control,
+            armed == End::Exit(1) && control == End::Exit(0),
+        )
+    }
 
-fn probe_landlock_tcp() -> Row {
-    let l = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
-    let at = l.local_addr().expect("its address");
-    let connect = || match TcpStream::connect(at) {
-        Ok(_) => 0,
-        Err(e) => e.raw_os_error().unwrap_or(-1),
-    };
-    let armed = forked(|| {
-        landlock::restrict(&NOT_PRIVS);
-        connect()
-    });
-    let control = forked(|| {
-        landlock::restrict(&Grants {
-            read: &[],
-            tcp_connect: true,
+    fn probe_seccomp() -> Row {
+        let mut kill_getppid = Filter::new();
+        kill_getppid
+            .allow(libc::SYS_exit_group)
+            .allow(libc::SYS_exit);
+        // An allowlist without getppid: the armed case calls it and must die by SIGSYS.
+        let armed = forked(|| {
+            kill_getppid.install();
+            // SAFETY: getppid takes no argument.
+            unsafe { libc::syscall(libc::SYS_getppid) };
+            0
         });
-        connect()
-    });
-    row(
-        "landlock TCP connect",
-        &armed,
-        &control,
-        armed == End::Exit(libc::EACCES) && control == End::Exit(0),
-    )
-}
+        // The same allowlist with getppid added: the call returns and the case exits 0.
+        let mut with_getppid = Filter::new();
+        with_getppid
+            .allow(libc::SYS_exit_group)
+            .allow(libc::SYS_exit)
+            .allow(libc::SYS_getppid);
+        let control = forked(|| {
+            with_getppid.install();
+            // SAFETY: as above.
+            unsafe { libc::syscall(libc::SYS_getppid) };
+            0
+        });
+        row(
+            "seccomp-bpf allowlist",
+            &armed,
+            &control,
+            armed == End::Signal(libc::SIGSYS) && control == End::Exit(0),
+        )
+    }
 
-fn probe_landlock_signal() -> Row {
-    // SAFETY: getpid cannot fail.
-    let parent = unsafe { libc::getpid() };
-    let probe = || {
-        // SAFETY: signal 0 checks permission and delivers nothing.
-        let r = unsafe { libc::kill(parent, 0) };
-        if r == 0 { 0 } else { errno() }
-    };
-    let armed = forked(|| {
-        landlock::restrict(&NOT_PRIVS);
-        probe()
-    });
-    let control = forked(probe);
-    row(
-        "landlock signal scope",
-        &armed,
-        &control,
-        armed == End::Exit(libc::EPERM) && control == End::Exit(0),
-    )
-}
+    fn probe_seccomp_args() -> Row {
+        // A rule on an argument: getpriority(PRIO_PROCESS, 0) allowed, any other `which` killed.
+        let mut f = Filter::new();
+        f.allow(libc::SYS_exit_group).allow_if(
+            libc::SYS_getpriority,
+            &[ArgMask::eq(0, libc::PRIO_PROCESS as u64)],
+        );
+        let armed = forked(|| {
+            f.install();
+            // SAFETY: integer arguments.
+            unsafe { libc::syscall(libc::SYS_getpriority, libc::PRIO_USER, 0) };
+            0
+        });
+        let control = forked(|| {
+            f.install();
+            // SAFETY: as above.
+            unsafe { libc::syscall(libc::SYS_getpriority, libc::PRIO_PROCESS, 0) };
+            0
+        });
+        row(
+            "seccomp-bpf argument rule",
+            &armed,
+            &control,
+            armed == End::Signal(libc::SIGSYS) && control == End::Exit(0),
+        )
+    }
 
-/// The facts a spawned probe child reports over its channel, one line. It runs as the engine role (no network,
-/// an empty root) or the network role (the host's network, and /etc/hostname granted).
-fn child_facts() {
-    let network = std::env::args().any(|a| a == "--network");
-    // SAFETY: getpid and getuid cannot fail.
-    let (pid, uid) = unsafe { (libc::getpid(), libc::getuid()) };
-    let before = open_errno(Path::new("/etc/hostname"));
-    let mut locked = if network {
-        lockdown(Role::Network, &[Path::new("/etc/hostname")])
-    } else {
-        lockdown(Role::Engine, &[])
-    };
-    let mut chan = locked.channel();
-    let mut b = [0u8; 16];
-    let n = chan.read(&mut b).expect("the port");
-    let port: u16 = std::str::from_utf8(&b[..n])
-        .expect("ascii")
-        .parse()
-        .expect("a port");
-    let after = open_errno(Path::new("/etc/hostname"));
-    // UDP, which Landlock does not confine: only the network namespace decides whether loopback is reachable.
-    let udp =
-        match std::net::UdpSocket::bind("0.0.0.0:0").and_then(|u| u.connect(("127.0.0.1", port))) {
+    fn probe_landlock_fs(file: &Path) -> Row {
+        let armed = forked(|| {
+            landlock::restrict(&NOT_PRIVS);
+            open_errno(file)
+        });
+        let control = forked(|| {
+            landlock::restrict(&Grants {
+                read: &[file],
+                tcp_connect: false,
+            });
+            open_errno(file)
+        });
+        row(
+            "landlock filesystem",
+            &armed,
+            &control,
+            armed == End::Exit(libc::EACCES) && control == End::Exit(0),
+        )
+    }
+
+    fn probe_landlock_tcp() -> Row {
+        let l = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+        let at = l.local_addr().expect("its address");
+        let connect = || match TcpStream::connect(at) {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        };
+        let armed = forked(|| {
+            landlock::restrict(&NOT_PRIVS);
+            connect()
+        });
+        let control = forked(|| {
+            landlock::restrict(&Grants {
+                read: &[],
+                tcp_connect: true,
+            });
+            connect()
+        });
+        row(
+            "landlock TCP connect",
+            &armed,
+            &control,
+            armed == End::Exit(libc::EACCES) && control == End::Exit(0),
+        )
+    }
+
+    fn probe_landlock_signal() -> Row {
+        // SAFETY: getpid cannot fail.
+        let parent = unsafe { libc::getpid() };
+        let probe = || {
+            // SAFETY: signal 0 checks permission and delivers nothing.
+            let r = unsafe { libc::kill(parent, 0) };
+            if r == 0 { 0 } else { errno() }
+        };
+        let armed = forked(|| {
+            landlock::restrict(&NOT_PRIVS);
+            probe()
+        });
+        let control = forked(probe);
+        row(
+            "landlock signal scope",
+            &armed,
+            &control,
+            armed == End::Exit(libc::EPERM) && control == End::Exit(0),
+        )
+    }
+
+    /// The facts a spawned probe child reports over its channel, one line. It runs as the engine role (no network,
+    /// an empty root) or the network role (the host's network, and /etc/hostname granted).
+    fn child_facts() {
+        let network = std::env::args().any(|a| a == "--network");
+        // SAFETY: getpid and getuid cannot fail.
+        let (pid, uid) = unsafe { (libc::getpid(), libc::getuid()) };
+        let before = open_errno(Path::new("/etc/hostname"));
+        let mut locked = if network {
+            lockdown(Role::Network, &[Path::new("/etc/hostname")])
+        } else {
+            lockdown(Role::Engine, &[])
+        };
+        let mut chan = locked.channel();
+        let mut b = [0u8; 16];
+        let n = chan.read(&mut b).expect("the port");
+        let port: u16 = std::str::from_utf8(&b[..n])
+            .expect("ascii")
+            .parse()
+            .expect("a port");
+        let after = open_errno(Path::new("/etc/hostname"));
+        // UDP, which Landlock does not confine: only the network namespace decides whether loopback is reachable.
+        let udp = match std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|u| u.connect(("127.0.0.1", port)))
+        {
             Ok(()) => 0,
             Err(e) => e.raw_os_error().unwrap_or(-1),
         };
-    let tcp = match TcpStream::connect(("127.0.0.1", port)) {
-        Ok(_) => 0,
-        Err(e) => e.raw_os_error().unwrap_or(-1),
-    };
-    // capget(2) v3: the effective and permitted sets, two 32-bit words each, read after lockdown.
-    let header: [u32; 2] = [0x2008_0522, 0];
-    let mut data = [0u32; 6];
-    // SAFETY: a live v3 header and room for its two data structs.
-    let r = unsafe { libc::syscall(libc::SYS_capget, header.as_ptr(), data.as_mut_ptr()) };
-    assert!(r == 0, "capget failed");
-    let caps = format!("{:x}", data[0] | data[1] | data[3] | data[4]);
-    writeln!(
-        chan,
-        "pid={pid} uid={uid} open_before={before} open_after={after} udp={udp} tcp={tcp} capeff={caps}"
-    )
-    .expect("the report");
-}
-
-fn spawned(role: Role, port: u16) -> (String, Exit) {
-    let (mut zone, child) = channel();
-    let exe = std::env::current_exe().expect("this binary's path");
-    let mut args: Vec<&OsStr> = vec![OsStr::new("sandbox_probe"), OsStr::new("--child")];
-    if role == Role::Network {
-        args.push(OsStr::new("--network"));
+        let tcp = match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        };
+        // capget(2) v3: the effective and permitted sets, two 32-bit words each, read after lockdown.
+        let header: [u32; 2] = [0x2008_0522, 0];
+        let mut data = [0u32; 6];
+        // SAFETY: a live v3 header and room for its two data structs.
+        let r = unsafe { libc::syscall(libc::SYS_capget, header.as_ptr(), data.as_mut_ptr()) };
+        assert!(r == 0, "capget failed");
+        let caps = format!("{:x}", data[0] | data[1] | data[3] | data[4]);
+        writeln!(
+            chan,
+            "pid={pid} uid={uid} open_before={before} open_after={after} udp={udp} tcp={tcp} capeff={caps}"
+        )
+        .expect("the report");
     }
-    let s = Sandboxed::spawn(Spec {
-        role,
-        program: &exe,
-        args: &args,
-        env: &[],
-        channel: child,
-    });
-    write!(zone, "{port}").expect("the port");
-    let mut out = String::new();
-    zone.read_to_string(&mut out).expect("the report");
-    (out.trim().to_owned(), s.wait())
+
+    fn spawned(role: Role, port: u16) -> (String, Exit) {
+        let (mut zone, child) = channel();
+        let exe = std::env::current_exe().expect("this binary's path");
+        let mut args: Vec<&OsStr> = vec![OsStr::new("sandbox_probe"), OsStr::new("--child")];
+        if role == Role::Network {
+            args.push(OsStr::new("--network"));
+        }
+        let s = Sandboxed::spawn(Spec {
+            role,
+            program: &exe,
+            args: &args,
+            env: &[],
+            channel: child,
+        });
+        write!(zone, "{port}").expect("the port");
+        let mut out = String::new();
+        zone.read_to_string(&mut out).expect("the report");
+        (out.trim().to_owned(), s.wait())
+    }
+
+    pub fn main() {
+        enter_reaper_if_requested();
+        apiclient_check::install();
+        if std::env::args().any(|a| a == "--abort") {
+            std::process::abort();
+        }
+        if let Some(role) = std::env::args().find_map(|a| match a.as_str() {
+            "--sealed-engine" => Some(Role::Engine),
+            "--sealed-network" => Some(Role::Network),
+            _ => None,
+        }) {
+            let sealed = lockdown(role, &[]).seal();
+            if std::env::args().any(|a| a == "--exec") {
+                sealed.attempt_exec_for_test();
+            }
+            std::process::exit(0);
+        }
+        if std::env::args().any(|a| a == "--child") {
+            child_facts();
+            return;
+        }
+        let me = std::env::current_exe().expect("this binary's path");
+        println!("landlock ABI\t{:?}", landlock::abi());
+        let mut rows = vec![
+            probe_no_new_privs(),
+            probe_seccomp(),
+            probe_seccomp_args(),
+            probe_landlock_fs(&me),
+            probe_landlock_tcp(),
+            probe_landlock_signal(),
+        ];
+        let l = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+        let port = l.local_addr().expect("its address").port();
+        // Armed: no network granted and an empty root. Control: the network granted and /etc/hostname granted.
+        let (armed, armed_exit) = spawned(Role::Engine, port);
+        let (control, control_exit) = spawned(Role::Network, port);
+        let has = |s: &str, k: &str| s.split(' ').any(|f| f == k);
+        rows.push(row(
+            "namespaces: pid 2 under an init, uid 0 mapped, no capabilities",
+            &armed,
+            &control,
+            has(&armed, "pid=2")
+                && has(&armed, "uid=0")
+                && has(&armed, "capeff=0")
+                && has(&control, "pid=2"),
+        ));
+        rows.push(row(
+            "network namespace",
+            &armed,
+            &control,
+            has(&armed, &format!("udp={}", libc::ENETUNREACH))
+                && has(&control, "udp=0")
+                && has(&control, "tcp=0"),
+        ));
+        rows.push(row(
+            "empty root",
+            &armed,
+            &control,
+            has(&armed, "open_before=0")
+                && has(&armed, &format!("open_after={}", libc::ENOENT))
+                && has(&control, "open_after=0"),
+        ));
+        rows.push(row(
+            "init reports the program's exit",
+            armed_exit,
+            control_exit,
+            armed_exit == Exit::Code(0) && control_exit == Exit::Code(0),
+        ));
+        // The init reports a program that died by a signal as that signal, not as its own exit.
+        let exe = std::env::current_exe().expect("this binary's path");
+        let aborted = Sandboxed::spawn(Spec {
+            role: Role::Engine,
+            program: &exe,
+            args: &[OsStr::new("sandbox_probe"), OsStr::new("--abort")],
+            env: &[],
+            channel: channel().1,
+        })
+        .wait();
+        rows.push(row(
+            "init reports the program's signal",
+            aborted,
+            control_exit,
+            aborted == Exit::Terminated(libc::SIGABRT) && control_exit == Exit::Code(0),
+        ));
+        // Each role's seccomp allowlist, sealed: an exec dies by SIGSYS, and the same sealed process exiting is
+        // the control.
+        for (role, flag) in [
+            (Role::Engine, "--sealed-engine"),
+            (Role::Network, "--sealed-network"),
+        ] {
+            let sealed = |exec: bool| {
+                let mut args = vec![OsStr::new("sandbox_probe"), OsStr::new(flag)];
+                if exec {
+                    args.push(OsStr::new("--exec"));
+                }
+                Sandboxed::spawn(Spec {
+                    role,
+                    program: &exe,
+                    args: &args,
+                    env: &[],
+                    channel: channel().1,
+                })
+                .wait()
+            };
+            let (armed, control) = (sealed(true), sealed(false));
+            rows.push(row(
+                if role == Role::Engine {
+                    "engine role sealed: exec"
+                } else {
+                    "network role sealed: exec"
+                },
+                armed,
+                control,
+                armed == Exit::Terminated(libc::SIGSYS) && control == Exit::Code(0),
+            ));
+        }
+        let mut ok = true;
+        for r in &rows {
+            println!(
+                "{}\t{}\t{}\t{}",
+                r.layer,
+                r.armed,
+                r.control,
+                if r.holds { "holds" } else { "REFUSED" }
+            );
+            ok &= r.holds;
+        }
+        std::io::stdout().flush().expect("stdout");
+        std::process::exit(i32::from(!ok));
+    }
 }
 
 fn main() {
-    enter_reaper_if_requested();
-    apiclient_check::install();
-    if std::env::args().any(|a| a == "--abort") {
-        std::process::abort();
-    }
-    if let Some(role) = std::env::args().find_map(|a| match a.as_str() {
-        "--sealed-engine" => Some(Role::Engine),
-        "--sealed-network" => Some(Role::Network),
-        _ => None,
-    }) {
-        let sealed = lockdown(role, &[]).seal();
-        if std::env::args().any(|a| a == "--exec") {
-            sealed.attempt_exec_for_test();
-        }
-        std::process::exit(0);
-    }
-    if std::env::args().any(|a| a == "--child") {
-        child_facts();
-        return;
-    }
-    let me = std::env::current_exe().expect("this binary's path");
-    println!("landlock ABI\t{:?}", landlock::abi());
-    let mut rows = vec![
-        probe_no_new_privs(),
-        probe_seccomp(),
-        probe_seccomp_args(),
-        probe_landlock_fs(&me),
-        probe_landlock_tcp(),
-        probe_landlock_signal(),
-    ];
-    let l = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
-    let port = l.local_addr().expect("its address").port();
-    // Armed: no network granted and an empty root. Control: the network granted and /etc/hostname granted.
-    let (armed, armed_exit) = spawned(Role::Engine, port);
-    let (control, control_exit) = spawned(Role::Network, port);
-    let has = |s: &str, k: &str| s.split(' ').any(|f| f == k);
-    rows.push(row(
-        "namespaces: pid 2 under an init, uid 0 mapped, no capabilities",
-        &armed,
-        &control,
-        has(&armed, "pid=2")
-            && has(&armed, "uid=0")
-            && has(&armed, "capeff=0")
-            && has(&control, "pid=2"),
-    ));
-    rows.push(row(
-        "network namespace",
-        &armed,
-        &control,
-        has(&armed, &format!("udp={}", libc::ENETUNREACH))
-            && has(&control, "udp=0")
-            && has(&control, "tcp=0"),
-    ));
-    rows.push(row(
-        "empty root",
-        &armed,
-        &control,
-        has(&armed, "open_before=0")
-            && has(&armed, &format!("open_after={}", libc::ENOENT))
-            && has(&control, "open_after=0"),
-    ));
-    rows.push(row(
-        "init reports the program's exit",
-        armed_exit,
-        control_exit,
-        armed_exit == Exit::Code(0) && control_exit == Exit::Code(0),
-    ));
-    // The init reports a program that died by a signal as that signal, not as its own exit.
-    let exe = std::env::current_exe().expect("this binary's path");
-    let aborted = Sandboxed::spawn(Spec {
-        role: Role::Engine,
-        program: &exe,
-        args: &[OsStr::new("sandbox_probe"), OsStr::new("--abort")],
-        env: &[],
-        channel: channel().1,
-    })
-    .wait();
-    rows.push(row(
-        "init reports the program's signal",
-        aborted,
-        control_exit,
-        aborted == Exit::Terminated(libc::SIGABRT) && control_exit == Exit::Code(0),
-    ));
-    // Each role's seccomp allowlist, sealed: an exec dies by SIGSYS, and the same sealed process exiting is
-    // the control.
-    for (role, flag) in [
-        (Role::Engine, "--sealed-engine"),
-        (Role::Network, "--sealed-network"),
-    ] {
-        let sealed = |exec: bool| {
-            let mut args = vec![OsStr::new("sandbox_probe"), OsStr::new(flag)];
-            if exec {
-                args.push(OsStr::new("--exec"));
-            }
-            Sandboxed::spawn(Spec {
-                role,
-                program: &exe,
-                args: &args,
-                env: &[],
-                channel: channel().1,
-            })
-            .wait()
-        };
-        let (armed, control) = (sealed(true), sealed(false));
-        rows.push(row(
-            if role == Role::Engine {
-                "engine role sealed: exec"
-            } else {
-                "network role sealed: exec"
-            },
-            armed,
-            control,
-            armed == Exit::Terminated(libc::SIGSYS) && control == Exit::Code(0),
-        ));
-    }
-    let mut ok = true;
-    for r in &rows {
-        println!(
-            "{}\t{}\t{}\t{}",
-            r.layer,
-            r.armed,
-            r.control,
-            if r.holds { "holds" } else { "REFUSED" }
-        );
-        ok &= r.holds;
-    }
-    std::io::stdout().flush().expect("stdout");
-    std::process::exit(i32::from(!ok));
+    #[cfg(target_os = "linux")]
+    probe::main();
+    #[cfg(not(target_os = "linux"))]
+    panic!(
+        "the sandbox probe has a Linux backend only; the Windows backend is unbuilt (host/sandbox/src/lib.rs)"
+    );
 }

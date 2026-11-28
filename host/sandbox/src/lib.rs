@@ -103,6 +103,11 @@ pub enum Exit {
     NotStarted,
 }
 
+/// How a process ends when its role's final policy refuses what it attempted (SIGSYS on Linux).
+pub fn policy_kill() -> Exit {
+    backend::policy_kill()
+}
+
 /// A running sandboxed process. Dropping one that was not waited for kills and reaps it.
 pub struct Sandboxed(backend::Process);
 

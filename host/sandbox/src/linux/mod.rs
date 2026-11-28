@@ -81,6 +81,11 @@ pub(crate) fn seal(role: Role) {
     policy::filter(role).install();
 }
 
+/// seccomp's SECCOMP_RET_KILL_PROCESS ends the process as SIGSYS does.
+pub(crate) fn policy_kill() -> crate::Exit {
+    crate::Exit::Terminated(libc::SIGSYS)
+}
+
 /// execve(2) of /bin/true, which every role's allowlist kills.
 pub(crate) fn attempt_exec() {
     let argv = [c"/bin/true".as_ptr(), std::ptr::null()];

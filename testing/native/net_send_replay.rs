@@ -26,9 +26,7 @@ fn main() {
         let idle = NetProcess::spawn(Path::new(&args[2]), Path::new(&args[3]));
         drop(idle);
         println!("sandbox control\texec {armed:?}\tidle Code(0)");
-        std::process::exit(i32::from(
-            armed != apiclient_sandbox::Exit::Terminated(libc::SIGSYS),
-        ));
+        std::process::exit(i32::from(armed != apiclient_sandbox::policy_kill()));
     }
     assert!(
         args.len() == 4,
