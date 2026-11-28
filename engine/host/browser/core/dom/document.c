@@ -153,6 +153,24 @@ static const CowRecord DOC_ADDR_REC = { sizeof(DocAddress), DOC_ADDR_VALS, 1 };
 static const uint16_t DOC_SELECTION_VALS[] = { 0 };
 static const CowRecord DOC_SELECTION_REC = { sizeof(JSValue), DOC_SELECTION_VALS, 1 };
 
+/* A Document record's bookkeeping that grows after the record's birth and that every world reads alike, kept beside
+   the record rather than in it so the record arena (solver/static_guard.h) holds only fields a flow writes through a
+   capture. Allocated with the record, freed with it.
+   `addrs`: every address the record has held (doc_addr_intern). An interned string is immutable, and a world reads
+   one only through a field it captured, so another world's intern is a string it never names.
+   `created`: the realm's chain of documents it created at baseline, newest first, on the realm's active record; read
+   only by the collector's walk and the realm's teardown, which see every world's documents alike.
+   `inert_template`: HTML §4.12.3's associated inert template document, created by the first flow to ask. It is the
+   one owner every world shares, as node_wrap's wrapper is: its wrapper is born at the realm's generation, so a
+   flow's expando on it is captured, and its tree's writes are the DOM delta's. */
+typedef struct DocBook {
+    char            **addrs;
+    int               n_addrs;
+    int               cap_addrs;
+    struct Document  *created;
+    struct Document  *inert_template;
+} DocBook;
+
 typedef struct Document {
     JSContext           *realm;    /* the realm this document belongs to — every document has exactly one */
     uint32_t             doc;      /* this document's handle in the world registry; its name is what crosses */
@@ -220,11 +238,9 @@ typedef struct Document {
         const char        *frozen;   /* NULL exactly when `frozen_el` is — the pair is one fact */
         const char        *about;    /* NULL is §7.4's null about base URL */
     } base;
-    /* Every address this record has held (see doc_addr_intern). The fields above point into this list, and
-       nothing in it is freed before the record. */
-    char               **addrs;
-    int                  n_addrs;
-    int                  cap_addrs;
+    /* The record's growing bookkeeping (DocBook): owned, written once by doc_rec_new. The address fields above point
+       into its list, and nothing in it is freed before the record. */
+    DocBook             *book;
     char                 content_type[32];   /* §4.5 contentType: what this document was created as */
     /* §4.5's other creation fact: "A document is said to be an XML document if its type is `xml`; otherwise an HTML
        document." A field, not a compare against the bytes above, because HTML §7.5.4's text document is an HTML
@@ -261,16 +277,13 @@ typedef struct Document {
     char               **xfo;
     size_t               n_xfo;
     bool                 xfo_stated;
-    /* HTML §4.12.3's two facts that make a Document's appropriate template contents owner document: its associated
-       inert template document, and whether it is one ("a Document created by this algorithm"), which ends the
-       recursion (an inert document is its own owner). A field, because nothing about an empty Document can be
-       inspected to tell. The inert document is on the realm's `next_created` chain like any baseline creation;
-       this names it so a second ask finds the first answer. */
-    struct Document     *inert_template;
+    /* HTML §4.12.3's second fact about a template contents owner, whether this is an inert template document ("a
+       Document created by this algorithm"), which ends the recursion (an inert document is its own owner). A field,
+       because nothing about an empty Document can be inspected to tell; the first fact is DocBook's. */
     int                  is_inert_template;
-    /* The realm's chain of documents it created at baseline. A document a flow creates is owned by that flow's COW
-       delta (dom_cow_note_created_document) and dies with it; one created with capture off is baseline, outlived by
-       its realm. The head is on the active document's record, which the realm's teardown reaches. */
+    /* The next document on the realm's baseline chain (DocBook's `created`). A document a flow creates is owned by
+       that flow's COW delta (dom_cow_note_created_document) and dies with it; one created with capture off, and the
+       inert template document, are the realm's. Written by doc_realm_owns as the record is born. */
     struct Document     *next_created;
 } Document;
 
@@ -346,26 +359,27 @@ static Document *doc_here_at(JSContext *ctx, const char *at_file, int at_line)
  * addresses of a document that outlives its own navigations. */
 static const char *doc_addr_intern(Document *d, const char *s)
 {
+    DocBook *b = d->book;
     char *copy;
     int i;
 
     DCHECK(s != NULL, "a Document address was interned from nothing — the ABSENCE of one of these three URLs "
                       "is a NULL field, which is the fact §2.4.3's steps test, and never a string to store");
-    for (i = 0; i < d->n_addrs; i++)
-        if (strcmp(d->addrs[i], s) == 0) return d->addrs[i];
-    if (d->n_addrs == d->cap_addrs) {
-        int cap = d->cap_addrs ? d->cap_addrs * 2 : 4;
-        char **g = lexbor_realloc(d->addrs, (size_t)cap * sizeof *g);
+    for (i = 0; i < b->n_addrs; i++)
+        if (strcmp(b->addrs[i], s) == 0) return b->addrs[i];
+    if (b->n_addrs == b->cap_addrs) {
+        int cap = b->cap_addrs ? b->cap_addrs * 2 : 4;
+        char **g = lexbor_realloc(b->addrs, (size_t)cap * sizeof *g);
 
         CHECK(g != NULL, "document: OOM recording a Document address — an address this record stops owning is "
                          "one a parked flow's delta still names, so the next context switch would write a "
                          "dangling pointer into the field every base-URL resolution reads");
-        d->addrs = g;
-        d->cap_addrs = cap;
+        b->addrs = g;
+        b->cap_addrs = cap;
     }
     copy = reclaim_strdup(s);
     CHECK(copy != NULL, "document: OOM copying a Document address");
-    d->addrs[d->n_addrs++] = copy;
+    b->addrs[b->n_addrs++] = copy;
     return copy;
 }
 
@@ -376,8 +390,8 @@ static int doc_addr_owned(const Document *d, const char *p)
 {
     int i;
 
-    for (i = 0; i < d->n_addrs; i++)
-        if (d->addrs[i] == p) return 1;
+    for (i = 0; i < d->book->n_addrs; i++)
+        if (d->book->addrs[i] == p) return 1;
     return 0;
 }
 
@@ -386,9 +400,10 @@ static int doc_addr_owned(const Document *d, const char *p)
    list frees each address once even when two fields name one string; the NULL-out makes a second pass visible. */
 static void doc_addrs_free(Document *d)
 {
+    DocBook *b = d->book;
     int i;
 
-    DCHECK(d->n_addrs <= d->cap_addrs, "a Document's address list counts more entries than it has room for");
+    DCHECK(b->n_addrs <= b->cap_addrs, "a Document's address list counts more entries than it has room for");
     DCHECK(d->addr->bytes == NULL || doc_addr_owned(d, d->addr->bytes),
            "a Document's ADDRESS was not one this record interned — the release is about to free the list and "
            "not this pointer, so the field named storage with a second owner or no owner at all");
@@ -396,16 +411,16 @@ static void doc_addrs_free(Document *d)
            "a Document's FROZEN BASE URL was not one this record interned");
     DCHECK(d->base.about == NULL || doc_addr_owned(d, d->base.about),
            "a Document's ABOUT BASE URL was not one this record interned");
-    for (i = 0; i < d->n_addrs; i++) {
-        DCHECK(d->addrs[i] != NULL, "a Document's address list holds an empty slot — every slot is written "
+    for (i = 0; i < b->n_addrs; i++) {
+        DCHECK(b->addrs[i] != NULL, "a Document's address list holds an empty slot — every slot is written "
                                     "once by the intern and cleared only here, so an empty one has been freed "
                                     "already and this pass would free it twice");
-        free(d->addrs[i]);
-        d->addrs[i] = NULL;
+        free(b->addrs[i]);
+        b->addrs[i] = NULL;
     }
-    free(d->addrs);
-    d->addrs = NULL;
-    d->n_addrs = d->cap_addrs = 0;
+    free(b->addrs);
+    b->addrs = NULL;
+    b->n_addrs = b->cap_addrs = 0;
     d->base.frozen = d->base.about = NULL;
 }
 
@@ -470,12 +485,15 @@ static void document_realm_mark(JSRuntime *rt, JSContext *ctx, JS_MarkFunc *mark
 
     m.rt = rt;
     m.mark = mark_func;
-    for (c = doc_of(ctx); c; c = c->next_created) {
-        DCHECK(c->realm == ctx,
-               "a document record on a realm's baseline chain names a DIFFERENT realm — the chain is what that "
-               "realm's teardown releases, so a foreign record on it would have its references reported by one "
-               "realm's collection and freed by another's teardown");
+    if ((c = doc_of(ctx)) != NULL) {
         doc_rec_refs(c, doc_ref_mark, &m);
+        for (c = c->book->created; c; c = c->next_created) {
+            DCHECK(c->realm == ctx,
+                   "a document record on a realm's baseline chain names a DIFFERENT realm — the chain is what "
+                   "that realm's teardown releases, so a foreign record on it would have its references reported "
+                   "by one realm's collection and freed by another's teardown");
+            doc_rec_refs(c, doc_ref_mark, &m);
+        }
     }
     node_wrap_realm_mark(rt, ctx, mark_func);   /* the identity map's references to this realm's wrappers */
 }
@@ -5005,8 +5023,9 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
            "collector — document_init declares document_realm_mark, and without it every reference the record "
            "holds is one gc_decref cannot subtract, so the realm the record points back into is a cycle with an "
            "invisible edge and is uncollectable for the life of the runtime");
-    d = lexbor_calloc(1, sizeof *d);
-    CHECK(d != NULL, "document: OOM naming a document");
+    d = c_alloc_record(sizeof *d);
+    d->book = lexbor_calloc(1, sizeof *d->book);
+    CHECK(d->book != NULL, "document: OOM naming a document");
     d->addr = c_alloc_record(sizeof *d->addr);
     d->realm = ctx;
     d->dom = dom;
@@ -5088,6 +5107,10 @@ static void doc_rec_release(Document *d)
     dom_implementation_detach(ctx, d->impl);
     doc_rec_refs(d, doc_ref_release, d);   /* the one list; see doc_rec_refs */
     doc_addrs_free(d);   /* every address this record held; see doc_addr_intern */
+    DCHECK(d->book->created == NULL,
+           "a Document record was released with the realm's baseline chain still on it — document_free releases "
+           "the chain before the active record, so the documents on it would be leaked with their trees");
+    free(d->book);
     c_free_record(d->addr);
     policy_container_free(d->policy);   /* malloc'd, so the GC walk would never have named it */
     /* Permissions Policy §9.5's policies, malloc'd too and released beside the container. NULL for a Document with
@@ -5097,7 +5120,7 @@ static void doc_rec_release(Document *d)
     header_values_free(d->xfo, d->n_xfo);
     if (d->dom)
         lxb_dom_interface_document(d->dom)->user = NULL;
-    free(d);
+    c_free_record(d);
 }
 
 /* The tree is about to go, so the record naming it goes first, from the one place a document's lifetime ends. A
@@ -5141,8 +5164,8 @@ static void doc_realm_owns(JSContext *ctx, Document *d)
     DCHECK(active != NULL, "a document was created in a realm that has none — the chain that owns a baseline "
                            "creation hangs off the realm's ACTIVE document, and there is none to hang it on");
     d->owned = 1;
-    d->next_created = active->next_created;
-    active->next_created = d;
+    d->next_created = active->book->created;
+    active->book->created = d;
 }
 
 void document_own_active_tree(JSContext *ctx, lxb_html_document_t *dom)
@@ -5234,7 +5257,7 @@ lxb_html_document_t *document_template_contents_owner(JSContext *ctx, lxb_dom_do
                             "nodes answer for the wrong global");
     if (d->is_inert_template)      /* "a Document created by this algorithm": it is its own owner */
         return d->dom;
-    if (!d->inert_template) {
+    if (!d->book->inert_template) {
         lxb_html_document_t *dom = dom_document_create();
 
         CHECK(dom != NULL, "HTML §4.12.3: OOM creating an inert template document");
@@ -5255,9 +5278,9 @@ lxb_html_document_t *document_template_contents_owner(JSContext *ctx, lxb_dom_do
         /* The record holds the wrapper that outlives this; nothing here needs a second reference to a document the
            page cannot name. */
         JS_FreeValue(d->realm, doc_finish(d->realm, inert));
-        d->inert_template = inert;
+        d->book->inert_template = inert;
     }
-    return d->inert_template->dom;
+    return d->book->inert_template->dom;
 }
 
 const char *document_url_of(const lxb_dom_document_t *dom)
@@ -5775,7 +5798,9 @@ void document_free(JSContext *ctx)
     JS_SetContextOpaque(ctx, NULL);
     /* The documents this realm created at baseline go first: each holds a wrapper of the active document's realm
        and owns a whole Lexbor tree, and the chain hangs off the active record. */
-    for (c = d->next_created; c; c = next) { next = c->next_created; doc_rec_free(ctx, c); }
+    c = d->book->created;
+    d->book->created = NULL;
+    for (; c; c = next) { next = c->next_created; doc_rec_free(ctx, c); }
     /* No world registry row names this realm. core/frame/window_proxy.c answers document-to-realm from the
        navigable, whose `realm` field is borrowed from the proxy's own `window`, so the realm torn down here is alive
        exactly while a navigable names it and no freed JSContext is reachable through a stale row. The documents
