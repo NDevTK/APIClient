@@ -3,11 +3,15 @@
 // Per connection it writes one JSON line: the ClientHello as sent (RFC 8446 §4.1.2 Client Hello, extensions in
 // order with GREASE named), the negotiated ALPN, and either the HTTP/2 frames the client sent before and around
 // its requests (RFC 9113 §3.4 HTTP/2 connection preface, §6 frame definitions; header blocks decoded per RFC 7541
-// with each field's representation) or the HTTP/1.1 request head as raw lines. Every request is answered 200.
+// with each field's representation) or the HTTP/1.1 request head as raw lines. Every request is answered 200 "ok",
+// or, with --site, by that module's reply(): a module exporting `hosts` (mapped to loopback), `start` (the path
+// Chrome is pointed at on the first host), `wait` (milliseconds Chrome runs) and reply({ method, authority, path })
+// answering { status, headers: [[name, value]], body }.
 //
 //   node testing/wire_capture.mjs <port> <out.jsonl> [cert-dir]   (a self-signed certificate for wire.test, kept in
 //                                                                 cert-dir when one is named)
-//   node testing/wire_capture.mjs --chrome <chrome binary> <out.jsonl> <port>   (Chrome's own navigation, captured)
+//   node testing/wire_capture.mjs --chrome <chrome binary> <out.jsonl> <port> [--site <module>]
+//                                                                 (Chrome's own navigation, captured)
 //   node testing/wire_capture.mjs --compare <a.jsonl> <b.jsonl>
 "use strict";
 import { createServer } from 'node:net';
@@ -173,6 +177,35 @@ const frameHeader = (len, type, flags, stream) => {
   const b = Buffer.alloc(9); b.writeUIntBE(len, 0, 3); b[3] = type; b[4] = flags; b.writeUInt32BE(stream, 5); return b;
 };
 
+// The site module's replies, or null for "200 ok" to everything.
+let SITE = null;
+const siteReply = (method, authority, path) => (SITE ? SITE.reply({ method, authority, path })
+                                                      : { status: 200, headers: [], body: 'ok' });
+// RFC 7541 §5.1 integer and §6.2.2 literal header field without indexing, new name, no Huffman coding.
+function hpackIntEncode(v, prefixBits, first) {
+  const max = (1 << prefixBits) - 1;
+  if (v < max) return [first | v];
+  const out = [first | max];
+  for (v -= max; v >= 128; v >>= 7) out.push((v & 127) | 128);
+  out.push(v);
+  return out;
+}
+function hpackLiteral(name, value) {
+  const n = Buffer.from(name, 'latin1'), v = Buffer.from(String(value), 'latin1');
+  return Buffer.concat([Buffer.from([0x00, ...hpackIntEncode(n.length, 7, 0)]), n, Buffer.from(hpackIntEncode(v.length, 7, 0)), v]);
+}
+// One reply on `stream`: a HEADERS frame carrying :status and the module's fields, then the body in DATA frames no
+// larger than the default SETTINGS_MAX_FRAME_SIZE (RFC 9113 §6.5.2), the last one ending the stream.
+function h2Reply(tls, stream, r) {
+  const block = Buffer.concat([hpackLiteral(':status', r.status), ...r.headers.map(([n, v]) => hpackLiteral(n.toLowerCase(), v))]);
+  const body = Buffer.from(r.body || '', 'utf8');
+  tls.write(Buffer.concat([frameHeader(block.length, 1, body.length ? 4 : 5, stream), block]));
+  for (let o = 0; o < body.length; o += 16384) {
+    const part = body.subarray(o, o + 16384);
+    tls.write(Buffer.concat([frameHeader(part.length, 0, o + 16384 >= body.length ? 1 : 0, stream), part]));
+  }
+}
+
 function serveH2(tls, conn, flush) {
   const hpack = new HpackDecoder();
   let buf = Buffer.alloc(0), prefaced = false, block = null;
@@ -206,9 +239,8 @@ function serveH2(tls, conn, flush) {
         block = Buffer.concat([block || Buffer.alloc(0), p.subarray(o, p.length - pad)]);
         if (flags & 0x04) {
           f.fields = hpack.block(block); block = null;
-          // :status 200 is static index 8 (RFC 7541 Appendix A); a body follows on the same stream.
-          tls.write(Buffer.concat([frameHeader(1, 1, 4, stream), Buffer.from([0x88])]));
-          tls.write(Buffer.concat([frameHeader(2, 0, 1, stream), Buffer.from('ok')]));
+          const pseudo = Object.fromEntries(f.fields.filter(([n]) => n.startsWith(':')));
+          h2Reply(tls, stream, siteReply(pseudo[':method'], pseudo[':authority'], pseudo[':path']));
         }
       } else if (type === 6) {
         if (!(flags & 1)) tls.write(Buffer.concat([frameHeader(8, 6, 1, 0), p]));
@@ -232,8 +264,14 @@ function serveH1(tls, conn, flush) {
     buf += d.toString('latin1');
     let end;
     while ((end = buf.indexOf('\r\n\r\n')) >= 0) {
-      conn.h1.push(buf.slice(0, end).split('\r\n')); buf = buf.slice(end + 4);
-      tls.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+      const head = buf.slice(0, end).split('\r\n');
+      conn.h1.push(head); buf = buf.slice(end + 4);
+      const [method, path] = head[0].split(' ');
+      const host = (head.find((l) => /^host:/i.test(l)) || '').replace(/^host:\s*/i, '');
+      const r = siteReply(method, host, path), body = Buffer.from(r.body || '', 'utf8');
+      tls.write(`HTTP/1.1 ${r.status} R\r\n` + r.headers.map(([n, v]) => `${n}: ${v}\r\n`).join('') +
+                `Content-Length: ${body.length}\r\n\r\n`);
+      tls.write(body);
       flush();
     }
   });
@@ -375,13 +413,15 @@ function compare(a, b) {
 async function captureChrome(chrome, out, port) {
   const { spawn } = await import('node:child_process');
   serve(port, out);
+  const hosts = SITE ? SITE.hosts : ['wire.test'];
   const profile = mkdtempSync(join(tmpdir(), 'wire-capture-profile-'));
   const child = spawn('xvfb-run', ['-a', chrome, `--user-data-dir=${profile}`, '--no-sandbox', '--no-first-run',
                                    '--no-default-browser-check', '--no-proxy-server', '--disable-background-networking',
                                    '--disable-component-update', '--disable-sync', '--ignore-certificate-errors',
-                                   '--host-resolver-rules=MAP wire.test 127.0.0.1', `https://wire.test:${port}/`],
+                                   '--host-resolver-rules=' + hosts.map((h) => `MAP ${h} 127.0.0.1`).join(','),
+                                   `https://${hosts[0]}:${port}${SITE ? SITE.start : '/'}`],
                       { detached: true, stdio: 'ignore' });
-  await new Promise((r) => setTimeout(r, 8000));
+  await new Promise((r) => setTimeout(r, SITE ? SITE.wait : 8000));
   process.kill(-child.pid, 'SIGTERM');
   await new Promise((r) => child.on('exit', r));
   // The group outlives xvfb-run while Chrome's own processes exit; the profile is removed once none is left.
@@ -396,6 +436,7 @@ if (process.argv[2] === '--compare') {
   for (const l of d) console.log(l);
   console.log(`${d.length - 1} differences`);
 } else if (process.argv[2] === '--chrome') {
+  if (process.argv[6] === '--site') SITE = await import(new URL(process.argv[7], 'file://' + process.cwd() + '/').href);
   await captureChrome(process.argv[3], process.argv[4], Number(process.argv[5]));
 } else {
   serve(Number(process.argv[2]), process.argv[3], process.argv[4]);
