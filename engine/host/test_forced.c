@@ -984,6 +984,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/chunk/pbmissing.js", "text/plain", "Not Found", 0, 404 },
     /* HTML_REPLYREFERRER's parsing-blocking script (fixture/replyrecord.h). */
     { "https://x.test/chunk/rrinit.js", "text/javascript", "var rrInit = 1;" },
+    /* HTML_REPLYCSP's parsing-blocking script, fetched before its document's meta policy is delivered. */
+    { "https://x.test/chunk/rcinit.js", "text/javascript", "var rcInit = 1;" },
     /* HTML_SCRIPTLOAD's scripts (fixture/scriptload.h), each queueing a microtask that must run before its `load`. */
     { "https://x.test/chunk/slblock.js", "text/javascript",
       "slo.push('B'); Promise.resolve().then(function () { slo.push('Bm'); });" },
@@ -2100,13 +2102,14 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-wide-owed",
                                         "/api/sl-dom-owed", "/api/sl-tokens-owed", "/api/sl-mark-owed",
                                         "/api/sl-awaitrej-owed", "/api/sl-drive-owed", "/api/sl-wproxy-owed",
-                                        "/api/rr-rp-owed" };
+                                        "/api/rr-rp-owed", "/api/rr-csp-owed" };
 
     urls = tf_sale_big_act(tf_sale_many_act(urls));
     if (g_tf_pressure_none) return urls;
     for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(owed); i++) {
         const int wide = !strcmp(owed[i], "/api/sl-wide-owed");
-        const int at_floor = i == 2 || wide || !strcmp(owed[i], "/api/rr-rp-owed");
+        const int at_floor = i == 2 || wide || !strcmp(owed[i], "/api/rr-rp-owed") ||
+                             !strcmp(owed[i], "/api/rr-csp-owed");
 
         if (!strstr(urls, owed[i])) continue;
         g_tf_sale.listed = 1;
@@ -3499,6 +3502,7 @@ TF_DOCS[] = {
     { "replyrec", HTML_REPLYREC },
     { "replynone", HTML_REPLYNONE },
     { "replyreferrer", HTML_REPLYREFERRER },
+    { "replycsp", HTML_REPLYCSP },
     { "rangeinsertrest", HTML_RANGEINSERTREST },
     { "rangedelrest", HTML_RANGEDELREST },
     { "openrest", HTML_OPENREST },
@@ -22710,15 +22714,16 @@ TF_UNIT void probes_compiletwin(const char *js, Probe *tab, int *n) {
     }
 }
 
-/* The rows of the three reply-record documents (fixture/replyrecord.h), read off the census's `replyRecords` and
+/* The rows of the four reply-record documents (fixture/replyrecord.h), read off the census's `replyRecords` and
    `replyTrailRows`. reply-record-trailed: both of the page's requests were recorded and the flow's trail took a
    row. reply-record-none, the control: a document that asks for nothing records nothing, read once its
    script has run (`_unitsDone`), so the row is not answered before the run starts. reply-record-replay-referrer:
    in replyreferrer a member sold at the floor was rebuilt (`rebuilt`), so its replay re-made the head script's
-   park its trail answers, and the owing member reported with the script's global. */
+   park its trail answers, and the owing member reported with the script's global. reply-record-replay-csp: the
+   same in replycsp, whose head script is fetched before the meta policy that would block it. */
 TF_UNIT void probes_replyrecord(const char *js, Probe *tab, int *n) {
-    const char *twhy = NULL, *nwhy = NULL, *pwhy = NULL;
-    int pt = 1;
+    const char *twhy = NULL, *nwhy = NULL, *pwhy = NULL, *cwhy = NULL;
+    int pt = 1, ct = 1;
     const char *ra = strstr(js, "\"replyRecords\":"), *ta = strstr(js, "\"replyTrailRows\":");
     long recs = ra ? strtol(ra + strlen("\"replyRecords\":"), NULL, 10) : -1;
     long rows = ta ? strtol(ta + strlen("\"replyTrailRows\":"), NULL, 10) : -1;
@@ -22744,10 +22749,22 @@ TF_UNIT void probes_replyrecord(const char *js, Probe *tab, int *n) {
                          param_value_is(js, "/api/rr-rp-done", "i", "1"),
              "NOT REACHED: no /api/rr-rp-done?b=22&i=1 record, so the member owing /api/rr-rp-owed did not report "
              "after its rebuild");
+    fold_row(&ct, &cwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0,
+             "NOT ARMED: no bill listed /api/rr-csp-owed with a member to sell at the floor");
+    fold_row(&ct, &cwhy, tf_census_row(js, "_cold", "rebuilt") >= 1,
+             "NOT ARMED: no sold member was rebuilt by replay (`rebuilt`), so no replay re-made the script's fetch");
+    fold_row(&ct, &cwhy, param_value_is(js, "/api/rr-csp-done", "b", "22"),
+             "NOT REACHED: no /api/rr-csp-done?b=22 record, so the member owing /api/rr-csp-owed did not report "
+             "after its rebuild");
+    fold_row(&ct, &cwhy, param_value_is(js, "/api/rr-csp-done", "i", "1") &&
+                         !param_value_is(js, "/api/rr-csp-done", "i", "none"),
+             "a member reported without the head script's global, so a replay judged the script's fetch under a "
+             "meta policy the parser had not yet reached on its path");
     const Probe rows_[] = {
         { "reply-record-trailed", tt, "rrTrail", SESS_EXPLORE, twhy },
         { "reply-record-none", nt, "rrNone", SESS_EXPLORE, nwhy },
         { "reply-record-replay-referrer", pt, "rrReferrer", SESS_EXPLORE, pwhy },
+        { "reply-record-replay-csp", ct, "rrCsp", SESS_EXPLORE, cwhy },
     };
     probes_append(tab, n, rows_, (int)COUNTOF(rows_));
 }

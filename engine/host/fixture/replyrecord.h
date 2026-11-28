@@ -4,9 +4,11 @@
    then a `<meta name=referrer>` (HTML §4.2.5.1) that changes the policy container's referrer policy, then
    `salefloor`'s fork; at the bill listing /api/rr-rp-owed test_forced.c's provider sells every member but the one
    switched in with the allocator at its floor, so the owing member is rebuilt by replay from the baseline and
-   re-makes the script's park at its slot under the policy its path had there. Three of test_forced.c's
-   exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including
-   this file. */
+   re-makes the script's park at its slot under the policy its path had there. `replycsp`: the same shape with a
+   `<meta http-equiv=Content-Security-Policy>` (HTML §4.2.5.3) whose `script-src 'unsafe-inline'` would block the
+   head script had it been delivered first, so a rebuild that saw the boot flow's meta policy at the script's
+   fetch loses the script. Four of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK,
+   which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_REPLYRECORD_H
 #define ENGINE_HOST_FIXTURE_REPLYRECORD_H
 #ifndef TF_CANVAS_INK
@@ -36,6 +38,26 @@ static const char HTML_REPLYREFERRER[] =
     "} else {"
     "  var rrN = 0; for (var rrI = 0; rrI < 200000; rrI++) rrN += rrI & 1;"
     "  fetch('/api/rr-rp-busy?n=' + rrN);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+static const char HTML_REPLYCSP[] =
+    "<!doctype html><html><head>"
+    "<script src=\"/chunk/rcinit.js\"></script>"
+    "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'unsafe-inline'\">"
+    "</head><body>"
+    "<script>"
+    "var rrCsp = location.hash === '#owe';"
+    "if (rrCsp) {"
+    "  fetch('/api/rr-csp-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) {"
+    "      fetch('/api/rr-csp-done?b=' + t.length + '&i=' + (typeof rcInit === 'undefined' ? 'none' : rcInit));"
+    "    });"
+    "} else {"
+    "  var rcN = 0; for (var rcI = 0; rcI < 200000; rcI++) rcN += rcI & 1;"
+    "  fetch('/api/rr-csp-busy?n=' + rcN);"
     "}"
     "</script>"
     TF_CANVAS_INK
