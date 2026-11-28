@@ -1,21 +1,16 @@
-//! The HTTP cache of Fetch §4.6 HTTP-network-or-cache fetch: one store whose keys carry the partition (Fetch
-//! §2.8 HTTP cache partitions, keyed by §2.7 Network partition keys), storing, selecting, validating and
-//! invalidating responses under RFC 9111 HTTP Caching as the followed Chromium's net::HttpCache does
-//! (net/http/http_cache.cc, http_cache_transaction.cc, http_cache_util.cc, http_vary_data.cc and
-//! http_response_headers.cc at 155.0.8059.84). Where RFC 9111 leaves a choice to the cache, the choice is
-//! Chromium's; where Chromium departs from Fetch or RFC 9111 in what a page can observe and no measurement
-//! states the departure, the standard's step is taken, and the site says so.
+//! The HTTP cache of Fetch §4.6 HTTP-network-or-cache fetch: one store whose keys carry the partition (§2.8
+//! HTTP cache partitions, §2.7 Network partition keys), storing, selecting, validating and invalidating
+//! responses under RFC 9111 HTTP Caching as Chromium 155.0.8059.84's net::HttpCache does (net/http's
+//! http_cache.cc, http_cache_transaction.cc, http_cache_util.cc, http_vary_data.cc, http_response_headers.cc).
+//! Where RFC 9111 leaves a choice, it is Chromium's; where Chromium departs from the standard unmeasured, the
+//! standard's step is taken and the site says so. Per hop, `plan` answers from the store or says how to send,
+//! and `complete` answers the response from the network's reply. Clocks are the caller's, in microseconds.
 //!
-//! The caller asks once per hop: `plan` says whether the hop is answered from the store, sent conditionally,
-//! or sent; `complete` takes the network's reply and answers what the hop's response is. Clocks are the
-//! caller's, microseconds since the epoch.
-//!
-//! Named residual. Not covered: a request with `Range` (Chromium's partial-content entries), which passes
-//! through; the asynchronous revalidation of a stale-while-revalidate response, which is validated before use
-//! as Chromium does for a request without LOAD_SUPPORT_ASYNC_REVALIDATION; No-Vary-Search; eviction; and the
-//! store outliving the session. Next diff: the store persisted in the host's object store beside the cookie
-//! jar. Their absence shows as a send this cache makes where Chrome answers from its cache: a range request
-//! repeated, a stale-while-revalidate resource sent before use, or a resource loaded again in a new session.
+//! Named residual. Not covered: `Range` requests (passed through), asynchronous stale-while-revalidate
+//! (validated before use, as Chromium without LOAD_SUPPORT_ASYNC_REVALIDATION), No-Vary-Search, eviction, and
+//! the store outliving the session. Next diff: the store persisted in the host's object store. Their absence
+//! shows as a send where Chrome answers from its cache: a repeated range request, a stale-while-revalidate
+//! resource sent before use, or a resource loaded again in a new session.
 
 mod date;
 mod fields;

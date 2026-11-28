@@ -1,23 +1,16 @@
 //! The trusted zone's fetch: one request the engine is owed, or the seed a person named, judged by the egress
-//! decision at every hop, sent through the network process with every header the zone computed, and answered
-//! with the reply record the engine's delivery reads (engine/host/browser/core/fetch/fetch.c's
-//! fetch_reply_new names its fields). Fetch §4.1 Main fetch's response tainting, §4.4 HTTP fetch's CORS check,
-//! §4.5 HTTP-redirect fetch, §4.6 HTTP-network-or-cache fetch's credentials, cookies and HTTP cache
-//! (host/modules/http_cache), §4.7 HTTP-network fetch's storing of `Set-Cookie`, and §4.8 CORS-preflight fetch
-//! with §4.9's cache, over HTTP(S) only.
+//! decision at every hop, sent through the network process and answered with the reply record the engine reads
+//! (core/fetch/fetch.c's fetch_reply_new). Fetch §4.1 Main fetch's tainting, §4.4 HTTP fetch's CORS check,
+//! §4.5 HTTP-redirect fetch, §4.6 HTTP-network-or-cache fetch over host/modules/http_cache, §4.7's storing of
+//! `Set-Cookie`, and §4.8 CORS-preflight fetch with §4.9's cache, over HTTP(S) only. Each observed act (the
+//! person's load, the page's unforced run) is fetched; a forced world's request identical to an observed one is
+//! answered from that answer's record; a replay never reaches the zone (solver/engine.c's reply_trail_recorded).
 //!
-//! Each act of the observed world (the person's load and the page's unforced run) is fetched, so two identical
-//! acts are two fetches as in a browser, the HTTP cache answering where it holds a response. A forced world's
-//! request identical to one the observed world had answered is answered from that answer's record and never
-//! sent. A replay never reaches the zone: the engine answers a re-executed park from its path's reply trail
-//! (solver/engine.c's reply_trail_recorded).
-//!
-//! Named residual. Not covered: §4.3 Scheme fetch for a non-HTTP(S) scheme, §2.10's opaque-response blocking
-//! beyond the MIME-type and nosniff checks, a request's cache mode other than "default" and its use-CORS-preflight
-//! flag (the pending line carries neither), and the status message of an HTTP/1.x reply, which net::Reply does
-//! not carry (an HTTP/2 reply has none). Next diff: the cache mode and the use-CORS-preflight flag on the pending
-//! line. Their absence shows as this file's dfail! site in a run's record, as a `fetch(u, {cache: "no-store"})`
-//! answered from the HTTP cache, as an XMLHttpRequest with upload listeners sent without a preflight, and as
+//! Named residual. Not covered: §4.3 Scheme fetch for non-HTTP(S) schemes, §2.10's opaque-response blocking
+//! beyond the MIME-type and nosniff checks, the cache mode and use-CORS-preflight flag (the pending line carries
+//! neither), and an HTTP/1.x status message (net::Reply carries none). Next diff: the cache mode and the flag on
+//! the pending line. Their absence shows as this file's dfail! site in a run's record, a `fetch(u, {cache:
+//! "no-store"})` answered from the HTTP cache, an XMLHttpRequest with upload listeners sent unpreflighted, and
 //! `statusText` empty on an HTTP/1.1 reply.
 
 use std::time::{SystemTime, UNIX_EPOCH};
