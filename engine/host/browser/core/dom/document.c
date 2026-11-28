@@ -5668,11 +5668,11 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
        (see media_element.c). The walk is shadow-including: a `<video src>` in a `<template shadowrootmode>` is in
        the shadow tree. */
     media_element_parsed(ctx, lxb_dom_interface_node(dom));
-    /* HTML §4.8.4.3.2 for the same tree and reason: the list of relevant mutations counts an `img`'s `src` being
-       set and the img element insertion steps, and a parsed element reaches neither (its attributes arrive with
-       §13.2.6.1's "create an element for a token" and its insertion is the parser's). This walk is what makes a
-       document's own `<img src=…>` markup issue its request and gives its markup `onerror` something to fire it. */
-    html_image_parsed(ctx, lxb_dom_interface_node(dom));
+    /* HTML §4.8.4.3.2 Reacting to DOM mutations, for a tree whose parse ran no insertion steps: the img element
+       insertion steps are a relevant mutation, which a stepped parse ran at each insert
+       (node_parser_insertion_steps). Running them again here would update an `img` a script inserted during
+       the parse a second time, and its null-source arm would queue a second `error`. */
+    if (unstepped) html_image_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.10.5.1.19 for the same tree: an Image Button's type is "first set to the Image Button state
        (possibly when the element is first created)", which for a parsed element is a creation no attribute
        change step sees. */

@@ -219,12 +219,10 @@ void html_image_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *
    over pointers that have been cleared. */
 void html_image_inserted(JSContext *ctx, lxb_dom_element_t *el);
 
-/* THE SAME MUTATION FOR THE ELEMENTS A PARSE CREATED, which reach neither chokepoint above: lexbor builds a
-   parsed tree with no per-token hook, so a parsed `<img src=…>` has its attribute set by nothing this engine
-   can observe and is inserted by nothing that runs §4.2.3's steps. Called at the seams this engine already
-   treats as a parse boundary — the document's, and every fragment's — exactly as core/html/media_element.h's
-   media_element_parsed is, and for the identical reason. Costs a tag test per node and allocates for nothing
-   else. */
+/* THE SAME MUTATION FOR THE ELEMENTS A PARSE CREATED WITH NO INSERTION STEPS: a document parsed before its
+   realm existed (document_parsed_unstepped) and a DOMParser document. A stepped parse runs html_image_inserted
+   at each insert (core/dom/node_insert.h's node_parser_insertion_steps), and a fragment's nodes reach it through
+   the insert that places them. Costs a tag test per node and allocates for nothing else. */
 void html_image_parsed(JSContext *ctx, lxb_dom_node_t *root);
 
 #endif
