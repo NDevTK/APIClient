@@ -82,7 +82,6 @@
 #include "solver/c_alloc.h"   /* c_alloc_record: the container is a component record block */
 #include "solver/cow.h"   /* cow_capture_host_state: the CSP list and the referrer policy are per-flow */
 #include "solver/reclaim.h"
-#include "solver/static_guard.h"   /* static_guard_record_share: the state chain every world shares */
 
 /* One state of a container's CSP list, immutable once built: the serialized ENFORCE policies, comma-delimited,
    or NULL for none (owned), and §2.2's list parsed over that text and then the container's report text. Every
@@ -90,14 +89,16 @@
    is kept because it is what the container travels as (a clone across an instance or a session is this string,
    re-parsed) and what a report quotes. `base` is the state an append grew this one from (NULL for the
    creation's) and `added` the offset in `text` of the policy it appended, so an append the same flow history
-   repeats (a replay, a sibling re-running the same parse) reuses the state instead of building a twin. */
+   repeats (a replay, a sibling re-running the same parse) reuses the state instead of building a twin.
+   `built_after` is the one field written after a state is built: the creation's state heads the chain of every
+   state its container's appends built, newest first, which only the append and the free walk. */
 typedef struct PolicyCspState PolicyCspState;
 struct PolicyCspState {
     char                 *text;
     CspList               list;
     const PolicyCspState *base;
     size_t                added;
-    PolicyCspState       *built_before;   /* the container's chain of every state it built, newest first */
+    PolicyCspState       *built_after;
 };
 
 struct PolicyContainer {
@@ -105,12 +106,14 @@ struct PolicyContainer {
        a second text because §2.2's serialization carries no disposition, and they are the container's because
        only a header delivers them, so no write after creation changes them. */
     char    *csp_report_text;
-    /* §2.2's CSP LIST as the running flow's world holds it: a pointer latch over `csp_states`, captured into the
-       flow's delta by the append that moves it (policy_container_enforce_policy). */
+    /* §2.2's CSP LIST as the running flow's world holds it: a pointer latch over the states this container built,
+       captured into the flow's delta by the append that moves it (policy_container_enforce_policy). */
     const PolicyCspState *csp;
-    /* Every CSP list state this container built, newest first (OWNED). A flow's delta can restore any of them,
-       so they are freed with the container and never by an append. */
-    PolicyCspState *csp_states;
+    /* The creation's state, heading the chain of every state this container built (OWNED). A flow's delta can
+       restore any of them, so they are freed with the container and never by an append. The chain lives in the
+       states and not here because it is bookkeeping every world reads alike: the record holds only world state,
+       which the record guard (solver/static_guard.h) then covers whole. */
+    PolicyCspState *csp_root;
     /* §7.1.7's referrer policy, a static token (fetch_referrer_policy_static). HTML §4.2.5.1's meta `referrer` writes
        it under a running flow, so the write captures the pointer into that flow's delta first, and a static target
        is what lets the byte capture restore it. */
@@ -188,7 +191,7 @@ PolicyContainer *policy_container_new(const char *csp_text, const char *csp_repo
         CHECK(p->csp_report_text != NULL, "policy container: OOM copying a report-only policy");
         csp_list_append(&st->list, p->csp_report_text, strlen(p->csp_report_text), CSP_DISPOSITION_REPORT);
     }
-    p->csp = p->csp_states = st;
+    p->csp = p->csp_root = st;
     /* §7.1.7: "A referrer policy, which is a referrer policy. It is initially the default referrer policy".
        NULL is a creator that states none. */
     p->referrer_policy =
@@ -321,7 +324,7 @@ void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyC
     /* An append the same history already made from this state is that state: a replay or a sibling re-running
        the parse delivers the same policy onto the same list, and the result is the same immutable value. */
     cur = p->csp;
-    for (st = p->csp_states; st; st = st->built_before)
+    for (st = p->csp_root; st; st = st->built_after)
         if (st->base == cur && !strcmp(st->text + st->added, serialized_policy)) break;
     if (!st) {
         old_len = cur->text ? strlen(cur->text) : 0;
@@ -342,11 +345,9 @@ void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyC
         csp_list_parse(&st->list, st->text, old_len + add_len, cur->list.self_origin, CSP_DISPOSITION_ENFORCE);
         if (p->csp_report_text)
             csp_list_append(&st->list, p->csp_report_text, strlen(p->csp_report_text), CSP_DISPOSITION_REPORT);
-        /* The chain only grows and every world reads it alike (an append finds an equal state or builds one), so it
-           is shared rather than captured. */
-        static_guard_record_share(&p->csp_states, sizeof p->csp_states);
-        st->built_before = p->csp_states;
-        p->csp_states = st;
+        /* The chain only grows and every world reads it alike (an append finds an equal state or builds one). */
+        st->built_after = p->csp_root->built_after;
+        p->csp_root->built_after = st;
     }
     /* THE INVARIANT, AT ITS ORIGIN: the list GREW BY ONE. A replace lands on the old count, a drop below it, and
        a policy that re-parsed as several above it. §2.2.2's "if policy's directive set is not empty, append
@@ -370,8 +371,8 @@ void policy_container_free(PolicyContainer *p)
     PolicyCspState *st, *older;
 
     if (!p) return;
-    for (st = p->csp_states; st; st = older) {
-        older = st->built_before;
+    for (st = p->csp_root; st; st = older) {
+        older = st->built_after;
         csp_list_free(&st->list);   /* frees the parse's arrays; the text it points into is freed next */
         free(st->text);
         free(st);
