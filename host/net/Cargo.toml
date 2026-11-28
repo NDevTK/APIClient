@@ -1,0 +1,23 @@
+# The trusted zone's send: libcurl-impersonate, bound over FFI and configured to the followed Chrome's wire.
+# build.rs links the stack engine/curl_impersonate.mjs builds, named by APICLIENT_CURL_INCLUDE,
+# APICLIENT_CURL_LIB and APICLIENT_CURL_LIBS (that module's { include, lib, libs } answer).
+[package]
+name = "apiclient-net"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dev-dependencies]
+apiclient-check.workspace = true
+
+# testing/wire_native.mjs's driver: replays Chrome's captured requests through one partition.
+[[example]]
+name = "net_send_replay"
+path = "../../testing/native/net_send_replay.rs"
+
+[lints]
+workspace = true

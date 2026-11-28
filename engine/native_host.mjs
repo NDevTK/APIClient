@@ -25,11 +25,12 @@ export function cargoTarget(root, store) {
 }
 
 /* An oracle driver under testing/native, built as the example `name` of the workspace package `pkg` in the
-   host-dev profile (debug assertions armed), answering the binary's path. cargo decides what is stale. */
-export function hostExample(root, store, pkg, name) {
+   host-dev profile (debug assertions armed), answering the binary's path. cargo decides what is stale. `env`
+   adds what the package's build script reads (host/net's names the network stack). */
+export function hostExample(root, store, pkg, name, env = {}) {
   const target = cargoTarget(root, store);
   const c = run("cargo", ["build", "--locked", "--profile", "host-dev", "-p", pkg, "--example", name],
-                { cwd: join(root, "host"), env: { ...process.env, CARGO_TARGET_DIR: target },
+                { cwd: join(root, "host"), env: { ...process.env, ...env, CARGO_TARGET_DIR: target },
                   stdio: ["ignore", "inherit", "inherit"] });
   if (c.status !== 0) throw new Error("[native-host] cargo did not build the example " + name + " (rc=" + c.status + ")");
   return join(target, "host-dev", "examples", name);

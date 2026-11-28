@@ -1,0 +1,45 @@
+//! libcurl's C interface, the part the send uses. Constants come from the linked stack's own curl.h, evaluated
+//! by build.rs. A `CURLoption`'s number encodes its argument type (curl.h `CURLOPTTYPE_*`): below 10000 a
+//! `long`, from 10000 an object pointer, from 20000 a function pointer, from 30000 a `curl_off_t`.
+
+use std::ffi::{c_char, c_int, c_long, c_void};
+
+/// The constants under curl.h's own names, which spell some in mixed case (`CURL_SSLVERSION_TLSv1_2`).
+#[allow(non_upper_case_globals)]
+mod consts {
+    include!(concat!(env!("OUT_DIR"), "/curl_consts.rs"));
+}
+pub use consts::*;
+
+/// curl.h `CURL`: an easy handle, opaque.
+#[repr(C)]
+pub struct Curl {
+    _opaque: [u8; 0],
+}
+
+/// curl.h `struct curl_slist`: a singly linked list of C strings, which curl_slist_append copies in.
+#[repr(C)]
+pub struct Slist {
+    _data: *mut c_char,
+    _next: *mut Slist,
+}
+
+/// curl.h `curl_write_callback`, the shape of CURLOPT_WRITEFUNCTION and CURLOPT_HEADERFUNCTION.
+pub type WriteCallback = extern "C" fn(*const c_char, usize, usize, *mut c_void) -> usize;
+
+unsafe extern "C" {
+    pub fn curl_global_init(flags: c_long) -> c_int;
+    pub fn curl_easy_init() -> *mut Curl;
+    pub fn curl_easy_cleanup(h: *mut Curl);
+    pub fn curl_easy_setopt(h: *mut Curl, option: c_int, ...) -> c_int;
+    pub fn curl_easy_perform(h: *mut Curl) -> c_int;
+    pub fn curl_easy_getinfo(h: *mut Curl, info: c_int, ...) -> c_int;
+    pub fn curl_easy_strerror(code: c_int) -> *const c_char;
+    pub fn curl_slist_append(list: *mut Slist, s: *const c_char) -> *mut Slist;
+    pub fn curl_slist_free_all(list: *mut Slist);
+}
+
+/// A constant as the C `int` an option or info argument is passed as.
+pub fn code(v: i64) -> c_int {
+    c_int::try_from(v).expect("a curl.h option, info or error number fits an int")
+}

@@ -16,11 +16,11 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const countOnly = args.includes('--count');
 const prefixes = args.filter((a) => !a.startsWith('--'));
-const scopes = prefixes.length ? prefixes : ['engine/host', 'engine/qjs', 'engine/lexbor', 'extension'];
+const scopes = prefixes.length ? prefixes : ['engine/host', 'engine/qjs', 'engine/lexbor', 'host', 'extension'];
 
 const files = execFileSync('git', ['-C', root, 'ls-files', '--', ...scopes], { encoding: 'utf8', maxBuffer: 1 << 26 })
   .split('\n')
-  .filter((f) => /\.(c|h|js|mjs)$/.test(f));
+  .filter((f) => /\.(c|h|js|mjs|rs)$/.test(f));
 
 const MARK = /named residual/i;
 const RETIRED = /retired|that stood here|is built|was built/i;
@@ -40,6 +40,7 @@ for (const f of files) {
     if (!MARK.test(lines[i])) continue;
     const sentence = lines
       .slice(i, i + 4)
+      .map((l) => l.replace(/^\s*(\/\/[/!]?|\*)/, ''))
       .join(' ')
       .replace(/\s+/g, ' ')
       .replace(/^[\s/*]+/, '');

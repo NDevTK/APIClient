@@ -4,8 +4,7 @@
 # oracle driver (testing/native) links that component alone, and this package is the browser process that links
 # them all. Built `--locked` by engine/native_host.mjs.
 [workspace]
-# The send (host/net) joins as "net" in the diff that adds it.
-members = ["check", "engine", "zone", "modules/*"]
+members = ["check", "engine", "zone", "net", "modules/*"]
 resolver = "3"
 
 [workspace.package]
@@ -17,6 +16,7 @@ publish = false
 apiclient-check = { path = "check" }
 apiclient-engine = { path = "engine" }
 apiclient-zone = { path = "zone" }
+apiclient-net = { path = "net" }
 # Only the features the engine module needs: the Cranelift compiler, and gc with its default collector because
 # the exception-handling proposal (the engine's setjmp lowering) is gated on it. No WASI: an engine instance
 # reaches nothing but the host ABI the engine crate defines.

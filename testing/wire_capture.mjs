@@ -330,28 +330,46 @@ function connections(file) {
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
-// The facts compared between two captures. Which connection carries which request, and how many connections a
-// navigation opens, is the client's pooling, so the transport compares as sets of distinct shapes and the
-// requests compare in arrival order. Chrome permutes ClientHello extensions per connection (BoringSSL's
+// The facts compared between two captures. Requests compare in arrival order, and each request's connection
+// compares with the connection carrying the other side's request of the same ordinal, so a transport fact is
+// read from a connection that completed a request on both sides. How many connections a navigation opens is the
+// client's pooling: a connection that carries no request (a preconnect) compares only its ClientHello, with the
+// other side's nearest one. Chrome permutes ClientHello extensions per connection (BoringSSL's
 // SSL_set_permute_extensions), so extensions compare as a set plus the two ends the permutation keeps; random
 // fields (GREASE values, the ECH payload, padding, a resumption's PSK) compare by kind. A field's HPACK
 // representation depends on the connection's dynamic table, so it compares only where both requests are the
 // same ordinal on their connections.
-function transport(c) {
+function hello(c) {
   const ch = c.client_hello;
   const kind = { GREASE: {}, '0xfe0d': null, '0x0015': {}, '0x0029': {} };
   const ext = (e) => JSON.stringify(e.type in kind ? (kind[e.type] ? { type: e.type } :
                                                       { type: e.type, ech_type: e.ech_type, kdf: e.kdf, aead: e.aead, enc: e.enc }) : e,
                                     (k, v) => (typeof v === 'string' && /^0x([0-9a-f])a\1a$/.test(v) ? 'GREASE' : v));
-  const first = c.h2 ? c.h2.frames.findIndex((f) => f.fields) : -1;
   return { legacy_version: ch.legacy_version, session_id: ch.session_id, cipher_suites: ch.cipher_suites,
            compression: ch.compression, extensions: ch.extensions.map(ext).sort(),
-           ends: [ch.extensions[0].type, ch.extensions.at(-1).type], alpn: c.alpn, tls: c.tls_version, cipher: c.cipher,
-           h2_preamble: first >= 0 ? JSON.stringify(c.h2.frames.slice(0, first)) : 'no request' };
+           ends: [ch.extensions[0].type, ch.extensions.at(-1).type],
+           resumes: ch.extensions.some((e) => e.type === '0x0029') };
+}
+
+// Whether a hello resumes a session depends on what the client's earlier connections settled, so a resuming
+// hello compares with a fresh one apart from pre_shared_key, which RFC 8446 §4.2.11 Pre-Shared Key Extension
+// places last; `resumes` still lists the difference.
+function likeForLike(x, y) {
+  if (x.resumes === y.resumes) return [x, y];
+  const fresh = (t) => ({ ...t, extensions: t.extensions.filter((e) => e !== '{"type":"0x0029"}'), ends: [t.ends[0]] });
+  return [fresh(x), fresh(y)];
+}
+
+// A request-carrying connection's ClientHello and what its handshake and HTTP/2 preface settled.
+function transport(c) {
+  const first = c.h2 ? c.h2.frames.findIndex((f) => f.fields) : -1;
+  return { ...hello(c), alpn: c.alpn, tls: c.tls_version, cipher: c.cipher,
+           h2_preamble: first >= 0 ? JSON.stringify(c.h2.frames.slice(0, first)) : 'h1' };
 }
 
 // The keys on which two transport shapes differ; extensions as the entries each side lacks.
-function transportDiff(x, y) {
+function transportDiff(x0, y0) {
+  const [x, y] = likeForLike(x0, y0);
   const out = [];
   for (const k of Object.keys(x)) {
     if (k === 'extensions') {
@@ -367,8 +385,8 @@ function requests(cs) {
   const out = [];
   for (const c of cs) {
     let n = 0;
-    if (c.h2) for (const f of c.h2.frames) if (f.fields) out.push({ ordinal: n++, priority: f.priority, flags: f.flags, fields: f.fields });
-    if (c.h1) for (const lines of c.h1) out.push({ ordinal: n++, lines });
+    if (c.h2) for (const f of c.h2.frames) if (f.fields) out.push({ conn: c, ordinal: n++, priority: f.priority, flags: f.flags, fields: f.fields });
+    if (c.h1) for (const lines of c.h1) out.push({ conn: c, ordinal: n++, lines });
   }
   return out;
 }
@@ -376,23 +394,27 @@ function requests(cs) {
 function compare(a, b) {
   const [CA, CB] = [connections(a), connections(b)].map((cs) => cs.filter((c) => c.client_hello));
   const diffs = [];
-  // Each distinct transport shape of one side is matched to the other side's nearest shape, and the remaining
-  // differences are listed; a shape both sides share lists none.
-  const shapes = (cs) => { const m = new Map(); for (const c of cs) { const t = transport(c); m.set(JSON.stringify(t), t); } return [...m.values()]; };
-  const [SA, SB] = [shapes(CA), shapes(CB)];
   const seen = new Set();
-  for (const [from, to, swap] of [[SA, SB, false], [SB, SA, true]]) {
-    for (const t of from) {
-      const near = to.map((u) => (swap ? transportDiff(u, t) : transportDiff(t, u))).sort((p, q) => p.length - q.length)[0];
-      for (const d of near || [`no transport on the other side`]) if (!seen.has(d)) { seen.add(d); diffs.push(`transport: ${d}`); }
+  // A difference is listed once, under the first heading that finds it.
+  const note = (heading, d) => { if (!seen.has(d)) { seen.add(d); diffs.push(`${heading}: ${d}`); } };
+  const [RA, RB] = [requests(CA), requests(CB)];
+  for (let i = 0; i < Math.min(RA.length, RB.length); i++)
+    for (const d of transportDiff(transport(RA[i].conn), transport(RB[i].conn))) note('transport', d);
+  // A connection with no request on one side is matched to the other side's nearest ClientHello, of any
+  // connection; a hello both sides share lists nothing.
+  const carries = new Set([...RA, ...RB].map((r) => r.conn));
+  for (const [from, to, swap] of [[CA, CB, false], [CB, CA, true]]) {
+    for (const c of from.filter((x) => !carries.has(x))) {
+      const near = to.map((u) => (swap ? transportDiff(hello(u), hello(c)) : transportDiff(hello(c), hello(u))))
+        .sort((p, q) => p.length - q.length)[0];
+      for (const d of near || ['no connection on the other side']) note('hello without a request', d);
     }
   }
   const order = (cs) => new Set(cs.map((c) => c.client_hello.extensions.map((e) => e.type).join())).size > 1;
   if (CA.length > 1 && CB.length > 1 && order(CA) !== order(CB)) diffs.push(`extension order permuted: A ${order(CA)} B ${order(CB)}`);
-  const [RA, RB] = [requests(CA), requests(CB)];
   for (let i = 0; i < Math.max(RA.length, RB.length); i++) {
     const x = RA[i], y = RB[i];
-    if (!x || !y) { diffs.push(`request ${i}: only in ${x ? 'A' : 'B'} ${JSON.stringify(x || y)}`); continue; }
+    if (!x || !y) { diffs.push(`request ${i}: only in ${x ? 'A' : 'B'} ${JSON.stringify({ ...(x || y), conn: undefined })}`); continue; }
     if (x.lines || y.lines) { if (JSON.stringify(x.lines) !== JSON.stringify(y.lines)) diffs.push(`request ${i}: A ${JSON.stringify(x.lines)} B ${JSON.stringify(y.lines)}`); continue; }
     const same = x.ordinal === y.ordinal;
     const f = (r) => r.fields.map(([n, v, rep]) => (same ? [n, v, rep] : [n, v]));
@@ -403,7 +425,9 @@ function compare(a, b) {
       if (JSON.stringify(FA[k]) !== JSON.stringify(FB[k])) diffs.push(`request ${i} field ${k}: A ${JSON.stringify(FA[k])} B ${JSON.stringify(FB[k])}`);
     }
   }
-  diffs.push(`connections: A ${CA.length} B ${CB.length}; requests: A ${RA.length} B ${RB.length}`);
+  diffs.push(`connections: A ${CA.length} (${CA.filter((c) => !carries.has(c)).length} without a request) ` +
+             `B ${CB.length} (${CB.filter((c) => !carries.has(c)).length} without a request); ` +
+             `requests: A ${RA.length} B ${RB.length}`);
   return diffs;
 }
 
