@@ -128,12 +128,12 @@ typedef enum {
 } CloseWatcherKind;
 
 /* Declared ONCE PER AGENT, from core/html's declaration point, and it must run BEFORE the first realm is
-   built: a realm that missed the install has no manager, and §6.4.2 step 5.2 notifies one on every activation. */
+   built: a realm that missed the install has no manager, and §6.4.2 step 5.4 notifies one on every activation. */
 void close_watcher_init(JSContext *ctx);
 void close_watcher_free(JSRuntime *rt);
 
 /* §6.10.2's "To NOTIFY THE CLOSE WATCHER MANAGER ABOUT USER ACTIVATION given a Window window", 3 steps —
-   §6.4.2 Processing model's step 5.2, performed for each window of the activation notification's walk. `wctx`
+   §6.4.2 Processing model's step 5.4, performed for each window of the activation notification's walk. `wctx`
    is the realm of the Window being notified, which is why it is a parameter and not the asking realm:
    §6.4.2's step 5 writes a SET of Windows and every one of them is a different realm in this agent. */
 void close_watcher_notify_user_activation(JSContext *wctx);

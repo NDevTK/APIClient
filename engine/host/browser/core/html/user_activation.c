@@ -18,6 +18,7 @@
 #include "core/html/user_activation.h"
 #include "core/timing/hr_time.h"
 #include "solver/concolic.h"
+#include "solver/decide.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* §6.4.1's TWO PER-WINDOW VALUES, and the initial value of each is the whole of what "never activated" means.
@@ -39,6 +40,9 @@
  * copies one onto the other, so it loses it again with no time limit anywhere in the question. */
 #define UA_LAST    "lastActivation"
 #define UA_HISTORY "lastHistoryActionActivation"
+/* The unknown the record was born holding, kept after a notification overwrites UA_LAST, so the answer a flow
+   settled about it can still be read (user_activation_assumed). Written once, at the realm's install. */
+#define UA_SOURCE  "activationSource"
 
 /* §6.4.1's TRANSIENT ACTIVATION DURATION — "a constant number indicating how long a user activation is
    available for certain user activation-gated APIs", which the standard leaves to the user agent and bounds
@@ -123,12 +127,9 @@ static void ua_set(JSContext *rctx, const char *field, JSValue v)
    activated", carried as the EXAMPLE of the source it actually is. concolic_source_wrap is the seam: a host
    with no source overlay (a conformance run) gets the bare positive infinity back and every question below is
    plain arithmetic, so test262 sees the standard's own answers and forks nothing.
-   Named residual. Not covered: the activation an arm over this unknown assumes reached no close watcher manager,
-   which §6.4.2 Processing model's activation notification steps notify, so that world's manager allows one group
-   fewer than a timeline whose activation this engine performed. Next diff builds: the manager's allowance and
-   its next-interaction flag read through this unknown, at a moment before the ask. Absence shows as: a world
-   that answers sticky activation true from this unknown alone grouping two close watchers that a timeline
-   whose activation was performed keeps apart. */
+   An arm that answers sticky activation true over this unknown assumes §6.4.2's activation notification steps
+   ran for this Window at a moment before the question; the close watcher manager hears that notification
+   through user_activation_assumed, which reads the answer this flow settled. */
 static JSValue ua_never_activated(JSContext *ctx)
 {
     /* A timestamp or an infinity: a Number. */
@@ -308,6 +309,25 @@ int user_activation_history_action_run(JSContext *ctx, JSStepHdr *h, uint8_t *ph
     return rc;
 }
 
+int user_activation_assumed(JSContext *wctx)
+{
+    JSValue rec = ua_record(wctx), src = JS_GetPropertyStr(wctx, rec, UA_SOURCE);
+    int c;
+
+    JS_FreeValue(wctx, rec);
+    DCHECK(JS_IsNumber(src) || concolic_is(src),
+           "a §6.4.1 record's activation source is neither the positive infinity a host with no source overlay "
+           "gives nor the unknown — the install writes it once and nothing else writes it");
+    if (!concolic_is(src)) {
+        JS_FreeValue(wctx, src);
+        return 0;
+    }
+    /* Completion 1 of ua_ask's sticky question is "activated": the arm that assumes the notification ran. */
+    c = solver_outcome_settled(src, UA_OP_STICKY, 2);
+    JS_FreeValue(wctx, src);
+    return c;
+}
+
 /* ---- §6.4.2's PROCESSING MODEL ------------------------------------------------------------------------------
  *
  * THE TWO WALKS ARE DIFFERENT SETS ON PURPOSE, and the standard says so in a note: "an activation consumption
@@ -319,15 +339,15 @@ int user_activation_history_action_run(JSContext *ctx, JSStepHdr *h, uint8_t *ph
  * the top-level traversable down, cross-origin frames included. Sharing one walk between them would have been
  * the security hole the note names. */
 
-/* §6.4.2 STEP 5, FOR ONE WINDOW — both of its sub-steps, which are two different components'.
-   THIS SITE ONCE RECORDED STEP 5.2 AS UNREACHABLE and the reason it gave has been retired, so it is written
-   out here rather than deleted: a reader who re-derives it will re-introduce the gap. It said the manager's
-   two fields were "read by exactly one thing, §6.10's CloseWatcher machinery, which this engine has no
-   interface for", and concluded there was no manager to notify — the §7.5.10 shape, a walk over a set that is
-   empty by construction. The conclusion did not follow from the premise even then: §6.10.2 gives the manager
-   to the WINDOW, not to the `CloseWatcher` interface, and §6.12 The popover attribute and §4.11.4's modal
-   `dialog` establish watchers in it without that interface existing at all. core/html/close_watcher.c now
-   holds it, every realm is built with one at its spec-initial values, and step 5.2 is an ordinary call. */
+/* HTML §6.4.2 Processing model's activation notification step 5, for one window: four sub-steps. 5.1 sets the
+   last activation timestamp; 5.2 and 5.3 set the has history-action activation and has sticky activation
+   booleans, which this record derives from its two timestamps (§6.4.1's three questions above); 5.4 notifies
+   §6.10.2's close watcher manager, which §6.10.2 gives to the Window, so §6.12's popovers and §4.11.4's dialogs
+   establish into it without the CloseWatcher interface.
+   Named residual. Not covered: the living standard's two booleans of §6.4.1 Data model; this record answers
+   them from the timestamps, which can fork where the booleans would not. Next diff builds: the two booleans on
+   the record, written by 5.2, 5.3 and both consumptions. Absence shows as: a sticky or history-action fork over
+   the clock or the history timestamp for a Window whose activation this engine performed. */
 static void ua_activate(JSContext *rctx)
 {
     /* Step 5.1 — and this is the write that turns the unknown into a fact. Once a trusted input event has
@@ -349,7 +369,7 @@ static void ua_activate(JSContext *rctx)
        clock. Storing the value is what keeps those two facts apart; flattening it here would report an
        activation at a moment nothing computed. */
     ua_set(rctx, UA_LAST, ua_now(rctx));
-    /* Step 5.2 — "Notify the close watcher manager about user activation given window." It is THIS window's
+    /* Step 5.4 — "Notify the close watcher manager about user activation given window." It is THIS window's
        manager, which is why it takes the same realm step 5.1 wrote: §6.4.2's step 5 walks a SET of Windows and
        every one of them is a different realm in this agent, so a manager notified out of the asking realm
        would raise one Window's allowance for another Window's interaction. */
@@ -777,7 +797,12 @@ static void user_activation_install_realm(JSContext *ctx)
        flow asked first the source of every sibling's answer. The history-action timestamp is NOT unknown —
        its only writer is §6.4.2's history-action consumption, so positive infinity here is a fact about what
        this engine has done rather than about what the user has. */
-    JS_SetPropertyStr(ctx, rec, UA_LAST, ua_never_activated(ctx));
+    {
+        JSValue src = ua_never_activated(ctx);
+
+        JS_SetPropertyStr(ctx, rec, UA_SOURCE, JS_DupValue(ctx, src));
+        JS_SetPropertyStr(ctx, rec, UA_LAST, src);
+    }
     JS_SetPropertyStr(ctx, rec, UA_HISTORY, JS_NewFloat64(ctx, INFINITY));
     realm_value_set(ctx, g_slot, rec);
 
