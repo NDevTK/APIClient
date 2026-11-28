@@ -22,9 +22,10 @@ if [ ! -d node_modules/@babel/parser ]; then
   npm ci --no-audit --no-fund
 fi
 
-# 2. System packages: ICU for the native Intl host, certutil for the browser's trust store, unzip for Chrome.
+# 2. System packages: llvm-ar for the native build's ICU archives (engine/icu.mjs), certutil for the browser's
+#    trust store, unzip for Chrome.
 need=()
-dpkg -s libicu-dev >/dev/null 2>&1 || need+=(libicu-dev)
+command -v llvm-ar >/dev/null 2>&1 || need+=(llvm)
 command -v certutil >/dev/null 2>&1 || need+=(libnss3-tools)
 command -v unzip >/dev/null 2>&1 || need+=(unzip)
 if [ ${#need[@]} -gt 0 ]; then

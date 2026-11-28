@@ -253,8 +253,6 @@ const PLATFORM_ROOM: &str = "rl_platform_room_js is unbuilt: build the host's an
                              native ram_limit reads, and state it through rl_platform_room_stated";
 const SPILL: &str =
     "the spill tier's imports are unbuilt: build the host's disk store for the spill tier";
-const INTL: &str = "intl_host_v8_relay and intl_host_v8_take are unbuilt: build the host's ICU relay giving \
-                    intl_host_icu.c's answers";
 const TZSET: &str = "_tzset_js is unbuilt: build the host's local time zone answer (offsets and names) the glue \
                      reads from Date in Chrome";
 
@@ -322,20 +320,6 @@ pub fn define(l: &mut Linker<Host>) {
         }),
         ENV,
         "spill_js_drop_import",
-    );
-    define_or_die(
-        l.func_wrap(ENV, "intl_host_v8_relay", |_: i64, _: i64| {
-            unbuilt::<i32>(INTL)
-        }),
-        ENV,
-        "intl_host_v8_relay",
-    );
-    define_or_die(
-        l.func_wrap(ENV, "intl_host_v8_take", |_: i64, _: i32| {
-            unbuilt::<()>(INTL)
-        }),
-        ENV,
-        "intl_host_v8_take",
     );
     define_or_die(
         l.func_wrap(ENV, "qjs_host_turn_stated", || 0i32),

@@ -27,7 +27,8 @@ import { objStore, toolIdentity } from "./obj_store.mjs";
 import { cpuText } from "./gate_cpu.mjs";
 import { spawnBudgeted, BUDGET_NOT_INSTALLED } from "./child_run.mjs";
 import { composerFields, defFields } from "./census_rows.mjs";
-import { NATIVE_HOST_LIBS } from "./native_libs.mjs";
+import { nativeHostLibs } from "./native_libs.mjs";
+import { icu, icuWasm64, ICU_NATIVE } from "./icu.mjs";
 import { writeReachTable } from "./reach_table.mjs";
 import { buildNativeHost, runNativeHost, runNativeEngine, HOST_FIXTURE } from "./native_host.mjs";
 
@@ -6730,6 +6731,16 @@ console.log("[rev] the source-derived field contracts were taken at that revisio
    variable is a second answer to one question — and here the two answers would be the banner and the
    behaviour. */
 const OBJ_STORE = objStore(ENGINE);
+/* The pinned ICU4C the Intl host links (engine/icu.mjs) for `target`, built on a miss. A compile reads its headers
+   through `.work/icu-<target>`, linked here to the pinned tree, so the include flag and each header's dependency
+   name are one path in every build and an object's name stays a content name. */
+const icuHome = (name) => join(WORK, "icu-" + name);
+async function icuTree(target) {
+  const tree = await icu(OBJ_STORE, target);
+  rmSync(icuHome(target.name), { force: true });
+  symlinkSync(dirname(tree.include), icuHome(target.name));
+  return tree;
+}
 const OBJDIR = OBJ_STORE.dir;
 console.log("[build] objects  " + OBJDIR +
             (OBJ_STORE.shared ? "  (APICLIENT_OBJ_STORE — shared; a name is a fact about an input set, so a " +
@@ -7666,6 +7677,7 @@ async function nativeProgram(kind, dev, instrument) {
      `NATIVE_CFLAGS` below folds it into this toolchain's `flagId`, so two spellings of the dialect would be two
      object sets with no way to say which program a cached object belonged to. The drift it prevents is between
      `dev` and `release`, not between two invocations. */
+  const icuNative = await icuTree(ICU_NATIVE);
   const NATIVE_DIALECT = [
     ...quiet,
     "-D_GNU_SOURCE", "-DENABLE_DUMPS", '-DCONFIG_VERSION="native"',
@@ -7679,6 +7691,7 @@ async function nativeProgram(kind, dev, instrument) {
     "-DENGINE_WASM_ADDRESS_BYTES=" + WASM_ADDRESS_BYTES + "ull",
     "-Werror=implicit-function-declaration",
     "-I" + QJS, "-I" + HOST, "-I" + join(HOST, "browser"), "-I" + LEXBOR_INC,
+    "-isystem", join(icuHome(ICU_NATIVE.name), "include"),
   ];
   /* THE WORD THIS PROGRAM'S STAMP WILL NAME, READ OFF THE FLAG LIST THAT IS ABOUT TO COMPILE IT AND NOT OFF
      `dev`. The difference is not pedantry: `dev` decides the `-DAPICLIENT_DEV=` token in the array above, so
@@ -7855,7 +7868,7 @@ async function nativeProgram(kind, dev, instrument) {
        host with a real sanitizer. Keeping the weaker check beside the stronger one would be a second gate
        whose only possible contribution is to disagree. */
     ...sources.map((src) => mustObj(compile.objs, src)),
-    LEXBOR_NATIVE, ...san.libs, "-o", bin, ...NATIVE_HOST_LIBS,
+    LEXBOR_NATIVE, ...san.libs, "-o", bin, ...nativeHostLibs(icuNative),
   ], { stdio: "inherit" });
   /* A STAGE RATHER THAN A `process.exit`, WHICH IS THE ONE THING THAT CHANGED IN MOVING THIS BODY HERE.
      An exit is a door in front of every stage behind it - this file's own recorded lesson, and the reason
@@ -7927,6 +7940,15 @@ function intlEnvironment(intlHost) {
   if (!zone || !locale)
     throw new Error("[build] core/intl/intl_environment.h states no INTL_SYSTEM_TIME_ZONE or INTL_DEFAULT_LOCALE");
   return { defaultLocale: locale[1], systemTimeZone: zone[1], intlHost };
+}
+/* The wasm artifact's Intl host data, as the smoke program states it: it links the production ABI's objects and
+   the same ICU archives. */
+function wasmIntlHost() {
+  if (SMOKE_LINK.code !== 0) throw new Error("[build] the smoke program did not link, so no wasm program states its Intl host");
+  const r = spawnSync(wasmNode(), [...ABI_NODE_FLAGS, join(OUT, "qjs.js"), "--intl-host"], { encoding: "utf8" });
+  if (r.status !== 0)
+    throw new Error("[build] qjs.js --intl-host exited " + r.status + " (" + r.signal + "): " + r.stderr);
+  return JSON.parse(r.stdout).ok;
 }
 /* The native artifact's Intl host data, as the artifact itself states it. */
 function nativeIntlHost(bin) {
@@ -8023,6 +8045,8 @@ if (NATIVE) {
    the id that said what was in it. Now the only way to name this archive is to have asked for it. */
 const LEXBOR_LIB = buildLexbor(process.argv[2] === "lexbor");
 if (process.argv[2] === "lexbor") { console.log("[build] lexbor archive rebuilt; re-run without arg to build the engine."); process.exit(0); }
+const ICU_WASM_TARGET = icuWasm64(EMSDK, [...WASM_TARGET, ...WASM_SJLJ]);
+const ICU_WASM = await icuTree(ICU_WASM_TARGET);
 
 /* THE EXPORTS THE BRIDGE ccalls — and the previous sentence here ("emscripten drops anything not named") is
    DELETED, because it is not the mechanism and stating a wrong one is how a check gets skipped as redundant.
@@ -8151,6 +8175,7 @@ const CFLAGS = [
      suppresses the diagnostic outright, so the -Werror= promotion has nothing left to promote. The quiet list
      is explicit for that reason, and the moment it went in the gate found three more missing includes. */
   "-O1", ...QUIET_WARNINGS, ...WASM_TARGET, ...WASM_SJLJ,
+  "-isystem", join(icuHome(ICU_WASM_TARGET.name), "include"),
   "-D_GNU_SOURCE", "-DENABLE_DUMPS",
   /* `__FILE__` IS REPO-RELATIVE, AND THAT IS A CORRECTNESS FLAG AND NOT A TIDINESS ONE. Every source reaches
      the compiler by absolute path, so without this the string that bakes into an object — the one a DCHECK
@@ -8213,6 +8238,7 @@ const WASM_REGIME = regimeOf(CFLAGS, "the wasm artifact");
 
 const LDFLAGS_COMMON = [
   LEXBOR_LIB,                 // link the cached Lexbor DOM archive
+  ...ICU_WASM.libs,           // and the pinned ICU4C with its data, which the Intl host answers from
   // Opt-in `assert` build: emscripten ASSERTIONS=2 turns a bare terse `Aborted()` into an INFORMATIVE crash
   // (the failing C assert + file:line — e.g. a refcount/gc_obj_list leak), the offensive-programming ideal of a
   // LOUD *and* diagnosable dev failure. Off by default so normal dev builds stay fast; enable when debugging.
@@ -8514,9 +8540,7 @@ if (ABI_LINK.code === 0) {
      below, whose own comment states the consequence — so a stamp that named the run rather than the artifact
      would be false of one of them. It is derived from the flag list that compiled these objects, never from
      argv: see `regimeOf`. */
-  /* The wasm's Intl data is the V8 of whichever frame instantiates it, which no build can name. */
-  const rev = stampArtifact(stageArtifact, STAMP_CONE, WASM_REGIME,
-                            intlEnvironment({ host: "v8 of the instantiating frame", icu: null, cldr: null, tz: null }));
+  const rev = stampArtifact(stageArtifact, STAMP_CONE, WASM_REGIME, intlEnvironment(wasmIntlHost()));
   /* THE SAME READING THE NATIVE LINK PRINTS, through `coneReading` rather than restated here — see its own
      header for why one fact may not have two spellings when one of them is a DECISION. */
   const why = coneReading(rev);

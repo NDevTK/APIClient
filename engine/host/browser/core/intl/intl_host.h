@@ -1,6 +1,6 @@
-/* The locale and time zone data the engine asks its host for, one question per op. A build links exactly one
- * host: intl_host_icu.c (native, ICU4C) or intl_host_v8.c (WASM, the V8 of the engine's own frame). The engine
- * owns every abstract operation that reads the page's values; a host answers only what its data decides.
+/* The locale and time zone data the engine asks its host for, one question per op. Both builds link one host,
+ * intl_host_icu.c, over the ICU4C and data the followed Chromium ships. The engine owns every abstract operation
+ * that reads the page's values; the host answers only what its data decides.
  *
  * An answer is a malloc'd JSON document the caller frees: `{"ok":<value>}`, or `{"throw":"RangeError",
  * "message":"..."}` where the host's data refuses an input. */
@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Each op, with the name both hosts and the relay spell it by. `locales` is the request's tags in priority order
+/* Each op, with the name the host spells it by. `locales` is the request's tags in priority order
    (a resolve's end with the default locale); a format op's one locale and fields are the instance's slots.
      LOCALE_CANONICALIZE  args: a well-formed tag. ok: §6.2.2 CanonicalizeUnicodeLocaleId of it.
      LOCALE_SUPPORTED     fields: service, localeMatcher. ok: §9.2.9 FilterLocales over `locales`.

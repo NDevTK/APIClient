@@ -1,10 +1,10 @@
-/* The native build's Intl host: ICU4C, linked from the system (engine/native_libs.mjs). See intl_host.h.
+/* The Intl host of both builds: ICU4C and the data the followed Chromium ships, built into the object store and
+ * linked into the engine (engine/icu.mjs), so a question is answered inside the sandbox. See intl_host.h.
  *
  * ECMA-402's locale negotiation is implementation-defined data over a fixed algorithm, so this file runs the
  * algorithm (§9.2.7 ResolveLocale, with §9.2.3 LookupMatchingLocaleByPrefix as the best fit too, which §9.2.7
  * permits) over ICU's data, and answers each formatting question with an ICU formatter built from the
  * instance's resolved slots. A formatter depends only on its slots, so it is kept per slot spelling. */
-#ifndef __EMSCRIPTEN__
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -261,11 +261,31 @@ static void available_build(TagList *l, Service svc)
     tags_add(l, reclaim_strdup(INTL_DEFAULT_LOCALE));
 }
 
+/* ICU's own defaults are the environment pins, adopted before any service is opened: unset, ICU derives them
+   from the process (TZ and /etc/localtime, LANG), which inside the sandbox is no source the engine answers.
+   A formatter opened with an explicit zone still builds its calendar over the default zone first. */
+static void environment_adopt(void)
+{
+    static const char ZONE[] = INTL_SYSTEM_TIME_ZONE;
+    UChar zone[sizeof ZONE];
+    char *locale = icu_locale_of(INTL_DEFAULT_LOCALE);
+    UErrorCode st = U_ZERO_ERROR;
+
+    CHECKF(locale, "ICU cannot read the default locale %s", INTL_DEFAULT_LOCALE);
+    uloc_setDefault(locale, &st);
+    free(locale);
+    CHECKF(U_SUCCESS(st), "ICU refused the default locale %s: %s", INTL_DEFAULT_LOCALE, u_errorName(st));
+    u_charsToUChars(ZONE, zone, (int32_t)sizeof ZONE);
+    ucal_setDefaultTimeZone(zone, &st);
+    CHECKF(U_SUCCESS(st), "ICU refused the system time zone %s: %s", ZONE, u_errorName(st));
+}
+
 void intl_host_init(void)
 {
     int svc;
 
     if (g_available[0].n) return;   /* a later runtime's declare column: ICU's data is the process's */
+    environment_adopt();
     for (svc = 0; svc < SVC_N; svc++) available_build(&g_available[svc], (Service)svc);
 }
 
@@ -1557,5 +1577,3 @@ char *intl_host_call(const IntlHostRequest *req)
     }
     CHECK_FAIL("an Intl host op outside intl_host.h's list");
 }
-
-#endif

@@ -1,4 +1,4 @@
-/* What both Intl hosts share: the op names and the reading of a numeric answer. See intl_host.h. */
+/* The Intl host's op names and the reading of a numeric answer, apart from the ICU host. See intl_host.h. */
 #include <stdlib.h>
 #include <string.h>
 

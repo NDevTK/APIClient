@@ -22,8 +22,10 @@ import { dirname, join, relative, sep } from "node:path";
 import { tmpdir, cpus, loadavg } from "node:os";
 import { gateRevision, revisionLines, revisionMoved } from "./gate_revision.mjs";
 import { lexborNativeArchive } from "./lexbor_source.mjs";
+import { objStore } from "./obj_store.mjs";
 import { childCpuSeconds, childCpuDelta, cpuText } from "./gate_cpu.mjs";
-import { NATIVE_HOST_LIBS } from "./native_libs.mjs";
+import { nativeHostLibs } from "./native_libs.mjs";
+import { icu, ICU_NATIVE } from "./icu.mjs";
 
 function walk(dir) {
   const out = [];
@@ -2446,12 +2448,13 @@ const bin = join(mkdtempSync(join(tmpdir(), "wpt-")), "wpt.exe");
    is only that the gate needs the archive, which is the line below. */
 const LEXBOR_SRC = join(ENGINE, "lexbor");
 const LEXBOR_LIB = lexborNativeArchive(ENGINE, "wpt");
+const ICU = await icu(objStore(ENGINE), ICU_NATIVE);   // the pinned ICU4C the Intl host links
 
 const cc = spawnSync("clang", ["-O1", "-Wno-unknown-warning-option", "-Wno-unused", "-Wno-sign-compare", "-Wno-parentheses", "-Wno-format-truncation", "-Wno-format-overflow", "-Wno-array-bounds", "-Wno-stringop-overflow", "-Wno-maybe-uninitialized", "-Wno-misleading-indentation", "-Wno-dangling-pointer", "-Wno-char-subscripts", "-Wno-implicit-fallthrough", "-Werror=implicit-function-declaration", "-DNDEBUG", "-D_GNU_SOURCE", '-DCONFIG_VERSION="wpt"',
   "-DAPICLIENT_DEV=1", "-DENABLE_DUMPS",
   "-I" + join(ENGINE, "qjs"), "-I" + join(ENGINE, "host"), "-I" + join(ENGINE, "host", "browser"),
-  "-I" + join(LEXBOR_SRC, "source"),
-  ...SRCS, LEXBOR_LIB, "-o", bin, ...NATIVE_HOST_LIBS], { encoding: "utf8" });
+  "-I" + join(LEXBOR_SRC, "source"), "-isystem", ICU.include,
+  ...SRCS, LEXBOR_LIB, "-o", bin, ...nativeHostLibs(ICU)], { encoding: "utf8" });
 if (cc.status !== 0) { console.error("[wpt] runner build FAILED\n" + (cc.stderr || "")); process.exit(1); }
 
 
