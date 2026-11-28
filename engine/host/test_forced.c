@@ -20859,8 +20859,8 @@ TF_UNIT void probes_fragdialog(const char *js, Probe *tab, int *n) {
     /* `replaceChildren` removes an open dialog and inserts another: the removed one's close watcher is destroyed
        before the inserted one's is established, so with a second group allowed the inserted dialog's group is
        its own and the close request that closes it leaves `c` open. With one group allowed `c` and the inserted
-       dialog share it and close together, so `0open` is no page timeline's: it is the orphan drive of the
-       never-called `close` listener (`driven` true), run with `c` still open. */
+       dialog share it and close together, so `0open` is no page timeline's; the orphan drive of the never-called
+       `close` listener, which no mutation batch preceded, reports `0dopen`. */
     const char *fragdialog_why = NULL;
  int fragdialog_tt = 1;
     fold_row(&fragdialog_tt, &fragdialog_why,
