@@ -90735,6 +90735,7 @@ static uint32_t fg_held_buf(FGWriter *w, JSStackFrame *sf, JSValue *live_end)
     DCHECK(tramp_buf_shared(sf->arg_buf) && live_end >= sf->arg_buf && !w->cross,
            "flow graph: a buffer named by reference is one frame's own, lies above its live end, or is in a "
            "cross-session write, which names nothing of this process");
+    g->frames.shared_bufs++;
     if (w->survey) return 0;
     for (uint32_t i = 0; i < g->n_bufs; i++)
         DCHECK(g->bufs[i].buf != sf->arg_buf, "flow graph: one shared buffer is named twice in a write — two "
@@ -90945,6 +90946,7 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
 
         DCHECK(!tramp_frame_is_anchor(top) && !w->cross,
                "flow graph: a shared suffix's top frame is an anchor, or a cross-session write reached one");
+        w->g->frames.shared += i;
         fg_u8(out, 'S');
         fg_u32(out, i);
         fg_u32(out, w->survey ? 0 : w->g->n_suffixes);

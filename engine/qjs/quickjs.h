@@ -4358,8 +4358,9 @@ JS_EXTERN uint32_t JS_FlowGraphObjects(const JSFlowGraph *g);
 JS_EXTERN uint32_t JS_FlowGraphGap(JSContext *ctx, const JSFlowGraph *g, uint32_t i, char *name, size_t cap,
                                    uint32_t *n);
 /* A survey's frames: the bases it was handed, the heap frames stashed on them, the longest one base's chain of
-   heap frames, and the continuation records and step machines waiting on those frames. */
-typedef struct { uint32_t bases, heap, depth, links; } JSFlowGraphFrames;
+   heap frames, the continuation records and step machines waiting on those frames, and of those parts the heap
+   frames and the buffers other chains share, which a write names by reference. */
+typedef struct { uint32_t bases, heap, depth, links, shared, shared_bufs; } JSFlowGraphFrames;
 JS_EXTERN void JS_FlowGraphFrameCensus(const JSFlowGraph *g, JSFlowGraphFrames *out);
 /* A value graph in the cross-session form: JS_FlowGraphWrite's bytes with its anchors, cells and realms named so
    a later process of the same build reads it against its own seal. A thing the seal holds is named by

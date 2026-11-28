@@ -15105,12 +15105,13 @@ static const FlowRootVisit sale_root_visit = { sale_root_value, sale_root_frame,
    register, queues, agents' jobs and programs, its delta's flow-side values, and its agents' frames and parked
    bases. Each gap is one case the writer has no body for, counted per reference and per sale, by name. The
    frame histograms are per sale, one bucket per count: the bases a member holds, the heap frames stashed on
-   them, the longest one base's chain, and the continuation records and step machines waiting on them. */
+   them, the longest one base's chain, and the continuation records and step machines waiting on them; the shared
+   totals count the heap frames and buffers other chains share, which a write names by reference. */
 enum { SALE_GAP_NAME = 160 };
 typedef struct { char name[SALE_GAP_NAME]; long refs, sales; } SaleGap;
 static struct {
     long sales, complete;
-    double bytes, objs, anchors;
+    double bytes, objs, anchors, shared, shared_bufs;
     SaleGap *gap;
     int n_gap;
     long h_bases[SALE_HIST], h_heap[SALE_HIST], h_depth[SALE_HIST], h_links[SALE_HIST];
@@ -15150,6 +15151,8 @@ static void sale_graph_record(JSFlowGraph *g) {
     g_sale_graph.objs += JS_FlowGraphObjects(g);
     g_sale_graph.anchors += JS_FlowGraphAnchors(g, &anchors);
     JS_FlowGraphFrameCensus(g, &fr);
+    g_sale_graph.shared += fr.shared;
+    g_sale_graph.shared_bufs += fr.shared_bufs;
     g_sale_graph.h_bases[sale_count_bucket(fr.bases)]++;
     g_sale_graph.h_heap[sale_count_bucket(fr.heap)]++;
     g_sale_graph.h_depth[sale_count_bucket(fr.depth)]++;
@@ -15324,8 +15327,9 @@ int engine_sale_census_json(JsonBuf *b) {
     json_buf_printf(b, ",");
     sale_hist_json(b, "hRatio", g_sale_census.h_ratio);
     json_buf_printf(b, ",\"graphSales\":%ld,\"graphComplete\":%ld,\"graphBytes\":%.0f,"
-                  "\"graphObjs\":%.0f,\"graphAnchors\":%.0f", g_sale_graph.sales, g_sale_graph.complete,
-                  g_sale_graph.bytes, g_sale_graph.objs, g_sale_graph.anchors);
+                  "\"graphObjs\":%.0f,\"graphAnchors\":%.0f,\"graphSharedFrames\":%.0f,\"graphSharedBufs\":%.0f",
+                  g_sale_graph.sales, g_sale_graph.complete, g_sale_graph.bytes, g_sale_graph.objs,
+                  g_sale_graph.anchors, g_sale_graph.shared, g_sale_graph.shared_bufs);
     json_buf_printf(b, ",");
     sale_hist_json(b, "hFrameBases", g_sale_graph.h_bases);
     json_buf_printf(b, ",");
