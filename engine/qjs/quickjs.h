@@ -713,6 +713,10 @@ typedef struct JSGCCycleStats {
     uint64_t free_step_max;                    /* lifetime: the most work one step of a freeing did */
     uint64_t object_work_max;                  /* lifetime: the most work one object's visit did */
     uint64_t scoped, scoped_work;              /* lifetime: scoped collections finished, and their work */
+    /* Lifetime, over the scoped collections finished: the JS objects their trials joined, and the JS objects live
+       when each trial was seeded. A trial over one scope's neighbourhood joins fewer than were live; one over the
+       whole runtime joins them all. */
+    uint64_t scoped_joined, scoped_live;
     /* The standing collection answers the growth's threshold crossing: a whole-heap one begun while the crossing
        was owed, whose work the births retired. A scoped one, or one only JS_GCOwe owed, answers the embedder's
        residency. */

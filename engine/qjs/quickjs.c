@@ -314,6 +314,9 @@ typedef struct JSGCCycle {
     /* The most work one object's visit did: what a step can exceed its budget by. */
     uint64_t object_work_max;
     uint64_t scoped_done, scoped_work;
+    /* The standing trial's JS objects joined so far and, for a scoped one, the JS objects live when it was seeded;
+       and their lifetime sums over the scoped trials that finished (JS_GCCycleStats). */
+    uint64_t joined, live_begin, scoped_joined, scoped_live;
     /* Whole-heap collections the embedder owed (JS_GCOwe) that answered no crossing, finished. */
     uint64_t host_done;
     /* Lifetime: the births counted toward a crossing (`births`, never reset), and the JS objects live at the begin
@@ -11423,6 +11426,8 @@ static void gc_trial_seed(JSRuntime *rt)
     }
     c->mut_epoch0 = gc_mut_reading(rt);
     c->seed = c->rel_head;
+    c->joined = 0;
+    c->live_begin = c->scoped ? (uint64_t)rt->js_obj_live : 0;
     if (c->scoped) {
         c->floor = gc_scope_at(c, c->scope_head)->floor;
         c->seed_end = gc_scope_at(c, c->scope_head)->end;
@@ -11509,6 +11514,8 @@ static bool gc_trial_joins(JSRuntime *rt, JSGCObjectHeader *p)
         return false;
     list_del(&p->link);
     list_add_tail(&p->link, &rt->gc_cycle.pending);
+    if (JS_GC_TYPE(p) == JS_GC_OBJ_TYPE_JS_OBJECT)
+        rt->gc_cycle.joined++;
     return true;
 }
 
@@ -11871,6 +11878,8 @@ static bool gc_step(JSRuntime *rt, uint64_t budget, bool rests)
             /* The allocation threshold is a whole-heap trial's to move: this one surveyed one neighbourhood. */
             c->scoped_done++;
             c->scoped_work += c->work - c->work_begin;
+            c->scoped_joined += c->joined;
+            c->scoped_live += c->live_begin;
         } else if (c->crossing) {
             gc_cycle_finished(rt);
         } else {
@@ -11923,6 +11932,8 @@ void JS_GCCycleStats(JSRuntime *rt, JSGCCycleStats *out)
     out->object_work_max = rt->gc_cycle.object_work_max;
     out->scoped = rt->gc_cycle.scoped_done;
     out->scoped_work = rt->gc_cycle.scoped_work;
+    out->scoped_joined = rt->gc_cycle.scoped_joined;
+    out->scoped_live = rt->gc_cycle.scoped_live;
     out->growth = rt->gc_cycle.growth;
     out->births_owe = rt->gc_cycle.births_owe;
     out->survivors = rt->gc_cycle.survivors;

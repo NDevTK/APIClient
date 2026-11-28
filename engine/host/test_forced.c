@@ -34555,9 +34555,11 @@ TF_UNIT void probes_realmsell(const char *js, Probe *tab, int *n) {
 
 /* The rows of the `gcsale` document (fixture/gcsale.h). */
 TF_UNIT void probes_gcsale(const char *js, Probe *tab, int *n) {
-    /* The collections a sale owes cost the sold member's neighbourhood: less collector work than one visit of
-       each JS object live at each batch's sale, which a trial over the whole runtime exceeds twice over. Ladder:
-       the realm existed, pressure sold its holder, the sale's collection freed it, and its work. */
+    /* The collections a sale owes visit the sold member's neighbourhood: their trials join fewer JS objects than
+       were live when each was seeded, where a trial over the whole runtime joins every one. A neighbourhood can
+       be most of the heap (the arm holding its own 800,000 objects is sold too), so work against the live count
+       is no measure of it. Ladder: the realm existed, pressure sold its holder, the sale's collection freed it,
+       and what its trials joined. */
     const char *gs_why = NULL;
     int gs_tt = 1;
     fold_row(&gs_tt, &gs_why, navigable_realm_made() >= 1,
@@ -34568,10 +34570,12 @@ TF_UNIT void probes_gcsale(const char *js, Probe *tab, int *n) {
     fold_row(&gs_tt, &gs_why, tf_census_row(js, "_heap", "childRealms") == 0,
              "pressure sold the holder and the realm is still live: the collection the sale owes did not free "
              "the cycle the sold member alone held");
+    fold_row(&gs_tt, &gs_why, tf_census_row(js, "_heap", "gcScoped") >= 1,
+             "NOT REACHED: no scoped collection finished, so no sale's neighbourhood was collected");
     fold_row(&gs_tt, &gs_why,
-             tf_census_row(js, "_heap", "gcSaleWork") < tf_census_row(js, "_heap", "gcSaleObjects"),
-             "`_heap.gcSaleWork` is at least `_heap.gcSaleObjects`: a sale's collection walked the whole "
-             "runtime, every resident flow's heap, to free what one sold member held");
+             tf_census_row(js, "_heap", "gcScopedJoined") < tf_census_row(js, "_heap", "gcScopedLive"),
+             "`_heap.gcScopedJoined` is not below `_heap.gcScopedLive`: a sale's scoped trial joined every JS "
+             "object live at its begin, so it walked the whole runtime to free what one sold member held");
     const Probe rows[] = {
         { "sale-collection-costs-its-neighbourhood", gs_tt, "/api/gcsale", SESS_EXPLORE, gs_why },
     };

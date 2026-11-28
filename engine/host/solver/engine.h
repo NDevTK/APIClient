@@ -1578,12 +1578,8 @@ long long engine_gc_us(void);
 /* The most engine work one collector slice banked, host turns inside it included (lifetime). A slice ends at the
    first step boundary at or past the quantum, so this exceeds ENGINE_QUANTUM_WORK by at most one step's work. */
 long long engine_gc_slice_work_max(void);
-/* The collector's work, in its own unit, done while a batch RAM pressure sold awaited its collections; the
-   batches sold; and the JS objects live at each batch's sale, summed (lifetime). Work under the objects is
-   collections that cost less than one visit of each live object. */
-unsigned long long engine_gc_sale_work(void);
+/* The batches RAM pressure sold a member in (lifetime). */
 long long engine_gc_sale_batches(void);
-long long engine_gc_sale_objects(void);
 /* What a host turn inside a step must leave as it found (solver/quantum.h's quantum_step_turn_point): the
    instance's banked work, the running flow and its standing count, the frontier generation and the residency
    work. Any difference is an entry the host made into the engine while a step waited on its stack. */

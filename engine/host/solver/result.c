@@ -2135,10 +2135,10 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
        thread time on the pricing clock; `gcOwed` is 1 while a collection is owed or standing. The three `StepMax`
        rows are the largest step of each phase in the collector's unit, `gcObjectWorkMax` the largest visit of
        one object, which a step can exceed its budget by, and `gcSliceWorkMax` the largest slice in
-       engine work. `gcSaleWork` is the collector's work while a sold batch awaited its collections, over
-       `gcSaleBatches` batches, and `gcSaleObjects` the JS objects live at each batch's sale, summed.
+       engine work. `gcSaleBatches` counts the batches RAM pressure sold a member in.
        `gcCollections` counts whole-heap collections; `gcScoped` the collections over one release scope's
-       neighbourhood, and `gcScopedWork` their work. `gcBirths` counts the births a crossing is counted from, and
+       neighbourhood, `gcScopedWork` their work, `gcScopedJoined` the JS objects their trials joined and
+       `gcScopedLive` the JS objects live when each was seeded. `gcBirths` counts the births a crossing is counted from, and
        `gcInput` the JS objects live at the begin of each whole-heap collection answering one, summed; `gcBirthWork`
        is the engine work those births retired as their share of the collector's (quickjs.h's JSFlowWorkLedger). */
     JS_GCCycleStats(rt, &gc);
@@ -2187,8 +2187,8 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
                  "\"gcFreed\":%llu,\"gcSlices\":%lld,\"gcUs\":%lld,\"gcOwed\":%d,"
                  "\"gcObjectWorkMax\":%llu,"
                  "\"gcDecrefStepMax\":%llu,\"gcScanStepMax\":%llu,\"gcFreeStepMax\":%llu,"
-                 "\"gcSliceWorkMax\":%lld,\"gcSaleWork\":%llu,\"gcSaleBatches\":%lld,"
-                 "\"gcSaleObjects\":%lld,\"gcScoped\":%llu,\"gcScopedWork\":%llu,"
+                 "\"gcSliceWorkMax\":%lld,\"gcSaleBatches\":%lld,"
+                 "\"gcScoped\":%llu,\"gcScopedWork\":%llu,\"gcScopedJoined\":%llu,\"gcScopedLive\":%llu,"
                  "\"gcBirths\":%llu,\"gcInput\":%llu,\"gcBirthWork\":%llu}",
                  (long long)live.malloc_count, (long long)live.malloc_size, (long long)live.atoms,
                  (long long)live.objects, (long long)live.hashed_shapes,
@@ -2205,8 +2205,9 @@ int result_heap_json(JsonBuf *b, JSContext *ctx) {
                  (unsigned long long)gc.object_work_max,
                  (unsigned long long)gc.decref_step_max, (unsigned long long)gc.scan_step_max,
                  (unsigned long long)gc.free_step_max, engine_gc_slice_work_max(),
-                 engine_gc_sale_work(), engine_gc_sale_batches(), engine_gc_sale_objects(),
+                 engine_gc_sale_batches(),
                  (unsigned long long)gc.scoped, (unsigned long long)gc.scoped_work,
+                 (unsigned long long)gc.scoped_joined, (unsigned long long)gc.scoped_live,
                  (unsigned long long)gc.births_life, (unsigned long long)gc.input,
                  (unsigned long long)ledger.births);
     free(rsites_json);
