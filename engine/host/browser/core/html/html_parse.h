@@ -292,6 +292,10 @@ void html_parse_run_abort(HtmlParseRun *run);
    `release` frees one arm's record without closing the stream a sibling may still be filling. */
 HtmlParseRun *html_parse_run_clone(const HtmlParseRun *run);
 void html_parse_run_release(HtmlParseRun *run);
+/* The position `clone` copies, as bytes for a flow graph read back within this process (JSStepTreeOps.write),
+   and a record rebuilt from them; the Document and the input stay borrowed from the run's opener. */
+void html_parse_run_write(const HtmlParseRun *run, JSStepTreePut *put, void *sink);
+HtmlParseRun *html_parse_run_read(JSStepTreeTake *take, void *src);
 /* The Document is being destroyed: a stream every arm released while open (html_parse_run_release) ends with it,
    and its §13.2.6 declaration is released so a later parser at the same tree builder address is not read as it. */
 void html_parse_document_destroying(lxb_dom_document_t *doc);

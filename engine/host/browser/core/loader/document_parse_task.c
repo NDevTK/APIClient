@@ -269,11 +269,17 @@ static JSValue js_root_parse_fini(JSContext *ctx, void *st, bool take_result)
     return JS_UNDEFINED;
 }
 
+/* Plain past what the visit names (the style block update's included): counts, cursors and stages, and three
+   pointers whose targets outlive the arm in this process, the one a flow graph's bytes are read back in. `dom` is
+   the Document the baseline open made (freed at document_parse_task_free_all), `exec.el` a node the flow's DOM
+   delta keeps (a sale moves the delta's head to the stub and frees no node), and `exec.text` is NULL at every
+   rest (html_script_exec_visit asserts). */
 static const JSTrampStepDef js_root_parse_def = { sizeof(RootParseState), js_root_parse_step, js_root_parse_fini, 0,
                                                   .catches_abrupt = 1,   /* the paused script's throw is reported */
                                                   .visit = js_root_parse_visit,
                                                   .algorithm = ROOT_PARSE_ALGORITHM,
                                                   .steps = ROOT_PARSE_STEPS,
+                                                  .plain_rest = 1,
                                                   .host_steps = 1 /* minted only as a seeded task's callee */ };
 
 JSValue document_parse_task_new(JSContext *ctx, lxb_html_document_t *dom, DocumentLoad *load)

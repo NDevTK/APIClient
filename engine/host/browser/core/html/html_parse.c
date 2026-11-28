@@ -916,6 +916,35 @@ HtmlParseRun *html_parse_run_clone(const HtmlParseRun *run)
     return c;
 }
 
+void html_parse_run_write(const HtmlParseRun *run, JSStepTreePut *put, void *sink)
+{
+    DCHECK(run != NULL && run->st == LXB_STATUS_OK && run->off <= run->len && run->popped_style == NULL,
+           "a flow graph wrote an HTML parse run that is not filling an open stream, or that holds a `style` pop "
+           "its driver takes in the fill that stopped at it");
+    put(sink, &run->document, sizeof run->document);
+    put(sink, &run->html, sizeof run->html);
+    put(sink, &run->len, sizeof run->len);
+    put(sink, &run->off, sizeof run->off);
+    put(sink, &run->at_script_end, sizeof run->at_script_end);
+}
+
+HtmlParseRun *html_parse_run_read(JSStepTreeTake *take, void *src)
+{
+    HtmlParseRun *r = lexbor_malloc(sizeof *r);
+
+    CHECK(r != NULL, "html-parse-oom: an HTML parse run read from a flow graph could not be allocated");
+    memcpy(&r->document, take(src, sizeof r->document), sizeof r->document);
+    memcpy(&r->html, take(src, sizeof r->html), sizeof r->html);
+    memcpy(&r->len, take(src, sizeof r->len), sizeof r->len);
+    memcpy(&r->off, take(src, sizeof r->off), sizeof r->off);
+    memcpy(&r->at_script_end, take(src, sizeof r->at_script_end), sizeof r->at_script_end);
+    r->st = LXB_STATUS_OK;
+    r->popped_style = NULL;
+    CHECK(r->document != NULL && r->html != NULL && r->off <= r->len,
+          "an HTML parse run read from a flow graph names no Document or input, or stands past its input");
+    return r;
+}
+
 void html_parse_run_release(HtmlParseRun *run)
 {
     DCHECK(run != NULL, "html_parse_run_release was asked of no run");

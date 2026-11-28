@@ -22,6 +22,7 @@
  * §7.5 subsection is this component's business, and a caller that never names one cannot name the wrong one.
  */
 #include <stdlib.h>
+#include <string.h>
 
 #include "core/loader/document_load.h"
 #include "core/loader/document_load_type.h"
@@ -393,7 +394,46 @@ static void document_load_destroy(JSContext *ctx, void *root)
     document_load_release_arm(l);
 }
 
-const JSStepTreeOps document_load_step_ops = { document_load_clone, document_load_destroy };
+/* A flow graph writes an arm's position: the HTML and text arms' records are a position over a stream and input
+   their opener keeps (core/loader/document_parse_task.h), so their bytes are the arm.
+   Named residual. Not covered: the XML arm, whose copy of the parse (core/xml/xml_tree.h's build, its walk and its
+   namespace scope) has no writer. Next diff builds: a writer for each of those records. Absence shows as: a
+   `stepField tree` gap on a member whose chain holds an XML document's parse task. */
+static bool document_load_writes(const void *root)
+{
+    const DocumentLoad *l = root;
+
+    return l->arm == DOC_LOAD_HTML || l->arm == DOC_LOAD_TEXT;
+}
+
+static void document_load_write(const void *root, JSStepTreePut *put, void *sink)
+{
+    const DocumentLoad *l = root;
+    const uint8_t arm = (uint8_t)l->arm;
+
+    DCHECK(document_load_writes(l), "a flow graph wrote a load whose arm has no writer");
+    put(sink, &arm, 1);
+    put(sink, &l->document, sizeof l->document);
+    if (l->arm == DOC_LOAD_HTML) html_parse_run_write(l->u.html, put, sink);
+    else text_document_load_write(l->u.text, put, sink);
+}
+
+static void *document_load_read(JSStepTreeTake *take, void *src)
+{
+    DocumentLoad *l = lexbor_malloc(sizeof *l);
+    const uint8_t arm = *(const uint8_t *)take(src, 1);
+
+    CHECK(l != NULL, "OOM rebuilding an HTML §7.4.5 load from a flow graph");
+    CHECK(arm == DOC_LOAD_HTML || arm == DOC_LOAD_TEXT, "a load read from a flow graph names an arm with no writer");
+    l->arm = (DocumentLoadType)arm;
+    memcpy(&l->document, take(src, sizeof l->document), sizeof l->document);
+    if (l->arm == DOC_LOAD_HTML) l->u.html = html_parse_run_read(take, src);
+    else l->u.text = text_document_load_read(take, src);
+    return l;
+}
+
+const JSStepTreeOps document_load_step_ops = { document_load_clone, document_load_destroy, document_load_writes,
+                                               document_load_write, document_load_read };
 
 lxb_status_t document_load(lxb_html_document_t *document, DomParseRootKind root_kind,
                            HtmlScriptingMode scripting,

@@ -50,6 +50,7 @@
  * it is still what it was set to, is the flag's whole behaviour with the check that catches the day it is not.
  */
 #include <stdlib.h>
+#include <string.h>
 
 #include <lexbor/html/tokenizer/state.h>
 
@@ -241,6 +242,31 @@ TextDocumentLoad *text_document_load_clone(const TextDocumentLoad *load)
     CHECK(c != NULL, "OOM copying an HTML §7.5.4 load for a fork's sibling arm");
     *c = *load;
     return c;
+}
+
+void text_document_load_write(const TextDocumentLoad *load, JSStepTreePut *put, void *sink)
+{
+    DCHECK(load != NULL && load->st == LXB_STATUS_OK && load->off <= load->len,
+           "a flow graph wrote an HTML §7.5.4 load that is not filling an open stream");
+    put(sink, &load->document, sizeof load->document);
+    put(sink, &load->text, sizeof load->text);
+    put(sink, &load->len, sizeof load->len);
+    put(sink, &load->off, sizeof load->off);
+}
+
+TextDocumentLoad *text_document_load_read(JSStepTreeTake *take, void *src)
+{
+    TextDocumentLoad *l = lexbor_malloc(sizeof *l);
+
+    CHECK(l != NULL, "OOM rebuilding an HTML §7.5.4 load from a flow graph");
+    memcpy(&l->document, take(src, sizeof l->document), sizeof l->document);
+    memcpy(&l->text, take(src, sizeof l->text), sizeof l->text);
+    memcpy(&l->len, take(src, sizeof l->len), sizeof l->len);
+    memcpy(&l->off, take(src, sizeof l->off), sizeof l->off);
+    l->st = LXB_STATUS_OK;
+    CHECK(l->document != NULL && l->text != NULL && l->off <= l->len,
+          "an HTML §7.5.4 load read from a flow graph names no Document or response, or stands past it");
+    return l;
 }
 
 void text_document_load_release(TextDocumentLoad *load)

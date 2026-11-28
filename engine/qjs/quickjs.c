@@ -52406,8 +52406,19 @@ static void fg_mr_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *
     (void)ctx; (void)destroy;
     *slot = NULL;
 }
+/* A host tree rebuilt by its ops from the bytes they wrote; the state's byte copy names the original's root,
+   which the read replaces. */
+static const void *fg_mr_tree_take(void *src, size_t n) { return fg_take(src, n); }
+static void fg_mr_tree(JSContext *ctx, void **root, void **cursors[], int ncursors, const JSStepTreeOps *ops) {
+    (void)ctx; (void)cursors;
+    *root = NULL;
+    if (!fg_r8(g_fg_reader)) return;
+    CHECK(ncursors == 0 && ops->read != NULL, "flow graph: a machine's serialized tree names ops that read none");
+    *root = ops->read(fg_mr_tree_take, g_fg_reader);
+    CHECK(*root != NULL, "flow graph: a machine's tree ops rebuilt no structure");
+}
 static const JSStepVisit fg_step_read = { .val = fg_mr_val, .props = fg_mr_props, .buf = fg_mr_buf,
-                                          .array = fg_mr_array, .cache = fg_mr_cache };
+                                          .array = fg_mr_array, .tree = fg_mr_tree, .cache = fg_mr_cache };
 
 /* A machine (fg_machine), rebuilt as tramp_step_state_clone builds a copy: its bytes, then its arguments and
    the header's owned values read where the copy takes references, its in-flight key, no parse, the borrowed
@@ -90204,9 +90215,9 @@ static void fg_frame_mark(JSRuntime *rt, JSGCObjectHeader *gp)
 static void fg_mark_nothing(JSRuntime *rt, JSGCObjectHeader *gp) { (void)rt; (void)gp; }
 
 /* A step declaration's fields by kind. A value, an array of values, an owned byte buffer, a key snapshot, an
-   absent array and a re-derivable cache are slots the machine writer has (fg_machine); a held machine is
-   surveyed as one and is a gap of its holder. `g_fg_sf_noted` counts the gaps noted, so fg_frame_machine knows
-   whether the machine it surveys has any. */
+   absent array, a tree its ops write and a re-derivable cache are slots the machine writer has (fg_machine); a
+   held machine is surveyed as one and is a gap of its holder. `g_fg_sf_noted` counts the gaps noted, so
+   fg_frame_machine knows whether the machine it surveys has any. */
 static void fg_frame_machine(FGWriter *w, JSStepHdr *h);
 static const JSStepVisit fg_step_fields;
 static uint32_t g_fg_sf_noted;
@@ -90249,8 +90260,15 @@ static void fg_sf_maprec(JSContext *ctx, struct JSMapRecord **slot) { (void)ctx;
 static void fg_sf_reexec(JSContext *ctx, REExecContext *ec, uint8_t **capture) {
     (void)ctx; (void)ec; (void)capture; fg_sf_note(FG_SF_REEXEC);
 }
+/* Whether the machine writer writes a host tree (JSStepTreeOps.write): one held without cursors whose ops write
+   it as it stands now. */
+static bool fg_tree_written(void *root, int ncursors, const JSStepTreeOps *ops)
+{
+    return !root || (ncursors == 0 && ops->write && ops->read && (!ops->writes || ops->writes(root)));
+}
 static void fg_sf_tree(JSContext *ctx, void **root, void **cursors[], int ncursors, const JSStepTreeOps *ops) {
-    (void)ctx; (void)root; (void)cursors; (void)ncursors; (void)ops; fg_sf_note(FG_SF_TREE);
+    (void)ctx; (void)cursors;
+    if (!fg_tree_written(*root, ncursors, ops)) fg_sf_note(FG_SF_TREE);
 }
 static void fg_sf_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
     (void)ctx; (void)slot; (void)destroy;
@@ -90361,8 +90379,8 @@ static const ContRecFieldsVisit fg_recw = { fg_recw_val, fg_recw_val, fg_recw_at
 
 /* A step machine's declared fields in the strict write: a value, an array as whether it is present and, for an
    array of values, its count, its capacity and its live elements, an owned buffer as its declared length and
-   bytes, a key snapshot as its keys, and a cache as nothing. Every other kind is a gap fg_frame_machine has
-   refused. */
+   bytes, a key snapshot as its keys, a tree as the bytes its ops write, and a cache as nothing. Every other kind
+   is a gap fg_frame_machine has refused. */
 static FGBuf *g_fg_mout;
 static const JSStepVisit fg_step_write;
 static void fg_mw_val(JSContext *ctx, JSValue *slot) { (void)ctx; fg_value(g_fg_frames, g_fg_mout, *slot); }
@@ -90403,11 +90421,20 @@ static void fg_mw_buf(JSContext *ctx, void **slot, size_t bytes) {
 static void fg_mw_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
     (void)ctx; (void)slot; (void)destroy;
 }
+/* A host tree (JSStepVisit.tree): absent, or the bytes its ops write. */
+static void fg_mw_tree_put(void *sink, const void *bytes, size_t n) { fg_put(sink, bytes, n); }
+static void fg_mw_tree(JSContext *ctx, void **root, void **cursors[], int ncursors, const JSStepTreeOps *ops) {
+    (void)ctx; (void)cursors;
+    DCHECK(fg_tree_written(*root, ncursors, ops),
+           "flow graph: a strict write reached a machine's tree that its ops do not write");
+    fg_u8(g_fg_mout, *root != NULL);
+    if (*root) ops->write(*root, fg_mw_tree_put, g_fg_mout);
+}
 static const JSStepVisit fg_step_write = { .val = fg_mw_val, .props = fg_mw_props, .buf = fg_mw_buf,
-                                           .array = fg_mw_array, .cache = fg_mw_cache };
+                                           .array = fg_mw_array, .tree = fg_mw_tree, .cache = fg_mw_cache };
 
 /* Whether fg_machine writes `h`: plain past its header, and every declared field a value, an absent array or one
-   of values, a buffer, a key snapshot or a cache. The answer fg_frame_machine's survey reaches by noting gaps,
+   of values, a buffer, a key snapshot, a tree its ops write or a cache. The answer fg_frame_machine's survey reaches by noting gaps,
    asked without noting any. */
 static bool g_fg_mcheck_ok;
 static const JSStepVisit fg_step_check;
@@ -90434,7 +90461,8 @@ static void fg_mc_reexec(JSContext *ctx, REExecContext *ec, uint8_t **capture) {
     (void)ctx; (void)ec; (void)capture; fg_mc_no();
 }
 static void fg_mc_tree(JSContext *ctx, void **root, void **cursors[], int ncursors, const JSStepTreeOps *ops) {
-    (void)ctx; (void)root; (void)cursors; (void)ncursors; (void)ops; fg_mc_no();
+    (void)ctx; (void)cursors;
+    if (!fg_tree_written(*root, ncursors, ops)) fg_mc_no();
 }
 static void fg_mc_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
     (void)ctx; (void)slot; (void)destroy;

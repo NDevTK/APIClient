@@ -58,5 +58,8 @@ void             text_document_load_abort(TextDocumentLoad *load);
    parser state back before it writes), `release` frees one arm's record without closing the stream. */
 TextDocumentLoad *text_document_load_clone(const TextDocumentLoad *load);
 void             text_document_load_release(TextDocumentLoad *load);
+/* The position `clone` copies, as html_parse_run_write and html_parse_run_read are for the HTML arm. */
+void             text_document_load_write(const TextDocumentLoad *load, JSStepTreePut *put, void *sink);
+TextDocumentLoad *text_document_load_read(JSStepTreeTake *take, void *src);
 
 #endif

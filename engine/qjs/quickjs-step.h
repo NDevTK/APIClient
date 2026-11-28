@@ -33,8 +33,10 @@ struct JSStepHdr;
    JSValue and not an allocation with a size, so no other operation below can name it.
    `clone` is fatal on allocation failure where `buf`, `array`, `props` and `slots` answer NULL, and the
    engine asserts it; a structure whose own allocation primitives are fatal meets that by construction.
-   Two operations and not three: the old-node-to-new map the clone re-points its cursors through lives inside
-   one `clone` call, which is why the cursors are an argument of `clone` and not a slot kind of their own. */
+   The old-node-to-new map the clone re-points its cursors through lives inside one `clone` call, which is why
+   the cursors are an argument of `clone` and not a slot kind of their own. */
+typedef void JSStepTreePut(void *sink, const void *bytes, size_t n);
+typedef const void *JSStepTreeTake(void *src, size_t n);
 typedef struct JSStepTreeOps {
     /* Deep-copy the structure at `root` into one with the same owner, and re-point each of the `ncursors`
        cursor slots — every one of which names something INSIDE that structure — at the copy of what it named.
@@ -47,6 +49,15 @@ typedef struct JSStepTreeOps {
     void *(*clone)(JSContext *ctx, void *root, void **cursors[], int ncursors);
     /* Destroy the structure at `root` and everything it owns, including `root` itself. */
     void  (*destroy)(JSContext *ctx, void *root);
+    /* The structure as bytes for a flow graph's write, which is read back only within this process, so a pointer
+       to a structure that outlives every flow (a baseline Document, the input it borrows) is a plain byte here.
+       `writes` answers whether the live structure at `root` is one `write` writes (NULL: every one is); `write`
+       hands its bytes to `put`, and `read` rebuilds an equal structure with the same owner from the bytes `take`
+       hands back in that order, fatal on allocation failure as `clone` is. A tree held with cursors is not
+       written. NULL `write` and `read`: the flow graph records the field as a gap (`stepField tree`). */
+    bool  (*writes)(const void *root);
+    void  (*write)(const void *root, JSStepTreePut *put, void *sink);
+    void *(*read)(JSStepTreeTake *take, void *src);
 } JSStepTreeOps;
 
 typedef struct JSStepVisit JSStepVisit;
