@@ -3006,11 +3006,14 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
         return JS_STEP_DONE;
 }
 
+/* Plain past what the visit names: flags, counts and the svg walk's cursor, a node the flow's DOM delta keeps for
+   as long as the member stands, sold or not (a sale moves the delta's head to the stub and frees no node). */
 static const JSTrampStepDef doc_load_def = {
     sizeof(DocLoadRun), doc_load_step, NULL, 0,
     .visit = doc_load_visit,
     .algorithm = "HTML §13.2.7 \"The end\" step 11's task",
     .steps = doc_load_steps,
+    .plain_rest = 1,
     .host_steps = 1   /* a task's callee document_load_task_queue mints */
 };
 
