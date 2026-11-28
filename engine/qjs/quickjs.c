@@ -70330,9 +70330,10 @@ typedef struct JSCodegen {
 
 #define CG_RESTED 1
 
-JS_STATIC_INSTRUMENT static uint64_t g_codegen_input, g_codegen_rests;
+JS_STATIC_INSTRUMENT static uint64_t g_codegen_input, g_codegen_rests, g_codegen_vars_abandoned;
 uint64_t JS_FlowCodegenInputLife(void) { return g_codegen_input; }
 uint64_t JS_FlowCodegenRestsLife(void) { return g_codegen_rests; }
+uint64_t JS_FlowCodegenVarsAbandonedLife(void) { return g_codegen_vars_abandoned; }
 void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out)
 {
     out->dispatch = g_js_dispatch_life;
@@ -72961,6 +72962,7 @@ static void js_codegen_abandon_pass(JSContext *ctx, JSFunctionDef *fd, JSCodegen
     switch (cg->pass) {
     case CG_PASS_VARS:
         if (cg->begun) {
+            g_codegen_vars_abandoned++;
             resolve_variables_abandon(fd, &cg->out, cg->pos);
             js_dbuf_init(ctx, &cg->out);
         }

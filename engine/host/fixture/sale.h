@@ -664,12 +664,21 @@ static const char HTML_SALEWIDE[] =
    that sale runs without its block, and a member owing one is sold with the floor lifted. Two arms create elements with
    attributes after their fork and then hold the thread, so an unfunded sale's release destroys created nodes and
    their attributes; one arm owes the request the act waits for after twice the busy loop, and the building arms
-   run it three times after building, so the act finds the elements built and their arms owing nothing. */
+   run it three times after building, so the act finds the elements built and their arms owing nothing. The `#c`
+   arm inserts a module script of SALE_UNF_STMTS statements, a row whose compile spans many quanta, so the act
+   finds its compile parked and the member's sale drops it unfinished (dyn_body_unref). */
+#define SALE_UNF_STMTS "400000"
 static const char HTML_SALEUNFUNDED[] =
     "<!doctype html><html><body>"
     "<script>"
     "var slUnf = location.hash;"
-    "if (slUnf === '#owe') {"
+    "if (slUnf === '#c') {"
+    "  var slUnfM = document.createElement('script');"
+    "  slUnfM.type = 'module';"
+    "  slUnfM.textContent = 'var slQ = 0;' + 'slQ += 1;'.repeat(" SALE_UNF_STMTS ") +"
+    "    \"fetch('/api/sl-unfunded-mod?q=' + slQ);\";"
+    "  document.body.appendChild(slUnfM);"
+    "} else if (slUnf === '#owe') {"
     TF_SALE_BUSY
     TF_SALE_BUSY
     "  fetch('/api/sl-unfunded-owed').then(function (r) { return r.text(); })"

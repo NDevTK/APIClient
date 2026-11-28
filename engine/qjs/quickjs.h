@@ -2550,6 +2550,8 @@ JS_EXTERN uint64_t JS_RegExpCompileRestsLife(void);
    over the process (a report). */
 JS_EXTERN uint64_t JS_FlowCodegenInputLife(void);
 JS_EXTERN uint64_t JS_FlowCodegenRestsLife(void);
+/* Compiles dropped while their variable-resolution pass was parked part-way, over the process (a report). */
+JS_EXTERN uint64_t JS_FlowCodegenVarsAbandonedLife(void);
 /* The retired work split by the pass that retired it, over the thread, in the opcode unit: what the host's
    stretch census (solver/engine.h's `stretch_passes`) differences between two suspend-point offers to name the
    pass that held the thread. `dispatch` is every unit counted at a dispatch (opcodes, step machines' steps, regexp

@@ -1743,8 +1743,10 @@ static int tf_dk_pay(JSContext *ctx) {
    the reclaim edge then gave back, `relisted` whether the bill still named the request after them, `moved` the
    asks `salefloor`'s floor then answered by moving a stub's bytes or a frozen segment to the disk tier (asked
    while either is here), `shed` the asks past them it answered before the floor (a snapshot shed, a trim, the
-   sale's block), `wide` that `salewide`'s act ran, `unfunded` that `saleunfunded`'s did. */
-static struct { int listed; long gave; int relisted; int floor; long moved, shed; int wide, unfunded; } g_tf_sale;
+   sale's block), `wide` that `salewide`'s act ran, `unfunded` that `saleunfunded`'s did, `unfunded_vars` the
+   compiles its unfunded sales dropped with pass 2 parked part-way (JS_FlowCodegenVarsAbandonedLife). */
+static struct { int listed; long gave; int relisted; int floor; long moved, shed; int wide, unfunded;
+                uint64_t unfunded_vars; } g_tf_sale;
 
 /* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
@@ -2145,12 +2147,14 @@ static const char *tf_sale_act(const char *urls) {
         while (tf_sellable() > (flow_running() != NULL)) {
             const Flow *tail = flow_worst(flow_running());
             const int owing = unfunded && tail && pending_count(tail->pending) > 0;
+            const uint64_t vars0 = JS_FlowCodegenVarsAbandonedLife();
             int gave;
 
             if (owing) tf_floor_lift();
             else if (unfunded) tf_floor_soak();
             gave = engine_reclaim_at_rest() > 0;
             if (owing) tf_floor_place();
+            else if (unfunded) g_tf_sale.unfunded_vars += JS_FlowCodegenVarsAbandonedLife() - vars0;
             if (!gave) break;
             g_tf_sale.gave++;
         }
@@ -21674,7 +21678,10 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    was refused (`saleRefused`) and withdrawn with the member resident (`pagedWithdrawn`) rather than stopping the
    run. sale-wide-floor-sized: that refusal's need sized the next block above the first (`saleNeedMaxKiB`).
    sale-unfunded-releases: in saleunfunded, a sale ran without its block (`saleUnfunded`) at the floor.
-   sale-unfunded-returns: a member holding the created elements reported them after those sales. */
+   sale-unfunded-returns: a member holding the created elements reported them after those sales.
+   sale-unfunded-compile: one of those sales dropped a module compile parked part-way through pass 2, whose
+   abandon must free what the pass holds without asking the allocator. sale-unfunded-compile-returns: the member
+   rebuilt from that sale ran the module to its report. */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -22123,6 +22130,17 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&urn, &urnwhy, param_value_is(js, "/api/sl-unfunded-built", "n", "3000"),
              "NOT REACHED: no /api/sl-unfunded-built?n=3000 record, so no member holding the created elements "
              "reported them within the session after the unfunded sales");
+    const char *ucwhy = unwhy, *ucrwhy;
+    int uc = un, ucr;
+
+    fold_row(&uc, &ucwhy, g_tf_sale.unfunded_vars > 0,
+             "NOT ARMED: no unfunded sale dropped a compile with pass 2 parked part-way, so the module arm's compile "
+             "was in another pass (or done) when the act sold it");
+    ucr = uc;
+    ucrwhy = ucwhy;
+    fold_row(&ucr, &ucrwhy, param_value_is(js, "/api/sl-unfunded-mod", "q", SALE_UNF_STMTS),
+             "NOT REACHED: no /api/sl-unfunded-mod?q=" SALE_UNF_STMTS " record, so the member whose compile the "
+             "sale dropped did not run its module to the report after its rebuild");
     fold_row(&bf, &bfwhy, g_tf_body.floor == 1,
              "NOT ARMED: an allocation still succeeded with the floor placed, or no bill listed /api/sl-body-owed, so "
              "the reply's record was not built at the floor");
@@ -22672,6 +22690,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-wide-floor-sized", ws, "slWdOwe", SESS_EXPLORE, wswhy },
         { "sale-unfunded-releases", un, "slUnfBox", SESS_EXPLORE, unwhy },
         { "sale-unfunded-returns", urn, "slUnfBox", SESS_EXPLORE, urnwhy },
+        { "sale-unfunded-compile", uc, "slUnfM", SESS_EXPLORE, ucwhy },
+        { "sale-unfunded-compile-returns", ucr, "slUnfM", SESS_EXPLORE, ucrwhy },
         { "sale-dom-written", dmw, "slDmOwe", SESS_EXPLORE, dmwwhy },
         { "sale-dom-returns", dmr, "slDmOwe", SESS_EXPLORE, dmrwhy },
         { "sale-tokens-written", tlw, "slTlOwe", SESS_EXPLORE, tlwwhy },
