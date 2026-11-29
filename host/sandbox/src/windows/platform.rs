@@ -30,3 +30,17 @@ pub(crate) fn fill_random(out: &mut [u8]) {
 pub(crate) fn owner_token() -> String {
     format!("{}@pid", std::process::id())
 }
+
+/// SetFileTime through a handle opened for FILE_WRITE_ATTRIBUTES alone, with FILE_FLAG_BACKUP_SEMANTICS so a
+/// directory opens too.
+pub(crate) fn touch(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+    };
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?
+        .set_modified(std::time::SystemTime::now())
+}

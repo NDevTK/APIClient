@@ -1,6 +1,6 @@
 //! The OS services host code outside the sandbox reads, behind one portable API so no OS call sits outside
-//! this crate: the monotonic clock, the OS's randomness, and the token naming this process to the object
-//! store's protocol.
+//! this crate: the monotonic clock, the OS's randomness, the token naming this process to the object store's
+//! protocol, and a file's or directory's last-use time.
 
 use crate::backend;
 
@@ -18,4 +18,9 @@ pub fn fill_random(out: &mut [u8]) {
 /// including a later one given the same pid, holds.
 pub fn owner_token() -> String {
     backend::platform::owner_token()
+}
+
+/// Sets the modification time of the file or directory at `path` to now, as utimes(2) with a null time does.
+pub fn touch(path: &std::path::Path) -> std::io::Result<()> {
+    backend::platform::touch(path)
 }

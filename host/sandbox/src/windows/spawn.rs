@@ -50,10 +50,12 @@ const MITIGATIONS: u64 =
 /// winnt.h's SECURITY_MANDATORY_LOW_RID.
 const LOW_RID: u32 = 0x1000;
 
+#[track_caller]
 fn check(ok: i32, what: &str) {
     assert!(ok != 0, "{what} failed: {}", last_error());
 }
 
+#[track_caller]
 fn owned(h: HANDLE, what: &str) -> OwnedHandle {
     assert!(
         !h.is_null() && h != INVALID_HANDLE_VALUE,
@@ -80,6 +82,7 @@ fn well_known(kind: WELL_KNOWN_SID_TYPE) -> Vec<u8> {
 }
 
 /// GetTokenInformation's answer for `class`, in a buffer of the size it asks for.
+#[track_caller]
 fn token_info(token: HANDLE, class: i32) -> Vec<u64> {
     let mut n = 0u32;
     // SAFETY: a size query writes only `n`.
@@ -169,16 +172,13 @@ fn restricted_token() -> OwnedHandle {
     token
 }
 
+/// GetCurrentProcessToken() (processthreadsapi.h's inline, the pseudo-handle -4): this process's token with
+/// TOKEN_QUERY and no access check. OpenProcessToken on its own token is refused to the restricted token.
+const CURRENT_PROCESS_TOKEN: HANDLE = -4isize as HANDLE;
+
 /// CHECKs that this process runs at low integrity or below: the program's side of `restricted_token`.
 pub(super) fn assert_low_integrity() {
-    let mut own: HANDLE = std::ptr::null_mut();
-    // SAFETY: the pseudo-handle of this process and a writable handle slot.
-    check(
-        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut own) },
-        "OpenProcessToken",
-    );
-    let own = owned(own, "OpenProcessToken");
-    let label = token_info(raw(&own), TokenIntegrityLevel);
+    let label = token_info(CURRENT_PROCESS_TOKEN, TokenIntegrityLevel);
     // SAFETY: the buffer holds a TOKEN_MANDATORY_LABEL whose SID it also holds.
     let rid = unsafe {
         let l = &*(label.as_ptr() as *const TOKEN_MANDATORY_LABEL);

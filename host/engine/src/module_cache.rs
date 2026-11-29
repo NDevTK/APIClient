@@ -50,10 +50,9 @@ fn owner() -> String {
     apiclient_sandbox::platform::owner_token()
 }
 
+/// The store's last-use mark (obj_store.mjs's touch) on a file or a tree's directory.
 fn touch(p: &Path) {
-    let f =
-        std::fs::File::open(p).unwrap_or_else(|e| panic!("{} cannot be opened: {e}", p.display()));
-    f.set_modified(std::time::SystemTime::now())
+    apiclient_sandbox::platform::touch(p)
         .unwrap_or_else(|e| panic!("{}'s mtime cannot be set: {e}", p.display()));
 }
 

@@ -55,3 +55,17 @@ pub(crate) fn owner_token() -> String {
     );
     format!("{}@{boot}.{start}", std::process::id())
 }
+
+/// utimensat(2) with a null time: both times now, on a file or a directory.
+pub(crate) fn touch(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    // SAFETY: a NUL-terminated path; a null times pointer means now.
+    let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), std::ptr::null(), 0) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}

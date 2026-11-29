@@ -1,13 +1,26 @@
-//! The backend of every target that is not a shipped one (the host ships for Linux and Windows): each entry is a
-//! CHECK, so no process runs outside a sandbox there, while the rest of the workspace builds and tests on it as
-//! portable coverage. No backend is to be built for these targets.
+//! The macOS backend: unbuilt. `available` and `spawn` refuse with RESIDUAL, so nothing runs outside a sandbox;
+//! the rest of the workspace builds and tests here.
+//!
+//! Named residual. Not covered: every role on macOS. Next diff: a Seatbelt profile per role, following
+//! Chromium's sandbox/mac, applied before the program reads a byte it did not make. Its absence shows as the
+//! macOS sandbox probe refusing.
+
+pub(crate) mod platform;
 
 use std::path::Path;
 
 use crate::{Exit, Role};
 
-const UNBUILT: &str =
-    "this target has no sandbox backend: the host ships for Linux and Windows only";
+const UNBUILT: &str = "the macOS sandbox backend is unbuilt: build a Seatbelt profile per role, following \
+                       Chromium's sandbox/mac";
+
+/// Why no sandbox starts here.
+const RESIDUAL: &str = "the macOS sandbox backend (a Seatbelt profile per role, following Chromium's sandbox/mac) \
+                        is unbuilt, so no sandboxed process starts on macOS";
+
+pub(crate) fn available() -> Result<(), crate::Refused> {
+    Err(crate::Refused(RESIDUAL.to_owned()))
+}
 
 /// No value of it exists.
 pub(crate) struct Stream(std::convert::Infallible);
@@ -73,7 +86,7 @@ impl Pump {
 }
 
 pub(crate) fn spawn(_spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
-    panic!("{UNBUILT}");
+    available().map(|()| unreachable!("available refuses on macOS"))
 }
 
 pub(crate) fn lockdown(_role: Role, _read: &[&Path]) -> Stream {
@@ -92,18 +105,4 @@ pub(crate) fn policy_kill() -> Exit {
 
 pub(crate) fn attempt_exec() {
     panic!("{UNBUILT}");
-}
-
-pub(crate) mod platform {
-    use super::UNBUILT;
-
-    pub(crate) fn monotonic_ns() -> u64 {
-        panic!("{UNBUILT}");
-    }
-    pub(crate) fn fill_random(_out: &mut [u8]) {
-        panic!("{UNBUILT}");
-    }
-    pub(crate) fn owner_token() -> String {
-        panic!("{UNBUILT}");
-    }
 }

@@ -58,10 +58,16 @@ const NO_USER_NAMESPACES: &str = "this system refuses unprivileged user namespac
     /etc/apparmor.d/apiclient-host with APICLIENT_HOST set to this binary's path and reload AppArmor \
     (host/sandbox/apparmor/install.sh does both), as Ubuntu's /etc/apparmor.d/chrome grants Chrome";
 
-pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
-    if !spawn::user_namespaces_usable() {
-        return Err(crate::Refused(NO_USER_NAMESPACES.to_owned()));
+pub(crate) fn available() -> Result<(), crate::Refused> {
+    if spawn::user_namespaces_usable() {
+        Ok(())
+    } else {
+        Err(crate::Refused(NO_USER_NAMESPACES.to_owned()))
     }
+}
+
+pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
+    available()?;
     let chan = spec.channel.0;
     let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
     if kept(spec.role).contains(&STDERR_FD) {

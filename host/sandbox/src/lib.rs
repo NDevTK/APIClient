@@ -2,10 +2,9 @@
 //! instance in an OS-sandboxed process, WASM an added wall), and the channel the zone speaks to it over. The
 //! API names no OS type: a process is spawned for a `Role`, and each backend turns the role into its own
 //! policy (on Linux namespaces, an empty root, no capabilities, Landlock and a seccomp-bpf allowlist; on
-//! Windows Chromium's restricted token, job object, low integrity, and mitigation policies). Every other target gets unsupported.rs, whose every entry is a CHECK: the host ships
-//! for Linux and Windows only, and the rest of the workspace still builds and tests there.
-//!
-//! The Windows backend (windows/) states its own residual: the parts of Chromium's model it does not build yet.
+//! Windows Chromium's restricted token, job object, low integrity and mitigation policies; on macOS a Seatbelt
+//! profile). The Windows (windows/) and macOS (macos/) backends each state their own residual: the parts of
+//! Chromium's model for that OS they do not build yet.
 //!
 //! The spawner calls `channel` and `Sandboxed::spawn`, and holds the process and its channel in a `Pump`
 //! (pump.rs) or ends it with `Sandboxed::end`; the program calls `lockdown` first in main, takes its
@@ -29,10 +28,14 @@ use linux as backend;
 mod windows;
 #[cfg(windows)]
 use windows as backend;
-#[cfg(not(any(target_os = "linux", windows)))]
-mod unsupported;
-#[cfg(not(any(target_os = "linux", windows)))]
-use unsupported as backend;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as backend;
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+compile_error!(
+    "host/sandbox has a Linux, a Windows and a macOS backend, the targets the host ships for"
+);
 
 /// What a sandboxed process is for, which decides everything its backend grants it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +130,12 @@ pub const END_GRACE: Duration = Duration::from_secs(2);
 /// Why this system cannot start a sandbox, naming what would let it; nothing is started unsandboxed instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused(pub String);
+
+/// Whether this system can start a sandbox, or why not: a test that needs one states the refusal and runs
+/// nothing.
+pub fn available() -> Result<(), Refused> {
+    backend::available()
+}
 
 /// A running sandboxed process. Dropping one that was not ended kills and reaps it.
 pub struct Sandboxed(backend::Process);

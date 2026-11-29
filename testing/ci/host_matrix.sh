@@ -27,6 +27,14 @@ step() {
     echo '```'
     tail -n 80 "$log"
     echo '```'
+    # A red step's own reasons, wherever they sit in its log: each panic, record, failure list and error
+    # with the lines around it, so a failing target's cause survives a long run's tail.
+    if [ "$rc" -ne 0 ]; then
+      echo "reasons:"
+      echo '```'
+      grep -n -E -B3 -A25 'panicked at|^@E |FAILED|^failures:|^error(\[|:)' "$log" | head -n 600
+      echo '```'
+    fi
     echo
   } >> "$out"
   rm -f "$log"

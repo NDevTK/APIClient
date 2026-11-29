@@ -1,0 +1,48 @@
+//! The macOS arms of crate::platform.
+
+pub(crate) fn monotonic_ns() -> u64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec for the call's duration.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    assert!(
+        rc == 0,
+        "the monotonic clock failed: {}",
+        std::io::Error::last_os_error()
+    );
+    (ts.tv_sec as u64) * 1_000_000_000 + ts.tv_nsec as u64
+}
+
+/// getentropy(2), which takes at most 256 bytes a call.
+pub(crate) fn fill_random(out: &mut [u8]) {
+    for chunk in out.chunks_mut(256) {
+        // SAFETY: `chunk` is a valid, writable region of its length, at most 256 bytes.
+        let rc = unsafe { libc::getentropy(chunk.as_mut_ptr().cast(), chunk.len()) };
+        assert!(
+            rc == 0,
+            "the OS refused randomness: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
+/// engine/obj_store.mjs's token for a system without /proc: `<pid>@pid`.
+pub(crate) fn owner_token() -> String {
+    format!("{}@pid", std::process::id())
+}
+
+/// utimensat(2) with a null time: both times now, on a file or a directory.
+pub(crate) fn touch(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    // SAFETY: a NUL-terminated path; a null times pointer means now.
+    let rc = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), std::ptr::null(), 0) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}

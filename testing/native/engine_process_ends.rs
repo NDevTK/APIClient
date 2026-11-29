@@ -143,6 +143,13 @@ fn main() {
     if args.len() == 3 && args[1] == MODE {
         stand_in(&args[2]);
     }
+    // The macOS backend's residual: no sandbox starts there, so the rows cannot run and the refusal is the
+    // result. On a shipped backend a refusal fails the test where a spawn answers it.
+    if cfg!(target_os = "macos") {
+        let r = apiclient_sandbox::available().expect_err("the unbuilt macOS backend refuses");
+        println!("engine_process_ends: refused: {}", r.0);
+        return;
+    }
     let pump = Pump::new();
 
     // The control: an honest stand-in's step and teardown.

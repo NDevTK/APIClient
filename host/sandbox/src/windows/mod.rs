@@ -244,6 +244,10 @@ pub(crate) fn seal(_role: Role) {
     assert!(r != 0, "prohibiting dynamic code failed: {}", last_error());
 }
 
+pub(crate) fn available() -> Result<(), crate::Refused> {
+    Ok(())
+}
+
 pub(crate) fn enter_reaper_if_requested() {}
 
 pub(crate) fn policy_kill() -> Exit {
