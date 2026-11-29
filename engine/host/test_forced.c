@@ -54070,7 +54070,7 @@ int main(int argc, char **argv) {
        primitive's row must be reported at the primitive rather than at the §14 method that will
        later call it. */
     aes_gcm_selftest();
-    /* @IMGDEC — the image decoder over Wuffs, a primitive whose failure is reported at its own row rather
+    /* @IMGDEC — the image decoder over its libraries, a primitive whose failure is reported at its own row rather
        than inside whatever first paints an image through it. */
     image_decoder_selftest();
     wasm_module_decoder_selftest();   /* WebAssembly Core §5.5's framing, a primitive with no in-flow caller yet */
