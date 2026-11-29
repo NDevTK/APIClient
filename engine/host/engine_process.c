@@ -1,4 +1,4 @@
-/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 5):
+/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 6):
  * each zone call read from the channel at descriptor 3 is answered by the main.c entry it names, one call at a
  * time, and the instance's disk tier is the zone's, asked for through the protocol's storage requests.
  *
@@ -24,7 +24,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 5
+#define ACEP_VERSION 6
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -40,7 +40,7 @@ enum {
     K_MODULE = 1, K_INIT, K_LOAD, K_SET_REFERENCED, K_SET_ARRIVAL, K_BEGIN, K_STEP, K_PENDING, K_HOST_REQUESTS,
     K_HOST_NOTICES, K_RESULT, K_RESULT_NEXT, K_TEARDOWN, K_SET_ATTACKER_SITE, K_SET_BINARY_DIGEST,
     K_RECEIVE_COOKIES, K_REQUEST, K_PROVIDE, K_DECLINE, K_EMIT_PARTIAL, K_SPILL_WRITTEN, K_SPILL_BYTES,
-    K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER,
+    K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER, K_REQUEST_PARK,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP,
 };
@@ -453,6 +453,7 @@ int engine_process_main(void)
             answer_i32(qjs_host_decline(req, take_str(&c, "reason")));
             break;
         }
+        case K_REQUEST_PARK: qjs_request_park(); answer_unit(); break;
         case K_TEARDOWN:
             call_end(&c);
             qjs_teardown();
