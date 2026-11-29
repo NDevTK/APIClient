@@ -175,8 +175,9 @@ static ImageDecodeStatus idec_resume(ImageDecoder *d)
             return idec_end(d, IMAGE_DECODE_INCOMPLETE);
         }
         /* Every other suspension and note is one this file never asks for (metadata, I/O redirects), and a
-           decoder's error is the bytes' doing. */
-        DCHECKF(wuffs_base__status__is_error(&st),
+           decoder's error is the bytes' doing. An error status is one whose message begins with '#'
+           (wuffs_base__status__is_error's own test, spelled here so the release build's reader sees no call). */
+        DCHECKF(st.repr != NULL && st.repr[0] == '#',
                 "Wuffs answered %s, a status this decoder's configuration never asks for", st.repr);
         d->refusal = st.repr;
         return idec_end(d, IMAGE_DECODE_CORRUPT);
