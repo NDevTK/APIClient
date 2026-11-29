@@ -4,9 +4,8 @@
 //! (Linux) and one I/O completion port (Windows) both serve it. A peer that closes its channel has END_GRACE
 //! to end itself and is then killed, as Chromium's EnsureProcessTerminated (base/process/kill_posix.cc) does.
 //!
-//! Named residual. Not covered: the host's driver issues one instance's calls at a time. Next diff: the driver
-//! issuing each instance's calls and taking answers by `Pump::next_any`, once it holds an instance per agent
-//! cluster. Its absence shows as instances of one run stepping in turn rather than together.
+//! The host's session (host/src/session.rs) sends every running instance its step and takes the answers by
+//! `Pump::next_any`.
 
 use std::cell::RefCell;
 use std::rc::Rc;

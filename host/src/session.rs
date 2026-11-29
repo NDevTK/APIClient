@@ -1,18 +1,14 @@
-//! One top-level session's instances: an engine process per agent cluster the registry holds, each stepped in
-//! turn until every one is done or stalled with nothing owed, every request it lists paid through the zone and
-//! every notice judged. A `navigable.create` the egress decision admits seats its document in a new instance of
-//! its cluster (HTML §8.1.2.2 obtain a similar-origin window agent: one agent per cluster, one engine instance
-//! per agent), and a `windowproxy.post` is routed as typed text to the instance holding its target, stamped
-//! with the sending instance's origin from the zone's own record.
+//! One top-level session's instances: an engine process per agent cluster the registry holds, stepped together
+//! until every one is done or stalled with nothing owed, every request paid through the zone and every notice
+//! judged. A `navigable.create` the egress decision admits seats its document in a new instance of its cluster
+//! (HTML §8.1.2.2 obtain a similar-origin window agent: one agent per cluster, one engine instance per agent),
+//! and a `windowproxy.post` is routed as typed text to the instance holding its target, stamped with the sending
+//! instance's origin from the zone's own record.
 //!
 //! Named residual. Not covered: a document of a cluster that already runs in another instance (`qjs_join`), and
 //! the cluster's timeline for records other than posts (`world.gone` is delivered at once). Next diff: the join
 //! through the protocol and trusted.mjs's crossSend due points. Their absence shows as this file's dfail! site
 //! for a create whose cluster another instance holds.
-//!
-//! Named residual. Not covered: the instances run one call at a time on this thread. Next diff: the driver
-//! issuing each instance's calls and taking answers by `Pump::next_any`. Its absence shows as a session's
-//! instances stepping in turn rather than together.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -67,6 +63,16 @@ enum State {
     Done,
 }
 
+/// A record another instance's notice caused here, written before this instance's next step.
+enum Delivery {
+    Route {
+        record: String,
+        stamp: String,
+        due: i64,
+    },
+    WorldGone(String),
+}
+
 struct Instance {
     id: InstanceId,
     process: EngineProcess,
@@ -78,6 +84,7 @@ struct Instance {
     state: State,
     parking: bool,
     last_partial: Instant,
+    inbox: Vec<Delivery>,
 }
 
 pub struct Session {
@@ -241,38 +248,85 @@ impl Session {
             state: State::Running,
             parking: false,
             last_partial: Instant::now(),
+            inbox: Vec::new(),
         });
         self.reg.seat(id, seated);
         Ok(())
     }
 
-    /// Steps every running instance in turn until none runs.
+    /// Steps every running instance together until none runs: each round sends every running instance its
+    /// step and finishes each instance's turn as its answer arrives (`Pump::next_any`), so no instance's work
+    /// quantum waits on another's. A record for an instance waits in its inbox for its next step, never written
+    /// into a step that is out. Named residual. Not covered: the zone's own work for one instance between its
+    /// steps (a network fetch, a rendezvous answer) holds this thread while the others' steps run on. Next diff:
+    /// the network process's sends issued and answered through the same pump. Its absence shows as an
+    /// instance's steps waiting on another instance's network round trip.
     pub fn run(&mut self) -> Result<(), EngineFailure> {
         loop {
-            let mut ran = false;
-            // An instance provisioned during this round is stepped in it.
-            let mut i = 0;
-            while i < self.instances.len() {
+            let mut out: BTreeMap<u64, usize> = BTreeMap::new();
+            for i in 0..self.instances.len() {
                 if self.instances[i].state == State::Running {
-                    ran = true;
-                    let (id, url) = (self.instances[i].id, self.instances[i].url.clone());
-                    self.turn(i).map_err(|f| {
-                        EngineFailure(format!("instance {} at {url}: {}", id.0, f.0))
+                    self.named(i, |s| s.send_step(i))?;
+                    let peer = self.instances[i].process.peer_id().ok_or_else(|| {
+                        EngineFailure(format!("instance {} ended", self.instances[i].id.0))
                     })?;
+                    out.insert(peer, i);
                 }
-                i += 1;
             }
-            if !ran {
+            if out.is_empty() {
                 return Ok(());
+            }
+            while !out.is_empty() {
+                let (peer, ev) = self
+                    .pump
+                    .next_any()
+                    .expect("an instance whose step is out is a peer the pump holds");
+                let Some(&i) = out.get(&peer) else {
+                    // An engine process that writes or ends while it owes nothing has broken the protocol.
+                    let Some(x) = self
+                        .instances
+                        .iter()
+                        .find(|x| x.process.peer_id() == Some(peer))
+                    else {
+                        panic!(
+                            "the pump reported peer {peer}, which is no instance and owes the zone no answer"
+                        )
+                    };
+                    return Err(EngineFailure(format!(
+                        "instance {} at {} sent {ev:?} while it owed no answer",
+                        x.id.0, x.url
+                    )));
+                };
+                if let Some(step) = self.named(i, |s| s.instances[i].process.step_event(ev))? {
+                    out.remove(&peer);
+                    self.named(i, |s| s.after_step(i, step))?;
+                }
             }
         }
     }
 
-    /// One step of instance `i`, with the notices it posted judged, the rendezvous it lists answered and the
-    /// requests it is owed paid.
-    fn turn(&mut self, i: usize) -> Result<(), EngineFailure> {
-        let at = self.instances[i].id;
+    /// `f`'s failure, naming instance `i`.
+    fn named<T>(
+        &mut self,
+        i: usize,
+        f: impl FnOnce(&mut Session) -> Result<T, EngineFailure>,
+    ) -> Result<T, EngineFailure> {
+        let (id, url) = (self.instances[i].id, self.instances[i].url.clone());
+        f(self).map_err(|e| EngineFailure(format!("instance {} at {url}: {}", id.0, e.0)))
+    }
+
+    /// Instance `i`'s inbox written, the person's stop asked, and its step sent.
+    fn send_step(&mut self, i: usize) -> Result<(), EngineFailure> {
         let me = &mut self.instances[i];
+        for d in std::mem::take(&mut me.inbox) {
+            match d {
+                Delivery::Route { record, stamp, due } => {
+                    me.process
+                        .qjs_route(record.as_bytes(), stamp.as_bytes(), due)?
+                }
+                Delivery::WorldGone(world) => me.process.qjs_world_gone(world.as_bytes())?,
+            }
+        }
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
         // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
         // result is printed as at any end, then the park document (qjs_park_next). Named residual. Not covered:
@@ -283,7 +337,14 @@ impl Session {
             me.process.qjs_request_park()?;
             me.parking = true;
         }
-        let step = me.process.qjs_step()?;
+        me.process.send_step()
+    }
+
+    /// The rest of instance `i`'s turn after its step answered `step`: the notices it posted judged, the
+    /// rendezvous it lists answered and the requests it is owed paid.
+    fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let me = &mut self.instances[i];
         // A real page's frontier rarely drains, so the surface is printed as it grows, on extension/bridge.js's
         // PARTIAL_MS cadence: an output cadence, which orders nothing the scheduler runs.
         if me.last_partial.elapsed() >= Duration::from_millis(750) {
@@ -365,7 +426,7 @@ impl Session {
                 // segment is a no-op (main.c's qjs_world_gone).
                 for (k, x) in self.instances.iter_mut().enumerate() {
                     if k != i && x.state != State::Done {
-                        x.process.qjs_world_gone(world.as_bytes())?;
+                        x.inbox.push(Delivery::WorldGone(world.clone()));
                     }
                 }
                 Ok(())
@@ -454,8 +515,11 @@ impl Session {
         let due = i64::try_from(due).expect("a due point on the cluster's line fits i64");
         let stamp = self.instances[i].stamp.clone();
         let x = &mut self.instances[t];
-        x.process
-            .qjs_route(record.as_bytes(), stamp.as_bytes(), due)?;
+        x.inbox.push(Delivery::Route {
+            record: record.to_owned(),
+            stamp: stamp.clone(),
+            due,
+        });
         if x.state == State::Stalled {
             x.state = State::Running;
         }
@@ -684,6 +748,7 @@ impl Session {
             state: State::Running,
             parking: false,
             last_partial: Instant::now(),
+            inbox: Vec::new(),
         });
         Ok(())
     }

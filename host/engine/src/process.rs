@@ -171,42 +171,50 @@ impl EngineProcess {
 
     /// The answer the process owes, after every `Output` before it, checked as input.
     fn answer(&mut self) -> Result<Event, EngineFailure> {
+        loop {
+            if let Some(e) = self.drain()? {
+                return Ok(e);
+            }
+            let ev = self
+                .peer
+                .as_mut()
+                .expect("a process that has not failed has its peer")
+                .next_event();
+            self.absorb(ev)?;
+        }
+    }
+
+    /// One pump event of this process's peer: its bytes buffered, or its channel's end, which fails it.
+    fn absorb(&mut self, ev: PeerEvent) -> Result<(), EngineFailure> {
+        match ev {
+            PeerEvent::Bytes(b) => {
+                self.frames.push(&b);
+                Ok(())
+            }
+            PeerEvent::Closed | PeerEvent::Ended(_) => {
+                let why = match self.frames.finish() {
+                    Ok(()) => "the engine process closed its channel".to_owned(),
+                    Err(e) => format!("the engine process closed its channel: {}", e.0),
+                };
+                if let PeerEvent::Ended(exit) = ev {
+                    let f = EngineFailure(format!("{why} (the engine process ended: {exit:?})"));
+                    drop(self.peer.take());
+                    self.spill.clear();
+                    self.broken = Some(f.clone());
+                    return Err(f);
+                }
+                Err(self.fail(why, END_GRACE))
+            }
+        }
+    }
+
+    /// The buffered frames, each checked as input: `Output` relayed and storage requests answered, until the
+    /// owed answer, which it answers; None once the buffer holds no whole frame.
+    fn drain(&mut self) -> Result<Option<Event>, EngineFailure> {
         let want = self
             .owed
             .expect("an answer is taken only while one is owed");
-        loop {
-            let frame = match self.frames.take() {
-                Some(f) => f,
-                None => {
-                    let ev = self
-                        .peer
-                        .as_mut()
-                        .expect("a process that has not failed has its peer")
-                        .next_event();
-                    match ev {
-                        PeerEvent::Bytes(b) => {
-                            self.frames.push(&b);
-                            continue;
-                        }
-                        PeerEvent::Closed | PeerEvent::Ended(_) => {
-                            let why = match self.frames.finish() {
-                                Ok(()) => "the engine process closed its channel".to_owned(),
-                                Err(e) => format!("the engine process closed its channel: {}", e.0),
-                            };
-                            if let PeerEvent::Ended(exit) = ev {
-                                let f = EngineFailure(format!(
-                                    "{why} (the engine process ended: {exit:?})"
-                                ));
-                                drop(self.peer.take());
-                                self.spill.clear();
-                                self.broken = Some(f.clone());
-                                return Err(f);
-                            }
-                            return Err(self.fail(why, END_GRACE));
-                        }
-                    }
-                }
-            };
+        while let Some(frame) = self.frames.take() {
             let event = frame
                 .map_err(|m| format!("the engine process sent a malformed frame: {}", m.0))
                 .and_then(|p| {
@@ -244,7 +252,7 @@ impl EngineProcess {
                             &peer.pids(),
                         ));
                     }
-                    return Ok(e);
+                    return Ok(Some(e));
                 }
                 Ok(e) => {
                     return Err(self.fail(
@@ -254,6 +262,7 @@ impl EngineProcess {
                 }
             }
         }
+        Ok(None)
     }
 
     fn send(&self, call: Call) {
@@ -347,6 +356,39 @@ impl EngineProcess {
         let room = room_share(&self.pump);
         let ceiling = self.ceiling;
         self.i32_call(Call::Step { room, ceiling })
+    }
+
+    /// qjs_step's call sent and its answer left owed, so the zone's driver can step several instances at once
+    /// and take each answer by `Pump::next_any` (`step_event`). No other call is made until it is answered.
+    pub fn send_step(&mut self) -> Result<(), EngineFailure> {
+        if let Some(f) = &self.broken {
+            return Err(f.clone());
+        }
+        if self.owed.is_some() {
+            self.answer()?;
+        }
+        let call = Call::Step {
+            room: room_share(&self.pump),
+            ceiling: self.ceiling,
+        };
+        self.owed = call.answer_type();
+        self.send(call);
+        Ok(())
+    }
+
+    /// One pump event of this process while a `send_step` is owed: the step's answer once it arrives, None while
+    /// it has not.
+    pub fn step_event(&mut self, ev: PeerEvent) -> Result<Option<i32>, EngineFailure> {
+        assert!(
+            self.owed == Some(AnswerType::I32),
+            "a pump event was taken as a step's answer while no step is owed"
+        );
+        self.absorb(ev)?;
+        match self.drain()? {
+            None => Ok(None),
+            Some(Event::I32(v)) => Ok(Some(v)),
+            Some(e) => unreachable!("drain checked the answer's type, and {e:?} is not I32"),
+        }
     }
 
     pub fn qjs_pending(&mut self) -> Result<Vec<u8>, EngineFailure> {
