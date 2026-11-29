@@ -2392,6 +2392,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         /* …and what this instance did with the records a peer sent it — see engine.h for why the pair travels
            together and why a host's routed count is not comparable to a page's handler invocations. */
         long routedDelivered = 0, routedRefused = 0, routedZeroDelivery = 0;
+        long parkFunded = 0, parkUnfunded = 0;   /* the park's member writes, by whether the sale's block funded them */
         /* …and whether the uncalled-code surface ran at all: solver/engine.h's orphan census. `_orphansAsked`
            tells "this bundle ships no uncalled code" from "no flow reached the end of its own work". A zero has
            two more readings: the walk found nothing, or the session is non-forking and returns at the ask's
@@ -2424,6 +2425,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         gate = engine_orphan_gate_census();
         orphanExits = engine_orphan_exits();
         orphanWalk = JS_OrphanWalkCost(JS_GetRuntime(ctx));
+        engine_park_fund_census(&parkFunded, &parkUnfunded);
         ancestry = world_ancestry_census();
         /* The orphan exits partition the asks: the memo, an empty walk, a take, and a walk that is still resting
            (`open`) or was freed before it ended (`abandoned`). Asserted here, where the terms are in one hand
@@ -2594,7 +2596,8 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"served\":%ld,\"heldPeak\":%ld,\"holdsMet\":%ld},"
                              "\"_firstFireWork\":%lld,\"_workRetired\":%lld,"
                              "\"_novelty\":%s,"
-                             "\"_quantum\":%s,\"_parkRecords\":%ld,\"_parkBytes\":%lld,\"_parkWhy\":\"%s\"}",
+                             "\"_quantum\":%s,\"_parkRecords\":%ld,\"_parkBytes\":%lld,\"_parkBlocksSpilled\":%ld,"
+                             "\"_parkFunded\":%ld,\"_parkUnfunded\":%ld,\"_parkWhy\":\"%s\"}",
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
@@ -2626,7 +2629,8 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      cuts.taken, cuts.unparked, cuts.shed, cuts.arms, cuts.served, cuts.held_peak, cuts.holds_met,
                      (long long)solve_first_fire_work(), (long long)engine_work_retired(),
                      JSON_BUF_PIECE,
-                     JSON_BUF_PIECE, cold_park_records(), (long long)cold_park_bytes(), engine_park_why());
+                     JSON_BUF_PIECE, cold_park_records(), (long long)cold_park_bytes(), cold_park_blocks_spilled(),
+                     parkFunded, parkUnfunded, engine_park_why());
         }
         json_buf_free(&scensus);
         json_buf_free(&layoutm);

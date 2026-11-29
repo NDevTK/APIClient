@@ -15545,6 +15545,27 @@ static void engine_sale_reserve_settle(void) {
     engine_sale_reserve_hold();
 }
 
+/* See engine.h. A park's member write runs where no sale can run, so the sale's block funds it as it funds a sale,
+   and the write's span sizes the next block. */
+static long g_park_funded, g_park_unfunded;
+int engine_park_fund_begin(void) {
+    const int funded = engine_sale_reserve_give();
+
+    if (funded) g_park_funded++; else g_park_unfunded++;
+    return funded;
+}
+
+void engine_park_fund_end(int funded) {
+    DCHECKF(funded == 0 || funded == 1, "a park's member write ended with the funding answer %d", funded);
+    engine_sale_reserve_size(funded);
+    engine_sale_reserve_settle();
+}
+
+void engine_park_fund_census(long *funded, long *unfunded) {
+    *funded = g_park_funded;
+    *unfunded = g_park_unfunded;
+}
+
 /* Each sale's outcome, one of four, so the four sum to `sold` (asserted at the sale): the member was written
    and its pick restores it (`restores`); the sale ran unfunded and wrote nothing; a part of the member has no
    writer (a gap, tallied by kind, once per sale per kind); or the member holds something its bytes cannot carry

@@ -49869,7 +49869,7 @@ static void *fg_grow(void *p, size_t n)
 {
     void *q = (realloc)(p, n);
     fg_refused(q);
-    CHECK(q != NULL, "flow graph: OOM growing a serialized graph's host storage");
+    CHECKF(q != NULL, "flow graph: OOM growing a serialized graph's host storage to %zu bytes", n);
     return q;
 }
 /* Room for element `n` of an array of `size`-byte elements whose capacity is `*cap`: the capacity doubles, so an

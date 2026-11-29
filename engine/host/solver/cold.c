@@ -390,9 +390,10 @@ static uint64_t park_fnv(uint64_t h, const char *s, size_t n) {
 
 /* The open block, made once per session. Plain malloc, never the reclaim edge: the session's park writes with its
    walk of the registry open.
-   Named residual. Not covered: a block or a sealed entry refused while the session's park writes. Next diff builds:
-   the park funded at the RAM floor by moves that change no record it writes (a stub's bytes and frozen segments to
-   the disk tier, the sale's block). Absence shows as: this CHECK on a session that parks at the RAM floor. */
+   Named residual. Not covered: an allocation the park makes at the RAM floor that the sale's block did not fund
+   (engine_park_fund_begin, `_parkUnfunded`). Next diff builds: a refused allocation inside the park answered by the
+   moves that change no record it writes (a stub's bytes and frozen segments to the disk tier). Absence shows as: an
+   OOM CHECK inside cold_park with `_parkUnfunded` above zero. */
 static char *park_block_new(void)
 {
     char *b = malloc(PARK_BLOCK_BYTES + 1);
@@ -3274,10 +3275,14 @@ static long park_restorable_count(void)
     for (int i = 0; (f = flow_at(i)) != NULL; i++) {
         ParkParts p;
 
+        int funded;
+
         if (f->standby_of) continue;
+        funded = engine_park_fund_begin();
         park_member_parts(f, &p);
         if (f->started && p.kinds.n == 0) n++;
         park_parts_free(&p);
+        engine_park_fund_end(funded);
     }
     g_park_dry = false;
     park_names_back(&saved);
@@ -3710,8 +3715,11 @@ void cold_park(void)
         }
     }
     for (i = 0; (f = flow_at(i)) != NULL; i++) {
+        const int funded = engine_park_fund_begin();
+
         if (park_flow_deep(f)) deep_written++;
         cold_park_flow(f);
+        engine_park_fund_end(funded);
     }
     park_twins_check();
     cold_parked(&after);

@@ -495,10 +495,16 @@ void engine_host_baseline(void);
 void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst parse, EngineArrival arrival);
 /* Request the RAM-to-disk park. The host sees the pressure; the engine takes it at the first slice that schedules
    flows (a collection owed or standing takes the steps before it, each a collector slice answering
-   ENGINE_STEP_YIELD), writes the park document (cold_park_json, published in the result) and answers
+   ENGINE_STEP_YIELD), writes the park document (read by main.c's qjs_park_next) and answers
    ENGINE_STEP_DONE, and the flows' memory goes with the instance the host then tears down. Nothing is dropped:
    the residue comes back through the same admission step it left by. Requires a live session (asserted). */
 void engine_request_park(void);
+/* One member's write in a park (cold.c), funded at the RAM floor as a sale is: `begin` gives the sale's block back
+   for the write and answers whether one was held, and `end`, handed that answer, takes the block again out of what
+   is left, sized by the write's span. `census` answers the writes each arm funded, lifetime. */
+int  engine_park_fund_begin(void);
+void engine_park_fund_end(int funded);
+void engine_park_fund_census(long *funded, long *unfunded);
 /* Sell the frontier's lowest-value flow as the RAM floor's reclaim does (engine_reclaim_tail), for an allocation
    made between steps: the host's result composition, which walks the frontier and so runs with the safepoint
    closed. The caller holds no position in the frontier. Returns 1 if a flow was sold, so the caller retries, and 0

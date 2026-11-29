@@ -55214,10 +55214,11 @@ int main(int argc, char **argv) {
         printf("@COLDPARK {\"records\":%ld,\"segs\":%ld,\"flows\":%ld,\"cands\":%ld,\"orphans\":%ld,"
                "\"worlds\":%ld,\"commits\":%ld,\"delivers\":%ld,\"counters\":%ld,\"scalars\":%ld,\"assumed\":%ld,"
                "\"restorable\":%ld,\"domBlocks\":%ld,\"domVals\":%ld,\"domBytes\":%ld,\"bytes\":%zu,"
-               "\"store\":\"%s\"}\n",
+               "\"blocksSpilled\":%ld,\"store\":\"%s\"}\n",
                cold_park_records(), g_cp.segs, g_cp.flows, g_cp.cands, g_cp.orphans, g_cp.worlds,
                g_cp.commits, g_cp.delivers, g_cp.counters, g_cp.scalars, g_cp.assumed, pc.restorable,
-               g_cp.dom_blocks, g_cp.dom_vals, g_cp.dom_bytes, cold_park_bytes(), park_to ? park_to : "-");
+               g_cp.dom_blocks, g_cp.dom_vals, g_cp.dom_bytes, cold_park_bytes(), cold_park_blocks_spilled(),
+               park_to ? park_to : "-");
     }
     if (cold_resume_path) {
         long met = 0, unmet = 0;
