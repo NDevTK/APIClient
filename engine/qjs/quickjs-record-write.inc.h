@@ -17,8 +17,8 @@
    the thing whose extent the document's bytes wrote — and a scalar is not a record, so there is nothing here
    to ask about. The missing piece is a mark on that STORE, not a wider predicate here, and widening this one
    to reach it would have to catch every builtin on the global to do it. */
-/* THE PROGRAM'S OWN WRITES TO A PUBLISHED RECORD, LATCHED PER MEMBER. A [[Set]] or a [[Delete]] by the page's code on
-   a member of a document record records the host's current unit (JSConcolicHooks.unit_seq) under a private name on the record,
+/* The program's own writes to a published record, latched per member. A [[Set]] or a [[Delete]] by the page's code
+   on a member of a document record records the host's current unit (JSConcolicHooks.unit_seq) under a private name on the record,
    so the latch is a property write the flow's delta captures like the member write it describes, and no
    reflection of the page sees it. A literal's own definition is not a [[Set]] and latches nothing: the served
    value is what the assumption is about. */

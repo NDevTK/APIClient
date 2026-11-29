@@ -52,15 +52,14 @@ static int dec_owed_take(uint32_t asked, int arm);   /* an owed arrival consumed
    `depth` is the segment's height in its chain, 1 at the bottom, and `jump` an ancestor chosen by Myers' skew-binary
    rule ("An applicative random-access stack", IPL 17(5), 1983; dec_seg_link), the bottom's own `jump` being
    itself, so dec_seg_find reaches the segment holding any slot in O(log depth) steps. `jump` is no reference: it
-   names an ancestor, which `base` keeps alive. `dig` is the decision state digest's fold (dec_digest) of every slot
-   from the bottom through this segment's last, written at the link, so a digest folds the head and not the path. */
+   names an ancestor, which `base` keeps alive. */
 typedef struct DecSeg {
     uint64_t *h;        /* the history hash through each slot; owns the block, with `k`, `r` and `e` inside it */
     uint32_t *k;        /* the asked question per slot — points into `h`'s allocation */
     uint32_t *r;        /* the root signature of each question's subject — points into `h`'s allocation */
     signed char *e;     /* the arms — points into `h`'s allocation, after the three word columns */
     int n, below, depth; struct DecSeg *base, *jump; int refcount; long park_id;
-    uint64_t dig;
+    uint64_t dig;       /* dec_digest's fold of every slot from the bottom through this segment's last (the link's) */
 } DecSeg;
 
 /* What one slot costs in the frozen chain and in the head, stated once so the census subtracts exactly what the

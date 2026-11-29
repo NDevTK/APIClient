@@ -27000,7 +27000,7 @@ typedef struct JSJsonStr {
        never produces and the derived value must carry NO example — §@H's rule that only a determined value
        becomes concrete, and the same answer the coerce-then-compute machine gives an exampleless argument. */
     uint8_t exampleless;
-    /* WHETHER THE ROOT'S VALUE WAS AN UNKNOWN: §25.5.4's result is undefined only where the root's settled value
+    /* Whether the root's value was an unknown: §25.5.4's result is undefined only where the root's settled value
        writes nothing, so with a concrete root every world this walk stands for completes with the root's own
        type, and only an unknown root leaves that open. */
     uint8_t root_open;
