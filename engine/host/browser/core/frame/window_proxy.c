@@ -244,6 +244,10 @@ typedef struct {
        window_proxy_navigate_to_peer). A document handle cannot say it: a load that replaces an unmaterialized
        initial about:blank keeps that Document's handle (navigable.c). Per flow, through proxy_of. */
     uint32_t active_document;
+    /* The Document this navigable was created presenting. A navigation mints its incoming Document's name from
+       the outgoing one's (solver/world.c's world_mint_doc), so the Documents it has presented are the names from
+       this one down to `doc`, each one segment longer (doc_replaced_here). Written once, at the mint. */
+    uint32_t first_doc;
     /* HTML §7.4.2.5 Aborting navigation's ongoing navigation, 0 for null, and the last navigation ID this navigable
        was given: an ID names a navigation among this navigable's own, which is the only comparison the standard
        makes with it. Per flow, through proxy_of, so two arms that each began a navigation keep their own. */
@@ -1322,6 +1326,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
        creates one from a target name with no element to be presented by. */
     p->container = JS_NULL;
     p->doc = doc;
+    p->first_doc = doc;
     p->creator = flow_running_creation();
     JS_SetOpaque(obj, p);
     /* After JS_SetOpaque, because live_nav_of_document reads the record off every row and asserts every row has
@@ -1468,6 +1473,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
     p->opened_by_page = p->is_auxiliary;
     p->container = JS_NULL;   /* §7.3.1.3's link is written by the create, exactly as it is for a local one */
     p->doc = doc;
+    p->first_doc = doc;
     p->creator = flow_running_creation();
     JS_SetOpaque(obj, p);
     /* The live-navigable table answers a peer document's navigable as it answers a hosted one's, per timeline
@@ -1497,7 +1503,8 @@ JSContext *window_proxy_realm_of_document(uint32_t doc)
 /* What that NULL means, as a partition (see the header). Same scan, same bare JS_GetOpaque, no ctx: it
    materializes and captures nothing, so it stands wherever the realm read above stands, including inside a
    DCHECK condition.
-   The realm read's NULL has four readings, and this names which one holds. §7.5.10 "Destroying documents"'
+   The realm read's NULL has five readings, and this names which one holds. A Document a navigation of this
+   timeline replaced has no navigable naming it, and doc_replaced_here tells it from a name no timeline opened. §7.5.10 "Destroying documents"'
    set-the-Document's-browsing-context-to-null step runs with window_proxy_set_destroyed nulling the navigable's
    realm, so a timeline that ran `window.close()` holds a navigable of that name with no active document. That is
    neither a name no timeline opened nor one this timeline navigated away from (a navigation replaces an active
@@ -1506,12 +1513,37 @@ JSContext *window_proxy_realm_of_document(uint32_t doc)
    The remote arm is not a fourth spelling of absent: a remote navigable is in this table (window_proxy_new_remote
    says why), so the scan finds one, and its realm is NULL because its Document is a peer's and no realm of this
    heap ever will be. */
+/* Whether a live navigable of this timeline presented `doc` before a navigation replaced it: `doc`'s name lies
+   strictly between the navigable's active Document's name and its first_doc's, on segment boundaries. */
+static bool doc_replaced_here(uint32_t doc)
+{
+    const char *want = world_doc_name(doc);
+    const size_t wl = strlen(want);
+
+    for (int i = 0; i < g_live_navs_n; i++) {
+        const ProxyData *p;
+        const char *cur, *first;
+        size_t fl;
+
+        if (nav_row_gone(g_live_navs[i])) continue;
+        p = JS_GetOpaque(g_live_navs[i], g_proxy_class);
+        if (p == NULL || !proxy_of_this_timeline(p)) continue;
+        cur = world_doc_name(p->doc);
+        first = world_doc_name(p->first_doc);
+        fl = strlen(first);
+        if (strlen(cur) > wl && !strncmp(cur, want, wl) && cur[wl] == '.' && fl <= wl && !strncmp(want, first, fl) &&
+            (want[fl] == '\0' || want[fl] == '.'))
+            return true;
+    }
+    return false;
+}
+
 WindowProxyDocumentState window_proxy_document_state(uint32_t doc)
 {
     JSValueConst proxy = live_nav_of_document(doc);
     const ProxyData *p;
 
-    if (JS_IsUndefined(proxy)) return WP_DOC_NO_NAVIGABLE;
+    if (JS_IsUndefined(proxy)) return doc_replaced_here(doc) ? WP_DOC_REPLACED : WP_DOC_NO_NAVIGABLE;
     p = JS_GetOpaque(proxy, g_proxy_class);
     DCHECK(p != NULL, "the document state of a navigable was asked for and the navigable answering it carries "
                       "no §7.2.3 record — live_nav_of_document asserts the same thing of every row it walks");
@@ -1557,7 +1589,7 @@ JSValue window_proxy_of_document(JSContext *ctx, uint32_t doc)
         realm = window_proxy_realm_of_document(doc);
         if (realm == NULL) {
 #if APICLIENT_DEV
-            /* Which of the five states, asked of the component that partitions it: two are the states answered
+            /* Which of the six states, asked of the component that partitions it: two are the states answered
                above and the other three are refused by the two tests above, so every arm here is a guard over a
                closed enumeration and names what moved. The state is read fresh beside the realm because the pair
                is where a disagreement is. */
@@ -1570,6 +1602,7 @@ JSValue window_proxy_of_document(JSContext *ctx, uint32_t doc)
                       "`world_doc_hosted` answered TRUE for — both statements are about one `doc` under one "
                       "applied delta, so the row's own `doc` and the world registry disagree");
                 break;
+            case WP_DOC_REPLACED:
             case WP_DOC_NO_NAVIGABLE:
                 DFAIL("the state scan found no navigable for a document the scan one screen up DID find one "
                       "for — two walks of one table under one applied delta cannot disagree unless something "
@@ -3965,7 +3998,7 @@ int window_proxy_record_member_of_document(JSContext *ctx, uint32_t doc, const c
        name. The other three states mean this agent holds the navigable, which is all the two members read. */
     switch (window_proxy_document_state(doc)) {
     case WP_DOC_ACTIVE: case WP_DOC_DESTROYED: case WP_DOC_INITIAL: break;
-    case WP_DOC_REMOTE: case WP_DOC_NO_NAVIGABLE: return 0;
+    case WP_DOC_REMOTE: case WP_DOC_REPLACED: case WP_DOC_NO_NAVIGABLE: return 0;
     }
     held = window_proxy_of_document(ctx, doc);
     /* Reachable only in release, so a guard rather than an assert: window_proxy_of_document DCHECKs a hosted

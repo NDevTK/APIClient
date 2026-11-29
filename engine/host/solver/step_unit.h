@@ -176,6 +176,10 @@
     /* earlier census can have filed it anywhere at all.                    */ \
     X(ROUTED_TARGET_DESTROYED,                                                    \
                           "routed-delivery-the-target-document-was-destroyed", ABOVE) \
+    /* a routed record whose target Document this timeline navigated away from: */ \
+    /* not fully active, so §8.1.7.1 makes its task unrunnable (flow_deliver) */   \
+    X(ROUTED_TARGET_REPLACED,                                                     \
+                          "routed-delivery-the-target-document-was-replaced", ABOVE) \
     /* a document joined to the agent, taken at this boundary (flow_join_take)   */ \
     X(DOCUMENT_JOIN,      "document-join", ABOVE)                                 \
     X(CROSS_AGENT_OP,     "cross-agent-operation", ABOVE)                         \

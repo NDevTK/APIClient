@@ -262,7 +262,10 @@ typedef enum {
     WP_DOC_INITIAL,
     /* the navigable's active document is a PEER's: no realm of this heap is it, now or ever */
     WP_DOC_REMOTE,
-    /* this timeline holds no navigable of that name at all — never opened here, or navigated away from */
+    /* a navigable of this timeline presented it and a navigation has since replaced it, so it is not fully
+       active (HTML §7.3.1 "Navigables"' active document; §8.1.7.1's runnable task) */
+    WP_DOC_REPLACED,
+    /* this timeline holds no navigable that is or was presenting it — never opened here */
     WP_DOC_NO_NAVIGABLE
 } WindowProxyDocumentState;
 

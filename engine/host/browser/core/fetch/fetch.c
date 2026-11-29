@@ -2343,6 +2343,7 @@ static JSContext *fetch_receiver_realm(JSContext *ctx, JSValueConst this_val)
         }
         return window_proxy_realm(ctx, nav);
     case WP_DOC_DESTROYED:
+    case WP_DOC_REPLACED:
     case WP_DOC_NO_NAVIGABLE:
         JS_ThrowTypeError(ctx, "Failed to execute 'fetch' on 'Window': the receiver's document is not active");
         return NULL;

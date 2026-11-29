@@ -3558,10 +3558,15 @@ static JSContext *doc_realm_at(uint32_t doc, const char *file, int line)
             DFAILF("the realm of a document a peer instance holds was asked for at %s:%d — callers must pass "
                    "`world_doc_hosted` first", file, line);
             break;
+        case WP_DOC_REPLACED:
+            DFAILF("a cross-agent operation or queued program named a document a navigation of this timeline "
+                   "replaced, asked at %s:%d — it is not fully active; answer the caller as HTML §8.1.7.1 answers "
+                   "its task (flow_deliver discards a routed post to one)", file, line);
+            break;
         case WP_DOC_NO_NAVIGABLE:
             DFAILF("a document name resolved to no navigable of this timeline, asked at %s:%d — no timeline here "
-                   "opened it, this timeline navigated away from it, or the caller is at host time with no owner "
-                   "named (engine_unload_document's residual)", file, line);
+                   "opened it, or the caller is at host time with no owner named (engine_unload_document's "
+                   "residual)", file, line);
             break;
         case WP_DOC_ACTIVE:
             DFAILF("the realm lookup answered NULL for a navigable whose record says its active document is "
@@ -4119,13 +4124,17 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
        `sum >= g_routed_delivered`; an end with no delivery would be slack masking a queued task that never ran.
        It is counted in `g_routed_refused`, as above, and makes `_routedZeroDelivery` nonzero for a correct
        reason when every receiving timeline destroyed the Document; this step unit is the discriminator. */
-    if (window_proxy_document_state(doc_id) == WP_DOC_DESTROYED) {
+    /* A Document a navigation of this timeline replaced is not fully active either, so the same step holds: its
+       navigable presents another Document, and the record is consumed with no task queued. */
+    const WindowProxyDocumentState target = window_proxy_document_state(doc_id);
+
+    if (target == WP_DOC_DESTROYED || target == WP_DOC_REPLACED) {
         /* The state read and the realm read must agree; doc_realm_at's WP_DOC_ACTIVE arm asserts the other
            direction. Both are this codebase's own values off one record in one applied delta, and neither read
            takes a ctx or captures anything. A failure would discard a message that had a Document to fire at. */
         DCHECK(window_proxy_realm_of_document(doc_id) == NULL,
-               "a navigable whose record says this timeline destroyed its active Document still answered with a "
-               "realm — the two reads walk one table in one applied delta");
+               "a Document this timeline destroyed or navigated away from still answered with a realm — the two "
+               "reads walk one table in one applied delta");
         g_routed_refused++;
         /* The record is not marked admitted: no timeline heard it, and `_routedZeroDelivery` says so. */
         free(dup);
@@ -4134,7 +4143,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
         JS_FreeValue(ctx, rv);
         JS_FreeValue(ctx, ov);
         JS_FreeValue(ctx, entry);
-        return STEP_UNIT_ROUTED_TARGET_DESTROYED;
+        return target == WP_DOC_DESTROYED ? STEP_UNIT_ROUTED_TARGET_DESTROYED : STEP_UNIT_ROUTED_TARGET_REPLACED;
     }
     rctx = doc_realm(doc_id);
     /* The sending document is the head of the world vector: a world is minted by a flow of exactly one
