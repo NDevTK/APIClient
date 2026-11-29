@@ -653,6 +653,30 @@ uint32_t pending_entry_ordinal(JSValueConst reg, int i)
     return (uint32_t)k;
 }
 
+JSValue pending_arrival_example(JSValueConst reg, uint32_t entry, JSValue example)
+{
+    int n = pend_len(reg);
+
+    for (int i = 0; i < n; i++) {
+        JSValue e, held;
+
+        if (pending_entry_ordinal(reg, i) != entry) continue;
+        e = pending_entry(reg, i);
+        held = pending_get(e, PEND_ARRIVAL_EXAMPLE);
+        if (JS_IsUndefined(held)) {
+            if (!JS_IsUndefined(example)) pending_set(e, PEND_ARRIVAL_EXAMPLE, JS_DupValue(pend_ctx(), example));
+        } else {
+            JS_FreeValue(pend_ctx(), example);
+            example = held;
+        }
+        JS_FreeValue(pend_ctx(), e);
+        return example;
+    }
+    DFAILF("the arrival of entry %u was asked its example of a register that does not hold the entry — both "
+           "races name an entry the register's own selectors chose", (unsigned)entry);
+    return example;
+}
+
 uint32_t pending_next_arrival(JSValueConst reg, int64_t *due)
 {
     int n = pend_len(reg), i = pending_next_deliverable(reg);

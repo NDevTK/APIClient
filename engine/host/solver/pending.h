@@ -487,7 +487,10 @@ int pending_driven_compose(int kind, int path_driven);
     X(DUE,        "due",       PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))                \
     /* the event loop's moment at the ask of an answer given a due point (engine_reply_owe), which its \
        arrival cannot precede; JS_UNDEFINED for every other entry                        */ \
-    X(ASKED_AT,   "askedAt",   PEND_SHARE,  JS_UNDEFINED)
+    X(ASKED_AT,   "askedAt",   PEND_SHARE,  JS_UNDEFINED)                              \
+    /* the example this path first gave the arrival of this entry's answer (pending_arrival_example); \
+       JS_UNDEFINED until a deadline race asks about it                                   */ \
+    X(ARRIVAL_EXAMPLE, "arrivalExample", PEND_SHARE, JS_UNDEFINED)
 
 enum {
 #define PEND_ENUM(id, name, copy, dflt) PEND_##id,
@@ -845,6 +848,10 @@ int pending_due_owed(JSValueConst reg, int64_t now);
 uint32_t pending_next_arrival(JSValueConst reg, int64_t *due);
 /* The PEND_ENTRY ordinal of entry `i`, which exists. */
 uint32_t pending_entry_ordinal(JSValueConst reg, int i);
+/* The example of the arrival of the answer to the entry named `entry`, which the register holds: the one this
+   path first gave it (PEND_ARRIVAL_EXAMPLE), else `example`, which the entry then holds. The arrival is one moment,
+   so every race asked about it on the path reads one example. `example` is consumed; the result is owned. */
+JSValue pending_arrival_example(JSValueConst reg, uint32_t entry, JSValue example);
 
 /* Set a field. `v` is consumed. `pending_set_int` is the same for the numeric ones.
    IT REFUSES ONE WRITE: `PEND_HAVE_VALUE` on a SYNCHRONOUS request. See `pending_answer_rendezvous` below — this

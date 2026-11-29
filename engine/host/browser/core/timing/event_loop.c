@@ -496,7 +496,8 @@ static const char EL_ARRIVAL[] = "HTML §8.1.7.3 Processing model: the arrival o
    `name` (its source's EventLoopDeadlineName), not by `when`: the moment comes off the work clock, so a
    re-execution whose delivery changed the work before the timer was armed asks the same race at another moment,
    and the key must name the race for the record to answer it. A second ask of one pair on a path is decided by
-   the first. `example` (consumed) is the arrival's example, JS_UNDEFINED for none. */
+   the first. `example` (consumed) is the example this ask computes for the arrival, JS_UNDEFINED for none; the
+   arrival holds the first one its path computed (pending_arrival_example), since it is one moment. */
 static int el_deadline_before_arrival_of(JSContext *ctx, JSValueConst when, const char *name, uint32_t entry,
                                          JSValue example)
 {
@@ -507,6 +508,7 @@ static int el_deadline_before_arrival_of(JSContext *ctx, JSValueConst when, cons
     DCHECK(entry != 0, "a deadline was raced against the arrival of no register entry — the entry names it");
     snprintf(src, sizeof src, "%s, entry %u", EL_ARRIVAL, (unsigned)entry);
     snprintf(shape, sizeof shape, "{%s}", src);   /* a source's shape is its provenance in braces */
+    example = pending_arrival_example(flow_running()->pending, entry, example);
     arrival = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER, example);
     DCHECK(name != NULL && name[0] != '\0',
            "a deadline was raced against an arrival with no name — the name is the race's key, and its moment "
