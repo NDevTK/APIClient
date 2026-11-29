@@ -1719,14 +1719,17 @@ static char *gates_json(void) {
 }
 
 /* One decided truth of the fired path as a forced arm of its recipe: a question it forked at (a slot of its
-   vector) that no example answered, over a subject no delivered source roots. */
+   vector, looked up in `asked`) that no example answered, over a subject no delivered source roots. */
+typedef struct { Recipe *r; DecideAsked *asked; } FiredAnswers;
 static void fired_answer(const char *key, int truth, int seen, void *ud)
 {
+    const FiredAnswers *fa = ud;
     uint32_t roots;
 
-    if (seen || !decide_running_asked(key, &roots) || concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_NONE)
+    if (seen || !decide_asked_in(fa->asked, key, &roots) ||
+        concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_NONE)
         return;
-    recipe_add_answer(ud, key, truth);
+    recipe_add_answer(fa->r, key, truth);
 }
 
 /* One environment value the fired path read, as its recipe's `E` entry. */
@@ -1748,7 +1751,12 @@ static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
     called = chain_take(f, &chain, &doc);
     for (int i = 0; i < called; i++) recipe_add_drive(r, chain[i], world_doc_seed_path(doc[i]));
     free(chain); free(doc);
-    concolic_truths_each(fired_answer, r);
+    {
+        FiredAnswers fa = { r, decide_running_asked_index() };
+
+        concolic_truths_each(fired_answer, &fa);
+        decide_asked_free(fa.asked);
+    }
     trail_replies(ctx, f, r);
     env_record_each_read(fired_env, r);
 }

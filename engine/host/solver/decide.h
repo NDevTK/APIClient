@@ -619,9 +619,15 @@ int         decide_blob_answers_only(const void *blob);
 int         decide_answers_unmet(void);
 /* How many recipe answers the parked decision state `blob` carries. */
 int         decide_blob_answers(const void *blob);
-/* Whether the running flow's vector holds a slot answering the question `key`, and that slot's subject root
-   signature (concolic_root_sig) through `roots`. */
-int         decide_running_asked(const char *key, uint32_t *roots);
+/* The running flow's vector as a set of the questions its slots answer, each with the root signature
+   (concolic_root_sig) of its lowest slot's subject: built in one pass over the vector, so a caller asking about
+   every truth of the path pays for the path once. Owned by the caller (decide_asked_free); it reads nothing
+   live, so it may outlive a switch. */
+typedef struct DecideAsked DecideAsked;
+DecideAsked *decide_running_asked_index(void);
+/* Whether `ix` holds a slot answering the question `key`, and that slot's root signature through `roots`. */
+int         decide_asked_in(const DecideAsked *ix, const char *key, uint32_t *roots);
+void        decide_asked_free(DecideAsked *ix);
 /* A parked flow's decision state beyond its chain: its cursor, the mint history it stands at (decide_history_name)
    and the arrival slots it owes, borrowed (cold.c's 'x' record writes them). decide_blob_at is the same-build
    rebuild of that state over `seg`, the owed slots copied; it asserts the cursor within the chain and each owed

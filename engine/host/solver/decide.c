@@ -46,18 +46,24 @@ static int dec_owed_take(uint32_t asked, int arm);   /* an owed arrival consumed
    address, and the park document carries text; a hash can fail to catch a mismatch but never invent one.
    `r` is whose value each question was over (concolic_root_sig): a replaying candidate consumes, without asking,
    a slot over a source it delivers, because running the real predicate on the delivered bytes asked nothing.
-   One allocation holds the three columns, `k` first (so malloc's alignment is the uint32 arrays'), `r`, then `e`,
-   so a fork costs one allocation; neither is freed separately, and dec_seg_unref frees `s->k`. */
+   `h` is the history name's hash through each slot (dec_hist_fold), so decide_history_name reads one slot rather
+   than folding the path. One allocation holds the four columns, `h` first (so malloc's alignment is the uint64
+   array's), then `k`, `r` and `e`, so a fork costs one allocation; dec_seg_unref frees `s->h` only.
+   `depth` is the segment's height in its chain, 1 at the bottom, and `jump` an ancestor chosen by Myers' skew-binary
+   rule ("An applicative random-access stack", IPL 17(5), 1983; dec_seg_link), the bottom's own `jump` being
+   itself, so dec_seg_find reaches the segment holding any slot in O(log depth) steps. `jump` is no reference: it
+   names an ancestor, which `base` keeps alive. */
 typedef struct DecSeg {
-    uint32_t *k;        /* the asked question per slot; owns the block, with `r` and `e` inside it */
-    uint32_t *r;        /* the root signature of each question's subject — points into `k`'s allocation */
-    signed char *e;     /* the arms — points into `k`'s allocation at offset 2*n*sizeof(uint32_t) */
-    int n, below; struct DecSeg *base; int refcount; long park_id;
+    uint64_t *h;        /* the history hash through each slot; owns the block, with `k`, `r` and `e` inside it */
+    uint32_t *k;        /* the asked question per slot — points into `h`'s allocation */
+    uint32_t *r;        /* the root signature of each question's subject — points into `h`'s allocation */
+    signed char *e;     /* the arms — points into `h`'s allocation, after the three word columns */
+    int n, below, depth; struct DecSeg *base, *jump; int refcount; long park_id;
 } DecSeg;
 
 /* What one slot costs in the frozen chain and in the head, stated once so the census subtracts exactly what the
    allocation added. */
-#define DEC_SLOT_BYTES (2u * sizeof(uint32_t) + 1u)
+#define DEC_SLOT_BYTES (sizeof(uint64_t) + 2u * sizeof(uint32_t) + 1u)
 
 static DecSeg *g_dec_base = NULL;   /* the frozen prefix the running flow stands on (NULL = it has none) */
 static int g_dec_below = 0;         /* slots in that chain — the head's index origin */
@@ -67,6 +73,7 @@ static int g_dec_below = 0;         /* slots in that chain — the head's index 
 static signed char *g_dec = NULL; static int g_dec_n = 0, g_dec_cap = 0;   /* the head: this flow's own */
 static uint32_t *g_dec_k = NULL;   /* …and which question each of its slots answers */
 static uint32_t *g_dec_r = NULL;   /* …and whose value each question was over (concolic_root_sig) */
+static uint64_t *g_dec_h = NULL;   /* …and the history hash through each of its slots (dec_hist_fold) */
 static int g_c = 0;
 /* The names this timeline has minted at its current history (decide_history_name): `g_mints` of them, counted
    since the history was `g_mint_h`. Per flow, so it rides every blob a flow's decision state does. */
@@ -189,6 +196,8 @@ static void dec_ensure(int n) {
                    "recorded is an arm a replay cannot check itself against");
     g_dec_r = reclaim_realloc(g_dec_r, (size_t)nc * sizeof *g_dec_r);
     CHECK(g_dec_r, "decide: OOM growing the decision vector's root signatures");
+    g_dec_h = reclaim_realloc(g_dec_h, (size_t)nc * sizeof *g_dec_h);
+    CHECK(g_dec_h, "decide: OOM growing the decision vector's history hashes");
     g_dec_cap = nc;
 }
 
@@ -240,6 +249,15 @@ static uint32_t dec_arrival_hash(const char *why, const void *what, size_t n) {
 static int dec_key_is_site(uint32_t asked) { return (asked & DEC_KEY_SITE) != 0; }
 static int dec_key_is_arrival(uint32_t asked) { return (asked & (DEC_KEY_SITE | DEC_KEY_ARRIVAL)) == DEC_KEY_ARRIVAL; }
 
+/* The history name's hash (decide_history_name) of an empty history, and the hash after one more slot: FNV-1a over
+   each program slot's question and arm. An arrival slot leaves it as it was (decide_history_name says why). */
+#define DEC_HIST_SEED 1469598103934665603ULL
+static uint64_t dec_hist_fold(uint64_t h, uint32_t asked, signed char arm) {
+    if (dec_key_is_arrival(asked)) return h;
+    h = (h ^ asked) * 1099511628211ULL;
+    return (h ^ (uint8_t)arm) * 1099511628211ULL;
+}
+
 /* The frozen chain's own census, counted at the two points a segment's lifetime begins and ends so the pair
    cannot drift from the thing it counts. */
 static long g_dec_seg_live, g_dec_seg_entries_live, g_dec_seg_bytes_live;
@@ -253,8 +271,8 @@ static void dec_seg_unref(DecSeg *s) {
         /* The census's end point, matching the increments at construction, so the count is of live segments. */
         g_dec_seg_live--; g_dec_seg_entries_live -= s->n;
         g_dec_seg_bytes_live -= (long)sizeof *s + (long)((size_t)s->n * DEC_SLOT_BYTES);
-        /* One free for the one block: `e` points inside `k`'s allocation (see the struct). */
-        free(s->k); free(s);
+        /* One free for the one block: `k`, `r` and `e` point inside `h`'s allocation (see the struct). */
+        free(s->h); free(s);
         s = base;
     }
 }
@@ -284,22 +302,34 @@ static void dec_clear(void) {
 
 static int dec_total(void) { return g_dec_below + g_dec_n; }
 
-/* The arm recorded at whole-vector index `k`, with the question that produced it through `asked` and its
-   subject's root signature through `roots`, in one walk so the columns cannot land on different slots. The head is read first, because a sibling resumes with its
-   cursor at the branch it was forked over and replays the topmost slot. A cold-resumed flow starts at cursor 0
-   and descends the whole chain for each read, O(depth^2) for a path of depth D: nothing is dropped, and the root
-   fix is to index the chain once at decide_resume for the one running flow, never per parked flow.
-   Both asserts are CHECKs because the subscript is compiled into every build, and on wasm an out-of-range load
+/* The frozen segment holding whole-vector slot `k`, which is below the head: the nearest segment from the top whose
+   `below` is at most `k`. `below` falls toward the bottom, so every segment between one and its `jump` holds a slot
+   above `k` when the `jump` does, and the walk takes the `jump` then; Myers' rule bounds the steps by O(log depth).
+   The bottom segment has `below == 0` (dec_seg_link) and so ends every walk. */
+static const DecSeg *dec_seg_find(int k) {
+    const DecSeg *s = g_dec_base;
+    long steps = 0;
+
+    CHECK(k >= 0 && k < g_dec_below && s != NULL,
+          "engine: a frozen decision was looked for outside the frozen chain — the slot read below is in every "
+          "build, and on wasm an out-of-range load returns a value instead of trapping");
+    while (k < s->below) {
+        s = s->jump->below > k ? s->jump : s->base;
+        steps++;
+    }
+    BOOK_COUNT(BOOK_DEC_READ, steps);
+    return s;
+}
+
+/* The arm recorded at whole-vector index `k`, with the question that produced it through `asked` and its subject's
+   root signature through `roots`, read from one slot so the columns cannot land on different ones. The head is
+   read first, because a sibling resumes with its cursor at the branch it was forked over and replays the topmost
+   slot. The range is a CHECK because the subscript is compiled into every build, and on wasm an out-of-range load
    returns a value rather than trapping; dec_replay would then compare a garbage `asked` against the branch's
-   question, and either truncate real recorded arms as a divergence or take an arm nothing recorded. The second is
-   CHECK_FAIL because falling out leaves `*asked` unwritten, an uninitialised automatic in dec_replay, and a
-   default would make "no slot answered" read as "the slot answered question 0". It is unreachable once the first
-   holds: the bottom segment has `below == 0` (dec_seg_arm with a NULL base, or the first dec_freeze off a cleared
-   head) and dec_leave_path's replacement keeps `ns->below = s->below`, so reaching it means the chain's offsets
-   and the head's origin disagree. */
+   question, and either truncate real recorded arms as a divergence or take an arm nothing recorded. */
 static int dec_at(int k, uint32_t *asked, uint32_t *roots) {
     const DecSeg *s;
-    long steps;
+
     CHECK(k >= 0 && k < dec_total(),
           "engine: a decision was read outside the vector — a branch would take an arm this flow never "
           "recorded. The subscript below is in every build, so this index is dereferenced in release too, and "
@@ -309,15 +339,37 @@ static int dec_at(int k, uint32_t *asked, uint32_t *roots) {
         *asked = g_dec_k[k - g_dec_below]; *roots = g_dec_r[k - g_dec_below];
         return g_dec[k - g_dec_below];
     }
-    for (s = g_dec_base, steps = 0; s; s = s->base, steps++)
-        if (k >= s->below) {
-            BOOK_COUNT(BOOK_DEC_READ, steps);
-            *asked = s->k[k - s->below]; *roots = s->r[k - s->below]; return s->e[k - s->below];
-        }
-    CHECK_FAIL("engine: a decision index below the head was not in any frozen segment — the chain's `below` "
-               "offsets and the head's origin disagree, so the vector has a hole in it. Returning from here "
-               "leaves the caller's `asked` UNWRITTEN, so the replay would compare the branch's question "
-               "against an uninitialised automatic and take whichever arm that comparison fell out on");
+    s = dec_seg_find(k);
+    *asked = s->k[k - s->below]; *roots = s->r[k - s->below];
+    return s->e[k - s->below];
+}
+
+/* The history hash of the running flow's slots [0, k), the state decide_history_name folds from. */
+static uint64_t dec_hist_below(int k) {
+    const DecSeg *s;
+
+    DCHECK(k >= 0 && k <= dec_total(), "a history hash was asked past the end of the decision vector");
+    if (k == 0) return DEC_HIST_SEED;
+    if (k - 1 >= g_dec_below) return g_dec_h[k - 1 - g_dec_below];
+    s = dec_seg_find(k - 1);
+    return s->h[k - 1 - s->below];
+}
+
+/* The history hash through the last slot of `base`'s chain: what a segment built over it folds its first slot
+   onto. */
+static uint64_t dec_seg_hist_top(const DecSeg *base) { return base ? base->h[base->n - 1] : DEC_HIST_SEED; }
+
+/* Stand `s` over `base`: its origin, its height and its `jump` (Myers' rule: the parent's jump's jump when the
+   parent's jump spans as far as the jump below it does, else the parent). Every construction site links here. */
+static void dec_seg_link(DecSeg *s, DecSeg *base) {
+    s->base = base;
+    s->below = base ? base->below + base->n : 0;
+    s->depth = base ? base->depth + 1 : 1;
+    if (!base) s->jump = s;
+    else if (base->depth - base->jump->depth == base->jump->depth - base->jump->jump->depth) s->jump = base->jump->jump;
+    else s->jump = base;
+    DCHECK(s->jump->depth <= s->depth && (s->jump == s) == (base == NULL),
+           "a decision segment's jump names no ancestor of it");
 }
 
 /* Append one decision to the head with the question it answers and its subject's root signature (0 for a
@@ -335,14 +387,16 @@ static void dec_append(int arm, uint32_t asked, uint32_t roots) {
            "would agree with every other unkeyed one and a resumed flow diverging there would consume another "
            "branch's arm, counted as a replay hit with dec_leave_path never reached");
     dec_ensure(g_dec_n + 1);
+    g_dec_h[g_dec_n] = dec_hist_fold(g_dec_n ? g_dec_h[g_dec_n - 1] : dec_seg_hist_top(g_dec_base), asked,
+                                     (signed char)arm);
     g_dec_k[g_dec_n] = asked;
     g_dec_r[g_dec_n] = roots;
     g_dec[g_dec_n++] = (signed char)arm;
 }
 
-/* An empty segment of `n` slots, counted into the census, with both columns in one block: the one speller of the
-   layout for its three construction sites (a freeze, a sibling's arm, the cold tier's rebuild). The caller fills
-   `k` and `e` and sets `below`, `base` and `refcount`. */
+/* An empty segment of `n` slots, counted into the census, with its columns in one block: the one speller of the
+   layout for its four construction sites (a freeze, a cut, a sibling's arm, the cold tier's rebuild). The caller
+   fills the columns, links it (dec_seg_link) and sets `refcount`. */
 static DecSeg *dec_seg_alloc(int n) {
     DecSeg *s;
 
@@ -351,10 +405,11 @@ static DecSeg *dec_seg_alloc(int n) {
                   "replay its path one decision short");
     s = reclaim_malloc(sizeof *s);
     CHECK(s, "decide: OOM allocating a decision segment");
-    s->k = reclaim_malloc((size_t)n * DEC_SLOT_BYTES);
-    CHECK(s->k, "decide: OOM allocating a decision segment's slots");
-    /* `r` and `e` live inside `k`'s block, after the uint32 column, so `k` carries malloc's alignment;
-       dec_seg_unref frees `s->k` only. */
+    s->h = reclaim_malloc((size_t)n * DEC_SLOT_BYTES);
+    CHECK(s->h, "decide: OOM allocating a decision segment's slots");
+    /* `k`, `r` and `e` live inside `h`'s block, after the uint64 column, so `h` carries malloc's alignment;
+       dec_seg_unref frees `s->h` only. */
+    s->k = (uint32_t *)(s->h + n);
     s->r = s->k + n;
     s->e = (signed char *)(s->r + n);
     s->n = n;
@@ -414,18 +469,14 @@ static void dec_cut_at_cursor(void) {
         dec_seg_unref(old);
         return;
     }
-    for (s = old; s; s = s->base)
-        if (g_c - 1 >= s->below) break;
-    DCHECK(s != NULL,
-           "the slot below the divergence is in no frozen segment — the chain's `below` offsets and the head's "
-           "origin disagree, so the vector this flow is being truncated to has a hole in it");
+    s = (DecSeg *)dec_seg_find(g_c - 1);   /* a segment of the chain this flow holds; it stays alive below */
     n = g_c - s->below;                  /* s's own surviving slots; everything under s survives by pointer */
     ns = dec_seg_alloc(n);
     memcpy(ns->e, s->e, (size_t)n);
     memcpy(ns->k, s->k, (size_t)n * sizeof *ns->k);
     memcpy(ns->r, s->r, (size_t)n * sizeof *ns->r);
-    ns->below = s->below;
-    ns->base = s->base;
+    memcpy(ns->h, s->h, (size_t)n * sizeof *ns->h);
+    dec_seg_link(ns, s->base);
     ns->refcount = 1;                    /* the running flow's, and nobody else's: this prefix is new */
     /* Taken before the release, which may free `s` and cascade into the segment this one is based on. */
     if (ns->base) ns->base->refcount++;
@@ -449,7 +500,10 @@ static DecSeg *dec_freeze(void) {
     memcpy(s->e, g_dec, (size_t)g_dec_n);
     memcpy(s->k, g_dec_k, (size_t)g_dec_n * sizeof *g_dec_k);
     memcpy(s->r, g_dec_r, (size_t)g_dec_n * sizeof *g_dec_r);
-    s->below = g_dec_below; s->base = g_dec_base; s->refcount = 2;   /* running flow + caller */
+    memcpy(s->h, g_dec_h, (size_t)g_dec_n * sizeof *g_dec_h);
+    dec_seg_link(s, g_dec_base);
+    DCHECK(s->below == g_dec_below, "the head's origin is not the top of the chain it stands on");
+    s->refcount = 2;   /* running flow + caller */
     g_dec_base = s; g_dec_below = s->below + s->n; g_dec_n = 0;
     return s;
 }
@@ -468,8 +522,9 @@ static DecSeg *dec_seg_arm(DecSeg *base, int arm, uint32_t asked, uint32_t roots
     s->e[0] = (signed char)arm;
     s->k[0] = asked;
     s->r[0] = roots;
-    s->below = base ? base->below + base->n : 0;
-    s->base = base; s->refcount = 1;   /* the fork blob's, and nobody else's until the sibling resumes */
+    s->h[0] = dec_hist_fold(dec_seg_hist_top(base), asked, (signed char)arm);
+    dec_seg_link(s, base);
+    s->refcount = 1;   /* the fork blob's, and nobody else's until the sibling resumes */
     return s;
 }
 
@@ -512,6 +567,7 @@ void decide_free(void) {
     free(g_dec); g_dec = NULL;
     free(g_dec_k); g_dec_k = NULL;
     free(g_dec_r); g_dec_r = NULL;
+    free(g_dec_h); g_dec_h = NULL;
     g_dec_cap = 0;   /* one capacity for the head buffers: dec_ensure grows them together */
     for (i = 0; i < DECIDE_FORK_KEYS; i++) {
         free(g_fork_keys[i].key);
@@ -1117,8 +1173,8 @@ void *decide_seg_new(void *base, const signed char *arms, const uint32_t *keys, 
     memcpy(s->e, arms, (size_t)n);
     memcpy(s->k, keys, (size_t)n * sizeof *keys);
     memcpy(s->r, roots, (size_t)n * sizeof *roots);
-    s->below = b ? b->below + b->n : 0;
-    s->base = b;
+    for (int i = 0; i < n; i++) s->h[i] = dec_hist_fold(i ? s->h[i - 1] : dec_seg_hist_top(b), keys[i], arms[i]);
+    dec_seg_link(s, b);
     /* One reference for the base link, as a freeze transfers one, and one for the rebuilder, which holds every
        segment it made until the whole park is decoded, because a segment's users are decoded after it. */
     if (b) b->refcount++;
@@ -1245,20 +1301,54 @@ int decide_answers_unmet(void) {
     return n;
 }
 
-int decide_running_asked(const char *key, uint32_t *roots) {
-    uint32_t h = dec_key_hash(key), k, r;
+/* An open-addressed table of question hashes (decide.h's DecideAsked); `cap` is a power of two at least twice
+   the slots, and a 0 hash is an empty cell because no slot is written with question 0 (dec_append). */
+struct DecideAsked { uint32_t *k, *r; uint32_t cap; };
 
+/* Insert or overwrite: the walk below visits slots from the top down, so the last write is the lowest slot's. */
+static void dec_asked_put(DecideAsked *ix, uint32_t k, uint32_t r) {
+    uint32_t m = ix->cap - 1, i = (k * 2654435761u) & m;
+
+    while (ix->k[i] && ix->k[i] != k) i = (i + 1) & m;
+    ix->k[i] = k;
+    ix->r[i] = r;
+}
+
+DecideAsked *decide_running_asked_index(void) {
+    DecideAsked *ix;
+    uint32_t cap = 16;
     BookSpan span;
 
-    DCHECK(g_running, "the running flow's vector was searched with no flow's decision state loaded");
+    DCHECK(g_running, "the running flow's vector was indexed with no flow's decision state loaded");
+    while (cap < 2u * (uint32_t)dec_total()) cap *= 2;
+    ix = reclaim_malloc(sizeof *ix);
+    CHECK(ix, "decide: OOM indexing a flow's asked questions");
+    ix->cap = cap;
+    ix->k = reclaim_calloc(cap, sizeof *ix->k);
+    ix->r = reclaim_calloc(cap, sizeof *ix->r);
+    CHECK(ix->k && ix->r, "decide: OOM indexing a flow's asked questions");
     BOOK_BEGIN(&span, BOOK_DEC_SCAN);
-    for (int i = 0, t = dec_total(); i < t; i++) {
-        BOOK_UNITS(&span, 1);
-        (void)dec_at(i, &k, &r);
-        if (k == h) { *roots = r; BOOK_END(&span); return 1; }
-    }
+    BOOK_UNITS(&span, dec_total());
+    for (int i = g_dec_n - 1; i >= 0; i--) dec_asked_put(ix, g_dec_k[i], g_dec_r[i]);
+    for (const DecSeg *s = g_dec_base; s; s = s->base)
+        for (int i = s->n - 1; i >= 0; i--) dec_asked_put(ix, s->k[i], s->r[i]);
     BOOK_END(&span);
+    return ix;
+}
+
+int decide_asked_in(const DecideAsked *ix, const char *key, uint32_t *roots) {
+    uint32_t h = dec_key_hash(key), m, i;
+
+    DCHECK(ix != NULL, "an asked question was looked up in no index");
+    m = ix->cap - 1;
+    for (i = (h * 2654435761u) & m; ix->k[i]; i = (i + 1) & m)
+        if (ix->k[i] == h) { *roots = ix->r[i]; return 1; }
     return 0;
+}
+
+void decide_asked_free(DecideAsked *ix) {
+    if (!ix) return;
+    free(ix->k); free(ix->r); free(ix);
 }
 
 void decide_blob_state(const void *blob, int *cursor, uint64_t *mint_h, int *mints, const int **owed, int *owed_n) {
@@ -1422,41 +1512,20 @@ int decide_blob_cursor(const void *blob) {
     return b->c;
 }
 
-/* See decide.h. FNV-1a over each consumed question slot and its arm, bottom of the chain first; a replay consumes
-   the same slots in the same order, so it hashes to the same value. An arrival slot is skipped: a delivery lands
-   between two of the program's own slots wherever its sender's timing put it, so a creation made before it in one
-   session is made after it in a replay, and the name would move with it. The count is per history, not per
-   cursor, for the same reason: an arrival moves the cursor and leaves the history as it was. */
+/* See decide.h. FNV-1a over each consumed question slot and its arm, bottom of the chain first (dec_hist_fold),
+   which each slot holds through itself, so the name is one slot's read; a replay consumes the same slots in the
+   same order, so it hashes to the same value. An arrival slot is skipped: a delivery lands between two of the
+   program's own slots wherever its sender's timing put it, so a creation made before it in one session is made
+   after it in a replay, and the name would move with it. The count is per history, not per cursor, for the same
+   reason: an arrival moves the cursor and leaves the history as it was. */
 void decide_history_name(uint64_t *identity, int *ordinal) {
-    const DecSeg *s, **segs = NULL;
-    uint64_t h = 1469598103934665603ULL;
-    int n_segs = 0, cap = 0, i, k;
+    uint64_t h;
     BookSpan span;
 
     DCHECK(g_running, "a name was minted from a timeline's history while no flow's decision state was loaded");
     DCHECK(identity != NULL && ordinal != NULL, "a history name was asked with nowhere to put it");
     BOOK_BEGIN(&span, BOOK_DEC_HISTORY);
-    BOOK_UNITS(&span, g_c);
-    for (s = g_dec_base; s; s = s->base) {
-        if (n_segs == cap) {
-            cap = cap ? cap * 2 : 16;
-            segs = realloc(segs, (size_t)cap * sizeof *segs);
-            CHECK(segs != NULL, "decide: OOM walking a flow's decision chain to name what it created");
-        }
-        segs[n_segs++] = s;
-    }
-    for (i = n_segs - 1; i >= 0; i--)
-        for (k = 0; k < segs[i]->n && segs[i]->below + k < g_c; k++) {
-            if (dec_key_is_arrival(segs[i]->k[k])) continue;
-            h = (h ^ segs[i]->k[k]) * 1099511628211ULL;
-            h = (h ^ (uint8_t)segs[i]->e[k]) * 1099511628211ULL;
-        }
-    free(segs);
-    for (k = 0; g_dec_below + k < g_c; k++) {
-        if (dec_key_is_arrival(g_dec_k[k])) continue;
-        h = (h ^ g_dec_k[k]) * 1099511628211ULL;
-        h = (h ^ (uint8_t)g_dec[k]) * 1099511628211ULL;
-    }
+    h = dec_hist_below(g_c);
     BOOK_END(&span);
     if (g_mints == 0 || g_mint_h != h) { g_mint_h = h; g_mints = 0; }
     *identity = h;
@@ -1474,7 +1543,7 @@ static char *decide_key(JSValueConst cond);   /* the predicate's identity (below
    not stand between. */
 static int dec_arrival_ahead(uint32_t asked, uint32_t lead, int arm) {
     uint32_t k, r;
-    int i, between = 0;
+    int i;
     BookSpan span;
 
     DCHECK(g_running, "an arrival's recorded slot was asked while no flow's decision state was loaded");
@@ -1491,13 +1560,16 @@ static int dec_arrival_ahead(uint32_t asked, uint32_t lead, int arm) {
         const int e = dec_at(i, &k, &r) ? 1 : 0;
 
         BOOK_UNITS(&span, 1);
-        if (k == asked && (arm < 0 || e == arm)) { BOOK_END(&span); return between > 0; }
+        if (k == asked && (arm < 0 || e == arm)) { BOOK_END(&span); return 0; }
         if (concolic_root_sig_delivered(r) == CONCOLIC_ROOT_SIG_DELIVERED) continue;
-        if (between == 0 && k == lead) { lead = 0; continue; }
-        between++;
+        /* The arrival step's own question at the cursor is that step's; the first other slot stands between and
+           answers the question, whatever stands past it. A key is never 0, so a spent `lead` matches nothing. */
+        if (k == lead) { lead = 0; continue; }
+        BOOK_END(&span);
+        return 1;
     }
     BOOK_END(&span);
-    return between > 0;
+    return 0;
 }
 
 /* See decide.h. */
