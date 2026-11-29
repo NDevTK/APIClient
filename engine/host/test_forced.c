@@ -1258,6 +1258,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_SHVALUE's record: a route the document pushes, traverses away from and back to. */
     { "https://x.test/api/shvalrec", "application/json", "{\"route\":\"/a\"}" },
+    /* HTML_NAVDEST's record: a route the document pushes and a member it assigns to `location.hash`. */
+    { "https://x.test/api/navdestrec", "application/json", "{\"route\":\"/a\",\"hash\":\"h\"}" },
     /* HTML_ISARRAYTYPE's record: a member whose example is an Object, which the document tests as a Boolean. */
     { "https://x.test/api/iarec", "application/json", "{\"f\":{\"a\":1}}" },
     /* HTML_REFLECTINT's reply: an integer, a non-numeric string and a negative integer for the reflected setters. */
@@ -3042,6 +3044,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
 #include "fixture/shvalue.h"
+#include "fixture/navdest.h"
 #include "fixture/pmident.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idbnamefork.h"
@@ -4077,6 +4080,7 @@ TF_DOCS[] = {
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
     { "shvalue", HTML_SHVALUE },
+    { "navdest", HTML_NAVDEST },
     { "pmident", HTML_PMIDENT },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
@@ -33274,6 +33278,31 @@ TF_UNIT void probes_pmident(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `navdest` document (fixture/navdest.h): the navigate event's destination URL and the
+   hashchange event's new URL are the address values the reply computed, so each listener's branch forks over the
+   reply: the observed run answers Chrome's `ndsame` and `hcsame`, and a world where the reply differs reaches the
+   other arm. */
+TF_UNIT void probes_navdest(const char *js, Probe *tab, int *n) {
+    const char *d_why = NULL, *h_why = NULL; int d_tt = 1, h_tt = 1;
+    fold_row(&d_tt, &d_why, !!strstr(js, "\"/api/ndsame"),
+             "NOT REACHED: there is no /api/ndsame record, so the navigate listener never answered Chrome's "
+             "`ndsame`");
+    fold_row(&d_tt, &d_why, !!strstr(js, "\"/api/ndother"),
+             "there is no /api/ndother record: the navigate event's destination URL was bytes, so "
+             "e.destination.url did not fork over the pushed route");
+    fold_row(&h_tt, &h_why, !!strstr(js, "\"/api/hcsame"),
+             "NOT REACHED: there is no /api/hcsame record, so the hashchange listener never answered Chrome's "
+             "`hcsame`");
+    fold_row(&h_tt, &h_why, !!strstr(js, "\"/api/hcother"),
+             "there is no /api/hcother record: the hashchange event's newURL was bytes, so it did not fork over "
+             "the assigned hash");
+    const Probe rows[] = {
+        { "navdest", d_tt, "/api/ndsame", SESS_EXPLORE, d_why },
+        { "navdest", h_tt, "/api/hcsame", SESS_EXPLORE, h_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `seqenumrec` document (fixture/seqenumrec.h): §3.2.21's sequence<KeyUsage> over a reply member
    builds the list importKey normalizes, with Chrome's answer on the observed run's record (the reply's own
    worlds fork the list's length and elements, so other records carry other usages). */
@@ -39874,6 +39903,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
     PROBES_DOC(probes_shvalue);
+    PROBES_DOC(probes_navdest);
     PROBES_DOC(probes_pmident);
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_idbnamefork);
