@@ -2263,7 +2263,7 @@ static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
     } else {
         const char *rec = op + 9;
 
-        q = JS_ParseJSON(ctx, rec, strlen(rec), "<xhr.send>");
+        q = JS_ParseJSONRecord(ctx, rec, strlen(rec), "<xhr.send>");
         DCHECK(!JS_IsException(q) && JS_IsObject(q), "an xhr.send op's record is not the JSON object xhr_request_op wrote");
         method = send_record_str(ctx, q, "method"); mode = send_record_str(ctx, q, "mode");
         policy = send_record_str(ctx, q, "referrerPolicy"); referrer = send_record_str(ctx, q, "referrer");
