@@ -32335,16 +32335,15 @@ TF_UNIT void probes_poisonro(const char *js, Probe *tab, int *n) {
 }
 
 /* The row of the `intlcfg` document (fixture/intlcfg.h): on the observed run each DateTimeFormat's parts are
-   its own, so walking the second list is not decided by the first's length. */
+   its own, so the second list's length question is not decided by the first's answer. */
 TF_UNIT void probes_intlcfg(const char *js, Probe *tab, int *n) {
     const char *c_why = NULL; int c_tt = 1;
-    fold_row(&c_tt, &c_why, param_undriven_count(js, "/api/intlcfg", "a", NULL) > 0,
+    fold_row(&c_tt, &c_why, param_undriven_count(js, "/api/intlcfg", "ok", NULL) > 0,
              "NOT REACHED: no undriven /api/intlcfg record, so the document aborted first (a derivation's identity "
              "over one date that omits the instance's configuration names two parts lists alike)");
-    fold_row(&c_tt, &c_why, param_value_only_undriven(js, "/api/intlcfg", "a", "true"),
-             "the observed run's first DateTimeFormat did not answer Chrome's parts ['day']");
-    fold_row(&c_tt, &c_why, param_value_only_undriven(js, "/api/intlcfg", "b", "true"),
-             "the observed run's second DateTimeFormat did not answer Chrome's parts ['year', 'literal', 'day']");
+    fold_row(&c_tt, &c_why, param_value_only_undriven(js, "/api/intlcfg", "ok", "1"),
+             "the observed run did not answer Chrome's one part for {day: '2-digit'} and three for {day: "
+             "'numeric', year: '2-digit'}");
     const Probe rows[] = {
         { "intlcfg", c_tt, "/api/intlcfg", SESS_EXPLORE, c_why },
     };
