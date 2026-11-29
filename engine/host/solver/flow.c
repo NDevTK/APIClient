@@ -4325,6 +4325,8 @@ void flow_release(JSContext *ctx, Flow *f) {
     free(f->op_state); f->op_state = NULL;
     free(f->op_token); f->op_token = NULL;
     free(f->op_at); f->op_at = NULL;
+    for (int i = 0; i < f->op_back_n; i++) free(f->op_back[i]);
+    free(f->op_back); f->op_back = NULL; f->op_back_n = 0;
     /* The joins it was owed and the ones its path took: handles into the world registry, which owns the names. */
     free(f->join_q); f->join_q = NULL; f->join_q_n = 0;
     free(f->join_qdue); f->join_qdue = NULL;

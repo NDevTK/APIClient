@@ -1356,6 +1356,7 @@ static char *park_rows_text(const Flow *f)
         snprintf(at, sizeof at, "%lld", (long long)f->op_at[k]);
         park_rows_put(&out, &len, 'M', f->op_log[k], at);
     }
+    for (k = 0; k < f->op_back_n; k++) park_rows_put(&out, &len, 'M', f->op_back[k], "back");
     for (k = 0; k < f->join_log_n; k++) {
         char at[24];
 
@@ -3576,6 +3577,14 @@ void cold_park_flow(Flow *f)
         snprintf(at, sizeof at, "%lld,", (long long)f->op_at[k]);
         park_str(at);
         park_hex(f->op_log[k]);
+        g_parked_census.performed++;
+    }
+    /* …then the questions it held queued when the park handed them back, in queue order, as `M30,<record hex>`
+       (flow.h's `op_back`): untaken, so no clock. */
+    for (int k = 0; k < f->op_back_n; k++) {
+        park_open_rec();
+        park_str("M30,");
+        park_hex(f->op_back[k]);
         g_parked_census.performed++;
     }
     /* And the documents joined to its agent: each its path took, in take order, as `J<0|1><take clock>,<name hex>`
@@ -6167,13 +6176,15 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             DCHECK(last_flow != NULL && m.f == last_flow,
                    "a park document holds an operation taken before any flow — an 'M' record belongs to the flow "
                    "written immediately before it");
-            CHECK(q < end && (*q == '0' || *q == '1' || *q == '2'),
+            CHECK(q < end && (*q == '0' || *q == '1' || *q == '2' || *q == '3'),
                   "cold: an 'M' record does not say whether it was performed");
             at = strtoll(q + 1, &ep, 10);
-            CHECK(ep > q + 1 && ep < end && *ep == ',' && at >= 0,
+            CHECK(ep > q + 1 && ep < end && *ep == ',' && at >= 0 && (*q != '3' || at == 0),
                   "cold: an 'M' record does not state the reply clock its take stood at");
             record = park_unhex(ep + 1, end);
-            engine_perform_rebuilt(last_flow, record, (int64_t)at, m.restores && *q != '0', m.restores && *q == '2');
+            /* A question held queued is the path's whether it restores or replays: no replay re-receives it. */
+            if (*q == '3') engine_perform_back_rebuilt(last_flow, record);
+            else engine_perform_rebuilt(last_flow, record, (int64_t)at, m.restores && *q != '0', m.restores && *q == '2');
             free(record);
             c->performed++;
         } else if (kind == 'J' || kind == 'Q') {

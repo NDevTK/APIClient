@@ -2758,6 +2758,7 @@ void engine_notify_worlds_parked(JSContext *ctx, const char *const *vectors, int
    engine.h says what each one states. */
 static long g_retract_flows, g_retract_started, g_retract_back;
 static void perform_log_handed_back(Flow *f, int n);   /* the log's half of a hand-back, with the log below */
+static void perform_back_push(Flow *f, const char *record);   /* the queue's half, with it */
 
 void engine_retract_census(long *flows, long *started, long *handed_back)
 {
@@ -2883,15 +2884,22 @@ static void engine_retract_span(JSContext *ctx, Flow *only)
         n = flow_perform_pending(f);
         for (k = 0; k < n; k++) {
             JSValue e = JS_GetPropertyUint32(ctx, f->perform_q, (uint32_t)k);
+            JSValue rv = JS_GetPropertyUint32(ctx, e, 0);
             JSValue tv = JS_GetPropertyUint32(ctx, e, 1);
+            const char *rec = JS_ToCString(ctx, rv);
             const char *tok = JS_ToCString(ctx, tv);
 
-            CHECK(tok != NULL, "engine: OOM reading a cross-agent operation's token at the park — a question "
-                               "handed back without its name leaves the flow that asked, in another instance, "
-                               "suspended on an answer nothing will send");
+            CHECK(rec != NULL && tok != NULL,
+                  "engine: OOM reading a cross-agent operation's record and token at the park — a question "
+                  "handed back without its name leaves the flow that asked, in another instance, suspended on "
+                  "an answer nothing will send");
             held = 1;
             retract_seen_add(&seen, &seen_n, &seen_cap, tok);
+            /* The path held it and has not taken it: the re-ask is this path's question again (flow.h's `op_back`). */
+            perform_back_push(f, rec);
+            JS_FreeCString(ctx, rec);
             JS_FreeCString(ctx, tok);
+            JS_FreeValue(ctx, rv);
             JS_FreeValue(ctx, tv);
             JS_FreeValue(ctx, e);
         }
@@ -4170,6 +4178,31 @@ static void perform_log_push(Flow *f, const char *record, int64_t at)
     f->op_log_n++;
 }
 
+/* Appends `record` to `f`'s handed-back queue (flow.h's `op_back`). */
+static void perform_back_push(Flow *f, const char *record)
+{
+    char **grown = reclaim_realloc(f->op_back, (size_t)(f->op_back_n + 1) * sizeof *grown);
+
+    CHECK(grown != NULL, "engine: OOM keeping a cross-agent question a park handed back");
+    f->op_back = grown;
+    f->op_back[f->op_back_n] = reclaim_strdup(record);
+    CHECK(f->op_back[f->op_back_n] != NULL, "engine: OOM keeping a cross-agent question a park handed back");
+    f->op_back_n++;
+}
+
+/* Takes `record` off `f`'s handed-back queue, the oldest entry naming it; answers whether one did. */
+static int perform_back_take(Flow *f, const char *record)
+{
+    for (int i = 0; i < f->op_back_n; i++)
+        if (!strcmp(f->op_back[i], record)) {
+            free(f->op_back[i]);
+            memmove(f->op_back + i, f->op_back + i + 1, (size_t)(f->op_back_n - i - 1) * sizeof *f->op_back);
+            f->op_back_n--;
+            return 1;
+        }
+    return 0;
+}
+
 /* The flow taking an operation and the log entry it takes (-1 for a peer's, logged at its take), across the
    delivery-time fork that mints the timeline never asked: that arm's path does not hold the operation. */
 static const Flow *g_perform_taker;
@@ -4189,6 +4222,8 @@ static void perform_log_fork(Flow *sib, const Flow *parent)
             }
         }
     sib->op_done = parent->op_done;
+    DCHECK(sib->op_back == NULL && sib->op_back_n == 0, "a fork's arm already held questions handed back");
+    for (int i = 0; i < parent->op_back_n; i++) perform_back_push(sib, parent->op_back[i]);
 }
 
 /* A question handed back at a park (engine_retract_span): each entry of `f`'s log whose program owed it an answer
@@ -4269,6 +4304,12 @@ void engine_perform_rebuilt(Flow *f, const char *record, int64_t at, bool perfor
     perform_log_push(f, record, at);
     if (performed) f->op_done = f->op_log_n;
     if (handed_back) f->op_state[f->op_log_n - 1] = FLOW_OP_HANDED_BACK;
+}
+
+void engine_perform_back_rebuilt(Flow *f, const char *record)
+{
+    DCHECK(f != NULL && record != NULL && *record, "a question handed back the cold tier read names no flow or no record");
+    perform_back_push(f, record);
 }
 
 /* See engine.h. A snapshot cut from a flow replaying its prefix still owes that replay's takes past its cursor, so
@@ -4431,7 +4472,7 @@ void engine_perform(JSContext *ctx, const char *token, const char *record)
 {
     RemoteOp *op;
     char *addressee = NULL;
-    int n, attached = 0;
+    int n, attached = 0, reask = 0;
 
     /* The ask, raised before anything can decline: a malformed arrival is still an arrival. */
     g_perform_asks++;
@@ -4499,6 +4540,19 @@ void engine_perform(JSContext *ctx, const char *token, const char *record)
     remote_op_free(op);
 
     n = flow_count();
+    /* A record some member holds handed back (a take whose question a park returned, or a question it held queued)
+       is the zone's re-ask of that question, which reaches its holders alone: a path that settled its take, or never
+       held the question, is not asked it again.
+       Named residual. Not covered: a peer's new question whose record equals one still handed back here, which
+       reaches only that one's holders. Next diff builds: the zone's re-ask names the question it re-asks. Absence
+       shows as: a peer parked on a question it asked after another instance parked, with no member performing it. */
+    for (int i = 0; i < n && !reask; i++) {
+        const Flow *f = flow_at(i);
+
+        for (int k = 0; k < f->op_log_n && !reask; k++)
+            reask = f->op_state[k] == FLOW_OP_HANDED_BACK && f->op_token[k] == NULL && !strcmp(f->op_log[k], record);
+        for (int k = 0; k < f->op_back_n && !reask; k++) reask = !strcmp(f->op_back[k], record);
+    }
     DCHECK(n > 0, "a cross-agent operation was asked of a document whose every timeline has finished — keep the "
                   "flows of a document a peer still references live");
     for (int i = 0; i < n; i++) {
@@ -4511,28 +4565,20 @@ void engine_perform(JSContext *ctx, const char *token, const char *record)
            is not a refusal either (two forests, or a generation a park ended): uncertainty keeps the arm, so a
            wrong-agent addressee narrows nothing. */
         if (addressee != NULL && world_vec_relate_held(addressee, f->world) == WORLD_REL_CONTRADICT) continue;
-        /* A held snapshot never runs a program, so the question waits on its queue for the arms forked off it
-           later, each answering its own copy; arms already forked are live and take it below. Its shed spends the
-           token (engine_shed_standby), so a question no arm took still reaches its last holder's edge. */
-        if (flow_held(f)) {
-            g_perform_attached++;
-            if (!perform_log_attach(f, record, token)) perform_q_push(ctx, f, record, token);
-            continue;
-        }
-        attached++;
-        g_perform_attached++;
         /* Appended, because successive operations are sequential: the asking side parks on each in turn, and
            each is answered under its own token, which rides the program's row from the moment the operation
            starts (flow.h). Two questions from one peer in turn are not a fork. A re-ask of a take this path
-           handed back is that take's, not a new question.
-           Named residual. Not covered: a re-ask after a hand-back reaches every live timeline as a new question,
-           so one whose take of it settled before the hand-back answers it again; the record does not say it is a
-           re-ask, and a queued question's hand-back leaves no log entry (engine_retract_span) to tell its holders
-           apart. Next diff builds: the zone's re-ask names the retracted token, a queued hand-back logs a
-           handed-back entry, and a re-ask attaches to those entries alone. Absence shows as: a resumed member
-           performing a question its parked log holds as settled (resumed-whole-same reading one more request
-           than the whole run). */
-        if (!perform_log_attach(f, record, token)) perform_q_push(ctx, f, record, token);
+           handed back is that take's, not a new question, and a re-ask of one it held queued is queued again. */
+        if (!perform_log_attach(f, record, token)) {
+            if (reask && !perform_back_take(f, record)) continue;
+            perform_q_push(ctx, f, record, token);
+        }
+        g_perform_attached++;
+        /* A held snapshot never runs a program, so the question waits on its queue for the arms forked off it
+           later, each answering its own copy; arms already forked are live and took it above. Its shed spends the
+           token (engine_shed_standby), so a question no arm took still reaches its last holder's edge. */
+        if (flow_held(f)) continue;
+        attached++;
         /* Askable again, which engine_set_referenced depends on: a referenced document's last timeline reports
            host-owed instead of finishing so it is waiting when an operation arrives, and this is the arrival. */
         flow_clear_host_owed(f);

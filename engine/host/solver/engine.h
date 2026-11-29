@@ -827,6 +827,9 @@ void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, c
    `performed` when the member is restored and its parked run had performed it, so its delta holds what the program
    did, and `handed_back` (only with `performed`) when its program had not answered at the park; owed otherwise. */
 void engine_perform_rebuilt(struct Flow *f, const char *record, int64_t at, bool performed, bool handed_back);
+/* Append a question `f`'s path held queued when its park handed it back (flow.h's `op_back`), as the cold tier read
+   it, in queue order. */
+void engine_perform_back_rebuilt(struct Flow *f, const char *record);
 /* A join the cold tier read off `f`'s recipe, naming the joined document `name` (its world-registry name): owed and
    due at reply clock `at` when `owed` (flow.h's `join_q`), else taken by its path at reply clock `at` (`join_log`),
    and `taken` when the member is restored and its parked run had laid it. Read in the order the park wrote them. */

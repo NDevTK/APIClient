@@ -988,6 +988,11 @@ typedef struct Flow {
     char **op_token;
     int64_t *op_at;
     int op_log_n, op_done;
+    /* The questions this path held queued, untaken, when a park handed them back (engine_retract_span), by record and
+       in queue order: the zone's re-ask of one is this path's own question again, which engine_perform queues here
+       and on no path that never held it. The park writes them as 'M3' records. Owned, copied at a fork. */
+    char **op_back;
+    int op_back_n;
     /* The documents joined to this agent (engine.c's engine_join_document_parse) that this timeline is owed and has not
        taken, oldest first, each as its world-registry handle, whose name the park writes, beside the point on its
        reply clock it is due at (engine_reply_due at the join, or at the seed of a timeline minted after it), so a
