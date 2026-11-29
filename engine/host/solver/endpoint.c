@@ -481,7 +481,7 @@ static char *witness_payload(const Witness *w, const char **src) {
    the whole value the string domain proposes (concolic_compose_value), since a program may fix the value's end.
    Both are captured here and composed by the verification flow as its own work (witness_verify.h).
    Named residual. Not covered: an equality, a length bound or an exclusion over the root, which no head states
-   (concolic_url_head's own residual covers a facet on a derivation of the base). Next diff builds: those facets
+   (concolic_compose_head's own residual covers a facet on a derivation of the base). Next diff builds: those facets
    composed into the delivery beside the substring ones. Absence shows as: a marked record whose witness stays
    `candidate` on a page whose gate over the root is not a substring test. */
 

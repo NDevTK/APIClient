@@ -4638,7 +4638,7 @@ static char *head_join(const char *head, int row, char *bytes)
 }
 
 /* `payload` behind `lead` filler units, owned: the bytes a candidate with a lead delivers. The filler is
-   concolic_url_head's. */
+   concolic_compose_head's. */
 static char *lead_join(int lead, const char *payload)
 {
     size_t pn = strlen(payload);
@@ -4946,9 +4946,9 @@ static void compose_charge(ThreadWorkSpan *tw, uint64_t words)
 }
 
 /* Runs `c` one unit at a time until it is composed: a search's unit (lre_domain_step), a found witness taken, or
-   a unit of the assembly. Where `charge`, each unit's work is the running flow's and a rest is offered after it; 1
-   composed, 0 when the policy took the thread. */
-static int compose_run(ConcolicCompose *c, int charge)
+   a unit of the assembly. Each unit's work is the running flow's and a rest is offered after it; 1 composed, 0
+   when the policy took the thread. */
+static int compose_run(ConcolicCompose *c)
 {
     while (c->stage <= c->ntup + 1 && !c->none) {
         LREDomain *d = c->stage == 0 ? c->base : c->stage <= c->ntup ? c->tup[c->stage - 1].dom : NULL;
@@ -4957,23 +4957,23 @@ static int compose_run(ConcolicCompose *c, int charge)
         int r;
 
         if (c->stage > 0 && c->stage <= c->ntup && !d) { c->stage++; continue; }   /* a pinned tuple's value */
-        if (charge) thread_work_begin(&tw);
+        thread_work_begin(&tw);
         if (!d) {
             /* The assembly's units: the bytes and the check's begin, then one unit of the check a step. */
             w0 = lre_domain_work(c->base);
             r = c->asmb ? lre_domain_check_step(c->base) : compose_assemble(c) ? LRE_RET_YIELD : 1;
-            if (charge) compose_charge(&tw, lre_domain_work(c->base) - w0);
+            compose_charge(&tw, lre_domain_work(c->base) - w0);
             CHECK(r != LRE_RET_MEMORY_ERROR, "concolic: OOM checking a composed value");
             if (r != LRE_RET_YIELD) { compose_finish(c, r); break; }
-            if (charge && JS_FlowCompileOffer()) return 0;
+            if (JS_FlowCompileOffer()) return 0;
             continue;
         }
         w0 = lre_domain_work(d);
         r = lre_domain_step(d);
-        if (charge) compose_charge(&tw, lre_domain_work(d) - w0);
+        compose_charge(&tw, lre_domain_work(d) - w0);
         CHECK(r != LRE_RET_MEMORY_ERROR, "concolic: OOM searching a string domain");
         if (r == LRE_RET_YIELD) {
-            if (charge && JS_FlowCompileOffer()) return 0;
+            if (JS_FlowCompileOffer()) return 0;
             continue;
         }
         if (r == 0) { c->none = 1; break; }
@@ -4999,7 +4999,7 @@ static int compose_run(ConcolicCompose *c, int charge)
 int concolic_compose_step(ConcolicCompose *c)
 {
     DCHECK(c != NULL && c->stage <= c->ntup + 1 && !c->none, "a composition was stepped that is composed");
-    return compose_run(c, 1);
+    return compose_run(c);
 }
 
 int concolic_compose_done(const ConcolicCompose *c)
@@ -5015,23 +5015,6 @@ char *concolic_compose_result(const ConcolicCompose *c)
     if (c->none) return NULL;
     out = reclaim_strdup(c->out);
     CHECK(out, "concolic: OOM handing out a composed value");
-    return out;
-}
-
-/* A composition at a sighting or a seed, run to its end with nothing charged, owned.
-   Named residual. Not covered: an @S search's compositions (solve.c's search head, concolic_path_heads), which
-   run here at the sink's detection, uncharged and unrested, as the bookkeeping beside them is. Next diff builds:
-   those captured on the search and composed as a step of the candidate flow it seeds, as a witness verification's
-   are (witness_verify.h). Absence shows as: a host turn at a sink's detection longer than a slice, in
-   @BOOKKEEP's threadCpuNs beside a program facet. */
-static char *compose_now(ConcolicCompose *c)
-{
-    char *out;
-
-    if (!c) return NULL;
-    (void)compose_run(c, 0);
-    out = concolic_compose_result(c);
-    concolic_compose_free(c);
     return out;
 }
 
@@ -5227,22 +5210,6 @@ ConcolicCompose *concolic_compose_value(const char *root)
     return row >= 0 && base_faceted(row, &prog) && prog ? compose_capture(row, NULL, 0) : NULL;
 }
 
-/* The empty value is no head and no value: the lead alone is what the component holds undelivered. */
-static char *nonempty(char *v)
-{
-    if (v && !*v) { free(v); return NULL; }
-    return v;
-}
-
-char *concolic_compose_delivered(const ConcolicCompose *c)
-{
-    return nonempty(c ? concolic_compose_result(c) : NULL);
-}
-
-char *concolic_url_head(const char *root)
-{
-    return nonempty(compose_now(concolic_compose_head(root)));
-}
 
 void concolic_set_candidate(const char *src, const char *root, const char *payload, const char *head, int lead) {
     int row;
@@ -5273,8 +5240,9 @@ void concolic_set_candidate(const char *src, const char *root, const char *paylo
     }
     {
         const Flow *f = flow_running();
-        /* A verification still composing its delivery delivers nothing, and runs no page code until it does. */
-        DCHECK(!!src == !!(f && f->cand_payload) && (!f || !!f->cand_src == (f->cand_payload || f->vcompose)),
+        /* A flow still composing its delivery delivers nothing, and runs no page code until it does. */
+        DCHECK(!!src == !!(f && f->cand_payload && !f->compose) &&
+                   (!f || !!f->cand_src == (f->cand_payload || f->compose)),
                "the installed @S substitution does not match the running flow — an exploring flow would read "
                "the previous candidate's payload in place of its concolic source");
     }
@@ -5287,7 +5255,7 @@ void concolic_set_deliveries(char *const *srcs, char *const *vals, int n) {
     free(g_dl_src); free(g_dl_val);
     g_dl_src = g_dl_val = NULL;
     g_dl_n = 0;
-    DCHECK(n == (f ? f->cand_dn : 0) && (n == 0 || g_cand_src),
+    DCHECK(n == (f && !f->compose ? f->cand_dn : 0) && (n == 0 || g_cand_src),
            "the installed deliveries are not the running flow's, or ride no candidate");
     if (n == 0) return;
     g_dl_src = reclaim_malloc((size_t)n * sizeof *g_dl_src);
@@ -5392,14 +5360,14 @@ static int cobase_row(int row)
            (g_srcs[row].deliver == SRC_DELIVER_ADDRESS || g_srcs[row].deliver == SRC_DELIVER_NAVIGABLE_NAME);
 }
 
-int concolic_path_heads(const char *root,
-                        void (*cb)(void *ud, const char *src, const char *equals, int composable), void *ud)
+int concolic_path_heads(const char *root, void (*cb)(void *ud, const char *src, ConcolicCompose *c), void *ud)
 {
     int own = row_base(root ? root_declared_row(root) : -1), found = 0;
 
+    DCHECK(cb != NULL, "the other bases' compositions were captured for no one to take them");
+
     for (int i = 0; i < g_srcs_n; i++) {
         const Cons *c;
-        char *val;
 
         if (i == own || !cobase_row(i) || !base_faceted(i, NULL)) continue;
         c = cons_lookup(g_srcs[i].src);
@@ -5407,10 +5375,8 @@ int concolic_path_heads(const char *root,
         c = cons_lookup(g_srcs[facet_row(i)].src);
         if (c && c->val) continue;   /* …or one on the getter row the page compared */
         /* A base row's gate is its component's bytes, which its composition answers. */
-        val = compose_now(compose_capture(i, NULL, 1));
         found++;
-        if (cb) cb(ud, g_srcs[i].src, val, val != NULL);
-        free(val);
+        cb(ud, g_srcs[i].src, compose_capture(i, NULL, 1));
     }
     return found;
 }

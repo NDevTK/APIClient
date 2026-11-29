@@ -29,10 +29,10 @@ char *witness_verify_key(const char *method, const char *path, const char *witne
 void  witness_verify_key_split(const char *key, char **method, char **path, char **witness_canon);
 
 /* One further source a verification sets beside its substitution: the declared source, the value its read
-   answers (concolic_gate_beside) and its base's head (concolic_url_head, or NULL). */
+   answers (concolic_gate_beside) and its base's head (concolic_compose_head's, or NULL). */
 typedef struct { const char *src; const char *val; const char *head; } WitnessVerifyGate;
 /* Queues one verification for this session: substitute `payload` for the source `src`, behind `head` (the URL
-   component's head concolic_url_head composed from the queuing flow's facets, or NULL), set the `ngate` further
+   component's head concolic_compose_head captured from the queuing flow's facets, or NULL), set the `ngate` further
    sources `gates`, and watch for `key`'s request. One per key per session: a key already queued, seeded or
    rebuilt from the cold tier is not queued again. Every string is copied. */
 void  witness_verify_queue(const char *key, const char *src, const char *payload, const char *head,
@@ -40,34 +40,13 @@ void  witness_verify_queue(const char *key, const char *src, const char *payload
 /* A marked sighting's verification, queued with its delivery still to compose (each composition captured from the
    queuing flow's facets and owned from here): `whole`, the root member's whole value, else WITNESS_VERIFY_MARKER
    behind `head`'s; and each further source's value `gates[i].val` behind `gheads[i]`'s (any of them NULL for
-   none). The verification flow composes them as its own first work (witness_verify_compose_step). One per key:
+   none). The verification flow composes them as its own first work (solver/delivery_compose.h). One per key:
    a key already queued frees what it was handed. */
 void  witness_verify_queue_composed(const char *key, const char *src, ConcolicCompose *whole, ConcolicCompose *head,
                                     const WitnessVerifyGate *gates, ConcolicCompose **gheads, int ngate);
-/* A verification flow's delivery while it is composed, owned by the flow (Flow `vcompose`). */
-typedef struct WitnessVerifyCompose WitnessVerifyCompose;
-/* The switched-in verification flow `f` composes its delivery: its compositions' next units, each its own work
-   with a rest offered after it. Once composed, the payload is `f`'s and the heads its queue entry's, `vcompose`
-   is freed, and 1 is answered; 0 when the policy took the thread. */
-int   witness_verify_compose_step(struct Flow *f);
-/* `vc`'s state appended to `*buf` (`*len` bytes, grown), and read back from `n` bytes at `b`, whole; the read
-   CHECKs they are bytes this wrote. */
-void  witness_verify_compose_write(const WitnessVerifyCompose *vc, uint8_t **buf, size_t *len);
-WitnessVerifyCompose *witness_verify_compose_read(const uint8_t *b, size_t n);
-/* `vc`'s recipe, its state before its first unit, appended as witness_verify_compose_write appends: what crosses
-   the cold tier, since a rebuild re-executes from it (Time-travel resume); and a composition from those bytes. */
-void  witness_verify_compose_recipe(const WitnessVerifyCompose *vc, uint8_t **buf, size_t *len);
-WitnessVerifyCompose *witness_verify_compose_from_recipe(const uint8_t *b, size_t n);
-/* A member rebuilt from the baseline composes again from its recipe, its replay's work below its recorded
-   coordinate uncharged as every re-execution's is. */
-void  witness_verify_compose_restart(WitnessVerifyCompose *vc);
-size_t witness_verify_compose_bytes(const WitnessVerifyCompose *vc);
-/* A member leaving residency (its sale) keeps `vc` as those bytes only, its searches' memory given back; its next
-   step reads them back and continues at the unit it stood at. */
-void  witness_verify_compose_park(WitnessVerifyCompose *vc);
-/* Compositions parked, read back, and restarted from their recipe, lifetime. */
-void  witness_verify_compose_census(long *parks, long *unparks, long *restarts);
-void  witness_verify_compose_free(WitnessVerifyCompose *vc);
+/* The switched-in verification flow `f` has composed its delivery (Flow `compose`, delivery_compose_step): the
+   payload becomes `f`'s and the heads its queue entry's, each taken from the composition, which the caller frees. */
+void  witness_verify_composed(struct Flow *f);
 /* The head `key`'s verification is delivered behind, or NULL for none; asserts the key is queued and its delivery
    composed. Borrowed. */
 const char *witness_verify_head(const char *key);

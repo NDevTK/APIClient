@@ -8,6 +8,7 @@
 #include "solver/world.h"
 #include "solver/solve.h"     /* …and the @S sink table a parked candidate's class is re-bound through */
 #include "solver/witness_verify.h"   /* …and the queue a rebuilt witness verification registers its key in */
+#include "solver/delivery_compose.h" /* …and the delivery a composing flow carries as its recipe */
 #include "solver/pending.h"   /* the session's context, which a flow's JS-valued queues are read through */
 #include "solver/pending_index.h"   /* whether a register record was in flight at the zone at the park */
 #include "solver/dyn_body.h"  /* …and the program text, which is SHARED and so is counted once, not per flow */
@@ -618,6 +619,28 @@ static char *park_unhex(const char *p, const char *end)
     return out;
 }
 
+/* A composition park_compose_hex wrote at `[p, end)`, standing at its recipe. */
+static DeliveryCompose *park_compose_unhex(const char *p, const char *end)
+{
+    size_t n = (size_t)(end - p);
+    uint8_t *bytes;
+    DeliveryCompose *dc;
+
+    CHECK(n > 0 && (n & 1) == 0, "a parked flow's composition is not whole bytes");
+    bytes = reclaim_malloc(n / 2);
+    CHECK(bytes, "the cold tier could not rebuild a parked flow's composition");
+    for (size_t i = 0; i < n; i += 2) {
+        int hi = park_hexval(p[i]), lo = park_hexval(p[i + 1]);
+
+        CHECK(hi >= 0 && lo >= 0, "a parked flow's composition is not lower-case hex — this file wrote it and "
+                                  "nothing else may");
+        bytes[i / 2] = (uint8_t)((hi << 4) | lo);
+    }
+    dc = delivery_compose_from_recipe(bytes, n / 2);
+    free(bytes);
+    return dc;
+}
+
 /* AN @S CANDIDATE SESSION'S RECIPE. It is an 'f' record — a flow standing on a decision chain, carrying its
    reward — PLUS the four things that make it a candidate rather than an exploration flow: the SOURCE its
    payload replaces, the DELIVERY ROOT those bytes reach the victim by, the PAYLOAD, and the SINK CLASS its
@@ -650,6 +673,8 @@ static char *park_unhex(const char *p, const char *end)
      - `cand_eval_owned` is a verdict on a write of this run, and a rebuilt candidate replays from the baseline
        and re-runs that write, so the replay states it again. A fire is never carried either: it is recorded
        where the marker runs, so a rebuilt flow records one only by observing it. */
+static void park_compose_hex(const DeliveryCompose *dc);
+
 static void park_rec_cand(const Flow *f, long id)
 {
     char head[96];
@@ -738,6 +763,13 @@ static void park_rec_cand(const Flow *f, long id)
         park_str(",");
         free(ct);
     }
+    /* Its head (`-` for none), fixed as its gates are, and the composition it still composes first
+       (park_compose_hex), whose values join its head and gates once composed. */
+    if (f->cand_head) park_hex(f->cand_head);
+    else park_str("-");
+    park_str(",");
+    park_compose_hex(f->compose);
+    park_str(",");
     /* The re-fire the candidate is a member of (Flow.cand_refire) by its recipe digest and marker, `-` for none:
        both are hex and decimal digits, so the field needs no hex of its own. */
     if (f->cand_refire) {
@@ -761,7 +793,7 @@ static void park_rec_cand(const Flow *f, long id)
    reason, its key as hex because it is length-prefixed text holding a page's path, its URL head (`-` for none)
    and its further sources (witness_verify_gates_text) because the facets and the delivery they were composed from
    belong to the flow that queued it, and the payload stays last for the same reason it does there. A flow still
-   composing its delivery writes its composition's recipe (witness_verify_compose_recipe) and no head and no
+   composing its delivery writes its composition's recipe (delivery_compose_recipe) and no head and no
    payload, its further sources' heads empty: the rebuild composes again from it, below its recorded coordinate
    uncharged. It carries no sink and no root: it is no search's, and the delivery root is the source itself.
    Named residual. Not covered: the recipe holds the page's programs compiled, so a build whose program format
@@ -770,12 +802,25 @@ static void park_rec_cand(const Flow *f, long id)
    composition's program check. */
 static void park_hex_bytes(const uint8_t *b, size_t n);
 
+/* A composing flow's delivery (Flow `compose`) as its recipe in hex, `-` for none: the rebuild composes again from
+   it (delivery_compose_from_recipe), below its recorded coordinate uncharged. */
+static void park_compose_hex(const DeliveryCompose *dc)
+{
+    uint8_t *b = NULL;
+    size_t n = 0;
+
+    if (!dc) { park_str("-"); return; }
+    delivery_compose_recipe(dc, &b, &n);
+    park_hex_bytes(b, n);
+    free(b);
+}
+
 static void park_rec_vfy(const Flow *f, long id)
 {
     char head[96];
 
     DCHECK(f->cand_src && *f->cand_src && f->fire.kind == FIRE_REQUEST &&
-               (f->vcompose ? f->cand_payload == NULL : f->cand_payload && *f->cand_payload),
+               (f->compose ? f->cand_payload == NULL : f->cand_payload && *f->cand_payload),
            "a witness verification was parked missing its substitution or its key, or with neither a payload nor "
            "a composition of one");
     if (id < 0) snprintf(head, sizeof head, "v-,%.17g,", flow_reward(f));
@@ -787,7 +832,7 @@ static void park_rec_vfy(const Flow *f, long id)
     park_hex(fire_target_key(&f->fire));
     park_str(",");
     {
-        const char *vh = f->vcompose ? NULL : witness_verify_head(fire_target_key(&f->fire));
+        const char *vh = f->compose ? NULL : witness_verify_head(fire_target_key(&f->fire));
 
         if (vh) park_hex(vh);
         else park_str("-");
@@ -800,16 +845,7 @@ static void park_rec_vfy(const Flow *f, long id)
         free(gt);
     }
     park_str(",");
-    if (f->vcompose) {
-        uint8_t *b = NULL;
-        size_t n = 0;
-
-        witness_verify_compose_recipe(f->vcompose, &b, &n);
-        park_hex_bytes(b, n);
-        free(b);
-    } else {
-        park_str("-");
-    }
+    park_compose_hex(f->compose);
     park_str(",");
     if (f->cand_payload) park_hex(f->cand_payload);
 }
@@ -6491,31 +6527,15 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                         ;
                     DCHECK(q < end, "a parked witness verification has no payload after its composition — a residue "
                                     "from a build whose 'v' record carried no such field; drop it and re-seed");
-                    if (!(q - cb == 1 && *cb == '-')) {
-                        size_t hn = (size_t)(q - cb);
-                        uint8_t *bytes;
-
-                        CHECK(hn > 0 && (hn & 1) == 0, "a parked verification's composition is not whole bytes");
-                        bytes = reclaim_malloc(hn / 2);
-                        CHECK(bytes, "the cold tier could not rebuild a parked verification's composition");
-                        for (size_t i = 0; i < hn; i += 2) {
-                            int hi = park_hexval(cb[i]), lo = park_hexval(cb[i + 1]);
-
-                            CHECK(hi >= 0 && lo >= 0, "a parked verification's composition is not lower-case hex — "
-                                                      "this file wrote it and nothing else may");
-                            bytes[i / 2] = (uint8_t)((hi << 4) | lo);
-                        }
-                        fl->vcompose = witness_verify_compose_from_recipe(bytes, hn / 2);
-                        free(bytes);
-                    }
+                    if (!(q - cb == 1 && *cb == '-')) fl->compose = park_compose_unhex(cb, q);
                 }
                 q = park_comma(q);
                 /* A composing flow's payload is empty: the composition is what it delivers once composed. */
                 fl->cand_payload = q < end ? park_unhex(q, end) : NULL;
-                CHECK(!fl->cand_payload != !fl->vcompose,
+                CHECK(!fl->cand_payload != !fl->compose,
                       "a parked witness verification carries both a payload and a composition of one, or neither");
                 flow_observed_class_moved(fl);
-                fire_target_request(&fl->fire, witness_verify_resumed(key, vh, gt, fl->vcompose != NULL));
+                fire_target_request(&fl->fire, witness_verify_resumed(key, vh, gt, fl->compose != NULL));
                 free(key);
                 free(vh);
                 free(gt);
@@ -6657,6 +6677,20 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 q = park_comma(q);
             }
             {
+                const char *hb, *mb;
+
+                for (hb = q; q < end && *q != ','; q++)
+                    ;
+                CHECK(q < end, "cold: a parked @S candidate has no payload after its head");
+                if (!(q - hb == 1 && *hb == '-')) fl->cand_head = park_unhex(hb, q);
+                q = park_comma(q);
+                for (mb = q; q < end && *q != ','; q++)
+                    ;
+                CHECK(q < end, "cold: a parked @S candidate has no payload after its composition");
+                if (!(q - mb == 1 && *mb == '-')) fl->compose = park_compose_unhex(mb, q);
+                q = park_comma(q);
+            }
+            {
                 const char *fb;
                 char digest[65], marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
 
@@ -6725,6 +6759,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    it would tell solve.c's arrival check to read a substitution that no longer exists. */
                 free(fl->cand_src);     fl->cand_src = NULL;
                 free(fl->cand_payload); fl->cand_payload = NULL;
+                free(fl->cand_head);    fl->cand_head = NULL;
+                delivery_compose_free(fl->compose); fl->compose = NULL;
                 fl->cand_refire = 0;
                 flow_observed_class_moved(fl);
                 c->cands_withdrawn++;

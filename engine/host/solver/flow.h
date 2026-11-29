@@ -228,7 +228,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
    reads. */
 typedef struct {
     const void *dec_blob, *perform_q, *deliver_q, *deliver_world_q, *fn, *agents, *dyn_token;
-    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *cand_gsrc, *cand_gval, *cand_co, *orphan_chain;
+    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *cand_gsrc, *cand_gval, *cand_co, *cand_head;
+    const void *orphan_chain;
     const void *family, *acct;
     int n_agents, dyn_n, cand_dn, cand_gn, cand_lead, cand_con, orphan_chain_n;
 } FlowParkReads;
@@ -377,10 +378,11 @@ typedef struct Flow {
        see whether it fires at the sink. It is an ordinary flow (same scripts, scheduler and preemption) that
        carries the substitution. NULL for an ordinary flow. */
     char *cand_src;        /* the source identity the payload replaces (owned) */
-    char *cand_payload;    /* the breakout to try (owned); NULL while `vcompose` composes it */
-    /* A witness verification's delivery while the flow composes it as its first work (witness_verify.h's
-       witness_verify_compose_step), owned; it runs no page code until the delivery is composed. */
-    struct WitnessVerifyCompose *vcompose;
+    char *cand_payload;    /* the breakout to try (owned); NULL while a verification's `compose` composes it */
+    /* The delivery the flow composes as its first work (solver/delivery_compose.h), owned, NULL once composed: a
+       witness verification's payload and heads, or an @S candidate's head and the gates its search's compositions
+       set (solve.c). It runs no page code and delivers nothing until the delivery is composed. */
+    struct DeliveryCompose *compose;
     /* What its fire proves (solver/fire_target.h): an @S sink's marker, or the request an endpoint witness
        names (a verification run records no endpoint and opens no @S search; it reports only whether it reached
        the witnessed request assuming nothing of its own, and crosses the cold tier as a 'v' record). FIRE_NONE
@@ -403,6 +405,10 @@ typedef struct Flow {
     int cand_lead;
     char **cand_co;
     int cand_con;
+    /* The bytes its delivery's base source begins with before the payload (solve.c's Cand `url_head`), NULL for
+       none: fixed at its seed or at its composition, as its gates are. Owned; crosses the cold tier in the 'c'
+       record. */
+    char *cand_head;
     /* Per-flow because a candidate is preempted and resumed among other flows, so a global would record another
        flow's marker or leave the substitution live for the next one. They swap with the flow. */
     /* Neither crosses the cold tier. solve_flow_begin re-derives `cand_verifying` from `cand_src` at every
@@ -2354,7 +2360,8 @@ void  flow_gate_add(Flow *f, const char *src, const char *val);
 void  flow_gates_copy(Flow *dst, const Flow *src);
 char *flow_gates_text(const Flow *f);
 void  flow_gates_parse(Flow *f, const char *text);
-/* The same four for its co-sources (`cand_co`), each `<n>:<src>` in the text; and its lead, set with them. */
+/* The same four for its co-sources (`cand_co`), each `<n>:<src>` in the text; and its lead and head, set with
+   them. */
 void  flow_cosource_add(Flow *f, const char *src);
 void  flow_cosources_copy(Flow *dst, const Flow *src);
 /* Appends one parse to `f`'s `cand_parse`, taking the three strings; and copies `src`'s parses onto `dst`, which

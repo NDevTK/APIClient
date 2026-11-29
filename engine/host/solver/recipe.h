@@ -40,7 +40,7 @@ typedef enum {
        diff builds: the write named by the cross-session locators of its frames' bodies and their source
        positions. Absence shows as: a re-fire under another build that never fires at a write it reaches. */
     RECIPE_WRITE = 'W',
-    /* H bytes: the address component the delivery begins with (concolic_url_head); absent for none. */
+    /* H bytes: the address component the delivery begins with (concolic_compose_head); absent for none. */
     RECIPE_HEAD = 'H',
     /* L units: the filler units delivered before the payload (solve.c's search lead), decimal; absent for 0. */
     RECIPE_LEAD = 'L',

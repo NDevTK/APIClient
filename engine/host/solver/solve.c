@@ -25,6 +25,7 @@
 #include "solver/act_list.h"   /* the acts a fire was verified under */
 #include "solver/source_cut.h" /* the snapshot a candidate forks from instead of the baseline */
 #include "solver/witness_verify.h"   /* the URL head a witness verification is delivered behind */
+#include "solver/delivery_compose.h"  /* the head and gates a candidate composes as its first work */
 #include "solver/env_record.h"   /* the environment a fired recipe states and a re-fire adopts */
 #include "solver/recipe.h"           /* the fired recipe a finding carries and a re-fire seeds */
 #include "solver/world.h"            /* a recipe names a drive's document by its path below the seed */
@@ -188,25 +189,35 @@ typedef struct {
     /* The verifications owed: a fire under message acts the run left unknown, with every message composed,
        re-run on this search's path with those compositions delivered (flow.h's deliveries), and a fire whose
        run pinned an attacker source it did not deliver, re-run with that source among the gates. Each holds
-       the payload, the deliveries' text (flow_deliveries_text, NULL for none) and how many gates the search
-       held when it was queued, owned; `vf_seeded` is the seeding cursor. */
-    struct { char *payload; char *dl; int ngate; } *vf;
+       the payload, the deliveries' text (flow_deliveries_text, NULL for none), how many gates the search
+       held when it was queued, and the compositions of the other bases the fire's path filed facets on, each
+       slot labelled with its source (NULL for none), owned; and the tag of its composer last seeded (0 none).
+       `vf_seeded` is the seeding cursor. */
+    struct { char *payload; char *dl; int ngate; DeliveryCompose *compose; uint32_t tag; } *vf;
     int nvf, vf_seeded;
     /* The messages a candidate of this search runs under: the data of every message act on the frozen path,
        composed from its domain at the capture (act_list_message_deliveries), with MSG_PAYLOAD_SLOT where the
        payload goes; NULL where the path holds no message act or a composition refused. Owned. */
     char *dl_tmpl;
-    /* The value a URL-carried root's base source begins with for a candidate (concolic_url_head), composed from
-       the detecting flow's facets at the capture; NULL where none composes. Owned. */
+    /* The value a URL-carried root's base source begins with for a candidate (concolic_compose_head), composed
+       from the detecting flow's facets; NULL where none composes. Owned. */
     char *url_head;
+    /* The route's compositions still to compose (solver/delivery_compose.h), captured at the capture from the
+       detecting flow's facets: the URL head in its one unlabelled slot, and each other base's head (the gates
+       concolic_path_heads states) in a slot labelled with its source. NULL once composed, or where nothing is to
+       compose. The first candidate seeded on the route composes a copy as its own first work, its tag
+       `compose_tag` (0 while none is out), and nothing else of the search is seeded until it has, since every
+       candidate delivers what they compose. Owned. */
+    DeliveryCompose *compose;
+    uint32_t compose_tag;
     /* Filler units every candidate of this search delivers before its payload (search_learn_lead): how many of
        the delivered bytes the page's derivation removed before this search's write, as a candidate's own run
        measured. `lead_tried` says the one measurement was taken, so a lead is learned once. */
     int lead, lead_tried;
     /* The gates: each attacker source other than the root's own that the frozen path pinned, with the String
        it was pinned to (concolic_path_gates), and each other base it filed facets on, with the value composed
-       from them (concolic_path_heads), which every candidate of this search delivers (concolic_set_gates).
-       Taken at the capture and grown by a fire whose run pinned one more; owned. */
+       from them (`compose`), which every candidate of this search delivers (concolic_set_gates). Taken at the
+       capture and its composition, and grown by a fire whose run pinned one more; owned. */
     char **gate_src, **gate_val;
     int ngate;
     /* The co-sources: the base rows of the other attacker sources the searched value is a function of
@@ -247,6 +258,9 @@ typedef struct {
        up and none is seeded twice. Held as text, not as a class-table index, because a parked candidate
        carries its payload as bytes (cold.c) to a build whose tables may differ. */
     CandPayload *pl; int npl, plcap, seeded;
+    /* The origin variant of `pl[seeded]` (dl_variant) the next seed takes: a composer seeded at one stops the
+       drain before the rest. */
+    int seeded_var;
     /* How many of this search's runs came back out of the cold tier (solve_resume_candidate): the term of
        solve.h's arithmetic for `tried` that has no row in `pl`, because a resumed payload rides the flow.
        Without it `tried:6` beside an empty `payloads` cannot be told from a producer that dropped a field, and
@@ -404,14 +418,16 @@ static int flow_demands_principal(void) {
 }
 
 /* A fire under message acts the run left unknown, every message composed, queued for its verification: the
-   same payload on this search's path with the compositions delivered (`dl`, consumed). One per distinct pair. */
-static void queue_verification(Cand *e, const char *payload, char *dl) {
+   same payload on this search's path with the compositions delivered (`dl`, consumed), and the other bases'
+   heads its candidate composes first (`dc`, consumed; NULL for none). One per distinct pair. */
+static void queue_verification(Cand *e, const char *payload, char *dl, DeliveryCompose *dc) {
     void *grown;
 
     for (int i = 0; i < e->nvf; i++)
         if (!strcmp(e->vf[i].payload, payload) && (e->vf[i].dl ? dl && !strcmp(e->vf[i].dl, dl) : !dl) &&
             e->vf[i].ngate == e->ngate) {
             free(dl);
+            delivery_compose_free(dc);
             return;
         }
     grown = realloc(e->vf, (size_t)(e->nvf + 1) * sizeof *e->vf);
@@ -420,6 +436,8 @@ static void queue_verification(Cand *e, const char *payload, char *dl) {
     e->vf[e->nvf].payload = reclaim_strdup(payload);
     CHECK(e->vf[e->nvf].payload, "solve: OOM queueing a fire's verification");
     e->vf[e->nvf].ngate = e->ngate;
+    e->vf[e->nvf].compose = dc;
+    e->vf[e->nvf].tag = 0;
     e->vf[e->nvf++].dl = dl;
 }
 
@@ -461,12 +479,45 @@ static void gate_drop_base(Cand *e, const char *src) {
     e->ngate = k;
 }
 
-/* The running flow's gates beside `root`: each attacker source its path pinned (concolic_path_gates), then each
-   other base its facets compose (concolic_path_heads), handed to `cb`. */
-static void path_gates_each(const char *root, void (*cb)(void *ud, const char *src, const char *equals, int composable),
-                            void *ud) {
-    concolic_path_gates(root, cb, ud);
-    concolic_path_heads(root, cb, ud);
+/* The compositions of the other bases a path filed facets on (concolic_path_heads), each with its source, owned. */
+typedef struct { ConcolicCompose **c; char **src; int n; } HeadsTaken;
+
+static void heads_take(void *ud, const char *src, ConcolicCompose *c) {
+    HeadsTaken *h = ud;
+    ConcolicCompose **gc = realloc(h->c, (size_t)(h->n + 1) * sizeof *gc);
+    char **gs;
+
+    CHECK(gc, "solve: OOM taking a path's heads");
+    h->c = gc;
+    gs = realloc(h->src, (size_t)(h->n + 1) * sizeof *gs);
+    CHECK(gs, "solve: OOM taking a path's heads");
+    h->src = gs;
+    h->src[h->n] = reclaim_strdup(src);
+    CHECK(h->src[h->n], "solve: OOM taking a path's heads");
+    h->c[h->n++] = c;
+}
+
+static void heads_free(HeadsTaken *h) {
+    for (int i = 0; i < h->n; i++) { concolic_compose_free(h->c[i]); free(h->src[i]); }
+    free(h->c); free(h->src);
+    *h = (HeadsTaken){ 0 };
+}
+
+/* One delivery composing `head` (the root's URL head, owned; NULL for none) in an unlabelled slot, then each of
+   `h`'s compositions in a slot labelled with its source, sealed; NULL where none holds a search. `h` is emptied:
+   a base whose facets admit no value without a search is no gate. */
+static DeliveryCompose *heads_delivery(ConcolicCompose *head, HeadsTaken *h) {
+    int n = head != NULL, k = 0;
+    DeliveryCompose *dc;
+
+    for (int i = 0; i < h->n; i++) n += h->c[i] != NULL;
+    dc = n ? delivery_compose_new(n) : NULL;
+    if (head) delivery_compose_set(dc, k++, head, NULL, 0);
+    for (int i = 0; i < h->n; i++)
+        if (h->c[i]) { delivery_compose_set(dc, k++, h->c[i], h->src[i], 0); h->c[i] = NULL; }
+    heads_free(h);
+    if (dc) delivery_compose_seal(dc);
+    return dc;
 }
 
 /* What a fired run's own pins say about its arms: how many attacker sources it pinned and did not deliver, and
@@ -505,7 +556,7 @@ static void fire_observed(JSContext *ctx, Flow *f) {
         if (no_act) e->fired_no_act++;
         else e->fired_unsolved_act++;
         if (!no_act && !refused && dl && f->cand_dn == 0 && e->pg_demand == PG_NONE && !flow_demands_principal()) {
-            queue_verification(e, f->cand_payload, dl);
+            queue_verification(e, f->cand_payload, dl, NULL);
             dl = NULL;
         }
         free(dl);
@@ -521,18 +572,25 @@ static void fire_observed(JSContext *ctx, Flow *f) {
     {
         Cand *e = search_of(f->cand_src, sink_class_of_name(fire_target_sink(&f->fire)));
         GateTally t = { 0, 0 };
+        HeadsTaken h = { 0 };
 
         CHECK(e != NULL && e->root != NULL, "an @S candidate fired for a search this session has no root for");
-        path_gates_each(e->root, gate_tally, &t);
+        concolic_path_gates(e->root, gate_tally, &t);
+        concolic_path_heads(e->root, heads_take, &h);
+        for (int i = 0; i < h.n; i++) { t.n++; t.refused += !h.c[i]; }
         if (t.n) {
             e->fired_ungated++;
+            /* The other bases' heads are composed by the verification's candidate as its first work, which
+               retires it where one admits no value (cand_composed). */
             if (!t.refused) {
-                path_gates_each(e->root, gate_learn, e);
-                queue_verification(e, f->cand_payload, flow_deliveries_text(f));
+                concolic_path_gates(e->root, gate_learn, e);
+                queue_verification(e, f->cand_payload, flow_deliveries_text(f), heads_delivery(NULL, &h));
             }
+            heads_free(&h);
             free(acts);
             return;
         }
+        heads_free(&h);
     }
     if (refire_fired(ctx, f, acts)) return;
     record_sink(ctx, sink_class_of_name(fire_target_sink(&f->fire)), f->cand_src, f->cand_payload, acts,
@@ -1460,12 +1518,14 @@ static void cand_route_release(Cand *e) {
     sender_pins_free(&e->pp);
     free(e->dl_tmpl); e->dl_tmpl = NULL;
     free(e->url_head); e->url_head = NULL;
+    /* A composer still out composes for its own world only (cand_composed), never for the next route. */
+    delivery_compose_free(e->compose); e->compose = NULL; e->compose_tag = 0;
     for (int k = 0; k < e->ngate; k++) { free(e->gate_src[k]); free(e->gate_val[k]); }
     free(e->gate_src); free(e->gate_val);
     e->gate_src = NULL; e->gate_val = NULL; e->ngate = 0;
     free(e->serve_method); free(e->serve_url);
     e->serve_method = NULL; e->serve_url = NULL;
-    e->seeded = 0; e->vf_seeded = 0;
+    e->seeded = 0; e->seeded_var = 0; e->vf_seeded = 0;
 }
 
 /* The drives `f` has called (its chain's called members: each body's locator and its document's handle) into owned
@@ -1577,14 +1637,21 @@ static void cand_learn_path(Cand *e) {
        already holds a path already holds that path's demands. */
     cand_learn_principal_gates(e);
     /* And the messages the path's acts posted, composed while their domains are this flow's. */
-    DCHECK(e->dl_tmpl == NULL && e->url_head == NULL,
+    DCHECK(e->dl_tmpl == NULL && e->url_head == NULL && e->compose == NULL,
            "a route was captured over what an earlier route composed — cand_route_release gives both back");
     if (f && f->orphan)
         e->dl_tmpl = act_list_message_deliveries(f, e->src, MSG_PAYLOAD_SLOT);
-    /* And the URL component the path's search facets shape, composed while they are this flow's. */
-    if (e->root) e->url_head = concolic_url_head(e->root);
-    /* And the other attacker sources the path pinned or filed facets on, which every candidate delivers. */
-    if (e->root) path_gates_each(e->root, gate_learn, e);
+    /* And the other attacker sources the path pinned, which every candidate delivers; and the URL component the
+       path's search facets shape and the other bases it filed facets on, captured while the facets are this
+       flow's and composed by the route's first candidate (`compose`). */
+    if (e->root) {
+        ConcolicCompose *head = concolic_compose_head(e->root);
+        HeadsTaken h = { 0 };
+
+        concolic_path_gates(e->root, gate_learn, e);
+        concolic_path_heads(e->root, heads_take, &h);
+        e->compose = heads_delivery(head, &h);
+    }
 }
 
 /* A detected sink opens its search with the probes whose runs its class's derivation reads. */
@@ -1808,8 +1875,8 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     r->src = reclaim_strdup(f->cand_src);
     r->root = reclaim_strdup(e->root);
     r->chain = concolic_source_chain(e->root);
-    r->head = e->url_head ? reclaim_strdup(e->url_head) : NULL;
-    CHECK(r->sink && r->src && r->root && (!e->url_head || r->head), "solve: OOM composing a fired recipe");
+    r->head = f->cand_head ? reclaim_strdup(f->cand_head) : NULL;
+    CHECK(r->sink && r->src && r->root && (!f->cand_head || r->head), "solve: OOM composing a fired recipe");
     r->lead = f->cand_lead;
     for (int i = 0; i < e->nsite; i++) recipe_add_write(r, e->site[i].frames, e->site[i].path);
     /* The gates the fired candidate delivered, which its search may have outgrown since its seed. */
@@ -1880,7 +1947,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     *f = (Finding){
         .cls = cls,
         .source = reclaim_strdup(source ? source : "?"),
-        .poc = concolic_candidate_poc(twin->root, poc, twin->url_head, flow_running()->cand_lead),   /* markup, head, lead */
+        .poc = concolic_candidate_poc(twin->root, poc, flow_running()->cand_head, flow_running()->cand_lead),   /* markup, head, lead */
         .root = reclaim_strdup(twin->root),
         .acts = acts,
         .under_act = under_act,
@@ -3542,7 +3609,7 @@ static char *slot_place(const char *text, const char *payload)
    (source_cut.h), and each gate's base must not have been read before the snapshot. The path's own shape is
    asked first, because it refuses a cut whether or not one was taken: `no-cut` and `shed` name a missing
    snapshot only for a path a snapshot could serve. */
-static const char *cut_refusal(const Cand *e, const char *dl) {
+static const char *cut_refusal(const Cand *e, const char *dl, const DeliveryCompose *compose) {
     const Flow *s;
 
     /* Named residual. Not covered: a path through drives or message acts, whose candidate is seated on the chain
@@ -3559,6 +3626,14 @@ static const char *cut_refusal(const Cand *e, const char *dl) {
         const char *base = concolic_delivery_base(e->gate_src[k]);
 
         if (source_read_has(s, base ? base : e->gate_src[k])) return "gate-read-before-cut";
+    }
+    /* …and every gate a composition the candidate composes first may set, whatever it composes. */
+    for (int k = 0; compose && k < delivery_compose_slots(compose); k++) {
+        const char *src = delivery_compose_label(compose, k), *base;
+
+        if (!src) continue;
+        base = concolic_delivery_base(src);
+        if (source_read_has(s, base ? base : src)) return "gate-read-before-cut";
     }
     return NULL;
 }
@@ -3585,14 +3660,33 @@ static const char *cut_refusal(const Cand *e, const char *dl) {
             flow_priced_route_assumed((e)->route_priced), flow_priced_route_env((e)->route_priced))
 
 /* A sink candidate `f` of `e`, just seeded, takes the delivery its search holds now as its own for its life: the
-   gates, the lead and the co-sources (flow.h's `cand_gsrc`, `cand_lead`, `cand_co`). */
+   gates, the lead, the co-sources and the head (flow.h's `cand_gsrc`, `cand_lead`, `cand_co`, `cand_head`). */
 static void cand_delivery_fix(Flow *f, const Cand *e)
 {
-    DCHECK(f->cand_gn == 0 && f->cand_con == 0 && f->cand_lead == 0,
+    DCHECK(f->cand_gn == 0 && f->cand_con == 0 && f->cand_lead == 0 && !f->cand_head,
            "a candidate's delivery was fixed over one it already holds");
     for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
     for (int i = 0; i < e->nco; i++) flow_cosource_add(f, e->co_src[i]);
     f->cand_lead = e->lead;
+    if (e->url_head) {
+        f->cand_head = reclaim_strdup(e->url_head);
+        CHECK(f->cand_head, "solve: OOM fixing a candidate's head");
+    }
+}
+
+/* The tag of the last composition a candidate was handed (cand_compose_first): session-unique, never 0. */
+static uint32_t g_compose_tag;
+
+/* `f`, just seeded, composes a copy of `tmpl` as its own first work, before any page code (Flow `compose`); the
+   copy's tag is answered, so the search can tell its composer's completion from another's. */
+static uint32_t cand_compose_first(Flow *f, const DeliveryCompose *tmpl)
+{
+    DCHECK(f->cand_payload && !f->compose && f->fire.kind == FIRE_SINK,
+           "a composition was handed to a flow that is no fresh sink candidate");
+    CHECK(g_compose_tag < UINT32_MAX, "solve: the composition tags wrapped — two composers would read as one");
+    f->compose = delivery_compose_copy(tmpl);
+    delivery_compose_set_owner(f->compose, ++g_compose_tag);
+    return g_compose_tag;
 }
 
 static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *acct, const uint64_t *chain,
@@ -3645,8 +3739,10 @@ static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *a
    with the payload in its slot. Where the search's cut serves it, the candidate is an arm of the snapshot
    standing before the source's first read, joins the snapshot's family as a fork does (engine_cut_arm) and
    replays the frozen path from there; otherwise it re-runs the document from the baseline and replays the path
-   from its start in the account of the flow that froze it (flow_add_on_route). */
-static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const char *dl, int v) {
+   from its start in the account of the flow that froze it (flow_add_on_route). Where `compose` (borrowed) is
+   given, the candidate composes a copy of it as its first work, and its tag is written at `*tag`. */
+static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const char *dl, int v,
+                          const DeliveryCompose *compose, uint32_t *tag) {
     Flow *f;
     const char *why;
 
@@ -3655,7 +3751,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
            "doors onto a search freeze the path of the flow standing at its sink before anything "
            "can be queued against it, so a payload list with no path behind it belongs to an "
            "entry that acquired breakouts without either a detection or a witness");
-    why = cut_refusal(e, dl);
+    why = cut_refusal(e, dl, compose);
     if (!why) {
         f = engine_cut_arm(ctx, source_cut_standby(e->cut), e->reinject, e->deliv_log);
         engine_perform_route_owed(f, e->op_log, e->op_at, e->op_n);
@@ -3670,6 +3766,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         e->cut_seeded++;
         flow_priced_take_route(f, e->route_priced);
         DCHECK_BORN_AS_FORK(e, f);
+        if (compose) *tag = cand_compose_first(f, compose);
         return f;
     }
     e->cut_why = why;
@@ -3694,6 +3791,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
             f->cand_dval[i] = placed;
         }
     }
+    if (compose) *tag = cand_compose_first(f, compose);
     return f;
 }
 
@@ -3705,8 +3803,11 @@ int solve_seed_candidates(JSContext *ctx) {
            the same search can fire, close it, and release the path the install below reads. */
         if (!search_seeds(e)) continue;
         if (!search_link(e)) continue;
-        for (; e->seeded < e->npl; e->seeded++) {
+        /* A composer out: every candidate delivers what it composes, so nothing more is seeded until it has. */
+        if (e->compose_tag) continue;
+        for (; e->seeded < e->npl; e->seeded++, e->seeded_var = 0) {
             Flow *f;
+            int nvar = 1, v;
             /* Withdrawn: this search's own measurement has since contradicted this spelling, so it does not
                become a flow. queue_derived asks deliverability at push time and the table narrows afterwards
                (observe_delivery), so an escape built while everything delivered can stay in `pl` after its
@@ -3720,32 +3821,37 @@ int solve_seed_candidates(JSContext *ctx) {
                context probe is ASCII alphanumeric, so both are measurements rather than attacks. */
             if (e->pl[e->seeded].kind == CAND_ESCAPE &&
                 !solve_delivered_ok(&e->deliv, e->pl[e->seeded].bytes)) continue;
-            {
-                int nvar = 1;
-
-                if (e->dl_tmpl) free(dl_variant(e->dl_tmpl, 0, &nvar));
-                /* One run per origin variant: the fire decides which origin a check admits. */
-                for (int v = 0; v < nvar; v++) {
-                    f = seed_on_path(ctx, e, e->pl[e->seeded].bytes, NULL, v);
-                    if (v + 1 < nvar) { added++; g_cands_seeded++; e->tried++; }
-                }
+            if (e->dl_tmpl) free(dl_variant(e->dl_tmpl, 0, &nvar));
+            /* One run per origin variant: the fire decides which origin a check admits. The first candidate of a
+               route with compositions composes them. */
+            for (v = e->seeded_var; v < nvar && !e->compose_tag; v++) {
+                f = seed_on_path(ctx, e, e->pl[e->seeded].bytes, NULL, v, e->compose, &e->compose_tag);
+                /* The other side of the withdrawal, asserted where the cost is taken: this is where a payload
+                   becomes a document re-run, so a route into flow creation that skips the check above crashes
+                   here instead of quietly spending the run. */
+                DCHECK(e->pl[e->seeded].kind == CAND_PROBE || solve_delivered_ok(&e->deliv, f->cand_payload),
+                       "a candidate flow was created for a payload this search has OBSERVED cannot reach its sink — "
+                       "the delivery table narrows after a breakout is queued, so deliverability asked once at the "
+                       "derivation is a constraint that has expired by the time the flow is made, and this run can "
+                       "only end with the candidate arriving transformed at its own sink");
+                added++;
+                g_cands_seeded++;
+                e->tried++;
             }
-            /* The other side of the withdrawal, asserted where the cost is taken: this is where a payload becomes
-               a document re-run, so a route into flow creation that skips the check above crashes here instead
-               of quietly spending the run. */
-            DCHECK(e->pl[e->seeded].kind == CAND_PROBE || solve_delivered_ok(&e->deliv, f->cand_payload),
-                   "a candidate flow was created for a payload this search has OBSERVED cannot reach its sink — "
-                   "the delivery table narrows after a breakout is queued, so deliverability asked once at the "
-                   "derivation is a constraint that has expired by the time the flow is made, and this run can "
-                   "only end with the candidate arriving transformed at its own sink");
-            added++;
-            g_cands_seeded++;
-            e->tried++;
+            if (e->compose_tag) {
+                if (v < nvar) { e->seeded_var = v; break; }
+                e->seeded++;
+                e->seeded_var = 0;
+                break;
+            }
         }
         /* A fire's verification: the same path and payload with the fire's message compositions delivered, so
-           its own fire, if it comes, is under messages a sender reproduces. */
-        for (; e->vf_seeded < e->nvf; e->vf_seeded++) {
-            seed_on_path(ctx, e, e->vf[e->vf_seeded].payload, e->vf[e->vf_seeded].dl, 0);
+           its own fire, if it comes, is under messages a sender reproduces; the other bases' heads its path
+           filed facets on composed first. Seeded once the route's own compositions are, which its first payload,
+           a probe that is never withdrawn, composes. */
+        for (; !e->compose && e->vf_seeded < e->nvf; e->vf_seeded++) {
+            seed_on_path(ctx, e, e->vf[e->vf_seeded].payload, e->vf[e->vf_seeded].dl, 0,
+                         e->vf[e->vf_seeded].compose, &e->vf[e->vf_seeded].tag);
             added++;
             g_cands_seeded++;
             e->tried++;
@@ -3839,7 +3945,7 @@ static void observe_runway(Cand *e, const Flow *f) {
    installs "no candidate". The substitution mirrors the running flow rather than being a bracket someone opens
    and closes, so a candidate's payload and endpoint suppression cannot leak into an ordinary flow scheduled
    after it, which would read the attacker's concrete string where its concolic source belongs. */
-void solve_flow_begin(Flow *f) {
+static void cand_install(Flow *f) {
     const char *root = NULL, *head = NULL;
     const Cand *rc = NULL;
     const Refire *rf = NULL;
@@ -3849,14 +3955,18 @@ void solve_flow_begin(Flow *f) {
     /* A sink candidate is delivered through its search's root, its search's gates beside it; a witness
        verification is no search's, and its identity is a declared delivery root (endpoint.c's witness_payload,
        witness_marked_delivery), delivered through that root's transforms as a candidate is, with every further
-       source its delivery sets as a gate. A verification still composing its delivery delivers nothing yet: it
-       runs no page code until witness_verify_compose_step has composed it and installed it here. */
-    if (f && f->cand_src && f->fire.kind == FIRE_SINK) {
+       source its delivery sets as a gate. A flow still composing its delivery delivers nothing yet: it runs no
+       page code until solve_flow_composed has installed it. */
+    const int composing = f && f->compose;
+
+    if (composing) {
+        DCHECK(f->cand_src, "a flow composes a delivery it is no candidate to deliver");
+    } else if (f && f->cand_src && f->fire.kind == FIRE_SINK) {
         rc = search_of(f->cand_src, sink_class_of_name(fire_target_sink(&f->fire)));
 
         DCHECK(rc != NULL && rc->root != NULL, "a candidate flow was switched in whose search holds no root");
         root = rc ? rc->root : NULL;
-        head = rc ? rc->url_head : NULL;
+        head = f->cand_head;
         /* Its own gates, lead and co-sources, fixed at its seed: the search's grow as its candidates run (a fire
            under a pin it did not deliver, a lead learned from a run), and a candidate in flight reading them anew
            at its next switch-in would read one source as two values in one world. */
@@ -3872,17 +3982,77 @@ void solve_flow_begin(Flow *f) {
             gval = rf->gval;
             ngate = rf->r->ngate;
         }
-    } else if (f && f->cand_src && f->fire.kind == FIRE_REQUEST && !f->vcompose) {
+    } else if (f && f->cand_src && f->fire.kind == FIRE_REQUEST) {
         root = f->cand_src;
         head = witness_verify_head(fire_target_key(&f->fire));
         ngate = witness_verify_gates(fire_target_key(&f->fire), &gsrc, &gval, &ghead);
     }
-    concolic_set_candidate(f && f->cand_payload ? f->cand_src : NULL, root, f ? f->cand_payload : NULL, head, lead);
-    concolic_set_deliveries(f ? f->cand_dsrc : NULL, f ? f->cand_dval : NULL, f ? f->cand_dn : 0);
+    concolic_set_candidate(f && f->cand_payload && !composing ? f->cand_src : NULL, root,
+                           f && !composing ? f->cand_payload : NULL, head, lead);
+    concolic_set_deliveries(f && !composing ? f->cand_dsrc : NULL, f && !composing ? f->cand_dval : NULL,
+                            f && !composing ? f->cand_dn : 0);
     concolic_set_gates(gsrc, gval, ghead, ngate);
     if (rf) concolic_set_cosources(rf->co, rf->r->ncosrc);
     else concolic_set_cosources(rc ? f->cand_co : NULL, rc ? f->cand_con : 0);
     endpoint_suppress(f && f->cand_src ? 1 : 0);
+}
+
+/* What a sink candidate's composition sets (cand_compose_first): its head and each other base's head as its
+   own, and, where it is the composer its search awaits on this route, the search's too, so every candidate
+   seeded after delivers them; a stale composer (its route released, or a record from another session) composes
+   for its own world only. A verification's candidate with a base whose facets admit no value has nothing to
+   verify, so its composition is its measurement and it retires. */
+static void cand_composed(Flow *f) {
+    Cand *e = search_of(f->cand_src, sink_class_of_name(fire_target_sink(&f->fire)));
+    DeliveryCompose *dc = f->compose;
+    uint32_t tag = delivery_compose_owner(dc);
+    int route, vfk = -1, refused = 0;
+
+    CHECK(e != NULL, "solve: a candidate composed for a search this session has no entry for");
+    route = tag && e->compose && tag == e->compose_tag;
+
+    for (int k = 0; tag && !route && k < e->nvf && vfk < 0; k++)
+        if (e->vf[k].tag == tag) vfk = k;
+    for (int i = 0; i < delivery_compose_slots(dc); i++) {
+        const char *src = delivery_compose_label(dc, i);
+        char *v = delivery_compose_take(dc, i, src == NULL);
+        int held = 0;
+
+        if (!src) {
+            DCHECK(!f->cand_head && vfk < 0, "a candidate composed a head over the one it was seeded with");
+            f->cand_head = v;
+            if (route && v) {
+                e->url_head = reclaim_strdup(v);
+                CHECK(e->url_head, "solve: OOM learning a route's head");
+            }
+            continue;
+        }
+        if (!v) { refused = 1; continue; }
+        for (int k = 0; k < f->cand_gn && !held; k++) held = !strcmp(f->cand_gsrc[k], src);
+        if (!held) flow_gate_add(f, src, v);
+        if (route || vfk >= 0) gate_learn(e, src, v, 1);
+        free(v);
+    }
+    if (route) {
+        delivery_compose_free(e->compose);
+        e->compose = NULL;
+        e->compose_tag = 0;
+    }
+    if (vfk >= 0 && refused) f->cand_measured = 1;
+}
+
+void solve_flow_composed(Flow *f) {
+    DCHECK(f != NULL && f == flow_running() && f->compose && f->cand_src && f->fire.kind != FIRE_NONE,
+           "a composed delivery was installed for no switched-in flow composing one");
+    if (f->fire.kind == FIRE_REQUEST) witness_verify_composed(f);
+    else cand_composed(f);
+    delivery_compose_free(f->compose);
+    f->compose = NULL;
+    cand_install(f);
+}
+
+void solve_flow_begin(Flow *f) {
+    cand_install(f);
     /* A witness verification substitutes and suppresses like a sink candidate and is no search's: its sinks
        take the exploration arm, which detect_sink then declines. */
     if (f && f->fire.kind == FIRE_REQUEST) {
@@ -3995,6 +4165,9 @@ void solve_flow_forked(const Flow *sib) {
 void solve_flow_retired(const Flow *f) {
     Cand *e = flow_search(f);
 
+    /* A search waiting on its composer would wait on a member that is gone. */
+    DCHECK(!f->compose, "a flow retired while composing its delivery — it runs no page code until composed, so "
+                        "nothing it did retired it");
     if (f->cand_refire && !f->cand_refire_left)
         refire_path_left(f, f->delivery_contradicted ? "the delivery contradicted an arm of the recipe's path"
                             : f->cand_measured       ? "the member's bytes reached its write and did not escape"
@@ -4611,10 +4784,12 @@ void solve_free(void) {
         for (int k = 0; k < g_pending[i].nvf; k++) {
             free(g_pending[i].vf[k].payload);
             free(g_pending[i].vf[k].dl);
+            delivery_compose_free(g_pending[i].vf[k].compose);
         }
         free(g_pending[i].vf);
         free(g_pending[i].dl_tmpl);
         free(g_pending[i].url_head);
+        delivery_compose_free(g_pending[i].compose);
         for (int k = 0; k < g_pending[i].ngate; k++) { free(g_pending[i].gate_src[k]); free(g_pending[i].gate_val[k]); }
         free(g_pending[i].gate_src);
         free(g_pending[i].gate_val);

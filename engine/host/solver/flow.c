@@ -20,7 +20,7 @@
 #include "solver/c_alloc.h"   /* a member's own blocks and the largest block the census asks */
 #include "solver/buckets.h"   /* the ledgers' and the identities' paged chained tables */
 #include "solver/paged.h"     /* the registry's pages */
-#include "solver/witness_verify.h" /* a verification's delivery a member composes, its census and teardown */
+#include "solver/delivery_compose.h" /* the delivery a member composes, its census and teardown */
 #include "core/events/listener_act.h" /* a listener act walk released at teardown */
 #include "check.h"
 #include <stdlib.h>
@@ -2264,6 +2264,11 @@ void flow_cosources_copy(Flow *dst, const Flow *src)
     DCHECK(dst->cand_con == 0, "a candidate's co-sources were copied over ones it already had");
     for (int i = 0; i < src->cand_con; i++) flow_cosource_add(dst, src->cand_co[i]);
     dst->cand_lead = src->cand_lead;
+    DCHECK(dst->cand_head == NULL, "a candidate's head was copied over one it already had");
+    if (src->cand_head) {
+        dst->cand_head = reclaim_strdup(src->cand_head);
+        CHECK(dst->cand_head, "flow: OOM copying a candidate's head");
+    }
 }
 
 void flow_parse_add(Flow *f, char *base, char *input, char *out)
@@ -2765,10 +2770,11 @@ int flow_path_driven(const Flow *f) {
     DCHECK(f->orphan == 0 || f->orphan == 1,
            "a flow's orphan mark is neither set nor clear — engine.c's orphan seed writes it as a constant and a "
            "fork copies it, so any other value is memory this field does not own");
-    DCHECK(!f->cand_src == (f->fire.kind == FIRE_NONE) && (!f->cand_src || !f->cand_payload != !f->vcompose) &&
-               (!f->vcompose || f->fire.kind == FIRE_REQUEST),
-           "a candidate session is missing its payload and composes none, holds both, or its fire target disagrees "
-           "with whether it is one");
+    DCHECK(!f->cand_src == (f->fire.kind == FIRE_NONE) &&
+               (!f->cand_src || (f->fire.kind == FIRE_REQUEST ? !f->cand_payload != !f->compose : !!f->cand_payload)) &&
+               (!f->compose || f->cand_src),
+           "a candidate session is missing its payload and composes none, a verification holds both, or its fire "
+           "target disagrees with whether it is one");
     DCHECK(f->path_peer_driven == 0 || f->path_peer_driven == 1,
            "a flow's peer drive mark is neither set nor clear — flow_take_peer_marks writes it as a bit");
     return f->orphan || f->user_acts_n > 0 || f->cand_src != NULL || f->path_peer_driven;
@@ -3989,7 +3995,7 @@ void flow_rebuild_begin(Flow *f) {
        re-derived from the series' start. */
     flow_site_move(f, flow_site_for(f, 0, 0));
     /* A delivery being composed is re-derived from its recipe, as the rest of the path is. */
-    if (f->vcompose) witness_verify_compose_restart(f->vcompose);
+    if (f->compose) delivery_compose_restart(f->compose);
     flow_resume_arm(f, &reached, false);
     /* Its replay re-creates from the baseline what its earlier execution and its ancestors created, so its history
        begins now. */
@@ -4099,6 +4105,7 @@ static FlowParkReads flow_park_reads(const Flow *f) {
     r.cand_co = f->cand_co;
     r.cand_con = f->cand_con;
     r.cand_lead = f->cand_lead;
+    r.cand_head = f->cand_head;
     r.orphan_chain = f->orphan_chain;
     r.orphan_chain_n = f->orphan_chain_n;
     r.family = f->family;
@@ -4155,7 +4162,7 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
        Named residual. Not covered: those bytes stay in this process when the stub's own bytes move to the disk
        tier. Next diff builds: them written into the stub's bytes and spilled with it. Absence shows as: a composing
        stub's candidate bytes in the frontier census after its other bytes moved to the disk tier. */
-    if (f->vcompose) witness_verify_compose_park(f->vcompose);
+    if (f->compose) delivery_compose_park(f->compose);
     if (!f->sold) {
         source_cut_flow_cold(f);
         flow_rows_release(f);
@@ -4546,7 +4553,8 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
         }
     }
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
-                 witness_verify_compose_bytes(f->vcompose) + flow_strv_blocks(f->cand_dsrc, f->cand_dn) +
+                 delivery_compose_bytes(f->compose) + c_alloc_block(f->cand_head) +
+                 flow_strv_blocks(f->cand_dsrc, f->cand_dn) +
                  flow_strv_blocks(f->cand_dval, f->cand_dn) +
                  flow_strv_blocks(f->cand_gsrc, f->cand_gn) + flow_strv_blocks(f->cand_gval, f->cand_gn) +
                  flow_strv_blocks(f->cand_co, f->cand_con) + flow_strv_blocks(f->cand_parse, 3 * f->cand_parse_n);
@@ -9481,7 +9489,8 @@ void flow_remove(JSContext *ctx, Flow *f) {
         /* The candidate it was verifying: the strings and the target's key are this flow's copies, freed nowhere
            else for a removed flow (the teardown walks the flows still there). */
         free(f->cand_src); free(f->cand_payload); fire_target_clear(&f->fire);
-        witness_verify_compose_free(f->vcompose);
+        delivery_compose_free(f->compose);
+        free(f->cand_head);
         free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
         free(f->env_slots); free(f->env_slot_names);
         flow_paid_unref(f);

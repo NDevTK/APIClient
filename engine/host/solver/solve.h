@@ -240,6 +240,10 @@ int64_t solve_first_fire_work(void);
    here fires there rather than making the report quietly say the runway was never left. */
 void solve_observe_substitution(struct Flow *f);
 void solve_flow_begin(struct Flow *f);
+/* The switched-in flow `f` has composed its delivery (Flow `compose`, delivery_compose_step): its consumer takes
+   the values (a witness verification's queue entry, or an @S candidate and the search that awaits it), the
+   composition is freed, and the delivery is installed as a switch-in installs one, before any page code runs. */
+void solve_flow_composed(struct Flow *f);
 void solve_flow_end(struct Flow *f);
 /* The two other edges of a search's flow population, beside the seed and solve_flow_end: an arm a fork minted off
    a candidate flow, called once the fork has copied the substitution onto `sib`, and a candidate flow retired

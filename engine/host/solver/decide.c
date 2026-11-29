@@ -2222,7 +2222,7 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
             DCHECKF(!flow_running() || flow_running()->cand_payload == NULL,
                     "a candidate's delivery made the page ask `%s` at slot %d of its recorded path of %d, where the "
                     "path asked another question and no observation had left it — the delivery contradicts the "
-                    "path; compose the delivery from the path's facets on the delivered source (concolic_url_head) "
+                    "path; compose the delivery from the path's facets on the delivered source (concolic_compose_head) "
                     "or prune the arm as DEC_REPLAY_CONTRADICTED does", key ? key : "(a site's outcome)", g_c,
                     dec_total());
             dec_leave_path();

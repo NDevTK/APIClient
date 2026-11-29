@@ -78,8 +78,8 @@
     X(RETIRE_EXHAUSTED_ASK, "retire-a-request-no-peer-timeline-answers", ABOVE)   \
     X(RETIRE_CONTRADICTED_DELIVERY, "retire-a-candidate-its-delivery-contradicted", ABOVE) \
     X(RETIRE_MEASURED_CANDIDATE, "retire-a-candidate-its-measurement-emitted", ABOVE) \
-    /* A witness verification composing its delivery before it runs anything  */ \
-    /* of the page's (solver/witness_verify.h): rested between two units of a  */ \
+    /* A flow composing its delivery before it runs anything of the page's     */ \
+    /* (solver/delivery_compose.h): rested between two units of a              */ \
     /* composition's search, or composed and installed.                        */ \
     X(COMPOSE_DELIVERY_RESTED, "compose-a-delivery-rested", ABOVE)                \
     X(COMPOSE_DELIVERY,   "compose-a-delivery", ABOVE)                            \

@@ -37,6 +37,7 @@
 #include "solver/solve.h"
 #include "solver/attacker_window.h"
 #include "solver/witness_verify.h"
+#include "solver/delivery_compose.h"   /* the delivery a flow composes as its first work */
 #include "core/frame/open_again.h"   /* the attacker opening the page again */
 #include "solver/request_observe.h"
 #include "solver/post_index.h"
@@ -7217,6 +7218,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
                "a candidate session forked holding only part of its substitution — the source, the payload and "
                "exactly one of a sink class or a witness verification key are one identity, and the arm would "
                "inject nothing or be unable to say what it was trying");
+        DCHECK(!parent->compose, "a flow composing its delivery forked — it runs no page code until composed");
         sib->cand_src = reclaim_strdup(parent->cand_src);
         sib->cand_payload = reclaim_strdup(parent->cand_payload);
         CHECK(sib->cand_src && sib->cand_payload, "engine: OOM forking an @S candidate session's substitution");
@@ -7275,6 +7277,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     DCHECK(!!sib->cand_src == !!parent->cand_src && !!sib->cand_payload == !!parent->cand_payload &&
            sib->fire.kind == parent->fire.kind && sib->cand_dn == parent->cand_dn && sib->cand_gn == parent->cand_gn &&
            sib->cand_con == parent->cand_con && sib->cand_lead == parent->cand_lead &&
+           !sib->cand_head == !parent->cand_head &&
            sib->cand_resumed == parent->cand_resumed && sib->cand_refire == parent->cand_refire &&
            sib->cand_refire_left == parent->cand_refire_left,
            "an arm of an @S candidate session left the fork without the substitution or its provenance — both are "
@@ -12581,7 +12584,7 @@ static RowClass flow_row_class(const Flow *f) {
 typedef enum {
     NEXT_AGENT,                 /* another agent of this flow may be selected */
     NEXT_RETIRE,
-    NEXT_COMPOSE_DELIVERY,      /* a witness verification composes its delivery before any page code */
+    NEXT_COMPOSE_DELIVERY,      /* a flow composes its delivery before any page code (Flow `compose`) */
     NEXT_LEAVE_SOURCE_CUT,
     NEXT_FORK_PEER_ANSWER,
     NEXT_LEAVE_STANDBY,
@@ -12660,8 +12663,8 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
         nu.arm = NEXT_RETIRE;
         return nu;
     }
-    if (f->vcompose) {
-        DCHECK(!task_done, "a verification flow continued a task while its delivery was still to compose");
+    if (f->compose) {
+        DCHECK(!task_done, "a flow continued a task while its delivery was still to compose");
         nu.arm = NEXT_COMPOSE_DELIVERY;
         return nu;
     }
@@ -12974,13 +12977,13 @@ static int flow_step(JSContext *ctx, Flow *f) {
             return FLOW_STEP_RETIRED;
         }
         /* The delivery is the flow's input, so its composition is its first work: charged, resting between units,
-           and installed (solve_flow_begin, as a switch-in installs one) before the step after runs page code. */
+           and installed (solve_flow_composed) before the step after runs page code. */
         if (nu.arm == NEXT_COMPOSE_DELIVERY) {
-            if (!witness_verify_compose_step(f)) {
+            if (!delivery_compose_step(f->compose)) {
                 g_step_unit = STEP_UNIT_COMPOSE_DELIVERY_RESTED;
                 return 0;
             }
-            solve_flow_begin(f);
+            solve_flow_composed(f);
             g_step_unit = STEP_UNIT_COMPOSE_DELIVERY;
             return 0;
         }

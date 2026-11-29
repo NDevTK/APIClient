@@ -561,27 +561,25 @@ int         concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
    tries `payload`. Every read of the root's declared source returns the payload through that source's real
    transform, a keyed root's as its tuple in the parent component, so one delivered value answers every read in
    the world. A root no component declares (or NULL, a witness verification) substitutes at `src` itself.
-   `head` (concolic_url_head, or NULL) goes before the bytes the base source answers. `lead` filler units go
+   `head` (concolic_compose_head's value, or NULL) goes before the bytes the base source answers. `lead` filler units go
    before the payload itself, for a derivation of the page's that removes that many before the sink (solve.c's
    search_learn_lead). NULL src and payload clear it. */
 void        concolic_set_candidate(const char *src, const char *root, const char *payload, const char *head,
                                    int lead);
+/* A composition of a URL component's value, captured from the running flow's facets and composed later as some
+   flow's own work (solver/delivery_compose.h): the string domain's searches are its state, which rests between
+   any two of their units and is plain bytes. */
+typedef struct ConcolicCompose ConcolicCompose;
 /* The value a URL-carried base source of `root` begins with, so that every facet the running flow filed on its
-   read holds whatever follows (concolic_search_facet, concolic_match_facet): the string domain's shortest head,
-   then each tuple the path holds its list to carry (concolic_tuple_facet) as `name=value&`, its value meeting
-   the facets filed on what get(name) answered, the payload to follow. Without the component's prefix; owned.
-   NULL where the base is not URL-carried, nothing is filed, or the facets admit no such head. A candidate,
-   decided by re-execution and the fire.
+   read holds whatever follows (concolic_search_facet, concolic_match_facet), captured: the string domain's
+   shortest head, then each tuple the path holds its list to carry (concolic_tuple_facet) as `name=value&`, its
+   value meeting the facets filed on what get(name) answered, the payload to follow. Without the component's
+   prefix; owned. NULL where the base is not URL-carried or nothing is filed; composed, none where the facets
+   admit no such head. A candidate, decided by re-execution and the fire.
    Named residual: not covered — facets on a derivation of the base (`location.search.slice(1).indexOf(t)`)
    and a token or a tuple the payload must also keep out; next diff — map a derivation's facets back through its slice
    offset, and refuse a payload carrying an excluded token; absence shows as a parked search with
    `substituted` > 0 and `sinkStrings` 0 behind such a gate. */
-char       *concolic_url_head(const char *root);
-/* A composition of a URL component's value, captured from the running flow's facets and composed later as some
-   flow's own work: the string domain's searches are its state, which rests between any two of their units and
-   is plain bytes. */
-typedef struct ConcolicCompose ConcolicCompose;
-/* concolic_url_head's value, captured; owned. NULL where that answers NULL without a search. */
 ConcolicCompose *concolic_compose_head(const char *root);
 /* The whole value a URL-carried base source of `root` holds so that every facet the running flow filed on its
    read holds, a program facet among them, captured: the string domain's witness with each held tuple, without
@@ -592,9 +590,9 @@ ConcolicCompose *concolic_compose_value(const char *root);
    rest offer: 1 composed, 0 when the policy took the thread. Asserts `c` is not composed. */
 int         concolic_compose_step(ConcolicCompose *c);
 int         concolic_compose_done(const ConcolicCompose *c);
-/* A composed `c`'s value, owned: NULL where its facets admit none over the component's units, or where the
-   value is empty (the lead alone). NULL `c` answers NULL. */
-char       *concolic_compose_delivered(const ConcolicCompose *c);
+/* A composed `c`'s value, owned: NULL where its facets admit none over the component's units; the empty value
+   (the lead alone) as itself. */
+char       *concolic_compose_result(const ConcolicCompose *c);
 /* The identity of what `c` was captured with, owned ("" for NULL): asserts `c` has not stepped. */
 char       *concolic_compose_ident(const ConcolicCompose *c);
 /* `c`'s whole state appended to `*buf` (`*len` bytes, grown); asserts `c` is not composed. */
@@ -608,7 +606,7 @@ void        concolic_compose_free(ConcolicCompose *c);
    has(name) ask it through the name chain) to carry a tuple named `name` (URL §5.2-serialized) or not to:
    filed on the base address row its bytes come from, where a keyed row would be (concolic_new_urlencoded_value),
    with `value`, the unknown get(name) answered on the present arm (JS_UNDEFINED for has() and the absent arm),
-   whose facets are the tuple value's domain. concolic_url_head and concolic_path_heads compose from it.
+   whose facets are the tuple value's domain. concolic_compose_head and concolic_path_heads capture from it.
    Nothing where no row is named. */
 void        concolic_tuple_facet(JSValueConst list, const char *name, int holds, JSValueConst value);
 /* The branch over a comparison of a search result (an occurrence index, JS_FunctionSearchResult) with a Number,
@@ -616,7 +614,7 @@ void        concolic_tuple_facet(JSValueConst list, const char *name, int holds,
 void        concolic_search_facet(JSValueConst cond, int arm);
 /* The branch over the truthiness of a RegExp match's result (`cond`, or its negation), on its arm `arm`: files
    the compiled program on the subject as matching it on the true arm and as not matching it on the false arm
-   (none for a match begun at a lastIndex the page set), the string domain's members (concolic_url_head). */
+   (none for a match begun at a lastIndex the page set), the string domain's members (concolic_compose_head). */
 void        concolic_match_facet(JSValueConst cond, int arm);
 /* The running flow's further deliveries (flow.h's `cand_dsrc`/`cand_dval`), installed after its candidate at
    every switch-in: each a cross-document message's data or origin source whose read answers the value its JSON
@@ -638,13 +636,13 @@ int         concolic_path_gates(const char *root,
                                 void (*cb)(void *ud, const char *src, const char *equals, int composable), void *ud);
 /* The attacker sources other than `root`'s base whose whole value a gate can carry (an address component or
    the navigable's name) that the running flow filed facets on (a substring facet on the read, a tuple facet on
-   its list) and pinned no whole value of, each handed to `cb` with the value composed to meet those facets as
-   concolic_url_head composes one, prefix included, every tuple the path holds carried with its value (a pinned
-   tuple's String among them); `composable` 0 and `equals` NULL where the facets admit no value. Answers how
-   many. A delivery is composed from every constraint the path holds over the attacker's input, so these are
-   gates as a pin is. */
-int         concolic_path_heads(const char *root,
-                                void (*cb)(void *ud, const char *src, const char *equals, int composable), void *ud);
+   its list) and pinned no whole value of, each handed to `cb` with the composition of the value that meets those
+   facets, captured as concolic_compose_head captures one, every tuple the path holds carried with its value (a
+   pinned tuple's String among them); owned by `cb`, NULL where the facets admit no value without a search.
+   Answers how many. A delivery is composed from every constraint the path holds over the attacker's input, so
+   the values are gates as a pin is. */
+int         concolic_path_heads(const char *root, void (*cb)(void *ud, const char *src, ConcolicCompose *c),
+                                void *ud);
 /* The precondition token of the first declared precondition source (concolic_declare_source_precondition, an
    observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or
    NULL: a path that took the arm where app state holds a value. */
@@ -653,7 +651,7 @@ const char *concolic_path_precondition(void);
    Strings `vals` they were pinned to, concolic_path_gates), or a witness verification's further sources
    (concolic_gate_beside), installed after its candidate and its deliveries at every switch-in. Each is composed
    onto its row's base: a keyed row's tuple joins the base's other tuples (the payload's own, where they share a
-   base), a base no earlier gate placed begins with `heads[i]` (concolic_url_head of that base, or NULL; `heads`
+   base), a base no earlier gate placed begins with `heads[i]` (concolic_compose_head's value there, or NULL; `heads`
    may be NULL), and every read of a gated base answers the composed bytes through the base's real transform. */
 void        concolic_set_gates(char *const *srcs, char *const *vals, char *const *heads, int n);
 /* The value concolic_set_gates takes for a gate on the declared source `src` beside a delivery at the declared

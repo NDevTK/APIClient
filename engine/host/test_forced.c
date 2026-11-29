@@ -183,6 +183,7 @@
 #include "solver/attr_shadow.h"   /* the (element, slot) taint shadow — freed with the frontier at teardown */
 #include "solver/route_seed.h"    /* the `document.seed` record — an address this bundle declared is its page */
 #include "solver/witness_verify.h"   /* `strdomrest`'s act and rows: a composing verification sold and resumed */
+#include "solver/delivery_compose.h"  /* …and the compositions' census */
 #include "solver/fire_target.h"
 #include <lexbor/html/html.h>
 #include <lexbor/dom/dom.h>
@@ -2346,8 +2347,8 @@ static void tf_compose_sale_act(void) {
 
     if (g_tf_pressure_none) return;
     for (int i = 0; flow_at(i) && !f; i++)
-        if (flow_at(i)->vcompose && !flow_cold(flow_at(i)) && flow_at(i) != flow_running() &&
-            strstr(fire_target_key(&flow_at(i)->fire), "/api/sdr-gate"))
+        if (flow_at(i)->compose && flow_at(i)->fire.kind == FIRE_REQUEST && !flow_cold(flow_at(i)) &&
+            flow_at(i) != flow_running() && strstr(fire_target_key(&flow_at(i)->fire), "/api/sdr-gate"))
             f = flow_at(i);
     if (!f) return;
     g_tf_cps.turns++;
@@ -29003,7 +29004,7 @@ TF_UNIT void probes_strdomrest(const char *js, Probe *tab, int *n) {
     memcpy(addr, pre, sizeof pre - 1);
     memset(addr + sizeof pre - 1, 'a', TF_STRDOMREST_UNITS);
     memcpy(addr + sizeof pre - 1 + TF_STRDOMREST_UNITS, "\"", 2);
-    witness_verify_compose_census(&parks, &unparks, &restarts);
+    delivery_compose_census(&parks, &unparks, &restarts);
     fold_row(&vtt, &vwhy, emitted_records_prefixed(js, "/api/sdr-gate", r, EMITTED_REC_MAX) > 0,
              "NOT REACHED: there is no record of the request the gate's true arm sends");
     fold_row(&vtt, &vwhy, sq_witness_has(js, "/api/sdr-gate", verified, addr),
