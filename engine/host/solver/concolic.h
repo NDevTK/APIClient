@@ -136,11 +136,13 @@ int         concolic_root_some(JSValueConst v, int (*member)(const char *p, size
    refused for a world source holding a primitive example. The example is asserted to be of a stated type. */
 JSValue concolic_new(JSContext *ctx, const char *shape, const char *src, ConcolicRootWhose whose,
                      unsigned types, JSValue example);
-/* concolic_new for a value whose delivery root is not its own identity: a source value that crossed §2.7
-   StructuredSerialize as data and is rebuilt with the shape, identity and root it was written with, so the
-   receiving realm's sink names the source an attacker delivers at (the sender's), not the identity alone. */
+/* concolic_new for a value whose delivery root is not its own identity: a value that crossed §2.7
+   StructuredSerialize as data and is rebuilt with the shape, source, root and identity (`ident`, NULL for a value
+   this engine could not name) it was written with, so the receiving realm's sink names the source an attacker
+   delivers at (the sender's). A source read is rebuilt as that read; any other value as the derivation its
+   identity names, never as a read of its source. */
 JSValue concolic_new_rooted(JSContext *ctx, const char *shape, const char *src, const char *root,
-                            ConcolicRootWhose whose, unsigned types, JSValue example);
+                            const char *ident, ConcolicRootWhose whose, unsigned types, JSValue example);
 
 /* State that every reply could only make `v` a value ECMAScript §25.5.2.1 ParseJSON ( text ) produces: a
    String, Number, Boolean, null, or an object an Array or Object literal defines, whose own keys are Strings.

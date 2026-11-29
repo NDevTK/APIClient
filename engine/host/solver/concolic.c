@@ -11692,9 +11692,26 @@ JSValue concolic_new(JSContext *ctx, const char *shape, const char *src, Concoli
 }
 
 JSValue concolic_new_rooted(JSContext *ctx, const char *shape, const char *src, const char *root,
-                            ConcolicRootWhose whose, unsigned types, JSValue example) {
+                            const char *ident, ConcolicRootWhose whose, unsigned types, JSValue example) {
+    const char *f[1] = { src };
+    char *read = concolic_ident_compose("s", f, 1);
+    JSValue r;
+
     DCHECK(root != NULL && *root, "a rebuilt source was minted with no delivery root");
-    return source_mint(ctx, shape, src, root, whose, types, example);
+    CHECK(read != NULL, "concolic: OOM naming a rebuilt value's source read");
+    /* The sent value's own read of `src` is that source again, pins and all. A derivation of it is the datum
+       its identity names, never a read of the source it was derived from, so it is rebuilt as that
+       derivation: one identity, one example along the path. */
+    if (ident && !strcmp(ident, read)) {
+        free(read);
+        return source_mint(ctx, shape, src, root, whose, types, example);
+    }
+    free(read);
+    read = ident ? reclaim_strdup(ident) : NULL;
+    CHECK(!ident || read, "concolic: OOM copying a rebuilt value's identity");
+    r = concolic_derived(ctx, shape, src, root, src ? (1u << whose) : 0u, read, example);
+    if (concolic_is(r) && types != CONCOLIC_TYF_ALL) concolic_type_state(r, cty_of_tyf(types));
+    return r;
 }
 
 int concolic_is(JSValueConst v) {

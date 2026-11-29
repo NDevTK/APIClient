@@ -412,8 +412,10 @@ enum { TH_TYPE = 0, TH_DATA, TH_N };
    SAME-TURN clone, where the live value is available and returning it is strictly better. */
 /* SY_ROOT is the value's delivery root, which a derived source's identity is not (`{location.search}.slice(…).0` is
    rooted at `location.search`): rebuilt from its identity alone, the arriving value names no declared source and a
-   sink it reaches in the receiving realm opens no search. */
-enum { SY_SHAPE = 0, SY_SRC, SY_EXAMPLE, SY_ROOT, SY_N };
+   sink it reaches in the receiving realm opens no search. SY_IDENT is the value's own identity (null where it has
+   none), which a derivation does not share with its source: rebuilt under the source's, `JSON.stringify(q)` would
+   be the read of `q` holding two examples along one path. */
+enum { SY_SHAPE = 0, SY_SRC, SY_EXAMPLE, SY_ROOT, SY_IDENT, SY_N };
 
 /* The JS-spec arm, first, because §2.7.8 asks it first: an [[ArrayBufferData]] slot decides the ArrayBuffer
    branch and everything else is "a platform object that is a transferable object". SharedArrayBuffer is a
@@ -775,7 +777,7 @@ int structured_serialize_transfer(JSContext *ctx, JSValueConst v, JSValueConst t
     for (i = 0; i < cn; i++) {
         JSValue cv = JS_GetPropertyUint32(ctx, concolics, i), rec;
         const char *shape = concolic_shape_c(cv);
-        const char *csrc = concolic_src_c(cv), *croot = concolic_root_c(cv);
+        const char *csrc = concolic_src_c(cv), *croot = concolic_root_c(cv), *cident = concolic_ident_c(cv);
 
         /* THE SOURCE IDENTITY IS THE ONE FIELD THE REBUILD CANNOT DO WITHOUT, because it is what correlates
            the arriving value with every constraint this flow narrowed it under. A triple written without one
@@ -803,6 +805,7 @@ int structured_serialize_transfer(JSContext *ctx, JSValueConst v, JSValueConst t
         DCHECK(croot != NULL, "a value the write hook interned as concolic carries no delivery root — "
                               "concolic_alloc asserts provenance and root together");
         JS_SetPropertyUint32(ctx, rec, SY_ROOT, JS_NewString(ctx, croot));
+        JS_SetPropertyUint32(ctx, rec, SY_IDENT, cident ? JS_NewString(ctx, cident) : JS_NULL);
         JS_FreeValue(ctx, cv);
         JS_SetPropertyUint32(ctx, out->symbols, i, rec);
     }
@@ -833,18 +836,23 @@ JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTran
        write hook named. They go in the SAME array the holders fill because the writer used ONE
        numbering -- a holder is index i and a symbol is index n + k -- so a reference the body carries resolves
        without the reader having to know which kind it was.
-       THE REBUILD IS WHERE THE SYMBOL RE-ENTERS THIS HEAP, and it is keyed on the source identity the record
-       carries, which is what every constraint the sending flow narrowed is filed under. */
+       THE REBUILD IS WHERE THE SYMBOL RE-ENTERS THIS HEAP, and it is keyed on the identity the record carries,
+       which is what every constraint the sending flow narrowed is filed under. */
     for (i = 0; i < ns; i++) {
-        JSValue rec = JS_GetPropertyUint32(ctx, in->symbols, i), sh, sr, ex, rt, nv;
-        const char *shape, *csrc, *croot;
+        JSValue rec = JS_GetPropertyUint32(ctx, in->symbols, i), sh, sr, ex, rt, id, nv;
+        const char *shape, *csrc, *croot, *cident;
 
         DCHECK(!JS_IsException(rec), "reading an engine-built symbol record threw");
         sh = JS_GetPropertyUint32(ctx, rec, SY_SHAPE);
         sr = JS_GetPropertyUint32(ctx, rec, SY_SRC);
         ex = JS_GetPropertyUint32(ctx, rec, SY_EXAMPLE);
         rt = JS_GetPropertyUint32(ctx, rec, SY_ROOT);
+        id = JS_GetPropertyUint32(ctx, rec, SY_IDENT);
         JS_FreeValue(ctx, rec);
+        DCHECK(JS_IsString(id) || JS_IsNull(id), "a symbol record's identity is neither a String nor null — the "
+                                                 "writer stores one of the two, so the halves of this format disagree");
+        cident = JS_IsString(id) ? JS_ToCString(ctx, id) : NULL;
+        CHECK(!JS_IsString(id) || cident, "structured clone: OOM reading a symbol record's identity");
         shape = JS_ToCString(ctx, sh);
         csrc = JS_ToCString(ctx, sr);
         croot = JS_ToCString(ctx, rt);
@@ -876,7 +884,7 @@ JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTran
         /* Named residual. Not covered: the sender's stated types do not cross, so the rebuilt value states
            every type. Next diff: the serializer writes the type set beside the shape and the rebuild reads it.
            Absence shows as: an equality over a posted source forking an arm the sender's own value decided. */
-        nv = concolic_new_rooted(ctx, shape, csrc, croot, CONCOLIC_WHOSE_UNSTATED, CONCOLIC_TYF_ALL, ex);
+        nv = concolic_new_rooted(ctx, shape, csrc, croot, cident, CONCOLIC_WHOSE_UNSTATED, CONCOLIC_TYF_ALL, ex);
         /* RETIRED — THIS ASSERT WAS WRONG AND IT ABORTED EVERY DEV RUN THAT REBUILT A DETERMINED SOURCE.
            It read `DCHECK(concolic_is(nv), "a rebuilt triple is not concolic — the arriving value would
            stand for the example alone, so a branch on it would be DECIDED where the sender forked")`, and it
@@ -898,9 +906,11 @@ JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTran
         JS_FreeCString(ctx, shape);
         JS_FreeCString(ctx, csrc);
         JS_FreeCString(ctx, croot);
+        if (cident) JS_FreeCString(ctx, cident);
         JS_FreeValue(ctx, sh);
         JS_FreeValue(ctx, sr);
         JS_FreeValue(ctx, rt);
+        JS_FreeValue(ctx, id);
         JS_SetPropertyUint32(ctx, values, n + i, nv);
     }
     /* THE SYMBOLS ARE REBUILT FIRST, at indices n + k, because a holder's receiving steps resolve its own
