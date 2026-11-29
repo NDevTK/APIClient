@@ -18,6 +18,31 @@ use super::protocol::{Call, Event, IDENTITY, LEN_BYTES};
 /// The switch that makes the host binary an engine process (Chromium's `--type=renderer`).
 pub const SWITCH: &str = "--type=engine";
 
+/// With SWITCH: the engine process locks down, takes its module call, seals, answers Ready and then only its
+/// teardown, instantiating nothing. The zone's sandbox self-test (`apiclient-host --sandbox-selftest`) starts
+/// this binary's own engine role so, with no engine module at hand, its startup and seal run under the role's
+/// policy exactly as a real instance's do.
+pub const SELFTEST: &str = "--selftest";
+
+/// The self-test's engine process (SELFTEST).
+fn selftest(locked: Locked) {
+    let chan = CHANNEL
+        .get()
+        .expect("the channel is set before the first call");
+    let mut calls = FrameReader::new(chan, LEN_BYTES, u64::MAX);
+    assert!(
+        matches!(next_call(&mut calls), Some(Call::Module { .. })),
+        "the zone's first message to an engine process is not its module"
+    );
+    let _sealed = locked.seal();
+    send(&Event::Ready);
+    assert!(
+        matches!(next_call(&mut calls), Some(Call::Teardown)),
+        "the self-test's engine process is sent its teardown alone"
+    );
+    send(&Event::Unit);
+}
+
 /// The channel to the zone, shared by the instance's thread and the record sink a panic writes through.
 static CHANNEL: OnceLock<Channel> = OnceLock::new();
 
@@ -199,6 +224,10 @@ pub fn enter() -> Locked {
 /// The engine process's main: never returns.
 pub fn main() -> ! {
     let locked = enter();
+    if std::env::args().any(|a| a == SELFTEST) {
+        selftest(locked);
+        std::process::exit(0);
+    }
     // The instance runs on a thread whose stack holds the wasm stack wasmtime is configured with; the thread
     // inherits the Landlock domain and the dropped capabilities.
     let engine = std::thread::Builder::new()

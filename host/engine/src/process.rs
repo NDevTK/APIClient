@@ -26,6 +26,8 @@ pub struct EngineFailure(pub String);
 pub struct EngineProcess {
     /// The zone's pump, which counts the live instances the platform's room is shared among.
     pump: Pump,
+    /// A test input capping the grant below the computed room (`cap_room`), None in the product.
+    room_cap: Option<u64>,
     peer: Option<Peer>,
     frames: FrameBuffer,
     /// The answer the process owes for the call that is out.
@@ -47,6 +49,12 @@ impl EngineProcess {
             &[OsStr::new("apiclient-engine"), OsStr::new(SWITCH)],
             compiled,
         )
+    }
+
+    /// A test input: every later grant is at most `bytes`, so RAM pressure can be observed below the
+    /// machine's room. The module's first grant is the computed share; the cap applies from the first step.
+    pub fn cap_room(&mut self, bytes: u64) {
+        self.room_cap = Some(bytes);
     }
 
     /// Test only: an engine process of `program`, a stand-in that speaks (or breaks) the protocol.
@@ -80,6 +88,7 @@ impl EngineProcess {
         };
         let p = EngineProcess {
             pump: pump.clone(),
+            room_cap: None,
             peer: Some(peer),
             frames: frames_from_engine(),
             owed: Some(module.answer_type()),
@@ -255,7 +264,8 @@ impl EngineProcess {
     }
 
     pub fn qjs_step(&mut self) -> Result<i32, EngineFailure> {
-        let room = room_share(&self.pump);
+        let share = room_share(&self.pump);
+        let room = self.room_cap.map_or(share, |c| c.min(share));
         self.i32_call(Call::Step { room })
     }
 

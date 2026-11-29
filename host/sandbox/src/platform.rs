@@ -29,3 +29,17 @@ pub fn touch(path: &std::path::Path) -> std::io::Result<()> {
 pub fn commit_room() -> u64 {
     backend::platform::commit_room()
 }
+
+/// Arms the person's request to stop the host (SIGTERM or SIGINT on Linux and macOS, a console close or break
+/// on Windows): from then on the request is recorded, for `stop_requested` to read, and ends nothing itself.
+pub fn arm_stop_request() {
+    backend::platform::arm_stop_request();
+}
+
+/// Whether the person asked the host to stop since `arm_stop_request`.
+pub fn stop_requested() -> bool {
+    STOP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set by the backend's handler, which may run on a signal or a console thread.
+pub(crate) static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

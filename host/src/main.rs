@@ -254,6 +254,10 @@ fn run(
     // PARTIAL_MS cadence: an output cadence, which orders nothing the scheduler runs.
     let mut last_partial = std::time::Instant::now();
     loop {
+        // The person asked the host to stop: the run ends here, and its result is printed as at any end.
+        if apiclient_sandbox::platform::stop_requested() {
+            return Ok(());
+        }
         let step = inst.qjs_step()?;
         if last_partial.elapsed() >= std::time::Duration::from_millis(750) {
             inst.qjs_emit_partial(false)?;
@@ -302,6 +306,10 @@ fn main() {
         engine_process::main();
     }
     apiclient_check::install();
+    if std::env::args().any(|a| a == "--sandbox-selftest") {
+        sandbox_selftest();
+    }
+    apiclient_sandbox::platform::arm_stop_request();
     if let Err(f) = host_main() {
         // The engine failed and the zone did not: the failure is reported, and the run has no result.
         apiclient_check::emit(&apiclient_check::record(
@@ -313,6 +321,34 @@ fn main() {
             &f.0,
         ));
         std::process::exit(1);
+    }
+}
+
+/// `apiclient-host --sandbox-selftest`: this binary's own engine role started, sealed and ended under its
+/// sandbox (engine_process::SELFTEST), so what the real binary loads at startup meets the role's policy.
+fn sandbox_selftest() -> ! {
+    let me = std::env::current_exe().expect("this binary's path");
+    let pump = Pump::new();
+    let inst = EngineProcess::spawn_program_for_test(
+        &pump,
+        &me,
+        &[
+            std::ffi::OsStr::new("apiclient-engine"),
+            std::ffi::OsStr::new(engine_process::SWITCH),
+            std::ffi::OsStr::new(engine_process::SELFTEST),
+        ],
+        b"",
+    )
+    .unwrap_or_else(|r| refused(&r));
+    match inst.qjs_teardown() {
+        Ok(()) => {
+            println!("sandbox selftest: the engine role started, sealed and ended Code(0)");
+            std::process::exit(0);
+        }
+        Err(f) => {
+            println!("sandbox selftest: {}", f.0);
+            std::process::exit(1);
+        }
     }
 }
 
@@ -331,7 +367,7 @@ fn refused(r: &Refused) -> ! {
 
 fn host_main() -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> --store <object store> (--seed <url> | < document-record)";
+    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> --store <object store> [--room-cap <bytes>] (--seed <url> | < document-record) | --sandbox-selftest";
     let arg = |name: &str| {
         args.windows(2)
             .find(|w| w[0] == name)
@@ -354,6 +390,15 @@ fn host_main() -> Result<(), EngineFailure> {
         &module_cache::compiled(&wasm, Path::new(&arg("--store"))),
     )
     .unwrap_or_else(|r| refused(&r));
+    // A test input, stated in the run's output: the zone's grant of the platform's room capped below the room
+    // it computes, so RAM pressure can be observed on a machine with more.
+    if let Some(cap) = args.windows(2).find(|w| w[0] == "--room-cap").map(|w| {
+        w[1].parse::<u64>()
+            .unwrap_or_else(|e| panic!("--room-cap takes a byte count: {e}"))
+    }) {
+        apiclient_check::emit(&format!("@ROOMCAP {{\"bytes\":{cap}}}\n"));
+        inst.cap_room(cap);
+    }
     // The zone's statement of which module the instance runs: SHA-256 of its bytes, lower-case hex.
     let bytes = std::fs::read(&wasm)
         .unwrap_or_else(|e| panic!("the engine module {wasm} could not be read: {e}"));

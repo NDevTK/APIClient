@@ -166,3 +166,25 @@ pub(crate) fn commit_room() -> u64 {
     }
     room
 }
+
+extern "C" fn on_stop(_: libc::c_int) {
+    crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// SIGTERM and SIGINT set the stop request; the handler stores one atomic, which is async-signal-safe.
+pub(crate) fn arm_stop_request() {
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: a zeroed sigaction with a handler of the C signature, no flags beyond SA_RESTART.
+        let rc = unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = on_stop as *const () as libc::sighandler_t;
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigaction(sig, &sa, std::ptr::null_mut())
+        };
+        assert!(
+            rc == 0,
+            "sigaction failed: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+}

@@ -61,3 +61,20 @@ pub(crate) fn commit_room() -> u64 {
     );
     m.ullAvailPhys.min(m.ullAvailPageFile)
 }
+
+unsafe extern "system" fn on_stop(_: u32) -> windows_sys::core::BOOL {
+    crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    1
+}
+
+/// A console control event (Ctrl+C, break, close) sets the stop request, on the console's own thread.
+pub(crate) fn arm_stop_request() {
+    // SAFETY: a handler of the documented signature, which lives for the process.
+    let ok =
+        unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(on_stop), 1) };
+    assert!(
+        ok != 0,
+        "SetConsoleCtrlHandler failed: {}",
+        std::io::Error::last_os_error()
+    );
+}
