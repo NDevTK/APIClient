@@ -1,7 +1,8 @@
 //! The alternate window station and desktop every sandboxed process starts on, as Chromium's
 //! sandbox/win/src/window.cc makes them: a window station the OS names, with the current one's DACL, and a
 //! desktop in it whose DACL is the current desktop's with RESTRICTED denied the rights that create windows,
-//! hooks or menus, switch desktops or change the object. One pair per zone process, made at the first spawn.
+//! hooks or menus, switch desktops or change the object, labelled low integrity. One pair per zone process,
+//! made at the first spawn.
 //!
 //! user32.dll is loaded here at run time, never imported: the engine and network roles are this same binary
 //! under win32k lockdown, where an import of user32 fails the process before main.
@@ -15,12 +16,14 @@ use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GENERIC_READ, HANDLE};
 use windows_sys::Win32::Security::Authorization::{
     DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, NO_MULTIPLE_TRUSTEE,
-    SE_WINDOW_OBJECT, SetEntriesInAclW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+    SE_WINDOW_OBJECT, SetEntriesInAclW, SetSecurityInfo, TRUSTEE_IS_SID,
+    TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR,
+    ACL, ACL_REVISION, AddMandatoryAce, DACL_SECURITY_INFORMATION, InitializeAcl,
+    InitializeSecurityDescriptor, LABEL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
     SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl, WinBuiltinAnyPackageSid,
-    WinRestrictedCodeSid, WinWorldSid,
+    WinLowLabelSid, WinRestrictedCodeSid, WinWorldSid,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::StationsAndDesktops::{
@@ -188,6 +191,41 @@ fn descriptor(dacl: *const ACL) -> Box<SECURITY_DESCRIPTOR> {
     sd
 }
 
+/// alternate_desktop.cc's UpdateDesktopIntegrity, as acl.cc's SetObjectIntegrityLabel writes it: the
+/// desktop's mandatory label lowered to low integrity, the sandboxed processes' own, with no inheritance and
+/// no policy flags, so a low-integrity process's connection is not a write up. The handle holds WRITE_OWNER,
+/// which setting a label needs.
+fn label_low(desktop: HDESK) {
+    let mut low = well_known(WinLowLabelSid);
+    let mut acl = [0u64; 16];
+    let len = size_of_val(&acl) as u32;
+    let p: *mut ACL = acl.as_mut_ptr().cast();
+    // SAFETY: `acl` is writable for `len` bytes, room for the header and one label ACE with its SID; `low`
+    // is a SID buffer live for the calls.
+    unsafe {
+        assert!(
+            InitializeAcl(p, len, ACL_REVISION) != 0,
+            "InitializeAcl failed: {}",
+            last_error()
+        );
+        assert!(
+            AddMandatoryAce(p, ACL_REVISION, 0, 0, low.as_mut_ptr().cast()) != 0,
+            "AddMandatoryAce failed: {}",
+            last_error()
+        );
+        let r = SetSecurityInfo(
+            desktop as HANDLE,
+            SE_WINDOW_OBJECT,
+            LABEL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            p,
+        );
+        assert!(r == 0, "labelling the alternate desktop low failed: {r}");
+    }
+}
+
 /// The alternate desktop's full name, `<window station>\<desktop>`, for STARTUPINFO's lpDesktop, NUL-ended.
 pub(super) fn alternate_desktop() -> &'static [u16] {
     static NAME: OnceLock<Vec<u16>> = OnceLock::new();
@@ -305,6 +343,7 @@ pub(super) fn alternate_desktop() -> &'static [u16] {
             last_error()
         );
         assert!(!desktop.is_null(), "CreateDesktopW failed: {created}");
+        label_low(desktop);
         let mut full = object_name(&u, winsta);
         full.push(u16::from(b'\\'));
         full.extend(object_name(&u, desktop));
