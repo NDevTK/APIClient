@@ -132,6 +132,15 @@ pub(crate) fn raise_stop_for_test() {
     .expect("the console handler's thread ended");
 }
 
+/// No per-process commit limit is read: the sandbox's job object sets none.
+/// Named residual. Not covered: a job object an outer launcher placed the process in with a ProcessMemoryLimit
+/// (QueryInformationJobObject's JOBOBJECT_EXTENDED_LIMIT_INFORMATION). Next diff builds: that limit less the
+/// process's PrivateUsage. Absence shows as: an instance's `ramLimitSource` reading `growth-refused` on a Windows
+/// host started under such a job.
+pub(crate) fn process_commit_room(_pid: u32) -> u64 {
+    u64::MAX
+}
+
 /// GetDiskFreeSpaceExW: the bytes available to this process's user on the volume holding `path`.
 pub(crate) fn disk_room(path: &std::path::Path) -> u64 {
     let w = super::wide(path.as_os_str());

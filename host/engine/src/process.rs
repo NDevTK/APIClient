@@ -129,7 +129,7 @@ impl EngineProcess {
         let peer = pump.add(child, chan);
         let module = Call::Module {
             compiled: compiled.to_vec(),
-            room: room_share(pump),
+            room: room_share(pump, &peer),
             ceiling,
         };
         let spill_dir = std::env::temp_dir()
@@ -389,7 +389,10 @@ impl EngineProcess {
     }
 
     pub fn qjs_step(&mut self) -> Result<i32, EngineFailure> {
-        let room = room_share(&self.pump);
+        let room = room_share(
+            &self.pump,
+            self.peer.as_ref().expect("a live process has its peer"),
+        );
         let ceiling = self.ceiling;
         self.i32_call(Call::Step { room, ceiling })
     }
@@ -404,7 +407,10 @@ impl EngineProcess {
             self.answer()?;
         }
         let call = Call::Step {
-            room: room_share(&self.pump),
+            room: room_share(
+                &self.pump,
+                self.peer.as_ref().expect("a live process has its peer"),
+            ),
             ceiling: self.ceiling,
         };
         self.owed = call.answer_type();
@@ -615,16 +621,24 @@ impl EngineProcess {
     }
 }
 
-/// The platform's room the zone grants one instance: an equal share, among the live engine instances, of what
-/// the system could still commit to this host (apiclient_sandbox::platform::commit_room), read at each grant.
-/// The equal division is a heuristic, set by the coordinator for this host without site evidence yet.
-fn room_share(pump: &Pump) -> u64 {
+/// The platform's room the zone grants one instance, read at each grant: an equal share, among the live engine
+/// instances, of what the system could still commit to this host (apiclient_sandbox::platform::commit_room), and
+/// never more than the instance's own process may still commit under the limits the OS holds it to
+/// (platform::process_commit_room, the least over its sandbox's processes), since the instance's memory, its
+/// runtime's and the process's own allocations meet the same per-process limit. The equal division is a
+/// heuristic, set by the coordinator for this host without site evidence yet.
+fn room_share(pump: &Pump, peer: &Peer) -> u64 {
     let live = pump.live(Role::Engine);
     assert!(
         live > 0,
         "the zone grants room to an instance its pump holds"
     );
-    apiclient_sandbox::platform::commit_room() / live as u64
+    let process = peer
+        .pids()
+        .into_iter()
+        .map(apiclient_sandbox::platform::process_commit_room)
+        .fold(u64::MAX, u64::min);
+    (apiclient_sandbox::platform::commit_room() / live as u64).min(process)
 }
 
 /// The engine's output, on this process's stream of the same number.

@@ -114,6 +114,15 @@ pub(crate) fn raise_stop_for_test() {
     assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());
 }
 
+/// No per-process commit limit is read.
+/// Named residual. Not covered: a soft RLIMIT_DATA or RLIMIT_AS a launcher set, if XNU refuses the instance's
+/// mappings under one (not measured on this host). Next diff builds: the limit less the process's holdings, read
+/// through proc_pid_rusage, once a macOS run shows it binding. Absence shows as: an instance's `ramLimitSource`
+/// reading `growth-refused` on a macOS host started under such a limit.
+pub(crate) fn process_commit_room(_pid: u32) -> u64 {
+    u64::MAX
+}
+
 /// statvfs(3): the blocks available to an unprivileged process, in bytes.
 pub(crate) fn disk_room(path: &std::path::Path) -> u64 {
     use std::os::unix::ffi::OsStrExt;

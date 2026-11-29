@@ -192,6 +192,44 @@ pub(crate) fn stop_event() -> std::os::fd::RawFd {
         .as_raw_fd()
 }
 
+/// The bytes process `pid` may still commit under its own soft RLIMIT_DATA, which the kernel checks against the
+/// process's private writable mappings (may_expand_vm over mm->data_vm, which /proc/<pid>/status states as
+/// VmData), so a wasm instance's linear memory, its runtime's GC heap and the process's own allocator share it.
+/// u64::MAX where no such limit binds: the limit is unlimited, or the process has ended (its /proc entry gone).
+pub(crate) fn process_commit_room(pid: u32) -> u64 {
+    let read = |file: &str| match std::fs::read_to_string(format!("/proc/{pid}/{file}")) {
+        Ok(text) => Some(text),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                || e.raw_os_error() == Some(libc::ESRCH) =>
+        {
+            None
+        }
+        Err(e) => panic!("/proc/{pid}/{file} is unreadable: {e}"),
+    };
+    let (Some(limits), Some(status)) = (read("limits"), read("status")) else {
+        return u64::MAX;
+    };
+    let soft = limits
+        .lines()
+        .find_map(|l| l.strip_prefix("Max data size"))
+        .and_then(|r| r.split_whitespace().next())
+        .unwrap_or_else(|| panic!("/proc/{pid}/limits states no soft `Max data size`"));
+    if soft == "unlimited" {
+        return u64::MAX;
+    }
+    let soft: u64 = soft
+        .parse()
+        .unwrap_or_else(|_| panic!("/proc/{pid}/limits states `Max data size` as {soft:?}"));
+    let data = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmData:"))
+        .and_then(|v| v.trim().strip_suffix("kB"))
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("/proc/{pid}/status states no VmData in kB"));
+    soft.saturating_sub(data * 1024)
+}
+
 extern "C" fn on_stop(_: libc::c_int) {
     crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
     let fd = STOP_EVENT_FD.load(std::sync::atomic::Ordering::SeqCst);
@@ -249,4 +287,52 @@ pub(crate) fn disk_room(path: &std::path::Path) -> u64 {
         std::io::Error::last_os_error()
     );
     (st.f_bavail as u64).saturating_mul(st.f_frsize as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::process_commit_room;
+    use std::os::unix::process::CommandExt;
+
+    /// A child started under a soft RLIMIT_DATA of `limit` bytes (None: unlimited), holding its stdin open.
+    fn child_under(limit: Option<u64>) -> std::process::Child {
+        let mut c = std::process::Command::new("cat");
+        c.stdin(std::process::Stdio::piped());
+        if let Some(bytes) = limit {
+            // SAFETY: setrlimit is async-signal-safe and touches nothing the fork shares.
+            unsafe {
+                c.pre_exec(move || {
+                    let r = libc::rlimit {
+                        rlim_cur: bytes,
+                        rlim_max: libc::RLIM_INFINITY,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_DATA, &r) == 0 {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::last_os_error())
+                    }
+                });
+            }
+        }
+        c.spawn().expect("cat starts")
+    }
+
+    /// The room is the soft limit less what the process holds, and no limit or an ended process binds nothing.
+    #[test]
+    fn process_room_is_the_soft_data_limit_less_its_holdings() {
+        const LIMIT: u64 = 256 << 20;
+        let mut bound = child_under(Some(LIMIT));
+        let mut free = child_under(None);
+        let room = process_commit_room(bound.id());
+        assert!(
+            room > 0 && room < LIMIT,
+            "a process under a {LIMIT}-byte data limit has {room} bytes of room"
+        );
+        assert_eq!(process_commit_room(free.id()), u64::MAX);
+        for c in [&mut bound, &mut free] {
+            drop(c.stdin.take());
+            c.wait().expect("cat ends");
+        }
+        assert_eq!(process_commit_room(bound.id()), u64::MAX);
+    }
 }
