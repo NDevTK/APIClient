@@ -100,7 +100,6 @@ function compareSeed(id) {
     for (const m of engErr) if (![...E.any].some((c) => c.includes(m) || m.includes(c))) div('page-error-extra', { message: m });
   }
 
-  /* What the engine does not export for its observed world: stated with what Chrome saw. */
   /* Console. Chrome's messages include the ones the browser writes itself (a failed resource load, a policy
      report), which no console.* call makes; they are counted apart and compared with nothing. */
   const own = (c) => !/^Failed to load resource|^Refused to |^Access to .* blocked by CORS|^\[Report Only\]|^Error with (Feature|Permissions)-Policy header/.test(c.text);
@@ -116,6 +115,10 @@ function compareSeed(id) {
     for (const k of C.stable) if (!eng.has(k)) div('console-missing', { message: k });
     for (const k of eng) if (!C.any.has(k)) div('console-extra', { message: k });
   }
+  /* Named residual. Not covered: the observed world's DOM mutations and its values read back (title, location,
+     cookie names); the engine exports neither, so they are stated with what Chrome saw. Next diff builds: both
+     as a typed result field for the unforced run, which `observedWorld` below reads. How its absence would
+     show: every seed's row reporting mutations-unexported and values-unexported. */
   const muts = loads.map((l) => l.document && l.document.mutations ? l.document.mutations : null);
   const M = stableOf(muts.map((m) => new Set(m ? Object.keys(m.counts) : [])));
   out.variance.mutations = { totals: muts.map((m) => m ? m.total : null), stableKinds: M.stable.size, varyingKinds: M.varying.size };
