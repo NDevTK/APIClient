@@ -942,7 +942,8 @@ void engine_pending_fetch_url(JSContext *ctx, JSValueConst resolve, JSValueConst
     DCHECK(f != NULL, "engine_pending_fetch_url: a live fetch issued outside a running flow — the flowless caller is "
                       "the pre-boot baseline tree walk; issue the fetch from the boot flow, not from the walk");
     e = pending_push(&f->pending, FLOW_PENDING_RESOLVE, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
-                     /*parser_inserted*/0, flow_work_seq_next());   /* a `fetch()` or an XHR — page code composed it */
+                     /*parser_inserted*/0, flow_work_seq_next(),
+                     flow_entry_next(f));   /* a `fetch()` or an XHR — page code composed it */
     pending_set(e, PEND_RESOLVE, JS_DupValue(ctx, resolve));
     pending_set(e, PEND_VALUE, JS_DupValue(ctx, value));
     /* Which document asked: the realm this chokepoint was entered with. `flow_step`'s realm is the session's,
@@ -1037,7 +1038,8 @@ void engine_pending_module_url(JSContext *ctx, JSValueConst settle, const char *
     req.referrer_policy = flow_dyn_el(f) ? referrer_policy_attribute_keyword(flow_dyn_el(f)) : "";
     DCHECK(url != NULL && *url, "a dynamic import parked with no module URL for the host to fetch");
     e = pending_push(&f->pending, FLOW_PENDING_MODULE, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
-                     /*parser_inserted*/0, flow_work_seq_next());   /* a dynamic `import()` — §16.2.1.8 is reached by RUNNING code */
+                     /*parser_inserted*/0, flow_work_seq_next(),
+                     flow_entry_next(f));   /* a dynamic `import()` — §16.2.1.8 is reached by RUNNING code */
     DCHECK(JS_IsFunction(ctx, settle),
            "an import's module fetch parked with no processResponseConsumeBody — module_map_ask mints it with the "
            "entry this fetch fills, and the delivery calls it for a failure too");
@@ -1093,7 +1095,7 @@ void engine_pending_resource_url(JSContext *ctx, JSValueConst deliver, const Fet
            "§4.6.8.20 step 3 does");
     /* A browser algorithm's subresource: no `script` element, so no §4.12.1.1 `parser document`. */
     e = pending_push(&f->pending, FLOW_PENDING_RESOURCE, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
-                     /*parser_inserted*/0, flow_work_seq_next());
+                     /*parser_inserted*/0, flow_work_seq_next(), flow_entry_next(f));
     pending_set(e, PEND_RESOLVE, JS_DupValue(ctx, deliver));
     /* Which document asked, as in the parks above. */
     pending_set_int(e, PEND_DOC, (int)document_environment_doc(ctx));
@@ -1151,7 +1153,7 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
     req.referrer = "client";
     req.referrer_policy = el ? referrer_policy_attribute_keyword(el) : "";
     e = pending_push(&f->pending, kind, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
-                     parser_inserted, flow_work_seq_next());
+                     parser_inserted, flow_work_seq_next(), flow_entry_next(f));
     pending_set_int(e, PEND_SCRIPT_TYPE, (int)stype);
     /* Which document's program the reply will be: the realm this chokepoint was entered with is the document
        the element was inserted into, not whichever realm the session is rooted at. */
@@ -1682,7 +1684,7 @@ static uint32_t host_request_ask(JSContext *ctx, const char *op) {
     DCHECK(op != NULL && *op, "a synchronous host request carried no text for the host to route on");
     /* A synchronous cross-agent read names a request id and no markup. */
     e = pending_push(&f->pending, FLOW_PENDING_HOSTREQ, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
-                     /*parser_inserted*/0, flow_work_seq_next());
+                     /*parser_inserted*/0, flow_work_seq_next(), flow_entry_next(f));
     pending_set(e, PEND_OP, JS_NewString(ctx, op));
     /* Which document asked: the realm the operation was entered with. The trusted zone judges the request
        against that document's record (engine_host_requests). */
@@ -9867,7 +9869,7 @@ static void engine_pending_docscript(Flow *f, int at, int parser_inserted) {
     req.referrer = "client";
     req.referrer_policy = f->dyn_el[at] ? referrer_policy_attribute_keyword(f->dyn_el[at]) : "";
     e = pending_push(&f->pending, FLOW_PENDING_DOCSCRIPT, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
-                     parser_inserted, flow_work_seq_next());
+                     parser_inserted, flow_work_seq_next(), flow_entry_next(f));
     /* Which row this park is for, by name: the row's `dyn_id` rather than its position, which holds only while
        the set is fixed (solver/flow.h), and this entry outlives §7.5.10's removal. */
     pending_set_int(e, PEND_SCRIPT_ROW, (int64_t)f->dyn_id[at]);

@@ -190,14 +190,15 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    reply_skip: the work an idle flow's reply clock moved to reach its next due point or an event loop deadline
      (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
    birth_share: the births' share of collector work not yet a whole unit, in 1024ths (JS_FlowBirthShareRead).
-   replies_taken: the replies taken (flow_deliver_one_reply); one more names the next arrival's unknown, which a
-     timer's deadline is raced against (event_loop_deadline_first).
+   replies_taken: the replies taken (flow_deliver_one_reply), which name the arrival slots a replay takes them at.
+   entries_pushed: the reply register entries pushed (flow_entry_next); an entry's ordinal names its answer's
+     arrival, which a deadline is raced against (event_loop_deadline_first).
    cascade_inputs: the cascade inputs written (core/css/css_cascade_pass.h), a layout record's stamp and the
      generation a Document's style change event is current at (document_animations_style_stale). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint64_t, cascade_inputs)
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs)
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #undef FLOW_PATH_COUNTER_FIELD
@@ -2429,6 +2430,12 @@ void  flow_take_peer_marks(Flow *f, FlowPeerMarks m);
 /* Has this flow's path stood on one? Read at the park, because a parked request is a work item that takes its
    provenance with it: it was built on the path the flow had then. */
 int   flow_path_forced(const Flow *f);
+/* The next reply register entry's ordinal on `f`'s path, from 1 (solver/pending.h's PEND_ENTRY). */
+static inline uint32_t flow_entry_next(Flow *f)
+{
+    DCHECK(f->pc.entries_pushed < UINT32_MAX, "a path pushed more register entries than an ordinal names");
+    return ++f->pc.entries_pushed;
+}
 /* Both path marks of `f` at one instant: what a fork hands its sibling, read where it takes the blobs. */
 FlowPathMarks flow_path_marks(const Flow *f);
 /* How many assumptions `f`'s path rests on: its assumed reads plus its assumed slots. */

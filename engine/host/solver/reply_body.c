@@ -304,7 +304,7 @@ void reply_body_park(JSContext *ctx, JSValueConst reply, JSValueConst deliver, i
     DCHECK(f != NULL, "a body park was made outside a running flow — the stream it feeds belongs to one");
     DCHECK(item >= 0, "a body park waits for a piece before the first");
     e = pending_push(&f->pending, FLOW_PENDING_BODY, flow_path_forced(f), flow_path_pinned(f),
-                     flow_path_driven(f), /*parser_inserted*/0, flow_work_seq_next());
+                     flow_path_driven(f), /*parser_inserted*/0, flow_work_seq_next(), flow_entry_next(f));
     pending_set(e, PEND_RESOLVE, JS_DupValue(ctx, deliver));
     pending_set(e, PEND_SOURCE, JS_DupValue(ctx, src));
     pending_set_int(e, PEND_ITEM, item);

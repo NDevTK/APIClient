@@ -466,6 +466,9 @@ int pending_driven_compose(int kind, int path_driven);
        flow. pending_push DCHECKs it rather than defaulting it (§Architecture: a consumer never defaults a
        producer's field). */ \
     X(WORK_SEQ,   "workSeq",   PEND_SHARE,  JS_NewInt64(pend_ctx(), (int64_t)work_seq))       \
+    /* the entry's ordinal among the entries its flow's path has pushed, from 1 (solver/flow.h's        \
+       flow_entry_next): the name of its answer's arrival, which the event loop's deadline race asks */ \
+    X(ENTRY,      "entry",     PEND_SHARE,  JS_NewInt64(pend_ctx(), (int64_t)entry))          \
     /* FLOW_PENDING_BODY's body source and the index of the piece it waits for */      \
     X(SOURCE,     "source",    PEND_SHARE,  JS_NULL)                                   \
     X(ITEM,       "item",      PEND_SHARE,  JS_NewInt32(pend_ctx(), 0))                \
@@ -800,8 +803,10 @@ int  pending_entry_owed(JSValueConst e);
    `html_script_prepare`'s own `parser_inserted` parameter is answered by the caller and for the same reason.
    ZERO IS A POSITIVE STATEMENT — no parser inserted the element this request is for — which is the truth for
    a `fetch()`, an `import()`, a subresource and a script page code injected — and never a hole. */
+/* `entry` is the caller's flow_entry_next, a path ordinal this file cannot mint for `work_seq`'s reason; 0 is
+   none and is refused. */
 JSValue pending_push(JSValue *reg, int kind, int path_forced, int path_pinned, int path_driven,
-                     int parser_inserted, uint64_t work_seq);
+                     int parser_inserted, uint64_t work_seq, uint32_t entry);
 
 /* THE ARRIVAL STAMP OF THE OLDEST ENTRY THIS REGISTER CAN ACTUALLY DELIVER, or 0 for a register that can
  * deliver none — the one question the ladder's delivery arm has to ask to be IN the arrival order rather than
@@ -833,6 +838,13 @@ void pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void));
 int pending_answer_ahead(JSValueConst reg);
 int64_t pending_next_due(JSValueConst reg);
 int pending_due_owed(JSValueConst reg, int64_t now);
+/* The entry whose answer arrives next on this register's timeline, the arrival the deadline race asks about:
+   the entry the next delivery takes, which has arrived; else an entry whose refusal has landed and is not yet
+   forked, which has too; else the entry pending_next_due reads. Its PEND_ENTRY ordinal, 0 for none; `*due` is
+   its due point, 0 for an arrival already landed. */
+uint32_t pending_next_arrival(JSValueConst reg, int64_t *due);
+/* The PEND_ENTRY ordinal of entry `i`, which exists. */
+uint32_t pending_entry_ordinal(JSValueConst reg, int i);
 
 /* Set a field. `v` is consumed. `pending_set_int` is the same for the numeric ones.
    IT REFUSES ONE WRITE: `PEND_HAVE_VALUE` on a SYNCHRONOUS request. See `pending_answer_rendezvous` below — this

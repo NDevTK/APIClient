@@ -611,21 +611,63 @@ int pending_answer_ahead(JSValueConst reg)
     return hit;
 }
 
-int64_t pending_next_due(JSValueConst reg)
+/* The index of the entry pending_next_due reads, -1 for none, and its due point in `*due` (0 for none). */
+static int pend_next_due_at(JSValueConst reg, int64_t *due)
 {
-    int n = pend_len(reg), i;
+    int n = pend_len(reg), i, at = -1;
     int64_t best = 0;
 
     for (i = 0; i < n; i++) {
         JSValue e = pending_entry(reg, i);
-        int64_t due = pending_get_int(e, PEND_DUE);
+        int64_t d = pending_get_int(e, PEND_DUE);
 
-        if (due > 0 && (pending_get_int(e, PEND_HAVE_VALUE) || pending_entry_host_owed(e) ||
-                        pend_decline_untaken(e)) && (best == 0 || due < best))
-            best = due;
+        if (d > 0 && (pending_get_int(e, PEND_HAVE_VALUE) || pending_entry_host_owed(e) ||
+                      pend_decline_untaken(e)) && (best == 0 || d < best)) {
+            best = d;
+            at = i;
+        }
         JS_FreeValue(pend_ctx(), e);
     }
-    return best;
+    *due = best;
+    return at;
+}
+
+int64_t pending_next_due(JSValueConst reg)
+{
+    int64_t due;
+
+    pend_next_due_at(reg, &due);
+    return due;
+}
+
+uint32_t pending_entry_ordinal(JSValueConst reg, int i)
+{
+    JSValue e;
+    int64_t k;
+
+    DCHECKF(i >= 0 && i < pend_len(reg), "entry %d of a register of %d was asked its ordinal", i, pend_len(reg));
+    e = pending_entry(reg, i);
+    k = pending_get_int(e, PEND_ENTRY);
+    JS_FreeValue(pend_ctx(), e);
+    DCHECK(k > 0 && k <= UINT32_MAX, "a register entry holds no path ordinal — pending_push refuses one without");
+    return (uint32_t)k;
+}
+
+uint32_t pending_next_arrival(JSValueConst reg, int64_t *due)
+{
+    int n = pend_len(reg), i = pending_next_deliverable(reg);
+
+    *due = 0;
+    if (i >= 0) return pending_entry_ordinal(reg, i);
+    for (i = 0; i < n; i++) {
+        JSValue e = pending_entry(reg, i);
+        int landed = pend_decline_untaken(e) && pending_get_int(e, PEND_DUE) == 0;
+
+        JS_FreeValue(pend_ctx(), e);
+        if (landed) return pending_entry_ordinal(reg, i);
+    }
+    i = pend_next_due_at(reg, due);
+    return i >= 0 ? pending_entry_ordinal(reg, i) : 0;
 }
 
 int pending_due_owed(JSValueConst reg, int64_t now)
@@ -936,7 +978,7 @@ static void pend_list_put(JSValueConst list, uint32_t i, JSValue v)
 }
 
 JSValue pending_push(JSValue *reg, int kind, int path_forced, int path_pinned, int path_driven,
-                     int parser_inserted, uint64_t work_seq)
+                     int parser_inserted, uint64_t work_seq, uint32_t entry)
 {
     JSValue e;
 
@@ -949,6 +991,8 @@ JSValue pending_push(JSValue *reg, int kind, int path_forced, int path_pinned, i
            "a reply register entry was pushed with no arrival stamp — 0 is the name no work item answers to, "
            "so this entry would sit above every program row and every queued callback of its flow at every "
            "step for the rest of the flow's life, which is the starvation the stamp was added to end");
+    DCHECK(entry != 0, "a reply register entry was pushed with no path ordinal — its answer's arrival would have "
+                       "no name for the deadline race to ask about (flow_entry_next mints one from 1)");
     pend_atoms();
     e = JS_NewObjectProto(pend_ctx(), JS_NULL);
     CHECK(!JS_IsException(e), "engine: OOM allocating a pending record — a dropped request parks its flow "

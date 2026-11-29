@@ -489,22 +489,23 @@ void event_loop_deadline_race_census(long *idle_asked, long *arrival_asked)
 /* The replies' arrival, as a source: the network states it and nothing in this engine computed it. */
 static const char EL_ARRIVAL[] = "HTML §8.1.7.3 Processing model: the arrival of the replies in flight";
 
-/* `when` < the timeline's next arrival, the one predicate both halves ask. The arrival is named by how many
-   replies this timeline has taken: one unknown per arrival, so after one arrives the deadline is raced against
-   the next, and a request issued with none arriving only moves the next arrival earlier, which an answered race
-   already covers. The deadline is named by `name` (its source's EventLoopDeadlineName), not by `when`: the
-   moment comes off the work clock, so a re-execution whose delivery changed the work before the timer was armed
-   asks the same race at another moment, and the key must name the race for the record to answer it. Each race
-   is one slot, answered in order by name, and a second ask of one name on a path is decided by the first.
-   `example` (consumed) is the arrival's example, JS_UNDEFINED for none; each caller states where it comes from. */
-static int el_deadline_before_next_arrival(JSContext *ctx, JSValueConst when, const char *name, JSValue example)
+/* `when` < the arrival of the answer to register entry `entry`, the one predicate both halves ask. The arrival is
+   named by the entry whose answer it is (solver/pending.h's PEND_ENTRY), a path ordinal: its example is read off
+   that entry, so a race asked again after the entry left the register (taken by a parse, cancelled, refused) is
+   asked of the entry now next and never decided by an answer about another arrival. The deadline is named by
+   `name` (its source's EventLoopDeadlineName), not by `when`: the moment comes off the work clock, so a
+   re-execution whose delivery changed the work before the timer was armed asks the same race at another moment,
+   and the key must name the race for the record to answer it. A second ask of one pair on a path is decided by
+   the first. `example` (consumed) is the arrival's example, JS_UNDEFINED for none. */
+static int el_deadline_before_arrival_of(JSContext *ctx, JSValueConst when, const char *name, uint32_t entry,
+                                         JSValue example)
 {
-    char src[sizeof EL_ARRIVAL + 32], shape[sizeof src + 2];
-    Flow *f = flow_running();
+    char src[sizeof EL_ARRIVAL + 48], shape[sizeof src + 2];
     JSValue arrival;
     int first;
 
-    snprintf(src, sizeof src, "%s, number %u", EL_ARRIVAL, (unsigned)f->pc.replies_taken + 1);
+    DCHECK(entry != 0, "a deadline was raced against the arrival of no register entry — the entry names it");
+    snprintf(src, sizeof src, "%s, the answer to entry %u of this path", EL_ARRIVAL, (unsigned)entry);
     snprintf(shape, sizeof shape, "{%s}", src);   /* a source's shape is its provenance in braces */
     arrival = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER, example);
     DCHECK(name != NULL && name[0] != '\0',
@@ -515,29 +516,7 @@ static int el_deadline_before_next_arrival(JSContext *ctx, JSValueConst when, co
     return first;
 }
 
-/* The idle half's arrival example: the earliest due point of an answer the flow has not landed
-   (solver/pending.h's pending_next_due), the clock's example plus the reply-clock work still ahead of it at
-   EVENT_LOOP_WORK_PER_MS; a register with no due point gives the arrival none. */
-static JSValue el_owed_arrival_example(JSContext *ctx)
-{
-    Flow *f = flow_running();
-    int64_t due = pending_next_due(f->pending);
-    JSValue now, example = JS_UNDEFINED;
-    double at = 0;
-
-    if (due <= 0) return JS_UNDEFINED;
-    now = event_loop_now(ctx);
-    if (el_example_ms(ctx, now, &at)) {
-        int64_t ahead = due - engine_reply_clock(f);
-
-        example = JS_NewFloat64(ctx, at + (ahead > 0 ? (double)ahead / EVENT_LOOP_WORK_PER_MS : 0));
-    }
-    JS_FreeValue(ctx, now);
-    return example;
-}
-
-/* The delivery half's arrival example, for an answered reply: it arrived no later than the clock, so the clock's
-   example is the arrival's. */
+/* The clock's example, owned: an answered arrival came no later than the clock. */
 static JSValue el_answered_arrival_example(JSContext *ctx)
 {
     JSValue now = event_loop_now(ctx), example = JS_UNDEFINED;
@@ -548,13 +527,48 @@ static JSValue el_answered_arrival_example(JSContext *ctx)
     return example;
 }
 
+/* The idle half's arrival example, for the entry pending_next_arrival chose with due point `due`: one still
+   ahead is the clock's example plus the reply-clock work up to `due` at EVENT_LOOP_WORK_PER_MS, and one already
+   landed (`due` 0) is the clock's. */
+static JSValue el_owed_arrival_example(JSContext *ctx, int64_t due)
+{
+    Flow *f = flow_running();
+    JSValue now, example = JS_UNDEFINED;
+    double at = 0;
+
+    if (due == 0) return el_answered_arrival_example(ctx);
+    now = event_loop_now(ctx);
+    if (el_example_ms(ctx, now, &at)) {
+        int64_t ahead = due - engine_reply_clock(f);
+
+        example = JS_NewFloat64(ctx, at + (ahead > 0 ? (double)ahead / EVENT_LOOP_WORK_PER_MS : 0));
+    }
+    JS_FreeValue(ctx, now);
+    return example;
+}
+
+/* The entry the delivery arm is about to deliver, whose arrival its half of the race asks about. */
+static uint32_t el_delivered_entry(void)
+{
+    JSValueConst reg = flow_running()->pending;
+    int i = pending_next_deliverable(reg);
+
+    DCHECK(i >= 0, "the delivery arm raced a deadline against an arrival while its register delivers nothing");
+    return pending_entry_ordinal(reg, i);
+}
+
 int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name)
 {
+    int64_t due;
+    uint32_t entry;
     int first;
 
     if (event_loop_may_advance()) return 1;
     g_deadline_race_asked++;
-    first = el_deadline_before_next_arrival(ctx, when, name, el_owed_arrival_example(ctx));
+    entry = pending_next_arrival(flow_running()->pending, &due);
+    DCHECK(entry != 0, "an arrival is outstanding (event_loop_may_advance) and no register entry is next to arrive "
+                       "— pending_arrival_outstanding and pending_next_arrival read different entries");
+    first = el_deadline_before_arrival_of(ctx, when, name, entry, el_owed_arrival_example(ctx, due));
     if (first) el_num_set(ctx, g_atom_licence, 1);
     return first;
 }
@@ -564,7 +578,7 @@ int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when, const 
     int first;
 
     g_deadline_arrival_asked++;
-    first = el_deadline_before_next_arrival(ctx, when, name, el_answered_arrival_example(ctx));
+    first = el_deadline_before_arrival_of(ctx, when, name, el_delivered_entry(), el_answered_arrival_example(ctx));
     if (first) el_num_set(ctx, g_atom_licence, 1);
     return first;
 }
@@ -589,7 +603,7 @@ static int el_stamped_before_arrival(JSContext *ctx, JSValueConst when, const ch
                         : JS_UNDEFINED;
 
         g_deadline_arrival_asked++;
-        first = el_deadline_before_next_arrival(ctx, when, name, example);
+        first = el_deadline_before_arrival_of(ctx, when, name, el_delivered_entry(), example);
     }
     JS_FreeValue(ctx, asked);
     return first;
@@ -759,7 +773,7 @@ void event_loop_advance_to(JSContext *ctx, JSValueConst when, JSValueConst due)
            "reports NO SOURCE DUE (a task whose expiry the clock has not reached is not a runnable task under "
            "§8.1.7.3 step 2) and the flow parks host-owed until the host pays");
     /* The jump stands in for a wait, and the network spends it too: the running flow's reply clock moves by the
-       same span, so an answer's due point stays the same moment on this clock (el_deadline_before_next_arrival
+       same span, so an answer's due point stays the same moment on this clock (el_owed_arrival_example
        reads it there). The span is the examples' difference; a moment with none has no span to move by. */
     {
         double a = 0, b = 0;
