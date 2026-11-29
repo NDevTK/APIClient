@@ -3220,6 +3220,9 @@ static void pin_src_names_self(JSValueConst v) {
     if (!CSRC(c)) return;
     c->src_self = 1;
     c->src_own = 1;
+#if APICLIENT_DEV
+    if (c->ty) APICLIENT_UNPRICED_BLOCK { mint_examples_note_types(CSRC(c), c->ty, __FILE__, __LINE__); }
+#endif
 }
 
 /* An equality's statement of whether its subject owns `src`, written once at the two equality mints. */
@@ -7032,6 +7035,9 @@ static void concolic_type_state_at(JSValueConst r, unsigned ty, const char *file
     DCHECKF(!c->ex_has || (cty_of_concrete(c->example) & ty),
             "%s:%d minted a value whose example is of a type outside the set its algorithm fixes", file, line);
     c->ty = (uint8_t)ty;
+#if APICLIENT_DEV
+    if (c->src_own == 1 && CSRC(c)) APICLIENT_UNPRICED_BLOCK { mint_examples_note_types(CSRC(c), ty, file, line); }
+#endif
 }
 
 /* JSConcolicHooks.type_fix: the set the standard fixes for a value the engine just derived. */

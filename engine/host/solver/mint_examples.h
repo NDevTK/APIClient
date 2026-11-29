@@ -24,6 +24,11 @@ typedef struct MintExamples MintExamples;
    creation name. How its absence shows: decide.c's refinement DFAIL over a value derived from an Object example
    or on a cold-resumed flow, with no mint-example assert before it. */
 void mint_examples_note(JSContext *ctx, const char *ident, JSValueConst example, const char *file, int line);
+/* The running path stated the type set `types` (concolic.c's CTY_* bits) for a value that owns its source `src`,
+   and so is that source. Asserts the path's earlier statement for `src`, if any, was the same set: a source of two
+   type sets has a type facet filed over one of its values decide a branch over the other. `file`/`line` are the
+   statement's. */
+void mint_examples_note_types(const char *src, unsigned types, const char *file, int line);
 /* The running path's record, as a new reference a fork or a park holds (NULL for an empty record). */
 MintExamples *mint_examples_take(void);
 /* Install `rec` (borrowed; a new reference is taken) as the running path's record, dropping the one it had. */

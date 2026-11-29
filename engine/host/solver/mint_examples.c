@@ -199,6 +199,32 @@ void mint_examples_note(JSContext *ctx, const char *ident, JSValueConst example,
     g_mx = mx_put(g_mx, 0, &leaf);
 }
 
+__attribute__((noinline, optnone)) static void mint_types_disagree(const char *src, const char *was, unsigned now,
+                                                         const char *file, int line) {
+    DFAILF("%s:%d stated the type set 0x%x for a value that owns its source %s, and this path stated %s for that "
+           "source before — one source holds two type sets, so a type facet filed over one value decides a branch "
+           "over the other. Build: the mint states the set its algorithm fixes for the source, as its other reads "
+           "do", file, line, now, src, was);
+}
+
+void mint_examples_note_types(const char *src, unsigned types, const char *file, int line) {
+    static const char tag = '\001';   /* no identity holds it, so a type key is no example key */
+    MxSlot leaf;
+    const MxSlot *was;
+
+    DCHECK(src != NULL && types != 0, "a source's type set was noted with no source or as the empty set");
+    memset(&leaf, 0, sizeof leaf);
+    leaf.key = fnv64(fnv64(FNV64_OFFSET, &tag, 1), src, strlen(src));
+    leaf.ex = types;
+    snprintf(leaf.spell, sizeof leaf.spell, "0x%x", types);
+    was = mx_find(g_mx, leaf.key);
+    if (was) {
+        if (was->ex != leaf.ex) mint_types_disagree(src, was->spell, types, file, line);
+        return;
+    }
+    g_mx = mx_put(g_mx, 0, &leaf);
+}
+
 MintExamples *mint_examples_take(void) {
     if (g_mx) g_mx->refs++;
     return g_mx;
