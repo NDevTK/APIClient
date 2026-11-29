@@ -7,8 +7,7 @@
  * file per version, its own documented distribution ("single file C library", release/c/README.md), and the
  * file this build compiles is also checked by the SHA-256 the mirror's sync.txt manifest records for it.
  * Chromium compiles release/c/wuffs-v0.3.c with only the GIF modules; this build compiles wuffs-v0.4.c of the
- * same commit, which adds the JPEG and WebP decoders the engine's image pipeline also needs, with the module
- * list below. The tree `wuffs-<32 hex>` holds `include/wuffs.h` (the module list, then the release file's
+ * same commit, which adds the JPEG decoder the engine's image pipeline also needs, with the module list below. The tree `wuffs-<32 hex>` holds `include/wuffs.h` (the module list, then the release file's
  * declarations), the release file itself and `lib/libwuffs.a`, named by a hash of this file (every pin), the
  * followed version, the target and its compiler. */
 
@@ -28,10 +27,10 @@ const RELEASE_SHA256 = "1f8039ef82911604c063f6ac2ed57254bdb17d742aebdeae06356530
 const VERSION_STRING = "0.4.0-alpha.10+3966.20260623";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 
-/* The modules compiled, which is every decoder of a format Chromium's image pipeline decodes and Wuffs speaks
-   (PNG, GIF, JPEG, WebP lossless and lossy, BMP) with what each depends on, and the two checksums the engine's
-   own compression formats use. A consumer and the archive read the one list through include/wuffs.h. */
-const MODULES = ["BASE", "ADLER32", "CRC32", "DEFLATE", "ZLIB", "LZW", "PNG", "GIF", "JPEG", "VP8", "WEBP", "BMP"];
+/* The modules compiled: the decoders core/image/image_decoder.c runs Wuffs for (PNG, GIF, JPEG, BMP; WebP is
+   libwebp's, engine/libwebp.mjs) with what each depends on, and the two checksums the engine's own compression
+   formats use. A consumer and the archive read the one list through include/wuffs.h. */
+const MODULES = ["BASE", "ADLER32", "CRC32", "DEFLATE", "ZLIB", "LZW", "PNG", "GIF", "JPEG", "BMP"];
 /* Chromium's BUILD.gn compiles Wuffs at its default optimization with no extra defines beyond the module list;
    -O2 is that default here, for both targets. */
 const CFLAGS = ["-std=c11", "-O2", "-Wno-unused-function"];

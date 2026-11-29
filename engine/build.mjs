@@ -30,6 +30,7 @@ import { composerFields, defFields } from "./census_rows.mjs";
 import { nativeHostLibs } from "./native_libs.mjs";
 import { icuWasm64, ICU_NATIVE } from "./icu.mjs";
 import { icuLinked } from "./icu_binding.mjs";
+import { libwebp } from "./libwebp.mjs";
 import { wuffs } from "./wuffs.mjs";
 import { writeReachTable } from "./reach_table.mjs";
 import { buildNativeHost, runNativeHost, HOST_FIXTURE } from "./native_host.mjs";
@@ -6755,6 +6756,14 @@ function wuffsTree(target) {
   symlinkSync(dirname(tree.include), wuffsHome(target.name));
   return tree;
 }
+/* The pinned libwebp the image decoder links for WebP (engine/libwebp.mjs), read through `.work/libwebp-<target>`. */
+const webpHome = (name) => join(WORK, "libwebp-" + name);
+function webpTree(target) {
+  const tree = libwebp(OBJ_STORE, target);
+  rmSync(webpHome(target.name), { force: true });
+  symlinkSync(dirname(tree.include), webpHome(target.name));
+  return tree;
+}
 const OBJDIR = OBJ_STORE.dir;
 console.log("[build] objects  " + OBJDIR +
             (OBJ_STORE.shared ? "  (APICLIENT_OBJ_STORE — shared; a name is a fact about an input set, so a " +
@@ -7693,6 +7702,7 @@ async function nativeProgram(kind, dev, instrument) {
      `dev` and `release`, not between two invocations. */
   const icuNative = await icuTree(ICU_NATIVE);
   const wuffsNative = wuffsTree(ICU_NATIVE);
+  const webpNative = webpTree(ICU_NATIVE);
   const NATIVE_DIALECT = [
     ...quiet,
     "-D_GNU_SOURCE", "-DENABLE_DUMPS", '-DCONFIG_VERSION="native"',
@@ -7708,6 +7718,7 @@ async function nativeProgram(kind, dev, instrument) {
     "-I" + QJS, "-I" + HOST, "-I" + join(HOST, "browser"), "-I" + LEXBOR_INC,
     "-isystem", join(icuHome(ICU_NATIVE.name), "include"),
     "-isystem", join(wuffsHome(ICU_NATIVE.name), "include"),
+    "-isystem", join(webpHome(ICU_NATIVE.name), "include"),
   ];
   /* THE WORD THIS PROGRAM'S STAMP WILL NAME, READ OFF THE FLAG LIST THAT IS ABOUT TO COMPILE IT AND NOT OFF
      `dev`. The difference is not pedantry: `dev` decides the `-DAPICLIENT_DEV=` token in the array above, so
@@ -7884,7 +7895,7 @@ async function nativeProgram(kind, dev, instrument) {
        host with a real sanitizer. Keeping the weaker check beside the stronger one would be a second gate
        whose only possible contribution is to disagree. */
     ...sources.map((src) => mustObj(compile.objs, src)),
-    LEXBOR_NATIVE, ...san.libs, "-o", bin, ...nativeHostLibs(icuNative, wuffsNative),
+    LEXBOR_NATIVE, ...san.libs, "-o", bin, ...nativeHostLibs(icuNative, wuffsNative, webpNative),
   ], { stdio: "inherit" });
   /* A STAGE RATHER THAN A `process.exit`, WHICH IS THE ONE THING THAT CHANGED IN MOVING THIS BODY HERE.
      An exit is a door in front of every stage behind it - this file's own recorded lesson, and the reason
@@ -8064,6 +8075,7 @@ if (process.argv[2] === "lexbor") { console.log("[build] lexbor archive rebuilt;
 const ICU_WASM_TARGET = icuWasm64(EMSDK, [...WASM_TARGET, ...WASM_SJLJ]);
 const ICU_WASM = await icuTree(ICU_WASM_TARGET);
 const WUFFS_WASM = wuffsTree(ICU_WASM_TARGET);
+const WEBP_WASM = webpTree(ICU_WASM_TARGET);
 
 /* THE EXPORTS THE BRIDGE ccalls — and the previous sentence here ("emscripten drops anything not named") is
    DELETED, because it is not the mechanism and stating a wrong one is how a check gets skipped as redundant.
@@ -8194,6 +8206,7 @@ const CFLAGS = [
   "-O1", ...QUIET_WARNINGS, ...WASM_TARGET, ...WASM_SJLJ,
   "-isystem", join(icuHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(wuffsHome(ICU_WASM_TARGET.name), "include"),
+  "-isystem", join(webpHome(ICU_WASM_TARGET.name), "include"),
   "-D_GNU_SOURCE", "-DENABLE_DUMPS",
   /* `__FILE__` IS REPO-RELATIVE, AND THAT IS A CORRECTNESS FLAG AND NOT A TIDINESS ONE. Every source reaches
      the compiler by absolute path, so without this the string that bakes into an object — the one a DCHECK
@@ -8257,7 +8270,8 @@ const WASM_REGIME = regimeOf(CFLAGS, "the wasm artifact");
 const LDFLAGS_COMMON = [
   LEXBOR_LIB,                 // link the cached Lexbor DOM archive
   ...ICU_WASM.libs,           // and the pinned ICU4C with its data, which the Intl host answers from,
-  ...WUFFS_WASM.libs,         // the pinned Wuffs, which the image decoder answers from,
+  ...WUFFS_WASM.libs,         // the pinned Wuffs and libwebp, which the image decoder answers from,
+  ...WEBP_WASM.libs,
   "-lc++", "-lc++abi",        // with the C++ runtime it is compiled against (emcc links it only as em++)
   // Opt-in `assert` build: emscripten ASSERTIONS=2 turns a bare terse `Aborted()` into an INFORMATIVE crash
   // (the failing C assert + file:line — e.g. a refcount/gc_obj_list leak), the offensive-programming ideal of a

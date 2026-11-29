@@ -1,16 +1,19 @@
 /* The image decoder: an encoded image's bytes to its natural dimensions and its first frame's pixels, as
- * non-premultiplied RGBA8, top row first: Blink's ImageDecoder over Wuffs (engine/wuffs.mjs), whose decoders
- * are coroutines that suspend on a short read. A step reveals one rest unit more of the bytes
- * (REST_UNIT_IMAGE_DECODE_BYTES) and resumes, charged as thread_work.h's image decode by the bytes revealed.
- * MIME Sniffing §6.1 "Matching an image type pattern" over the bytes picks the decoder, as Blink sniffs, and
- * everything server bytes can be is an answer below, never an assert. */
-/* Named residual. Not covered: ICO and CUR, AVIF, lossy and extended WebP (image_decoder.c says why), the rows
- * of a PNG whose data ends early or breaks (Wuffs decompresses all its image data before it filters a row),
- * and colour management (gAMA, cHRM, sRGB, iCCP, ICC profiles): a sample reaches the bitmap as the file states
- * it. Next diff builds: Chromium's ICO, AVIF and libwebp decoders beside Wuffs, a PNG decode that writes each
- * row as its data arrives, and skcms's transform to sRGB. Absence shows as: an ICO, AVIF or lossy WebP `img`
- * firing `error` where Chrome fires `load`, a truncated PNG painting nothing where Chrome paints its top rows,
- * and a profiled image's pixels differing from Chrome's in every channel but alpha. */
+ * non-premultiplied RGBA8, top row first: Blink's ImageDecoder over the C libraries the followed Chromium decodes
+ * with, libwebp for WebP (engine/libwebp.mjs) and Wuffs for GIF, as Skia's SkGifDecoder is (engine/wuffs.mjs).
+ * Wuffs also decodes PNG, JPEG and BMP, which Chromium 155 decodes with SkPngRustDecoder (Rust, which no engine
+ * code may be), libjpeg-turbo and Blink's C++ BMPImageReader. Both libraries suspend on a short read, so a step
+ * reveals one rest unit more of the bytes (REST_UNIT_IMAGE_DECODE_BYTES) and resumes, charged as thread_work.h's
+ * image decode by the bytes revealed. MIME Sniffing §6.1 "Matching an image type pattern" over the bytes picks
+ * the decoder, as Blink sniffs, and everything server bytes can be is an answer below, never an assert. */
+/* Named residual. Not covered: ICO and CUR (Blink's ICOImageDecoder), AVIF (crabbyavif, Rust in Chromium), JPEG
+ * through libjpeg-turbo and BMP through Blink's reader, the rows of a PNG whose data ends early or breaks (Wuffs
+ * decompresses all its image data before it filters a row), and colour management (gAMA, cHRM, sRGB, iCCP, ICC
+ * profiles): a sample reaches the bitmap as the file states it. Next diff builds: libjpeg-turbo at Chromium's
+ * DEPS pin, ports of Blink's ICO and BMP readers, a PNG decode that writes each row as its data arrives, and
+ * skcms's transform to sRGB. Absence shows as: an ICO or AVIF `img` firing `error` where Chrome fires `load`, a
+ * truncated PNG painting nothing where Chrome paints its top rows, and a profiled image's pixels differing from
+ * Chrome's in every channel but alpha. */
 #ifndef ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 #define ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 

@@ -1,9 +1,11 @@
-/* The image decoder over Wuffs. See image_decoder.h. */
+/* The image decoder over Wuffs and libwebp. See image_decoder.h. */
 #include "core/image/image_decoder.h"
 
 #include <stdlib.h>
 #include <string.h>
 
+#include <webp/decode.h>   /* the pinned store tree, engine/libwebp.mjs */
+#include <webp/demux.h>
 #include <wuffs.h>   /* the pinned store tree, engine/wuffs.mjs */
 
 #include "check.h"
@@ -20,7 +22,12 @@ struct ImageDecoder {
     const uint8_t *in;           /* borrowed, `n` bytes */
     size_t n;
     ImageDecodeGoal goal;
-    wuffs_base__image_decoder *dec;   /* owned (malloc'd by the module's alloc), NULL for an unsupported type */
+    wuffs_base__image_decoder *dec;   /* owned (malloc'd by the module's alloc), NULL for WebP or an unsupported type */
+    bool webp;                   /* libwebp decodes it, as Blink's WEBPImageDecoder does */
+    WebPDemuxer *demux;          /* owned, over all `n` bytes, once the WebP container parsed */
+    WebPIDecoder *idec;          /* owned while the first frame decodes; writes into `rgba` */
+    WebPDecBuffer wbuf;
+    size_t frag_off, frag_len;   /* the first frame's bitstream within the bytes */
     /* The bytes as the decoder's source: the whole body, of which `src.meta.wi` are revealed so far. It is never
        closed, so a decoder that runs out of revealed bytes suspends rather than failing, as Skia's stream does. */
     wuffs_base__io_buffer src;
@@ -47,16 +54,14 @@ struct ImageDecoder {
 #define IDEC_BMP_MAX_SIDE  65535u
 
 /* MIME Sniffing §6.1's image type to the Wuffs module that decodes it, with the largest side it accepts; NULL for
-   a type this engine has no decoder for. A WebP is decoded only in RFC 9649 §2.6 "Simple File Format
-   (Lossless)", whose chunk after §2.4's 12-byte header is 'VP8L': Wuffs' VP8 decoder upsamples chroma unlike
-   libwebp's, which Chromium runs (measured, up to 70 levels apart on a 4:2:0 image), so a lossy WebP is the
-   header's residual rather than a wrong bitmap. */
-static wuffs_base__image_decoder *idec_alloc(const uint8_t *b, size_t n, uint32_t *max_side)
+   WebP, which libwebp decodes (`*webp`), and for a type this engine has no decoder for. */
+static wuffs_base__image_decoder *idec_alloc(const uint8_t *b, size_t n, uint32_t *max_side, bool *webp)
 {
     const char *type = mime_sniff_image_pattern(b, n);
     wuffs_base__image_decoder *d = NULL;
 
     *max_side = UINT32_MAX;
+    *webp = false;
     if (type == NULL) return NULL;
     if (strcmp(type, "image/png") == 0) {
         d = wuffs_png__decoder__alloc_as__wuffs_base__image_decoder();
@@ -67,8 +72,8 @@ static wuffs_base__image_decoder *idec_alloc(const uint8_t *b, size_t n, uint32_
         d = wuffs_jpeg__decoder__alloc_as__wuffs_base__image_decoder();
         *max_side = IDEC_JPEG_MAX_SIDE;
     } else if (strcmp(type, "image/webp") == 0) {
-        if (n < 16 || memcmp(b + 12, "VP8L", 4) != 0) return NULL;
-        d = wuffs_webp__decoder__alloc_as__wuffs_base__image_decoder();
+        *webp = true;
+        return NULL;
     } else if (strcmp(type, "image/bmp") == 0) {
         d = wuffs_bmp__decoder__alloc_as__wuffs_base__image_decoder();
         *max_side = IDEC_BMP_MAX_SIDE;
@@ -104,7 +109,7 @@ ImageDecoder *image_decoder_new(const uint8_t *bytes, size_t n, ImageDecodeGoal 
     d->in = bytes;
     d->n = n;
     d->goal = goal;
-    d->dec = n ? idec_alloc(bytes, n, &d->max_side) : NULL;
+    d->dec = n ? idec_alloc(bytes, n, &d->max_side, &d->webp) : NULL;
     /* Wuffs' readers never write through the source's pointer. */
     d->src = wuffs_base__ptr_u8__reader((uint8_t *)(uintptr_t)bytes, n, false);
     d->src.meta.wi = 0;
@@ -184,6 +189,98 @@ static ImageDecodeStatus idec_resume(ImageDecoder *d)
     }
 }
 
+/* libwebp's answer for a bitstream it refused, as a refusal. */
+static const char *idec_webp_refusal(VP8StatusCode c)
+{
+    switch (c) {
+    case VP8_STATUS_OUT_OF_MEMORY: return "#webp: out of memory";
+    case VP8_STATUS_INVALID_PARAM: return "#webp: invalid param";
+    case VP8_STATUS_BITSTREAM_ERROR: return "#webp: bitstream error";
+    case VP8_STATUS_UNSUPPORTED_FEATURE: return "#webp: unsupported feature";
+    case VP8_STATUS_SUSPENDED: return "#webp: bitstream ends early";
+    case VP8_STATUS_USER_ABORT: return "#webp: user abort";
+    case VP8_STATUS_NOT_ENOUGH_DATA: return "#webp: not enough data";
+    case VP8_STATUS_OK: break;
+    }
+    DFAIL("libwebp's success was handed to its refusal; idec_resume_webp ends the decode on it instead");
+    return "#webp: refused";
+}
+
+/* The container and the first frame's decoder, Blink's WEBPImageDecoder::UpdateDemuxer and DecodeSingleFrame with
+   all data received: a container that does not parse to its end, or holds no frame, fails the image; the canvas
+   size takes Blink's SetSize rule; the first frame decodes as non-premultiplied RGBA into its rectangle of the
+   zeroed canvas. */
+static ImageDecodeStatus idec_webp_begin(ImageDecoder *d)
+{
+    WebPData data = { d->in, d->n };
+    WebPDemuxState ds = WEBP_DEMUX_PARSE_ERROR;
+    WebPIterator it;
+    uint32_t w, h;
+
+    d->demux = WebPDemuxPartial(&data, &ds);
+    if (d->demux == NULL || ds != WEBP_DEMUX_DONE || WebPDemuxGetI(d->demux, WEBP_FF_FRAME_COUNT) == 0) {
+        d->refusal = "#webp: the container does not parse whole, or holds no frame";
+        return idec_end(d, IMAGE_DECODE_CORRUPT);
+    }
+    w = WebPDemuxGetI(d->demux, WEBP_FF_CANVAS_WIDTH);
+    h = WebPDemuxGetI(d->demux, WEBP_FF_CANVAS_HEIGHT);
+    if (!idec_size_taken(d, w, h)) {
+        d->refusal = IDEC_SIZE_REFUSED;
+        return idec_end(d, IMAGE_DECODE_CORRUPT);
+    }
+    wuffs_base__pixel_config__set(&d->config.pixcfg, WUFFS_BASE__PIXEL_FORMAT__RGBA_NONPREMUL,
+                                  WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, w, h);
+    d->have_size = true;
+    if (d->goal == IMAGE_DECODE_HEADER) return idec_end(d, IMAGE_DECODE_DONE);
+    /* The demuxer validated every frame's rectangle against the canvas, so the first one lies inside it. */
+    CHECK(WebPDemuxGetFrame(d->demux, 1, &it), "libwebp: a parsed container with a frame count gave no first frame");
+    CHECK(it.x_offset >= 0 && it.y_offset >= 0 && it.width > 0 && it.height > 0 &&
+              (uint32_t)it.x_offset + (uint32_t)it.width <= w && (uint32_t)it.y_offset + (uint32_t)it.height <= h,
+          "libwebp: a frame the demuxer validated lies outside its canvas");
+    d->frag_off = (size_t)(it.fragment.bytes - d->in);
+    d->frag_len = it.fragment.size;
+    d->rgba_len = (size_t)w * h * 4;
+    d->rgba = calloc(d->rgba_len, 1);
+    if (d->rgba == NULL) {
+        WebPDemuxReleaseIterator(&it);
+        return idec_end(d, IMAGE_DECODE_NO_ROOM);
+    }
+    CHECK(WebPInitDecBuffer(&d->wbuf), "libwebp: its decode buffer's ABI does not match its headers");
+    d->wbuf.colorspace = MODE_RGBA;
+    d->wbuf.is_external_memory = 1;
+    d->wbuf.u.RGBA.rgba = d->rgba + ((size_t)it.y_offset * w + (size_t)it.x_offset) * 4;
+    d->wbuf.u.RGBA.stride = (int)(w * 4);
+    d->wbuf.u.RGBA.size = ((size_t)(it.height - 1) * w + (size_t)it.width) * 4;
+    WebPDemuxReleaseIterator(&it);
+    d->idec = WebPINewDecoder(&d->wbuf);
+    CHECK(d->idec != NULL, "libwebp: OOM making an incremental decoder");
+    d->frame_begun = true;
+    d->phase = PHASE_FRAME;
+    return IMAGE_DECODE_MORE;
+}
+
+/* Feeds the first frame's revealed bytes to libwebp, which resumes where it suspended. A decode libwebp refuses,
+   or whose bitstream ends before its frame does, fails with no frame, as Blink's Clear() leaves none. */
+static ImageDecodeStatus idec_resume_webp(ImageDecoder *d)
+{
+    size_t avail;
+    VP8StatusCode c;
+
+    if (d->phase == PHASE_CONFIG && idec_webp_begin(d) != IMAGE_DECODE_MORE) return d->ended;
+    avail = d->src.meta.wi > d->frag_off ? d->src.meta.wi - d->frag_off : 0;
+    if (avail > d->frag_len) avail = d->frag_len;
+    if (avail == 0) return IMAGE_DECODE_MORE;
+    c = WebPIUpdate(d->idec, d->in + d->frag_off, avail);
+    if (c == VP8_STATUS_OK) return idec_end(d, IMAGE_DECODE_DONE);
+    if (c == VP8_STATUS_SUSPENDED && avail < d->frag_len) return IMAGE_DECODE_MORE;
+    d->refusal = idec_webp_refusal(c);
+    free(d->rgba);
+    d->rgba = NULL;
+    d->rgba_len = 0;
+    d->frame_begun = false;
+    return idec_end(d, IMAGE_DECODE_CORRUPT);
+}
+
 ImageDecodeStatus image_decoder_step(ImageDecoder *d)
 {
     ThreadWorkSpan span;
@@ -191,12 +288,12 @@ ImageDecodeStatus image_decoder_step(ImageDecoder *d)
     ImageDecodeStatus st;
 
     DCHECK(d != NULL && d->phase != PHASE_ENDED, "an image decode was stepped after it ended");
-    if (d->dec == NULL) return idec_end(d, IMAGE_DECODE_UNSUPPORTED);
+    if (d->dec == NULL && !d->webp) return idec_end(d, IMAGE_DECODE_UNSUPPORTED);
     reveal = d->n - d->src.meta.wi;
     if (reveal > rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES)) reveal = rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES);
     d->src.meta.wi += reveal;
     thread_work_begin(&span);
-    st = idec_resume(d);
+    st = d->webp ? idec_resume_webp(d) : idec_resume(d);
     thread_work_end(&span, THREAD_WORK_IMAGE_DECODE, reveal);
     thread_work_charge(THREAD_WORK_IMAGE_DECODE, reveal);
     return st;
@@ -249,6 +346,8 @@ size_t image_decoder_revealed(const ImageDecoder *d)
 void image_decoder_free(ImageDecoder *d)
 {
     if (d == NULL) return;
+    WebPIDelete(d->idec);
+    WebPDemuxDelete(d->demux);
     free(d->dec);
     free(d->rgba);
     free(d->work);
