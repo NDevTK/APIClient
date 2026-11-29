@@ -1091,7 +1091,11 @@ static char *number_to_parts(const IntlHostRequest *req)
 /* ECMA-402 §6.5.2 GetAvailableNamedTimeZoneIdentifier ( timeZoneIdentifier )'s [[PrimaryIdentifier]], or NULL, as
    Chromium answers it: ICU's CLDR canonical ID, where the editors' text (§6.5.1 AvailableNamedTimeZoneIdentifiers)
    names the IANA primary. Measured in Chrome for Testing 155.0.8059.84 on Linux: Asia/Kolkata resolves to Asia/Calcutta,
-   Europe/Kyiv to Europe/Kiev, EST to America/Panama, and Etc/Universal, Zulu and Etc/GMT0 to UTC. */
+   Europe/Kyiv to Europe/Kiev, EST to America/Panama, and Etc/Universal, Zulu and Etc/GMT0 to UTC. ICU's legacy
+   non-IANA links are available names there too, where §6.5.1 lists none of them (test262's
+   intl402/DateTimeFormat/timezone-legacy-non-iana.js expects a RangeError): measured in the same build, ACT
+   resolves to Australia/Darwin, AET to Australia/Sydney, PST to America/Los_Angeles, IST to Asia/Calcutta, VST to
+   Asia/Saigon and SST to Pacific/Guadalcanal, and this engine answers the same. */
 static char *primary_time_zone(const char *tz, size_t len)
 {
     UErrorCode st = U_ZERO_ERROR;
