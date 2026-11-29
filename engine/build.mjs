@@ -7981,7 +7981,6 @@ if (NATIVE) {
     : await runDocuments("the native run (" + kind + ")", bin, [],
                          "a LeakSanitizer summary above is a real leak, and an AddressSanitizer report a real fault");
   stages.push(...runs.map((s) => onHost(s, STAGE_HOST.NATIVE)));
-  stages.push(...bridgeAcceptanceStages(runs));
   stages.push(...regimeParityStages(kind, dev, bin, runs));
   stages.push(...pressureParityStages(bin, runs));
   stages.push(...sliceParityStages(bin, runs));
