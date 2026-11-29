@@ -32507,7 +32507,7 @@ TF_UNIT void probes_recordmiss(const char *js, Probe *tab, int *n) {
              "is unknown, and a world where the server wrote one was not explored");
     fold_row(&j_tt, &j_why, !emitted_record_graded_has(js, "/api/rm-nostr", "derived", "\"door\":\"fetch\""),
              "a derived /api/rm-nostr: JSON.stringify of a concrete record answered other than a String in a world "
-             "that did not call `toJSON`")
+             "that did not call `toJSON`");
     const char *c_why = NULL; int c_tt = 1;
     fold_row(&c_tt, &c_why, emitted_record_graded_has(js, "/api/rm-cfg-admin", "forced", "\"door\":\"fetch\"") &&
                             emitted_record_graded_has(js, "/api/rm-cfg-user", "derived", "\"door\":\"fetch\""),
