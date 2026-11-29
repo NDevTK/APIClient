@@ -1256,6 +1256,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/seqenumrec", "application/json", "{\"usages\":[\"verify\",\"sign\"]}" },
     /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
+    /* HTML_SHVALUE's record: a route the document pushes, traverses away from and back to. */
+    { "https://x.test/api/shvalrec", "application/json", "{\"route\":\"/a\"}" },
     /* HTML_ISARRAYTYPE's record: a member whose example is an Object, which the document tests as a Boolean. */
     { "https://x.test/api/iarec", "application/json", "{\"f\":{\"a\":1}}" },
     /* HTML_REFLECTINT's reply: an integer, a non-numeric string and a negative integer for the reflected setters. */
@@ -3037,6 +3039,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/arrlenrec.h"
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
+#include "fixture/shvalue.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
@@ -4068,6 +4071,7 @@ TF_DOCS[] = {
     { "arrlenrec", HTML_ARRLENREC },
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
+    { "shvalue", HTML_SHVALUE },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
@@ -33108,6 +33112,23 @@ TF_UNIT void probes_lochashset(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `shvalue` document (fixture/shvalue.h): a pushed route read out of a reply comes back from a
+   traversal as the address value, so location.pathname still forks over the reply: the observed run answers
+   Chrome's `same`, and a world where the route is not `/a` reaches the other arm. */
+TF_UNIT void probes_shvalue(const char *js, Probe *tab, int *n) {
+    const char *v_why = NULL; int v_tt = 1;
+    fold_row(&v_tt, &v_why, !!strstr(js, "\"/api/shvalsame"),
+             "NOT REACHED: there is no /api/shvalsame record, so the traversal back to the pushed entry never "
+             "answered Chrome's `same`");
+    fold_row(&v_tt, &v_why, !!strstr(js, "\"/api/shvalother"),
+             "there is no /api/shvalother record: after back and forward the pushed entry's URL was installed as "
+             "bytes, so location.pathname no longer forked over the reply's route");
+    const Probe rows[] = {
+        { "shvalue", v_tt, "/api/shvalsame", SESS_EXPLORE, v_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `seqenumrec` document (fixture/seqenumrec.h): §3.2.21's sequence<KeyUsage> over a reply member
    builds the list importKey normalizes, with Chrome's answer on the observed run's record (the reply's own
    worlds fork the list's length and elements, so other records carry other usages). */
@@ -39707,6 +39728,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_arrlenrec);
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
+    PROBES_DOC(probes_shvalue);
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
