@@ -18,6 +18,7 @@
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_height.h"
+#include "core/layout/table_height_distribution.h"
 #include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -465,6 +466,12 @@ static void th_heights(lxb_dom_element_t *table, const TableGrid *grid, bool ass
                                   : css_px_max(th_cell_box_height(c->element), th_declared_term(c->element));
         have = css_px_scale(used_spacing, (double) (c->rowspan - 1));
         for (k = 0; k < c->rowspan; k++) have = css_px_add(have, out->rows[c->row + k]);
+        /* Named residual. Not covered: Chrome distributes a spanning cell's growth over its rows
+           (table_layout_utils.cc's DistributeRowspanCellToRows), and a row group's fixed `height` to its rows
+           before the table's own distribution; here the growth stands in the last spanned row and a group's
+           height only classifies it. Next diff: both, as callers of table_height_distribution.c's rows step.
+           Absence shows as a spanning cell taller than its rows, or a row group with a declared height, laid
+           out differently from Chrome. */
         if (need.px > have.px)
             out->rows[c->row + c->rowspan - 1] =
                 css_px_add(out->rows[c->row + c->rowspan - 1], css_px_sub(need, have));
@@ -518,19 +525,20 @@ static void th_heights(lxb_dom_element_t *table, const TableGrid *grid, bool ass
     has_declared = (assigned && used_value_table_item_size(table, true, &declared)) ||
                    th_declared_minimum(table, &declared);
     /* The `auto` height is the sum and any other value "is treated as a minimum height", so the greater of
-       the two. The surplus stands below the last row (table_height.h): every row stays where a reader measuring
-       one row predicts; spreading it is equally conforming. */
+       the two, and a surplus is distributed to the rows (core/layout/table_height_distribution.h). */
     out->content = has_declared ? css_px_max(sum, declared) : sum;
+    if (out->content.px > sum.px) table_height_distribute(table, grid, used_spacing, out->content, out->rows);
     check_sum = th_spacing_total(used_spacing, out->nrows);
     for (r = 0; r < out->nrows; r++) check_sum = css_px_add(check_sum, out->rows[r]);
     slack = css_px_sub(out->content, check_sum);
-    /* §17.5.3's sum, asserted as an inequality (a declared minimum may exceed the rows). A content height
-       shorter than its rows would place rows outside the box sized from `content`. */
-    DCHECK(slack.px >= -1e-9 * (1.0 + (out->content.px < 0.0 ? -out->content.px : out->content.px)),
+    /* §17.5.3's sum, the distribution included: rows outside the box sized from `content`, or a surplus left
+       below the last row, would lay rows and box out in two different rectangles. */
+    DCHECK(slack.px >= -1e-9 * (1.0 + (out->content.px < 0.0 ? -out->content.px : out->content.px)) &&
+               (nrows == 0 || slack.px <= 1e-9 * (1.0 + out->content.px)),
            "CSS 2.1 §17.5.3 Table height algorithms makes a table's height \"the sum of the row heights plus "
-           "any cell spacing or borders\", floored by a declared minimum — and this answer's content height is "
-           "SMALLER than that sum. A consumer placing rows from the array and sizing the box from `content` "
-           "would lay them out in two different rectangles, with every row past the first outside the box");
+           "any cell spacing or borders\", floored by a declared minimum that css-tables-3 §3.10.5 distributes "
+           "to the rows — and this answer's content height is not that sum. A consumer placing rows from the "
+           "array and sizing the box from `content` would lay them out in two different rectangles");
     for (i = 0; i < grid->ncells; i++) {
         const TableGridCell *c = &grid->cells[i];
         CssPx need, have;

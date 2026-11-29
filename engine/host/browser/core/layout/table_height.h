@@ -1,9 +1,9 @@
 /* CSS 2.1 §17.5.3 Table height algorithms: the table box's height and its rows' heights.
  *
  * The table height is a sum: "A value of 'auto' means that the height is the sum of the row heights plus any
- * cell spacing or borders. Any other value is treated as a minimum height." Distributing a surplus is declined
- * ("CSS 2.1 does not define how extra space is distributed when the 'height' property causes the table to be
- * taller than it otherwise would be"); the recorded choice leaves it below the last row, inside the content box.
+ * cell spacing or borders. Any other value is treated as a minimum height." CSS 2.1 does not define how the
+ * surplus is distributed; css-tables-3 §3.10.5 does, and core/layout/table_height_distribution.h gives it to the
+ * rows as Chrome does.
  *
  * A row's height is "the maximum of the row's computed 'height', the computed 'height' of each cell in the row,
  * and the minimum height (MIN) required by the cells"; `auto` contributes nothing ("the row height used for
@@ -22,10 +22,10 @@
    center"; core/css/css_shorthand.c expands it and core/css/css_computed_value.c models both longhands.
    §17.5.3's catch-all ("These values do not apply to cells; the cell is aligned at the baseline instead")
    covers the rest.
-   §17.5.3's declined cases are recorded choices: a percentage row or cell `height` contributes nothing (`auto`'s
-   arm); "the meaning of 'height' on row groups" is read by nothing; and for row-spanning cells only "the sum of
-   the row heights involved must be great enough to encompass the cell spanning the rows" is enforced, with the
-   growth placed in the last spanned row. §10.7 "Minimum and maximum heights: 'min-height' and 'max-height'" is
+   §17.5.3's declined cases are recorded choices: a percentage row or cell `height` contributes nothing to a
+   row's minimum (`auto`'s arm), and only the distribution reads it or a row group's `height`; and for
+   row-spanning cells only "the sum of the row heights involved must be great enough to encompass the cell
+   spanning the rows" is enforced, with the growth placed in the last spanned row (table_height.c's residual). §10.7 "Minimum and maximum heights: 'min-height' and 'max-height'" is
    not read ("the effect … on tables, inline tables, table cells, table rows, and row groups is undefined").
    Under §17.6.2 The collapsing border model the spacing term is zero ("Borders are centered on the grid lines
    between the cells"), and cell edges come through `table_cell_vertical_edges`
