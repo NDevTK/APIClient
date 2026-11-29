@@ -12071,7 +12071,9 @@ static int row_decode(DynBody *pb) {
             rest_unit_begin(REST_UNIT_DECODE_BYTES);
             (void)dyn_body_decode_stint(pb, (size_t)unit);
             rest_unit_end();
-            DCHECKF(dyn_body_decode_done(pb) > done, "a decode stint read nothing past the record's %llu bytes",
+            /* A stint reads past the record or ends the decode; an empty queue ends it having read nothing. */
+            DCHECKF(dyn_body_decode_done(pb) > done || dyn_body_decoded(pb),
+                    "a decode stint read nothing past the record's %llu bytes and did not end the decode",
                     (unsigned long long)done);
             paid = dyn_body_decode_done(pb);
         }
