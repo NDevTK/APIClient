@@ -3,8 +3,8 @@
 //! within the pump's bound, and one that never answers holds no other instance. The control is an honest
 //! stand-in that answers its module, one step and its teardown. A sealed engine process that DFAILs delivers
 //! its `@E` record to the zone and ends by SIGABRT, beside a stand-in that seals without routing its records,
-//! which the engine role's allowlist kills by SIGSYS when the panic writes to stderr. The stand-ins are this
-//! binary, started in the engine role.
+//! which the engine role's allowlist kills by SIGSYS when the panic writes to stderr. A sealed thread whose
+//! malloc arena shrinks ends with a clean exit. The stand-ins are this binary, started in the engine role.
 //!
 //!   cargo test --profile host-dev -p apiclient-engine --test engine_process_ends
 
@@ -30,6 +30,21 @@ fn stand_in(mode: &str) -> ! {
         "dfail-unrouted" => {
             let _sealed = lockdown(Role::Engine, &[]).seal();
             apiclient_check::dfail!("an unrouted stand-in's DFAIL");
+            std::process::exit(0);
+        }
+        "arena-trim" => {
+            // As the engine process runs its instance: a thread made before the seal, sealed on it, whose
+            // own malloc arena then shrinks, which glibc's heap_trim does when the freed top passes the trim
+            // threshold. Freed last to first, each block joins the top.
+            let locked = lockdown(Role::Engine, &[]);
+            let t = std::thread::spawn(move || {
+                let _sealed = locked.seal();
+                let blocks: Vec<Vec<u8>> = (0..256).map(|i| vec![i as u8; 64 * 1024]).collect();
+                for b in blocks.into_iter().rev() {
+                    std::hint::black_box(b);
+                }
+            });
+            assert!(t.join().is_ok(), "the arena stand-in's thread panicked");
             std::process::exit(0);
         }
         _ => {}
@@ -262,5 +277,10 @@ fn main() {
     );
     assert_eq!(other.qjs_teardown(), Ok(()));
     assert_eq!(own.qjs_teardown(), Ok(()));
+    // A sealed engine thread whose malloc arena shrinks, as an instance's does at its teardown after a park,
+    // ends as a clean exit: on Linux glibc's first shrink opens /proc/sys/vm/overcommit_memory, which the
+    // allowlist answers EPERM rather than killing the process.
+    let (out, end) = records_and_end(&pump, "arena-trim");
+    assert_eq!(end, Exit::Code(0), "the arena stand-in: {out:?}");
     println!("engine_process_ends: every row holds");
 }

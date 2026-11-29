@@ -104,11 +104,16 @@ fn network_filter() -> Filter {
 /// The engine process, traced over the native-host fixture after its instance existed (recvfrom, sendto,
 /// mprotect, munmap, madvise, sigaltstack, getrandom, rt_sigprocmask, close, exit, exit_group): its channel,
 /// which Rust's UnixStream reads and writes with recvfrom and sendto, on descriptor 3 alone, and memory.
+/// openat is answered EPERM, as Chromium's baseline policy answers a filesystem call (baseline_policy.cc's
+/// fs_denied_errno): glibc's check_may_shrink_heap (malloc-sysdep.h) opens /proc/sys/vm/overcommit_memory
+/// the first time a thread arena's heap shrinks, traced at teardown after a park, and reads a refusal as
+/// overcommit allowed, which madvise serves.
 fn engine_filter() -> Filter {
     let mut f = common();
     let channel = [ArgMask::eq(0, super::CHANNEL_FD as u64)];
     f.allow_if(libc::SYS_sendto, &channel)
-        .allow_if(libc::SYS_recvfrom, &channel);
+        .allow_if(libc::SYS_recvfrom, &channel)
+        .errno(libc::SYS_openat, libc::EPERM);
     f
 }
 
