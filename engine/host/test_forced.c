@@ -3018,6 +3018,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/poisonro.h"
 #include "fixture/intlcfg.h"
 #include "fixture/arrlenrec.h"
+#include "fixture/lexskip.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -4035,6 +4036,7 @@ TF_DOCS[] = {
     { "poisonro", HTML_POISONRO },
     { "intlcfg", HTML_INTLCFG },
     { "arrlenrec", HTML_ARRLENREC },
+    { "lexskip", HTML_LEXSKIP },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -32617,6 +32619,21 @@ TF_UNIT void probes_arrlenrec(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `lexskip` document (fixture/lexskip.h): a bracket lookahead's misread leaves no throw standing
+   past the script, and the program it scanned runs as Chrome runs it. */
+TF_UNIT void probes_lexskip(const char *js, Probe *tab, int *n) {
+    const char *l_why = NULL; int l_tt = 1;
+    fold_row(&l_tt, &l_why, !!strstr(js, "\"/api/lexskip"),
+             "NOT REACHED: there is no /api/lexskip record, so the document aborted first (a bracket lookahead's "
+             "token-read throw left standing past the script)");
+    fold_row(&l_tt, &l_why, param_value_only_undriven(js, "/api/lexskip", "ok", "1"),
+             "the scanned function did not run as Chrome runs it (ok=1)");
+    const Probe rows[] = {
+        { "lexskip", l_tt, "/api/lexskip", SESS_EXPLORE, l_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -39192,6 +39209,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_poisonro);
     PROBES_DOC(probes_intlcfg);
     PROBES_DOC(probes_arrlenrec);
+    PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);

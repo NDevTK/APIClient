@@ -56758,13 +56758,14 @@ typedef struct JSParseState {
         bool live, in_class, in_flags;
     } pd_rx;
     /* The bracket lookahead (js_parse_skip_step), held across the rests it takes: where it began, its bracket
-       stack (the inline array, or `heap` once grown; owned while `live`), and what it has read. */
+       stack (the inline array, or `heap` once grown; owned while `live`), and what it has read: its last two
+       tokens, which choose whether a `/` begins a RegularExpressionLiteral. */
     struct {
         JSParsePos pos;
         char inline_state[64];
         char *heap;
         size_t size, level;
-        int last_tok, bits;
+        int last_tok, prev_tok, bits;
         bool live, no_line_terminator;
     } pd_skip;
     /* The current token's string literal body, scanned after next_token handed the token out (TOK_STRING with
@@ -60305,6 +60306,7 @@ static void js_parse_skip_begin(JSParseState *s, bool no_line_terminator)
     /* protect from underflow */
     s->pd_skip.inline_state[s->pd_skip.level++] = 0;
     s->pd_skip.last_tok = 0;
+    s->pd_skip.prev_tok = 0;
     s->pd_skip.bits = 0;
     s->pd_skip.no_line_terminator = no_line_terminator;
     js_parse_get_pos(s, &s->pd_skip.pos);
@@ -60319,21 +60321,34 @@ static int js_parse_skip_step(JSParseState *s, bool can_rest, int *pbits, bool *
     int c, tok_len, tok = TOK_EOF;
     char *state;
     const uint8_t *tok_at;
+    bool head_closed, lex_failed = false;
 
     DCHECK(s->pd_skip.live, "a bracket lookahead was stepped with none held");
     *prested = false;
     for (;;) {
         tok_at = s->token.ptr;
         state = js_parse_skip_stack(s);
+        head_closed = false;
         switch(s->token.val) {
         case '(':
+            /* The parenthesis of an `if`, `while`, `for` or `with` statement's head (ECMA-262 §14.6 The if
+               Statement, §14.7 Iteration Statements, §14.11 The with Statement) is pushed as 'c': the Statement
+               after its close begins where a RegularExpressionLiteral may (§12 ECMAScript Language: Lexical
+               Grammar names the goal symbol per context). A keyword read after `.` or `?.` is a property name. */
+            js_parse_skip_push(s, (s->pd_skip.last_tok == TOK_IF || s->pd_skip.last_tok == TOK_WHILE ||
+                                   s->pd_skip.last_tok == TOK_FOR || s->pd_skip.last_tok == TOK_WITH) &&
+                                  s->pd_skip.prev_tok != '.' && s->pd_skip.prev_tok != TOK_QUESTION_MARK_DOT
+                                  ? 'c' : '(');
+            break;
         case '[':
         case '{':
             js_parse_skip_push(s, (char)s->token.val);
             break;
         case ')':
-            if (state[--s->pd_skip.level] != '(')
+            c = state[--s->pd_skip.level];
+            if (c != '(' && c != 'c')
                 goto done;
+            head_closed = c == 'c';
             break;
         case ']':
             if (state[--s->pd_skip.level] != '[')
@@ -60349,8 +60364,10 @@ static int js_parse_skip_step(JSParseState *s, bool can_rest, int *pbits, bool *
                 s->got_lf = false;
                 s->last_line_num = s->token.line_num;
                 s->last_col_num = s->token.col_num;
-                if (js_parse_template_begin(s, s->buf_ptr))
+                if (js_parse_template_begin(s, s->buf_ptr)) {
+                    lex_failed = true;
                     goto done;
+                }
                 /* A rest inside the part resumes at the drive's dispatch, which completes it; this scan then
                    meets the part as its current token. */
                 if (can_rest && js_parse_token_step(s, true) > 0) {
@@ -60364,8 +60381,10 @@ static int js_parse_skip_step(JSParseState *s, bool can_rest, int *pbits, bool *
             break;
         case TOK_TEMPLATE:
         handle_template:
-            if (js_parse_token_finish(s))
+            if (js_parse_token_finish(s)) {
+                lex_failed = true;
                 goto done;
+            }
             if (s->token.u.str.sep != '`') {
                 /* '${' inside the template : closing '}' and continue
                    parsing the template */
@@ -60397,14 +60416,18 @@ static int js_parse_skip_step(JSParseState *s, bool can_rest, int *pbits, bool *
             if (is_regexp_allowed(s->pd_skip.last_tok)) {
                 s->buf_ptr -= tok_len;
                 if (js_parse_regexp(s)) {
-                    /* XXX: should clear the exception */
+                    lex_failed = true;
                     goto done;
                 }
             }
             break;
         }
-        /* last_tok is only used to recognize regexps */
-        if (s->token.val == TOK_IDENT &&
+        /* last_tok and prev_tok are only used to recognize regexps; a statement head's close reads as `;`,
+           after which a `/` begins one. */
+        s->pd_skip.prev_tok = s->pd_skip.last_tok;
+        if (head_closed) {
+            s->pd_skip.last_tok = ';';
+        } else if (s->token.val == TOK_IDENT &&
             (token_is_pseudo_keyword(s, JS_ATOM_of) ||
              token_is_pseudo_keyword(s, JS_ATOM_yield))) {
             s->pd_skip.last_tok = TOK_OF;
@@ -60412,7 +60435,7 @@ static int js_parse_skip_step(JSParseState *s, bool can_rest, int *pbits, bool *
             s->pd_skip.last_tok = s->token.val;
         }
         if (next_token(s)) {
-            /* XXX: should clear the exception generated by next_token() */
+            lex_failed = true;
             break;
         }
         if (s->pd_skip.level <= 1) {
@@ -60437,6 +60460,14 @@ static int js_parse_skip_step(JSParseState *s, bool can_rest, int *pbits, bool *
         }
     }
  done:
+    /* The scan reads tokens under a goal symbol it guesses from the previous two, so a lexing failure here is
+       the scan's and not the program's: the parse proper re-reads these bytes from the restored position under
+       the goal symbol its grammar decides, and raises the program's own SyntaxError where the source has one.
+       The scan's throw is taken here, where it was produced, so no completion stands past the lookahead. */
+    if (lex_failed) {
+        DCHECK(JS_HasException(s->ctx), "a bracket lookahead's token read failed with no throw standing");
+        JS_FreeValue(s->ctx, JS_GetException(s->ctx));
+    }
     if (pbits) {
         *pbits = s->pd_skip.bits;
     }
