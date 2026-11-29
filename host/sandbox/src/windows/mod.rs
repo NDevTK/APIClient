@@ -1,15 +1,15 @@
-//! The Windows backend, on Chromium's sandbox/win model. A sandboxed program runs under a restricted token
-//! (no privileges, its access checked a second time against restricting SIDs that hold none of the user's own
-//! grants) at low integrity, in a job object that kills it when the zone's handle closes, forbids breakaway and
+//! The Windows backend, on Chromium's sandbox/win model. A sandboxed program runs under a restricted token at
+//! low integrity (USER_LOCKDOWN for the engine and network roles, whose main thread impersonates USER_LIMITED
+//! only until lockdown; USER_LIMITED for the chrome), in a job object that kills it when the zone's handle closes, forbids breakaway and
 //! a second process, and withholds the desktop, clipboard, global atoms and other processes' USER handles, with
 //! the creation-time process mitigation policies, win32k lockdown among them for every role but the chrome, on
 //! an alternate window station and desktop (desktop.rs); it seals by prohibiting dynamic code. Its channel is one end
 //! of an overlapped named pipe, which it holds as its standard input and nothing else.
 //!
-//! Named residual. Not covered: Chromium's lockdown token (a NULL restricting SID, with the initial token as
-//! an impersonation token lowered at seal), AppContainer, and the roles' file grants (a granted read is decided
-//! by the token's checks, not by the grant). Next diff: the lockdown token, with its probe row. Its absence
-//! shows as a sandboxed program reading a file that Everyone or Users may read.
+//! Named residual. Not covered: AppContainer, and the roles' file grants (the network role's CA bundle and
+//! resolver files are unreachable to its lockdown token, as every file is). Next diff: an AppContainer profile
+//! per role with its grants as capabilities. Its absence shows as the network role failing to read its CA
+//! bundle on Windows, once the network process builds there.
 
 mod desktop;
 pub(crate) mod platform;
@@ -211,6 +211,7 @@ pub(crate) fn lockdown(_role: Role, _read: &[&Path]) -> Stream {
         "a sandboxed program runs in its sandbox's job object"
     );
     spawn::assert_low_integrity();
+    spawn::drop_initial_token();
     // SAFETY: reading and clearing a standard handle slot.
     let h = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
     assert!(

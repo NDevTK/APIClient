@@ -573,8 +573,8 @@ mod probe {
     use apiclient_sandbox::{END_GRACE, Role, Sandboxed, Spec, channel, lockdown};
 
     /// A child that opens the file named on its command line and reports the OS error, 0 for success.
-    fn open_child(path: &str) -> ! {
-        let mut locked = lockdown(Role::Engine, &[]);
+    fn open_child(role: Role, path: &str) -> ! {
+        let mut locked = lockdown(role, &[]);
         let mut chan = locked.channel();
         let code = match std::fs::File::open(path) {
             Ok(_) => 0,
@@ -673,7 +673,10 @@ mod probe {
         common::enter_mode();
         let args: Vec<String> = std::env::args().collect();
         if args.len() == 3 && args[1] == "--open" {
-            open_child(&args[2]);
+            open_child(Role::Engine, &args[2]);
+        }
+        if args.len() == 3 && args[1] == "--open-chrome" {
+            open_child(Role::Chrome, &args[2]);
         }
         if args.len() == 2 && args[1] == "--user32" {
             user32_child();
@@ -715,6 +718,42 @@ mod probe {
             (&out, exit),
             control,
             out == "5" && control == 0,
+        ));
+        // The lockdown token: a file Users may read (the system's kernel32.dll) is refused to the engine role,
+        // whose second check is against the NULL SID alone; the chrome role's limited token reading it is the
+        // control.
+        let system_file = std::env::var_os("SystemRoot")
+            .map(|r| {
+                std::path::PathBuf::from(r)
+                    .join("System32")
+                    .join("kernel32.dll")
+            })
+            .expect("Windows names its SystemRoot")
+            .to_string_lossy()
+            .into_owned();
+        let (armed, armed_exit) = report_of(
+            &me,
+            Role::Engine,
+            &[
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--open"),
+                OsStr::new(&system_file),
+            ],
+        );
+        let (control, control_exit) = report_of(
+            &me,
+            Role::Chrome,
+            &[
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--open-chrome"),
+                OsStr::new(&system_file),
+            ],
+        );
+        rows.push(row(
+            "lockdown token: a file Users may read",
+            (&armed, armed_exit),
+            (&control, control_exit),
+            armed == "5" && control == "0",
         ));
         // win32k lockdown: user32.dll's initialization fails in the engine role; the probe itself loading it is
         // the control.
