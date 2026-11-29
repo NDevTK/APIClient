@@ -15795,12 +15795,27 @@ static void engine_sale_reserve_settle(void) {
     engine_sale_reserve_hold();
 }
 
+static int engine_sale_spill(Flow *f);
+static int engine_chain_spill(const Flow *keep);
+/* Written stubs whose bytes the pager moved to the disk tier at the floor (engine_sale_spill), and the picks that
+   read them back from it. */
+static long g_sold_spilled, g_restored_spilled;
+
 /* See engine.h. A park's member write runs where no sale can run, so the sale's block funds it as it funds a sale,
-   and the write's span sizes the next block. */
+   and the write's span sizes the next block. A block the floor will not hold is formed by the moves that change no
+   record a park writes: a written stub's record is its recipe and a segment's is its entries wherever they lie,
+   so a stub's bytes, then a frozen segment only written stubs stand on, go to the disk tier, one move at a time. */
 static long g_park_funded, g_park_unfunded;
 int engine_park_fund_begin(void) {
-    const int funded = engine_sale_reserve_give();
+    int funded = engine_sale_reserve_give();
 
+    while (!funded) {
+        Flow *here = flow_sold_least_resident(NULL);
+
+        if (here && engine_sale_spill(here)) g_sold_spilled++;
+        else if (!engine_chain_spill(NULL)) break;
+        funded = engine_sale_reserve_give();
+    }
     if (funded) g_park_funded++; else g_park_unfunded++;
     return funded;
 }
@@ -15823,9 +15838,6 @@ void engine_park_fund_census(long *funded, long *unfunded) {
    those). `restored` counts the picks that read a written stub back. */
 static long g_sold_restores, g_sold_waits_unfunded, g_sold_waits_gap, g_sold_waits_other, g_restored;
 static long g_sold_named;   /* objects and cells written stubs read back as themselves (JS_FlowGraphSettle) */
-/* Written stubs whose bytes the pager moved to the disk tier at the floor (engine_sale_spill), and the picks that
-   read them back from it. */
-static long g_sold_spilled, g_restored_spilled;
 /* What written stubs' DOM bytes took at their sales (engine.h's `sold_dom_*`). */
 static long g_sold_dom_entries, g_sold_dom_segs, g_sold_dom_kept;
 static int64_t g_sold_dom_bytes;

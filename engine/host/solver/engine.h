@@ -500,8 +500,9 @@ void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst pars
    the residue comes back through the same admission step it left by. Requires a live session (asserted). */
 void engine_request_park(void);
 /* One member's write in a park (cold.c), funded at the RAM floor as a sale is: `begin` gives the sale's block back
-   for the write and answers whether one was held, and `end`, handed that answer, takes the block again out of what
-   is left, sized by the write's span. `census` answers the writes each arm funded, lifetime. */
+   for the write, formed first where the floor will not hold it by moving written stubs' bytes and loose frozen
+   segments to the disk tier, and answers whether one was held; `end`, handed that answer, takes the block again
+   out of what is left, sized by the write's span. `census` answers the writes each arm funded, lifetime. */
 int  engine_park_fund_begin(void);
 void engine_park_fund_end(int funded);
 void engine_park_fund_census(long *funded, long *unfunded);
