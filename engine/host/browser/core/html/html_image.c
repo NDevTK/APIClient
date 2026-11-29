@@ -63,6 +63,7 @@ static JSAtom  g_atom_state = JS_ATOM_NULL;
 static int g_id_factory = -1;   /* §4.8.3's `Image(width, height)` argument declaration */
 static int g_task_stepid = -1;  /* the DOM manipulation task that fires `load` or `error` at the element */
 static int g_update_stepid = -1;   /* §4.8.4.3.5's microtask that performs the rest of the algorithm */
+static int g_deliver_stepid = -1;  /* §4.8.4.3.5's processResponse, which decodes the reply's header */
 /* §4.8.3's `width` and `height` SETTERS, indexed by the same magic their getters carry — 0 is the horizontal
    one — so the pair cannot be installed against each other's declaration. */
 static int g_id_set_dimension[2] = { -1, -1 };
@@ -592,27 +593,69 @@ static void img_queue_fire(JSContext *ctx, JSValueConst el, const char *name)
  * handed one whole body.
  * The dimensions and the pixels are two questions, and only the first decides this switch.
  *
- * IT RUNS NONE OF THE PAGE'S CODE, which is why it is a data closure and not a step machine: it writes this
- * element's own image request and ENQUEUES the task above. The page's `onerror` runs when the scheduler
- * reaches that task, under a flow, exactly as §8.1.7 says.
- * func_data = [the element's wrapper, urlString, the generation this request was issued at]. */
-static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
-                           int magic, JSValueConst *func_data)
+ * It runs none of the page's code: it writes this element's own image request and enqueues the task above, and
+ * the page's `onerror` runs when the scheduler reaches that task, under a flow, as §8.1.7 says. It is a step
+ * machine because the header decode that picks the arm walks bytes the server chose, so it rests at each decode
+ * unit (image_decoder_header_step) inside this one networking task, with no task boundary added between the
+ * reply and the arm. Captured: [the element's wrapper, urlString, the generation this request was issued at,
+ * whether it was the pending request]; argv = [the reply record, or null for a network error]. */
+#define IMG_DELIVER_STAGES(X) \
+    X(IMGD_REPLY, "HTML §4.8.4.3.5 Updating the image data — the fetch's processResponse, applied to the image " \
+                  "request it was issued as") \
+    X(IMGD_HEADER, "HTML §4.8.4.3.5 Updating the image data — the image's width and height decoded from its " \
+                   "header at one rest unit per activation, and the arm they pick")
+enum { IMG_DELIVER_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const img_deliver_steps[] = { IMG_DELIVER_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr     hdr;       /* FIRST — the driver writes the def and the operand bounds through it */
+    bool          started;   /* the fields below are written; the state block is zeroed, and a zero is no value */
+    JSValue       body;      /* the reply's body (owned), whose bytes the header decode borrows */
+    size_t        revealed;  /* the header decode's coordinate */
+    ImageDecoder *decoder;   /* the decode at `revealed`, a re-derivable cache (image_decoder_at) */
+} ImgDeliver;
+
+static void img_deliver_decoder_destroy(JSContext *ctx, void *p)
 {
-    JSValueConst el = func_data[0];
-    JSValueConst url = func_data[1];
-    JSValue st, body;
+    (void)ctx;
+    image_decoder_free(p);
+}
+
+static void img_deliver_visit(JSContext *ctx, void *stp, JSStepVisit *v)
+{
+    ImgDeliver *s = stp;
+
+    if (!s->started) return;
+    v->val(ctx, &s->body);
+    v->cache(ctx, (void **)&s->decoder, img_deliver_decoder_destroy);
+}
+
+static int img_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    ImgDeliver *s = stp;
+    JSValueConst el = JS_StepClosureData(&s->hdr, 0);
+    JSValueConst url = JS_StepClosureData(&s->hdr, 1);
+    JSValueConst reply = step_arg(&s->hdr, 0);
+    JSValue st;
     int32_t issued = 0;
-    bool pending = JS_ToBool(ctx, func_data[3]);
+    bool pending;
     const char *u;
     const unsigned char *bytes;
     size_t blen = 0;
     uint32_t nat_w = 0, nat_h = 0;
-    bool have_dims;
+    ImageHeaderAnswer answer;
 
-    (void)this_val; (void)magic;
-    DCHECK(argc >= 1, "an image reply was delivered with no response — the host calls this with the reply "
-                      "record or with null for a network error, and never with nothing");
+    (void)cb_result; (void)out_cb; (void)out_argc;
+    STEP_DISPATCH(IMG_DELIVER_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(IMGD_REPLY);
+    s->started = true;
+    s->body = JS_UNDEFINED;
+    s->revealed = 0;
+    s->decoder = NULL;
+    pending = JS_ToBool(ctx, JS_StepClosureData(&s->hdr, 3));
+    DCHECK(s->hdr.argc >= 1, "an image reply was delivered with no response — the host calls this with the reply "
+                             "record or with null for a network error, and never with nothing");
     /* THE ENGINE↔HOST CONTRACT, ASSERTED AT THE EDGE IT CROSSES. This assert was written when NOTHING here
        read the record — every arm reached the same broken state — and its stated reason was that the shape had
        to be checked at the edge rather than discovered three frames later by whoever did read it. That reader
@@ -621,11 +664,11 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
        which is a stronger reason to keep it and not a reason to move it — solver/reply_decode.c still learns
        from this same reply at engine_provide, so the edge has two readers rather than one.
        A network error is the JSON `null`, which is a positive answer and not a hole. */
-    DCHECK(argc < 1 || JS_IsObject(argv[0]) || JS_IsNull(argv[0]),
+    DCHECK(JS_IsObject(reply) || JS_IsNull(reply),
            "an image reply arrived as something other than the host's reply record — every host builds one "
            "with fetch_reply_new or parses the trusted zone's JSON into one, and a bare string here is a host "
            "still delivering only bytes");
-    JS_ToInt32(ctx, &issued, func_data[2]);
+    JS_ToInt32(ctx, &issued, JS_StepClosureData(&s->hdr, 2));
     st = img_state(ctx, el);
     /* "To abort the image request … means to … abort any instance of the fetching algorithm for image request,
        discarding any PENDING TASKS generated by that algorithm." The reply the trusted zone was asked for
@@ -634,7 +677,7 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
        `img.src = a; img.src = b` pair fires two `error` events. */
     if (st_int(ctx, st, pending ? "pendingReq" : "currentReq") != issued) {
         JS_FreeValue(ctx, st);
-        return JS_UNDEFINED;
+        return JS_STEP_DONE;
     }
 
     u = JS_ToCString(ctx, url);
@@ -661,17 +704,23 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
        request to the current request if image request is the pending request". Its fetch has now settled. */
     if (pending) img_upgrade_pending(ctx, st);
     JS_SetPropertyStr(ctx, st, "currentReq", JS_NewInt32(ctx, 0));
-    body = fetch_reply_body(ctx, argv[0]);
-    bytes = fetch_body_bytes(ctx, body, &blen);
-    have_dims = image_decoder_natural_size(bytes, blen, &nat_w, &nat_h);
-    /* "image request's image data", kept before `body` is freed (fetch_body_bytes answers a pointer into it), as
-       core/image/bitmap_image.h's record: a JS value, so the bytes and their decode fork and park with the flow. A
-       reply this engine could not measure goes to `broken` below, which holds no image data. */
-    if (have_dims)
-        JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, nat_w, nat_h));
-    JS_FreeValue(ctx, body);
+    JS_FreeValue(ctx, st);
+    s->body = fetch_reply_body(ctx, reply);
+    STEP_GOTO(s->hdr.stage, IMGD_HEADER, NULL);
+    return JS_STEP_YIELD;
 
-    if (have_dims) {
+    STEP_ARM(IMGD_HEADER);
+    bytes = fetch_body_bytes(ctx, s->body, &blen);
+    answer = image_decoder_header_step(&s->decoder, bytes, blen, &s->revealed, &nat_w, &nat_h);
+    if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
+    st = img_state(ctx, el);
+    /* "image request's image data", as core/image/bitmap_image.h's record: a JS value, so the bytes and their
+       decode fork and park with the flow. A reply this engine could not measure goes to `broken` below, which
+       holds no image data. */
+    if (answer == IMAGE_HEADER_SIZED)
+        JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, nat_w, nat_h));
+
+    if (answer == IMAGE_HEADER_SIZED) {
         /* "If the resource type and data corresponds to a supported image format": THE NEXT TASK'S SECOND ARM
            — "Otherwise, if the user agent is able to determine image request's image's width and height, and
            image request is the CURRENT request, prepare image request for presentation given the img element
@@ -690,7 +739,7 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
         /* "Set image request to the COMPLETELY AVAILABLE state."
            PARTIALLY AVAILABLE IS PASSED THROUGH AND NOT WRITTEN, and that is a claim about observability
            rather than a step dropped. The two steps are separated by nothing that runs page code: this
-           function is a data closure, `img_queue_fire` only ENQUEUES a task, and no flow can be scheduled
+           machine runs none, `img_queue_fire` only ENQUEUES a task, and no flow can be scheduled
            between two statements of one C activation — so a write of `partially available` here would be
            overwritten on the next line having been read by nobody, which is a dead store that reads as a
            meaningful transition. The state a page can observe is the one this leaves.
@@ -715,7 +764,7 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
            arrival here and the fire is unconditional. */
         img_queue_fire(ctx, el, "load");
         JS_FreeValue(ctx, st);
-        return JS_UNDEFINED;
+        return JS_STEP_DONE;
     }
 
     /* THE REMAINING TWO ARMS BOTH END HERE, and they are two arms rather than one because §4.8.4.3.5 words
@@ -737,8 +786,17 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     st_set_int(ctx, st, "state", HTML_IMAGE_BROKEN);
     img_queue_fire(ctx, el, "error");
     JS_FreeValue(ctx, st);
-    return JS_UNDEFINED;
+    return JS_STEP_DONE;
 }
+
+static const JSTrampStepDef img_deliver_def = {
+    sizeof(ImgDeliver), img_deliver_step, NULL, 0,
+    .visit = img_deliver_visit,
+    .algorithm = "HTML §4.8.4.3.5 Updating the image data — the fetch's processResponse",
+    .steps = img_deliver_steps,
+    .plain_rest = 1,
+    .host_steps = 1   /* minted only as a resource reply's delivery */
+};
 
 /* ---- §4.8.4.3.5 "Updating the image data" ----------------------------------------------------------------- */
 
@@ -879,7 +937,7 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
         }
     }
     /* "If urlString is the same as the current request's current URL and the current request's state is
-       partially available" is never reached: the reply is one networking task (img_deliver), so `partially
+       partially available" is never reached: the reply is one networking task (img_deliver_step), so `partially
        available` is never written. */
     DCHECK(st_int(ctx, st, "state") != HTML_IMAGE_PARTIALLY_AVAILABLE,
            "an img element's current request is partially available, a state only an incremental delivery "
@@ -1002,7 +1060,8 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
         data[1] = uv;
         data[2] = gv;
         data[3] = JS_NewBool(ctx, as_pending);
-        deliver = JS_NewCFunctionData(ctx, img_deliver, 1, 0, 4, data);
+        DCHECK(g_deliver_stepid >= 0, "an image request was issued before §4.8.3 registered its delivery");
+        deliver = JS_NewStepClosure(ctx, g_deliver_stepid, 1, 4, data);
         CHECK(!JS_IsException(deliver), "§4.8.4.3.5: OOM allocating an image reply's processResponse steps");
         /* §4.8.4.3.5 creates the request and never sets a method, so it is Fetch §2.2.5 "Requests"'s `GET`.
            STATED, because the reply seam is keyed on the (method, url) pair and a park that does not say is a
@@ -1242,7 +1301,7 @@ void html_image_update(JSContext *ctx, lxb_dom_element_t *el)
     wrap = node_wrap(ctx, lxb_dom_interface_node(el));
     st = img_state(ctx, wrap);
     /* "Let previousURL be the current request's current URL." It is read only by the maybe omit events
-       comparisons, and that flag is never set in this build (see img_deliver), so nothing is kept: a variable
+       comparisons, and that flag is never set in this build (see img_deliver_step), so nothing is kept: a variable
        whose every reader is behind a condition that cannot hold is a value nobody has. */
 
     /* STEPS 3-5: "Let selected source be null and selected pixel density be undefined. If the element does not
@@ -1759,6 +1818,7 @@ void html_image_declare(JSContext *ctx)
     idl_optional_from(0);
     g_task_stepid = JS_RegisterStepDef(rt, &img_task_def);
     g_update_stepid = JS_RegisterStepDef(rt, &img_update_def);
+    g_deliver_stepid = JS_RegisterStepDef(rt, &img_deliver_def);
     g_ready = 1;
 }
 
@@ -1825,4 +1885,5 @@ void html_image_free(JSRuntime *rt)
     g_id_dimension[1] = -1;
     g_task_stepid = -1;
     g_update_stepid = -1;
+    g_deliver_stepid = -1;
 }

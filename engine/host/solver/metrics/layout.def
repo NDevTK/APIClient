@@ -18,7 +18,7 @@
    for §10's MouseEvent offsetX/offsetY. `_layoutPaintRests` counts the rests
    update the rendering step 22's paint took between CSS 2.1 §E.2's offers, a subset of `_layoutJobRests`, and
    `_layoutPaintDecodeRests` those it took inside the image decodes its marks wait on, a subset of those;
-   `_imageDecodesRederived` counts the decoders core/image/bitmap_image.c rebuilt to their record's coordinate.
+   `_imageDecodesRederived` counts the decoders core/image/image_decoder.c rebuilt to their path's coordinate.
    `_layoutRunMeasures` counts css-sizing-3 §5.1 run measurements answered, and `_layoutRunMeasuredAgain` those
    whose run another record of the same job (its own or another grid row context's) already held answered: a
    run no context decided is measured once per job, so a nonzero value on such a document is a lost share.
@@ -53,7 +53,7 @@ METRIC(scroll_area_asks,    "_layoutScrollAreaAsks",    LIFETIME, "ask",  AGENT,
 METRIC(scroll_area_rests,   "_layoutScrollAreaRests",   LIFETIME, "rest", AGENT, "core/dom/element_view.c", INT)
 METRIC(paint_rests,         "_layoutPaintRests",         LIFETIME, "rest",  AGENT, "core/rendering/rendering.c", INT)
 METRIC(paint_decode_rests,  "_layoutPaintDecodeRests",   LIFETIME, "rest",  AGENT, "core/paint/box_paint.c", INT)
-METRIC(image_decodes_rederived, "_imageDecodesRederived", LIFETIME, "decoder", AGENT, "core/image/bitmap_image.c", INT)
+METRIC(image_decodes_rederived, "_imageDecodesRederived", LIFETIME, "decoder", AGENT, "core/image/image_decoder.c", INT)
 METRIC(run_measures,        "_layoutRunMeasures",        LIFETIME, "measurement", AGENT, "core/layout/intrinsic_size.c", INT)
 METRIC(run_measured_again,  "_layoutRunMeasuredAgain",   LIFETIME, "measurement", AGENT, "core/layout/intrinsic_size.c", INT)
 METRIC(css_parse_units_replayed, "_cssParseUnitsReplayed", LIFETIME, "unit", AGENT,

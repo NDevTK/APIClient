@@ -6314,19 +6314,25 @@ static lxb_dom_node_t *scripting_find_noscript(lxb_dom_node_t *n)
 
 /* @IMGDEC — core/image/image_decoder.h over fixture/image_decode_vectors.h, images this tree did not encode,
  * each held to what Chrome 155 answered for it: whether its header decodes (`load` or `error`), its natural size,
- * and the digest of its pixels as a canvas reads them back. Each row is decoded through image_decoder_step, so
- * the step machine answers what the one-call helpers do. */
+ * and the digest of its pixels as a canvas reads them back. The header is decoded through
+ * image_decoder_header_step, as a reply's delivery decodes it, and the frame through image_decoder_step. */
 static void imgdec_row(const ImageDecodeVector *v)
 {
     uint32_t w = 0, h = 0, fw = 0, fh = 0;
-    bool have = image_decoder_natural_size(v->bytes, v->n, &w, &h);
-    ImageDecoder *d;
+    ImageDecoder *d = NULL;
+    size_t revealed = 0;
+    ImageHeaderAnswer answer;
+    bool have;
     ImageDecodeStatus st;
     uint8_t *rgba, digest[32];
     size_t n = 0, i;
     char hex[65];
     SecureHash sh;
 
+    do answer = image_decoder_header_step(&d, v->bytes, v->n, &revealed, &w, &h);
+    while (answer == IMAGE_HEADER_RESTS);
+    CHECKF(d == NULL, "@IMGDEC %s: an ended header decode left its cache behind", v->name);
+    have = answer == IMAGE_HEADER_SIZED;
     CHECKF(have == v->load && (!have || (w == v->width && h == v->height)),
            "@IMGDEC %s: the header decoded to %s %ux%u where Chrome 155 answered %s %ux%u", v->name,
            have ? "load" : "error", w, h, v->load ? "load" : "error", v->width, v->height);
@@ -7790,7 +7796,7 @@ TF_UNIT void display_image_mark_selftest(void)
     {
         ImageDecoder *d = image_decoder_new(PNG_2x2, sizeof PNG_2x2, IMAGE_DECODE_FIRST_FRAME);
 
-        (void)image_decoder_run(d);
+        while (image_decoder_step(d) == IMAGE_DECODE_MORE) {}
         rgba = image_decoder_take_rgba(d, &n);
         if (!image_decoder_size(d, &w, &h)) w = h = 0;
         image_decoder_free(d);

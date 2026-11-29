@@ -1456,7 +1456,7 @@ struct BoxPaintWalk {
     PaintStep         step;
     lxb_dom_element_t *el;
     size_t            decoded;   /* how many of `st.pending` have been decoded and filled, in order */
-    BitmapImageDecoder *decoder; /* the decode of `st.pending[decoded]`, a re-derivable cache (bitmap_image.h) */
+    ImageDecoder      *decoder;  /* the decode of `st.pending[decoded]`, a re-derivable cache (bitmap_image.h) */
 };
 
 BoxPaintWalk *box_paint_begin(JSContext *ctx, lxb_dom_element_t *context_el, DisplayList *out,
@@ -1632,7 +1632,7 @@ bool box_paint_end(BoxPaintWalk *w)
                 w->st.census->offers, i, w->st.census->decline[i]);
     ok = w->ok;
     paint_order_free(w->order);
-    bitmap_image_decoder_free(w->decoder);
+    image_decoder_free(w->decoder);
     free(w->st.pending);
     free(w);
     return ok;

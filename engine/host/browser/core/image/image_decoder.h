@@ -48,8 +48,6 @@ ImageDecoder *image_decoder_new(const uint8_t *bytes, size_t n, ImageDecodeGoal 
 /* One rest unit of the decode. Once it answers anything but MORE the decode has ended, and stepping it again
    is asserted against. */
 ImageDecodeStatus image_decoder_step(ImageDecoder *d);
-/* `image_decoder_step` until it answers anything but MORE, for a caller with no rest point between steps. */
-ImageDecodeStatus image_decoder_run(ImageDecoder *d);
 /* The natural dimensions, once the header was read: false before that, or when it never was. */
 bool image_decoder_size(const ImageDecoder *d, uint32_t *w, uint32_t *h);
 /* The first frame's bitmap, width*height*4 bytes in `*n`, handed to the caller to free: answered after DONE,
@@ -63,12 +61,28 @@ const char *image_decoder_refusal(const ImageDecoder *d);
 size_t image_decoder_revealed(const ImageDecoder *d);
 void image_decoder_free(ImageDecoder *d);
 
+/* A caller's cache `*cache` (NULL, or a decoder an earlier call left) standing at coordinate `revealed` of a
+   decode of `bytes[0 .. n)` toward `goal`: kept when it is one over those bytes at that coordinate, otherwise
+   freed and replaced by a new one whose steps to `revealed` are replayed uncharged in a residency span (after a
+   fork, a park or a shed), each answering MORE as it did when it was paid (asserted). The cache stays the
+   caller's to free, and borrows the bytes. */
+ImageDecoder *image_decoder_at(ImageDecoder **cache, const uint8_t *bytes, size_t n, ImageDecodeGoal goal,
+                               size_t revealed);
+
+typedef enum {
+    IMAGE_HEADER_RESTS,          /* a rest unit was spent; step again */
+    IMAGE_HEADER_SIZED,          /* the header decoded to the natural size */
+    IMAGE_HEADER_NONE            /* §6.1 matched no decodable format, or the header does not decode */
+} ImageHeaderAnswer;
+
+/* One rest unit of the header decode that answers css-images-3 §4.1 "Object-Sizing Terminology"'s natural width
+   and height, on the caller's cache at coordinate `*revealed` (image_decoder_at), which it advances. Once the
+   decode has ended the cache is freed and NULL; `*w` and `*h` are written for SIZED. */
+ImageHeaderAnswer image_decoder_header_step(ImageDecoder **cache, const uint8_t *bytes, size_t n, size_t *revealed,
+                                            uint32_t *w, uint32_t *h);
+
 /* Blink's ImageDecoder::SetSize: false for a size whose width * height * 4 overflows an int32, which Chromium fails
    for every format (measured: 23170 square loads, 23171 square fires `error`, for PNG, JPEG and BMP alike). */
 bool image_decoder_size_fits(uint32_t w, uint32_t h);
-
-/* css-images-3 §4.1 "Object-Sizing Terminology"'s natural width and height of an encoded image, read by
-   decoding its header: false when §6.1 matches no decodable format or the header does not decode. */
-bool image_decoder_natural_size(const uint8_t *bytes, size_t n, uint32_t *w, uint32_t *h);
 
 #endif

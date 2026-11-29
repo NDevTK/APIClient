@@ -12,6 +12,7 @@
 #include "core/image/jpeg_image_decoder.h"
 #include "core/mime/mime_sniff.h"      /* mime_sniff_image_pattern: MIME Sniffing §6.1 */
 #include "core/timing/thread_work.h"
+#include "solver/metrics.h"
 #include "solver/rest_unit.h"
 
 typedef enum { PHASE_CONFIG, PHASE_FRAME, PHASE_ENDED } DecodePhase;
@@ -335,14 +336,6 @@ ImageDecodeStatus image_decoder_step(ImageDecoder *d)
     return st;
 }
 
-ImageDecodeStatus image_decoder_run(ImageDecoder *d)
-{
-    ImageDecodeStatus st;
-
-    do st = image_decoder_step(d); while (st == IMAGE_DECODE_MORE);
-    return st;
-}
-
 bool image_decoder_size(const ImageDecoder *d, uint32_t *w, uint32_t *h)
 {
     DCHECK(d != NULL && w != NULL && h != NULL, "an image's size was asked with nowhere to put it");
@@ -391,11 +384,45 @@ void image_decoder_free(ImageDecoder *d)
     free(d);
 }
 
-bool image_decoder_natural_size(const uint8_t *bytes, size_t n, uint32_t *w, uint32_t *h)
+ImageDecoder *image_decoder_at(ImageDecoder **cache, const uint8_t *bytes, size_t n, ImageDecodeGoal goal,
+                               size_t revealed)
 {
-    ImageDecoder *d = image_decoder_new(bytes, n, IMAGE_DECODE_HEADER);
-    bool have = image_decoder_run(d) == IMAGE_DECODE_DONE && image_decoder_size(d, w, h);
+    ImageDecoder *d;
 
+    DCHECK(cache != NULL, "an image decode was asked for at a coordinate with no cache slot");
+    d = *cache;
+    if (d != NULL && d->in == bytes && d->n == n && d->goal == goal && d->src.meta.wi == revealed) return d;
     image_decoder_free(d);
-    return have;
+    d = *cache = image_decoder_new(bytes, n, goal);
+    if (revealed == 0) return d;
+    thread_work_residency_begin();
+    while (d->src.meta.wi < revealed) {
+        ImageDecodeStatus st = image_decoder_step(d);
+
+        DCHECKF(st == IMAGE_DECODE_MORE, "an image decode replayed to %zu of the %zu bytes its path paid for ended "
+                "with %d; a decode is a function of its bytes", d->src.meta.wi, revealed, (int)st);
+    }
+    thread_work_residency_end();
+    DCHECKF(d->src.meta.wi == revealed, "an image decode replayed to %zu bytes, past the %zu its path paid for; a "
+            "step reveals one rest unit", d->src.meta.wi, revealed);
+    METRIC_ADD(image_decodes_rederived, 1);
+    return d;
+}
+
+ImageHeaderAnswer image_decoder_header_step(ImageDecoder **cache, const uint8_t *bytes, size_t n, size_t *revealed,
+                                            uint32_t *w, uint32_t *h)
+{
+    ImageDecoder *d = image_decoder_at(cache, bytes, n, IMAGE_DECODE_HEADER, *revealed);
+    ImageDecodeStatus st;
+    bool sized;
+
+    rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
+    st = image_decoder_step(d);
+    rest_unit_end();
+    *revealed = d->src.meta.wi;
+    if (st == IMAGE_DECODE_MORE) return IMAGE_HEADER_RESTS;
+    sized = st == IMAGE_DECODE_DONE && image_decoder_size(d, w, h);
+    image_decoder_free(d);
+    *cache = NULL;
+    return sized ? IMAGE_HEADER_SIZED : IMAGE_HEADER_NONE;
 }

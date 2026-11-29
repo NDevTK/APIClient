@@ -10,6 +10,7 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "quickjs-step.h"
 #include "solver/dom_cow.h"     /* the taint of a `src` a script composed out of unknown input */
 #include "solver/endpoint.h"
 #include "solver/engine.h"
@@ -33,6 +34,7 @@
 static JSValue g_key = JS_UNDEFINED;
 static JSAtom g_atom = JS_ATOM_NULL;
 static int g_ready;
+static int g_deliver_stepid = -1;   /* processResponseEndOfBody, which decodes the reply's header */
 
 static bool ii_in_state(const lxb_dom_node_t *n)
 {
@@ -133,14 +135,14 @@ static char *ii_url(const lxb_dom_document_t *doc, const char *src, size_t n)
     return abs;
 }
 
-/* processResponseEndOfBody's two arms, for the fetch `gen` names: "If the download was successful and the
-   image is available, queue an element task on the user interaction task source given the input element to
-   fire an event named load"; otherwise the same with `error`. Every fetch's steps run, so a fetch a later
-   trigger superseded still fires; only the latest one writes the element's image. */
-static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint8_t *bytes, size_t blen)
+/* processResponseEndOfBody's two arms, for the fetch `gen` names, once the reply's header has decoded to the
+   natural size `nat_w` by `nat_h` (`have_dims`) or not: "If the download was successful and the image is
+   available, queue an element task on the user interaction task source given the input element to fire an
+   event named load"; otherwise the same with `error`. Every fetch's steps run, so a fetch a later trigger
+   superseded still fires; only the latest one writes the element's image. */
+static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint8_t *bytes, size_t blen,
+                      bool have_dims, uint32_t nat_w, uint32_t nat_h)
 {
-    uint32_t nat_w = 0, nat_h = 0;
-    bool have_dims = image_decoder_natural_size(bytes, blen, &nat_w, &nat_h);
     JSValue st = ii_record_get(ctx, wrap);
 
     DCHECK(JS_IsObject(st), "an Image Button's fetch settled on an element with no record — the trigger that "
@@ -158,26 +160,77 @@ static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint
                       TASK_SOURCE_USER_INTERACTION);
 }
 
-/* processResponseEndOfBody. A network error is the JSON `null`, whose body is the empty byte sequence, so it
-   takes the error arm with every reply no header reader measures. func_data = [wrapper, gen]. */
-static JSValue ii_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic,
-                          JSValueConst *func_data)
+/* processResponseEndOfBody, a step machine because the header decode walks bytes the server chose: it rests at
+   each decode unit (image_decoder_header_step) inside the one networking task. A network error is the JSON
+   `null`, whose body is the empty byte sequence, so it takes the error arm with every reply no header reader
+   measures. Captured: [wrapper, gen]; argv = [the reply record or null]. */
+#define II_DELIVER_STAGES(X) \
+    X(IID_HEADER, "HTML §4.10.5.1.19 Image Button state — processResponseEndOfBody, the image's width and " \
+                  "height decoded from its header at one rest unit per activation")
+enum { II_DELIVER_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const ii_deliver_steps[] = { II_DELIVER_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr     hdr;       /* FIRST — the driver writes the def and the operand bounds through it */
+    bool          started;   /* the fields below are written; the state block is zeroed, and a zero is no value */
+    JSValue       body;      /* the reply's body (owned), whose bytes the header decode borrows */
+    size_t        revealed;  /* the header decode's coordinate */
+    ImageDecoder *decoder;   /* the decode at `revealed`, a re-derivable cache (image_decoder_at) */
+} IiDeliver;
+
+static void ii_deliver_decoder_destroy(JSContext *ctx, void *p)
 {
-    JSValue body;
+    (void)ctx;
+    image_decoder_free(p);
+}
+
+static void ii_deliver_visit(JSContext *ctx, void *stp, JSStepVisit *v)
+{
+    IiDeliver *s = stp;
+
+    if (!s->started) return;
+    v->val(ctx, &s->body);
+    v->cache(ctx, (void **)&s->decoder, ii_deliver_decoder_destroy);
+}
+
+static int ii_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    IiDeliver *s = stp;
+    JSValueConst reply = step_arg(&s->hdr, 0);
     const uint8_t *bytes;
     size_t blen = 0;
     int32_t gen = 0;
+    uint32_t nat_w = 0, nat_h = 0;
+    ImageHeaderAnswer answer;
 
-    (void)this_val; (void)magic;
-    DCHECK(argc >= 1 && (JS_IsObject(argv[0]) || JS_IsNull(argv[0])),
-           "an Image Button's reply arrived as something other than the host's reply record or null");
-    JS_ToInt32(ctx, &gen, func_data[1]);
-    body = fetch_reply_body(ctx, argv[0]);
-    bytes = fetch_body_bytes(ctx, body, &blen);
-    ii_settle(ctx, func_data[0], gen, bytes, blen);
-    JS_FreeValue(ctx, body);
-    return JS_UNDEFINED;
+    (void)cb_result; (void)out_cb; (void)out_argc;
+    STEP_DISPATCH(II_DELIVER_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(IID_HEADER);
+    if (!s->started) {
+        DCHECK(s->hdr.argc >= 1 && (JS_IsObject(reply) || JS_IsNull(reply)),
+               "an Image Button's reply arrived as something other than the host's reply record or null");
+        s->started = true;
+        s->revealed = 0;
+        s->decoder = NULL;
+        s->body = fetch_reply_body(ctx, reply);
+    }
+    bytes = fetch_body_bytes(ctx, s->body, &blen);
+    answer = image_decoder_header_step(&s->decoder, bytes, blen, &s->revealed, &nat_w, &nat_h);
+    if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
+    JS_ToInt32(ctx, &gen, JS_StepClosureData(&s->hdr, 1));
+    ii_settle(ctx, JS_StepClosureData(&s->hdr, 0), gen, bytes, blen, answer == IMAGE_HEADER_SIZED, nat_w, nat_h);
+    return JS_STEP_DONE;
 }
+
+static const JSTrampStepDef ii_deliver_def = {
+    sizeof(IiDeliver), ii_deliver_step, NULL, 0,
+    .visit = ii_deliver_visit,
+    .algorithm = "HTML §4.10.5.1.19 Image Button state — the fetch's processResponseEndOfBody",
+    .steps = ii_deliver_steps,
+    .plain_rest = 1,
+    .host_steps = 1   /* minted only as a resource reply's delivery */
+};
 
 /* "Fetch request", run as a microtask the trigger queued. The request parks on the running flow's register,
    and a parsed document's own Image Buttons are triggered at the pre-boot baseline, which has no flow; every
@@ -211,11 +264,14 @@ static JSValue ii_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValue
         int32_t gen = 0;
 
         JS_ToInt32(ctx, &gen, func_data[2]);
-        ii_settle(ctx, func_data[0], gen, NULL, 0);   /* a network error: "fails without a response" */
+        ii_settle(ctx, func_data[0], gen, NULL, 0, false, 0, 0);   /* a network error: "fails without a response" */
     } else {
         JSValueConst data[2] = { func_data[0], func_data[2] };
-        JSValue deliver = JS_NewCFunctionData(ctx, ii_deliver, 1, 0, 2, data);
+        JSValue deliver;
         FetchRequest req = {0};
+
+        DCHECK(g_deliver_stepid >= 0, "an Image Button fetched before image_input_declare registered its delivery");
+        deliver = JS_NewStepClosure(ctx, g_deliver_stepid, 1, 2, data);
 
         CHECK(!JS_IsException(deliver), "§4.10.5.1.19: OOM allocating an Image Button's completion steps");
         req.method = "GET";
@@ -424,6 +480,7 @@ void image_input_declare(JSContext *ctx)
     CHECK(!JS_IsException(g_key), "§4.10.5.1.19: the record key allocation failed");
     g_atom = JS_ValueToAtom(ctx, g_key);
     CHECK(g_atom != JS_ATOM_NULL, "§4.10.5.1.19: the record key could not be interned");
+    g_deliver_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &ii_deliver_def);
     g_ready = 1;
 }
 
@@ -435,4 +492,5 @@ void image_input_free(JSRuntime *rt)
     g_atom = JS_ATOM_NULL;
     JS_FreeValueRT(rt, g_key);
     g_key = JS_UNDEFINED;
+    g_deliver_stepid = -1;
 }
