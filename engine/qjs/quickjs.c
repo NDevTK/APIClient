@@ -27559,18 +27559,34 @@ static inline uint64_t js_flow_work_pos(void) { return g_flow_work_taken + g_flo
    resumes at the ask the fork answered and asks it again, re-dispatching a branch's OP_if, a keyed read's opcode
    or a machine's step on the way. A difference of fork positions (js_flow_redo_pos), so a take between the resume
    point and the fork (an earlier fork's assembly settling the count) leaves it whole. */
-static _Thread_local uint64_t g_flow_fork_redispatch;
-/* `again`: the units of the retired count the clone retires again on resume (JS_FlowForkRedispatchWork). */
-static inline void js_flow_fork_hook(JSContext *ctx, JSValue *cl, uint64_t again)
+typedef struct { uint64_t at, frameless; } JSRedoMark;
+static _Thread_local uint64_t g_flow_fork_redispatch, g_flow_fork_redispatch_frameless;
+/* Where a fork's clone resumes (JSRedoMark): `at` its fork position (js_flow_redo_pos) and `frameless` the
+   frameless part of it (js_flow_redo_frameless_pos), so a fork knows how much of what its clone retires again
+   no page frame stood over, which the arm's framed coordinate leaves out. */
+static inline JSRedoMark js_flow_redo_mark(void);
+/* `from`: the clone's resume point, from which everything to the fork is retired again on resume
+   (JS_FlowForkRedispatchWork, JS_FlowForkRedispatchFramelessWork). */
+static inline void js_flow_fork_hook(JSContext *ctx, JSValue *cl, JSRedoMark from)
 {
+    const JSRedoMark now = js_flow_redo_mark();
+    const uint64_t again = now.at - from.at;
+
+    DCHECKF(now.at >= from.at && now.frameless >= from.frameless && now.frameless - from.frameless <= again,
+            "a fork's clone resumes at fork position %llu (%llu frameless) past the fork's %llu (%llu frameless), "
+            "or with more frameless units than units between them — a mark is taken where the clone resumes, "
+            "before the fork", (unsigned long long)from.at, (unsigned long long)from.frameless,
+            (unsigned long long)now.at, (unsigned long long)now.frameless);
     DCHECKF(again <= js_flow_work_pos() - g_flow_work_host_pos, "a fork states %llu units its clone retires again, "
             "more than the %llu retired since the host last took the count — the clone's resume point lies before "
             "the step that runs it", (unsigned long long)again,
             (unsigned long long)(js_flow_work_pos() - g_flow_work_host_pos));
     g_flow_fork_depth++;
     g_flow_fork_redispatch = again;
+    g_flow_fork_redispatch_frameless = now.frameless - from.frameless;
     g_flow_control.fork(ctx, cl);
     g_flow_fork_redispatch = 0;
+    g_flow_fork_redispatch_frameless = 0;
     g_flow_fork_depth--;
 }
 
@@ -27617,6 +27633,8 @@ static JSStackFrame *js_page_frame(JSRuntime *rt)
    charges, which the host banks apart already; work a page frame stood over counts down the stand's rest instead.
    `rt` is the runtime the work ran in, NULL for none (no flow base holds the thread, so no page code can stand). */
 static _Thread_local uint64_t g_flow_frameless_work = 0;
+/* The part of g_flow_frameless_work births retired (js_flow_birth_retire), which a fork position leaves out. */
+static _Thread_local uint64_t g_flow_frameless_births = 0;
 static inline void js_flow_frameless_charge(JSRuntime *rt, uint64_t units)
 {
     if (rt == NULL || js_page_frame(rt) == NULL)
@@ -27651,6 +27669,7 @@ void JS_FlowBirthShareLoad(uint32_t share)
 }
 uint64_t JS_FlowPeekRetiredWork(void) { return g_flow_work_retired; }
 uint64_t JS_FlowForkRedispatchWork(void) { return g_flow_fork_redispatch; }
+uint64_t JS_FlowForkRedispatchFramelessWork(void) { return g_flow_fork_redispatch_frameless; }
 void JS_FlowStepReask(void)
 {
     DCHECK(g_step_running != NULL && !g_step_running->reask,
@@ -27669,6 +27688,19 @@ static _Thread_local uint64_t g_work_machine_steps, g_work_regexp_backedges, g_w
    every birth made before it, and resumes over the cloned heap, so it retires none of those births' units again;
    counting them in a fork's `again` would place the arm that many units before the replay of its path. */
 static inline uint64_t js_flow_redo_pos(void) { return js_flow_work_pos() - g_work_births; }
+static inline JSRedoMark js_flow_redo_mark(void)
+{
+    return (JSRedoMark){ js_flow_redo_pos(), g_flow_frameless_work - g_flow_frameless_births };
+}
+/* The mark at an opcode's dispatch, taken just past it: the dispatch retired one unit under the page frame
+   running the opcode (FLOW_WORK_RETIRE), so the frameless part is the same. */
+static inline JSRedoMark js_flow_redo_mark_at_dispatch(void)
+{
+    JSRedoMark m = js_flow_redo_mark();
+
+    m.at--;
+    return m;
+}
 void JS_FlowRetireWork(uint64_t units)
 {
     if (APICLIENT_UNPRICED_OPEN()) return;
@@ -27699,6 +27731,7 @@ static void js_flow_birth_retire(void)
     g_flow_birth_frac &= 1023;
     g_work_births += units;
     g_flow_work_retired += units;
+    if (js_page_frame(g_flow_base_rt) == NULL) g_flow_frameless_births += units;
     js_flow_frameless_charge(g_flow_base_rt, units);
 }
 
@@ -28359,17 +28392,15 @@ uint64_t JS_SyncDriveToCompletionCount(void) { return __atomic_load_n(&g_sync_dr
    which is byte-identically where the old `park_after` parked. The sibling was on the frontier either way.
    The routability question that used to gate this ask is gone too, and correctly: every arm below that is NOT
    the flow base DFAILs before it can return, so there was never a non-base fork for the gate to protect. */
-static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc, uint64_t if_at,
+static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc, JSRedoMark if_at,
                            JSStackFrame *sf, JSValue *sp, void *tf_top, JSAsyncFunctionState *gen_state) {
     /* The clone re-dispatches the opcode at `if_pc` and asks the branch hook again, so what it retires again is
-       everything from that opcode's dispatch, at fork position `if_at` (js_flow_redo_pos), to the fork. */
+       everything from that opcode's dispatch, at `if_at` (js_flow_redo_mark_at_dispatch), to the fork. */
     int harm = (g_flow_control.branch && JS_VALUE_GET_TAG(op1) == JS_TAG_OBJECT) ? g_flow_control.branch(ctx, op1) : -1;
-    uint64_t again;
 
-    DCHECKF(js_flow_redo_pos() > if_at, "a branch fork was asked at fork position %llu, not past its opcode's "
+    DCHECKF(js_flow_redo_pos() > if_at.at, "a branch fork was asked at fork position %llu, not past its opcode's "
             "dispatch at %llu — the caller named a position after the dispatch it re-runs",
-            (unsigned long long)js_flow_redo_pos(), (unsigned long long)if_at);
-    again = js_flow_redo_pos() - if_at;
+            (unsigned long long)js_flow_redo_pos(), (unsigned long long)if_at.at);
     if (harm >= 0 && (harm & 0x100)) {
         harm &= 0xff;
         if (gen_state == g_flow_base_gen && tf_top == NULL) {
@@ -28387,7 +28418,7 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc, uin
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the branch fork could not snapshot the flow — the other arm would be dropped, "
                                   "and the frontier never drops a work item");
-                js_flow_fork_hook(ctx, cl, again);
+                js_flow_fork_hook(ctx, cl, if_at);
             }
             sf->cur_sp = NULL;
         } else if (gen_state == g_flow_base_gen) {
@@ -28406,7 +28437,7 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc, uin
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the deep branch fork could not snapshot the chain — the other arm would be "
                                   "dropped, and the frontier never drops a work item");
-                js_flow_fork_hook(ctx, cl, again);
+                js_flow_fork_hook(ctx, cl, if_at);
             }
             gen_state->tramp_top = NULL;   /* the parent's chain is still live in tf_top, not stashed */
             sf->cur_sp = NULL;
@@ -28659,7 +28690,7 @@ static JSValue js_key_partition_ask(JSContext *ctx, JSValueConst skey, JSAtom a,
    the key is one of the String keys the chain holds, or none of them, so the operation is the fork over that
    partition (js_key_partition_keys). Each key is asked as the comparison seam asks the page's own `key === "k"`
    (js_key_partition_ask), so a later spelling of the same test is the same gate; a fork snapshots at the opcode
-   `op_pc`, dispatched at fork position `op_at` (js_flow_redo_pos), with its operands on the stack below `sp`, and
+   `op_pc`, dispatched at `op_at` (js_flow_redo_mark_at_dispatch), with its operands on the stack below `sp`, and
    the sibling re-asks and reads its arm from its decision vector. The equality is §7.1.21 ToPropertyKey's, over the
    key's String form. Answers 1 with `*keyp` replaced by the key whose equality holds, for the ordinary operation; 2
    where every equality failed, a miss; 0 where a link's keys are not its storage; -1 on an exception. Named
@@ -28667,7 +28698,7 @@ static JSValue js_key_partition_ask(JSContext *ctx, JSValueConst skey, JSAtom a,
    builds: the partition as a step machine over the keyed entry's GP_OWNKEYS. Absence shows as: a computed-key read
    on a DOM collection or a Proxy answering one unknown, or only the example's member, rather than an arm per key. */
 static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bool own_only, JSValue *sp,
-                            uint8_t *op_pc, uint64_t op_at, JSStackFrame *sf, void *tf_top,
+                            uint8_t *op_pc, JSRedoMark op_at, JSStackFrame *sf, void *tf_top,
                             JSAsyncFunctionState *gen_state)
 {
     JSAtom *keys;
@@ -29171,7 +29202,7 @@ typedef struct JSInterpRegs {
     /* The work position at the dispatch of an opcode whose unknown key js_key_partition forks over, which the
        clone re-runs from. Function scope because the key's ToPrimitive resumes below the opcode's own block; an
        unknown is its own primitive (do_toprim_step), so no opcode runs between the dispatch and the read. */
-    uint64_t key_op_at;
+    JSRedoMark key_op_at;
     int tp_slot;                                        /* do_toprim_tramp inputs. OPERAND mode: the operand's offset from sp, plus tp_op_byte and a tp_resume_at naming where to continue. MACHINE mode: tp_outer is set and the primitive is delivered to that step instead. */
     int tp_hint;
     const uint8_t *tp_op_byte;
@@ -32597,7 +32628,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CHECK(fk_cl_ != NULL,                                                                               \
               algo_ "'s outcome fork could not snapshot the flow — the other completion would be dropped, "  \
                     "and the frontier never drops a work item");                                            \
-        js_flow_fork_hook(ctx, fk_cl_, js_flow_redo_pos() - (asked_at_));                                   \
+        js_flow_fork_hook(ctx, fk_cl_, (asked_at_));                                   \
         gen_state->tramp_top = NULL;   /* the parent's chain is live in tf_top */                           \
         sf->cur_sp = NULL;             /* running again */                                                  \
         tramp_frame_free(rt, fk_tf_);                                                                       \
@@ -32724,7 +32755,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* The work position (js_flow_work_pos) at this step's dispatch, which a re-ask's assert reads, and
                    the fork position there (js_flow_redo_pos): a fork's clone re-enters the machine at its ask, so
                    it retires the step's dispatch, its body and the fork question again. */
-                uint64_t step_at, step_redo_at;
+                uint64_t step_at;
+                JSRedoMark step_redo_at;
                 /* Whether this entry continues a step that yielded to re-ask (JS_FlowStepReask), whose dispatch
                    was counted at that step's own entry. */
                 int reentered;
@@ -32748,7 +32780,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     h->reask = 0;
                     h->rested = 0;
                     step_at = js_flow_work_pos();
-                    step_redo_at = js_flow_redo_pos();
+                    step_redo_at = js_flow_redo_mark();
                     if (!reentered) {
                         FLOW_WORK_COUNT();
                         g_work_machine_steps++;
@@ -33435,7 +33467,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         h->reask = 0;
                         CHECK(cl != NULL, "the fork could not snapshot the flow — the other arm would be "
                                           "dropped, and the frontier never drops a work item");
-                        js_flow_fork_hook(ctx, cl, js_flow_redo_pos() - step_redo_at);
+                        js_flow_fork_hook(ctx, cl, step_redo_at);
                         gen_state->tramp_top = NULL;   /* the parent's chain is live in tf_top, never stashed */
                         sf->cur_sp = NULL;             /* running again */
                         h->park_in = JS_UNINITIALIZED;
@@ -34921,12 +34953,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     snprintf(askop, sizeof askop, "LengthOfArrayLike>%" PRId64, al->fork_probe);
                     if (al->fork_phase == ARGL_FORK_ASK) {
                         int harm;
-                        uint64_t asked_at;
+                        JSRedoMark asked_at;
                         /* WRITTEN ON EVERY ASK, including the sibling's first one: a clone carries the key of
                            the ask it was forked at, and re-asking there overwrites it with the identical
                            value. */
                         al->fork_ask_key = step_fork_key(askop);
-                        asked_at = js_flow_redo_pos();
+                        asked_at = js_flow_redo_mark();
                         harm = g_flow_control.outcome
                              ? g_flow_control.outcome(ctx, al->coerce, askop, 2,
                                                       JS_OUTCOME_REAL_UNSTATED, JS_FLOW_SITE_HERE) : -1;
@@ -35328,12 +35360,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         snprintf(askop, sizeof askop, "ArraySetLength>%u", al->fork_probe);
                     if (al->fork_phase == AL_FORK_ASK) {
                         int harm;
-                        uint64_t asked_at;
+                        JSRedoMark asked_at;
                         /* WRITTEN ON EVERY ASK, including the sibling's first one: a clone carries the key of
                            the ask it was forked at, and re-asking there overwrites it with the identical
                            value. */
                         al->fork_ask_key = step_fork_key(askop);
-                        asked_at = js_flow_redo_pos();
+                        asked_at = js_flow_redo_mark();
                         harm = g_flow_control.outcome
                              ? g_flow_control.outcome(ctx, al->val, askop, 2,
                                                       JS_OUTCOME_REAL_UNSTATED, JS_FLOW_SITE_HERE) : -1;
@@ -42521,7 +42553,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 op1 = sp[-1];
                 pc += 4;
                 {
-                    int harm = branch_arm_fork(ctx, op1, if_pc, js_flow_redo_pos() - 1, sf, sp, tf_top, gen_state);
+                    int harm = branch_arm_fork(ctx, op1, if_pc, js_flow_redo_mark_at_dispatch(), sf, sp, tf_top, gen_state);
                     if (harm >= 0) { res = harm; JS_FreeValue(ctx, op1); }
                     else if ((uint32_t)JS_VALUE_GET_TAG(op1) <= JS_TAG_UNDEFINED) res = JS_VALUE_GET_INT(op1);
                     else res = JS_ToBoolFree(ctx, op1);
@@ -42543,7 +42575,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 op1 = sp[-1];
                 pc += 4;
                 {
-                    int harm = branch_arm_fork(ctx, op1, if_pc, js_flow_redo_pos() - 1, sf, sp, tf_top, gen_state);
+                    int harm = branch_arm_fork(ctx, op1, if_pc, js_flow_redo_mark_at_dispatch(), sf, sp, tf_top, gen_state);
                     if (harm >= 0) { res = harm; JS_FreeValue(ctx, op1); }
                     else if ((uint32_t)JS_VALUE_GET_TAG(op1) <= JS_TAG_UNDEFINED) res = JS_VALUE_GET_INT(op1);
                     else res = JS_ToBoolFree(ctx, op1);
@@ -42565,7 +42597,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 op1 = sp[-1];
                 pc += 1;
                 {
-                    int harm = branch_arm_fork(ctx, op1, if_pc, js_flow_redo_pos() - 1, sf, sp, tf_top, gen_state);
+                    int harm = branch_arm_fork(ctx, op1, if_pc, js_flow_redo_mark_at_dispatch(), sf, sp, tf_top, gen_state);
                     if (harm >= 0) { res = harm; JS_FreeValue(ctx, op1); }
                     else if ((uint32_t)JS_VALUE_GET_TAG(op1) <= JS_TAG_UNDEFINED) res = JS_VALUE_GET_INT(op1);
                     else res = JS_ToBoolFree(ctx, op1);
@@ -42587,7 +42619,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 op1 = sp[-1];
                 pc += 1;
                 {
-                    int harm = branch_arm_fork(ctx, op1, if_pc, js_flow_redo_pos() - 1, sf, sp, tf_top, gen_state);
+                    int harm = branch_arm_fork(ctx, op1, if_pc, js_flow_redo_mark_at_dispatch(), sf, sp, tf_top, gen_state);
                     if (harm >= 0) { res = harm; JS_FreeValue(ctx, op1); }
                     else if ((uint32_t)JS_VALUE_GET_TAG(op1) <= JS_TAG_UNDEFINED) res = JS_VALUE_GET_INT(op1);
                     else res = JS_ToBoolFree(ctx, op1);
@@ -43856,7 +43888,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue val;
 
-                ir.key_op_at = js_flow_redo_pos() - 1;
+                ir.key_op_at = js_flow_redo_mark_at_dispatch();
                 js_get_value_base(ctx, sp[-2]);
 
                 /* fast path: regular/typed array element by int index */
@@ -44243,7 +44275,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 uint32_t idx;
                 JSObject *p;
 
-                ir.key_op_at = js_flow_redo_pos() - 1;
+                ir.key_op_at = js_flow_redo_mark_at_dispatch();
                 val = sp[-1];
                 if (likely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_INT)) {
                     idx = JS_VALUE_GET_INT(sp[-2]);
@@ -45292,7 +45324,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             BREAK;
 
         CASE(OP_in):
-            ir.key_op_at = js_flow_redo_pos() - 1;
+            ir.key_op_at = js_flow_redo_mark_at_dispatch();
             sf->cur_pc = pc;
             /* ToPropertyKey on the LEFT operand is the page's @@toPrimitive/valueOf/toString, and `in` was the one
                keyed operator that never joined key_toprim — both js_operator_in and the old proxy reshape reached
@@ -45397,7 +45429,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
             BREAK;
         CASE(OP_delete):
-            ir.key_op_at = js_flow_redo_pos() - 1;
+            ir.key_op_at = js_flow_redo_mark_at_dispatch();
             sf->cur_pc = pc;
             /* ToPropertyKey on the key operand is the page's code; js_operator_delete and the old proxy reshape
                both reached it through JS_ValueToAtom from C. */

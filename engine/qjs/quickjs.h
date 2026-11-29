@@ -2513,6 +2513,9 @@ JS_EXTERN uint64_t JS_FlowPeekRetiredWork(void);
    dispatch and branch hook, a machine's step dispatch, its body and its fork question, an inline outcome chain's
    question. The arm's coordinate is the parent's less these. */
 JS_EXTERN uint64_t JS_FlowForkRedispatchWork(void);
+/* The part of JS_FlowForkRedispatchWork no page frame stood over (JS_FlowFramelessWorkLife's units, births left
+   out): the arm's framed coordinate is the parent's less the rest. */
+JS_EXTERN uint64_t JS_FlowForkRedispatchFramelessWork(void);
 /* Asked by a running step machine that is about to return JS_STEP_YIELD with no progress, only to ask the same
    question again at its next entry (a source read waiting for the snapshot the scheduler takes before it). The
    rest is the scheduler's, so the next entry continues this step: its dispatch is not counted again, and the

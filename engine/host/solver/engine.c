@@ -6998,6 +6998,10 @@ static void engine_arm_rereaches(Flow *sib, const Flow *parent) {
     sib->pc.path_work = parent->pc.path_work + g_step_open_standing;
     sib->born_work = sib->pc.path_work;
     sib->pc.framed_work = parent->pc.framed_work + g_step_open_standing_framed;
+    DCHECKF(sib->pc.framed_work >= 0 && sib->pc.framed_work <= sib->pc.path_work,
+            "an arm re-reaching its ask took framed work %lld at path work %lld off its parent's %lld and %lld — the "
+            "framed part climbs from zero and is a part of the path's work", (long long)sib->pc.framed_work,
+            (long long)sib->pc.path_work, (long long)parent->pc.framed_work, (long long)parent->pc.path_work);
     sib->pc.birth_share = g_step_open_share;
 }
 /* Banks to the site the running member stands at all the work its open step has retired and not yet banked to a
@@ -7134,8 +7138,9 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     /* The arm's coordinate is the parent's at the arm's resume point: its coordinate at the open step's entry,
        which the inheritance copied, and what that step ran before the fork, its compile work left out as the
        step's closing charge leaves it out (flow_age_running), less the opcode a branch fork's clone resumes in
-       front of and the branch question it asks again, both of which it retires again, so an arm and a replay
-       consuming its slot reach each move at one coordinate. An arm that re-reaches its ask from the top of a step
+       front of and the branch question it asks again, both of which it retires again; its framed coordinate is
+       less only their framed part, since the clone retires what no page frame stood over as frameless again. So
+       an arm and a replay consuming its slot reach each move at one coordinate. An arm that re-reaches its ask from the top of a step
        is moved back to the step's opening by its caller (engine_arm_rereaches).
        A parent not holding the thread rests at its coordinate. */
     DCHECK(JS_FlowForkRedispatchWork() == 0 ||
@@ -7144,9 +7149,16 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
            "step, or with no clone");
     if (parent == flow_running() && g_in_step > 0) {
         const int64_t again = (int64_t)JS_FlowForkRedispatchWork();
+        const int64_t again_framed = again - (int64_t)JS_FlowForkRedispatchFramelessWork();
 
         sib->pc.path_work += engine_step_ran() - again;
-        sib->pc.framed_work += engine_step_framed() - again;
+        sib->pc.framed_work += engine_step_framed() - again_framed;
+        DCHECKF(sib->pc.framed_work >= 0 && sib->pc.framed_work <= sib->pc.path_work,
+                "an arm took framed work %lld at path work %lld off its parent's %lld and %lld, with the open step's "
+                "framed part %lld, all of it %lld, and %lld framed units re-dispatched — the framed part climbs "
+                "from zero and is a part of the path's work", (long long)sib->pc.framed_work,
+                (long long)sib->pc.path_work, (long long)parent->pc.framed_work, (long long)parent->pc.path_work, (long long)engine_step_framed(),
+                (long long)engine_step_ran(), (long long)again_framed);
     }
     if (parent == flow_running()) sib->pc.birth_share = JS_FlowBirthShareRead();
     sib->started = 1;                 /* hot: resume from the blobs (and the cloned frame, when there is one) */
