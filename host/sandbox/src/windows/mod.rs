@@ -1,6 +1,6 @@
 //! The Windows backend, on Chromium's sandbox/win model. A sandboxed program runs under a restricted token at
-//! low integrity (USER_LOCKDOWN for the engine and network roles, whose main thread impersonates USER_LIMITED
-//! only until lockdown; USER_LIMITED for the chrome), in a job object that kills it when the zone's handle closes, forbids breakaway and
+//! low integrity (USER_LOCKDOWN for the engine and network roles, USER_LIMITED for the chrome; every role's
+//! main thread impersonates USER_RESTRICTED_SAME_ACCESS only until lockdown), in a job object that kills it when the zone's handle closes, forbids breakaway and
 //! a second process, and withholds the desktop, clipboard, global atoms and other processes' USER handles, with
 //! the creation-time process mitigation policies, win32k lockdown among them for every role but the chrome, on
 //! an alternate window station and desktop (desktop.rs); it seals by prohibiting dynamic code. Its channel is one end
