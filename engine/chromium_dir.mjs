@@ -1,0 +1,114 @@
+/* A directory of Chromium's own tree (an in-tree third_party library such as libpng or zlib, which Chromium's
+ * DEPS does not clone from a repository of its own) at engine/followed_chromium.json's tag, pinned by its git tree
+ * id. The id is checked twice: gitiles' listing of the parent directory at the tag must name it, and the files
+ * the `+archive` tarball holds must hash back to it (git's tree object format over their blobs, modes and
+ * names), so the bytes compiled are the directory the followed Chromium builds. */
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+
+const ENGINE = dirname(fileURLToPath(import.meta.url));
+const GITILES = "https://chromium.googlesource.com/chromium/src/+";
+
+export const followedChromium = () =>
+  JSON.parse(readFileSync(join(ENGINE, "followed_chromium.json"), "utf8")).fullVersion;
+
+function curl(url, what) {
+  const r = spawnSync("curl", ["-fsSL", "--retry", "5", "--retry-all-errors", url],
+                      { maxBuffer: 1 << 30 });
+  if (r.status !== 0)
+    throw new Error("[chromium_dir] curl " + what + " failed (rc=" + r.status + ")\n" + String(r.stderr).slice(-2000));
+  return r.stdout;
+}
+
+/* The git tree id gitiles' JSON listing of `path`'s parent at `tag` gives for `path`. */
+function listedTree(tag, path) {
+  const parent = dirname(path), name = path.slice(parent.length + 1);
+  const text = curl(GITILES + "/refs/tags/" + tag + "/" + parent + "/?format=JSON", "the listing of " + parent);
+  /* Gitiles prefixes its JSON with `)]}'` and a newline against cross-site script inclusion. */
+  const json = JSON.parse(text.toString("utf8").replace(/^\)\]\}'\n/, ""));
+  const entry = json.entries.find((e) => e.name === name);
+  if (!entry || entry.type !== "tree")
+    throw new Error("[chromium_dir] Chromium " + tag + "'s " + parent + " lists no directory " + name);
+  return entry.id;
+}
+
+/* The files of a git-archive tar (POSIX ustar with pax extended headers): { path, mode, link, data } for each
+   regular file and symbolic link, directories implied. */
+function untar(buf) {
+  const files = [];
+  let pax = {}, at = 0;
+  const str = (o, n) => buf.toString("utf8", o, o + n).replace(/\0[\s\S]*$/, "");
+  while (at + 512 <= buf.length) {
+    if (buf.subarray(at, at + 512).every((x) => x === 0)) break;
+    const size = parseInt(str(at + 124, 12).trim() || "0", 8), type = String.fromCharCode(buf[at + 156] || 48);
+    const prefix = str(at + 345, 155), name = (prefix ? prefix + "/" : "") + str(at + 0, 100);
+    const mode = parseInt(str(at + 100, 8).trim() || "0", 8), data = buf.subarray(at + 512, at + 512 + size);
+    const linkname = str(at + 157, 100);
+    at += 512 + Math.ceil(size / 512) * 512;
+    if (type === "g") continue;
+    if (type === "x") {
+      pax = {};
+      for (let s = data.toString("utf8"); s.length;) {
+        const sp = s.indexOf(" "), len = parseInt(s.slice(0, sp), 10), rec = s.slice(sp + 1, len - 1);
+        pax[rec.slice(0, rec.indexOf("="))] = rec.slice(rec.indexOf("=") + 1);
+        s = s.slice(len);
+      }
+      continue;
+    }
+    const path = (pax.path || name).replace(/^\.\//, "").replace(/\/$/, ""), link = pax.linkpath || linkname;
+    pax = {};
+    if (type === "5" || path === "" || path === ".") continue;
+    if (type === "0") files.push({ path, mode: mode & 0o111 ? "100755" : "100644", data });
+    else if (type === "2") files.push({ path, mode: "120000", data: Buffer.from(link, "utf8") });
+    else throw new Error("[chromium_dir] the archive holds " + path + " as tar type " + type + ", which git archive writes for nothing");
+  }
+  return files;
+}
+
+const sha1 = (...parts) => { const h = createHash("sha1"); for (const p of parts) h.update(p); return h.digest(); };
+
+/* Git's tree id over `files`: a blob per file, a tree per directory, entries ordered as git orders them (a
+   directory's name compared as if it ended in `/`). */
+function treeOf(files) {
+  const root = new Map();
+  for (const f of files) {
+    const parts = f.path.split("/");
+    let dir = root;
+    for (const p of parts.slice(0, -1)) { if (!dir.has(p)) dir.set(p, new Map()); dir = dir.get(p); }
+    dir.set(parts.at(-1), f);
+  }
+  const hash = (dir) => {
+    const entries = [...dir.entries()].map(([name, v]) => v instanceof Map
+      ? { key: name + "/", head: "40000 " + name, id: hash(v) }
+      : { key: name, head: v.mode + " " + name,
+          id: sha1("blob " + v.data.length + "\0", v.data) });
+    entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const body = Buffer.concat(entries.flatMap((e) => [Buffer.from(e.head + "\0", "utf8"), e.id]));
+    return sha1("tree " + body.length + "\0", body);
+  };
+  return hash(root).toString("hex");
+}
+
+/* Chromium's `path` at the followed tag into `dest` (replaced), refused unless the tag's listing names `tree`
+   and the archive's files hash to it. Symbolic links are written as links. */
+export function chromiumDir(path, tree, dest) {
+  const tag = followedChromium(), listed = listedTree(tag, path);
+  if (listed !== tree)
+    throw new Error("[chromium_dir] Chromium " + tag + "'s " + path + " is tree " + listed + "; the pin is " + tree);
+  const files = untar(gunzipSync(curl(GITILES + "archive/refs/tags/" + tag + "/" + path + ".tar.gz", path)));
+  const got = treeOf(files);
+  if (got !== tree) throw new Error("[chromium_dir] the archive of " + path + " hashes to tree " + got + ", not " + tree);
+  rmSync(dest, { recursive: true, force: true });
+  for (const f of files) {
+    const to = join(dest, f.path);
+    mkdirSync(dirname(to), { recursive: true });
+    if (f.mode === "120000") symlinkSync(f.data.toString("utf8"), to);
+    else writeFileSync(to, f.data, { mode: f.mode === "100755" ? 0o755 : 0o644 });
+  }
+  return { tag, files: files.length };
+}

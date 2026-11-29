@@ -2,22 +2,21 @@
  * non-premultiplied RGBA8, top row first: Blink's ImageDecoder over the C libraries the followed Chromium decodes
  * with, libwebp for WebP (engine/libwebp.mjs), libjpeg-turbo for JPEG through Blink's JPEGImageDecoder
  * (core/image/jpeg_image_decoder.h, engine/libjpeg_turbo.mjs) and Wuffs for GIF, as Skia's SkGifDecoder is
- * (engine/wuffs.mjs). Wuffs also decodes PNG and BMP, which Chromium 155 decodes with SkPngRustDecoder (Rust,
- * which no engine code may be) and Blink's C++ BMPImageReader. Every library suspends on a short read, so a step
- * reveals one rest unit more of the bytes (REST_UNIT_IMAGE_DECODE_BYTES) and resumes, charged as thread_work.h's
- * image decode by the bytes revealed. MIME Sniffing §6.1 "Matching an image type pattern" over the bytes picks
- * the decoder, as Blink sniffs, and everything server bytes can be is an answer below, never an assert. */
+ * (engine/wuffs.mjs). PNG, which Chromium 155 decodes with SkPngRustDecoder (Rust, which no engine code may be),
+ * goes through libpng (core/image/png_image_decoder.h, engine/libpng.mjs); Wuffs also decodes BMP, which
+ * Chromium decodes with Blink's C++ BMPImageReader. Every library suspends on a short read, so a step reveals one
+ * rest unit more of the bytes (REST_UNIT_IMAGE_DECODE_BYTES) and resumes, charged as thread_work.h's image decode
+ * by the bytes revealed. MIME Sniffing §6.1 "Matching an image type pattern" over the bytes picks the decoder, as
+ * Blink sniffs, and everything server bytes can be is an answer below, never an assert. */
 /* Named residual. Not covered: ICO and CUR (Blink's ICOImageDecoder), AVIF (crabbyavif, Rust in Chromium), BMP
  * through Blink's reader, GIF through the Wuffs release Chromium compiles (wuffs-v0.3.c; engine/wuffs.mjs
- * compiles v0.4 for PNG and BMP), the rows of a PNG whose data ends early or breaks (Wuffs decompresses all its
- * image data before it filters a row), colour management (gAMA, cHRM, sRGB, iCCP, a JPEG's APP2 ICC profile) and
- * EXIF orientation (Blink's ApplyExifMetadata over a JPEG's APP1): a sample reaches the bitmap as the file states
- * it, unrotated. Next diff builds: ports of Blink's ICO and BMP readers, a PNG decode that writes each row as its
- * data arrives, skcms's transform to sRGB, the EXIF reader with ImageOrientation, and v0.3 once PNG and BMP leave
- * Wuffs. Absence shows as: an ICO or AVIF `img` firing `error` where Chrome fires `load`, a truncated PNG painting
- * nothing where Chrome paints its top rows, a profiled image's pixels differing from Chrome's in every channel but
- * alpha, an oriented JPEG whose natural width and height are Chrome's swapped, and a GIF whose pixels differ where
- * the two Wuffs releases do. */
+ * compiles v0.4 for BMP), colour management (gAMA, cHRM, sRGB, iCCP, a JPEG's APP2 ICC profile) and EXIF
+ * orientation (Blink's ApplyExifMetadata over a JPEG's APP1): a sample reaches the bitmap as the file states it,
+ * unrotated. Next diff builds: skcms's transform to sRGB, the EXIF reader with ImageOrientation, ports of Blink's
+ * ICO and BMP readers, and v0.3 once BMP leaves Wuffs. Absence shows as: an ICO or AVIF `img` firing `error`
+ * where Chrome fires `load`, a profiled image's pixels differing from Chrome's in every channel but alpha, an
+ * oriented JPEG whose natural width and height are Chrome's swapped, and a GIF whose pixels differ where the two
+ * Wuffs releases do. */
 #ifndef ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 #define ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 

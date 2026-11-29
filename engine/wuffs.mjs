@@ -28,10 +28,10 @@ const RELEASE_SHA256 = "1f8039ef82911604c063f6ac2ed57254bdb17d742aebdeae06356530
 const VERSION_STRING = "0.4.0-alpha.10+3966.20260623";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 
-/* The modules compiled: the decoders core/image/image_decoder.c runs Wuffs for (PNG, GIF, BMP; WebP and JPEG are
-   libwebp's and libjpeg-turbo's) with what each depends on, and the two checksums the engine's own compression
-   formats use. A consumer and the archive read the one list through include/wuffs.h. */
-const MODULES = ["BASE", "ADLER32", "CRC32", "DEFLATE", "ZLIB", "LZW", "PNG", "GIF", "BMP"];
+/* The modules compiled: the decoders core/image/image_decoder.c runs Wuffs for (GIF, BMP; WebP, JPEG and PNG are
+   libwebp's, libjpeg-turbo's and libpng's) with what each depends on, and the two checksums the engine's own
+   compression formats use. A consumer and the archive read the one list through include/wuffs.h. */
+const MODULES = ["BASE", "ADLER32", "CRC32", "LZW", "GIF", "BMP"];
 /* Chromium's BUILD.gn compiles Wuffs at its default optimization with no extra defines beyond the module list;
    -O2 is that default here, for both targets. */
 const CFLAGS = ["-std=c11", "-O2", "-Wno-unused-function"];
