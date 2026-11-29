@@ -31,6 +31,31 @@ use crate::pump::{Next, PeerEvent};
 
 /// The completion key of the stop request's wake, which no peer's key is: a peer id stays below 2^63 - 1.
 pub(crate) const STOP_KEY: usize = usize::MAX;
+/// The completion key a `Waker` posts; no peer's key either.
+const WAKE_KEY: usize = usize::MAX - 1;
+
+/// Wakes one pump from any thread: a completion posted to its port, which the waker holds open.
+#[derive(Clone)]
+pub(crate) struct Waker(std::sync::Arc<OwnedHandle>);
+
+impl Waker {
+    pub(crate) fn wake(&self) {
+        // SAFETY: a completion port this waker holds open; no OVERLAPPED is posted.
+        let ok = unsafe {
+            PostQueuedCompletionStatus(
+                self.0.as_raw_handle() as HANDLE,
+                0,
+                WAKE_KEY,
+                std::ptr::null(),
+            )
+        };
+        assert!(
+            ok != 0,
+            "PostQueuedCompletionStatus failed: {}",
+            last_error()
+        );
+    }
+}
 
 /// A completion key: the peer's id, and whether the completion is its job's message.
 fn key(id: u64, job: bool) -> usize {
@@ -78,12 +103,14 @@ impl Entry {
 }
 
 pub(crate) struct Pump {
-    port: OwnedHandle,
+    port: std::sync::Arc<OwnedHandle>,
     peers: BTreeMap<u64, Entry>,
     next_id: u64,
     last_served: u64,
     /// A stop request woke the pump and `next_any` has not reported it.
     stop_woke: bool,
+    /// A `Waker` woke the pump and `next_any` has not reported it.
+    woke: bool,
 }
 
 impl Pump {
@@ -98,13 +125,18 @@ impl Pump {
         );
         super::platform::add_stop_port(port as usize);
         Pump {
-            // SAFETY: a new handle this pump owns.
-            port: unsafe { OwnedHandle::from_raw_handle(port) },
+            // SAFETY: a new handle this pump and its wakers own.
+            port: std::sync::Arc::new(unsafe { OwnedHandle::from_raw_handle(port) }),
             peers: BTreeMap::new(),
             next_id: 0,
             last_served: u64::MAX,
             stop_woke: false,
+            woke: false,
         }
+    }
+
+    pub(crate) fn waker(&self) -> Waker {
+        Waker(self.port.clone())
     }
 
     fn port(&self) -> HANDLE {
@@ -331,6 +363,10 @@ impl Pump {
             self.stop_woke |= crate::platform::stop_requested();
             return;
         }
+        if entry.lpCompletionKey == WAKE_KEY {
+            self.woke = true;
+            return;
+        }
         let k = entry.lpCompletionKey as u64;
         let (id, job) = (k >> 1, k & 1 == 1);
         if !self.peers.contains_key(&id) {
@@ -461,6 +497,9 @@ impl Pump {
             }
             if std::mem::take(&mut self.stop_woke) {
                 return Some(Next::Stop);
+            }
+            if std::mem::take(&mut self.woke) {
+                return Some(Next::Woken);
             }
             self.turn(true);
         }

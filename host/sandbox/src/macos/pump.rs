@@ -16,6 +16,34 @@ use crate::pump::{Next, PeerEvent};
 
 /// The udata of the stop request's signal events, which no peer's key is: a peer id stays below 2^63 - 1.
 const STOP_KEY: u64 = u64::MAX;
+/// The udata of the pump's user event, which its `Waker`s trigger; no peer's key either.
+const WAKE_KEY: u64 = u64::MAX - 1;
+/// The ident of that EVFILT_USER event in the pump's kqueue.
+const WAKE_IDENT: usize = 1;
+
+/// Wakes one pump from any thread: NOTE_TRIGGER on the user event of the pump's kqueue, through a descriptor
+/// of its own for that kqueue.
+#[derive(Clone)]
+pub(crate) struct Waker(std::sync::Arc<OwnedFd>);
+
+impl Waker {
+    pub(crate) fn wake(&self) {
+        let ev = libc::kevent {
+            ident: WAKE_IDENT,
+            filter: libc::EVFILT_USER,
+            flags: 0,
+            fflags: libc::NOTE_TRIGGER,
+            data: 0,
+            udata: WAKE_KEY as usize as *mut libc::c_void,
+        };
+        kevent_change(self.0.as_raw_fd(), &[ev]).unwrap_or_else(|e| {
+            panic!(
+                "triggering a pump's user event failed: {}",
+                std::io::Error::from_raw_os_error(e)
+            )
+        });
+    }
+}
 
 /// The kevent udata of a peer's channel and of its ended queue.
 fn key(id: u64, ended: bool) -> u64 {
@@ -45,6 +73,9 @@ pub(crate) struct Pump {
     last_served: u64,
     /// A stop request woke the pump and `next_any` has not reported it.
     stop_woke: bool,
+    /// A `Waker` woke the pump and `next_any` has not reported it.
+    woke: bool,
+    wake: std::sync::Arc<OwnedFd>,
 }
 
 /// Registers (EV_ADD) or removes (EV_DELETE) `filter` on `fd` with `udata`.
@@ -71,13 +102,36 @@ impl Pump {
         for sig in [libc::SIGTERM, libc::SIGINT] {
             change(&kq, sig, libc::EVFILT_SIGNAL, libc::EV_ADD, STOP_KEY);
         }
+        change(
+            &kq,
+            WAKE_IDENT as RawFd,
+            libc::EVFILT_USER,
+            libc::EV_ADD | libc::EV_CLEAR,
+            WAKE_KEY,
+        );
+        // SAFETY: a live kqueue descriptor; dup(2) answers a second descriptor for the same kqueue.
+        let fd = unsafe { libc::dup(kq.as_raw_fd()) };
+        assert!(
+            fd >= 0,
+            "dup of the pump's kqueue failed: {}",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: a new descriptor the pump's wakers own.
+        let wake =
+            std::sync::Arc::new(unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) });
         Pump {
             kq,
             peers: BTreeMap::new(),
             next_id: 0,
             last_served: u64::MAX,
             stop_woke: false,
+            woke: false,
+            wake,
         }
+    }
+
+    pub(crate) fn waker(&self) -> Waker {
+        Waker(self.wake.clone())
     }
 
     pub(crate) fn add(&mut self, process: Process, chan: UnixStream, role: crate::Role) -> u64 {
@@ -337,6 +391,10 @@ impl Pump {
                 self.stop_woke |= crate::platform::stop_requested();
                 continue;
             }
+            if filter == libc::EVFILT_USER {
+                self.woke = true;
+                continue;
+            }
             let (id, ended) = (udata >> 1, udata & 1 == 1);
             if !self.peers.contains_key(&id) {
                 continue;
@@ -395,6 +453,9 @@ impl Pump {
             }
             if std::mem::take(&mut self.stop_woke) {
                 return Some(Next::Stop);
+            }
+            if std::mem::take(&mut self.woke) {
+                return Some(Next::Woken);
             }
             self.turn(true);
         }

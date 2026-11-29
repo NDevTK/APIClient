@@ -14,6 +14,21 @@ use crate::pump::{Next, PeerEvent};
 
 /// The epoll data of the stop request's eventfd, which no peer's key is: a peer id stays below 2^63 - 1.
 const STOP_KEY: u64 = u64::MAX;
+/// The epoll data of the pump's own eventfd, which its `Waker`s write; no peer's key either.
+const WAKE_KEY: u64 = u64::MAX - 1;
+
+/// Wakes one pump from any thread: one write to the pump's eventfd, level-triggered in its set.
+#[derive(Clone)]
+pub(crate) struct Waker(std::sync::Arc<OwnedFd>);
+
+impl Waker {
+    pub(crate) fn wake(&self) {
+        let one: u64 = 1;
+        // SAFETY: an eventfd this waker holds open and an 8-byte value. A full counter (EAGAIN) still leaves the
+        // descriptor readable, so the wake is not lost.
+        unsafe { libc::write(self.0.as_raw_fd(), (&one as *const u64).cast(), 8) };
+    }
+}
 
 /// The epoll data of a peer's channel and of its pidfd.
 fn key(id: u64, pidfd: bool) -> u64 {
@@ -43,6 +58,9 @@ pub(crate) struct Pump {
     last_served: u64,
     /// A stop request woke the pump and `next_any` has not reported it.
     stop_woke: bool,
+    /// A `Waker` woke the pump and `next_any` has not reported it.
+    woke: bool,
+    wake: std::sync::Arc<OwnedFd>,
 }
 
 fn ctl(epoll: &OwnedFd, op: libc::c_int, fd: RawFd, events: u32, data: u64) {
@@ -77,13 +95,35 @@ impl Pump {
             (libc::EPOLLIN | libc::EPOLLET) as u32,
             STOP_KEY,
         );
+        // SAFETY: integer arguments only.
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        assert!(
+            fd >= 0,
+            "eventfd failed: {}",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: a new descriptor this pump and its wakers own.
+        let wake = std::sync::Arc::new(unsafe { OwnedFd::from_raw_fd(fd) });
+        ctl(
+            &epoll,
+            libc::EPOLL_CTL_ADD,
+            wake.as_raw_fd(),
+            libc::EPOLLIN as u32,
+            WAKE_KEY,
+        );
         Pump {
             epoll,
             peers: BTreeMap::new(),
             next_id: 0,
             last_served: u64::MAX,
             stop_woke: false,
+            woke: false,
+            wake,
         }
+    }
+
+    pub(crate) fn waker(&self) -> Waker {
+        Waker(self.wake.clone())
     }
 
     pub(crate) fn add(&mut self, process: Process, chan: UnixStream, role: crate::Role) -> u64 {
@@ -335,6 +375,13 @@ impl Pump {
                 self.stop_woke |= crate::platform::stop_requested();
                 continue;
             }
+            if ev.u64 == WAKE_KEY {
+                let mut n = 0u64;
+                // SAFETY: the pump's eventfd and an 8-byte buffer; the read resets its counter.
+                unsafe { libc::read(self.wake.as_raw_fd(), (&mut n as *mut u64).cast(), 8) };
+                self.woke = true;
+                continue;
+            }
             let (id, pidfd) = (ev.u64 >> 1, ev.u64 & 1 == 1);
             if !self.peers.contains_key(&id) {
                 continue;
@@ -396,6 +443,9 @@ impl Pump {
             }
             if std::mem::take(&mut self.stop_woke) {
                 return Some(Next::Stop);
+            }
+            if std::mem::take(&mut self.woke) {
+                return Some(Next::Woken);
             }
             self.turn(true);
         }

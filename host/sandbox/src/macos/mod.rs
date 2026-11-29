@@ -13,7 +13,7 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-pub(crate) use pump::Pump;
+pub(crate) use pump::{Pump, Waker};
 pub(crate) use spawn::Process;
 
 use crate::{Exit, Role};

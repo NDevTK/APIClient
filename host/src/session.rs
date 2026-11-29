@@ -37,9 +37,9 @@ use std::time::{Duration, Instant};
 use fetch_metadata::{Mode, Origin};
 use url::Url;
 
-use apiclient_engine::protocol::{Grade, Picture};
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
+use apiclient_engine::protocol::{Grade, Picture};
 use apiclient_net::{Header, NetProcess};
 #[cfg(not(target_os = "linux"))]
 #[cfg(target_os = "linux")]
@@ -741,6 +741,8 @@ impl Session {
                 // The person's stop, while every instance's step and the network's sends may be out: the loop's
                 // head wakes the resting instances, and each instance parks at its next step.
                 Next::Stop => continue,
+                // The window's thread handed the session something; the loop's head takes it.
+                Next::Woken => continue,
                 Next::Peer(peer, ev) => (peer, ev),
             };
             if Some(peer) == self.net.peer_id() {

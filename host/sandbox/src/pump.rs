@@ -32,6 +32,19 @@ pub enum Next {
     /// The person asked the host to stop (platform::arm_stop_request). Each request wakes each pump once,
     /// whichever peer it waits on.
     Stop,
+    /// A `Waker` of this pump was woken since the last report: another thread of the zone handed this one
+    /// something. Any number of wakes before a report is reported once.
+    Woken,
+}
+
+/// Wakes the pump that made it from any thread (`Pump::waker`), as the window's thread wakes the session's.
+#[derive(Clone)]
+pub struct Waker(backend::Waker);
+
+impl Waker {
+    pub fn wake(&self) {
+        self.0.wake();
+    }
 }
 
 /// One pump per zone thread; every peer handle holds it.
@@ -47,6 +60,11 @@ impl Default for Pump {
 impl Pump {
     pub fn new() -> Pump {
         Pump(Rc::new(RefCell::new(backend::Pump::new())))
+    }
+
+    /// A waker of this pump, for another thread.
+    pub fn waker(&self) -> Waker {
+        Waker(self.0.borrow().waker())
     }
 
     /// Takes `child` and the zone's end of its channel into the pump.
