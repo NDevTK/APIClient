@@ -22,6 +22,19 @@ native engine build (`node engine/build.mjs native`, `engine/host/out/qjs-native
 process, unsandboxed, under the same zone. Its run's first record is `@DEVENGINE`, and `@PROCESS` names the
 engine's pid, so `gdb -p <pid>` attaches to it. No reading of such a run is a reading of the shipped engine.
 
+## The standing census and its differential oracle
+
+`testing/census/` runs the native host over the seed list `testing/census/seeds.json` (its source is named in
+the file; the user sets it), loads each seed twice in Chrome for Testing 155.0.8059.84 just before, and writes
+the crash table (`census.md`) and the oracle's divergences (`oracle.md`) per SHA:
+
+```
+node testing/census/census.mjs build <sha> <artifacts-root>          # prints the artifacts directory
+node testing/census/census.mjs run <artifacts-dir> <out-dir> --backstop-s 300
+testing/census/standing.sh <out-root> --backstop-s 300 &             # every newest origin/main, in turn
+kill -TERM $(cat <out-root>/standing.pid)                            # stops it at the running seed
+```
+
 ## What this file used to say, and why that mattered
 
 Every section below replaced prose describing a program that was deleted long ago: a batch
