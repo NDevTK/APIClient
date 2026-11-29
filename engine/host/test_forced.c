@@ -2171,6 +2171,30 @@ static const char *tf_sale_act(const char *urls) {
     return urls;
 }
 
+/* `sellInStep()` (fixture/sale.h's salestep): from inside the calling flow's step, asks the allocator's refusal
+   edge (JS_ReclaimMemory, the edge every refused allocation takes) until no other member is resident or the edge
+   has nothing to give, and answers how many members it sold. `head` and `dom` are the caller's heap and DOM head
+   entry counts before and after, `gen` its generation stamp before and after. A fixture's own surface. */
+static struct { int calls, sold; long head0, head1; int dom0, dom1; uint32_t gen0, gen1; } g_tf_step;
+static JSValue js_sell_in_step(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const Flow *f = flow_running();
+    const int before = tf_sellable();
+    long bytes;
+
+    (void)this_val; (void)argc; (void)argv;
+    CHECK(f != NULL && f->delta != NULL, "sellInStep was called outside a forked flow's step");
+    g_tf_step.calls++;
+    cow_delta_head_stats(f->delta, &g_tf_step.head0, &bytes);
+    (void)dom_buf_current(&g_tf_step.dom0, NULL);
+    g_tf_step.gen0 = JS_FlowGen();
+    while (tf_sellable() > 1 && JS_ReclaimMemory(JS_GetRuntime(ctx), 0)) { }
+    cow_delta_head_stats(f->delta, &g_tf_step.head1, &bytes);
+    (void)dom_buf_current(&g_tf_step.dom1, NULL);
+    g_tf_step.gen1 = JS_FlowGen();
+    g_tf_step.sold += before - tf_sellable();
+    return JS_NewInt32(ctx, before - tf_sellable());
+}
+
 static int fixture_provide(JSContext *ctx) {
     const char *urls;
     int filled = 0;
@@ -3547,6 +3571,7 @@ TF_DOCS[] = {
     { "salebody", HTML_SALEBODY },
     { "salewide", HTML_SALEWIDE },
     { "saleunfunded", HTML_SALEUNFUNDED },
+    { "salestep", HTML_SALESTEP },
     { "protobody", HTML_PROTOBODY },
     { "saledom", HTML_SALEDOM },
     { "saletokens", HTML_SALETOKENS },
@@ -12533,6 +12558,7 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
     tf_global_define(ctx, g, "appendChild", idl_step_function(ctx, "appendChild", g_id_append_child));
     tf_global_define(ctx, g, "lastChildMark", JS_NewCFunction(ctx, js_last_child_mark, "lastChildMark", 0));   /* DOM node read */
     tf_global_define(ctx, g, "gcNow", JS_NewCFunction(ctx, js_gc_now, "gcNow", 0));   /* a collection at a known point */
+    tf_global_define(ctx, g, "sellInStep", JS_NewCFunction(ctx, js_sell_in_step, "sellInStep", 0));   /* an in-step sale */
     tf_global_define(ctx, g, "childRealmCount", JS_NewCFunction(ctx, js_child_realm_count, "childRealmCount", 0));
     tf_global_define(ctx, g, "gapSite", JS_NewCFunction(ctx, js_gap_site, "gapSite", 1));   /* a DFAIL crossing */
     tf_global_define(ctx, g, "wasmMemoryNew", JS_NewCFunction(ctx, js_wasm_memory_new, "wasmMemoryNew", 1));
@@ -21708,7 +21734,10 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sale-unfunded-returns: a member holding the created elements reported them after those sales.
    sale-unfunded-compile: a release in that act, at the floor, dropped a module compile parked part-way through
    pass 2, whose abandon must free what the pass holds without asking the allocator. sale-unfunded-compile-returns:
-   the member holding the module ran it to its report after that act. */
+   the member holding the module ran it to its report after that act.
+   sale-step-sells: in salestep, the `#sell` arm's own code asked the refusal edge from inside its step and it sold
+   a member. sale-step-head-kept: that arm's heap and DOM heads held as many entries after the sales as before, and
+   its generation stamp was its own again. sale-step-returns: both arms reported, the sold one after its pick. */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -22168,6 +22197,24 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&ucr, &ucrwhy, param_value_is(js, "/api/sl-unfunded-mod", "q", SALE_UNF_STMTS),
              "NOT REACHED: no /api/sl-unfunded-mod?q=" SALE_UNF_STMTS " record, so the member whose compile the "
              "act dropped did not run its module to the report afterwards");
+    const char *sstwhy = NULL, *sshwhy, *ssrwhy;
+    int sst = 1, ssh, ssr;
+
+    fold_row(&sst, &sstwhy, g_tf_step.calls > 0 && g_tf_step.sold > 0,
+             "NOT ARMED: sellInStep was not called, or the refusal edge it asked sold no member");
+    ssh = sst;
+    sshwhy = sstwhy;
+    fold_row(&ssh, &sshwhy, g_tf_step.head1 == g_tf_step.head0 && g_tf_step.dom1 == g_tf_step.dom0,
+             "the in-step sales changed the selling arm's own heap or DOM head, so another member's sale was "
+             "recorded as that arm's write");
+    fold_row(&ssh, &sshwhy, g_tf_step.gen0 != 0 && g_tf_step.gen1 == g_tf_step.gen0,
+             "the selling arm's generation stamp was not its own after the sales");
+    ssr = sst;
+    ssrwhy = sstwhy;
+    fold_row(&ssr, &ssrwhy, param_value_is(js, "/api/sl-step-sold", "s", "1") &&
+                                param_value_is(js, "/api/sl-step-other", "n", "100000"),
+             "NOT REACHED: no /api/sl-step-sold?s=1 or /api/sl-step-other?n=100000 record, so an arm did not report "
+             "after the in-step sales");
     fold_row(&bf, &bfwhy, g_tf_body.floor == 1,
              "NOT ARMED: an allocation still succeeded with the floor placed, or no bill listed /api/sl-body-owed, so "
              "the reply's record was not built at the floor");
@@ -22719,6 +22766,9 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-unfunded-returns", urn, "slUnfBox", SESS_EXPLORE, urnwhy },
         { "sale-unfunded-compile", uc, "slUnfM", SESS_EXPLORE, ucwhy },
         { "sale-unfunded-compile-returns", ucr, "slUnfM", SESS_EXPLORE, ucrwhy },
+        { "sale-step-sells", sst, "slStp", SESS_EXPLORE, sstwhy },
+        { "sale-step-head-kept", ssh, "slStp", SESS_EXPLORE, sshwhy },
+        { "sale-step-returns", ssr, "slStp", SESS_EXPLORE, ssrwhy },
         { "sale-dom-written", dmw, "slDmOwe", SESS_EXPLORE, dmwwhy },
         { "sale-dom-returns", dmr, "slDmOwe", SESS_EXPLORE, dmrwhy },
         { "sale-tokens-written", tlw, "slTlOwe", SESS_EXPLORE, tlwwhy },

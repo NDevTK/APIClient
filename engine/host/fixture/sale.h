@@ -844,4 +844,26 @@ static const char HTML_SALEDRIVE[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* A sale run inside a flow's step, as the allocator's refusal edge runs one: the `#sell` arm calls the fixture's
+   `sellInStep()` from its own code after one busy loop, which asks the edge until every other resident member is
+   sold, while the other arm is still in its four busy loops; then each arm reports. */
+static const char HTML_SALESTEP[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slStp = location.hash === '#sell';"
+    "if (slStp) {"
+    TF_SALE_BUSY
+    "  var slStpSold = sellInStep();"
+    "  fetch('/api/sl-step-sold?n=' + slN + '&s=' + (slStpSold > 0 ? 1 : 0));"
+    "} else {"
+    TF_SALE_BUSY
+    TF_SALE_BUSY
+    TF_SALE_BUSY
+    TF_SALE_BUSY
+    "  fetch('/api/sl-step-other?n=' + slN);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
 #endif
