@@ -1772,10 +1772,10 @@ static int tf_rt_pay(JSContext *ctx) {
 /* The zone's lag for the replywake document's /api/rr-wk-x (fixture/replyrecord.h): owed until a bill has shown
    /api/rr-wk-a-done, which the page asks after its synchronous send returns, so the member blocked on the send
    with /api/rr-wk-x due is woken by the send's record and takes /api/rr-wk-x at a later boundary of its path.
-   `s_with_x` records that the send was answered while /api/rr-wk-x was owed. */
+   `s_before_x` records that the send was answered while /api/rr-wk-x was not. */
 #define TF_RWX_URL "https://x.test/api/rr-wk-x"
 #define TF_RWA_DONE_URL "https://x.test/api/rr-wk-a-done"
-static struct { char *pair[8]; int paid, a_done, s_with_x; } g_tf_rw;
+static struct { char *pair[8]; int paid, a_done, s_before_x; } g_tf_rw;
 
 static int tf_rw_hold(const char *abs, const char *const pair[8]) {
     if (strcmp(abs, TF_RWX_URL) || g_tf_rw.paid) return 0;
@@ -11289,7 +11289,7 @@ static int hostreq_answer_all(JSContext *ctx)
                state. */
             if (!strncmp(tab + 1, "xhr.send\t", 9) &&
                 memmem(tab + 1, (size_t)(end - tab - 1), "/data/rwk.txt", 13) != NULL)
-                g_tf_rw.s_with_x = g_tf_rw.pair[0] != NULL;
+                g_tf_rw.s_before_x |= g_tf_rw.paid == 0;
             if (!strncmp(tab + 1, "xhr.send\t", 9) || !strncmp(tab + 1, "document.fetch\t", 15))
                 n += engine_host_reply(ctx, id, TF_REPLY_HOW, TF_REPLY_REACH, v);
             else
@@ -22018,7 +22018,7 @@ TF_UNIT void probes_compiletwin(const char *js, Probe *tab, int *n) {
    reply-timer-rebuilt: in replytimer the members waiting on /api/rr-tm-owed were sold at the floor with it in
    flight, it was answered while they were cold, and a sold member was rebuilt. reply-timer-reports: both owing
    arms reported the reply after that, the timer-first one (`f=1`) and the reply-first one (`f=0`).
-   reply-wake-rebuilt: in replywake the synchronous send was answered while /api/rr-wk-x was still owed, and after
+   reply-wake-rebuilt: in replywake the synchronous send was answered before /api/rr-wk-x, and after
    /api/rr-wk-x's callback the members waiting on /api/rr-wk-owed were sold at the floor and one was rebuilt, so
    its replay waited where its path was woken by one record and took the other later. reply-wake-reports: both
    arms (`s=true`, `s=false`) reported the owed reply after that. */
@@ -22078,9 +22078,9 @@ TF_UNIT void probes_replyrecord(const char *js, Probe *tab, int *n) {
     const char *wwhy = NULL, *wrwhy;
     int wt = 1, wr;
 
-    fold_row(&wt, &wwhy, g_tf_rw.s_with_x && g_tf_rw.paid > 0,
-             "NOT ARMED: the synchronous send to /data/rwk.txt was not answered while /api/rr-wk-x was still owed, or "
-             "/api/rr-wk-x was never written");
+    fold_row(&wt, &wwhy, g_tf_rw.s_before_x && g_tf_rw.paid > 0,
+             "NOT ARMED: the synchronous send to /data/rwk.txt was not answered before /api/rr-wk-x, or /api/rr-wk-x "
+             "was never written");
     fold_row(&wt, &wwhy, g_tf_sale.listed && g_tf_sale.floor == 1 && g_tf_sale.gave > 0 && g_tf_rt.paid > 0,
              "NOT ARMED: the frontier waiting on /api/rr-wk-owed was not sold at the floor, or the reply was not "
              "answered after the sale");
