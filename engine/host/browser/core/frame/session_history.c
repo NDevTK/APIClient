@@ -1922,7 +1922,7 @@ void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNa
            "§7.4.2.3.3 was begun for a destination §7.4.2.2's own test says is NOT a fragment navigation — the "
            "four conjuncts are what selects this algorithm, so a caller that asked a different question has "
            "routed a CROSS-DOCUMENT navigation into the one algorithm that never fetches");
-    /* THE DESTINATION IS TAKEN WITH THE OPERATION, as the value it is, and it is never read back off the
+    /* The destination is taken with the operation, as the value it is, and it is never read back off the
        navigable. Between the navigate event below and step 12's write every `navigate` listener the page has
        runs, and any of them may push an entry or change the address — so a re-read on resume would resolve this
        navigation against whatever a listener left behind. */
