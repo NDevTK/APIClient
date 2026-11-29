@@ -2161,6 +2161,15 @@ static IdlDictLevel *idl_level_at(IdlDictWalk *w, IdlConvFrame *frames, int sp)
     return sp == 0 ? &w->lvl : &frames[sp - 1].lvl;
 }
 
+/* Element `i` of a list a conversion builds (an IDL sequence's or record's values, a record's [key, value] pair,
+   a variadic member's converted tail), written by [[DefineOwnProperty]] (ECMA-262 §7.3.6
+   CreateDataPropertyOrThrow): each is an Array of the page's realm, and a [[Set]] at or past its end consults
+   %Array.prototype%, where a page may put a setter. Takes `v`; answers -1 with the throw pending. */
+static int idl_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    return JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E);
+}
+
 /* DRIVE THE TOP FRAME'S SEQUENCE one re-entry's worth — §3.2.21.1 Creating a sequence from an iterable's repeat
    loop, whose step 3.1 "Let next be ? IteratorStepValue(iteratorRecord)" is the page's code and whose step 3.3
    element conversion is too. It handles the two phases that are NOT a member loop; once an element has taken
@@ -2296,7 +2305,7 @@ static int idl_conv_seq_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
                PLACED as itself and the body reads its bytes through the shape and the example. Taking the
                IDL_CONV_STRING phase instead would hand step_tostring_run a concolic, which the C boundary
                asserts against. */
-            JS_SetPropertyUint32(ctx, f->list, f->n++, JS_DupValue(ctx, f->cur.value));
+            idl_list_put(ctx, f->list, f->n++, JS_DupValue(ctx, f->cur.value));
             f->phase = IDL_CONV_PULL;
             return 0;
         }
@@ -2311,7 +2320,7 @@ static int idl_conv_seq_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
         r = step_tostring_run(ctx, hdr, f->cur.value, in, &str, out_cb, out_argc);
         if (r > 0) return r;
         if (r < 0) return -1;
-        JS_SetPropertyUint32(ctx, f->list, f->n++, str);
+        idl_list_put(ctx, f->list, f->n++, str);
         f->phase = IDL_CONV_PULL;
     }
     return 0;
@@ -2618,7 +2627,7 @@ static int idl_union_seq_unknown(JSContext *ctx, JSStepHdr *hdr, IdlDictLevel *w
             e = str;
         }
         CHECK(w->seq_n < UINT32_MAX, "an IDL sequence outgrew the Array that represents it");
-        JS_SetPropertyUint32(ctx, w->seq_list, w->seq_n++, e);
+        idl_list_put(ctx, w->seq_list, w->seq_n++, e);
     }
     *pv = w->seq_list;
     w->seq_list = JS_UNDEFINED;
@@ -2702,7 +2711,7 @@ static int idl_rec_map_set(JSContext *ctx, JSValue list, uint32_t *pn, JSValue k
         same = JS_IsSameValue(ctx, k, key);
         JS_FreeValue(ctx, k);
         if (same) {
-            int rc = JS_SetPropertyUint32(ctx, pair, 1, value);
+            int rc = idl_list_put(ctx, pair, 1, value);
             JS_FreeValue(ctx, pair);
             JS_FreeValue(ctx, key);
             return rc < 0 ? -1 : 0;
@@ -2713,9 +2722,9 @@ static int idl_rec_map_set(JSContext *ctx, JSValue list, uint32_t *pn, JSValue k
         JSValue pair = JS_NewArray(ctx);
 
         if (JS_IsException(pair)) { JS_FreeValue(ctx, key); JS_FreeValue(ctx, value); return -1; }
-        JS_SetPropertyUint32(ctx, pair, 0, key);
-        JS_SetPropertyUint32(ctx, pair, 1, value);
-        JS_SetPropertyUint32(ctx, list, (*pn)++, pair);
+        idl_list_put(ctx, pair, 0, key);
+        idl_list_put(ctx, pair, 1, value);
+        idl_list_put(ctx, list, (*pn)++, pair);
     }
     return 0;
 }
@@ -2811,7 +2820,7 @@ static int idl_conv_rec_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
                        DOMString, and the reason IDL_SEQUENCE_USVSTRING is its own row. */
                     str = JS_ToScalarValueString(ctx, str);
                     if (JS_IsException(str)) return -1;
-                    JS_SetPropertyUint32(ctx, f->lvl.seq_list, f->lvl.seq_n++, str);
+                    idl_list_put(ctx, f->lvl.seq_list, f->lvl.seq_n++, str);
                     f->lvl.seq_phase = 1;
                 }
                 str = f->lvl.seq_list;
@@ -3437,7 +3446,7 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                                               "not an object", dm->name, idl_dict_where(w));
                             return -1;
                         }
-                        JS_SetPropertyUint32(ctx, w->seq_list, w->seq_n++,
+                        idl_list_put(ctx, w->seq_list, w->seq_n++,
                                              JS_DupValue(ctx, w->seq.value));
                         continue;
                     }
@@ -3465,7 +3474,7 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                                               idl_dict_where(w), idl_member_iface_subject(dm));
                             return -1;
                         }
-                        JS_SetPropertyUint32(ctx, w->seq_list, w->seq_n++,
+                        idl_list_put(ctx, w->seq_list, w->seq_n++,
                                              JS_DupValue(ctx, w->seq.value));
                         continue;
                     }
@@ -3488,7 +3497,7 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                                           "a finite double", dm->name, idl_dict_where(w));
                         return -1;
                     }
-                    JS_SetPropertyUint32(ctx, w->seq_list, w->seq_n++, JS_NewFloat64(ctx, d));
+                    idl_list_put(ctx, w->seq_list, w->seq_n++, JS_NewFloat64(ctx, d));
                     w->seq_phase = 1;
                     continue;
                 }
@@ -3516,7 +3525,7 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                     JS_FreeValue(ctx, str);
                     return -1;
                 }
-                JS_SetPropertyUint32(ctx, w->seq_list, w->seq_n++, str);
+                idl_list_put(ctx, w->seq_list, w->seq_n++, str);
                 w->seq_phase = 1;
             }
             JS_FreeValue(ctx, w->mv);
@@ -3806,7 +3815,7 @@ int idl_dict_walk_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlConvFra
             /* §3.2.21.1 step 3.3's element conversion is done: the element joins the list and the cursor pulls
                the next one. The level is CLEARED rather than left standing, because the next element STARTS one
                on the same slot and planting a cursor over a loaded one drops what it holds. */
-            JS_SetPropertyUint32(ctx, f->list, f->n++, f->lvl.out);
+            idl_list_put(ctx, f->list, f->n++, f->lvl.out);
             f->lvl.out = JS_UNDEFINED;
             idl_level_clear(ctx, &f->lvl);
             f->phase = IDL_CONV_PULL;
@@ -6007,7 +6016,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                             JS_ThrowTypeError(ctx, "an element of argument %d is not an object", s->i + 1);
                             return JS_STEP_ABRUPT;
                         }
-                        JS_SetPropertyUint32(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
+                        idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
                         continue;
                     }
                     /* §3.2.15's ELEMENT CONVERSION — the brand test, which runs none of the page's code, so
@@ -6022,7 +6031,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                                               s->i + 1, idl_arg_iface_subject(m, ti));
                             return JS_STEP_ABRUPT;
                         }
-                        JS_SetPropertyUint32(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
+                        idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
                         continue;
                     }
                     /* `BlobPart` is `(BufferSource or Blob or USVString)`, and its rule is a BRAND test: a
@@ -6032,7 +6041,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                        one element type and it is a string, so that element ToStrings to "[object Blob]" rather
                        than crossing as an interface the declaration never named. */
                     if (t == IDL_SEQUENCE_BLOBPART && blob_is(s->dw.lvl.seq.value)) {
-                        JS_SetPropertyUint32(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
+                        idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
                         continue;
                     }
                     /* THE BUFFERSOURCE ARM IS SPLIT OUT FROM THE BLOB ARM BECAUSE §3.2.25 DOES NOT HAND BACK
@@ -6047,7 +6056,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                                                      /* §4.2 BufferSource carries neither §3.3 attribute */
                                                      false, false))
                             return JS_STEP_ABRUPT;
-                        JS_SetPropertyUint32(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
+                        idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
                         continue;
                     }
                     s->dw.lvl.seq_phase = 2;
@@ -6069,7 +6078,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                         JS_ThrowTypeError(ctx, "an element of argument %d is not a finite double", s->i + 1);
                         return JS_STEP_ABRUPT;
                     }
-                    JS_SetPropertyUint32(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_NewFloat64(ctx, d));
+                    idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_NewFloat64(ctx, d));
                     s->dw.lvl.seq_phase = 1;
                     continue;
                 }
@@ -6088,7 +6097,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     if (concolic_is(s->dw.lvl.seq.value)) {
                         JS_FreeValue(ctx, cb_result);
                         cb_result = JS_UNDEFINED;
-                        JS_SetPropertyUint32(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++,
+                        idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++,
                                              JS_DupValue(ctx, s->dw.lvl.seq.value));
                         s->dw.lvl.seq_phase = 1;
                         continue;
@@ -6097,7 +6106,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     cb_result = JS_UNDEFINED;
                     if (r > 0) return r;
                     if (r < 0) return JS_STEP_ABRUPT;
-                    JS_SetPropertyUint32(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_NewFloat64(ctx, d));
+                    idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_NewFloat64(ctx, d));
                     s->dw.lvl.seq_phase = 1;
                     continue;
                 }
@@ -6109,7 +6118,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     cb_result = JS_UNDEFINED;
                     if (r > 0) return r;
                     if (r < 0) return JS_STEP_ABRUPT;
-                    JS_SetPropertyUint32(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++,
+                    idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++,
                                          JS_NewUint32(ctx, (uint32_t)idl_integer_of(IDL_UNSIGNED_LONG, d)));
                     s->dw.lvl.seq_phase = 1;
                     continue;
@@ -6146,7 +6155,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                         JS_FreeValue(ctx, str);
                         return JS_STEP_ABRUPT;
                     }
-                    JS_SetPropertyUint32(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, str);
+                    idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, str);
                     s->dw.lvl.seq_phase = 1;
                 }
             }
@@ -6540,7 +6549,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         }
     placed:
         if (m->variadic) {
-            JS_SetPropertyUint32(ctx, s->conv, (uint32_t)s->i, s->vstage);
+            idl_list_put(ctx, s->conv, (uint32_t)s->i, s->vstage);
             s->vstage = JS_UNDEFINED;
         }
         /* THE UNION'S ARM IS PER POSITION — the same reason the store above is per position. Two
