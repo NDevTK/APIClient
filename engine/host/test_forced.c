@@ -1258,6 +1258,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_SHVALUE's record: a route the document pushes, traverses away from and back to. */
     { "https://x.test/api/shvalrec", "application/json", "{\"route\":\"/a\"}" },
+    /* HTML_LOCHASHPATH's record: a route the document pushes and a member it assigns to `location.hash`. */
+    { "https://x.test/api/lhprec", "application/json", "{\"route\":\"/a\",\"hash\":\"h\"}" },
     /* HTML_NAVDEST's record: a route the document pushes and a member it assigns to `location.hash`. */
     { "https://x.test/api/navdestrec", "application/json", "{\"route\":\"/a\",\"hash\":\"h\"}" },
     /* HTML_ISARRAYTYPE's record: a member whose example is an Object, which the document tests as a Boolean. */
@@ -3045,6 +3047,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lochashset.h"
 #include "fixture/shvalue.h"
 #include "fixture/navdest.h"
+#include "fixture/lochashpath.h"
 #include "fixture/pmident.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idbnamefork.h"
@@ -4081,6 +4084,7 @@ TF_DOCS[] = {
     { "lochashset", HTML_LOCHASHSET },
     { "shvalue", HTML_SHVALUE },
     { "navdest", HTML_NAVDEST },
+    { "lochashpath", HTML_LOCHASHPATH },
     { "pmident", HTML_PMIDENT },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
@@ -33303,6 +33307,30 @@ TF_UNIT void probes_navdest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `lochashpath` document (fixture/lochashpath.h): §7.2.4's hash setter keeps the members of
+   this Document's address its bytes decide, so the pathname after a hash write over a reply's value has one arm,
+   and after a pushed route a literal hash write keeps the pathname forking over the route. */
+TF_UNIT void probes_lochashpath(const char *js, Probe *tab, int *n) {
+    const char *p_why = NULL, *b_why = NULL; int p_tt = 1, b_tt = 1;
+    fold_row(&p_tt, &p_why, !!strstr(js, "\"/api/lhpsame"),
+             "NOT REACHED: there is no /api/lhpsame record, so the pathname read after the hash write never "
+             "answered Chrome's `lhpsame`");
+    fold_row(&p_tt, &p_why, !strstr(js, "\"/api/lhpother"),
+             "there is an /api/lhpother record: after `location.hash = x` the pathname forked over the hash, "
+             "a world in which the hash setter moved the path");
+    fold_row(&b_tt, &b_why, !!strstr(js, "\"/api/lhpbase\"") || !!strstr(js, "\"/api/lhpbase?"),
+             "NOT REACHED: there is no /api/lhpbase record, so the pathname read after the pushed route and the "
+             "literal hash write never answered Chrome's `lhpbase`");
+    fold_row(&b_tt, &b_why, !!strstr(js, "\"/api/lhpbaseother"),
+             "there is no /api/lhpbaseother record: the literal hash write installed its destination as bytes, "
+             "so the pathname stopped forking over the pushed route");
+    const Probe rows[] = {
+        { "lochashpath", p_tt, "/api/lhpsame", SESS_EXPLORE, p_why },
+        { "lochashpath", b_tt, "/api/lhpbase", SESS_EXPLORE, b_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `seqenumrec` document (fixture/seqenumrec.h): §3.2.21's sequence<KeyUsage> over a reply member
    builds the list importKey normalizes, with Chrome's answer on the observed run's record (the reply's own
    worlds fork the list's length and elements, so other records carry other usages). */
@@ -39904,6 +39932,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_lochashset);
     PROBES_DOC(probes_shvalue);
     PROBES_DOC(probes_navdest);
+    PROBES_DOC(probes_lochashpath);
     PROBES_DOC(probes_pmident);
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_idbnamefork);
