@@ -1581,6 +1581,9 @@ static void wpt_spawn_child(const char *name, const char *url, const char *origi
    is a new process for the reason a cross-origin child is (SECURITY.md keys an instance on `(browsing context
    group, origin)`). An arm forked while the rendezvous was out asks again under the same document name, and
    wpt_spawn_child serves it from the process already provisioned. */
+/* Field `id` of a split provision record (navigable_notice.h): the operation name is f[0]. */
+#define WPT_PROVISION(id) f[1 + NAVIGABLE_PROVISION_##id]
+
 static void wpt_provision(JSContext *ctx, uint32_t id, const char *op, size_t n)
 {
     char *line = strndup(op, n), *f[1 + NAVIGABLE_PROVISION_N], *q;
@@ -1809,9 +1812,8 @@ static char *wpt_create_text(char *const *f, int field)
     return out;
 }
 
-/* Field `id` of a split create or provision record (navigable_notice.h): the operation name is f[0]. */
+/* Field `id` of a split create record (navigable_notice.h): the operation name is f[0]. */
 #define WPT_CREATE(id) f[1 + NAVIGABLE_CREATE_##id]
-#define WPT_PROVISION(id) f[1 + NAVIGABLE_PROVISION_##id]
 
 static void wpt_route_notice(JSContext *ctx, char *line, const char *from_origin)
 {
