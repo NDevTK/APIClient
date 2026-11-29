@@ -22,8 +22,8 @@
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* The user-interface event types a page user causes by acting on a node. A click is stated as itself, because it
-   is one event dispatched along its target's path (solver/engine.c's engine_act_click_call) and a live verifier
-   performs it as the browser's trusted input; a drop is the person dropping a file (HTML §6.11.5); every other
+   is a person's click at its target, the trusted input events a browser fires (core/input/mouse_event_manager.h),
+   which a live verifier performs as the browser's own input; a drop is the person dropping a file (HTML §6.11.5); every other
    listed type is dispatched. */
 static const char *const ACT_TYPES[] = {
     "click", "dblclick", "auxclick", "contextmenu", "mousedown", "mouseup", "mouseover", "mouseout",

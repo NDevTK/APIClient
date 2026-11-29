@@ -32,8 +32,8 @@ bool pointer_event_is_value(JSContext *ctx, JSValueConst v);
  * event and step 9 dispatches it, and the caller is the dispatch. `view` is step 7's ("target's node document's
  * Window object, if any, and null otherwise"), so JS_NULL is a POSITIVE answer and not an unknown. `not_trusted`
  * is the algorithm's optional flag: HTML §6.5 "Activation behavior of elements"' `click()` sets it (its step 4,
- * "with the not trusted flag set"), and §8.1.8.3's "firing a click event", which a person's click on a
- * listener's target is (solver/engine.c's listener act), does not.
+ * "with the not trusted flag set"). A person's click is not this algorithm: it is a pointing device's events
+ * (pointer_event_new_trusted, core/input/mouse_event_manager.c).
  *
  * IT LIVES HERE AND NOT IN mouse_event.c BECAUSE STEP 1 NAMES THIS INTERFACE — "Let event be the result of
  * creating an event using PointerEvent". It was a MouseEvent for as long as this engine had no PointerEvent,
@@ -54,5 +54,11 @@ bool pointer_event_is_value(JSContext *ctx, JSValueConst v);
  * most worth checking, and this one's spec half was exactly right while its browser half had never been run.
  * Returns a new owned PointerEvent, or JS_EXCEPTION with the throw live. */
 JSValue pointer_event_new_synthetic(JSContext *ctx, const char *type, JSValueConst view, bool not_trusted);
+
+/* Pointer Events' fire a pointer event for an event a pointing device generated: a PointerEvent named `type`
+   whose attributes are `init`, a converted PointerEventInit (idl_slots_new) the device's state filled, with
+   isTrusted true. core/input/mouse_event_manager.c is the caller. A new owned event, or JS_EXCEPTION with the
+   throw live. */
+JSValue pointer_event_new_trusted(JSContext *ctx, const char *type, JSValueConst init);
 
 #endif

@@ -61,6 +61,7 @@
 #include "core/events/ui_event.h"
 #include "core/events/mouse_event.h"
 #include "core/events/pointer_event.h"
+#include "core/input/mouse_event_manager.h"
 #include "core/events/wheel_event.h"
 #include "core/events/drag_event.h"
 #include "core/events/keyboard_event.h"
@@ -1113,6 +1114,8 @@ static void event_declare_subclasses(JSContext *ctx)
     drag_event_init(ctx);
     keyboard_event_init(ctx);
     focus_event_init(ctx);
+    /* A person's click mints PointerEvents and MouseEvents, so it declares after both interfaces. */
+    mouse_event_manager_init(ctx);
 }
 
 /* REVERSE DECLARATION ORDER, which is the rule core/platform.c's release column runs by and is the rule here
@@ -1123,6 +1126,7 @@ static void event_declare_subclasses(JSContext *ctx)
    one it needs, decided by a rule instead of by two authors happening to agree. */
 static void event_free_subclasses(JSRuntime *rt)
 {
+    mouse_event_manager_free();
     focus_event_free(rt);
     keyboard_event_free(rt);
     drag_event_free(rt);

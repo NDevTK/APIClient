@@ -6,8 +6,7 @@
 #include "core/html/input_value.h"      /* the person typing into a text control, a drive's typing act */
 #include "core/clipboard/data_transfer.h"   /* a drop act's drag data store */
 #include "core/events/drag_event.h"        /* a drop act's DragEvent */
-#include "core/events/event_target.h"      /* a click act's dispatch */
-#include "core/events/pointer_event.h"     /* a click act's PointerEvent */
+#include "core/input/mouse_event_manager.h"   /* a click act: a person's click at the listener's target */
 #include "core/file/file_system.h"         /* a drop act's user file */
 #include "core/dom/user_scroll.h"           /* a scroll act's task */
 #include "core/intersection_observer/intersection_observer.h"   /* a scroll act's target */
@@ -8725,35 +8724,23 @@ static JSValue engine_attacker_drop_event(JSContext *ctx, uint64_t hash, int pos
     return ev;
 }
 
-/* A person's click on the target of the click listener `fn`: HTML §8.1.8.3 Event firing's "firing a click event"
-   there, a trusted PointerEvent dispatched along its path (DOM §2.9 Dispatching events), so every click listener
-   on the path runs in capture, target and bubble order and the target's activation behaviour after them.
-   Named residual. Not covered: the press and release a pointing device performs around the click, and the click
-   a mouse fires (pointerType "mouse", pointerId 1, detail 1 in Chrome 155, where this synthetic one carries "",
-   -1 and 0); and every act other than a click, which still calls its one listener with unknowns. Next diff builds:
-   the press as Pointer Events' handle native mouse down (pointerdown, mousedown, then the focusing steps on a
-   click focusable target unless mousedown was canceled) and, at a later task boundary, the release as handle
-   native mouse up and click, the order Chrome 155 fires; then the other acts as their events dispatched at their
-   targets, keyed by target and type. Absence shows as: a click listener that reads what a pointerdown or focus
-   listener set, or the click's detail, reaching the value no person's click gives it. */
+/* A person's click on the target of the click listener `fn`: the trusted pointer and mouse events a click fires
+   there and the click's activation behaviour (core/input/mouse_event_manager.h), run as this flow's call, so every
+   listener on the path runs in capture, target and bubble order. */
 static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
     JSContext *realm = JS_GetFunctionRealm(ctx, fn);   /* the listener's document, where its act was read */
-    JSValue view, target = listener_act_target(realm, fn, &view), ev, dispatcher, *base;
-    JSValueConst argv[3];
+    JSValue view, target = listener_act_target(realm, fn, &view), click, *base;
+    JSValueConst argv[2];
 
     DCHECK(JS_IsObject(target),
            "a click act's listener is held by no node of the world its call is built in — the act was read from "
            "that world's registrations");
-    ev = pointer_event_new_synthetic(realm, "click", view, false);
-    CHECK(!JS_IsException(ev), "engine: OOM building a person's click");
-    dispatcher = event_target_dispatcher_new(realm);
+    click = mouse_event_manager_click_new(realm);
     argv[0] = target;
-    argv[1] = ev;
-    argv[2] = JS_UNDEFINED;   /* §2.9's targetOverride: none */
-    base = JS_FlowNewCall(ctx, dispatcher, JS_UNDEFINED, 3, argv, false);
-    CHECK(base != NULL, "engine: a click act's dispatch frame could not be allocated");
-    JS_FreeValue(ctx, dispatcher);
-    JS_FreeValue(ctx, ev);
+    argv[1] = view;
+    base = JS_FlowNewCall(ctx, click, JS_UNDEFINED, 2, argv, false);
+    CHECK(base != NULL, "engine: a click act's call frame could not be allocated");
+    JS_FreeValue(ctx, click);
     JS_FreeValue(ctx, target);
     JS_FreeValue(ctx, view);
     return base;
@@ -9425,8 +9412,8 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
  * itself, are offered like the first. The act's arm is a drive of the listener (engine_drive_mint) standing at the
  * listener's code site, so the arms of every boundary share one service count there and the frontier orders them;
  * the other arm keeps this flow's work. Returns the step unit of what was done, STEP_UNIT_NONE when every act was
- * asked. A click is dispatched along its path (engine_act_click_call) and asked once per target, whichever of its
- * click listeners the walk meets first; every other act calls its one listener and is asked per listener.
+ * asked. A click is a person's click at its target (engine_act_click_call) and asked once per target, whichever
+ * of its click listeners the walk meets first; every other act calls its one listener and is asked per listener.
  * The walk rests in stints of REST_UNIT_DOM_NODES nodes (STEP_UNIT_LISTENER_ACT_RESTED), resumed by flow_step first;
  * it is the scheduler's search and retires no work on the flow's clock (core/events/listener_act.h).
  * Named residual. Not covered: the walk re-reads the whole document at every ask. Next diff builds: an index of

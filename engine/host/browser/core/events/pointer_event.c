@@ -580,6 +580,20 @@ JSValue pointer_event_new_synthetic(JSContext *ctx, const char *type, JSValueCon
     return ev;
 }
 
+JSValue pointer_event_new_trusted(JSContext *ctx, const char *type, JSValueConst init)
+{
+    JSValue t, ev;
+
+    DCHECK(g_ready && type != NULL && *type && JS_IsObject(init),
+           "a pointing device's PointerEvent was built before the interface was declared, with no name, or with "
+           "no converted dictionary");
+    t = JS_NewString(ctx, type);
+    if (JS_IsException(t)) return t;
+    ev = pointer_event_new_derived(ctx, pointer_event_proto(ctx), t, init, /*trusted*/ true);
+    JS_FreeValue(ctx, t);
+    return ev;
+}
+
 /* ---- the attributes -------------------------------------------------------------------------------------- */
 
 static JSValue js_pe_get(JSContext *ctx, JSValueConst this_val, int magic)
