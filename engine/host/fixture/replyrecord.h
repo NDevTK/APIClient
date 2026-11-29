@@ -7,8 +7,8 @@
    re-makes the script's park at its slot under the policy its path had there. `replycsp`: the same shape with a
    `<meta http-equiv=Content-Security-Policy>` (HTML §4.2.5.3) whose `script-src 'unsafe-inline'` would block the
    head script had it been delivered first, so a rebuild that saw the boot flow's meta policy at the script's
-   fetch loses the script. Four of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK,
-   which test_forced.c defines before including this file. */
+   fetch loses the script. Each is one of test_forced.c's exploring documents (TF_DOCS) and ends with
+   TF_CANVAS_INK, which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_REPLYRECORD_H
 #define ENGINE_HOST_FIXTURE_REPLYRECORD_H
 #ifndef TF_CANVAS_INK
@@ -82,6 +82,28 @@ static const char HTML_REPLYTIMER[] =
     "  var rtB = 0; for (var rtJ = 0; rtJ < 200000; rtJ++) rtB += rtJ & 1;"
     "  fetch('/api/rr-tm-busy?n=' + rtB);"
     "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `replywake`: /api/rr-wk-x is asked, a loop runs the reply clock past its due point, and a synchronous XHR
+   (XHR §3.5.6 send() with the synchronous flag) blocks the script inside the step that ran the loop's end, so the
+   step returns host-owed waiting on both. test_forced.c's provider answers the send at once and /api/rr-wk-x only
+   once /api/rr-wk-a-done has been asked, which the script does after the send returns: the recorded path is woken
+   by one record and takes the other at a later boundary. /api/rr-wk-x's callback forks on location.hash and both
+   arms wait on /api/rr-wk-owed, which is sold as replytimer's is, so a rebuilt member replays the wait. */
+static const char HTML_REPLYWAKE[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var rrWake = 1, rwP = '/api/rr-wk-';"
+    "fetch(rwP + 'x').then(function () {"
+    "  var s = location.hash === '#s' ? 'true' : 'false';"
+    "  fetch(rwP + 'owed').then(function (r) { fetch(rwP + 'done?s=' + s + '&st=' + r.status); });"
+    "});"
+    "var rwN = 0; for (var rwI = 0; rwI < 1000000; rwI++) rwN += rwI & 1;"
+    "var rwS = new XMLHttpRequest(); rwS.open('GET', '/data/rwk.txt', false); rwS.send();"
+    "for (var rwJ = 0; rwJ < 2000; rwJ++) rwN += rwJ & 1;"
+    "fetch(rwP + 'a-done?n=' + rwN + '&st=' + rwS.status);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
