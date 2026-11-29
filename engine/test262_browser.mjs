@@ -121,7 +121,7 @@ function runOne(text) {
         if (l.startsWith("@LOG ") && /"(@@T262:END|Test262:Async[A-Za-z]*)/.test(l)) ended = true;
         /* The verdict's census: the first after the end marker, or the first that stands a page error, which
            decides a negative test and fails any other whether or not the marker would ever be logged. */
-        if (l.startsWith("@RESULT ") && result === null && (ended || JSON.parse(l.slice(8)).pageErrors.length))
+        if (l.startsWith("@RESULT ") && result === null && (ended || ownErrors(JSON.parse(l.slice(8))).length))
           { result = l; child.kill("SIGTERM"); }
         if (l.startsWith("@")) continue;
         if (verb === null) err += l + "\n";
@@ -135,6 +135,16 @@ function runOne(text) {
     child.on("close", (code, signal) => resolve({ code, signal, lines: held ? [...lines, held] : lines, err, refused,
                                                   result }));
   });
+}
+
+/* The page's own errors: `pageErrors` less the messages only a forced arm raised (`pageErrorsExplored`, which
+   result.c composes orthogonally to standing, so such a message is in both). A forced arm runs the file on
+   values its own run never held, so its throw is evidence about exploration and no part of the file's oracle. */
+function ownErrors(res) {
+  for (const k of ["pageErrors", "pageErrorsExplored"])
+    if (!Array.isArray(res[k])) throw new Error(`the engine's @RESULT carries no \`${k}\` array, which this runner reads`);
+  const explored = new Set(res.pageErrorsExplored);
+  return res.pageErrors.filter((e) => !explored.has(e));
 }
 
 function verdict(r, m) {
@@ -153,7 +163,7 @@ function verdict(r, m) {
   const res = JSON.parse(resLine.slice(8));
   for (const k of ["pageErrors", "pageErrorsExplored", "_switches", "_flows"])
     if (!(k in res)) throw new Error(`the engine's @RESULT carries no \`${k}\`, which this runner reads`);
-  const errs = res.pageErrors, explored = res.pageErrorsExplored;
+  const errs = ownErrors(res), explored = res.pageErrorsExplored;
   const engaged = { switches: res._switches, flows: res._flows, explored: explored.length };
   if (m.negative) {
     const hit = errs.some((e) => e.startsWith(m.negative.type + ":") || e.startsWith(m.negative.type + " "));
