@@ -6982,6 +6982,10 @@ int64_t engine_clock_coord(void) {
     const Flow *f = flow_running();
 
     if (f == NULL) return 0;
+    DCHECKF(g_in_step == 0 || f->pc.reask_slot == 0,
+            "the clock of an arm owing its re-ask at path work %lld was read while its clone re-dispatches what "
+            "precedes the question — that work is no work of its path, so a replay reads no clock there",
+            (long long)f->pc.reask_path);
     return f->pc.path_work + (g_in_step > 0 ? engine_step_ran() : 0);
 }
 /* What the open step has retired under a page frame, its compile and frameless work left out: the stand's clock,
@@ -7059,11 +7063,12 @@ static void engine_stand_rest(JSContext *ctx) {
 static int g_fork_stood;
 /* The running member's counters at the forking decision whose assembly comes next (FlowPathCounters' re-ask
    fields): raised by engine_stand_at_decision, taken and lowered by engine_sibling_assemble. */
-static struct { int armed; int64_t slot, path, framed, share; } g_fork_ask;
+static struct { int armed; int64_t slot, path, framed, share, agent; } g_fork_ask;
 
 /* `f`, an arm whose clone resumed in front of the question its fork asked, consults a slot at or below that question's:
    what it re-dispatched on the way is no work of its path, so it takes its parent's counters at the ask, the place
-   a replay consuming the slot stands. Its re-ask (the decision cursor reaching `reask_slot`) ends the debt. */
+   a replay consuming the slot stands, and its running agent's charge there, settled (engine_work_bank charges the
+   agent only what it takes past the bank). Its re-ask (the decision cursor reaching `reask_slot`) ends the debt. */
 static void engine_arm_reask(Flow *f) {
     DCHECKF(decide_cursor() <= f->pc.reask_slot,
             "an arm consulted slot %d before re-asking the question its fork asked at slot %lld — its clone "
@@ -7075,6 +7080,11 @@ static void engine_arm_reask(Flow *f) {
             "an arm re-asking at path work %lld (framed %lld) re-dispatched %lld units (framed %lld) — more than "
             "its parent's whole path at the ask", (long long)f->pc.reask_path, (long long)f->pc.reask_framed,
             (long long)engine_step_ran(), (long long)engine_step_framed());
+    DCHECKF((uint64_t)f->pc.reask_agent >= JS_FlowPeekRetiredWork(),
+            "an arm re-asking with its agent charged %lld at the ask holds %llu units retired and not banked — more "
+            "than its agent's whole charge there", (long long)f->pc.reask_agent,
+            (unsigned long long)JS_FlowPeekRetiredWork());
+    flow_agent_running(f)->work = (uint64_t)f->pc.reask_agent - JS_FlowPeekRetiredWork();
     JS_FlowBirthShareLoad((uint32_t)f->pc.reask_share);
     JS_FlowStandArm(f->pc.stand_next - f->pc.reask_framed);
     if (decide_cursor() == f->pc.reask_slot) f->pc.reask_slot = 0;
@@ -7094,6 +7104,7 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
         g_fork_ask.path = f->pc.path_work + engine_step_ran();
         g_fork_ask.framed = f->pc.framed_work + engine_step_framed();
         g_fork_ask.share = JS_FlowBirthShareRead();
+        g_fork_ask.agent = (int64_t)(flow_agent_running(f)->work + JS_FlowPeekRetiredWork());
     } else if (f->pc.reask_slot != 0) {
         engine_arm_reask(f);
     }
@@ -7490,6 +7501,7 @@ static void engine_fork_finalize(JSContext *ctx, JSValue *clone) {
     sib->pc.framed_work = sib->pc.reask_framed = ask.framed;
     sib->pc.birth_share = sib->pc.reask_share = ask.share;
     sib->pc.reask_slot = ask.slot;
+    sib->pc.reask_agent = ask.agent;
     sib->born_work = sib->pc.path_work;
 }
 
@@ -11103,10 +11115,9 @@ static void engine_work_bank(JSContext *ctx, uint64_t units) {
             "dispatch, so this is a count that stopped being one", (unsigned long long)units,
             (long long)g_service_work);
     g_service_work += (int64_t)units;
-    DCHECKF(flow_running()->pc.reask_slot == 0 || engine_clock_coord() == flow_running()->pc.reask_path,
-            "an arm banked work at coordinate %lld before re-asking its fork's question at %lld — what its clone "
-            "re-dispatches is no work of its path, so nothing reads its clock there",
-            (long long)engine_clock_coord(), (long long)flow_running()->pc.reask_path);
+    /* What an arm's clone re-dispatches before its re-ask is the instance's work and no work of its path: its clock
+       and its agent's charge stand at the ask, where engine_arm_reask places them. */
+    if (flow_running()->pc.reask_slot != 0) return;
     event_loop_work_reach(ctx, engine_clock_coord());
     /* …and the selected agent's charge, which flow_select_agent compares between the flow's agents. */
     flow_agent_running(flow_running())->work += units;

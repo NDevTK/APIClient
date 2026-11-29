@@ -183,9 +183,10 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    re-dispatches what precedes it, so the arm is placed on its path where it asks that question again.
    reask_slot: one past the decision slot the arm re-asks (the decision cursor there), 0 for a member owing none.
    reask_path, reask_framed, reask_share: its parent's path work, framed work and birth share at the fork's ask.
-   A replay asks no question twice, so a path it re-executes holds 0 in all four. */
+   reask_agent: its parent's running agent's work there, with what it had retired and not banked.
+   A replay asks no question twice, so a path it re-executes holds 0 in all five. */
 #define FLOW_REASK_COUNTERS(X) X(int64_t, reask_slot) X(int64_t, reask_path) X(int64_t, reask_framed) \
-    X(int64_t, reask_share)
+    X(int64_t, reask_share) X(int64_t, reask_agent)
 /* The counters a path carries, each a function of the path, so a replay reaches each value where its recording
    did: inherited whole at a fork and at an arrival on a snapshot, and written whole by cold.c's 'k' record.
    path_work: the work retired on the path since the baseline, charged with every step (flow_age_running).
