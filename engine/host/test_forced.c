@@ -3027,6 +3027,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/poisonro.h"
 #include "fixture/intlcfg.h"
 #include "fixture/arrivalexit.h"
+#include "fixture/tokenset.h"
 #include "fixture/arrlenrec.h"
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
@@ -4052,6 +4053,7 @@ TF_DOCS[] = {
     { "poisonro", HTML_POISONRO },
     { "intlcfg", HTML_INTLCFG },
     { "arrivalexit", HTML_ARRIVALEXIT },
+    { "tokenset", HTML_TOKENSET },
     { "arrlenrec", HTML_ARRLENREC },
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
@@ -32795,6 +32797,22 @@ TF_UNIT void probes_arrivalexit(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `tokenset` document (fixture/tokenset.h): on the observed run each classList answers from its
+   own set, so the second contains() is not decided by the first's answer. */
+TF_UNIT void probes_tokenset(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/tokenset", "derived", "\"name\":\"v\""),
+             "NOT REACHED: no derived /api/tokenset record, so the document aborted first (a contains() "
+             "derivation's identity over one token that omits this's token set names two answers alike)");
+    fold_row(&tt, &why,
+             emitted_record_graded_has(js, "/api/tokenset", "derived", "\"validValues\":[\"Ab\"]"),
+             "the observed run did not answer `Ab`: the set {1} holds Date.now()'s first digit and {z} does not");
+    const Probe rows[] = {
+        { "tokenset", tt, "/api/tokenset", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `intlcfg` document (fixture/intlcfg.h): on the observed run each DateTimeFormat's parts are
    its own, so the second list's length question is not decided by the first's answer. The observed run's record
    is the one at provenance `derived`; the forced arm of `!a && b` sends ok=0 at `forced`. */
@@ -39455,6 +39473,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_poisonro);
     PROBES_DOC(probes_intlcfg);
     PROBES_DOC(probes_arrivalexit);
+    PROBES_DOC(probes_tokenset);
     PROBES_DOC(probes_arrlenrec);
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
