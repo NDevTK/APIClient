@@ -23204,8 +23204,9 @@ TF_UNIT void probes_envarm(const char *js, Probe *tab, int *n) {
 }
 
 /* The forks the result document's `_forkAt` census counts under predicate rows whose key holds `a` and, where
-   `b` is not NULL, `b`; -1 when the document carries no census. A key is the predicate's identity. */
-static long tf_fork_rows(const char *js, const char *a, const char *b) {
+   `b` is not NULL, `b` (`at_end`: whose key ends with `a`, b NULL); -1 when the document carries no census. A key
+   is the predicate's identity. */
+static long tf_fork_walk(const char *js, const char *a, const char *b, int at_end) {
     const char *p = strstr(js, "\"_forkAt\":{");
     long sum = 0;
 
@@ -23218,8 +23219,9 @@ static long tf_fork_rows(const char *js, const char *a, const char *b) {
 
         while (*p != '"') p += *p == '\\' ? 2 : 1;
         kn = (size_t)(p - k);
-        hit = kn >= strlen(a) && memmem(k, kn, a, strlen(a)) != NULL &&
-              (b == NULL || memmem(k, kn, b, strlen(b)) != NULL);
+        hit = at_end ? kn >= strlen(a) && memcmp(k + kn - strlen(a), a, strlen(a)) == 0
+                     : kn >= strlen(a) && memmem(k, kn, a, strlen(a)) != NULL &&
+                           (b == NULL || memmem(k, kn, b, strlen(b)) != NULL);
         DCHECK(p[1] == ':', "a `_forkAt` member is not a key and a count");
         e = p + 2;
         if (hit) sum += strtol(e, NULL, 10);
@@ -23228,6 +23230,12 @@ static long tf_fork_rows(const char *js, const char *a, const char *b) {
     }
     return sum;
 }
+
+static long tf_fork_rows(const char *js, const char *a, const char *b) { return tf_fork_walk(js, a, b, 0); }
+
+/* The page's own forks under rows whose key ends with `a`: an operand spelled last, such as an arrival's entry,
+   which a longer ordinal would otherwise match; a driven orphan's row ends with DECIDE_FORK_ORPHAN_FIELD. */
+static long tf_fork_rows_ending(const char *js, const char *a) { return tf_fork_walk(js, a, NULL, 1); }
 
 /* The rows of the `envtypes` document (fixture/envtypes.h). The equality and typeof tests name a type the
    environment value's declaration excludes, so each has one arm; the ordering and the search keep both. */
@@ -23365,15 +23373,13 @@ TF_UNIT void probes_framerace(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `waitclock` document (fixture/waitclock.h). The waiting arm of a refused request has taken
-   two replies when its timer and its frame stand ahead of the clock, so a race there would be keyed on arrival
-   number 3; the request in flight beside the refusal is issued after a third reply, so its race is keyed on
-   number 4. A driven orphan of this document can reach arrival 3 in a world of its own, so the waiting arm's row
-   reads the page's own forks: the rows over that key less the ones the census files as an orphan drive's
-   (DECIDE_FORK_ORPHAN_FIELD). */
+/* The rows of the `waitclock` document (fixture/waitclock.h). The page pushes the POST, the two ticks, the
+   waiting report and the request beside the refusal as register entries 1 to 5, so a race in the waiting arm,
+   where only the refused POST is on the register, would be keyed on entry 1's arrival, and the race beside the
+   refusal is keyed on entry 5's. Each row reads the page's own forks (tf_fork_rows_ending). */
 TF_UNIT void probes_waitclock(const char *js, Probe *tab, int *n) {
-    static const char WAITING_ARRIVAL[] = "the arrival of the replies in flight, number 3";
-    static const char MIXED_ARRIVAL[] = "the arrival of the replies in flight, number 4";
+    static const char WAITING_ARRIVAL[] = "the arrival of the replies in flight, entry 1";
+    static const char MIXED_ARRIVAL[] = "the arrival of the replies in flight, entry 5";
     const char *ran_why = NULL; int ran_tt = 1;
     const char *fork_why = NULL; int fork_tt = 1;
     const char *mixed_why = NULL; int mixed_tt = 1;
@@ -23392,10 +23398,9 @@ TF_UNIT void probes_waitclock(const char *js, Probe *tab, int *n) {
              "Timers and HTML §8.1.7.3 Processing model make neither wait on the network, and no reply is coming");
     fold_row(&ran_tt, &ran_why, ran == param_undriven_count(js, "/api/wclkwaiting", "v", NULL),
              "/api/wclkwaiting recorded a value from an arm whose POST had settled, or an order of other parts");
-    fold_row(&fork_tt, &fork_why, tf_fork_rows(js, WAITING_ARRIVAL, NULL) >= 0,
+    fold_row(&fork_tt, &fork_why, tf_fork_rows_ending(js, WAITING_ARRIVAL) >= 0,
              "the result document carries no `_forkAt` census");
-    fold_row(&fork_tt, &fork_why,
-             tf_fork_rows(js, WAITING_ARRIVAL, NULL) - tf_fork_rows(js, WAITING_ARRIVAL, DECIDE_FORK_ORPHAN_FIELD) == 0,
+    fold_row(&fork_tt, &fork_why, tf_fork_rows_ending(js, WAITING_ARRIVAL) == 0,
              "a deadline in the waiting arm of a refused request forked against the arrival of a reply while "
              "nothing was in flight: the refused record is not a reply in flight, so the arm where the arrival "
              "comes first parks for good on an event that cannot happen");
@@ -23404,9 +23409,9 @@ TF_UNIT void probes_waitclock(const char *js, Probe *tab, int *n) {
              "the reply in a register that also holds a refused record (`reply-timer` and `timer-reply`)");
     fold_row(&mixed_tt, &mixed_why, m_rt + m_tr == param_undriven_count(js, "/api/wclkmixed", "v", NULL),
              "/api/wclkmixed recorded an order that is neither, or a POST that had settled");
-    fold_row(&mixed_tt, &mixed_why, tf_fork_rows(js, MIXED_ARRIVAL, NULL) > 0,
-             "the fork census holds no row over the fourth arrival: the race beside the refusal was not asked "
-             "of the reply's unknown arrival");
+    fold_row(&mixed_tt, &mixed_why, tf_fork_rows_ending(js, MIXED_ARRIVAL) > 0,
+             "the fork census holds no row over entry 5's arrival: the race beside the refusal was not asked of "
+             "the reply's unknown arrival");
     const Probe rows[] = {
         { "waiting-arm-deadlines-run", ran_tt, "/api/wclkwaiting", SESS_EXPLORE, ran_why },
         { "waiting-arm-no-arrival-fork", fork_tt, "/api/wclkwaiting", SESS_EXPLORE, fork_why,
