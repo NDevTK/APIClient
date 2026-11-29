@@ -247,11 +247,9 @@ void event_loop_free(JSRuntime *rt)
 
 /* THE CLOCK IS THE BASE PLUS THE WORK RETIRED SINCE THE BASE — see event_loop.h for why it is stored as two
    fields and computed here rather than folded as it arrives.
-   THE ZERO CASE RETURNS THE BASE ITSELF AND NOT A SUM EQUAL TO IT, and that is a correctness requirement
-   rather than an economy. Over an UNKNOWN base, `M + 0` is a fresh derivation whose identity is not `M`'s, so
-   event_loop_set_last_render's `el_identical(when, now)` — which §8.1.7.3's in-parallel list step 2 makes an
-   equality and not a comparison, because a comparison over an unknown is a fork — would fail on the very path
-   that made the base unknown. Adding nothing must therefore BE nothing, not an addition of zero. */
+   The zero case returns the base itself and not a sum equal to it: over an unknown base, `M + 0` is a fresh
+   derivation whose identity is not `M`'s, so a moment the clock was moved to would read back as a different
+   value, and an order asked over it would fork where the two are one moment. Adding nothing must be nothing. */
 JSValue event_loop_now(JSContext *ctx)
 {
     JSValue base, elapsed, sum;
@@ -805,21 +803,15 @@ void event_loop_reach(JSContext *ctx, JSValueConst when, JSValueConst due)
 
 JSValue event_loop_last_render(JSContext *ctx) { return el_get(ctx, g_atom_render); }
 
-void event_loop_set_last_render(JSContext *ctx, JSValueConst when)
+void event_loop_set_last_render(JSContext *ctx)
 {
     /* THE CLOCK'S VALUE, not the base field — §8.1.7.3 Processing model's in-parallel list step 2 says "Set
        eventLoop's last render opportunity time to the unsafe shared current time", and the unsafe shared
        current time in this engine is what event_loop_now answers, work included. */
     JSValue now = event_loop_now(ctx);
 
-    DCHECK(el_identical(ctx, when, now),
-           "§8.1.7.1 Definitions' last render opportunity time was set to a moment the clock does not stand "
-           "at — §8.1.7.3 Processing model's in-parallel loop says \"Set eventLoop's last render opportunity "
-           "time to THE UNSAFE SHARED CURRENT TIME\", which in this engine is this clock, so the two are ONE "
-           "moment and not two that happen to compare; the `when <= now` that stood here admitted a state no "
-           "caller can produce and could not be evaluated at all once a moment may be unknown");
+    el_set(ctx, g_atom_render, now);
     JS_FreeValue(ctx, now);
-    el_set(ctx, g_atom_render, when);
     el_num_set(ctx, g_atom_frames, el_num_get(ctx, g_atom_frames) + 1);
 }
 

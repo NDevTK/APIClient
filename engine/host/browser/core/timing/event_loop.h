@@ -353,14 +353,11 @@ void event_loop_reach(JSContext *ctx, JSValueConst when, JSValueConst due);
 
 /* §8.1.7.1's LAST RENDER OPPORTUNITY TIME — the moment the rendering task source last became due. OWNED. */
 JSValue event_loop_last_render(JSContext *ctx);
-/* The setter asserts the moment IS the one the clock now stands at, which is stronger than the `when <= now`
-   that stood here and — unlike it — is decidable over an unknown. It is also what §8.1.7.3 Processing model
-   says in its own words: the in-parallel loop's step 2 is "Set eventLoop's last render opportunity time to
-   the unsafe shared current time", and the unsafe shared current time in this engine IS this clock. So
-   equality is the truth and `<=` was admitting a state no caller can produce; an inequality over two unknowns
-   can only be answered by forking, and an invariant that forks is an invariant that manufactures the world in
-   which it holds. */
-void event_loop_set_last_render(JSContext *ctx, JSValueConst when);
+/* HTML §8.1.7.3 Processing model's in-parallel list step 2, "Set eventLoop's last render opportunity time to the
+   unsafe shared current time": the clock as the wait before it left it (event_loop_reach), which is the frame's
+   moment where the wait moved the clock there and the later moment the clock stands at where the asks since the
+   frame was computed had already carried it past. Counts the opportunity. */
+void event_loop_set_last_render(JSContext *ctx);
 /* How many times the setter above has run on this timeline: the rendering opportunities taken, per flow. */
 double event_loop_render_opportunities(JSContext *ctx);
 

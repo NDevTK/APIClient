@@ -1568,7 +1568,7 @@ int rendering_run_opportunity(JSContext *ctx, bool due_only)
        (JS_UNDEFINED is "no other source is due", which the `-1` sentinel used to say). The asks above are path
        work and can carry the clock to `next` themselves (event_loop_reach). */
     event_loop_reach(ctx, next, JS_UNDEFINED);
-    event_loop_set_last_render(ctx, next);           /* step 2 */
+    event_loop_set_last_render(ctx);                 /* step 2 */
     JS_FreeValue(ctx, next);
     JS_FreeValue(ctx, now);
 
