@@ -51620,7 +51620,7 @@ typedef struct {
     uint32_t n, cap, *work, n_work;
     bool closing;   /* the second walk: a child of a named node is named */
 } FGSettle;
-static FGSettle *g_fg_settle;
+JS_STATIC_ACTIVATION static FGSettle *g_fg_settle;   /* the settle in flight; JS_FlowGraphSettle sets and clears it */
 
 static bool fg_settle_reaches(const FGSettle *st, JSGCObjectHeader *gp)
 {
@@ -52470,8 +52470,9 @@ static void *fg_rrec(FGReader *r, uint8_t kind)
     return NULL;
 }
 
-/* A machine's declared fields (fg_step_write), read in the same order into the state's byte copy. */
-static FGReader *g_fg_reader;
+/* A machine's declared fields (fg_step_write), read in the same order into the state's byte copy, from the reader
+   the read sets and restores around its visit. */
+JS_STATIC_ACTIVATION static FGReader *g_fg_reader;
 static const JSStepVisit fg_step_read;
 static void fg_mr_val(JSContext *ctx, JSValue *slot) { (void)ctx; *slot = fg_rvalue(g_fg_reader); }
 static void fg_mr_array(JSContext *ctx, void **slot, size_t size, int n, int cap,
@@ -90670,8 +90671,8 @@ static const JSStepVisit fg_step_write = { .val = fg_mw_val, .props = fg_mw_prop
 
 /* Whether fg_machine writes `h`: plain past its header, and every declared field a value, an absent array or one
    of values, a buffer, a key snapshot, a tree its ops write or a cache. The answer fg_frame_machine's survey reaches by noting gaps,
-   asked without noting any. */
-static bool g_fg_mcheck_ok;
+   asked without noting any. The answer's static is raised and lowered by fg_machine_writable around its visit. */
+JS_STATIC_ACTIVATION static bool g_fg_mcheck_ok;
 static const JSStepVisit fg_step_check;
 static void fg_mc_no(void) { g_fg_mcheck_ok = false; }
 static void fg_mc_val(JSContext *ctx, JSValue *slot) { (void)ctx; (void)slot; }
@@ -90709,10 +90710,14 @@ static const JSStepVisit fg_step_check = {
 };
 static bool fg_machine_writable(JSContext *ctx, JSStepHdr *h)
 {
+    bool ok;
+
     if (!h->def->plain_rest) return false;
     g_fg_mcheck_ok = true;
     h->def->visit(ctx, h, (JSStepVisit *)&fg_step_check);
-    return g_fg_mcheck_ok;
+    ok = g_fg_mcheck_ok;
+    g_fg_mcheck_ok = false;
+    return ok;
 }
 
 /* A parked machine whose undeclared bytes are plain (plain_rest): its definition and its argument count, the
