@@ -46,6 +46,7 @@ static JSClassID g_slot = JS_INVALID_CLASS_ID;
  * the foot of this file and writes none of them directly. */
 #define SH_E_STEP    "step"        /* a non-negative integer, or the string "pending" */
 #define SH_E_URL     "url"
+#define SH_E_URL_NAV "urlNavigationComponents" /* the URL's provenance per component (document_url_nav) */
 #define SH_E_DOCSTATE "documentState"
 #define SH_E_CLASSIC "classicState" /* serialized state — an ArrayBuffer of §2.7 bytes, never a live value */
 /* THE SECOND SLOT BESIDE IT, AND IT IS WHAT MAKES A CONCOLIC ABLE TO CROSS THIS ENTRY AT ALL. core/
@@ -324,7 +325,7 @@ static JSValue sh_mint_uuid(JSContext *ctx)
    are minted here and are never arguments: §7.4.4's new entry takes neither from the entry it replaces, and
    §7.4.2.3.1's cross-document finalize — the one algorithm that DOES carry a key across — is not in this build
    (see sh_finalize_same_document_navigation). */
-static JSValue sh_entry_new(JSContext *ctx, const char *url, JSValue doc_state, JSValue classic,
+static JSValue sh_entry_new(JSContext *ctx, const char *url, unsigned url_nav, JSValue doc_state, JSValue classic,
                             JSValue classic_sym, JSValue nav_state, JSValue nav_sym, const char *scroll)
 {
     JSValue e = JS_NewObjectProto(ctx, JS_NULL);
@@ -334,6 +335,9 @@ static JSValue sh_entry_new(JSContext *ctx, const char *url, JSValue doc_state, 
        means "not a number yet" is a sentinel the assertions below could not tell from a real step. */
     JS_SetPropertyStr(ctx, e, SH_E_STEP, JS_NewString(ctx, "pending"));
     JS_SetPropertyStr(ctx, e, SH_E_URL, JS_NewString(ctx, url));
+    /* The URL's provenance per component, which a traversal installs with it: the entry the navigation built
+       holds the navigation's components, and one a page write built holds the page's. */
+    JS_SetPropertyStr(ctx, e, SH_E_URL_NAV, JS_NewUint32(ctx, url_nav));
     JS_SetPropertyStr(ctx, e, SH_E_DOCSTATE, doc_state);
     JS_SetPropertyStr(ctx, e, SH_E_CLASSIC, classic);
     /* CONSUMED LIKE THE BYTES IT BELONGS TO, and written on EVERY entry rather than only where there is
@@ -872,7 +876,7 @@ static void sh_activate_history_entry(JSContext *ctx, JSValueConst entry)
        statement that this address is a concrete fact, which is what §7.4.1.1's stored URL is today. The
        residual that makes it one for an address the page COMPUTED is named at §7.4.4's own entry build. */
     url = sh_entry_url(ctx, entry);
-    document_set_url(ctx, JS_NewString(ctx, url));
+    document_set_url(ctx, JS_NewString(ctx, url), rec_uint(ctx, entry, SH_E_URL_NAV));
     JS_FreeCString(ctx, url);
 }
 
@@ -1671,8 +1675,8 @@ void session_history_url_update_release(JSContext *ctx, SessionHistoryUrlUpdate 
 }
 
 void session_history_url_update_begin(JSContext *ctx, SessionHistoryUrlUpdate *w, JSValueConst new_url,
-                                      const StructuredData *serialized, JSValueConst serialized_symbols,
-                                      bool push)
+                                      unsigned new_url_nav, const StructuredData *serialized,
+                                      JSValueConst serialized_symbols, bool push)
 {
     JSValue active, doc_state, classic, classic_sym, nav_state, rec;
     const char *scroll;
@@ -1739,7 +1743,8 @@ void session_history_url_update_begin(JSContext *ctx, SessionHistoryUrlUpdate *w
     /* JS_UNDEFINED for the navigation API state's table: §7.4.4 takes §7.4.1.1's INITIAL value for that
        field -- serialized UNDEFINED through the plain entry -- which has no table at all, as the paragraph
        above explains it takes no value from the active entry either. */
-    w->new_entry = sh_entry_new(ctx, new_url_bytes, doc_state, classic, classic_sym, nav_state, JS_UNDEFINED,
+    w->new_entry = sh_entry_new(ctx, new_url_bytes, new_url_nav, doc_state, classic, classic_sym, nav_state,
+                                JS_UNDEFINED,
                                 scroll);
     JS_FreeCString(ctx, scroll);
     JS_FreeValue(ctx, scroll_v);
@@ -1789,7 +1794,7 @@ void session_history_url_update_begin(JSContext *ctx, SessionHistoryUrlUpdate *w
        a `location.pathname` read on the next line still forks both arms while the seed already went out
        carrying the real bytes — the two facts §Solver-half says an address is, each reaching the consumer that
        needs it. */
-    document_set_url(ctx, JS_DupValue(ctx, new_url));
+    document_set_url(ctx, JS_DupValue(ctx, new_url), new_url_nav);
     /* STEPS 9 AND 10 — the Document's latest entry and the NAVIGABLE's active session history entry. Both are
        set before the finalize below, which is what makes its step 2 hold. */
     JS_SetPropertyStr(ctx, rec, SH_R_LATEST, JS_DupValue(ctx, w->new_entry));
@@ -1869,6 +1874,7 @@ void session_history_fragment_nav_start(SessionHistoryFragmentNav *w)
        one call that precedes every stage — rather than by whichever stage happens to write it first. */
     w->stage = SHFRAG_EVENT;
     w->history_handling = NULL;
+    w->url_nav = 0;
     w->url = w->history_entry = w->to_replace = JS_UNDEFINED;
     navigate_event_fire_work_start(&w->fire);
     /* §7.4.6.1's continuation state has no _start of its own — sh_apply_history_step_begin is the only other
@@ -1895,9 +1901,11 @@ void session_history_fragment_nav_visit(JSContext *ctx, SessionHistoryFragmentNa
     sh_apply_visit(ctx, &w->apply, v);
 }
 
-void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNav *w, const char *url,
-                                        const char *history_handling)
+void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNav *w, JSValueConst url_value,
+                                        unsigned url_nav, const char *history_handling)
 {
+    const char *url = document_address_example(ctx, url_value);
+
     DCHECK(g_slot != JS_INVALID_CLASS_ID, "§7.4.2.3.3's navigate to a fragment ran before session_history_init declared the "
                         "record");
     DCHECK(url != NULL && *url, "§7.4.2.3.3 was begun with no destination — §7.4.2.2's fourth conjunct is that "
@@ -1914,13 +1922,13 @@ void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNa
            "§7.4.2.3.3 was begun for a destination §7.4.2.2's own test says is NOT a fragment navigation — the "
            "four conjuncts are what selects this algorithm, so a caller that asked a different question has "
            "routed a CROSS-DOCUMENT navigation into the one algorithm that never fetches");
-    /* THE DESTINATION IS TAKEN WITH THE OPERATION, as a string, and it is never read back off the navigable.
-       Between the navigate event below and step 12's write every `navigate` listener the page has runs, and any
-       of them may push an entry or change the address — so a re-read on resume would resolve this navigation
-       against whatever a listener left behind. */
-    w->url = JS_NewString(ctx, url);
-    CHECK(!JS_IsException(w->url), "session history: §7.4.2.3.3's destination could not be held across its "
-                                   "navigate event");
+    /* THE DESTINATION IS TAKEN WITH THE OPERATION, as the value it is, and it is never read back off the
+       navigable. Between the navigate event below and step 12's write every `navigate` listener the page has
+       runs, and any of them may push an entry or change the address — so a re-read on resume would resolve this
+       navigation against whatever a listener left behind. */
+    JS_FreeCString(ctx, url);
+    w->url = JS_DupValue(ctx, url_value);
+    w->url_nav = url_nav;
     w->history_handling = history_handling;
 }
 
@@ -1934,7 +1942,7 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
     STEP_DISPATCH(SHFRAG_STAGES, w->stage, SHFRAG_ALGORITHM, JS_STEP_ABRUPT);
 
     STEP_ARM(SHFRAG_EVENT);
-    DCHECK(JS_IsString(w->url), "§7.4.2.3.3's _run reached a work record with no destination — _begin takes it "
+    DCHECK(!JS_IsUndefined(w->url), "§7.4.2.3.3's _run reached a work record with no destination — _begin takes it "
                                 "and must run first");
     /* STEP 1 is "let navigation be navigable's active window's NAVIGATION API" — this realm's, which
        core/frame/navigation.c answers for; the steps below reach it through that component rather than holding
@@ -1956,8 +1964,7 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
        ITS classicHistoryAPIState IS NULL AND THAT IS THE SPEC'S OWN ASYMMETRY, not an omission: §7.2.5's
        pushState passes the bytes it serialized and this wrapper has none to pass, which is the same sentence
        §7.4.1.1 states about the entry ("the classic history API state is never carried over"). */
-    url = JS_ToCString(ctx, w->url);
-    CHECK(url != NULL, "session history: §7.4.2.3.3's destination could not be read");
+    url = document_address_example(ctx, w->url);
     {
         JSValue dest_state = session_history_active_entry_navigation_state(ctx);
 
@@ -2026,16 +2033,14 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
             DCHECK(JS_IsObject(doc_state), "a session history entry held no §7.4.1.2 document state");
             CHECK(scroll != NULL, "session history: an entry's scroll restoration mode could not be read");
             sh_serialize_primitive(ctx, JS_NULL, &null_state);
-            dest = JS_ToCString(ctx, w->url);
-            CHECK(dest != NULL, "session history: §7.4.2.3.3's destination could not be read back after the "
-                                "navigate event");
+            dest = document_address_example(ctx, w->url);
             /* JS_UNDEFINED, AND IT IS DECIDED RATHER THAN DEFAULTED: these bytes are
                StructuredSerializeForStorage(null) from sh_serialize_primitive, which goes through the PLAIN
                entry and has no `symbols` field for a concolic to ride -- and §2.7.4's first arm cannot reach one
                from a primitive anyway, so there is nothing for this slot to carry. */
             /* THE NAVIGATION API STATE IS THE ACTIVE ENTRY'S HERE, so its table is the active entry's too --
                 one value, both halves from one place, for the reason §7.4.4's inherit branch gives. */
-            w->history_entry = sh_entry_new(ctx, dest, doc_state, sh_state_buffer(ctx, &null_state),
+            w->history_entry = sh_entry_new(ctx, dest, w->url_nav, doc_state, sh_state_buffer(ctx, &null_state),
                                             JS_UNDEFINED, nav_state,
                                             JS_GetPropertyStr(ctx, active, SH_E_NAV_SYM), scroll);
             JS_FreeCString(ctx, dest);
@@ -2068,7 +2073,7 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
            = route` puts an attacker source or a computed string straight into it — so reading it back as bytes
            here would be the same collapse §7.4.4 step 8 refuses one algorithm over, at the one other place a
            Document's address moves without a load. */
-        document_set_url(ctx, JS_DupValue(ctx, w->url));
+        document_set_url(ctx, JS_DupValue(ctx, w->url), w->url_nav);
         /* STEP 13: "set navigable's ACTIVE session history entry to historyEntry" — and NOT its current entry
            and not the entries list, which is the standard's own worked example: "note that this does not yet
            update the current session history entry, current session history step, or the session history
@@ -2506,7 +2511,8 @@ void session_history_install_document(JSContext *ctx)
     sh_serialize_primitive(ctx, JS_UNDEFINED, &undef);
     /* JS_UNDEFINED for the same reason the other initial entry gives: §7.4.1.1's two initial values are
        serialized PRIMITIVES through the plain entry, so neither has a symbol table. */
-    entry = sh_entry_new(ctx, document_url(ctx), sh_document_state_new(ctx), sh_state_buffer(ctx, &nul),
+    entry = sh_entry_new(ctx, document_url(ctx), document_url_nav(ctx), sh_document_state_new(ctx),
+                         sh_state_buffer(ctx, &nul),
                          JS_UNDEFINED, sh_state_buffer(ctx, &undef), JS_UNDEFINED, "auto");
     structured_data_free(ctx, &undef);
     structured_data_free(ctx, &nul);

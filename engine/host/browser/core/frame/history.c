@@ -286,6 +286,7 @@ typedef struct {
     SessionHistoryUrlUpdate w;
     NavigateEventFireWork   fire;
     JSValue                 new_url;   /* step 5's newURL — the ADDRESS VALUE, owned (see core/dom/document.h) */
+    unsigned                new_url_nav;   /* newURL's provenance per component (document_url_nav) */
     JSValue                 classic;   /* step 3's serializedData, as the bytes (owned ArrayBuffer) */
     /* AND ITS SYMBOL TABLE, WHICH IS THE OTHER HALF OF THE SAME VALUE. core/structured_clone.c's pair entry
        answers `symbols` beside the bytes: the triples -- source identity, display shape, example -- that a
@@ -321,7 +322,7 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
     UrlRecord doc_url, target;
     const char *url_arg = NULL;
     char *new_url = NULL;
-    bool have_target = false;
+    bool have_target = false, query_is_base = false;
     int magic = idl_step_magic(hdr), r;
 
     STEP_DISPATCH(HPR_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
@@ -336,6 +337,7 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
     session_history_url_update_start(&s->w);
     navigate_event_fire_work_start(&s->fire);
     s->new_url = s->classic = s->classic_sym = JS_UNDEFINED;
+    s->new_url_nav = 0;
     /* STEPS 1-2. */
     if (!hist_entry(ctx, hdr->this_val)) { JS_FreeValue(ctx, cb_result); return JS_STEP_ABRUPT; }
     DCHECK(argc >= 2, "pushState/replaceState ran with fewer than its two required arguments — `any data` and "
@@ -419,7 +421,7 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
     if (url_arg && *url_arg) {
         /* "Set newURL to the result of ENCODING-PARSING A URL given url, relative to the relevant settings
            object of history" — whose API base URL is this document's address, already parsed above. */
-        if (!url_parse(&target, url_arg, strlen(url_arg), &doc_url)) {
+        if (!url_parse_query_is_base(&target, url_arg, strlen(url_arg), &doc_url, &query_is_base)) {
             JS_FreeCString(ctx, url_arg);
             structured_with_transfer_free(ctx, &serialized);
             url_record_free(&doc_url);
@@ -443,6 +445,11 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
         }
     }
     if (url_arg) JS_FreeCString(ctx, url_arg);
+    /* newURL's provenance per component: step 4's default is the document's URL, whose provenance it keeps; a
+       parsed url is the page's value, except for a query the parser copied from the document's URL. */
+    s->new_url_nav = document_url_nav(ctx);
+    if (have_target)
+        s->new_url_nav &= query_is_base ? DOCUMENT_URL_NAV_QUERY : 0;
 
     /* STEP 6: "if history's relevant global object's navigable's ALLOWED TO PERFORM A NAVIGATION OR HISTORY
        UPDATE returns blocked, then return." HTML §7.3.1 declares that algorithm IMPLEMENTATION-DEFINED, and
@@ -559,7 +566,8 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
         /* THE TABLE GOES OVER WITH THE BYTES, which is what makes this entry able to hold a state the page
            computed from unknown input. The bytes are a BORROWED view of the ArrayBuffer's storage and the table
            is BORROWED from this machine's slot; _begin dups what it keeps. */
-        session_history_url_update_begin(ctx, &s->w, s->new_url, &held, s->classic_sym, magic == HIST_PUSH);
+        session_history_url_update_begin(ctx, &s->w, s->new_url, s->new_url_nav, &held, s->classic_sym,
+                                         magic == HIST_PUSH);
     }
     STEP_GOTO(hdr->stage, HPR_UPDATE, &s->fire.phase, &s->fire.abort.phase,
               &s->fire.abort.sig.phase, &s->w.nav.phase, NULL);

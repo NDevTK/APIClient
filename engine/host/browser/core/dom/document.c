@@ -135,11 +135,14 @@ static const IdlArgType IDL_NSSTR_STR[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRI
  * `value` is what the bytes came from: a plain JS string where the address is a concrete fact (a response was
  * fetched from it), the run's concolic otherwise. Never JS_UNDEFINED (both writers assert it); `concolic_is` tells
  * the two apart.
- * They are one struct because they are one capture, so a delta unapplies both or neither. It cannot use the byte
+ * `nav` is the address's provenance per component (DOCUMENT_URL_NAV_QUERY, DOCUMENT_URL_NAV_FRAGMENT): the components
+ * that still hold the bytes of the navigation that created this Document, which the page has not written since.
+ * They are one struct because they are one capture, so a delta unapplies all three or none. It cannot use the byte
  * arm: solver/cow.h reserves that for a POD scalar latch, and a memcpy of a JSValue makes an uncounted reference. */
 typedef struct DocAddress {
     const char *bytes;
     JSValue     value;
+    unsigned    nav;
 } DocAddress;
 
 /* The layout saying which field is counted: solver/cow.h's CowRecord, the delta's counterpart of doc_rec_refs for the
@@ -2460,12 +2463,15 @@ static void doc_addr_assert_agrees(JSContext *ctx, const Document *d)
  * sound because the old string stays on this record's address list; the old value was dup'd by the capture, so the
  * record's own reference is released here and the delta keeps its. The owner is the `document` object, which holds
  * the record's storage alive for a parked flow. */
-void document_set_url(JSContext *ctx, JSValue address)
+void document_set_url(JSContext *ctx, JSValue address, unsigned nav)
 {
     Document *d = doc_here(ctx);
     const char *url;
 
     CHECK(!JS_IsException(address), "document: a Document's address could not be built");
+    DCHECKF(!(nav & ~(unsigned)(DOCUMENT_URL_NAV_QUERY | DOCUMENT_URL_NAV_FRAGMENT)),
+            "a Document's address was set with the provenance %#x, which names a component other than the query "
+            "and the fragment", nav);
     url = document_address_example(ctx, address);
     DCHECK(url[0] != '\0',
            "a Document's URL was set to nothing — every caller of this has already parsed and serialized a URL "
@@ -2477,6 +2483,7 @@ void document_set_url(JSContext *ctx, JSValue address)
            "parked flow");
     cow_capture_host_record(d->doc_obj, d->addr, &DOC_ADDR_REC);
     d->addr->bytes = doc_addr_intern(d, url);
+    d->addr->nav = nav;
     /* Published before the old value is released: doc_rec_refs walks this slot for the collector, and releasing a
        concolic address runs that class's finalizer, which may allocate (and an allocation may collect), so freeing
        first would let the walk decref a freed object. */
@@ -2491,6 +2498,11 @@ void document_set_url(JSContext *ctx, JSValue address)
            "a Document's address is not one this record interned — the delta captured the POINTER, so the "
            "field may only ever name storage this record owns and releases");
     doc_addr_assert_agrees(ctx, d);
+}
+
+unsigned document_url_nav(JSContext *ctx)
+{
+    return doc_here(ctx)->addr->nav;
 }
 
 /* This realm's active document's address as a value (see core/dom/document.h): what core/frame/location.c derives
@@ -5061,6 +5073,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
     d->addr->bytes = doc_addr_intern(d, url ? url : "");
     d->addr->value = JS_NewString(ctx, url ? url : "");
     CHECK(!JS_IsException(d->addr->value), "document: OOM naming a document's address");
+    d->addr->nav = DOCUMENT_URL_NAV_QUERY | DOCUMENT_URL_NAV_FRAGMENT;
     doc_addr_assert_agrees(ctx, d);
     /* HTML §7.4's about base URL, written at the record's birth: §7.5.1 "Shared document creation infrastructure"'s
        create-and-initialize-a-Document-object gives it as one row of the table that gives the address, beside `URL`,

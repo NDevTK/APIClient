@@ -838,7 +838,7 @@ static bool url_includes_credentials(const UrlRecord *u)
    instead of running on into the path. Writing the setters as field assignments instead would be eleven
    places to get `u.protocol = "https:"` wrong; this is one. */
 static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len, const UrlRecord *base,
-                           int state_override, int *eof_state)
+                           int state_override, int *eof_state, bool *query_is_base)
 {
     char *input;
     size_t len = 0, i;
@@ -852,6 +852,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
 
     if (state_override < 0)
         url_record_init(url);
+    if (query_is_base) *query_is_base = false;
     ustr_init(&buffer);
 
     /* §4.4 steps 1-3. The leading/trailing C0-control-or-space STRIP is step 1, which runs only "if url is not
@@ -952,6 +953,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                     free(url->scheme); url->scheme = xstrdup(base->scheme);
                     free(url->opaque_path); url->opaque_path = xstrdup(base->opaque_path);
                     if (base->query) url->query = xstrdup(base->query);
+                    if (query_is_base) *query_is_base = true;
                     free(url->fragment); url->fragment = xstrdup("");
                     state = ST_FRAGMENT;
                 } else if (strcmp(base->scheme, "file")) {
@@ -1000,6 +1002,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                         state = ST_QUERY;
                     } else if (c == '#') {
                         if (base->query) url->query = xstrdup(base->query);
+                        if (query_is_base) *query_is_base = true;
                         free(url->fragment); url->fragment = xstrdup("");
                         state = ST_FRAGMENT;
                     } else if (c != -1) {
@@ -1009,6 +1012,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                         reprocess = 1;
                     } else {
                         if (base->query) url->query = xstrdup(base->query);
+                        if (query_is_base) *query_is_base = true;
                     }
                 }
                 break;
@@ -1169,6 +1173,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                         state = ST_QUERY;
                     } else if (c == '#') {
                         if (base->query) url->query = xstrdup(base->query);
+                        if (query_is_base) *query_is_base = true;
                         free(url->fragment); url->fragment = xstrdup("");
                         state = ST_FRAGMENT;
                     } else if (c != -1) {
@@ -1185,6 +1190,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                            together, and leaving the query out made `new URL("", "file:///t?q#f")` come back
                            as `file:///t`, silently dropping the query the base carried. */
                         if (base->query) url->query = xstrdup(base->query);
+                        if (query_is_base) *query_is_base = true;
                     }
                 } else {
                     state = ST_PATH;
@@ -1375,8 +1381,18 @@ fail:
    a getter that parses and serializes them, and the sink's breakout is derived where they first entered a parse. */
 bool url_parse(UrlRecord *out, const char *input, size_t len, const UrlRecord *base)
 {
-    bool ok = url_parse_into(out, input, len, base, -1, NULL);
+    bool ok = url_parse_into(out, input, len, base, -1, NULL, NULL);
 
+    solve_url_parsed(input, len, base, ok ? out : NULL);
+    return ok;
+}
+
+bool url_parse_query_is_base(UrlRecord *out, const char *input, size_t len, const UrlRecord *base,
+                             bool *query_is_base)
+{
+    bool ok = url_parse_into(out, input, len, base, -1, NULL, query_is_base);
+
+    DCHECK(base != NULL || !*query_is_base, "a parse with no base answered that its query is the base's");
     solve_url_parsed(input, len, base, ok ? out : NULL);
     return ok;
 }
@@ -1386,7 +1402,7 @@ static UrlPrefixState url_prefix_parse(const char *prefix, size_t len, const Url
 {
     int st = -1;
 
-    (void)url_parse_into(out, prefix, len, base, -1, &st);
+    (void)url_parse_into(out, prefix, len, base, -1, &st, NULL);
     switch (st) {
     case -1:                                  return URL_PREFIX_FAILED;
     case ST_SCHEME_START:                     return URL_PREFIX_SCHEME_START;
@@ -1466,7 +1482,7 @@ bool url_parse_override(UrlRecord *url, const char *input, size_t len, UrlStateO
     }
     /* §4.4's `base` is not passed with a state override and never can be: every one of the seven states above
        is reached with the record ALREADY built, and a base is what a state before them would have consumed. */
-    return url_parse_into(url, input, len, NULL, st, NULL);
+    return url_parse_into(url, input, len, NULL, st, NULL, NULL);
 }
 
 

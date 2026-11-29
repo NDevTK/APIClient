@@ -135,10 +135,12 @@ void session_history_url_update_release(JSContext *ctx, SessionHistoryUrlUpdate 
    resolves out of -- and it is BORROWED. JS_UNDEFINED says the bytes came from the plain entry, which has no
    such table; §7.4.1.1's initial values are serialized primitives and are exactly that. A caller that hands
    bytes from the pair entry and omits this would store an entry whose own references resolve to nothing, which
-   the deserializer answers with a crash about the engine disagreeing with itself. */
+   the deserializer answers with a crash about the engine disagreeing with itself.
+   `new_url_nav` is newURL's provenance per component (core/dom/document.h's document_url_nav), which step 3's
+   entry and step 8's address both take. */
 void session_history_url_update_begin(JSContext *ctx, SessionHistoryUrlUpdate *w, JSValueConst new_url,
-                                      const StructuredData *serialized, JSValueConst serialized_symbols,
-                                      bool push);
+                                      unsigned new_url_nav, const StructuredData *serialized,
+                                      JSValueConst serialized_symbols, bool push);
 int  session_history_url_update_run(JSContext *ctx, SessionHistoryUrlUpdate *w, JSValue in,
                                     JSValue **out_cb, int *out_argc);
 
@@ -240,7 +242,8 @@ bool session_history_is_fragment_navigation(JSContext *ctx, const char *url);
 typedef struct {
     uint8_t             stage;            /* SHFRAG_STAGES in session_history.c */
     const char         *history_handling; /* "push" or "replace" */
-    JSValue             url;              /* owned string — the destination, taken WITH the operation */
+    JSValue             url;              /* owned — the destination's address value, taken WITH the operation */
+    unsigned            url_nav;          /* its provenance per component (document_url_nav) */
     JSValue             history_entry;    /* owned — step 6's historyEntry */
     JSValue             to_replace;       /* owned — step 7's entryToReplace, JS_NULL for a push */
     NavigateEventFireWork fire;           /* step 4 */
@@ -249,8 +252,10 @@ typedef struct {
 
 void session_history_fragment_nav_start(SessionHistoryFragmentNav *w);
 void session_history_fragment_nav_visit(JSContext *ctx, SessionHistoryFragmentNav *w, JSStepVisit *v);
-void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNav *w, const char *url,
-                                        const char *history_handling);
+/* `url_value` is the destination as an address value (core/dom/document.h's document_url_value; borrowed) and
+   `url_nav` its provenance per component, which step 6's entry and step 12's address take. */
+void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNav *w, JSValueConst url_value,
+                                        unsigned url_nav, const char *history_handling);
 /* `hdr` is the header of the machine hosting `w`: step 14's restore of scroll position data forks a layout job's
    arm there. */
 int  session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHistoryFragmentNav *w, JSValue in,

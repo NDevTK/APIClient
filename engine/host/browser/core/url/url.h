@@ -66,6 +66,10 @@ bool url_record_copy(UrlRecord *dst, const UrlRecord *src);
 /* §4.4 "basic URL parser". `base` may be NULL. Returns false for the spec's FAILURE, which is what makes the
    URL constructor throw. `out` is left initialised-and-empty on failure, so the caller frees it either way. */
 bool url_parse(UrlRecord *out, const char *input, size_t len, const UrlRecord *base);
+/* url_parse, answering in `*query_is_base` whether the record's query is `base`'s own, which §4.4's no scheme,
+   relative and file states copy (null included) where the input names no query and no path. */
+bool url_parse_query_is_base(UrlRecord *out, const char *input, size_t len, const UrlRecord *base,
+                             bool *query_is_base);
 
 /* The §4.4 state the basic URL parser is in when its pointer reaches the end of `prefix` (resolved against `base`,
    with no trailing strip, since a prefix is not the input's end): the parse context of whatever bytes follow.

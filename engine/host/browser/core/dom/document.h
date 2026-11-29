@@ -393,8 +393,19 @@ void document_message_routes(JSContext *ctx, bool *frame, bool *opener);
    the arm that called `history.pushState(s, "", "/b")` is the only one whose `location.pathname` is `/b`.
    IT TAKES A VALUE AND NOT BYTES — see document_url_value below, which is the whole of why. CONSUMES
    `address`; a caller holding only bytes says so by handing over a JS string, which is a POSITIVE statement
-   that this address is a concrete fact and not a shorthand for one. */
-void document_set_url(JSContext *ctx, JSValue address);
+   that this address is a concrete fact and not a shorthand for one. `nav` is the address's provenance per
+   component (document_url_nav): the writer keeps a bit for a component it copied from the address it replaced
+   and clears it for one it wrote, and a traversal installs the bits its session history entry holds. */
+void document_set_url(JSContext *ctx, JSValue address, unsigned nav);
+
+/* The components of this realm's active document's address that still hold the bytes of the navigation that
+   created the Document — URL §4.1's query and fragment, which the page has not written since. A Document is born
+   with both; HTML §7.2.4's setters, §7.2.5's push/replace state and a fragment navigation clear the component they
+   write and keep the one they copy, so a read after a page's write answers the page's value and not the
+   navigation's. */
+#define DOCUMENT_URL_NAV_QUERY    1u
+#define DOCUMENT_URL_NAV_FRAGMENT 2u
+unsigned document_url_nav(JSContext *ctx);
 
 /* THIS REALM'S ACTIVE DOCUMENT'S ADDRESS AS A VALUE — the SAME address `document_url` answers in bytes, as the
  * thing the run computed those bytes out of. OWNED: the caller frees.
