@@ -349,15 +349,10 @@ JSValue rs_take_read(JSContext *ctx, StreamData *d, int reject)
     return f;
 }
 
-/* §4.4's read() result: 7.4.14 CreateIterResultObject — `{ value, done }`. One per read request, because §4.2
-   says so and because a shared object would be observable as identity.
-   THE MEMBERS ARE DEFINED, NOT ASSIGNED. CreateIterResultObject uses CreateDataPropertyOrThrow, which is
-   [[DefineOwnProperty]] and ignores the prototype chain entirely; an ASSIGNMENT is [[Set]], which consults it.
-   The object is an ordinary one, so it inherits Object.prototype — and a page that has defined a getter-only
-   `value` or `done` there would silently swallow the write and leave the read reaching its own getter. That is
-   not a hypothetical: the same mistake on an internal-slot record is what made the engine abort inside its own
-   event dispatch, and it looked nothing like a missing property. Anywhere this engine populates a fresh object
-   it is creating own properties, which is DEFINE. */
+/* §4.4's read() result: ECMA-262 §7.4.17 CreateIteratorResultObject ( value, done ), one object per read
+   request, since a shared one would be observable as identity. Its members go in by CreateDataPropertyOrThrow,
+   a define that never consults the prototype chain, so an accessor or a non-writable `value` or `done` a page
+   put on %Object.prototype% neither runs nor swallows the write. */
 JSValue rs_read_result(JSContext *ctx, JSValue value, bool done)
 {
     JSValue o = JS_NewObject(ctx);

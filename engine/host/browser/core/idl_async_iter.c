@@ -207,7 +207,7 @@ JSValue idl_async_iter_end(JSContext *ctx)
     return JS_NewObjectClass(ctx, g_end_class);
 }
 
-/* 7.4.14 CreateIteratorResultObject(value, done) — OrdinaryObjectCreate(%Object.prototype%) and two
+/* ECMA-262 §7.4.17 CreateIteratorResultObject ( value, done ): OrdinaryObjectCreate(%Object.prototype%) and two
    CreateDataPropertyOrThrow. DEFINE and not Set: a page that installs a setter for "value" or "done" on
    Object.prototype must not see it run and must not be able to swallow the write. CONSUMES `value`. */
 static JSValue ait_iter_result(JSContext *ctx, JSValue value, bool done)

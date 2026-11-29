@@ -88,8 +88,8 @@ void rs_stream_set_at(JSContext *ctx, JSValueConst owner, StreamData *d, JSValue
 #define rs_stream_set(ctx_, owner_, d_, slot_, v_) \
     rs_stream_set_at((ctx_), (owner_), (d_), (slot_), (v_), __FILE__, __LINE__)
 
-/* 7.4.14's CreateIterResultObject — `{ value, done }`, own properties DEFINED and not assigned. `value` is
-   CONSUMED. */
+/* ECMA-262 §7.4.17 CreateIteratorResultObject ( value, done ): `{ value, done }`, its own properties defined,
+   never assigned. Consumes `value`. */
 JSValue rs_read_result(JSContext *ctx, JSValue value, bool done);
 
 /* §4.9.2's ReadableStreamGetNumReadRequests / ReadableStreamGetNumReadIntoRequests — one operation, because
