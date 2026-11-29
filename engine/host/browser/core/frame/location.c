@@ -148,6 +148,7 @@ enum { LOC_MEMBERS(LOC_ENUM_ONE) LOC_N };
 static const char *const LOC_NAME[] = { LOC_MEMBERS(LOC_NAME_ONE) };
 static const LocCrossOrigin LOC_XO[] = { LOC_MEMBERS(LOC_XO_ONE) };
 static const bool LOC_READONLY[] = { LOC_MEMBERS(LOC_RO_ONE) };
+static const char *const LOC_SETTER_OP[] = { LOC_MEMBERS(LOC_SETTER_OP_ONE) };
 
 /* §7.2.4's THREE OPERATIONS. `assign` and `replace` share a body and are told apart by this magic; `reload`
    takes no argument and has its own. They are not members of the table above because an operation is not an
@@ -945,9 +946,11 @@ static bool loc_announce_url_sink(JSContext *ctx, JSValueConst val, bool value_i
 /* THE ASSIGNED VALUE, AS BYTES — which by this line is the SEVEN COMPONENT SETTERS' value and nothing else,
    because the three whole-URL algorithms have already ended above on a concolic. Unknown external input
    answers its example (concolic_example_string): the setter's steps run on it, as §7.2.5 step 5 runs on
-   pushState's argument's, and the destination is derived from the value (loc_destination). Returns NULL with an
-   exception pending for a conversion that threw, and NULL with none for an unknown carrying no example. */
-static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, size_t *len)
+   pushState's argument's, and the destination is derived from the value (loc_destination). An unknown carrying
+   no example leaves no bytes for those steps, so its destination is an address this run does not know, which
+   core/dom/document.c's document_address_example names for every arrival. `magic` is the member index. Returns
+   NULL with an exception pending. */
+static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, int magic, size_t *len)
 {
     JSValue ex;
     const char *b;
@@ -955,11 +958,12 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, size_t *len
     if (!concolic_is(val)) return JS_ToCStringLen(ctx, len, val);
     ex = concolic_example_string(ctx, val);
     if (JS_IsUndefined(ex)) {
-        DFAILF("unknown external input `%s` CARRYING NO EXAMPLE was assigned to one of §7.2.4's component "
-               "setters, so this run has no bytes to run the setter's steps on and no address for the "
-               "destination. BUILD the Document whose address is unknown (core/dom/document.c's "
-               "document_address_example names it), which this setter's destination then is",
-               concolic_shape_c(val) ? concolic_shape_c(val) : "{}");
+        JSValue dest = concolic_builtin_hook(ctx, val, LOC_SETTER_OP[magic], JS_UNDEFINED);
+
+        b = document_address_example(ctx, dest);   /* the unknown-address capability's one crash site */
+        CHECK_FAIL("document_address_example answered bytes for a destination carrying no example");
+        JS_FreeCString(ctx, b);
+        JS_FreeValue(ctx, dest);
         return NULL;
     }
     b = JS_ToCStringLen(ctx, len, ex);
@@ -973,11 +977,10 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, size_t *len
    value is unknown external input. Consumes `addr`. */
 static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, char *addr)
 {
-    static const char *const OP[] = { LOC_MEMBERS(LOC_SETTER_OP_ONE) };
     JSValue v = loc_string(ctx, addr);
 
     if (!concolic_is(val)) return v;
-    v = concolic_builtin_hook(ctx, val, OP[magic], v);   /* consumes the serialization */
+    v = concolic_builtin_hook(ctx, val, LOC_SETTER_OP[magic], v);   /* consumes the serialization */
     DCHECK(concolic_is(v), "§7.2.4's destination over unknown input answered with something that is not a "
                            "derivation — the value is unknown, so the address its setter computes is");
     return v;
@@ -1122,8 +1125,8 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     /* §7.2.4's href setter step 2 DESTINATION, announced to the @S URL-context detector — see the partition
        above for why `href` is the only one of the nine members this body serves that reaches it. */
     if (loc_announce_url_sink(ctx, val, magic == LOC_HREF)) return JS_STEP_DONE;
-    v = loc_value_bytes(ctx, val, &vlen);
-    if (!v) return JS_HasException(ctx) ? JS_STEP_ABRUPT : JS_STEP_DONE;
+    v = loc_value_bytes(ctx, val, magic, &vlen);
+    if (!v) return JS_STEP_ABRUPT;
 
     /* §7.2.4's href setter has no copyURL at all: it ENCODING-PARSES the whole value against the entry
        settings object and navigates to the result, so a failure is a SyntaxError rather than a no-op. */
@@ -1362,7 +1365,7 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
        established that this body's magic is one of its own two — so both are the @S URL sink unconditionally.
        See the partition above the byte conversion. */
     if (loc_announce_url_sink(ctx, argv[0], true)) return JS_STEP_DONE;
-    v = loc_value_bytes(ctx, argv[0], &vlen);
+    v = JS_ToCStringLen(ctx, &vlen, argv[0]);   /* not unknown: loc_announce_url_sink ended on one */
     if (!v) return JS_STEP_ABRUPT;
     url_record_init(&target);
     if (!loc_encoding_parse(ctx, v, vlen, &target, &nav)) {

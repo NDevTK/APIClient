@@ -1249,6 +1249,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/rrme", "application/json", "{\"role\":\"viewer\",\"id\":42,\"org\":\"acme\"}" },
     /* HTML_ARRLENREC's record: a member whose example is an Array, which the document writes through `length`. */
     { "https://x.test/api/arrlenrec", "application/json", "{\"list\":[1,2,3]}" },
+    /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
+    { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_ISARRAYTYPE's record: a member whose example is an Object, which the document tests as a Boolean. */
     { "https://x.test/api/iarec", "application/json", "{\"f\":{\"a\":1}}" },
     /* HTML_REFLECTINT's reply: an integer, a non-numeric string and a negative integer for the reflected setters. */
@@ -32815,12 +32817,14 @@ TF_UNIT void probes_lexskip(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The row of the `lochashset` document (fixture/lochashset.h): HTML §7.2.4's hash setter over a value the page
-   computed from the fragment runs to its navigation, and after a literal write the fragment is the page's. */
+/* The row of the `lochashset` document (fixture/lochashset.h): HTML §7.2.4's hash setter over a reply's value runs
+   to its navigation and a read answers what was written, and after a literal write the fragment is the page's. */
 TF_UNIT void probes_lochashset(const char *js, Probe *tab, int *n) {
     const char *h_why = NULL; int h_tt = 1;
     fold_row(&h_tt, &h_why, !!strstr(js, "\"/api/lochashset"),
              "NOT REACHED: there is no /api/lochashset record, so the hash setter over an unknown value aborted");
+    fold_row(&h_tt, &h_why, param_value_only_undriven(js, "/api/lochashset", "h", "x%20y"),
+             "a read after `location.hash = u.hash` did not answer Chrome's x%20y");
     fold_row(&h_tt, &h_why, !!strstr(js, "\"/api/lochashlit"),
              "there is no /api/lochashlit record, so a read after `location.hash = 'n'` did not answer `#n`");
     fold_row(&h_tt, &h_why, !strstr(js, "\"/api/lochashother"),

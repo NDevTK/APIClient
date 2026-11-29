@@ -2377,9 +2377,9 @@ void document_set_encoding(JSContext *ctx, int encoding)
 }
 
 /* The bytes an address value stands for (see core/dom/document.h). One function, not an `if` at each arrival
- * (§7.2.5's `pushState`, §4.8.5's `<iframe src>`, §7.2.2.1's `window.open`), since a dispatch that decides what
- * bytes are is one component every entry calls; a concolic's own ToString would name the JavaScript coercion
- * boundary for a value that is a good address with a domain.
+ * (§7.2.5's `pushState`, §4.8.5's `<iframe src>`, §7.2.2.1's `window.open`, §7.2.4's setters), since a dispatch
+ * that decides what bytes are is one component every entry calls; a concolic's own ToString would name the
+ * JavaScript coercion boundary for a value that is a good address with a domain.
  * A concolic with no example is a Document whose address this run does not know, and it crashes here once: its
  * display shape would seed `…/admin/%7Bstate%7D.id`, an address no server has, which solver/route_seed.h would
  * declare and the zone would fetch over the person's session. */
@@ -2407,7 +2407,8 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
                "know where this Document went. Every arrival that makes a computed value a Document's address "
                "reaches this one line — HTML §7.2.5 \"The History interface\"'s shared history push/replace "
                "state steps step 5, HTML §4.8.5 \"The `iframe` element\"'s `src`, HTML §7.2.2.1 \"Opening and "
-               "closing windows\"'s window open steps — and none of them may answer it by coercion or by "
+               "closing windows\"'s window open steps, HTML §7.2.4 \"The Location interface\"'s component setters — "
+               "and none of them may answer it by coercion or by "
                "shape: the bytes become the Document's address at HTML §7.4.4 \"Non-fragment synchronous "
                "\\\"navigations\\\"\" step 8 and are declared a page of this application at the line before it "
                "(solver/route_seed.h), and the trusted zone LOADS a declared page over the person's own "
