@@ -21,6 +21,9 @@
 void    endpoint_init(void);
 void    endpoint_free(void);
 void    endpoint_suppress(int on);   /* 1 during a candidate/verify re-run: its requests are @S artifacts, not @H */
+/* Verification `key`, whose run is `of`'s (solver/witness_verify.h's alias), raised with `of`'s verdict: every
+   witness filed under it verified, and `of`'s proof recorded for it, where `of` is verified. */
+void    endpoint_verify_alias(const char *key, const char *of);
 
 /* A header the request carries; an endpoint reachable only with, say, `Authorization` is not reproducible
    without it. `value` is the literal the code computed, or the unknown's shape (`{state}.token`), which marks

@@ -588,7 +588,13 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
         w->vcanon = concolic_ident_compose("marked", f, 5 + 3 * d.n);
         CHECK(w->vcanon, "endpoint: OOM spelling a verification's key");
         key = witness_verify_key(e->method, e->path, w->vcanon);
-        witness_verify_queue_composed(key, d.own, whole, head, d.g, gc, d.n);
+        {
+            char *observe = concolic_ident_compose("observe", f, 2);
+
+            CHECK(observe, "endpoint: OOM spelling a verification's piece");
+            witness_verify_queue_composed(key, observe, d.own, whole, head, d.g, gc, d.n);
+            free(observe);
+        }
         w->verify = verified_key(key) ? WIT_VERIFY_VERIFIED : WIT_VERIFY_CANDIDATE;
         free(key);
         for (int i = 0; i < d.n; i++) free(gid[i]);
@@ -2245,6 +2251,48 @@ static int verify_piece_rooted(const Witness *w, const char *addr_root, const En
     return 0;
 }
 
+/* The verification `key` (an alias) whose run is `of`'s, which verified it: every witness filed under `key` is
+   raised, and `key` records `of`'s proof. `key`'s witnesses observe the piece `of`'s do (it is part of the identity
+   the alias was taken on), so the one run's observation answers both. Nothing where `of` is not verified or `key`
+   already is. */
+void endpoint_verify_alias(const char *key, const char *of) {
+    const Verified *o = verified_of(of);
+    char *vm, *vp, *vc;
+    int at;
+    Verified *v;
+
+    if (!o || verified_key(key)) return;
+    at = (int)(o - g_verified);
+    witness_verify_key_split(key, &vm, &vp, &vc);
+    for (int i = 0; i < g_eps_n; i++) {
+        if (strcmp(g_eps[i].method, vm) || strcmp(g_eps[i].path, vp)) continue;
+        for (int j = 0; j < g_eps[i].nwit; j++)
+            if (g_eps[i].wit[j].vcanon && !strcmp(g_eps[i].wit[j].vcanon, vc))
+                g_eps[i].wit[j].verify = WIT_VERIFY_VERIFIED;
+    }
+    if (g_verified_n >= g_verified_cap) {
+        int nc = g_verified_cap ? g_verified_cap * 2 : 8;
+        Verified *nv = realloc(g_verified, (size_t)nc * sizeof *nv);
+
+        CHECK(nv, "endpoint: OOM recording a verified witness");
+        g_verified = nv; g_verified_cap = nc;
+    }
+    o = &g_verified[at];
+    v = &g_verified[g_verified_n++];
+    *v = (Verified){ .key = reclaim_strdup(key), .recipe_len = o->recipe_len, .refused = o->refused };
+    memcpy(v->digest, o->digest, sizeof v->digest);
+    if (o->attack) v->attack = reclaim_strdup(o->attack);
+    if (o->recipe) {
+        v->recipe = reclaim_malloc(o->recipe_len + 1);
+        if (v->recipe) { memcpy(v->recipe, o->recipe, o->recipe_len); v->recipe[o->recipe_len] = 0; }
+    }
+    CHECK(v->key && (!o->attack || v->attack) && (!o->recipe || v->recipe),
+          "endpoint: OOM recording an aliased verification");
+    free(vm); free(vp); free(vc);
+}
+
+static void verify_alias_visit(void *ud, const char *alias) { endpoint_verify_alias(alias, ud); }
+
 /* A witness verification's own observation, made at its request (endpoint_record's suppressed arm). The run
    assumed nothing of its own: no assumed decision, and no pin on an arm no example confirmed (an arm the
    observed state holds is no assumption; the delivery itself marks the path pinned, so the path bit is not the
@@ -2304,6 +2352,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
         }
         CHECK(v->key && (v->refused || (v->attack && v->recipe)), "endpoint: OOM recording a verified witness");
     }
+    if (verified_key(key)) witness_verify_aliases_each(key, verify_alias_visit, (void *)key);
     witness_free(&own);
     free(path); free(vm); free(vp); free(vc);
 }

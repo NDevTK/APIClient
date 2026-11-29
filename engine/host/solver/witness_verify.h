@@ -40,13 +40,20 @@ void  witness_verify_queue(const char *key, const char *src, const char *payload
 /* A marked sighting's verification, queued with its delivery still to compose (each composition captured from the
    queuing flow's facets and owned from here): `whole`, the root member's whole value, else WITNESS_VERIFY_MARKER
    behind `head`'s; and each further source's value `gates[i].val` behind `gheads[i]`'s (any of them NULL for
-   none). The verification flow composes them as its own first work (solver/delivery_compose.h). One per key:
-   a key already queued frees what it was handed. */
-void  witness_verify_queue_composed(const char *key, const char *src, ConcolicCompose *whole, ConcolicCompose *head,
-                                    const WitnessVerifyGate *gates, ConcolicCompose **gheads, int ngate);
+   none). `observe` names what the run observes beside the request (the marked piece), copied. The verification
+   flow composes them as its own first work (solver/delivery_compose.h). One per key: a key already queued frees
+   what it was handed. */
+void  witness_verify_queue_composed(const char *key, const char *observe, const char *src, ConcolicCompose *whole,
+                                    ConcolicCompose *head, const WitnessVerifyGate *gates, ConcolicCompose **gheads,
+                                    int ngate);
 /* The switched-in verification flow `f` has composed its delivery (Flow `compose`, delivery_compose_step): the
-   payload becomes `f`'s and the heads its queue entry's, each taken from the composition, which the caller frees. */
+   payload becomes `f`'s and the heads its queue entry's, each taken from the composition, which the caller frees.
+   An entry whose composed delivery and observed piece are an earlier composed entry's of the same request is that
+   entry's run: `f` retires before any page code, and its witnesses are raised with that run's
+   (endpoint_verify_alias). */
 void  witness_verify_composed(struct Flow *f);
+/* Each key whose run is `key`'s (witness_verify_composed), handed to `cb`; answers how many. */
+int   witness_verify_aliases_each(const char *key, void (*cb)(void *ud, const char *alias), void *ud);
 /* The head `key`'s verification is delivered behind, or NULL for none; asserts the key is queued and its delivery
    composed. Borrowed. */
 const char *witness_verify_head(const char *key);

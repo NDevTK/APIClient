@@ -5,6 +5,7 @@
 #include "solver/fire_target.h"
 #include "solver/flow.h"
 #include "solver/world.h"
+#include "solver/endpoint.h"   /* an aliased verification's witnesses raised with its run's */
 #include "check.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,18 +14,24 @@
 
 #define VFY_TAG "witness-verify"
 #define VFY_GATES_TAG "witness-verify-gates"
+#define VFY_DELIVERY_TAG "witness-verify-delivery"
 
 /* One verification: the key it watches for and the substitution and further sources (`gsrc`/`gval`/`ghead`,
    `ng` of them, a head NULL for none) that try it. `seeded` is set once a flow carries it, whether minted here or
    rebuilt from the cold tier, so a key is tried by one run per session. `composed` is clear while its payload
    and heads are still to compose: `vc` holds the compositions until the seed hands them to the flow, in the slots
-   VFY_WHOLE, VFY_HEAD (composed only where the whole value composed none) and VFY_GATE + i. */
+   VFY_WHOLE, VFY_HEAD (composed only where the whole value composed none) and VFY_GATE + i. `observe` is what
+   its run observes beside the request (the marked piece), and `dident` what it observes and delivers once composed
+   (delivered_ident), both owned and NULL where it was not queued composed in this session; `alias` the index of
+   the entry whose run is its own, -1 for none. */
 enum { VFY_WHOLE, VFY_HEAD, VFY_GATE };
 typedef struct {
     char *key; char *src; char *payload; char *head;
     char **gsrc, **gval, **ghead; int ng, gcap;
     int seeded, composed;
     DeliveryCompose *vc;
+    char *observe, *dident;
+    int alias;
 } Verify;
 
 static Verify *g_vfy;
@@ -113,6 +120,8 @@ static Verify *append(const char *key, const char *src, const char *payload, con
     v->seeded = 0;
     v->composed = 1;
     v->vc = NULL;
+    v->observe = v->dident = NULL;
+    v->alias = -1;
     CHECK(v->key && (!src || v->src) && (!payload || v->payload) && (!head || v->head),
           "witness_verify: OOM queueing a verification");
     return v;
@@ -155,17 +164,14 @@ void witness_verify_queue(const char *key, const char *src, const char *payload,
     for (int i = 0; i < ngate; i++) gate_append(v, gates[i].src, gates[i].val, gates[i].head);
 }
 
-/* Named residual. Not covered: two keys whose captures differ and compose one delivery are two runs of it. Next
-   diff builds: a composed delivery aliased to an earlier verification of the same request delivering the same
-   bytes, its witnesses raised with that one's. Absence shows as: more compose-a-delivery steps than distinct
-   deliveries in a document's verified attacks. */
-void witness_verify_queue_composed(const char *key, const char *src, ConcolicCompose *whole, ConcolicCompose *head,
-                                   const WitnessVerifyGate *gates, ConcolicCompose **gheads, int ngate) {
+void witness_verify_queue_composed(const char *key, const char *observe, const char *src, ConcolicCompose *whole,
+                                   ConcolicCompose *head, const WitnessVerifyGate *gates, ConcolicCompose **gheads,
+                                   int ngate) {
     DeliveryCompose *vc;
     Verify *v;
 
-    DCHECK(key && src && *src && ngate >= 0 && (ngate == 0 || (gates && gheads)),
-           "a composed verification was queued without its key or source, or with further sources unnamed");
+    DCHECK(key && observe && src && *src && ngate >= 0 && (ngate == 0 || (gates && gheads)),
+           "a composed verification was queued without its key, piece or source, or with further sources unnamed");
     vc = delivery_compose_new(VFY_GATE + ngate);
     delivery_compose_set(vc, VFY_WHOLE, whole, NULL, 0);
     delivery_compose_set(vc, VFY_HEAD, head, NULL, 1);
@@ -176,6 +182,35 @@ void witness_verify_queue_composed(const char *key, const char *src, ConcolicCom
     for (int i = 0; i < ngate; i++) gate_append(v, gates[i].src, gates[i].val, NULL);
     v->composed = 0;
     v->vc = vc;
+    v->observe = reclaim_strdup(observe);
+    CHECK(v->observe, "witness_verify: OOM queueing a verification");
+}
+
+/* What composed entry `v`'s run observes and delivers: the request's method and path and the piece it observes,
+   then every value its delivery sets at each source. A verification's observation is a function of its run, and
+   its run of these inputs alone (it re-runs the document from the baseline on no recorded path), so two entries
+   of one identity are one run, whatever their captures were. The request and the piece are in the identity
+   although the run does not read them: an alias is raised from the earlier entry's verdict
+   (endpoint_verify_alias), which answers that entry's request and piece only. Owned. */
+static char *delivered_ident(const Verify *v, const char *payload) {
+    char *m, *p, *c, *out = NULL;
+    size_t len = 0;
+
+    witness_verify_key_split(v->key, &m, &p, &c);
+    field_put(&out, &len, VFY_DELIVERY_TAG);
+    field_put(&out, &len, m);
+    field_put(&out, &len, p);
+    field_put(&out, &len, v->observe);
+    field_put(&out, &len, v->src);
+    field_put(&out, &len, payload);
+    field_put(&out, &len, v->head ? v->head : "");
+    for (int i = 0; i < v->ng; i++) {
+        field_put(&out, &len, v->gsrc[i]);
+        field_put(&out, &len, v->gval[i]);
+        field_put(&out, &len, v->ghead[i] ? v->ghead[i] : "");
+    }
+    free(m); free(p); free(c);
+    return out;
 }
 
 void witness_verify_composed(Flow *f) {
@@ -196,6 +231,32 @@ void witness_verify_composed(Flow *f) {
     v->head = delivery_compose_take(vc, VFY_HEAD, 1);
     for (int i = 0; i < v->ng; i++) v->ghead[i] = delivery_compose_take(vc, VFY_GATE + i, 1);
     v->composed = 1;
+    /* An entry whose run is an earlier one's (delivered_ident) is that run: the flow retires before any page code,
+       its composition being its measurement, and its witnesses are raised with that run's. */
+    if (!v->observe) return;
+    v->dident = delivered_ident(v, f->cand_payload);
+    {
+        int self = (int)(v - g_vfy);
+
+        for (int j = 0; j < g_vfy_n && v->alias < 0; j++)
+            if (j != self && g_vfy[j].dident && g_vfy[j].alias < 0 && !strcmp(g_vfy[j].dident, v->dident))
+                v->alias = j;
+        if (v->alias >= 0) {
+            f->cand_measured = 1;
+            endpoint_verify_alias(g_vfy[self].key, g_vfy[g_vfy[self].alias].key);
+        }
+    }
+}
+
+int witness_verify_aliases_each(const char *key, void (*cb)(void *ud, const char *alias), void *ud) {
+    const Verify *v = find(key);
+    int n = 0, at;
+
+    DCHECK(v != NULL, "the aliases of a verification this session never queued or resumed were asked for");
+    at = v ? (int)(v - g_vfy) : -1;
+    for (int i = 0; at >= 0 && i < g_vfy_n; i++)
+        if (g_vfy[i].alias == at) { n++; cb(ud, g_vfy[i].key); }
+    return n;
 }
 
 int witness_verify_gates(const char *key, char *const **srcs, char *const **vals, char *const **heads) {
@@ -314,6 +375,7 @@ void witness_verify_free(void) {
         for (int k = 0; k < g_vfy[i].ng; k++) { free(g_vfy[i].gsrc[k]); free(g_vfy[i].gval[k]); free(g_vfy[i].ghead[k]); }
         free(g_vfy[i].gsrc); free(g_vfy[i].gval); free(g_vfy[i].ghead);
         delivery_compose_free(g_vfy[i].vc);
+        free(g_vfy[i].observe); free(g_vfy[i].dident);
     }
     free(g_vfy);
     g_vfy = NULL; g_vfy_n = g_vfy_cap = 0;
