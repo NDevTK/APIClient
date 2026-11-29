@@ -1761,6 +1761,10 @@ JS_EXTERN const uint16_t *JS_ToCStringLenUTF16At(JSContext *ctx, size_t *plen, J
 #define JS_ToCStringUTF16(ctx, val1) \
     JS_ToCStringLenUTF16At((ctx), NULL, (val1), __FILE__, __LINE__)
 JS_EXTERN void JS_FreeCString(JSContext *ctx, const char *ptr);
+/* The bytes a String value's code units occupy in this runtime (its length, doubled for a 16-bit string), read
+   off the value without flattening a rope or allocating; 0 for a value that is not a String. A census that
+   measures a string by converting it allocates a block as long as the string. */
+JS_EXTERN size_t JS_StringStorageBytes(JSValueConst v);
 JS_EXTERN void JS_FreeCStringRT(JSRuntime *rt, const char *ptr);
 JS_EXTERN void JS_FreeCStringUTF16(JSContext *ctx, const uint16_t *ptr);
 JS_EXTERN void JS_FreeCStringRT_UTF16(JSRuntime *rt, const uint16_t *ptr);

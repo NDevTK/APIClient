@@ -7475,6 +7475,21 @@ static const char *js_cstring_from_string(JSContext *ctx, size_t *plen, JSValueC
     return js_cstring_encode(ctx, plen, js_dup(val1), cesu8);
 }
 
+size_t JS_StringStorageBytes(JSValueConst v)
+{
+    if (JS_VALUE_GET_TAG(v) == JS_TAG_STRING) {
+        const JSString *p = JS_VALUE_GET_STRING(v);
+
+        return (size_t)p->len << p->is_wide_char;
+    }
+    if (JS_VALUE_GET_TAG(v) == JS_TAG_STRING_ROPE) {
+        const JSStringRope *r = JS_VALUE_GET_STRING_ROPE(v);
+
+        return (size_t)r->len << r->is_wide_char;
+    }
+    return 0;
+}
+
 const char *JS_ToCStringLen2At(JSContext *ctx, size_t *plen, JSValueConst val1,
                                bool cesu8, const char *file, int line)
 {

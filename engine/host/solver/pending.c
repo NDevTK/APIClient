@@ -1928,8 +1928,9 @@ JSValue pending_unshare(JSValueConst reg, int i)
 }
 
 /* ---- the census row ----------------------------------------------------------------------------------------
-   WHAT THIS REGISTER COSTS A PAGER, in quickjs's bytes rather than the host allocator's — which is the point of
-   the conversion. A string is counted by the LENGTH the register names, because the same string is very often
+   WHAT THIS REGISTER COSTS A PAGER, in quickjs's bytes rather than the host allocator's: a string's code-unit
+   storage, read off the value, since a census converting it would allocate a block as long as the string. A
+   string is counted by the LENGTH the register names, because the same string is very often
    one the page already holds and one every sibling of this flow shares.
    IT IS DELIBERATELY THE PER-FLOW FIGURE, records included, and that now OVERSTATES what the frontier holds:
    since pending_fork shares records, N arms naming one record are counted N times here. That is what a pager
@@ -1939,12 +1940,7 @@ JSValue pending_unshare(JSValueConst reg, int i)
 
 static long pend_str_bytes(JSValueConst v)
 {
-    size_t len = 0;
-    const char *s;
-    if (!JS_IsString(v)) return 0;
-    s = JS_ToCStringLen(pend_ctx(), &len, v);
-    if (s) JS_FreeCString(pend_ctx(), s);
-    return (long)len + 1;
+    return (long)JS_StringStorageBytes(v);
 }
 
 long pending_bytes(JSValueConst reg)
