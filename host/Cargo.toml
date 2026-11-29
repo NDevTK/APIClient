@@ -4,7 +4,7 @@
 # oracle driver (testing/native) links that component alone, and this package is the browser process that links
 # them all. Built `--locked` by engine/native_host.mjs.
 [workspace]
-members = ["check", "engine", "zone", "net", "net_process", "sandbox", "modules/*"]
+members = ["check", "engine", "view", "zone", "net", "net_process", "sandbox", "modules/*"]
 resolver = "3"
 
 [workspace.package]
@@ -16,6 +16,7 @@ publish = false
 apiclient-check = { path = "check" }
 apiclient-engine = { path = "engine" }
 apiclient-zone = { path = "zone" }
+apiclient-view = { path = "view" }
 apiclient-net = { path = "net" }
 apiclient-sandbox = { path = "sandbox" }
 # Only the features the engine module needs: the Cranelift compiler, and gc with its default collector because

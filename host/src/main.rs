@@ -357,7 +357,8 @@ fn host_main() -> Result<(), EngineFailure> {
         .map(|w| w[1].clone());
     // The person's top-level traversable opens the registry's one browsing context group, and the instance
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
-    let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone);
+    let store = apiclient_zone::record_store::RecordStore::new();
+    let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
     match seeded {
         Some(url) => session.navigate_seed(&url),
         None => {

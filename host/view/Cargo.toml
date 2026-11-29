@@ -1,0 +1,10 @@
+# The solver's view of the product: plain types the trusted zone's record store fills and the browser's chrome
+# renders, so a panel links what it draws without the zone's fetch machinery. No dependency beyond std.
+[package]
+name = "apiclient-view"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -87,9 +87,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "apiclient-view"
+version = "0.0.0"
+
+[[package]]
 name = "apiclient-zone"
 version = "0.0.0"
 dependencies = [
+ "apiclient-view",
  "base64 0.22.1",
  "mime_sniff",
  "serde_json",

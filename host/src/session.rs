@@ -65,6 +65,7 @@ use crate::registry::{
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::{pay, secure_context};
 use apiclient_zone::pending::PendingLine;
+use apiclient_zone::record_store::{RecordStore, Reporter};
 
 /// PEER_RECORD_LATENCY_WORK, equal to the engine's ENGINE_REPLY_LATENCY_WORK: the
 /// latency of a record one instance causes in a peer, in engine work. A placeholder heuristic with no evidence
@@ -369,6 +370,8 @@ struct Instance {
     parking: bool,
     last_partial: Instant,
     inbox: Vec<Delivery>,
+    /// Its account with the record store, in the partition of its stamp.
+    reporter: Reporter,
 }
 
 pub struct Session {
@@ -379,6 +382,8 @@ pub struct Session {
     pub net: NetProcess,
     pub zone: ZoneFetch,
     pub reg: Registry,
+    /// The merged surface of every document and session, which each instance's result grows.
+    store: RecordStore,
     held: Held,
     instances: Vec<Instance>,
     /// The documents the zone refused to make, by name, with the refusal: a post naming one is declined with it.
@@ -589,6 +594,7 @@ impl Session {
         digest: String,
         net: NetProcess,
         zone: ZoneFetch,
+        store: RecordStore,
     ) -> Session {
         Session {
             pump,
@@ -598,6 +604,7 @@ impl Session {
             net,
             zone,
             reg: Registry::new(),
+            store,
             held: Held::default(),
             instances: Vec::new(),
             unmade: BTreeMap::new(),
@@ -655,11 +662,13 @@ impl Session {
         let cluster = self.reg.agent_cluster_key(group, &url, oac);
         self.reg
             .add_instance(id, group, cluster, seated.record.origin.clone());
+        let stamp = stamp_of(&seated.record.origin);
         self.instances.push(Instance {
             id,
             process,
             url: seated.record.url.clone(),
-            stamp: stamp_of(&seated.record.origin),
+            reporter: self.store.reporter(&stamp),
+            stamp,
             path_origin: 0,
             state: State::Running,
             parking: false,
@@ -2051,11 +2060,13 @@ impl Session {
             serde_json::json!({"instance": id.0, "by": d.by.0, "document": name, "url": url,
                                "origin": serialized_origin(&origin), "pathOrigin": path_origin})
         );
+        let stamp = stamp_of(&origin);
         self.instances.push(Instance {
             id,
             process,
             url,
-            stamp: stamp_of(&origin),
+            reporter: self.store.reporter(&stamp),
+            stamp,
             path_origin,
             state: State::Running,
             parking: false,
@@ -2068,7 +2079,8 @@ impl Session {
     /// The root's result document on stdout as `@RESULT <json>`, and its park document (the ';'-joined records
     /// qjs_begin takes) as `@PARK <records>` where it has one; each peer's on stderr as `[host] @PEERRESULT
     /// <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets, never merged);
-    /// every instance torn down. Named residual. Not covered: the zone's acceptance of a result document by the
+    /// each document's identities folded into the record store under the instance's stamp, with what the fold
+    /// did as `[host] @SURFACE <json>`; every instance torn down. Named residual. Not covered: the zone's acceptance of a result document by the
     /// census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
     /// engine wrote it. Next diff: the row sets generated into the host and asserted here. Its absence shows as
     /// a census row the engine stopped writing read by testing/census as a zero.
@@ -2083,6 +2095,7 @@ impl Session {
             );
         }
         let mut first = true;
+        let mut store = self.store;
         for mut x in self.instances {
             let mut doc = x.process.qjs_result()?;
             loop {
@@ -2092,6 +2105,7 @@ impl Session {
                 }
                 doc.extend_from_slice(&page);
             }
+            absorb(&mut store, &mut x.reporter, x.id, &doc)?;
             let mut park = Vec::new();
             loop {
                 let page = x.process.qjs_park_next()?;
@@ -2134,6 +2148,31 @@ impl Session {
         }
         Ok(())
     }
+}
+
+/// Instance `id`'s result document `doc` folded into `store` through its account, and what the fold did as
+/// `[host] @SURFACE <json>`, each refused line beside it. A document that is not JSON is the engine failing.
+fn absorb(
+    store: &mut RecordStore,
+    r: &mut Reporter,
+    id: InstanceId,
+    doc: &[u8],
+) -> Result<(), EngineFailure> {
+    let v: serde_json::Value = serde_json::from_slice(doc)
+        .map_err(|e| EngineFailure(format!("the result document is not JSON: {e}")))?;
+    let got = store.absorb(r, v.get("_novelty").unwrap_or(&serde_json::Value::Null));
+    eprintln!(
+        "[host] @SURFACE {}",
+        serde_json::json!({"instance": id.0, "partition": r.partition(), "added": got.added,
+                           "refused": got.refused.len(), "product": store.product_size()})
+    );
+    for x in got.refused {
+        eprintln!(
+            "[host] @SURFACEREFUSED {}",
+            serde_json::json!({"instance": id.0, "line": x.line, "reason": x.reason})
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
