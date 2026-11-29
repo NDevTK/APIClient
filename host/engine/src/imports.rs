@@ -402,6 +402,18 @@ const HOST_TURN_WAIT: &str = "qjs_host_turn_wait is unbuilt: build the host's in
 const LOCALTIME: &str = "_localtime_js was asked: a C caller read the operating system's local time, which the \
                          engine answers from INTL_SYSTEM_TIME_ZONE and never from the host (ICU's default zone is \
                          adopted in intl_host_init before any service opens)";
+/// `exit` from inside the engine: a C library linked into the module asked to end the process, which only the
+/// host may do. libjpeg-turbo's default error_exit is the known caller; the image decoder installs its own, so a
+/// call names a path that reached the library's default handler.
+const EXIT: &str = "exit was called inside the engine: a linked C library tried to end the process; find which \
+                    library reached its default exit path (libjpeg-turbo's jpeg_std_error error_exit is the known \
+                    one) and give that path the caller's own error return";
+/// A file-system call from inside the engine: the sandboxed engine has no file system, so a linked C library that
+/// opens, reads, controls or removes a file has reached a path its caller never configures (libjpeg-turbo's stdio
+/// source and temporary backing store link these).
+const FILE_SYSTEM: &str = "a file-system call was made inside the engine, which has no file system: find which \
+                           linked library reached its file path (libjpeg-turbo's stdio source or backing store link \
+                           these) and keep the engine on its memory source";
 const TZSET: &str = "_tzset_js is unbuilt: build the host's local time zone answer (offsets and names) the glue \
                      reads from Date in Chrome";
 
@@ -507,6 +519,51 @@ pub fn define(l: &mut Linker<Host>) {
         l.func_wrap(WASI, "fd_seek", |_: i32, _: i64, _: i32, _: i64| WASI_SPIPE),
         WASI,
         "fd_seek",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "exit", |_: i32| unbuilt::<()>(EXIT)),
+        ENV,
+        "exit",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "__syscall_openat", |_: i32, _: i64, _: i32, _: i64| {
+            unbuilt::<i32>(FILE_SYSTEM)
+        }),
+        ENV,
+        "__syscall_openat",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "__syscall_fcntl64", |_: i32, _: i32, _: i64| {
+            unbuilt::<i32>(FILE_SYSTEM)
+        }),
+        ENV,
+        "__syscall_fcntl64",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "__syscall_ioctl", |_: i32, _: i32, _: i64| {
+            unbuilt::<i32>(FILE_SYSTEM)
+        }),
+        ENV,
+        "__syscall_ioctl",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "__syscall_unlinkat", |_: i32, _: i64, _: i32| {
+            unbuilt::<i32>(FILE_SYSTEM)
+        }),
+        ENV,
+        "__syscall_unlinkat",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "__syscall_rmdir", |_: i64| unbuilt::<i32>(FILE_SYSTEM)),
+        ENV,
+        "__syscall_rmdir",
+    );
+    define_or_die(
+        l.func_wrap(WASI, "fd_read", |_: i32, _: i64, _: i64, _: i64| {
+            unbuilt::<i32>(FILE_SYSTEM)
+        }),
+        WASI,
+        "fd_read",
     );
     define_or_die(
         l.func_wrap(ENV, "_tzset_js", |_: i64, _: i64, _: i64, _: i64| {
