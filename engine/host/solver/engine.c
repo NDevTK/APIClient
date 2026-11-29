@@ -7169,28 +7169,16 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        other: it is an arm of the attacker source the snapshot stands before, which is no assumption and costs
        nothing, so it joins the snapshot's family and ranks as the snapshot does. */
     flow_fork_inherit(sib, parent, marks);
-    /* The arm's coordinate. A clone resumes in front of the question its fork asked and asks it again, so the arm
-       stands at that ask, its parent's counters there, and owes the re-ask (engine_arm_reask), which places it
-       there again past whatever its clone re-dispatched. An arm with no clone is at its parent's coordinate at the
-       fork: the open step's entry, which the inheritance copied, and what that step ran, its compile work left
-       out as the step's closing charge leaves it out (flow_age_running); one that re-reaches its ask from the top
-       of a step is moved back to the step's opening by its caller (engine_arm_rereaches). A parent not holding
-       the thread rests at its coordinate. */
-    DCHECK(clone == NULL || (parent == flow_running() && g_in_step > 0 && g_fork_ask.armed),
-           "a fork's clone was assembled outside its running parent's step, or with no forking decision's ask "
-           "standing — every clone resumes in front of a question decide_arm asked");
-    if (parent == flow_running() && g_in_step > 0 && clone != NULL) {
-        sib->pc.path_work = sib->pc.reask_path = g_fork_ask.path;
-        sib->pc.framed_work = sib->pc.reask_framed = g_fork_ask.framed;
-        sib->pc.birth_share = sib->pc.reask_share = g_fork_ask.share;
-        sib->pc.reask_slot = g_fork_ask.slot;
-    } else if (parent == flow_running() && g_in_step > 0) {
+    /* The arm's coordinate is its parent's at the fork: the open step's entry, which the inheritance copied, and what
+       that step ran, its compile work left out as the step's closing charge leaves it out (flow_age_running). The
+       arm of a clone of the running activation is placed where it re-asks instead (engine_fork_finalize); one that
+       re-reaches its ask from the top of a step is moved back to the step's opening by its caller
+       (engine_arm_rereaches). A parent not holding the thread rests at its coordinate. */
+    if (parent == flow_running() && g_in_step > 0) {
         sib->pc.path_work += engine_step_ran();
         sib->pc.framed_work += engine_step_framed();
-        sib->pc.birth_share = JS_FlowBirthShareRead();
-    } else if (parent == flow_running()) {
-        sib->pc.birth_share = JS_FlowBirthShareRead();
     }
+    if (parent == flow_running()) sib->pc.birth_share = JS_FlowBirthShareRead();
     g_fork_ask.armed = 0;
     sib->started = 1;                 /* hot: resume from the blobs (and the cloned frame, when there is one) */
     /* The clone is of the parent's selected agent's base, so the arm selects that agent; every other agent's
@@ -7457,9 +7445,10 @@ static void flow_suspension_clone(JSContext *ctx, const Flow *f, int in_program,
 /* JSFlowControlHooks.fork: the branch's fork, the assembly above plus an arm to record. The handoff statics are
    drained before the assembly, so no decision blob is ever both filled and unconsumed. */
 static void engine_fork_finalize(JSContext *ctx, JSValue *clone) {
-    Flow *parent = flow_running();
+    Flow *parent = flow_running(), *sib;
     JSValue *frame = clone;
     void *parked = NULL, *dec, *pins;
+    __typeof__(g_fork_ask) ask;
 
     DCHECK(parent != NULL && g_fork_dec != NULL, "engine_fork_finalize: fork without a running flow / prepared state");
     /* `clone` is of the running base. When that is the selected agent's frame, the frame is the whole suspension:
@@ -7489,7 +7478,19 @@ static void engine_fork_finalize(JSContext *ctx, JSValue *clone) {
     }
     dec = g_fork_dec; g_fork_dec = NULL;
     pins = g_fork_pins; g_fork_pins = NULL;
-    engine_sibling_assemble(ctx, parent, frame, parked, dec, pins, g_fork_marks);
+    /* The clone, of the frame or of a job parked beside it, resumes in front of the question its fork asked and asks
+       it again: the arm stands at that ask, its parent's counters there, and owes the re-ask (engine_arm_reask),
+       which places it there again past whatever its clone re-dispatched. */
+    DCHECK(g_fork_ask.armed && g_in_step > 0,
+           "a fork's clone was handed over with no forking decision's ask standing — every clone resumes in front of "
+           "a question decide_arm asked, which stood its member there");
+    ask = g_fork_ask;
+    sib = engine_sibling_assemble(ctx, parent, frame, parked, dec, pins, g_fork_marks);
+    sib->pc.path_work = sib->pc.reask_path = ask.path;
+    sib->pc.framed_work = sib->pc.reask_framed = ask.framed;
+    sib->pc.birth_share = sib->pc.reask_share = ask.share;
+    sib->pc.reask_slot = ask.slot;
+    sib->born_work = sib->pc.path_work;
 }
 
 /* One arm per distinct answer: the asking side of a peer document with more than one timeline, and why
