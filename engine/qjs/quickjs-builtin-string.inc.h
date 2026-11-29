@@ -2710,7 +2710,7 @@ static void js_getsubst_free(JSContext *ctx, JSGetSubst *gs)
 
 /* 22.1.3.19 String.prototype.replace and 22.1.3.20 .replaceAll — ONE machine, `arg` selecting which, so ONE
    stage list expanded once per algorithm with that algorithm's own step text (see RES_STAGES for the shape).
-   REPLACE'S ARRAY IS SHORTER: only replaceAll performs IsRegExp and the `flags` read, so those four rest
+   Replace's array is shorter: only replaceAll performs IsRegExp and the `flags` read, so those four rest
    points are a SEPARATE list appended after the eight they share, and a rest in one of them under `replace` is
    a stage past the end of its array — which step_stage_check names on its own.
    The stage NUMBERS are not the order the blocks appear in below; the label is the identity. */

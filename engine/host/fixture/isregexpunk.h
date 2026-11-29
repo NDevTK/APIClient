@@ -1,11 +1,12 @@
 /* THE ISREGEXP-OVER-UNKNOWN DOCUMENT: ECMAScript §7.2.6 IsRegExp ( arg ) step 3, "If matcher is not undefined,
    return ToBoolean(matcher)", asked of a matcher that is unknown input, by each built-in that calls IsRegExp.
    - ir-inc, ir-sw, ir-ew: includes, startsWith and endsWith over an absent global `typeof` narrowed to an
-     Object, whose %Symbol.match% member is unknown: the regexp arm throws step 5's TypeError and the other
+     Object, whose %Symbol.match% member is unknown: the regexp arm throws their step 5's TypeError and the other
      arm completes;
    - ir-ma, ir-ra: matchAll and replaceAll over a plain object whose %Symbol.match% getter answers an absent
-     global: the regexp arm reads `flags` (matchAll's "g" passes; replaceAll's "i" throws step 3.b.iii's
-     TypeError), and both arms reach the delegated method, which reports whether `flags` was read;
+     global: the regexp arm reads `flags` (matchAll's "g" passes; replaceAll's "i" throws §22.1.3.20
+     String.prototype.replaceAll step 3.b.iii's TypeError), and both arms reach the delegated method, which
+     reports whether `flags` was read;
    - ir-slot: includes over a RegExp whose %Symbol.match% getter answers that global: an undefined matcher
      falls to step 4's [[RegExpMatcher]] slot and throws, so only a defined falsy matcher completes.
    Every unknown is an absent global with no example. Each witness fetch carries a constant.
