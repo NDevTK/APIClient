@@ -6406,6 +6406,13 @@ static void concolic_type_fix_hook(JSContext *ctx, JSValueConst v, unsigned lang
     concolic_type_state(v, cty_of_tyf(lang_types));
 }
 
+/* JSConcolicHooks.type_facet: an engine algorithm's fork over `v`'s type took the `admitted` arm. */
+static void concolic_type_facet_hook(JSContext *ctx, JSValueConst v, unsigned admitted)
+{
+    (void)ctx;
+    concolic_type_facet_file(v, admitted);
+}
+
 /* JSConcolicHooks.result_types: the set a built-in's definition declares for the completion `v`. */
 static void concolic_result_types_hook(JSContext *ctx, JSValueConst v, unsigned lang_types)
 {
@@ -12192,6 +12199,7 @@ static JSConcolicHooks g_hooks = {
     .call = concolic_call_hook,
     .derived = concolic_new_derived,
     .type_fix = concolic_type_fix_hook,
+    .type_facet = concolic_type_facet_hook,
     .result_types = concolic_result_types_hook,
     .example_held = concolic_example_present,
     .lang_types = concolic_operand_types,

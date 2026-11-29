@@ -702,6 +702,39 @@ static void ns_member_spell(const char *base, JSAtom name, const char *key, char
     *src = path;
 }
 
+/* A member of a published record the page's own program wrote (JS_RecordMemberWriteSeq: a [[Set]], or a
+   [[Delete]] that left it absent) answers 1 with `*src` and `*shape` replaced. A write in this flow's current unit
+   is proof by run-to-completion: nothing can run between it and this read, so the member reads as the program
+   left it and no arm is minted, and `*same` is 1. A write in an earlier unit is not: a script the engine never
+   observed or another window holding the record can change it at a task boundary, so the arm stays and its source
+   names that assumption, `as` naming the write. Answers 0 with no program write. */
+static int ns_member_written(JSContext *ctx, JSValueConst holder, JSAtom name, const char *as, char **shape,
+                             char **src, int *same)
+{
+    uint64_t wseq, now = flow_running_unit_seq();
+    char *label;
+    size_t n;
+
+    if (!JS_RecordMemberWriteSeq(ctx, holder, name, &wseq)) return 0;
+    DCHECK(wseq <= now, "a published member's program write is latched in a unit after the read's");
+    *same = wseq == now;
+    if (*same) return 1;
+    n = strlen(*src) + strlen(as) + 96;
+    label = (char *)malloc(n);
+    CHECK(label != NULL, "absent: OOM naming a written member's assumption");
+    /* The units stay out of the name: a source's name is its identity, and one member read after one write must
+       be one source however many units later it is read. */
+    snprintf(label, n, "%s as the page %s it in an earlier task, assumed changed by unobserved code", *src, as);
+    free(*src);
+    *src = label;
+    free(*shape);
+    n = strlen(label) + 3;
+    *shape = (char *)malloc(n);
+    CHECK(*shape != NULL, "absent: OOM spelling a written member's provenance");
+    snprintf(*shape, n, "{%s}", label);
+    return 1;
+}
+
 /* A member the published record holds. It is the same unknown as a member the record lacks, with the held
    value as its example, so the gate over it still forks and the report keeps the bytes the server sent. The
    mint goes through concolic_new like every source read, so an @S candidate substitutes at `__FLAGS.admin`.
@@ -734,37 +767,13 @@ JSValue absent_present_hook(JSContext *ctx, JSValueConst holder, JSAtom name, JS
     if (!base)
         goto done;
     ns_member_spell(base, name, s, &shape, &src);
-    /* A MEMBER THE PAGE'S OWN PROGRAM WROTE (quickjs's JS_RecordMemberWriteSeq: a [[Set]], not the literal).
-       Three facts decide it. A write in this flow's current unit is proof by run-to-completion: nothing can run
-       between it and this read, so the member reads as what the program wrote and no arm is minted. A write in
-       an earlier unit is not: a script the engine never observed or another window holding the record can
-       change it at a task boundary, so the arm stays and its source names that assumption. With no program
+    /* A member the page's own program wrote (a [[Set]], not the literal) is ns_member_written's; with no program
        write the member is the served value, minted below. */
     {
-        uint64_t wseq, now = flow_running_unit_seq();
+        int same;
 
-        if (JS_RecordMemberWriteSeq(ctx, holder, name, &wseq)) {
-            char *path = src, *label;
-            size_t n;
-
-            DCHECK(wseq <= now, "a published member's program write is latched in a unit after the read's");
-            if (wseq == now)
-                goto done;
-            n = strlen(path) + 128;
-            label = (char *)malloc(n);
-            CHECK(label != NULL, "absent: OOM naming a written member's assumption");
-            /* The units stay out of the name: a source's name is its identity, and one member read after one
-               write must be one source however many units later it is read. */
-            snprintf(label, n, "%s as the page wrote it in an earlier task, assumed changed by unobserved code",
-                     path);
-            free(path);
-            src = label;
-            free(shape);
-            n = strlen(src) + 3;
-            shape = (char *)malloc(n);
-            CHECK(shape != NULL, "absent: OOM spelling a written member's provenance");
-            snprintf(shape, n, "{%s}", src);
-        }
+        if (ns_member_written(ctx, holder, name, "wrote", &shape, &src, &same) && same)
+            goto done;
     }
     /* Served: the record holds the member and `value` is its bytes, written by an inline script of the
        document this engine was served. It is minted unknown anyway so that a gate over it forks; an address
@@ -840,6 +849,13 @@ JSValue absent_read_hook(JSContext *ctx, JSValueConst obj, JSAtom name, JSConcol
     }
     /* The provenance is spelled by the same speller as the present half's — see ns_member_spell. */
     ns_member_spell(base, name, s, &shape, &src);
+    /* A record member the page deleted is absent by the program's own write, not by the server's silence. */
+    if (!is_global) {
+        int same;
+
+        if (ns_member_written(ctx, obj, name, "deleted", &shape, &src, &same) && same)
+            goto done;
+    }
     /* The world's: this is the miss arm, so the served document states nothing about the member, and no byte
        this run received holds what a server would inject. An address composed from it reads `unknown`. */
     absent_declare_precondition(src);

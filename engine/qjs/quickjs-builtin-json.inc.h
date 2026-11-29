@@ -2059,6 +2059,13 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
             JSValue fn;
             if (step_getprop_done(ctx, &s->hdr, JS_ATOM_toJSON, in, &fn) < 0) { in = JS_UNDEFINED; return -1; }
             in = JS_UNDEFINED;
+            /* An unknown `toJSON` (a member a published record lacks, or one read off an unknown) answers
+               JS_IsFunction from this value class's callable carrier, so step 2.b is asked of its types. */
+            if (js_value_is_concolic(fn)) {
+                s->pv = fn;
+                f->phase = SJ_TOJSON_ASK;
+                continue;
+            }
             if (!JS_IsFunction(ctx, fn)) {
                 JS_FreeValue(ctx, fn);
                 f->phase = SJ_REPLACER_CALLED;
@@ -2068,6 +2075,47 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
                the call; the receiver and the key belong to the frame, which outlives it. */
             s->pv = fn;
             s->cb_args[0] = f->val;   /* borrowed: the frame holds the receiver */
+            s->cb_args[1] = s->pv;
+            s->cb_args[2] = f->key;
+            f->phase = SJ_TOJSON_CALLED;
+            *out_cb = s->cb_args; *out_argc = 1;
+            return 3;
+        }
+
+        case SJ_TOJSON_ASK: {
+            /* step 2.b "If IsCallable(toJSON) is true" over the unknown in `pv`: decided by its types where
+               they decide it, and otherwise forked, outcome 0 the not-callable completion (a run with no
+               forking policy serializes `value` itself) and the example's answer the observed arm. The fork is
+               asked of the machine's own state, so its two entries read nothing off `in`. */
+            unsigned ty = g_concolic.lang_types(s->pv);
+            int arm;
+
+            JS_FreeValue(ctx, in);
+            in = JS_UNDEFINED;
+            if (!(ty & JS_LANG_TYPE_FUNCTION)) {
+                arm = 0;
+            } else if (!(ty & ~JS_LANG_TYPE_FUNCTION)) {
+                arm = 1;
+            } else {
+                int real = JS_OUTCOME_REAL_UNSTATED;
+
+                if (g_concolic.example_held(s->pv)) {
+                    JSValue ex = g_concolic.example(ctx, s->pv);
+                    real = JS_IsFunction(ctx, ex) ? 1 : 0;
+                    JS_FreeValue(ctx, ex);
+                }
+                r = step_fork_run(ctx, &s->hdr, s->pv, "IsCallable", 2, real, &arm);
+                if (r) return r;
+                g_concolic.type_facet(ctx, s->pv, arm ? JS_LANG_TYPE_FUNCTION
+                                                      : JS_LANG_TYPE_ALL & ~JS_LANG_TYPE_FUNCTION);
+            }
+            if (!arm) {
+                JS_FreeValue(ctx, s->pv); s->pv = JS_UNDEFINED;
+                f->phase = SJ_REPLACER_CALLED;
+                goto replacer;
+            }
+            /* step 2.b.i, as SJ_TOJSON_GOT calls a known function: the call of an unknown is the solver's. */
+            s->cb_args[0] = f->val;
             s->cb_args[1] = s->pv;
             s->cb_args[2] = f->key;
             f->phase = SJ_TOJSON_CALLED;

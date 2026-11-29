@@ -26952,6 +26952,7 @@ enum {
     SJ_GET = 0,        /* §25.5.4.2 SerializeJSONProperty step 1: Get(holder, key) */
     SJ_GOT,            /* ...its value arrived */
     SJ_TOJSON_GOT,     /* step 2.a: the `toJSON` read arrived */
+    SJ_TOJSON_ASK,     /* step 2.b: IsCallable over an unknown `toJSON`, which the machine holds in `pv` */
     SJ_TOJSON_CALLED,  /* step 2.b.i: its call returned */
     SJ_REPLACER_CALLED,/* step 3.a: the replacer call returned */
     SJ_UNWRAP_STR,     /* step 4.c: a [[StringData]] ToString is in flight */

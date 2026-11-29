@@ -12,6 +12,8 @@ int JS_DeleteProperty(JSContext *ctx, JSValueConst obj, JSAtom prop, int flags)
         return -1;
     p = JS_VALUE_GET_OBJ(obj1);
     res = delete_property(ctx, p, prop, /*as_slot*/false);
+    /* A delete is a program write of the member's absence (quickjs-record-write.inc.h). */
+    if (res == true && unlikely(g_concolic.unit_seq != NULL)) js_record_write_note(ctx, obj1, prop);
     JS_FreeValue(ctx, obj1);
     if (res != false)
         return res;

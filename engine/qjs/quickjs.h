@@ -3467,6 +3467,9 @@ typedef struct JSConcolicHooks {
     /* The type set (JS_LANG_TYPE_* bits) the standard fixes for `v`, an unknown `derived` just answered: the
        solver's type facet for it, so a later §6.1 type test over it is decided (`𝔽(countBytes)` is a Number). */
     void (*type_fix)(JSContext *ctx, JSValueConst v, unsigned lang_types);
+    /* An algorithm's own fork over the unknown `v`'s type took the arm whose types are `admitted` (JS_LANG_TYPE_*
+       bits): the running flow's type facet for `v`'s source narrows to them, so a later type test agrees. */
+    void (*type_facet)(JSContext *ctx, JSValueConst v, unsigned admitted);
     /* The type set a built-in's definition declares for its normal completion (JSTrampStepDef.result_types),
        for `v`, an unknown a call of it completed with that is none of the call's operands: stated where `v`
        states none, so `Math.max(x) == undefined` is decided. A value that states one must share a type. */
@@ -3591,7 +3594,7 @@ typedef struct JSConcolicHooks {
 /* ASKED OF AN UNKNOWN: called only on a value `is` answered for, so a table with an `is` is refused unless it
    carries every one, and a table without an `is` never reaches them. */
 #define JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(X) \
-    X(derived) X(example) X(call) X(type_fix) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
+    X(derived) X(example) X(call) X(type_fix) X(type_facet) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
     X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
