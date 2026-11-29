@@ -77,14 +77,16 @@ JSValue     reply_record_reply(JSContext *ctx, const ReplyRecord *r);
 void        reply_record_key(const ReplyRecord *r, ReplyRecordKey *k);
 
 /* A flow's reply trail: the records its path has taken, newest first, as a chain of refcounted rows so a fork
-   shares its parent's rows. A row is the park's per-path ordinal (`slot`), the record's id and the flow's
-   reply clock at the arrival (engine.h's engine_reply_clock), the earliest point a replay may take it. */
+   shares its parent's rows. A row is the park's per-path ordinal (`slot`), the record's id, the flow's reply
+   clock at the arrival (engine.h's engine_reply_clock), the earliest point a replay may take it, and the park's
+   due point on that path (solver/pending.h's PEND_DUE; 0 for a send rendezvous, which has none), which a replay
+   re-making the park computes again. */
 typedef struct ReplyTrailRow ReplyTrailRow;
 
 /* Appends a row to the chain `head` (NULL for an empty trail) and returns the new head. The caller's
    reference to `head` moves into the new row. Along a chain ids and coordinates
    do not fall; rows of one id are the parks one record answered on the path, in rising slot order. */
-ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, int64_t clock);
+ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, int64_t clock, int64_t due);
 /* Another holder of the chain `head`; returns `head`. NULL is the empty trail. */
 ReplyTrailRow *reply_trail_share(ReplyTrailRow *head);
 /* One holder fewer. Rows no chain reaches are freed. */
@@ -100,6 +102,7 @@ const ReplyTrailRow *reply_trail_up(const ReplyTrailRow *row);
 int64_t  reply_trail_slot(const ReplyTrailRow *row);
 uint64_t reply_trail_id(const ReplyTrailRow *row);
 int64_t  reply_trail_clock(const ReplyTrailRow *row);
+int64_t  reply_trail_due(const ReplyTrailRow *row);
 
 /* Rows appended since the last reset, and the rows standing now. */
 long reply_trail_rows_total(void);

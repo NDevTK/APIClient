@@ -250,14 +250,16 @@ struct ReplyTrailRow {
     int64_t slot;
     uint64_t id;
     int64_t clock;
+    int64_t due;
 };
 
 static long g_trail_total, g_trail_now;
 
-ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, int64_t clock) {
+ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, int64_t clock, int64_t due) {
     ReplyTrailRow *row;
 
     DCHECK(slot > 0, "a trail row names no park — a park's ordinal on its path starts at 1");
+    DCHECK(due >= 0, "a trail row's due point is negative — a reply clock only climbs from 0");
     DCHECK(id >= 1 && id <= g_recs_n, "a trail row names a reply record the store never issued");
     /* One answered send fills every park of its line, and a path may hold several (a module two modules import),
        so rows of one id are that record's parks on this path, in slot order. */
@@ -271,6 +273,7 @@ ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, 
     row->slot = slot;
     row->id = id;
     row->clock = clock;
+    row->due = due;
     g_trail_total++;
     g_trail_now++;
     return row;
@@ -310,6 +313,7 @@ const ReplyTrailRow *reply_trail_up(const ReplyTrailRow *row) { return row->up; 
 int64_t  reply_trail_slot(const ReplyTrailRow *row)           { return row->slot; }
 uint64_t reply_trail_id(const ReplyTrailRow *row)             { return row->id; }
 int64_t  reply_trail_clock(const ReplyTrailRow *row)      { return row->clock; }
+int64_t  reply_trail_due(const ReplyTrailRow *row)        { return row->due; }
 
 long reply_trail_rows_total(void) { return g_trail_total; }
 long reply_trail_rows_now(void)   { return g_trail_now; }

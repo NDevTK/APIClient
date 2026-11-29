@@ -881,8 +881,19 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             }
         }
         engine_reply_owe(ctx, f, e);
-        /* A park its trail answers waits for its record as for the zone's answer (engine_trail_land). */
+        /* A park its trail answers waits for its record as for the zone's answer (engine_trail_land). Its due point
+           is its ask's reply clock, path state, so the replay asks where its recording did; a replay that asks
+           elsewhere has already left its path, and engine_trail_land would find it waiting where its record does
+           not arrive. */
         if (recorded) {
+            DCHECKF(pending_get_int(e, PEND_DUE) ==
+                        reply_trail_due(reply_trail_row_of(f->trail, pending_get_int(e, PEND_SLOT))),
+                    "a replay re-made the park of slot %lld (`%s %s`) with due point %lld where its recorded path's "
+                    "park had %lld — the replay below its parked coordinate reached the ask with a different reply "
+                    "clock, so a step before it ran or charged what its recording did not",
+                    (long long)pending_get_int(e, PEND_SLOT), req->method, use_url,
+                    (long long)pending_get_int(e, PEND_DUE),
+                    (long long)reply_trail_due(reply_trail_row_of(f->trail, pending_get_int(e, PEND_SLOT))));
             free(up_url);
             return;
         }
@@ -1749,6 +1760,15 @@ static uint32_t host_request_make_async(JSContext *ctx, uint32_t id, JSValueCons
     /* The zone's answer to a send in parallel is a network answer: it lands at its due point on the asker's path
        (pending_land_due), as a fetch()'s does, never when the zone wrote it. */
     engine_reply_owe(ctx, f, e);
+    /* A send its trail answers (host_trail_recorded) is asked in parallel where its recorded path asked it, so its
+       due point is the recorded one. */
+    DCHECKF(!trail_owed(e) ||
+                pending_get_int(e, PEND_DUE) ==
+                    reply_trail_due(reply_trail_row_of(f->trail, pending_get_int(e, PEND_SLOT))),
+            "a replay re-made the send of slot %lld in parallel with due point %lld where its recorded path's send had "
+            "%lld — the replay below its parked coordinate reached the ask with a different reply clock",
+            (long long)pending_get_int(e, PEND_SLOT), (long long)pending_get_int(e, PEND_DUE),
+            (long long)reply_trail_due(reply_trail_row_of(f->trail, pending_get_int(e, PEND_SLOT))));
     pending_mark_async(f->pending, e);
     JS_FreeValue(ctx, e);
     DCHECK(!flow_blocked(f), "an async host rendezvous left its flow blocked — the flow is meant to run on while "
@@ -11057,7 +11077,7 @@ void engine_work_settle(JSContext *ctx) {
    on an unwritten stub's stand-ins at its rebuild. */
 static void engine_trail_arrivals(Flow *f) {
     uint64_t last = reply_record_last_id();
-    struct { uint64_t id; int64_t slot; } *rows = NULL;
+    struct { uint64_t id; int64_t slot, due; } *rows = NULL;
     int n = 0, cap = 0;
     int64_t arrive_at;
 
@@ -11075,13 +11095,19 @@ static void engine_trail_arrivals(Flow *f) {
                 rows = reclaim_realloc(rows, (size_t)cap * sizeof *rows);
                 CHECK(rows != NULL, "engine: OOM ordering a flow's newly answered parks");
             }
-            int64_t slot = pending_get_int(e, PEND_SLOT);
+            int64_t slot = pending_get_int(e, PEND_SLOT), due = pending_get_int(e, PEND_DUE);
 
+            /* The landing that zeroes a due point needs the answer this arrival brings, so a park still holds the
+               point its ask stamped; a send rendezvous holds one only when it was asked in parallel. */
+            DCHECKF(due > 0 || pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ,
+                    "reply record %llu arrived on the park of slot %lld holding no due point — a park holds the due "
+                    "point its ask stamped until the answer lands", (unsigned long long)id, (long long)slot);
             /* By record, then by slot: one record answers every park of its line this path made. */
             for (at = n++; at > 0 && (rows[at - 1].id > id || (rows[at - 1].id == id && rows[at - 1].slot > slot)); at--)
                 rows[at] = rows[at - 1];
             rows[at].id = id;
             rows[at].slot = slot;
+            rows[at].due = due;
         } else if (id != 0) {
             /* A record's id is stamped by the one provide that issues it, on every park of its line at once, and
                is above every trail's mark then; so a park at or under this trail's mark came with the path (a
@@ -11103,7 +11129,7 @@ static void engine_trail_arrivals(Flow *f) {
                 "the park of slot %lld took reply record %llu and its path's trail already names a record for it — "
                 "a park takes one answer, and a replay's park is answered from its trail",
                 (long long)rows[i].slot, (unsigned long long)rows[i].id);
-        f->trail = reply_trail_push(f->trail, rows[i].slot, rows[i].id, arrive_at);
+        f->trail = reply_trail_push(f->trail, rows[i].slot, rows[i].id, arrive_at, rows[i].due);
     }
     free(rows);
     f->trail_seen = last;

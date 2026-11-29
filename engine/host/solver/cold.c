@@ -2993,47 +2993,51 @@ static void park_rec_paid(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
 }
 
 /* The member's reply trail (flow.h's `trail` and `trail_seen`), one 'T' record after its 'P', rendered into `out`:
-   `T<mark>,<n>`, then each row oldest first as `,<slot>,<id>,<reply clock>`. An id is this session's, carried by the
-   'R' record before it; the mark is the newest record an 'R' record wrote at or below the trail's, and every
+   `T<mark>,<n>`, then each row oldest first as `,<slot>,<id>,<reply clock>,<due>`. An id is this session's, carried
+   by the 'R' record before it; the mark is the newest record an 'R' record wrote at or below the trail's, and every
    record a member's register names is at or below the highest one asked (park_register_replies), so the resumed
    trail has passed exactly the parks it holds rows for. A row whose record no 'R' record wrote is a gap. */
-typedef struct { uint64_t mark; int n; const int64_t *slot; const uint64_t *id; const int64_t *work; } ParkTrail;
+typedef struct {
+    uint64_t mark; int n; const int64_t *slot; const uint64_t *id; const int64_t *work, *due;
+} ParkTrail;
 static void park_trail_render(ParkPut put, void *arg, const ParkTrail *t)
 {
-    char b[80];
+    char b[96];
     int w = snprintf(b, sizeof b, "T%llu,%d", (unsigned long long)t->mark, t->n);
 
     put(b, (size_t)w, arg);
     for (int i = 0; i < t->n; i++) {
-        w = snprintf(b, sizeof b, ",%lld,%llu,%lld", (long long)t->slot[i], (unsigned long long)t->id[i],
-                     (long long)t->work[i]);
+        w = snprintf(b, sizeof b, ",%lld,%llu,%lld,%lld", (long long)t->slot[i], (unsigned long long)t->id[i],
+                     (long long)t->work[i], (long long)t->due[i]);
         put(b, (size_t)w, arg);
     }
 }
 static void park_rec_trail(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
 {
     int n = 0, i;
-    int64_t *slot, *work;
+    int64_t *slot, *work, *due;
     uint64_t *id, mark = f->trail_seen < g_park_reply_hi ? f->trail_seen : g_park_reply_hi;
     bool named = true;
 
     for (const ReplyTrailRow *r = f->trail; r; r = reply_trail_up(r)) n++;
     slot = calloc((size_t)n + 1, sizeof *slot);
     work = calloc((size_t)n + 1, sizeof *work);
+    due = calloc((size_t)n + 1, sizeof *due);
     id = calloc((size_t)n + 1, sizeof *id);
-    CHECK(slot && work && id, "cold: OOM writing a member's reply trail");
+    CHECK(slot && work && due && id, "cold: OOM writing a member's reply trail");
     i = n;
     for (const ReplyTrailRow *r = f->trail; r; r = reply_trail_up(r)) {
         i--;
         slot[i] = reply_trail_slot(r);
         id[i] = reply_trail_id(r);
         work[i] = reply_trail_clock(r);
+        due[i] = reply_trail_due(r);
         if (park_map_get(&g_park_replies, PARK_SERIAL_KEY(id[i])) != 1) named = false;
     }
     while (mark && park_map_get(&g_park_replies, PARK_SERIAL_KEY(mark)) != 1) mark--;
-    if (named) park_trail_render(park_put_buf, out, &(ParkTrail){ mark, n, slot, id, work });
+    if (named) park_trail_render(park_put_buf, out, &(ParkTrail){ mark, n, slot, id, work, due });
     else park_cross_kind(k, "record reply trail record unwritten");
-    free(slot); free(work); free(id);
+    free(slot); free(work); free(due); free(id);
 }
 
 /* The member's gap set as its census found it, the record before its flow record: `i-` for a member that never
@@ -4230,7 +4234,7 @@ typedef struct ColdRestore {
     uint64_t *paid_key, *paid_len, *paid_amount;
     bool trail;
     int trail_n;
-    int64_t *trail_slot, *trail_work;
+    int64_t *trail_slot, *trail_work, *trail_due;
     uint64_t *trail_id, trail_seen;
     bool sources;
     int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end, *src_occ;
@@ -4273,7 +4277,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     park_strs_free(m->row_url, m->rows.n);
     free(m->nested);
     free(m->paid_kind); free(m->paid_key); free(m->paid_len); free(m->paid_amount);
-    free(m->trail_slot); free(m->trail_work); free(m->trail_id);
+    free(m->trail_slot); free(m->trail_work); free(m->trail_due); free(m->trail_id);
     park_strs_free(m->src_read, m->src_nr); park_strs_free(m->src_due, m->src_nd);
     park_strs_free(m->src_text, m->src_nl + m->src_nh);
     park_strs_free(m->src_org, m->src_nl + m->src_nh);
@@ -5211,17 +5215,19 @@ static void park_trail_read(const char *p, const char *end, const ParkReplies *p
     uint64_t mark = (uint64_t)park_field_i64(&q, end, 0, INT64_MAX);
     int n = (int)park_next_i64(&q, end, 0, end - p);
     int64_t *slot = calloc((size_t)n + 1, sizeof *slot), *work = calloc((size_t)n + 1, sizeof *work);
+    int64_t *due = calloc((size_t)n + 1, sizeof *due);
     uint64_t *id = calloc((size_t)n + 1, sizeof *id);
     ParkBuf w = { 0 };
 
-    CHECK(slot && work && id, "cold: OOM reading a member's reply trail");
+    CHECK(slot && work && due && id, "cold: OOM reading a member's reply trail");
     for (int i = 0; i < n; i++) {
         slot[i] = park_next_i64(&q, end, 0, INT64_MAX);
         id[i] = (uint64_t)park_next_i64(&q, end, 1, INT64_MAX);
         work[i] = park_next_i64(&q, end, 0, INT64_MAX);
+        due[i] = park_next_i64(&q, end, 0, INT64_MAX);
     }
     CHECK(q == end, "cold: a 'T' record holds more than its count states");
-    park_trail_render(park_put_buf, &w, &(ParkTrail){ mark, n, slot, id, work });
+    park_trail_render(park_put_buf, &w, &(ParkTrail){ mark, n, slot, id, work, due });
     {
         long same = 0, differ = 0;
 
@@ -5241,7 +5247,7 @@ static void park_trail_read(const char *p, const char *end, const ParkReplies *p
         }
     }
     m->trail = true;
-    m->trail_n = n; m->trail_slot = slot; m->trail_id = id; m->trail_work = work;
+    m->trail_n = n; m->trail_slot = slot; m->trail_id = id; m->trail_work = work; m->trail_due = due;
 }
 
 /* An 'R' record (park_rec_reply): read with CHECK; under the same build its reply is read against this session's
@@ -5804,7 +5810,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
         flow_paid_put(f, (FlowPaidKind)m->paid_kind[k], m->paid_key[k], m->paid_len[k], m->paid_amount[k]);
     DCHECK(f->trail == NULL && f->trail_seen == 0, "a restored member's flow already holds a reply trail");
     for (int k = 0; k < m->trail_n; k++)
-        f->trail = reply_trail_push(f->trail, m->trail_slot[k], m->trail_id[k], m->trail_work[k]);
+        f->trail = reply_trail_push(f->trail, m->trail_slot[k], m->trail_id[k], m->trail_work[k], m->trail_due[k]);
     f->trail_seen = m->trail_seen;
     if (m->sources)
         source_cut_restore(f, m->src_read, m->src_nr, m->src_cut, m->src_nc, m->src_due, m->src_nd,
