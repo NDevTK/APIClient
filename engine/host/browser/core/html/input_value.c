@@ -62,6 +62,7 @@
  * models the way storage.c models a disk. So a file control now HAS a list, empty until something selects into
  * it through input_files_pick, and every reader of it reads the real thing. */
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1508,8 +1509,23 @@ static JSValue js_input_step(JSContext *ctx, JSValueConst this_val, int argc, JS
            all, since steps 3, 4 and 10 all decide on the value. The element's value becomes that unknown,
            carrying whatever the real algorithm produced from the example as its own example, which is what
            keeps the source reaching §4.10.22.4's entry list through a stepped control. */
-        JSValue unknown = concolic_builtin_hook(ctx, concolic_is(value) ? value : argv[0],
-                                                up ? "stepUp" : "stepDown", s);
+        /* The result reads the state's conversions, its range and step, the value and `n`, so each is an
+           operand, the concrete ones by value: two controls stepping one unknown are two values. */
+        char dom[160];
+        JSValueConst ops[3];
+        JSValue unknown;
+
+        snprintf(dom, sizeof dom, "%s min %s%.17g max %s%.17g step %s%.17g base %.17g",
+                 enumerated_attribute_canonical_keyword(HTML_INPUT_TYPE_ATTRIBUTE.keywords, (int)st),
+                 r.has_min ? "" : "none ", r.min, r.has_max ? "" : "none ", r.max, r.has_step ? "" : "none ",
+                 r.step, r.base);
+        ops[0] = JS_NewString(ctx, dom);
+        CHECK(!JS_IsException(ops[0]), "input: OOM spelling a control's step domain as a derivation operand");
+        ops[1] = value;
+        ops[2] = argc >= 1 && concolic_is(argv[0]) ? argv[0] : JS_NewFloat64(ctx, n);
+        unknown = concolic_new_derived(ctx, up ? "HTML §4.10.5.4 stepUp(n)" : "HTML §4.10.5.4 stepDown(n)", ops, 3,
+                                       s);
+        JS_FreeValue(ctx, (JSValue)ops[0]);
 
         JS_FreeValue(ctx, value);
         return iv_set_converted(ctx, this_val, unknown);
