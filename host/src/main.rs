@@ -373,6 +373,7 @@ fn main() {
 /// `apiclient-host --sandbox-selftest`: this binary's own engine role started, sealed and ended under its
 /// sandbox (engine_process::SELFTEST), so what the real binary loads at startup meets the role's policy.
 fn sandbox_selftest() -> ! {
+    apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
     let me = std::env::current_exe().expect("this binary's path");
     let pump = Pump::new();
     let inst = EngineProcess::spawn_program_for_test(
@@ -421,6 +422,8 @@ fn host_main() -> Result<(), EngineFailure> {
             .expect(USAGE)
     };
     let wasm = arg("--engine");
+    // Nothing starts where no sandbox can: the refusal names what the system withholds.
+    apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
     // The zone's one event loop over its sandboxed processes.
     let pump = Pump::new();
     // The network process, the zone's only route to the network, runs for the host's lifetime.

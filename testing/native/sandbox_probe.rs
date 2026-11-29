@@ -613,7 +613,11 @@ mod probe {
         // SAFETY: a NUL-terminated name, the two exports' winuser.h signatures, and a writable buffer.
         unsafe {
             let m = LoadLibraryW(name.as_ptr());
-            assert!(!m.is_null(), "user32.dll did not load");
+            if m.is_null() {
+                // Reported rather than asserted, so the zone reads why a child on the alternate desktop could
+                // not reach user32 (its initialization connects to the desktop).
+                return format!("user32 load failed: {}", std::io::Error::last_os_error());
+            }
             let thread_desktop: unsafe extern "system" fn(u32) -> *mut core::ffi::c_void =
                 std::mem::transmute(
                     GetProcAddress(m, c"GetThreadDesktop".as_ptr().cast()).expect("export"),
@@ -630,10 +634,15 @@ mod probe {
             let d = thread_desktop(windows_sys::Win32::System::Threading::GetCurrentThreadId());
             let mut buf = [0u16; 256];
             let mut n = 0u32;
-            assert!(
-                info(d, 2, buf.as_mut_ptr().cast(), 512, &mut n) != 0,
-                "UOI_NAME failed"
-            );
+            if d.is_null() {
+                return format!(
+                    "GetThreadDesktop failed: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+            if info(d, 2, buf.as_mut_ptr().cast(), 512, &mut n) == 0 {
+                return format!("UOI_NAME failed: {}", std::io::Error::last_os_error());
+            }
             let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
             String::from_utf16_lossy(&buf[..len])
         }
