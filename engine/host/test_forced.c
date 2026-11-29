@@ -2820,6 +2820,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/splitarr.h"
 #include "fixture/slotunk.h"
 #include "fixture/recordmiss.h"
+#include "fixture/isregexpunk.h"
 #include "fixture/evsrc.h"
 #include "fixture/compress.h"
 #include "fixture/rxcompile.h"
@@ -3823,6 +3824,7 @@ TF_DOCS[] = {
     { "splitarr", HTML_SPLITARR },
     { "slotunk", HTML_SLOTUNK },
     { "recordmiss", HTML_RECORDMISS },
+    { "isregexpunk", HTML_ISREGEXPUNK },
     { "evsrc", HTML_EVSRC },
     { "compress", HTML_COMPRESS },
     { "rxcompile", HTML_RXCOMPILE },
@@ -32572,6 +32574,42 @@ TF_UNIT void probes_slotunk(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `isregexpunk` document (fixture/isregexpunk.h): each built-in that calls ECMAScript §7.2.6
+   IsRegExp runs both completions of step 3's ToBoolean over an unknown matcher, and over a RegExp the
+   undefined matcher completes as step 4's slot says. Each row names the two witnesses it needs and the one
+   a spec-true run never writes. */
+TF_UNIT void probes_isregexpunk(const char *js, Probe *tab, int *n) {
+    static const char *const ROWS[6][6] = {
+        /* row, path, one arm, the other arm, a witness no world writes, what that witness means */
+        { "ir-includes", "/api/ir-inc", "irTYPE", "irDONE", "irOTHER",
+          "String.prototype.includes threw something other than step 5's TypeError" },
+        { "ir-startswith", "/api/ir-sw", "irTYPE", "irDONE", "irOTHER",
+          "String.prototype.startsWith threw something other than step 5's TypeError" },
+        { "ir-endswith", "/api/ir-ew", "irTYPE", "irDONE", "irOTHER",
+          "String.prototype.endsWith threw something other than step 5's TypeError" },
+        { "ir-matchall", "/api/ir-ma", "irMAF", "irMA", "irTYPE",
+          "String.prototype.matchAll threw though `flags` holds \"g\" and %Symbol.matchAll% is callable" },
+        { "ir-replaceall", "/api/ir-ra", "irTYPE", "irRA", "irRAF",
+          "String.prototype.replaceAll reached %Symbol.replace% after reading `flags` \"i\", which step 3.b.iii "
+          "refuses" },
+        { "ir-slot", "/api/ir-slot", "irTYPEU", "irDONED", "irDONEU",
+          "String.prototype.includes completed over a RegExp whose matcher is undefined, though IsRegExp "
+          "step 4 answers true for its [[RegExpMatcher]] slot" },
+    };
+    const char *why[6] = { NULL, NULL, NULL, NULL, NULL, NULL };
+    int tt[6] = { 1, 1, 1, 1, 1, 1 };
+    Probe rows[6];
+    for (int i = 0; i < 6; i++) {
+        fold_row(&tt[i], &why[i], param_value_is(js, ROWS[i][1], "w", ROWS[i][2]) &&
+                                  param_value_is(js, ROWS[i][1], "w", ROWS[i][3]),
+                 "NOT BOTH ARMS: one of IsRegExp's two completions over the unknown matcher left no witness "
+                 "fetch, so step 3's ToBoolean was not asked as a fork");
+        fold_row(&tt[i], &why[i], !param_value_is(js, ROWS[i][1], "w", ROWS[i][4]), ROWS[i][5]);
+        rows[i] = (Probe){ ROWS[i][0], tt[i], ROWS[i][1], SESS_EXPLORE, why[i] };
+    }
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `evsrc` document (fixture/evsrc.h): HTML §9.2.2's interface exists to be extended, and a
    `data:` event stream is announced, dispatches its event and is reestablished at its body's end. */
 TF_UNIT void probes_evsrc(const char *js, Probe *tab, int *n) {
@@ -39719,6 +39757,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_splitarr);
     PROBES_DOC(probes_slotunk);
     PROBES_DOC(probes_recordmiss);
+    PROBES_DOC(probes_isregexpunk);
     PROBES_DOC(probes_evsrc);
     PROBES_DOC(probes_compress);
     PROBES_DOC(probes_rxcompile);

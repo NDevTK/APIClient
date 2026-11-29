@@ -23233,6 +23233,14 @@ static void getsubst_stage_check(const JSGetSubst *gs)
 #endif
 }
 
+/* ECMAScript §7.2.6 IsRegExp steps 3-5 as a machine's sub-sequence (js_step_isregexp_run), held on its state
+   because each of step 3's questions over an unknown matcher is a fork. All owned. */
+typedef struct JSIsRegExpAsk {
+    JSValue matcher;   /* step 2's Get(arg, %Symbol.match%) */
+    JSValue undef;     /* `matcher === undefined` over an unknown matcher once asked, else JS_UNDEFINED */
+    uint8_t defined;   /* step 3's undefined test answered false, so ToBoolean(matcher) is the question */
+} JSIsRegExpAsk;
+
 /* String.prototype.replace/replaceAll: a step machine. It holds a StringBuffer + endOfLastMatch across each
    callback, so replaceAll's loop is preemptible at every callback boundary and the replacer's body at every
    back-edge. (Kind 15 was CONT_STR_REPLACE, back when a hand-written driver ran this walk.) */
@@ -23257,6 +23265,7 @@ typedef struct JSStrReplace {
     JSValue flags_val;      /* replaceAll's `Get(searchValue, "flags")` result, held across ITS ToString — both
                                are the page's code, so they are separate stages and the value cannot live in a
                                C local across the suspension between them (owned) */
+    JSIsRegExpAsk re;       /* replaceAll step 3.a's IsRegExp */
 } JSStrReplace;
 static int js_str_replace_vstep(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_str_replace_fini(JSContext *ctx, void *st, bool take_result);
@@ -23322,6 +23331,7 @@ typedef struct JSReCtor {
     int re_flags;            /* F read into LRE flags, held across the compile's rests */
     uint8_t patIsRe;         /* IsRegExp(pattern) */
     uint8_t haveFlags;       /* the `flags` argument was supplied */
+    JSIsRegExpAsk re;        /* step 1's IsRegExp */
 } JSReCtor;
 
 /* 22.2.6.9 RegExp.prototype[@@matchAll]. SpeciesConstructor's two reads, `flags` and its ToString, the
@@ -23381,6 +23391,7 @@ typedef struct JSStrMatch {
     JSValue result;          /* DONE (owned) */
     JSValue cb[4];           /* [this, fn, arg, arg2] — a call or a construct request */
     uint8_t isRegExp;
+    JSIsRegExpAsk re;        /* matchAll step 3.a's IsRegExp */
 } JSStrMatch;
 
 /* 22.2.6.8 RegExp.prototype[@@match]. Every step of it is the page's code: ToString(string), Get(rx,"flags")
@@ -26003,6 +26014,7 @@ typedef struct JSStrIncludes {
     JSValue result;
     JSValue str;     /* the coerced receiver (owned) */
     JSValue v;       /* the coerced search string (owned) */
+    JSIsRegExpAsk re; /* step 4's IsRegExp */
 } JSStrIncludes;
 
 typedef struct JSStrWellFormed {

@@ -2092,7 +2092,9 @@ static JSValue js_string_toWellFormed_body(JSContext *ctx, JSValueConst strv)
 
 /* The fork IsRegExp's step 1 asks over an unknown argument (js_step_is_object). */
 #define ISREGEXP_STEP1 "7.2.6 IsRegExp step 1 (arg is an Object)"
-static bool js_isregexp_decide(JSContext *ctx, JSValueConst arg, JSValue matcher);
+static int js_step_isregexp_run(JSContext *ctx, JSStepHdr *h, JSIsRegExpAsk *a, JSValueConst arg, bool *is_regexp);
+static void js_isregexp_ask_begin(JSIsRegExpAsk *a, JSValue matcher);
+static void js_isregexp_ask_visit(JSContext *ctx, JSIsRegExpAsk *a, JSStepVisit *v);
 
 static JSRegExp *js_get_regexp(JSContext *ctx, JSValueConst obj, bool throw_error);
 
@@ -2103,19 +2105,21 @@ static JSRegExp *js_get_regexp(JSContext *ctx, JSValueConst obj, bool throw_erro
    both strings already coerced — and why the last stage names a RANGE: it rests at the position's coercion and
    the compare after it has no rest point of its own.
    ONE stage list expanded once per algorithm, with that algorithm's own step text — see AFIND_STAGES. */
-#define SINC_STAGES(X, THIS, ISOBJ, MATCH, SEARCH, POS) \
+#define SINC_STAGES(X, THIS, ISOBJ, MATCH, ISRE, SEARCH, POS) \
     X(SI_THIS,   THIS) \
     X(SI_ISOBJ,  ISOBJ) \
     X(SI_MATCH,  MATCH) \
+    X(SI_ISRE,   ISRE) \
     X(SI_SEARCH, SEARCH) \
     X(SI_POS,    POS)
-enum { SINC_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0, 0, 0) };
+enum { SINC_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0, 0, 0, 0) };
 static const char *const js_str_includes_steps[] = {
     SINC_STAGES(JS_STEP_STAGE_LABEL,
         "22.1.3.8 steps 1-3 (thisValue is RequireObjectCoercible'd; string is ToString(thisValue))",
         "22.1.3.8 step 4, 7.2.6 IsRegExp step 1 (whether searchString is an Object)",
-        "22.1.3.8 steps 4-5 (isRegexp is IsRegExp(searchString) — its Get(searchString, %Symbol.match%); "
-        "the TypeError)",
+        "22.1.3.8 step 4, 7.2.6 IsRegExp step 2 (matcher is Get(searchString, %Symbol.match%))",
+        "22.1.3.8 steps 4-5, 7.2.6 IsRegExp steps 3-5 (ToBoolean(matcher), or whether searchString has a "
+        "[[RegExpMatcher]] slot when matcher is undefined; the TypeError)",
         "22.1.3.8 step 6 (searchString is set to ToString(searchString))",
         "22.1.3.8 step 8 (start clamps ToIntegerOrInfinity(position) between 0 and length) - only its "
         "ToIntegerOrInfinity half runs here, then steps 7, 9-12 (length; the assert; whether "
@@ -2125,8 +2129,9 @@ static const char *const js_str_endswith_steps[] = {
     SINC_STAGES(JS_STEP_STAGE_LABEL,
         "22.1.3.7 steps 1-3 (thisValue is RequireObjectCoercible'd; string is ToString(thisValue))",
         "22.1.3.7 step 4, 7.2.6 IsRegExp step 1 (whether searchString is an Object)",
-        "22.1.3.7 steps 4-5 (isRegexp is IsRegExp(searchString) — its Get(searchString, %Symbol.match%); "
-        "the TypeError)",
+        "22.1.3.7 step 4, 7.2.6 IsRegExp step 2 (matcher is Get(searchString, %Symbol.match%))",
+        "22.1.3.7 steps 4-5, 7.2.6 IsRegExp steps 3-5 (ToBoolean(matcher), or whether searchString has a "
+        "[[RegExpMatcher]] slot when matcher is undefined; the TypeError)",
         "22.1.3.7 step 6 (searchString is set to ToString(searchString))",
         "22.1.3.7 step 8 (end is length when endPosition is undefined, else the clamp of "
         "ToIntegerOrInfinity(endPosition) into [0, length]) - only its ToIntegerOrInfinity half runs here, "
@@ -2137,8 +2142,9 @@ static const char *const js_str_startswith_steps[] = {
     SINC_STAGES(JS_STEP_STAGE_LABEL,
         "22.1.3.24 steps 1-3 (thisValue is RequireObjectCoercible'd; string is ToString(thisValue))",
         "22.1.3.24 step 4, 7.2.6 IsRegExp step 1 (whether searchString is an Object)",
-        "22.1.3.24 steps 4-5 (isRegexp is IsRegExp(searchString) — its Get(searchString, %Symbol.match%); "
-        "the TypeError)",
+        "22.1.3.24 step 4, 7.2.6 IsRegExp step 2 (matcher is Get(searchString, %Symbol.match%))",
+        "22.1.3.24 steps 4-5, 7.2.6 IsRegExp steps 3-5 (ToBoolean(matcher), or whether searchString has a "
+        "[[RegExpMatcher]] slot when matcher is undefined; the TypeError)",
         "22.1.3.24 step 6 (searchString is set to ToString(searchString))",
         "22.1.3.24 step 8 (start clamps ToIntegerOrInfinity(position) between 0 and length) - only its "
         "ToIntegerOrInfinity half runs here, then steps 7, 9-16 (length; the assert; searchLength; true "
@@ -2181,7 +2187,17 @@ static int js_string_includes_step(JSContext *ctx, void *st, JSValue cb_result, 
         r = step_getprop_run(ctx, &s->hdr, search, JS_ATOM_Symbol_match, cb_result, &m, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (r) return r < 0 ? -1 : r;
-        if (js_isregexp_decide(ctx, search, m)) {
+        js_isregexp_ask_begin(&s->re, m);
+        s->hdr.stage = SI_ISRE;
+    }
+    if (s->hdr.stage == SI_ISRE) {
+        bool is_regexp;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        r = js_step_isregexp_run(ctx, &s->hdr, &s->re, search, &is_regexp);
+        if (r) return r;
+        if (is_regexp) {
             JS_ThrowTypeError(ctx, "regexp not supported");
             return -1;
         }
@@ -2219,6 +2235,7 @@ static void js_string_includes_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->result);
     v->val(ctx, &s->str);
     v->val(ctx, &s->v);
+    js_isregexp_ask_visit(ctx, &s->re, v);
 }
 
 static JSValue js_string_includes_fini(JSContext *ctx, void *st, bool take_result)
@@ -2295,13 +2312,14 @@ static JSValue js_string_includes_search(JSContext *ctx, JSValueConst strv, JSVa
     X(SM_CREATED, CREATED) \
     X(SM_INVOKE,  INVOKE) \
     X(SM_INVOKED, INVOKED)
-/* The three only matchAll reaches. */
-#define STRMATCH_ALL_STAGES(X, ISREGEXP, FLAGS, FLAGSTR) \
+/* The four only matchAll reaches. */
+#define STRMATCH_ALL_STAGES(X, ISREGEXP, ISRE, FLAGS, FLAGSTR) \
     X(SM_ISREGEXP, ISREGEXP) \
+    X(SM_ISRE,     ISRE) \
     X(SM_FLAGS,    FLAGS) \
     X(SM_FLAGSTR,  FLAGSTR)
 enum { STRMATCH_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0, 0, 0, 0, 0)
-       STRMATCH_ALL_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0) };
+       STRMATCH_ALL_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0, 0) };
 static const char *const js_str_match_steps[] = {
     STRMATCH_STAGES(JS_STEP_STAGE_LABEL,
         "22.1.3.13 steps 1-2 (thisValue is RequireObjectCoercible'd) and step 3's `regexpOrPattern is an "
@@ -2324,8 +2342,9 @@ static const char *const js_str_matchAll_steps[] = {
         "22.1.3.14 step 6 (Invoke's Get(regexp, %Symbol.matchAll%))",
         "22.1.3.14 step 6 (Invoke's Call(matcher, regexp, «string»))")
     STRMATCH_ALL_STAGES(JS_STEP_STAGE_LABEL,
-        "22.1.3.14 step 3.a (isRegexp is IsRegExp(regexpOrPattern) — its Get(regexpOrPattern, "
-        "%Symbol.match%))",
+        "22.1.3.14 step 3.a, 7.2.6 IsRegExp step 2 (matcher is Get(regexpOrPattern, %Symbol.match%))",
+        "22.1.3.14 step 3.a, 7.2.6 IsRegExp steps 3-5 (ToBoolean(matcher), or whether regexpOrPattern has a "
+        "[[RegExpMatcher]] slot when matcher is undefined)",
         "22.1.3.14 steps 3.b.i-ii (flags is Get(regexpOrPattern, \"flags\"); "
         "RequireObjectCoercible(flags))",
         "22.1.3.14 step 3.b.iii (whether ToString(flags) contains \"g\")")
@@ -2351,12 +2370,13 @@ static int js_str_match_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
     int r;
 
     /* match and search have no IsRegExp and no `flags` read, so their arrays end at SM_INVOKED and a rest in
-       one of matchAll's three is a stage past the end — which step_stage_check names on its own. */
+       one of matchAll's four is a stage past the end — which step_stage_check names on its own. */
     if (s->hdr.stage == SM_RECV) {
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
         /* FIRST, before anything that can throw: the teardown frees exactly what the state holds. */
         s->matcher = JS_UNDEFINED; s->str = JS_UNDEFINED; s->rx = JS_UNDEFINED;
         s->flags = JS_UNDEFINED; s->result = JS_UNDEFINED; s->isRegExp = 0;
+        js_isregexp_ask_begin(&s->re, JS_UNDEFINED);
         /* step 1: RequireObjectCoercible(this) */
         if (JS_IsUndefined(s->hdr.this_val) || JS_IsNull(s->hdr.this_val))
             return JS_ThrowTypeError(ctx, "cannot convert to object"), -1;
@@ -2378,13 +2398,22 @@ static int js_str_match_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         }
     }
     if (s->hdr.stage == SM_ISREGEXP) {
-        /* matchAll step 2.a, IsRegExp: `? Get(argument, @@match)` decides it unless it is undefined, in which
-           case the [[RegExpMatcher]] slot does. */
+        /* matchAll step 3.a, IsRegExp step 2: `? Get(argument, @@match)` */
         JSValue m;
         r = step_getprop_run(ctx, &s->hdr, regexp, JS_ATOM_Symbol_match, cb_result, &m, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (r) return r < 0 ? -1 : r;
-        s->isRegExp = js_isregexp_decide(ctx, regexp, m);
+        js_isregexp_ask_begin(&s->re, m);
+        s->hdr.stage = SM_ISRE;
+    }
+    if (s->hdr.stage == SM_ISRE) {
+        bool is_regexp;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        r = js_step_isregexp_run(ctx, &s->hdr, &s->re, regexp, &is_regexp);
+        if (r) return r;
+        s->isRegExp = is_regexp;
         s->hdr.stage = s->isRegExp ? SM_FLAGS : SM_METHOD;
     }
     if (s->hdr.stage == SM_FLAGS) {
@@ -2485,6 +2514,7 @@ static void js_str_match_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->str);
     v->val(ctx, &s->rx);
     v->val(ctx, &s->flags);
+    js_isregexp_ask_visit(ctx, &s->re, v);
 }
 
 static JSValue js_str_match_fini(JSContext *ctx, void *st, bool take_result)
@@ -2680,7 +2710,7 @@ static void js_getsubst_free(JSContext *ctx, JSGetSubst *gs)
 
 /* 22.1.3.19 String.prototype.replace and 22.1.3.20 .replaceAll — ONE machine, `arg` selecting which, so ONE
    stage list expanded once per algorithm with that algorithm's own step text (see RES_STAGES for the shape).
-   REPLACE'S ARRAY IS SHORTER: only replaceAll performs IsRegExp and the `flags` read, so those three rest
+   REPLACE'S ARRAY IS SHORTER: only replaceAll performs IsRegExp and the `flags` read, so those four rest
    points are a SEPARATE list appended after the eight they share, and a rest in one of them under `replace` is
    a stage past the end of its array — which step_stage_check names on its own.
    The stage NUMBERS are not the order the blocks appear in below; the label is the identity. */
@@ -2693,13 +2723,14 @@ static void js_getsubst_free(JSContext *ctx, JSGetSubst *gs)
     X(SRP_REP,      REP) \
     X(SRP_CALL,     CALL) \
     X(SRP_CALLSTR,  CALLSTR)
-/* The three only replaceAll reaches. */
-#define STRREP_ALL_STAGES(X, ISREGEXP, FLAGS, FLAGSTR) \
+/* The four only replaceAll reaches. */
+#define STRREP_ALL_STAGES(X, ISREGEXP, ISRE, FLAGS, FLAGSTR) \
     X(SRP_ISREGEXP, ISREGEXP) \
+    X(SRP_ISRE,     ISRE) \
     X(SRP_FLAGS,    FLAGS) \
     X(SRP_FLAGSTR,  FLAGSTR)
 enum { STRREP_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0, 0, 0, 0, 0, 0)
-       STRREP_ALL_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0) };
+       STRREP_ALL_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0, 0) };
 static const char *const js_str_replace_steps[] = {
     STRREP_STAGES(JS_STEP_STAGE_LABEL,
         "22.1.3.19 steps 1-2 (thisValue is RequireObjectCoercible'd) and step 3's `searchValue is an "
@@ -2724,7 +2755,9 @@ static const char *const js_str_replaceAll_steps[] = {
         "22.1.3.20 step 15.b.i (Call(replaceValue, undefined, «searchString, matchPosition, string»))",
         "22.1.3.20 step 15.b.i (ToString of what that Call returned)")
     STRREP_ALL_STAGES(JS_STEP_STAGE_LABEL,
-        "22.1.3.20 step 3.a (isRegExp is IsRegExp(searchValue) — its Get(searchValue, @@match))",
+        "22.1.3.20 step 3.a, 7.2.6 IsRegExp step 2 (matcher is Get(searchValue, %Symbol.match%))",
+        "22.1.3.20 step 3.a, 7.2.6 IsRegExp steps 3-5 (ToBoolean(matcher), or whether searchValue has a "
+        "[[RegExpMatcher]] slot when matcher is undefined)",
         "22.1.3.20 steps 3.b.i-ii (flags is Get(searchValue, \"flags\"); RequireObjectCoercible(flags))",
         "22.1.3.20 step 3.b.iii (whether ToString(flags) contains \"g\")")
     NULL };
@@ -2867,7 +2900,7 @@ static int js_str_replace_vstep(JSContext *ctx, void *st, JSValue cb_result, JSV
         if (!s->is_replaceAll)
             goto have_gflag;          /* only replaceAll performs IsRegExp and the 'g' requirement */
         /* the stage moves only on the path that reaches it: `replace`'s array ends at SRP_CALLSTR, so naming
-           one of replaceAll's three even in passing would put it in a stage its algorithm does not have. */
+           one of replaceAll's four even in passing would put it in a stage its algorithm does not have. */
         s->hdr.stage = SRP_ISREGEXP;
         rr = step_getprop_run(ctx, &s->hdr, searchValue, JS_ATOM_Symbol_match, JS_UNDEFINED,
                               &cb_result, out_cb, out_argc);
@@ -2878,8 +2911,18 @@ static int js_str_replace_vstep(JSContext *ctx, void *st, JSValue cb_result, JSV
         rr = step_getprop_run(ctx, &s->hdr, searchValue, JS_ATOM_Symbol_match, cb_result, &m, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (rr) return rr < 0 ? -1 : rr;
+        js_isregexp_ask_begin(&s->re, m);
+        s->hdr.stage = SRP_ISRE;
+    }
+    if (s->hdr.stage == SRP_ISRE) {
+        bool is_regexp;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        rr = js_step_isregexp_run(ctx, &s->hdr, &s->re, searchValue, &is_regexp);
+        if (rr) return rr;
         s->hdr.stage = SRP_FLAGS;
-        if (!js_isregexp_decide(ctx, searchValue, m))
+        if (!is_regexp)
             goto have_gflag;
         rr = step_getprop_run(ctx, &s->hdr, searchValue, JS_ATOM_flags, JS_UNDEFINED,
                               &cb_result, out_cb, out_argc);
@@ -3049,6 +3092,7 @@ static void js_str_replace_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->str);
     v->val(ctx, &s->search_str);
     v->val(ctx, &s->flags_val);
+    js_isregexp_ask_visit(ctx, &s->re, v);
     if (s->mode == 3) { v->machine(ctx, &s->inner); return; }   /* the delegate owns the rest of the walk */
     v->val(ctx, &s->result);
     v->val(ctx, &s->rep_val);

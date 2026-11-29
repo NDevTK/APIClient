@@ -233,27 +233,65 @@ static JSRegExp *js_get_regexp(JSContext *ctx, JSValueConst obj,
     return NULL;
 }
 
-/* ECMAScript §7.2.6 IsRegExp ( arg ) steps 3-5 over `matcher` (consumed), step 2's Get(arg, %Symbol.match%) of an
-   Object `arg`: a defined matcher decides by ToBoolean, otherwise the [[RegExpMatcher]] slot does. Step 1 is the
-   caller's, asked through js_step_is_object.
+/* The asks ECMAScript §7.2.6 IsRegExp ( arg ) step 3 makes of an unknown matcher. */
+#define ISREGEXP_UNDEF_OP  "7.2.6 IsRegExp step 3 (matcher is not undefined)"
+#define ISREGEXP_TOBOOL_OP "7.2.6 IsRegExp step 3 (ToBoolean(matcher))"
+
+/* §7.2.6 IsRegExp ( arg ) steps 3-5 over `a->matcher`, step 2's Get(arg, %Symbol.match%) of an Object `arg`, from
+   a step machine: 0 with the answer in `*is_regexp` and `a` emptied, or a fork's step code, after which the
+   driver re-enters the machine's stage and the stage calls this again. Step 1 is the caller's (js_step_is_object).
+   An unknown matcher's step 3 is the branch seam's ToBoolean, its example's arm the real one; step 3's undefined
+   test is asked first only where step 4 can answer true, since otherwise both of its arms complete false.
    Named residual. Not covered: an unknown `arg` whose producer can make a RegExp (a posted message's structured
    clone); step 4 answers false for every unknown carrier, which is right for a JSON value and an absent record.
    Next diff builds: step 4 asked of the unknown's producer. Absence shows as: a posted RegExp handed to
    String.prototype.includes completes where Chrome throws. */
-static bool js_isregexp_decide(JSContext *ctx, JSValueConst arg, JSValue matcher)
+static int js_step_isregexp_run(JSContext *ctx, JSStepHdr *h, JSIsRegExpAsk *a, JSValueConst arg, bool *is_regexp)
 {
-    if (js_value_is_concolic(matcher)) {
-        JSValue ex = js_concolic_held(matcher) ? js_concolic_operand(ctx, matcher) : JS_UNDEFINED;
+    bool slot = js_get_regexp(ctx, arg, false) != NULL;
+    int r, b;
 
-        DFAIL("IsRegExp step 3 over an unknown matcher (an unknown Object's %Symbol.match% member): whether it "
-              "is undefined and its ToBoolean are questions over the unknown. Ask them as the machine's forks "
-              "(step_tobool_run)");
-        JS_FreeValue(ctx, matcher);
-        matcher = ex;
+    if (!js_value_is_concolic(a->matcher)) {
+        *is_regexp = JS_IsUndefined(a->matcher) ? slot : JS_ToBool(ctx, a->matcher);
+        goto done;
     }
-    if (!JS_IsUndefined(matcher))
-        return JS_ToBoolFree(ctx, matcher);
-    return js_get_regexp(ctx, arg, false) != NULL;
+    if (slot && !a->defined) {
+        if (JS_IsUndefined(a->undef)) {
+            JSValue pair[2] = { js_dup(a->matcher), JS_UNDEFINED };
+
+            if (!g_concolic.cmp(ctx, pair + 2, false, JS_CONCOLIC_EQ_STRICT))
+                DFAIL("the concolic comparison hook declined IsRegExp's undefined test of an unknown matcher");
+            a->undef = pair[0];
+        }
+        r = step_tobool_run(ctx, h, a->undef, ISREGEXP_UNDEF_OP, &b);
+        if (r) return r;
+        if (b) { *is_regexp = true; goto done; }
+        a->defined = 1;
+    }
+    r = step_tobool_run(ctx, h, a->matcher, ISREGEXP_TOBOOL_OP, &b);
+    if (r) return r;
+    *is_regexp = b;
+done:
+    JS_FreeValue(ctx, a->matcher);
+    JS_FreeValue(ctx, a->undef);
+    a->matcher = JS_UNDEFINED;
+    a->undef = JS_UNDEFINED;
+    a->defined = 0;
+    return 0;
+}
+
+/* The sub-sequence's start: `matcher` (consumed) is what step 2's Get answered. */
+static void js_isregexp_ask_begin(JSIsRegExpAsk *a, JSValue matcher)
+{
+    a->matcher = matcher;
+    a->undef = JS_UNDEFINED;
+    a->defined = 0;
+}
+
+static void js_isregexp_ask_visit(JSContext *ctx, JSIsRegExpAsk *a, JSStepVisit *v)
+{
+    v->val(ctx, &a->matcher);
+    v->val(ctx, &a->undef);
 }
 
 /* 22.2.4.1 RegExp ( pattern, flags ) — a step machine. js_regexp_constructor ran all of it from C, so a
@@ -267,8 +305,9 @@ static bool js_isregexp_decide(JSContext *ctx, JSValueConst arg, JSValue matcher
    removes: a parked machine holds its stage's LABEL, so the list is in the standard's order. */
 #define RECTOR_STAGES(X) \
     X(RECTOR_ENTRY,    "22.2.4.1, entered: a non-object pattern settles step 1 with no read at all") \
-    X(RECTOR_ISREGEXP, "22.2.4.1 step 1 -> 7.2.6 IsRegExp step 2 (matcher is Get(argument, %Symbol.match%); " \
-                       "only undefined falls back to the [[RegExpMatcher]] slot)") \
+    X(RECTOR_ISREGEXP, "22.2.4.1 step 1 -> 7.2.6 IsRegExp step 2 (matcher is Get(argument, %Symbol.match%))") \
+    X(RECTOR_ISRE,     "22.2.4.1 step 1 -> 7.2.6 IsRegExp steps 3-5 (ToBoolean(matcher); only undefined falls " \
+                       "back to the [[RegExpMatcher]] slot)") \
     X(RECTOR_CTOR,     "22.2.4.1 steps 2-6 (a plain call takes the active function object as newTarget and, " \
                        "for a RegExp pattern with no flags, reads Get(pattern, \"constructor\") to decide step " \
                        "2.b.ii; P and F otherwise come from the slots or the arguments)") \
@@ -301,6 +340,7 @@ static int js_re_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         s->bc = JS_UNDEFINED; s->result = JS_UNDEFINED; s->ntgt = JS_UNDEFINED;
         s->comp = NULL; s->re_flags = 0;
         s->patIsRe = 0;
+        js_isregexp_ask_begin(&s->re, JS_UNDEFINED);
         s->haveFlags = !JS_IsUndefined(step_arg(&s->hdr, 1));
         /* 22.2.4.1 OVER AN UNKNOWN PATTERN. A pattern this engine was never given cannot be compiled — there is
            no matcher to build and no bytecode to hold — so the constructor answers with an unknown derived from
@@ -322,7 +362,17 @@ static int js_re_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         r = step_getprop_run(ctx, &s->hdr, pat, JS_ATOM_Symbol_match, cb_result, &m, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (r) return r < 0 ? -1 : r;
-        s->patIsRe = js_isregexp_decide(ctx, pat, m);
+        js_isregexp_ask_begin(&s->re, m);
+        s->hdr.stage = RECTOR_ISRE;
+    }
+    if (s->hdr.stage == RECTOR_ISRE) {
+        bool is_regexp;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        r = js_step_isregexp_run(ctx, &s->hdr, &s->re, pat, &is_regexp);
+        if (r) return r;
+        s->patIsRe = is_regexp;
         s->hdr.stage = RECTOR_CTOR;
     }
     if (s->hdr.stage == RECTOR_CTOR) {
@@ -464,6 +514,7 @@ static void js_re_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->obj);
     v->val(ctx, &s->bc);
     v->val(ctx, &s->ntgt);
+    js_isregexp_ask_visit(ctx, &s->re, v);
     v->cache(ctx, &s->comp, js_regexp_compile_cache_destroy);
 }
 
