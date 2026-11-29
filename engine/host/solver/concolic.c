@@ -12023,11 +12023,7 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
        decides) it is the expression, through derived_operand_shape like every other operator, so a sum
        `0 + {a} + {b}` keeps its operators and `x + 5` stays apart from `x + "5"`. */
     if (string_arm) {
-        size_t ln = strlen(sha) + strlen(shb) + 1;
-
-        shape = reclaim_malloc(ln);
-        CHECK(shape, "concolic +: OOM shape concat");
-        snprintf(shape, ln, "%s%s", sha, shb);
+        shape = shape_cat(sha, shb);
     } else {
         char *ea = derived_operand_shape(ctx, a), *eb = derived_operand_shape(ctx, b);
 
