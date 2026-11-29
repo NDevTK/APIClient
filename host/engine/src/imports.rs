@@ -630,12 +630,13 @@ mod tests {
     use wasmtime::{Engine, Linker, Store};
 
     use super::super::instance::Host;
+    use super::super::instance::tests::NO_STORAGE;
 
     /// `define`'s entries are IMPORTS, with the types it states, which the link check reads as the host's.
     #[test]
     fn entries_are_the_stated_imports() {
         let engine = Engine::default();
-        let mut store = Store::new(&engine, Host::new(|_, _| {}, |_| None, 0));
+        let mut store = Store::new(&engine, Host::new(|_, _| {}, NO_STORAGE, 0));
         let mut linker = Linker::new(&engine);
         super::define(&mut linker);
         super::assert_entries(&linker, &mut store);

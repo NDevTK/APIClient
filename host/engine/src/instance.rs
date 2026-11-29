@@ -386,7 +386,7 @@ pub fn guest_c_string<'a>(data: &'a [u8], p: u64, what: &str) -> &'a [u8] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// `(module (memory 1) (func (export "grow") (param i32) (result i32) local.get 0 memory.grow))`.
@@ -397,7 +397,7 @@ mod tests {
     ];
     const PAGE: u64 = 65_536;
     /// A disk tier that refuses every write and read, for instances that never reach one.
-    const NO_STORAGE: Storage = Storage {
+    pub(crate) const NO_STORAGE: Storage = Storage {
         write: |_| 0,
         read: |_, _, _, _| false,
         drop: |_, _| {},
