@@ -1249,6 +1249,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/rrme", "application/json", "{\"role\":\"viewer\",\"id\":42,\"org\":\"acme\"}" },
     /* HTML_ARRLENREC's record: a member whose example is an Array, which the document writes through `length`. */
     { "https://x.test/api/arrlenrec", "application/json", "{\"list\":[1,2,3]}" },
+    /* HTML_SEQENUMREC's record: a member the document passes as importKey's keyUsages. */
+    { "https://x.test/api/seqenumrec", "application/json", "{\"usages\":[\"verify\",\"sign\"]}" },
     /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
     /* HTML_ISARRAYTYPE's record: a member whose example is an Object, which the document tests as a Boolean. */
@@ -3025,6 +3027,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/arrlenrec.h"
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
+#include "fixture/seqenumrec.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -4048,6 +4051,7 @@ TF_DOCS[] = {
     { "arrlenrec", HTML_ARRLENREC },
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
+    { "seqenumrec", HTML_SEQENUMREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -32836,6 +32840,20 @@ TF_UNIT void probes_lochashset(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `seqenumrec` document (fixture/seqenumrec.h): §3.2.21's sequence<KeyUsage> over a reply member
+   builds the list importKey normalizes, with Chrome's answer on the observed run. */
+TF_UNIT void probes_seqenumrec(const char *js, Probe *tab, int *n) {
+    const char *q_why = NULL; int q_tt = 1;
+    fold_row(&q_tt, &q_why, !!strstr(js, "\"/api/seqenum-set"),
+             "NOT REACHED: there is no /api/seqenum-set record, so importKey over an unknown keyUsages aborted");
+    fold_row(&q_tt, &q_why, param_value_only_undriven(js, "/api/seqenum-set", "u", "sign.verify"),
+             "the key's usages did not answer Chrome's sign.verify");
+    const Probe rows[] = {
+        { "seqenumrec", q_tt, "/api/seqenum-set", SESS_EXPLORE, q_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -39414,6 +39432,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_arrlenrec);
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
+    PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);

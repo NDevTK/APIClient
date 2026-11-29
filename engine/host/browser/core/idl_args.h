@@ -484,6 +484,9 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
        step 2 the IDL null. Asked at both boundaries by idl_union_seq_unknown, over the arms the facet admits. */
     case IDL_DOMSTRING_OR_SEQUENCE:
     case IDL_DOMSTRING_OR_SEQUENCE_NULLABLE:
+    /* §3.2.21 over §3.2.18: each element's conversion is the enumeration's fork, so the list a body reads is
+       built at both boundaries (idl_args.c's idl_seq_enum_unknown) rather than crossed for a body to walk. */
+    case IDL_SEQUENCE_ENUM:
         return IDL_CONCOLIC_FORKS;
     /* The string, numeric and nullable-primitive conversions coerce, so opacity must survive them. */
     case IDL_DOMSTRING:
@@ -511,7 +514,6 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
     /* §3.2.21's sequences walk the value's iterator, each step a request yielding another unknown, and the
        member reads the walk performs belong to the body that asks them. */
     case IDL_SEQUENCE_DOMSTRING:
-    case IDL_SEQUENCE_ENUM:
     case IDL_SEQUENCE_DOUBLE:
     case IDL_SEQUENCE_UNSIGNED_LONG:
     case IDL_SEQUENCE_UNRESTRICTED_DOUBLE:
