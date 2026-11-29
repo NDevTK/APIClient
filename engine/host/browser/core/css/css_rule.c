@@ -53,6 +53,15 @@
 #include "solver/reclaim.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
+/* Element `i` of a list this file owns (a style sheet's or a rule's CSS rules, a rule's own collections, the
+   builder's chain), written by [[DefineOwnProperty]] (ECMA-262 §7.3.6 CreateDataPropertyOrThrow): each is an
+   Array of the page's realm, and a [[Set]] at or past its end consults %Array.prototype%, where a page may put a
+   setter. Takes `v` on every path; answers -1 with the throw pending when the list cannot grow. */
+static int rule_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    return JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E);
+}
+
 /* CSSOM §6.4's TYPE state item, which IS which interface this rule is. For every interface CSSOM §6.4.2's `type` table
    NAMES, the discriminator and that table's number are ONE number rather than a stored type beside an interface tag
    that could disagree with it — CSS Animations §6.1.1's `partial interface CSSRule` adds the two in the middle,
@@ -484,7 +493,7 @@ lxb_dom_document_t *css_rule_node_document(JSValueConst rule)
 
 /* THE SAME INVARIANT FOR THE OTHER VESSEL — an ELEMENT of one of the record's collections, which is where the
    check above cannot reach. `rule_set` tests the ARRAY and says nothing about what is inside it, and by the
-   time an array arrives there the mint has already failed in silence: `JS_SetPropertyUint32` takes ownership
+   time an array arrives there the mint has already failed in silence: `rule_list_put` takes ownership
    of whatever it is handed and STORES it, so a failed `JS_NewString` becomes an ELEMENT, the builder then
    freezes the array with the failure value in place, and `rule_set` is handed a perfectly good Array. From
    there the record OUTLIVES THE FRAME exactly as it does above — the COW delta captures it, the runtime marks
@@ -526,7 +535,7 @@ lxb_dom_document_t *css_rule_node_document(JSValueConst rule)
                "not here: test the mint and RETURN the exception before publishing. If it does not, this is "  \
                "the allocation wall itself",                                                                   \
                (unsigned)rule_array_set_i_, #v_);                                                              \
-        rule_array_set_st_ = JS_SetPropertyUint32((ctx_), (a_), rule_array_set_i_, rule_array_set_v_);         \
+        rule_array_set_st_ = rule_list_put((ctx_), (a_), rule_array_set_i_, rule_array_set_v_);         \
         CHECKF(rule_array_set_st_ >= 0,                                                                        \
                "element %u of a CSS rule's collection could not be STORED, so `%s` was minted and then "       \
                "dropped. The array is one element SHORT of the parse that filled it and nothing downstream "   \
@@ -604,8 +613,8 @@ static void rules_insert_at(JSContext *ctx, JSValueConst list, uint32_t i, JSVal
 
     DCHECK(i <= n, "CSSOM §6.4 inserted a CSS rule at an index past the end of the list");
     for (k = n; k > i; k--)
-        JS_SetPropertyUint32(ctx, list, k, JS_GetPropertyUint32(ctx, list, k - 1));
-    JS_SetPropertyUint32(ctx, list, i, v);
+        rule_list_put(ctx, list, k, JS_GetPropertyUint32(ctx, list, k - 1));
+    rule_list_put(ctx, list, i, v);
 }
 
 static void rules_remove_at(JSContext *ctx, JSValueConst list, uint32_t i)
@@ -614,7 +623,7 @@ static void rules_remove_at(JSContext *ctx, JSValueConst list, uint32_t i)
 
     DCHECK(i < n, "CSSOM §6.4 removed a CSS rule at an index the list does not have");
     for (k = i + 1; k < n; k++)
-        JS_SetPropertyUint32(ctx, list, k - 1, JS_GetPropertyUint32(ctx, list, k));
+        rule_list_put(ctx, list, k - 1, JS_GetPropertyUint32(ctx, list, k));
     JS_SetPropertyStr(ctx, list, "length", JS_NewUint32(ctx, n - 1));
 }
 
@@ -720,7 +729,7 @@ static JSValue feature_maps_array(JSContext *ctx)
 
     CHECK(!JS_IsException(a), "a `@font-feature-values` rule's map list could not be allocated");
     for (i = 0; i < FEATURE_MAPS_N; i++)
-        JS_SetPropertyUint32(ctx, a, i, css_font_feature_values_map_new(ctx, FEATURE_MAPS[i].kind));
+        rule_list_put(ctx, a, i, css_font_feature_values_map_new(ctx, FEATURE_MAPS[i].kind));
     return a;
 }
 
@@ -2055,7 +2064,7 @@ static JSValue rule_build_one(RuleBuild *b, bool top, JSValueConst parent_rule, 
         JS_FreeValue(b->ctx, rule);
         return JS_UNDEFINED;
     }
-    JS_SetPropertyUint32(b->ctx, list, array_len(b->ctx, list), JS_DupValue(b->ctx, rule));
+    rule_list_put(b->ctx, list, array_len(b->ctx, list), JS_DupValue(b->ctx, rule));
     JS_FreeValue(b->ctx, list);
     if (top) b->n_top++;
     return rule;
@@ -2074,7 +2083,7 @@ static void *rule_built(void *ud, void *parent, const CssomRule *pr)
     }
     rule = rule_build_one(b, depth == 0, depth ? parent_rule : b->top_parent, pr);
     JS_FreeValue(b->ctx, parent_rule);
-    JS_SetPropertyUint32(b->ctx, b->chain, depth, rule);
+    rule_list_put(b->ctx, b->chain, depth, rule);
     return (void *)(uintptr_t)(depth + 1);
 }
 
@@ -3782,12 +3791,12 @@ static JSValue js_rule_get(JSContext *ctx, JSValueConst this_val, int magic)
                be grown. Publishing either failure instead would hand the page a frozen list holding an
                exception tag, or a `conditions` one entry shorter than the rule's own prelude with nothing
                able to tell that from a rule that declared fewer — the same two defects `rule_array_set`
-               aborts on where nothing can report them. `JS_SetPropertyUint32` consumes `dict` on every path,
+               aborts on where nothing can report them. `rule_list_put` consumes `dict` on every path,
                its own failure included. */
             dict = container_condition_dict(ctx, name, query);
             free(name);
             free(query);
-            if (JS_IsException(dict) || JS_SetPropertyUint32(ctx, a, i, dict) < 0) {
+            if (JS_IsException(dict) || rule_list_put(ctx, a, i, dict) < 0) {
                 JS_FreeValue(ctx, a);
                 return JS_EXCEPTION;
             }
@@ -4165,7 +4174,7 @@ static JSValue js_rule_append_rule(JSContext *ctx, JSValueConst this_val, int ar
     built = JS_GetPropertyUint32(ctx, scratch, 0);
     JS_FreeValue(ctx, scratch);
     DCHECK(css_rule_is(built), "CSS Animations 1 §6.3.4's appendRule built something that is not a CSS rule");
-    JS_SetPropertyUint32(ctx, r->child_rules, array_len(ctx, r->child_rules), built);
+    rule_list_put(ctx, r->child_rules, array_len(ctx, r->child_rules), built);
     return JS_UNDEFINED;
 }
 
