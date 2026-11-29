@@ -6776,8 +6776,8 @@ async function harfbuzzTree(target, icu) {
   return tree;
 }
 /* The pinned libjpeg-turbo the image decoder links for JPEG (engine/libjpeg_turbo.mjs), read through
-   `.work/libjpeg_turbo-<target>`. */
-const jpegHome = (name) => join(WORK, "libjpeg_turbo-" + name);
+   `.work/libjpeg-turbo-<target>`. */
+const jpegHome = (name) => join(WORK, "libjpeg-turbo-" + name);
 function jpegTree(target) {
   const tree = libjpegTurbo(OBJ_STORE, target);
   rmSync(jpegHome(target.name), { force: true });

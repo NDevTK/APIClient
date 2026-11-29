@@ -10,7 +10,7 @@
  * dispatch to) and libjpeg_config's MANGLE_JPEG_NAMES, which a consumer takes through include/libjpeg_turbo.h.
  * Both targets take BUILD.gn's arm for a CPU with no SIMD, the one the shipped wasm64 engine is, so the native
  * vehicle runs the same code: no WITH_SIMD and no USE_CLZ_INTRINSIC, which only the encoder reads. The encoder's
- * sources are in libjpeg_sources and compiled with it. The result is the tree `libjpeg_turbo-<32 hex>`, named by
+ * sources are in libjpeg_sources and compiled with it. The result is the tree `libjpeg-turbo-<32 hex>`, named by
  * a hash of this file (which holds the pin), the followed version, the target and its compiler. */
 
 import { spawnSync } from "node:child_process";
@@ -104,7 +104,7 @@ function treeId(target) {
 /* The stored tree for `target` (engine/icu.mjs's target shape): its include directory (include/libjpeg_turbo.h
    and the headers it reads) and its archive. Built first on a miss. */
 export function libjpegTurbo(store, target) {
-  const id = treeId(target), name = "libjpeg_turbo-" + id;
+  const id = treeId(target), name = "libjpeg-turbo-" + id;
   const answer = (home) => ({ include: join(home, "include"), libs: [join(home, "lib", "libjpeg_turbo.a")],
                               version: JSON.parse(readFileSync(join(home, "version.json"), "utf8")) });
   const hit = store.pinTree(name);
@@ -113,7 +113,7 @@ export function libjpegTurbo(store, target) {
   const tag = followed(), pinned = depsCommit(tag);
   if (pinned !== COMMIT)
     throw new Error("[libjpeg_turbo] Chromium " + tag + " pins libjpeg_turbo at " + pinned + "; this file pins " + COMMIT);
-  const work = join(dirname(store.dir), "libjpeg_turbo-work-" + id);
+  const work = join(dirname(store.dir), "libjpeg-turbo-work-" + id);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   console.log("[libjpeg_turbo] building " + target.name + " " + id + " from " + COMMIT + " (Chromium " + tag + ") in " + work);
@@ -124,7 +124,7 @@ export function libjpegTurbo(store, target) {
     throw new Error("[libjpeg_turbo] src/jconfig.h is libjpeg-turbo " + (ver && ver[1]) + ", pinned " + VERSION);
   const cfg = chromiumConfig(readFileSync(join(src, "BUILD.gn"), "utf8"));
 
-  const objs = join(work, "obj"), tmp = store.tmp("libjpeg_turbo");
+  const objs = join(work, "obj"), tmp = store.tmp("libjpeg-turbo");
   mkdirSync(objs, { recursive: true });
   mkdirSync(join(tmp, "lib"), { recursive: true });
   const out = cfg.units.map((u, i) => join(objs, i + "-" + u.lib + "-" + basename(u.src).replace(/\.c$/, ".o")));
