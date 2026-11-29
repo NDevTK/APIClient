@@ -943,7 +943,13 @@ impl Session {
         let mut answered = false;
         let asked = String::from_utf8(self.instances[i].process.qjs_host_requests()?)
             .map_err(|_| EngineFailure("the engine's host requests are not UTF-8".to_owned()))?;
-        for line in asked.split('\n').filter(|l| !l.is_empty()) {
+        // In the order the engine asked them: its rendezvous ids are minted in ask order (a fork's re-issue mints
+        // a new one), while it lists them by frontier position. The first provision of an agent cluster's
+        // document seats the cluster's instance and later ones join it, so the order the zone seats them in is
+        // the order the timelines asked, as one-way notices were drained in emission order.
+        let mut lines: Vec<&str> = asked.split('\n').filter(|l| !l.is_empty()).collect();
+        lines.sort_by_key(|l| l.split('\t').next().and_then(|id| id.parse::<u32>().ok()));
+        for line in lines {
             if let Some((req, asker, op)) = operation_line(line)? {
                 answered |= self.ask_operation(i, req, asker, op)?;
                 continue;
