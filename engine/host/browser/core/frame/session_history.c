@@ -515,6 +515,15 @@ static const Origin *sh_entry_origin(JSContext *ctx, JSValueConst e)
     return origin_by_id(id);
 }
 
+/* Element `i` of a list this file owns (a navigable's session history entries, a step list, a POST resource
+   pair), written by [[DefineOwnProperty]] (ECMA-262 §7.3.6 CreateDataPropertyOrThrow): each is an Array of the
+   page's realm, and a [[Set]] at or past its end consults %Array.prototype%, where a page may put a setter. The
+   records the lists hold have a null prototype and need no such care. Takes `v`. */
+static void sh_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "session history: OOM writing a list");
+}
+
 JSValue session_history_entries_for_navigation_api(JSContext *ctx)
 {
     JSValue entries = sh_entries(ctx), trec = sh_traversable_record(ctx), out = JS_NewArray(ctx);
@@ -536,7 +545,7 @@ JSValue session_history_entries_for_navigation_api(JSContext *ctx)
        keeps true. */
     start = JS_GetPropertyUint32(ctx, entries, target_step);
     start_origin = sh_entry_origin(ctx, start);
-    JS_SetPropertyUint32(ctx, out, k++, start);   /* CONSUMES start */
+    sh_list_put(ctx, out, k++, start);   /* CONSUMES start */
     /* The BACKWARD walk. The standard's condition is `while i > 0`, so the entry at index 0 is reached by the
        body when i is 1 and index 0 itself is never tested — written here as the same bound rather than as
        `i >= 0`, because the difference is one entry and it is the FIRST one. */
@@ -553,8 +562,8 @@ JSValue session_history_entries_for_navigation_api(JSContext *ctx)
            a page reads it as. A shift is what a prepend over an Array is; its length is the session history's
            and not anything one navigation grows. */
         for (j = k; j > 0; j--)
-            JS_SetPropertyUint32(ctx, out, j, JS_GetPropertyUint32(ctx, out, j - 1));
-        JS_SetPropertyUint32(ctx, out, 0, e);
+            sh_list_put(ctx, out, j, JS_GetPropertyUint32(ctx, out, j - 1));
+        sh_list_put(ctx, out, 0, e);
         k++;
     }
     /* The FORWARD walk. */
@@ -563,7 +572,7 @@ JSValue session_history_entries_for_navigation_api(JSContext *ctx)
         bool same = origin_same(sh_entry_origin(ctx, e), start_origin);
 
         if (!same) { JS_FreeValue(ctx, e); break; }
-        JS_SetPropertyUint32(ctx, out, k++, e);
+        sh_list_put(ctx, out, k++, e);
     }
     JS_FreeValue(ctx, entries);
     return out;
@@ -1350,7 +1359,7 @@ static void sh_finalize_same_document_navigation(JSContext *ctx, JSValueConst ta
         sh_clear_forward(ctx, entries, current);
         target_step = current + 1;
         JS_SetPropertyStr(ctx, (JSValue)target_entry, SH_E_STEP, JS_NewUint32(ctx, target_step));
-        JS_SetPropertyUint32(ctx, entries, list_len(ctx, entries), JS_DupValue(ctx, target_entry));
+        sh_list_put(ctx, entries, list_len(ctx, entries), JS_DupValue(ctx, target_entry));
     } else {
         /* STEP 5's SECOND BRANCH — a REPLACE. The new entry takes the replaced one's place AND its step, so
            the run stays contiguous and the current step still names it. */
@@ -1368,7 +1377,7 @@ static void sh_finalize_same_document_navigation(JSContext *ctx, JSValueConst ta
                        "that is in no list is an entry §7.4.4 appended nowhere");
         target_step = sh_entry_step(ctx, entry_to_replace);
         JS_SetPropertyStr(ctx, (JSValue)target_entry, SH_E_STEP, JS_NewUint32(ctx, target_step));
-        JS_SetPropertyUint32(ctx, entries, at, JS_DupValue(ctx, target_entry));
+        sh_list_put(ctx, entries, at, JS_DupValue(ctx, target_entry));
         /* THE NAVIGATION API KEY IS NOT CARRIED ACROSS, and that is the standard's own asymmetry rather than an
            omission here: §7.4.2.3.1's finalize-a-CROSS-document-navigation has the line ("if historyEntry's
            document state's origin is same origin with entryToReplace's … set historyEntry's navigation API key
@@ -1569,8 +1578,8 @@ void session_history_set_active_entry_post(JSContext *ctx, const uint8_t *body, 
     JS_FreeValue(ctx, prior);
     pr = JS_NewArray(ctx);
     CHECK(!JS_IsException(pr), "session history: OOM keeping §7.4.1.2's POST resource");
-    JS_SetPropertyUint32(ctx, pr, 0, JS_NewArrayBufferCopy(ctx, body, body_len));
-    JS_SetPropertyUint32(ctx, pr, 1, JS_NewString(ctx, content_type));
+    sh_list_put(ctx, pr, 0, JS_NewArrayBufferCopy(ctx, body, body_len));
+    sh_list_put(ctx, pr, 1, JS_NewString(ctx, content_type));
     JS_SetPropertyStr(ctx, ds, SH_D_RESOURCE, pr);
     JS_FreeValue(ctx, ds);
     JS_FreeValue(ctx, e);
@@ -2529,7 +2538,7 @@ void session_history_install_document(JSContext *ctx)
         DCHECK(list_len(ctx, entries) == 0,
                "a traversable's session history entries were not empty when its first Document was installed — "
                "a realm is installed once, so a non-empty list means a second document reached this install");
-        JS_SetPropertyUint32(ctx, entries, 0, entry);   /* CONSUMES entry */
+        sh_list_put(ctx, entries, 0, entry);   /* CONSUMES entry */
         JS_FreeValue(ctx, entries);
         /* A Document whose navigable already presents this realm (the boot document) is active now; a navigated
            one is presented by the navigation that built it, which runs this after window_proxy_navigate. Until
