@@ -973,7 +973,7 @@ mod tests {
         let mut bad_magic = good.clone();
         bad_magic[0] = b'X';
         let mut bad_version = good.clone();
-        bad_version[4] = 9;
+        bad_version[4] = VERSION as u8 + 1;
         let mut trailing = good.clone();
         trailing.push(0);
         let mut long_string = good.clone();

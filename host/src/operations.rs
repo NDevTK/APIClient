@@ -91,9 +91,14 @@ impl Table {
         let had = self.handed.insert(token, h);
         assert!(
             had.is_none(),
-            "an operation was handed under a token the table already holds — an asking instance lists a \
-             rendezvous id once"
+            "an operation was handed under a token the table already holds — the session asks `holds` before \
+             it hands one"
         );
+    }
+
+    /// Whether the zone has handed the operation `token` names and no answer has spent it.
+    pub fn holds(&self, token: &str) -> bool {
+        self.handed.contains_key(token)
     }
 
     /// The operation `token` names, if instance `from` is the one it was handed to.

@@ -742,6 +742,11 @@ impl Session {
         op: &str,
     ) -> Result<(), EngineFailure> {
         let from = self.instances[i].id;
+        // The asking instance lists an operation every step until a peer timeline answers it; the zone already
+        // holds one it handed.
+        if self.operations.holds(&operations::Table::token(from, req)) {
+            return Ok(());
+        }
         let verb = op.split('\t').next().unwrap_or(op);
         let what = format!("{verb} rendezvous {req}");
         let refuse = |s: &mut Session, why: &str| -> Result<(), EngineFailure> {
@@ -769,8 +774,14 @@ impl Session {
         let Some(to) = self.reg.holder(o.target).filter(|&t| t != from) else {
             return refuse(self, "blocked-asker:target-unprovisioned");
         };
-        if self.instances[self.index_of(to)].state == State::Done {
+        let t = self.index_of(to);
+        if self.instances[t].state == State::Done {
             return refuse(self, "the target's instance has finished its frontier");
+        }
+        // An instance writing its frontier down hands back what it holds (remoteop.retracted) and takes nothing
+        // new: the asking flow stays suspended on the operation, which its own park records.
+        if self.instances[t].parking {
+            return Ok(());
         }
         let target_origin = serialized_origin(
             self.reg
