@@ -2922,6 +2922,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/protoset.h"
 #include "fixture/poisonset.h"
 #include "fixture/poisonro.h"
+#include "fixture/intlcfg.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -3933,6 +3934,7 @@ TF_DOCS[] = {
     { "protoset", HTML_PROTOSET },
     { "poisonset", HTML_POISONSET },
     { "poisonro", HTML_POISONRO },
+    { "intlcfg", HTML_INTLCFG },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -32332,6 +32334,23 @@ TF_UNIT void probes_poisonro(const char *js, Probe *tab, int *n) {
     }
 }
 
+/* The row of the `intlcfg` document (fixture/intlcfg.h): on the observed run each DateTimeFormat's parts are
+   its own, so walking the second list is not decided by the first's length. */
+TF_UNIT void probes_intlcfg(const char *js, Probe *tab, int *n) {
+    const char *c_why = NULL; int c_tt = 1;
+    fold_row(&c_tt, &c_why, param_undriven_count(js, "/api/intlcfg", "a", NULL) > 0,
+             "NOT REACHED: no undriven /api/intlcfg record, so the document aborted first (a derivation's identity "
+             "over one date that omits the instance's configuration names two parts lists alike)");
+    fold_row(&c_tt, &c_why, param_value_only_undriven(js, "/api/intlcfg", "a", "true"),
+             "the observed run's first DateTimeFormat did not answer Chrome's parts ['day']");
+    fold_row(&c_tt, &c_why, param_value_only_undriven(js, "/api/intlcfg", "b", "true"),
+             "the observed run's second DateTimeFormat did not answer Chrome's parts ['year', 'literal', 'day']");
+    const Probe rows[] = {
+        { "intlcfg", c_tt, "/api/intlcfg", SESS_EXPLORE, c_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -38905,6 +38924,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_protoset);
     PROBES_DOC(probes_poisonset);
     PROBES_DOC(probes_poisonro);
+    PROBES_DOC(probes_intlcfg);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);
