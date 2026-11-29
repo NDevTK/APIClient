@@ -28,7 +28,8 @@ import { cpuText } from "./gate_cpu.mjs";
 import { spawnBudgeted, BUDGET_NOT_INSTALLED } from "./child_run.mjs";
 import { composerFields, defFields } from "./census_rows.mjs";
 import { nativeHostLibs } from "./native_libs.mjs";
-import { icu, icuWasm64, ICU_NATIVE } from "./icu.mjs";
+import { icuWasm64, ICU_NATIVE } from "./icu.mjs";
+import { icuLinked } from "./icu_binding.mjs";
 import { writeReachTable } from "./reach_table.mjs";
 import { buildNativeHost, runNativeHost, HOST_FIXTURE } from "./native_host.mjs";
 
@@ -6733,12 +6734,13 @@ console.log("[rev] the source-derived field contracts were taken at that revisio
    variable is a second answer to one question — and here the two answers would be the banner and the
    behaviour. */
 const OBJ_STORE = objStore(ENGINE);
-/* The pinned ICU4C the Intl host links (engine/icu.mjs) for `target`, built on a miss. A compile reads its headers
+/* The pinned ICU4C the Intl host links (engine/icu.mjs) for `target`, with the archive of the host's C++ units over
+   its C++ API first in link order (engine/icu_binding.mjs), built on a miss. A compile reads its headers
    through `.work/icu-<target>`, linked here to the pinned tree, so the include flag and each header's dependency
    name are one path in every build and an object's name stays a content name. */
 const icuHome = (name) => join(WORK, "icu-" + name);
 async function icuTree(target) {
-  const tree = await icu(OBJ_STORE, target);
+  const tree = await icuLinked(OBJ_STORE, target);
   rmSync(icuHome(target.name), { force: true });
   symlinkSync(dirname(tree.include), icuHome(target.name));
   return tree;

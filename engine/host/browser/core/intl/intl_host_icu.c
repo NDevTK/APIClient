@@ -31,6 +31,7 @@
 #include "check.h"
 #include "core/intl/intl_environment.h"
 #include "core/intl/intl_host.h"
+#include "core/intl/unicode_locale_id.h"
 #include "core/json_buf.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -195,61 +196,22 @@ static char *bcp47_of(const char *icu)
     return reclaim_strdup(buf);
 }
 
-/* Whether CLDR's alias data in the pinned ICU data (metadata.res, alias/<table>) holds `key`. */
-static bool cldr_alias_holds(const char *table, const char *key)
-{
-    UErrorCode st = U_ZERO_ERROR, hit = U_ZERO_ERROR;
-    UResourceBundle *m = ures_openDirect(NULL, "metadata", &st);
-    UResourceBundle *a = ures_getByKey(m, "alias", NULL, &st), *t = ures_getByKey(a, table, NULL, &st), *e;
-    bool held;
-
-    CHECKF(U_SUCCESS(st), "the pinned ICU data holds no CLDR alias table %s: %s", table, u_errorName(st));
-    e = ures_getByKey(t, key, NULL, &hit);
-    held = U_SUCCESS(hit);
-    ures_close(e);
-    ures_close(t);
-    ures_close(a);
-    ures_close(m);
-    return held;
-}
-
-/* ECMA-402 §6.2.2 CanonicalizeUnicodeLocaleId ( locale ), by UTS #35 Annex C through ICU's canonicalization. */
+/* ECMA-402 §6.2.2 CanonicalizeUnicodeLocaleId ( locale ): UTS #35 Annex C, every CLDR alias replaced, by the
+   C++ binding V8 uses (unicode_locale_id.h). NULL when ICU refuses the tag. */
 static char *canonical_tag(const char *tag)
 {
-    char *icu = icu_locale_of(tag), canon[ULOC_FULLNAME_CAPACITY * 2], *out;
-    UErrorCode st = U_ZERO_ERROR;
+    char canon[ULOC_FULLNAME_CAPACITY * 2];
+    int n = unicode_locale_id_canonicalize(tag, canon, sizeof canon);
 
-    if (!icu) return NULL;
-    uloc_canonicalize(icu, canon, (int32_t)sizeof canon, &st);
-    free(icu);
-    if (U_FAILURE(st) || st == U_STRING_NOT_TERMINATED_WARNING) return NULL;
-    out = bcp47_of(canon);
-    return out;
+    CHECKF(n != -2, "the canonical form of %s does not fit %zu bytes", tag, sizeof canon);
+    return n < 0 ? NULL : reclaim_strdup(canon);
 }
 
-/* A page's tag canonicalized. uloc_canonicalize maps no CLDR alias (uloc.h says so; uloc_toLanguageTag maps the
-   deprecated language codes), while UTS #35 Annex C replaces every aliased subtag, as icu::Locale::canonicalize
-   does in V8's Intl::ValidateAndCanonicalizeUnicodeLocaleId: Chrome 155 answers sr-Latn for sh, sr-Latn-RS for
-   sh-YU and fil for tl. So an answer whose language, script or region CLDR still aliases is wrong, and fails. */
 static char *locale_canonicalize(const IntlHostRequest *req)
 {
-    static const char *const TABLE[3] = { "language", "script", "territory" };
-    char *c = canonical_tag(arg(req, 0, INTL_VALUE_STRING)->str), *back, sub[3][ULOC_FULLNAME_CAPACITY], *a;
-    UErrorCode st = U_ZERO_ERROR;
+    char *c = canonical_tag(arg(req, 0, INTL_VALUE_STRING)->str), *a;
 
     if (!c) return answer_throw("RangeError", "Incorrect locale information provided");
-    back = icu_locale_of(c);
-    CHECKF(back != NULL, "ICU could not read back its own canonical tag %s", c);
-    uloc_getLanguage(back, sub[0], (int32_t)sizeof sub[0], &st);
-    uloc_getScript(back, sub[1], (int32_t)sizeof sub[1], &st);
-    uloc_getCountry(back, sub[2], (int32_t)sizeof sub[2], &st);
-    free(back);
-    CHECKF(U_SUCCESS(st), "ICU could not split the canonical tag %s: %s", c, u_errorName(st));
-    for (int i = 0; i < 3; i++)
-        if (sub[i][0] && cldr_alias_holds(TABLE[i], sub[i]))
-            DFAILF("CanonicalizeUnicodeLocaleId answered %s, whose %s subtag %s CLDR aliases: UTS #35 Annex C's "
-                   "replacement is icu::Locale::canonicalize, a C++ API; bind it in a C++ unit beside this file",
-                   c, TABLE[i], sub[i]);
     a = answer_string(c);
     free(c);
     return a;

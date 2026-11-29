@@ -25,17 +25,20 @@ const DATA = "common/icudtl.dat";
 const DATA_SHA256 = "495c45cc7a65562ec461f860c310c6b66e006acd96833f61d1aa31f77fe18cf1";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 
-/* BUILD.gn's icu_config and icu_code defines, which every ICU object is compiled with, and the per-library
-   ones. ICU uses RTTI (BUILD.gn swaps no_rtti for rtti) and Chromium compiles without exceptions.
-   UCONFIG_NO_FILE_IO is this build's own: the data is the linked entry point and nothing else, so ICU reads no
-   file and no ICU_DATA variable of the process, where Chromium's finds the same bytes in a mapped file. */
-const DEFINES = ["U_USING_ICU_NAMESPACE=0", "U_ENABLE_DYLOAD=0", "USE_CHROMIUM_ICU=1", "U_ENABLE_TRACING=1",
-                 "U_ENABLE_RESOURCE_TRACING=0", "U_STATIC_IMPLEMENTATION", "HAVE_DLOPEN=0",
+/* BUILD.gn's icu_config defines, which it makes public: every ICU object and every C++ unit that includes ICU's
+   headers is compiled with them (engine/icu_binding.mjs). */
+export const ICU_CONFIG_DEFINES = ["U_USING_ICU_NAMESPACE=0", "U_ENABLE_DYLOAD=0", "USE_CHROMIUM_ICU=1",
+                                   "U_ENABLE_TRACING=1", "U_ENABLE_RESOURCE_TRACING=0", "U_STATIC_IMPLEMENTATION"];
+/* Every ICU object also takes BUILD.gn's icu_code defines, and the per-library ones. UCONFIG_NO_FILE_IO is this
+   build's own: the data is the linked entry point and nothing else, so ICU reads no file and no ICU_DATA variable
+   of the process, where Chromium's finds the same bytes in a mapped file. */
+const DEFINES = [...ICU_CONFIG_DEFINES, "HAVE_DLOPEN=0",
                  "UCONFIG_ONLY_HTML_CONVERSION=1", "UCONFIG_USE_ML_PHRASE_BREAKING=1",
                  "UCONFIG_USE_WINDOWS_LCID_MAPPING_API=0", "U_CHARSET_IS_UTF8=1", "UCONFIG_NO_FILE_IO=1"];
 const LIBS = [{ name: "icuuc", list: "icuuc_sources", defines: ["U_COMMON_IMPLEMENTATION", "U_ICUDATAENTRY_IN_COMMON"] },
               { name: "icui18n", list: "icu18n_sources", defines: ["U_I18N_IMPLEMENTATION"] }];
-const CXXFLAGS = ["-std=c++20", "-O2", "-frtti", "-fno-exceptions", "-Wno-deprecated-declarations",
+/* ICU uses RTTI (BUILD.gn swaps no_rtti for rtti) and Chromium compiles without exceptions. */
+export const ICU_CXXFLAGS = ["-std=c++20", "-O2", "-frtti", "-fno-exceptions", "-Wno-deprecated-declarations",
                   "-Wno-parentheses", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-header-hygiene",
                   "-Wno-ambiguous-reversed-operator"];
 
@@ -145,7 +148,7 @@ export async function icu(store, target) {
   for (const lib of LIBS) {
     const srcs = gniSources(gni, lib.list), dir = join(objs, lib.name);
     mkdirSync(dir, { recursive: true });
-    const flags = [...target.flags, ...CXXFLAGS, ...[...DEFINES, ...lib.defines].map((d) => "-D" + d),
+    const flags = [...target.flags, ...ICU_CXXFLAGS, ...[...DEFINES, ...lib.defines].map((d) => "-D" + d),
                    "-I", join(src, "source", "common"), "-I", join(src, "source", "i18n")];
     const out = srcs.map((s, i) => join(dir, i + "-" + s.split("/").pop().replace(/\.cpp$/, ".o")));
     console.log("[icu] " + lib.name + ": " + srcs.length + " sources, " + width + " at a time");
