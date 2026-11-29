@@ -480,6 +480,22 @@ static void js_idl_pair_next_visit(JSContext *ctx, void *state, JSStepVisit *v)
     (void)ctx; (void)state; (void)v;   /* the state owns no value: the key is an inline array */
 }
 
+/* ECMA-262 §7.4.17 CreateIteratorResultObject ( value, done ), which Web IDL §3.7.9.2's iterator result returns:
+   both members are defined (CreateDataPropertyOrThrow), so no setter the page put on %Object.prototype% runs.
+   Takes `value`; JS_EXCEPTION on allocation failure. */
+static JSValue pair_iter_result(JSContext *ctx, JSValue value, bool done)
+{
+    JSValue r = JS_NewObject(ctx);
+
+    if (JS_IsException(r)) { JS_FreeValue(ctx, value); return r; }
+    if (JS_DefinePropertyValueStr(ctx, r, "value", value, JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, r, "done", JS_NewBool(ctx, done), JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, r);
+        return JS_EXCEPTION;
+    }
+    return r;
+}
+
 static int js_idl_pair_next(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
                             JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -487,7 +503,7 @@ static int js_idl_pair_next(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
     IdlPairIter *it;
     const IdlPairIface *f;
     JSValueConst unk = JS_UNDEFINED;
-    JSValue res, val, key, value;
+    JSValue val, key, value;
     int n, example_n = -1;
     bool more;
 
@@ -510,32 +526,34 @@ static int js_idl_pair_next(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
     } else {
         more = it->index < n;
     }
-    res = JS_NewObject(ctx);
-    if (JS_IsException(res)) return JS_STEP_ABRUPT;
     if (!more) {
-        JS_SetPropertyStr(ctx, res, "value", JS_UNDEFINED);
-        JS_SetPropertyStr(ctx, res, "done", JS_NewBool(ctx, true));
-        *presult = res;
-        return JS_STEP_DONE;
+        *presult = pair_iter_result(ctx, JS_UNDEFINED, true);
+        return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
     }
     if (!JS_IsUndefined(unk)) f->ops->unknown_pair(ctx, it->target, it->index, &key, &value);
     else                      f->ops->pair(ctx, it->target, it->index, &key, &value);
     if (it->kind == PAIR_KEYS)        { val = key;   JS_FreeValue(ctx, value); }
     else if (it->kind == PAIR_VALUES) { val = value; JS_FreeValue(ctx, key); }
     else {
+        /* "key+value": ! ArrayCreate(2) and two CreateDataPropertyOrThrow, never a [[Set]] through the page's
+           %Array.prototype%. */
         val = JS_NewArray(ctx);
         if (JS_IsException(val)) {
-            JS_FreeValue(ctx, key); JS_FreeValue(ctx, value); JS_FreeValue(ctx, res);
+            JS_FreeValue(ctx, key); JS_FreeValue(ctx, value);
             return JS_STEP_ABRUPT;
         }
-        JS_SetPropertyUint32(ctx, val, 0, key);
-        JS_SetPropertyUint32(ctx, val, 1, value);
+        if (JS_DefinePropertyValueUint32(ctx, val, 0, key, JS_PROP_C_W_E) < 0) {
+            JS_FreeValue(ctx, value); JS_FreeValue(ctx, val);
+            return JS_STEP_ABRUPT;
+        }
+        if (JS_DefinePropertyValueUint32(ctx, val, 1, value, JS_PROP_C_W_E) < 0) {
+            JS_FreeValue(ctx, val);
+            return JS_STEP_ABRUPT;
+        }
     }
     it->index++;
-    JS_SetPropertyStr(ctx, res, "value", val);
-    JS_SetPropertyStr(ctx, res, "done", JS_NewBool(ctx, false));
-    *presult = res;
-    return JS_STEP_DONE;
+    *presult = pair_iter_result(ctx, val, false);
+    return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
 }
 
 static const IdlStepDecl PAIR_NEXT_DECL = {
