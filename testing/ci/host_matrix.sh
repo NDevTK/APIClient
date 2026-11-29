@@ -28,11 +28,12 @@ step() {
     tail -n 80 "$log"
     echo '```'
     # Every test binary the step ran and its result line, wherever they sit in the log, so a green step
-    # still says which targets ran and how many tests each held.
-    if grep -q -E '^ +Running |^test result:' "$log"; then
+    # still says which targets ran and how many tests each held. A custom-harness target (harness = false)
+    # writes its own verdict, "<target>: every row holds", in place of libtest's result line.
+    if grep -q -E '^ +Running |^test result:|: every row holds$' "$log"; then
       echo "ran:"
       echo '```'
-      grep -E '^ +Running |^test result:' "$log"
+      grep -E '^ +Running |^test result:|: every row holds$' "$log"
       echo '```'
     fi
     # A red step's own reasons, wherever they sit in its log: each panic, record, failure list and error
