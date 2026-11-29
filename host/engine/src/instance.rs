@@ -12,7 +12,7 @@ use wasmtime::{
 
 use super::abi::{EXPORTS, ExportTable};
 use super::imports;
-use super::protocol::{Call, Event};
+use super::protocol::{Call, ENGINE_HEAP_MAX, Event};
 
 /// A function type spelled `<results>(<params>)` over i32, i64, f32, f64: `i32(i64,i32)`, `(i64)`. An import's
 /// declared type and a host entry's, and an export's and the host's call of it, are compared in this spelling.
@@ -45,6 +45,14 @@ pub struct Host {
     ceiling: u64,
 }
 
+/// What this process may still allocate outside the instance's linear memory once the heap has reached its wall:
+/// the frames it reads and writes (a reply body copied out of its frame before it is placed, a disk tier read)
+/// and the runtime's own bookkeeping. A grant measures what the process holds then, so this is the growth of
+/// those holdings within one grant.
+/// A placeholder no run chose: the census's engine-process sampler measures the process's private writable
+/// mappings outside the linear memory, and its rise within a run is what this must cover.
+const HOST_HEADROOM_BYTES: u64 = 128 << 20;
+
 /// The bytes of the platform's room the zone granted and the instance's linear memory size then.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RoomGrant {
@@ -64,22 +72,36 @@ impl Host {
         }
     }
 
-    /// The room left of the last grant with the heap now `heap` (what the heap grew since the grant took),
-    /// and never past the ceiling.
+    /// The most the instance's linear memory may hold now: the heap at the zone's last grant plus the room it
+    /// granted, less the process's own headroom (HOST_HEADROOM_BYTES), and never past the ceiling; the ceiling
+    /// alone before the first grant.
+    fn wall(&self) -> u64 {
+        match self.room {
+            None => self.ceiling,
+            Some(g) => g
+                .heap
+                .saturating_add(g.bytes)
+                .saturating_sub(HOST_HEADROOM_BYTES)
+                .min(self.ceiling),
+        }
+    }
+
+    /// The room left below the wall with the heap now `heap`: what the platform states to the engine is the
+    /// growth it then grants.
     pub(crate) fn room(&self, heap: u64) -> u64 {
-        let g = self
-            .room
-            .expect("the engine asked for the platform's room before the zone granted any");
-        g.bytes
-            .saturating_sub(heap.saturating_sub(g.heap))
-            .min(self.ceiling.saturating_sub(heap))
+        assert!(
+            self.room.is_some(),
+            "the engine asked for the platform's room before the zone granted any"
+        );
+        self.wall().saturating_sub(heap)
     }
 }
 
-/// The platform refuses the instance's linear memory growth past the zone's ceiling, as a browser's
-/// WebAssembly.Memory grow fails when the OS refuses the commit: memory.grow answers -1, which emscripten's
-/// resize reads as the refusal ram_limit.c's growth-refused edge records. The ceiling is the platform's,
-/// so the engine's own accounting of it is not trusted to keep under it.
+/// The platform refuses the instance's linear memory growth past its wall (`Host::wall`, the zone's grant), as a
+/// browser's WebAssembly.Memory grow fails when the OS refuses the commit: memory.grow answers -1, which
+/// emscripten's resize reads as the refusal ram_limit.c's growth-refused edge records, so the engine meets its
+/// RAM floor there and not at the kernel's limit, which the process's own allocations meet too. The wall is the
+/// platform's, so the engine's own accounting of it is not trusted to keep under it.
 impl ResourceLimiter for Host {
     fn memory_growing(
         &mut self,
@@ -87,7 +109,7 @@ impl ResourceLimiter for Host {
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        Ok(desired as u64 <= self.ceiling)
+        Ok(desired as u64 <= self.wall())
     }
 
     fn table_growing(
@@ -127,6 +149,10 @@ pub fn runtime_config() -> Config {
     // Validated against max_wasm_stack even though this build runs no async stacks.
     config.async_stack_size(ENGINE_THREAD_STACK_BYTES);
     config.wasm_memory64(true);
+    // The linear memory is reserved at its maximum and never moves: a move maps the new size beside the old and
+    // copies, so the process would commit twice the heap at the instant the wall admits one.
+    config.memory_reservation(ENGINE_HEAP_MAX);
+    config.memory_may_move(false);
     config.wasm_exceptions(true);
     // Off, as Chromium relies on site isolation rather than in-process mitigations: an engine process holds one
     // agent cluster's instance (EngineInstance::new asserts it) and nothing more secret than its own pages may
@@ -426,6 +452,37 @@ mod tests {
         assert_eq!(grow.call(&mut store, 1).expect("grow runs"), -1);
         // A later grant raises the ceiling, and the same growth is granted.
         store.data_mut().ceiling = 4 * PAGE;
+        assert_eq!(grow.call(&mut store, 1).expect("grow runs"), 3);
+    }
+
+    /// The zone's grant is a wall: growth to the heap it was made at plus its room, less the process's
+    /// headroom, is granted and one page past it refused, and the room the engine reads is what the wall leaves.
+    #[test]
+    fn memory_grows_to_the_grant_less_the_headroom_and_no_further() {
+        let engine = engine();
+        let module = Module::new(&engine, GROW).expect("the grow module compiles");
+        let mut store = store(&engine, Host::new(|_, _| {}, |_| None, u64::MAX));
+        let instance =
+            Instance::new(&mut store, &module, &[]).expect("the grow module instantiates");
+        let grow = instance
+            .get_typed_func::<i32, i32>(&mut store, "grow")
+            .expect("the grow module exports grow");
+        store.data_mut().room = Some(RoomGrant {
+            bytes: HOST_HEADROOM_BYTES + 2 * PAGE,
+            heap: PAGE,
+        });
+        assert_eq!(store.data().room(PAGE), 2 * PAGE);
+        assert_eq!(grow.call(&mut store, 2).expect("grow runs"), 1);
+        assert_eq!(store.data().room(3 * PAGE), 0);
+        assert_eq!(grow.call(&mut store, 1).expect("grow runs"), -1);
+        // A ceiling below the grant is the wall.
+        store.data_mut().room = Some(RoomGrant {
+            bytes: HOST_HEADROOM_BYTES + 8 * PAGE,
+            heap: 3 * PAGE,
+        });
+        store.data_mut().ceiling = 4 * PAGE;
+        assert_eq!(store.data().room(3 * PAGE), PAGE);
+        assert_eq!(grow.call(&mut store, 2).expect("grow runs"), -1);
         assert_eq!(grow.call(&mut store, 1).expect("grow runs"), 3);
     }
 }

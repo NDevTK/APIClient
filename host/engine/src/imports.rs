@@ -8,9 +8,8 @@ use std::collections::BTreeSet;
 use wasmtime::{Caller, Error, Extern, Linker, Memory, Result, Store, WasmBacktrace};
 
 use super::instance::{Host, guest_c_string, guest_range, guest_range_mut};
+use super::protocol::ENGINE_HEAP_MAX;
 
-/// engine/build.mjs's WASM_ADDRESS_BYTES, the link's -sMAXIMUM_MEMORY: emscripten's getHeapMax under MEMORY64.
-const ENGINE_HEAP_MAX: u64 = 262_144 * 65_536;
 const WASM_PAGE: u64 = 65_536;
 
 /// WASI errno values (wasi_snapshot_preview1's `errno` enum).
