@@ -1856,14 +1856,26 @@ JS_EXTERN JSValue JS_GetPropertyStrAt(JSContext *ctx, JSValueConst this_obj,
 #define JS_GetPropertyStr(ctx, this_obj, prop) \
     JS_GetPropertyStrAt((ctx), (this_obj), (prop), __FILE__, __LINE__)
 
-JS_EXTERN int JS_SetProperty(JSContext *ctx, JSValueConst this_obj,
-                             JSAtom prop, JSValue val);
-JS_EXTERN int JS_SetPropertyUint32(JSContext *ctx, JSValueConst this_obj,
-                                   uint32_t idx, JSValue val);
-JS_EXTERN int JS_SetPropertyInt64(JSContext *ctx, JSValueConst this_obj,
-                                  int64_t idx, JSValue val);
-JS_EXTERN int JS_SetPropertyStr(JSContext *ctx, JSValueConst this_obj,
-                                const char *prop, JSValue val);
+/* The writer's call site travels with the request for the reader's reason above: §10.1.9.2
+   OrdinarySetWithOwnDescriptor step 6 calls the page's setter, and a Proxy's [[Set]] its trap, neither of which a
+   C activation can run, so the abort that says so names the C writer's file:line. Each spelling carries its own
+   site. */
+JS_EXTERN int JS_SetPropertyAt(JSContext *ctx, JSValueConst this_obj, JSAtom prop, JSValue val,
+                               const char *file, int line);
+#define JS_SetProperty(ctx, this_obj, prop, val) \
+    JS_SetPropertyAt((ctx), (this_obj), (prop), (val), __FILE__, __LINE__)
+JS_EXTERN int JS_SetPropertyUint32At(JSContext *ctx, JSValueConst this_obj, uint32_t idx, JSValue val,
+                                     const char *file, int line);
+#define JS_SetPropertyUint32(ctx, this_obj, idx, val) \
+    JS_SetPropertyUint32At((ctx), (this_obj), (idx), (val), __FILE__, __LINE__)
+JS_EXTERN int JS_SetPropertyInt64At(JSContext *ctx, JSValueConst this_obj, int64_t idx, JSValue val,
+                                    const char *file, int line);
+#define JS_SetPropertyInt64(ctx, this_obj, idx, val) \
+    JS_SetPropertyInt64At((ctx), (this_obj), (idx), (val), __FILE__, __LINE__)
+JS_EXTERN int JS_SetPropertyStrAt(JSContext *ctx, JSValueConst this_obj, const char *prop, JSValue val,
+                                  const char *file, int line);
+#define JS_SetPropertyStr(ctx, this_obj, prop, val) \
+    JS_SetPropertyStrAt((ctx), (this_obj), (prop), (val), __FILE__, __LINE__)
 JS_EXTERN int JS_HasProperty(JSContext *ctx, JSValueConst this_obj, JSAtom prop);
 JS_EXTERN int JS_IsExtensible(JSContext *ctx, JSValueConst obj);
 JS_EXTERN int JS_PreventExtensions(JSContext *ctx, JSValueConst obj);

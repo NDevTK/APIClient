@@ -1,71 +1,58 @@
-/* `prop` and `holder` are here ONLY so the abort has an address in it, and they are the write side's half of
-   what the read side already carries. The old message was the whole of it — "call_setter ran a setter from C
-   — route this write onto the tramp chain" — one line, identical at three call sites, over every property of
-   every object in the engine: a correct spec fact and a correct instruction with nothing to apply either to.
-   A reader who obeyed it had to read every C writer in the tree to find which write it meant.
-   NAMED RESIDUAL — WHAT IS STILL MISSING IS THE C WRITER'S OWN file:line, AND THE NEXT DIFF IS THE ONE THAT
-   BUILDS IT. The read path threads `file`/`line` from a macro over every public spelling of JS_GetProperty*
-   (see the contract above JS_GetPropertyAt in quickjs.h); JS_SetProperty* has no such plumbing, so the write
-   that reached here is identified by WHAT it wrote and WHOSE, and not by WHERE. That next diff is the same
-   shape as the read side's: a JS_SetPropertyAt macro pair in quickjs.h and the parameter threaded down through
-   JS_SetPropertyInternal2 to here. HOW ITS ABSENCE SHOWS: this abort fires with the property, both classes and
-   both class strings filled in, and the js_why_backtrace tail bottoms out in the page's frames with no C
-   file:line anywhere in the report — so the component is named and the line inside it is not. */
-static int call_setter(JSContext *ctx, JSObject *setter,
-                       JSValueConst this_obj, JSAtom prop, JSObject *holder, JSValue val, int flags)
+/* The one place a C [[Set]] that reaches an accessor is discovered. ECMA-262 §10.1.9.2
+   OrdinarySetWithOwnDescriptor step 6 is `Perform ? Call(setter, receiver, « value »)`, which a C activation cannot
+   run: it has no flow base, so the write opcodes hand the setter to the tramp chain instead (tramp_accessor_setter).
+   `prop`, `holder`, `file` and `line` are read only by the dev abort; they stay in the signature in release so one
+   argument list serves both. The no-setter arm is §7.3.4 Set ( obj, propertyKey, value, throw ) step 2's TypeError
+   and runs no page code. */
+#define JS_WRITE_SITE_ROUTED_TAG "the interpreter's own routed write at "
+#define js_write_site_routed (JS_WRITE_SITE_ROUTED_TAG __FILE__)
+#if APICLIENT_DEV
+/* The abort for a C [[Set]] that would call a function: a setter, or a Proxy's `set` trap (ECMA-262 §10.5.9
+   [[Set]] step 7). `what` names which; `file`/`line` are the writer's, or js_write_site_routed for an interpreter
+   write whose own walk disagreed with this one. */
+static void js_write_reached_page_code(JSContext *ctx, const char *what, JSValueConst this_obj, JSAtom prop,
+                                       JSObject *holder, const char *file, int line)
 {
-    /* Read only by the assertion below, which a release build compiles out; the parameters stay in the
-       signature there so ONE argument list serves both builds — the same shape as the read side's file/line. */
-    (void)prop; (void)holder;
+    char pbuf[ATOM_GET_STR_BUF_SIZE], rbuf[ATOM_GET_STR_BUF_SIZE], hbuf[ATOM_GET_STR_BUF_SIZE];
+    char rtag[128], htag[128], frames[2048], why[4096];
+    JSObject *robj = JS_VALUE_GET_TAG(this_obj) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(this_obj) : NULL;
+    const char *rcls = "a primitive";
+    bool routed = strncmp(file, JS_WRITE_SITE_ROUTED_TAG, sizeof(JS_WRITE_SITE_ROUTED_TAG) - 1) == 0;
+
+    DCHECK(prop != JS_ATOM_NULL, "a C [[Set]] reached page code with no property atom in hand");
+    if (robj)
+        rcls = JS_AtomGetStr(ctx, rbuf, sizeof(rbuf), ctx->rt->class_array[robj->class_id].class_name);
+    js_why_backtrace(ctx, frames, sizeof frames);
+    snprintf(why, sizeof why,
+             "A property WRITE of `%s` on %s / %s reached %s (held by %s / %s), asked for by the C WRITER at %s:%d. "
+             "That calls a function, and a C activation has no flow base to run one on. %s The page's call into "
+             "this writer: %s",
+             JS_AtomGetStr(ctx, pbuf, sizeof(pbuf), prop), rcls, js_why_class_string(ctx, robj, rtag, sizeof rtag),
+             what,
+             holder ? JS_AtomGetStr(ctx, hbuf, sizeof(hbuf), ctx->rt->class_array[holder->class_id].class_name)
+                    : "(no holder)",
+             js_why_class_string(ctx, holder, htag, sizeof htag), file, line,
+             routed
+             ? "So this is not an unrouted writer: the opcode's tramp_accessor_setter walk and this one disagree "
+               "about this object; fix the walk."
+             : "Fix it at that file:line. A list or record the engine created and the page has not received is "
+               "filled by [[DefineOwnProperty]] (JS_DefinePropertyValue*; ECMA-262 §7.3.6 "
+               "CreateDataPropertyOrThrow), which consults no prototype. Only a spec step that says Set(O, P, V, "
+               "Throw) on an object the page can reach is a [[Set]], and that one is routed onto the chain as a "
+               "keyed request (gp_op = GP_SET), as Reflect.set is.",
+             frames);
+    DFAIL(why);
+}
+#endif
+
+static int call_setter(JSContext *ctx, JSObject *setter, JSValueConst this_obj, JSAtom prop, JSObject *holder,
+                       JSValue val, int flags, const char *file, int line)
+{
+    (void)prop; (void)holder; (void)file; (void)line;
     if (likely(setter)) {
-        /* THE SETTER RUNS PAGE CODE. Running it from here gives it a C activation with no flow base, so a loop
-           in the setter body drives to completion; the write OPCODES route it onto the tramp chain as a 1-arg
-           method call, the same way the read opcodes route a getter. The JS_CallFree that used to be here was
-           measured over the whole corpus behind a DCHECK and never reached, so it is deleted rather than kept
-           as a fallback for whatever the routing misses.
-           The no-setter arm below is not a fallback at all, and its citation was WRONG in a way worth stating
-           because a wrong number reads as authoritative: it said "10.1.9.2 step 4.e's TypeError", and
-           §10.1.9.2 OrdinarySetWithOwnDescriptor ( obj, propertyKey, value, receiver, ownDesc ) has no step
-           4.e and does not throw at all — its step 5 is "If setter is undefined, return false". The TypeError
-           is §7.3.4 Set ( obj, propertyKey, value, throw ) step 2, "If success is false and throw is true,
-           throw a TypeError exception", which is exactly what the JS_PROP_THROW test below is. It runs no user
-           code and belongs exactly here. */
         JS_FreeValue(ctx, val);
 #if APICLIENT_DEV
-        {
-            char pbuf[ATOM_GET_STR_BUF_SIZE], rbuf[ATOM_GET_STR_BUF_SIZE], hbuf[ATOM_GET_STR_BUF_SIZE];
-            char rtag[128], htag[128], frames[2048], why[4096];
-            JSObject *robj = JS_VALUE_GET_TAG(this_obj) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(this_obj) : NULL;
-            const char *rcls = "a primitive";
-
-            DCHECK(prop != JS_ATOM_NULL,
-                   "call_setter was handed no property atom — every call site has one in hand and passing it "
-                   "is what stops this abort naming the whole engine at once");
-            if (robj)
-                rcls = JS_AtomGetStr(ctx, rbuf, sizeof(rbuf),
-                                     ctx->rt->class_array[robj->class_id].class_name);
-            js_why_backtrace(ctx, frames, sizeof frames);
-            snprintf(why, sizeof why,
-                     "A property WRITE reached a setter for `%s` on %s / %s (the accessor is held by %s / %s) "
-                     "and it is being performed from C. §10.1.9.2 OrdinarySetWithOwnDescriptor ( obj, "
-                     "propertyKey, value, receiver, ownDesc ) step 6 is `Perform ? Call(setter, receiver, "
-                     "<< value >>)` — the page's "
-                     "function, and a C activation has no flow base under it, so a loop in that body drives to "
-                     "completion instead of parking. This is a capability this engine does not have rather "
-                     "than a case to handle; the C-drives-JS body was DELETED, not left behind an assert. "
-                     "ROUTE THE WRITE: the write opcodes hand the setter to the tramp chain as a 1-arg method "
-                     "call, which is the same request Reflect.set issues. There is no C file:line in this "
-                     "report because JS_SetProperty* does not yet carry one — see the residual above "
-                     "call_setter. The page's call into this writer: %s",
-                     JS_AtomGetStr(ctx, pbuf, sizeof(pbuf), prop), rcls,
-                     js_why_class_string(ctx, robj, rtag, sizeof rtag),
-                     holder ? JS_AtomGetStr(ctx, hbuf, sizeof(hbuf),
-                                            ctx->rt->class_array[holder->class_id].class_name)
-                            : "(no holder passed)",
-                     js_why_class_string(ctx, holder, htag, sizeof htag),
-                     frames);
-            DFAIL(why);
-        }
+        js_write_reached_page_code(ctx, "a setter", this_obj, prop, holder, file, line);
 #endif
         JS_ThrowTypeError(ctx, "setter");
         return -1;
@@ -422,7 +409,7 @@ static void js_free_desc(JSContext *ctx, JSPropertyDescriptor *desc)
 static bool tramp_step_exotic(JSContext *ctx, JSObject *p, JSAtom atom);
 static int JS_SetPropertyInternal2(JSContext *ctx, JSValueConst obj, JSAtom prop,
                                    JSValue val, JSValueConst this_obj, int flags,
-                                   bool *recv_pending)
+                                   bool *recv_pending, const char *file, int line)
 {
     JSObject *p, *p1;
     JSShapeProperty *prs;
@@ -431,6 +418,9 @@ static int JS_SetPropertyInternal2(JSContext *ctx, JSValueConst obj, JSAtom prop
     int desc_flags;
     int ret;
 
+    DCHECK(file != NULL,
+           "a property write reached JS_SetPropertyInternal2 with no call site: every public spelling is a macro "
+           "that captures __FILE__/__LINE__ and every interpreter caller passes js_write_site_routed");
     DCHECK(!g_compile_stint,
            "a [[Set]] ran inside a compile stint — a compile writes no state of any world; a parse product's own "
            "slots are defined, never set through the prototype chain");
@@ -486,7 +476,7 @@ retry:
             DCHECK(prop == JS_ATOM_length, "prop == JS_ATOM_length");
             return set_array_length(ctx, p, val, flags);
         } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET) {
-            return call_setter(ctx, pr->u.getset.setter, this_obj, prop, p1, val, flags);
+            return call_setter(ctx, pr->u.getset.setter, this_obj, prop, p1, val, flags, file, line);
         } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_VARREF) {
             /* JS_PROP_WRITABLE is always true for variable
                references, but they are write protected in module name
@@ -532,7 +522,7 @@ retry:
                     uint32_t idx = __JS_AtomToUInt32(prop);
                     if (idx < p1->u.array.count) {
                         if (unlikely(p == p1))
-                            return JS_SetPropertyValue(ctx, this_obj, js_int32(idx), val, flags);
+                            return JS_SetPropertyValueAt(ctx, this_obj, js_int32(idx), val, flags, file, line);
                         else
                             break;
                     } else if (is_typed_array(p1->class_id)) {
@@ -573,6 +563,10 @@ retry:
                 if (em) {
                     JSValue obj1;
                     if (em->set_property) {
+#if APICLIENT_DEV
+                        if (p1->class_id == JS_CLASS_PROXY)
+                            js_write_reached_page_code(ctx, "a Proxy's [[Set]]", this_obj, prop, p1, file, line);
+#endif
                         /* set_property can free the prototype */
                         obj1 = js_dup(JS_MKPTR(JS_TAG_OBJECT, p1));
                         ret = em->set_property(ctx, obj1, prop,
@@ -596,7 +590,7 @@ retry:
                                     setter = NULL;
                                 else
                                     setter = JS_VALUE_GET_OBJ(desc.setter);
-                                ret = call_setter(ctx, setter, this_obj, prop, p1, val, flags);
+                                ret = call_setter(ctx, setter, this_obj, prop, p1, val, flags, file, line);
                                 JS_FreeValue(ctx, desc.getter);
                                 JS_FreeValue(ctx, desc.setter);
                                 return ret;
@@ -628,7 +622,7 @@ retry:
         prs = find_own_property(&pr, p1, prop);
         if (prs) {
             if ((prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET) {
-                return call_setter(ctx, pr->u.getset.setter, this_obj, prop, p1, val, flags);
+                return call_setter(ctx, pr->u.getset.setter, this_obj, prop, p1, val, flags, file, line);
             } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_AUTOINIT) {
                 /* Instantiate property and retry (potentially useless) */
                 if (JS_AutoInitProperty(ctx, p1, prop, pr, prs))
@@ -731,22 +725,23 @@ fail:
     return -1;
 }
 
-static int JS_SetPropertyInternal(JSContext *ctx, JSValueConst obj, JSAtom prop,
-                                  JSValue val, int flags)
+static int JS_SetPropertyInternalAt(JSContext *ctx, JSValueConst obj, JSAtom prop,
+                                    JSValue val, int flags, const char *file, int line)
 {
     /* obj IS the receiver, so 10.1.9.2 step 3's `Receiver is O` branch runs and the receiver completion is
        never reached: nothing here can be a Proxy's trap. */
-    return JS_SetPropertyInternal2(ctx, obj, prop, val, obj, flags, NULL);
+    return JS_SetPropertyInternal2(ctx, obj, prop, val, obj, flags, NULL, file, line);
 }
 
-int JS_SetProperty(JSContext *ctx, JSValueConst this_obj, JSAtom prop, JSValue val)
+int JS_SetPropertyAt(JSContext *ctx, JSValueConst this_obj, JSAtom prop, JSValue val,
+                     const char *file, int line)
 {
-    return JS_SetPropertyInternal(ctx, this_obj, prop, val, JS_PROP_THROW);
+    return JS_SetPropertyInternalAt(ctx, this_obj, prop, val, JS_PROP_THROW, file, line);
 }
 
 /* flags can be JS_PROP_THROW or JS_PROP_THROW_STRICT */
-static int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
-                               JSValue prop, JSValue val, int flags)
+static int JS_SetPropertyValueAt(JSContext *ctx, JSValueConst this_obj,
+                                 JSValue prop, JSValue val, int flags, const char *file, int line)
 {
     /* 10.4.5.18 TypedArraySetElement ( obj, index, value ) OVER AN UNKNOWN INDEX — the OTHER of the two
        values that algorithm reads from the page, and the one that ABORTED until now.
@@ -953,43 +948,42 @@ static int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
             JS_FreeValue(ctx, val);
             return -1;
         }
-        ret = JS_SetPropertyInternal(ctx, this_obj, atom, val, flags);
+        ret = JS_SetPropertyInternalAt(ctx, this_obj, atom, val, flags, file, line);
         JS_FreeAtom(ctx, atom);
         return ret;
     }
 }
 
-int JS_SetPropertyUint32(JSContext *ctx, JSValueConst this_obj,
-                         uint32_t idx, JSValue val)
+/* Each public spelling forwards the caller's site, never this file's (see the contract in quickjs.h). */
+int JS_SetPropertyUint32At(JSContext *ctx, JSValueConst this_obj, uint32_t idx, JSValue val,
+                           const char *file, int line)
 {
-    return JS_SetPropertyValue(ctx, this_obj, js_uint32(idx), val,
-                               JS_PROP_THROW);
+    return JS_SetPropertyValueAt(ctx, this_obj, js_uint32(idx), val, JS_PROP_THROW, file, line);
 }
 
-int JS_SetPropertyInt64(JSContext *ctx, JSValueConst this_obj,
-                        int64_t idx, JSValue val)
+int JS_SetPropertyInt64At(JSContext *ctx, JSValueConst this_obj, int64_t idx, JSValue val,
+                          const char *file, int line)
 {
     JSAtom prop;
     int res;
 
     if ((uint64_t)idx <= INT32_MAX) {
         /* fast path for fast arrays */
-        return JS_SetPropertyValue(ctx, this_obj, js_int32(idx), val,
-                                   JS_PROP_THROW);
+        return JS_SetPropertyValueAt(ctx, this_obj, js_int32(idx), val, JS_PROP_THROW, file, line);
     }
     prop = JS_NewAtomInt64(ctx, idx);
     if (prop == JS_ATOM_NULL) {
         JS_FreeValue(ctx, val);
         return -1;
     }
-    res = JS_SetProperty(ctx, this_obj, prop, val);
+    res = JS_SetPropertyAt(ctx, this_obj, prop, val, file, line);
     JS_FreeAtom(ctx, prop);
     return res;
 }
 
 /* `prop` may be pure ASCII or UTF-8 encoded */
-int JS_SetPropertyStr(JSContext *ctx, JSValueConst this_obj,
-                      const char *prop, JSValue val)
+int JS_SetPropertyStrAt(JSContext *ctx, JSValueConst this_obj, const char *prop, JSValue val,
+                        const char *file, int line)
 {
     JSAtom atom;
     int ret;
@@ -998,7 +992,7 @@ int JS_SetPropertyStr(JSContext *ctx, JSValueConst this_obj,
         JS_FreeValue(ctx, val);
         return -1;
     }
-    ret = JS_SetPropertyInternal(ctx, this_obj, atom, val, JS_PROP_THROW);
+    ret = JS_SetPropertyInternalAt(ctx, this_obj, atom, val, JS_PROP_THROW, file, line);
     JS_FreeAtom(ctx, atom);
     return ret;
 }

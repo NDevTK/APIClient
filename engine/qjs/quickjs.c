@@ -3106,8 +3106,16 @@ static JSValue js_promise_resolve_thenable_job(JSContext *ctx,
                                                int argc, JSValueConst *argv);
 static bool js_string_eq(JSString *p1, JSString *p2);
 static int js_string_compare(JSString *p1, JSString *p2);
-static int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
-                               JSValue prop, JSValue val, int flags);
+/* The engine's own [[Set]] entries carry their writer's site as the public spellings do (quickjs.h); an
+   interpreter write passes js_write_site_routed instead (quickjs-property-set.inc.h). */
+static int JS_SetPropertyValueAt(JSContext *ctx, JSValueConst this_obj,
+                                 JSValue prop, JSValue val, int flags, const char *file, int line);
+#define JS_SetPropertyValue(ctx, this_obj, prop, val, flags) \
+    JS_SetPropertyValueAt((ctx), (this_obj), (prop), (val), (flags), __FILE__, __LINE__)
+static int JS_SetPropertyInternalAt(JSContext *ctx, JSValueConst obj, JSAtom prop,
+                                    JSValue val, int flags, const char *file, int line);
+#define JS_SetPropertyInternal(ctx, obj, prop, val, flags) \
+    JS_SetPropertyInternalAt((ctx), (obj), (prop), (val), (flags), __FILE__, __LINE__)
 static int JS_NumberIsInteger(JSContext *ctx, JSValueConst val);
 static bool JS_NumberIsNegativeOrMinusZero(JSContext *ctx, JSValueConst val);
 static int JS_GetOwnPropertyInternal(JSContext *ctx, JSPropertyDescriptor *desc,
@@ -35192,7 +35200,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     } else {
                         DCHECK(al->op == GP_SET, "the Array length sequence resumed on an operation it cannot finish");
                         wres = JS_SetPropertyInternal2(ctx, al->obj, al->atom, coerced, al->obj,
-                                                       al->no_throw ? 0 : JS_PROP_THROW, NULL);
+                                                       al->no_throw ? 0 : JS_PROP_THROW, NULL,
+                                                       js_write_site_routed, __LINE__);
                         if (unlikely(wres < 0)) JUMP(do_array_len_throw);
                         ret_val = al->no_throw ? js_bool(wres) : JS_UNDEFINED;
                     }
@@ -35924,7 +35933,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            as a machine rather than being performed down there. */
                         bool recv_pending = false;
                         int sres = JS_SetPropertyInternal2(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, js_dup(ir.gp_val),
-                                                           gp_recv_r, 0, &recv_pending);
+                                                           gp_recv_r, 0, &recv_pending, js_write_site_routed, __LINE__);
                         if (unlikely(recv_pending)) JUMP(do_set_recv_start);
                         if (unlikely(sres < 0)) JUMP(getprop_throw);
                         ret_val = js_bool(sres);
@@ -35949,7 +35958,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            finishing — 7.3.4 turns a false into the TypeError, where the bare one reports it. */
                         bool recv_pending = false;
                         int wres = JS_SetPropertyInternal2(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, js_dup(ir.gp_val),
-                                                          gp_recv_r, JS_PROP_THROW, &recv_pending);
+                                                          gp_recv_r, JS_PROP_THROW, &recv_pending,
+                                                          js_write_site_routed, __LINE__);
                         if (unlikely(recv_pending)) JUMP(do_set_recv_start);
                         if (unlikely(wres < 0))
                             JUMP(getprop_throw);
@@ -43487,7 +43497,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         }
                     }
                     ret = JS_SetPropertyInternal2(ctx, obj, atom, sp[-1], obj,
-                                                  JS_PROP_THROW_STRICT, NULL);   /* obj IS the receiver */
+                                                  JS_PROP_THROW_STRICT, NULL,   /* obj IS the receiver */
+                                                  js_write_site_routed, __LINE__);
                     JS_FreeValue(ctx, obj);
                     sp -= 2;
                     if (unlikely(ret < 0))
@@ -44290,12 +44301,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* JS_SetPropertyValue consumes the key and the value, which the slot record names. */
                     JSValue nk = js_dup(sp[-2]), nv = js_dup(sp[-1]);
 
-                    ret = JS_SetPropertyValue(ctx, sp[-3], sp[-2], sp[-1], JS_PROP_THROW_STRICT);
+                    ret = JS_SetPropertyValueAt(ctx, sp[-3], sp[-2], sp[-1], JS_PROP_THROW_STRICT,
+                                                js_write_site_routed, __LINE__);
                     if (ret > 0 && js_unknown_key_slot_note(ctx, sp[-3], nk, nv) < 0) ret = -1;
                     JS_FreeValue(ctx, nk);
                     JS_FreeValue(ctx, nv);
                 } else {
-                    ret = JS_SetPropertyValue(ctx, sp[-3], sp[-2], sp[-1], JS_PROP_THROW_STRICT);
+                    ret = JS_SetPropertyValueAt(ctx, sp[-3], sp[-2], sp[-1], JS_PROP_THROW_STRICT,
+                                                js_write_site_routed, __LINE__);
                 }
                 JS_FreeValue(ctx, sp[-3]);
                 sp -= 3;
@@ -44409,7 +44422,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ret = JS_SetPropertyInternal2(ctx,
                                               sp[-3], atom,
                                               sp[-1], sp[-4],
-                                              JS_PROP_THROW_STRICT, NULL);
+                                              JS_PROP_THROW_STRICT, NULL, js_write_site_routed, __LINE__);
                 JS_FreeAtom(ctx, atom);
                 JS_FreeValue(ctx, sp[-4]);
                 JS_FreeValue(ctx, sp[-3]);
