@@ -1,7 +1,7 @@
 //! The shipped binary's own engine role under its sandbox: `apiclient-host --sandbox-selftest` starts this
 //! binary as an engine process, which locks down, seals and ends. The process tests' stand-ins are test
 //! binaries, so a library the real binary loads at startup (user32.dll under Windows' win32k lockdown, say)
-//! meets the role's policy here alone. On macOS the backend's residual refuses, and the refusal is the result.
+//! meets the role's policy here alone.
 
 #[test]
 fn the_engine_role_starts_seals_and_ends() {
@@ -13,13 +13,6 @@ fn the_engine_role_starts_seals_and_ends() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
-    if cfg!(target_os = "macos") {
-        assert!(
-            stderr.contains("\"Refused\"") && stderr.contains("macOS sandbox backend"),
-            "the macOS backend's residual did not refuse: {stdout}{stderr}"
-        );
-        return;
-    }
     assert!(
         out.status.success()
             && stdout

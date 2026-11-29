@@ -194,13 +194,6 @@ fn main() {
     if args.len() == 3 && args[1] == MODE {
         stand_in(&args[2]);
     }
-    // The macOS backend's residual: no sandbox starts there, so the rows cannot run and the refusal is the
-    // result. On a shipped backend a refusal fails the test where a spawn answers it.
-    if cfg!(target_os = "macos") {
-        let r = apiclient_sandbox::available().expect_err("the unbuilt macOS backend refuses");
-        println!("engine_process_ends: refused: {}", r.0);
-        return;
-    }
     let pump = Pump::new();
 
     // The control: an honest stand-in's step and teardown.
@@ -240,7 +233,8 @@ fn main() {
 
     // A sealed engine process's DFAIL reaches the zone as its record and ends as the abort it is. The
     // control seals without routing its records: on Linux its panic's write to stderr is refused by the
-    // allowlist (the failure the routing fixed); on Windows it has no stderr, and it aborts with no record.
+    // allowlist (the failure the routing fixed); on Windows it has no stderr and on macOS its stderr is
+    // /dev/null, and it ends with no record.
     let (armed, armed_end) = records_and_end(&pump, "dfail-sealed");
     assert!(
         armed.contains("\"phase\":\"assert\"") && armed.contains("a sealed stand-in's DFAIL"),
@@ -252,8 +246,9 @@ fn main() {
         control.is_empty(),
         "an unrouted DFAIL reached the zone: {control:?}"
     );
-    // Linux's allowlist kills the unrouted panic's write to stderr; on Windows the stand-in has no stderr,
-    // and its panic ends it as a test target's unwinding panic does, with Rust's exit status 101.
+    // Linux's allowlist kills the unrouted panic's write to stderr; on Windows and macOS the panic's write
+    // reaches no reader, and it ends the stand-in as a test target's unwinding panic does, with Rust's exit
+    // status 101.
     let unrouted = if cfg!(target_os = "linux") {
         apiclient_sandbox::policy_kill()
     } else {

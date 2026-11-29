@@ -3,8 +3,8 @@
 //! API names no OS type: a process is spawned for a `Role`, and each backend turns the role into its own
 //! policy (on Linux namespaces, an empty root, no capabilities, Landlock and a seccomp-bpf allowlist; on
 //! Windows Chromium's restricted token, job object, low integrity and mitigation policies; on macOS a Seatbelt
-//! profile). The Windows (windows/) and macOS (macos/) backends each state their own residual: the parts of
-//! Chromium's model for that OS they do not build yet.
+//! profile). The Windows backend (windows/) states its own residual: the parts of Chromium's model for that OS
+//! it does not build yet.
 //!
 //! The spawner calls `channel` and `Sandboxed::spawn`, and holds the process and its channel in a `Pump`
 //! (pump.rs) or ends it with `Sandboxed::end`; the program calls `lockdown` first in main, takes its
@@ -124,7 +124,8 @@ pub enum Exit {
     NotStarted,
 }
 
-/// How a process ends when its role's final policy refuses what it attempted (SIGSYS on Linux).
+/// How a process ends when its role's final policy refuses what it attempted (SIGSYS on Linux; on macOS, whose
+/// Seatbelt answers EPERM, the status `Sealed::attempt_exec_for_test` ends with).
 pub fn policy_kill() -> Exit {
     backend::policy_kill()
 }

@@ -1,0 +1,65 @@
+; The policy every role starts from, after Chromium's sandbox/policy/mac/common.sb: everything is denied
+; but signals to the process itself, its own process information, the sysctls the runtime reads, the
+; random and null devices, and the files its spawner names (Spec::read). No rule allows process-fork or
+; process-exec, so a sandbox is its one program.
+(version 1)
+(deny default)
+
+; abort(3) raises SIGABRT on its own thread (Chromium's https://crbug.com/20370).
+(allow signal (target self))
+(allow process-info-pidinfo (target self))
+
+; common.sb's sysctl list.
+(allow sysctl-read
+  (sysctl-name "hw.activecpu")
+  (sysctl-name "hw.busfrequency_compat")
+  (sysctl-name "hw.byteorder")
+  (sysctl-name "hw.cacheconfig")
+  (sysctl-name "hw.cachelinesize_compat")
+  (sysctl-name "hw.cpufamily")
+  (sysctl-name "hw.cpufrequency_compat")
+  (sysctl-name "hw.cputype")
+  (sysctl-name "hw.l1dcachesize_compat")
+  (sysctl-name "hw.l1icachesize_compat")
+  (sysctl-name "hw.l2cachesize_compat")
+  (sysctl-name "hw.l3cachesize_compat")
+  (sysctl-name "hw.logicalcpu_max")
+  (sysctl-name "hw.machine")
+  (sysctl-name "hw.memsize")
+  (sysctl-name "hw.ncpu")
+  (sysctl-name "hw.nperflevels")
+  (sysctl-name "hw.packages")
+  (sysctl-name "hw.pagesize_compat")
+  (sysctl-name "hw.physicalcpu_max")
+  (sysctl-name "hw.tbfrequency_compat")
+  (sysctl-name "hw.vectorunit")
+  (sysctl-name "kern.hostname")
+  (sysctl-name "kern.hv_vmm_present")
+  (sysctl-name "kern.maxfilesperproc")
+  (sysctl-name "kern.osproductversion")
+  (sysctl-name "kern.osrelease")
+  (sysctl-name "kern.ostype")
+  (sysctl-name "kern.osvariant_status")
+  (sysctl-name "kern.osversion")
+  (sysctl-name "kern.secure_kernel")
+  (sysctl-name "kern.usrstack64")
+  (sysctl-name "kern.version")
+  (sysctl-name "sysctl.proc_cputype")
+  (sysctl-name-prefix "hw.optional.")
+  (sysctl-name-prefix "hw.perflevel")
+)
+
+(allow file-read-data
+  (path "/dev/null")
+  (path "/dev/random")
+  (path "/dev/urandom")
+)
+
+; The spawner's grants, canonical paths each with everything beneath, passed as READ_PATH_COUNT and
+; READ_PATH_0 onwards, the shape network.sb's NETWORK_SERVICE_STORAGE_PATH_ parameters take.
+(let ((count (string->number (param "READ_PATH_COUNT"))))
+  (let loop ((i 0))
+    (if (< i count)
+      (begin
+        (allow file-read* (subpath (param (string-append "READ_PATH_" (number->string i)))))
+        (loop (+ i 1))))))

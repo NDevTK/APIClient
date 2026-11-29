@@ -10,7 +10,6 @@
 //! every backend; the layer rows are each backend's own.
 
 /// The rows every backend shares: the pump's bounds, and each role's sealed policy refusing another program.
-#[cfg(any(target_os = "linux", windows))]
 mod common {
     use std::ffi::OsStr;
     use std::io::Write;
@@ -159,8 +158,8 @@ mod common {
     }
 
     /// Each role's final policy, sealed: running another program ends the process as the backend's refusal
-    /// does (SIGSYS on Linux, the job's process limit on Windows), and the same sealed process exiting is the
-    /// control.
+    /// does (SIGSYS on Linux, the job's process limit on Windows, Seatbelt's EPERM on macOS), and the same
+    /// sealed process exiting is the control.
     pub fn rows(exe: &Path) -> Vec<Row> {
         let mut rows = vec![probe_closed_peer(), probe_silent_peer()];
         for (role, flag) in [
@@ -1039,14 +1038,195 @@ mod probe {
     }
 }
 
-fn main() {
-    #[cfg(any(target_os = "linux", windows))]
-    probe::main();
-    // The macOS backend's residual: the probe refuses, which is how that backend's absence shows.
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        let r = apiclient_sandbox::available().expect_err("an unbuilt backend refuses");
-        println!("sandbox probe: refused: {}", r.0);
-        std::process::exit(1);
+/// The macOS backend's rows: each role's Seatbelt profile refusing a file outside its grant and, for the
+/// engine role, a TCP connect the network role makes, beside the probe itself, unsandboxed, as the control.
+#[cfg(target_os = "macos")]
+mod probe {
+    use std::ffi::OsStr;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::path::Path;
+
+    use super::common::{self, row};
+    use apiclient_sandbox::{
+        END_GRACE, Exit, Role, Sandboxed, Spec, abort_exit, channel, lockdown,
+    };
+
+    /// 0 where `open` of `p` succeeds, else its errno.
+    fn open_errno(p: &str) -> i32 {
+        match std::fs::File::open(p) {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        }
     }
+
+    /// 0 where a TCP connect to loopback `port` succeeds, else its errno.
+    fn connect_errno(port: &str) -> i32 {
+        let port: u16 = port.parse().expect("a port");
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        }
+    }
+
+    /// What a process of `role` reaches after its lockdown, the network role granted `grant`, which names
+    /// `granted`: one line.
+    fn facts(role: &str, grant: &str, granted: &str, ungranted: &str, port: &str) -> String {
+        let read: &[&Path] = if role == "network" {
+            &[Path::new(grant)]
+        } else {
+            &[]
+        };
+        let role = if role == "network" {
+            Role::Network
+        } else {
+            Role::Engine
+        };
+        let mut locked = lockdown(role, read);
+        let mut chan = locked.channel();
+        let line = format!(
+            "granted={} ungranted={} tcp={}",
+            open_errno(granted),
+            open_errno(ungranted),
+            connect_errno(port)
+        );
+        chan.write_all(line.as_bytes()).expect("the report");
+        line
+    }
+
+    /// Spawns this binary in `role` with `args`, granting `read`, and reads its one report.
+    fn report_of(me: &Path, role: Role, args: &[&OsStr], read: &[&Path]) -> (String, Exit) {
+        let (mut zone, child) = channel();
+        let s = Sandboxed::spawn(Spec {
+            role,
+            program: me,
+            args,
+            env: &[],
+            read,
+            channel: child,
+        })
+        .unwrap_or_else(|r| panic!("{}", r.0));
+        let mut out = String::new();
+        zone.read_to_string(&mut out).expect("the report");
+        (out, s.end(END_GRACE))
+    }
+
+    pub fn main() {
+        apiclient_sandbox::enter_reaper_if_requested();
+        apiclient_check::install();
+        let args: Vec<String> = std::env::args().collect();
+        if args.len() == 2 && args[1] == "--abort" {
+            std::process::abort();
+        }
+        common::enter_mode();
+        if args.len() == 7 && args[1] == "--facts" {
+            facts(&args[2], &args[3], &args[4], &args[5], &args[6]);
+            std::process::exit(0);
+        }
+        let me = std::env::current_exe().expect("this binary's path");
+        let mut rows = common::rows(&me);
+        // Two files of the probe's own, opened by their canonical paths, which Seatbelt matches; the network
+        // role's lockdown is granted the first by the path the probe wrote, which it resolves.
+        let temp = |which: &str| {
+            let f = std::env::temp_dir().join(format!(
+                "apiclient-probe-{which}-{}.txt",
+                std::process::id()
+            ));
+            std::fs::write(&f, b"probe").expect("the probe's file");
+            f
+        };
+        let (granted, ungranted) = (temp("granted"), temp("ungranted"));
+        let canonical = |p: &Path| {
+            std::fs::canonicalize(p)
+                .expect("the probe's file resolves")
+                .to_string_lossy()
+                .into_owned()
+        };
+        let (g, u) = (canonical(&granted), canonical(&ungranted));
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+        let port = listener
+            .local_addr()
+            .expect("its address")
+            .port()
+            .to_string();
+        let grant = [granted.as_path()];
+        let spawned = |role: Role, name: &str| {
+            report_of(
+                &me,
+                role,
+                &[
+                    OsStr::new("sandbox_probe"),
+                    OsStr::new("--facts"),
+                    OsStr::new(name),
+                    granted.as_os_str(),
+                    OsStr::new(&g),
+                    OsStr::new(&u),
+                    OsStr::new(&port),
+                ],
+                if role == Role::Network { &grant } else { &[] },
+            )
+        };
+        let (engine, engine_exit) = spawned(Role::Engine, "engine");
+        let (network, network_exit) = spawned(Role::Network, "network");
+        let control = format!(
+            "granted={} ungranted={} tcp={}",
+            open_errno(&g),
+            open_errno(&u),
+            connect_errno(&port)
+        );
+        for f in [&granted, &ungranted] {
+            std::fs::remove_file(f).expect("removing the probe's file");
+        }
+        let has = |s: &str, k: &str| s.split(' ').any(|f| f == k);
+        let eperm = |k: &str| format!("{k}={}", libc::EPERM);
+        rows.push(row(
+            "Seatbelt: the engine role reads no file",
+            (&engine, engine_exit),
+            &control,
+            has(&engine, &eperm("granted"))
+                && has(&engine, &eperm("ungranted"))
+                && has(&control, "granted=0")
+                && has(&control, "ungranted=0"),
+        ));
+        rows.push(row(
+            "Seatbelt: the network role reads the file its spawn grants and no other",
+            (&network, network_exit),
+            &control,
+            has(&network, "granted=0")
+                && has(&network, &eperm("ungranted"))
+                && has(&control, "granted=0")
+                && has(&control, "ungranted=0"),
+        ));
+        rows.push(row(
+            "Seatbelt: TCP connect, refused to the engine role and made by the network role",
+            (&engine, &network),
+            &control,
+            has(&engine, &eperm("tcp")) && has(&network, "tcp=0") && has(&control, "tcp=0"),
+        ));
+        // A program that aborts reports SIGABRT, beside the facts children's own exits.
+        let aborted = Sandboxed::spawn(Spec {
+            role: Role::Engine,
+            program: &me,
+            args: &[OsStr::new("sandbox_probe"), OsStr::new("--abort")],
+            env: &[],
+            read: &[],
+            channel: channel().1,
+        })
+        .unwrap_or_else(|r| panic!("{}", r.0))
+        .end(END_GRACE);
+        rows.push(row(
+            "the program's signal and its exit",
+            aborted,
+            (engine_exit, network_exit),
+            aborted == abort_exit()
+                && engine_exit == Exit::Code(0)
+                && network_exit == Exit::Code(0),
+        ));
+        drop(listener);
+        common::report(&rows);
+    }
+}
+
+fn main() {
+    probe::main();
 }

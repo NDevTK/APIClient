@@ -1,15 +1,15 @@
-//! The macOS backend. A sandboxed program holds its channel on descriptor 3 (and, for the network role, the
-//! spawner's stderr on 2), /dev/null on the other standard descriptors, and nothing else.
-//!
-//! Named residual. Not covered: the confinement itself, so `available` refuses and no process starts. Next
-//! diff: a Seatbelt profile per role, following Chromium's sandbox/mac, applied in `lockdown` before the
-//! program reads a byte it did not make. Its absence shows as the macOS sandbox probe refusing.
+//! The macOS backend, on Chromium's sandbox/mac model: each role's Seatbelt profile (seatbelt.rs, profiles/),
+//! which the program applies to itself in `lockdown` before it reads a byte it did not make. A sandboxed program
+//! holds its channel on descriptor 3 (and, for the network role, the spawner's stderr on 2), /dev/null on the
+//! other standard descriptors, and nothing else.
 
+mod lockdown;
 pub(crate) mod platform;
 mod pump;
+mod seatbelt;
 mod spawn;
 
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
@@ -24,15 +24,14 @@ pub(crate) type Stream = UnixStream;
 const CHANNEL_FD: RawFd = 3;
 const STDERR_FD: RawFd = 2;
 
-const UNBUILT: &str = "the macOS sandbox's confinement is unbuilt: build a Seatbelt profile per role, following \
-                       Chromium's sandbox/mac";
+/// The status a program ends with when its profile refused what it attempted. Seatbelt refuses with EPERM
+/// rather than ending the process, so `attempt_exec` ends it with this status, the one sh(1) reports for a
+/// command it found and could not run, and `policy_kill` names it.
+const POLICY_REFUSED: i32 = 126;
 
-/// Why no sandbox starts here.
-const RESIDUAL: &str = "the macOS sandbox backend's confinement (a Seatbelt profile per role, following \
-                        Chromium's sandbox/mac) is unbuilt, so no sandboxed process starts on macOS";
-
+/// Seatbelt is part of every macOS the host ships for, and needs no privilege.
 pub(crate) fn available() -> Result<(), crate::Refused> {
-    Err(crate::Refused(RESIDUAL.to_owned()))
+    Ok(())
 }
 
 /// A connected AF_UNIX stream pair, both ends close-on-exec in this process, each answering EPIPE rather than
@@ -71,6 +70,7 @@ fn kept(role: Role) -> &'static [RawFd] {
 
 pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     available()?;
+    // `spec.read` is granted by the program's own lockdown, which names the same paths to its profile.
     let chan = spec.channel.0;
     let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
     if kept(spec.role).contains(&STDERR_FD) {
@@ -84,12 +84,18 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     }))
 }
 
-pub(crate) fn lockdown(_role: Role, _read: &[&Path]) -> Stream {
-    panic!("{UNBUILT}");
+pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
+    lockdown::lockdown(role, kept(role), read);
+    // SAFETY: lockdown checked descriptor 3 is open and placed by the spawner; this is its one owner.
+    unsafe { UnixStream::from_raw_fd(CHANNEL_FD) }
 }
 
+/// The profile lockdown applied is the role's final policy, already in force on every thread.
 pub(crate) fn seal(_role: Role) {
-    panic!("{UNBUILT}");
+    assert!(
+        seatbelt::sandboxed(),
+        "a sealed process is the one its lockdown confined"
+    );
 }
 
 /// Each sandbox is the program alone, with no init to start.
@@ -101,9 +107,21 @@ pub(crate) fn abort_exit() -> Exit {
 }
 
 pub(crate) fn policy_kill() -> Exit {
-    panic!("{UNBUILT}");
+    Exit::Code(POLICY_REFUSED)
 }
 
+/// execve(2) of /usr/bin/true, which every role's profile refuses with EPERM; the refusal ends this process
+/// with POLICY_REFUSED.
 pub(crate) fn attempt_exec() {
-    panic!("{UNBUILT}");
+    let argv = [c"/usr/bin/true".as_ptr(), std::ptr::null()];
+    let envp = [std::ptr::null()];
+    // SAFETY: a NUL-terminated path and NULL-terminated argument and environment arrays.
+    unsafe { libc::execve(c"/usr/bin/true".as_ptr(), argv.as_ptr(), envp.as_ptr()) };
+    let e = std::io::Error::last_os_error();
+    assert!(
+        e.raw_os_error() == Some(libc::EPERM),
+        "exec in a sandbox failed other than by the profile's refusal: {e}"
+    );
+    // SAFETY: ends this process.
+    unsafe { libc::_exit(POLICY_REFUSED) };
 }
