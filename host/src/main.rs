@@ -15,6 +15,7 @@ mod fetch;
 mod notice;
 mod pay;
 mod registry;
+mod requests;
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -22,7 +23,6 @@ use std::path::Path;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use apiclient_check::dfail;
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::engine_process;
 use apiclient_engine::module_cache;
@@ -286,9 +286,8 @@ fn refuse_unless(ok: bool, why: String) -> Result<(), EngineFailure> {
     if ok { Ok(()) } else { Err(EngineFailure(why)) }
 }
 
-/// Steps the frontier until it is done or stalls unpaid, paying every request it lists and judging every notice
-/// it posts between steps. This member has no peer, so a cross-instance request is a capability it does not
-/// have yet.
+/// Steps the frontier until it is done or stalls unpaid, paying every request it lists, answering every
+/// rendezvous it lists and judging every notice it posts between steps.
 fn run(
     inst: &mut EngineProcess,
     net: &mut NetProcess,
@@ -296,6 +295,7 @@ fn run(
     reg: &Registry,
     at: InstanceId,
 ) -> Result<(), EngineFailure> {
+    let mut held = requests::Held::default();
     // A real page's frontier rarely drains, so the surface is printed as it grows, on extension/bridge.js's
     // PARTIAL_MS cadence: an output cadence, which orders nothing the scheduler runs.
     let mut last_partial = std::time::Instant::now();
@@ -312,7 +312,7 @@ fn run(
         let notices = String::from_utf8(inst.qjs_host_notices()?)
             .map_err(|_| EngineFailure("the engine's notices are not UTF-8".to_owned()))?;
         for line in notices.split('\n').filter(|l| !l.is_empty()) {
-            notice::judge(zone, reg, at, line)?;
+            notice::judge(zone, reg, &mut held, at, line)?;
         }
         if step == ENGINE_STEP_DONE {
             return Ok(());
@@ -321,18 +321,13 @@ fn run(
             step == ENGINE_STEP_YIELD || step == ENGINE_STEP_STALLED,
             format!("qjs_step answered {step}"),
         )?;
-        let requests = inst.qjs_host_requests()?;
-        if !requests.is_empty() {
-            dfail!(&format!(
-                "the frontier owes a cross-document request (qjs_host_requests) and this host answers none; \
-                 build its answers: a document load through the zone's fetch, the rest through the instance \
-                 registry: {}",
-                String::from_utf8_lossy(&requests[..requests.len().min(400)])
-            ));
-            return Ok(());
+        let asked = String::from_utf8(inst.qjs_host_requests()?)
+            .map_err(|_| EngineFailure("the engine's host requests are not UTF-8".to_owned()))?;
+        for line in asked.split('\n').filter(|l| !l.is_empty()) {
+            requests::answer(inst, net, zone, reg, &mut held, at, line)?;
         }
         let pending = inst.qjs_pending()?;
-        if pending.is_empty() {
+        if pending.is_empty() && asked.is_empty() {
             if step == ENGINE_STEP_STALLED {
                 return Ok(());
             }
@@ -485,7 +480,7 @@ fn host_main() -> Result<(), EngineFailure> {
     let url = Url::parse(&seating.seated.record.url)
         .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
     let cluster = reg.agent_cluster_key(&url, seating.requests_oac);
-    reg.add_instance(at, cluster);
+    reg.add_instance(at, cluster, seating.seated.record.origin.clone());
     reg.seat(at, seating.seated);
     run(&mut inst, &mut net, &mut zone, &reg, at)?;
     let mut out = std::io::stdout().lock();

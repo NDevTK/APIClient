@@ -1,4 +1,4 @@
-//! The engine process protocol, version 4: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 5: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -83,6 +83,29 @@ pub enum Call {
     SpillWritten(u64),
     /// The answer to the process's `SpillRead`: the bytes asked for, None for a read the zone refused.
     SpillBytes(Option<Vec<u8>>),
+    /// qjs_host_reply: the answer to the rendezvous `req` (a qjs_host_requests id) that is a network send, with
+    /// qjs_provide's `how` and `reach`, the reply record's JSON and its body, None for a network error.
+    HostReply {
+        req: u32,
+        how: Vec<u8>,
+        reach: Vec<u8>,
+        reply: Vec<u8>,
+        body: Option<Vec<u8>>,
+    },
+    /// qjs_host_answer: the zone's answer to the rendezvous `req` that is no network send, as JSON with its
+    /// ECMA-262 completion type (0 normal, 1 throw) and its bytes, None for an answer that carries none.
+    HostAnswer {
+        req: u32,
+        json: Vec<u8>,
+        completion: u32,
+        body: Option<Vec<u8>>,
+    },
+    /// qjs_host_decline: the zone's refusal of the rendezvous `req`, for `reason`; answered by whether a parked
+    /// flow held it.
+    HostDecline {
+        req: u32,
+        reason: Vec<u8>,
+    },
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -102,7 +125,9 @@ impl Call {
     pub fn answer_type(&self) -> Option<AnswerType> {
         Some(match self {
             Call::Module { .. } => AnswerType::Ready,
-            Call::Init { .. } | Call::Load | Call::Step { .. } => AnswerType::I32,
+            Call::Init { .. } | Call::Load | Call::Step { .. } | Call::HostDecline { .. } => {
+                AnswerType::I32
+            }
             Call::Pending
             | Call::HostRequests
             | Call::HostNotices
@@ -118,7 +143,9 @@ impl Call {
             | Call::ReceiveCookies(_)
             | Call::Provide { .. }
             | Call::Decline { .. }
-            | Call::EmitPartial(_) => AnswerType::Unit,
+            | Call::EmitPartial(_)
+            | Call::HostReply { .. }
+            | Call::HostAnswer { .. } => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
     }
@@ -188,6 +215,9 @@ const DECLINE: u8 = 19;
 const EMIT_PARTIAL: u8 = 20;
 const SPILL_WRITTEN: u8 = 21;
 const SPILL_BYTES: u8 = 22;
+const HOST_REPLY: u8 = 23;
+const HOST_DECLINE: u8 = 24;
+const HOST_ANSWER: u8 = 25;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -256,6 +286,11 @@ impl<'a> Reader<'a> {
     fn bytes(&mut self) -> Result<Vec<u8>, Malformed> {
         let n = self.u64()?;
         Ok(self.take(n)?.to_vec())
+    }
+    /// A rendezvous id, which the engine mints as a u32.
+    fn req(&mut self) -> Result<u32, Malformed> {
+        let v = self.u64()?;
+        u32::try_from(v).map_err(|_| Malformed(format!("a rendezvous id of {v}")))
     }
     fn identity(&mut self) -> Result<[Vec<u8>; IDENTITY], Malformed> {
         let mut id: [Vec<u8>; IDENTITY] = Default::default();
@@ -413,6 +448,52 @@ impl Call {
                 }
                 w.frame()
             }
+            Call::HostReply {
+                req,
+                how,
+                reach,
+                reply,
+                body,
+            } => {
+                let mut w = Writer::new(HOST_REPLY);
+                w.u64(u64::from(*req));
+                w.bytes(how);
+                w.bytes(reach);
+                w.bytes(reply);
+                match body {
+                    None => w.u8(0),
+                    Some(b) => {
+                        w.u8(1);
+                        w.bytes(b);
+                    }
+                }
+                w.frame()
+            }
+            Call::HostAnswer {
+                req,
+                json,
+                completion,
+                body,
+            } => {
+                let mut w = Writer::new(HOST_ANSWER);
+                w.u64(u64::from(*req));
+                w.bytes(json);
+                w.u64(u64::from(*completion));
+                match body {
+                    None => w.u8(0),
+                    Some(b) => {
+                        w.u8(1);
+                        w.bytes(b);
+                    }
+                }
+                w.frame()
+            }
+            Call::HostDecline { req, reason } => {
+                let mut w = Writer::new(HOST_DECLINE);
+                w.u64(u64::from(*req));
+                w.bytes(reason);
+                w.frame()
+            }
         }
     }
 
@@ -481,6 +562,34 @@ impl Call {
                 0 => Call::SpillBytes(None),
                 1 => Call::SpillBytes(Some(r.bytes()?)),
                 b => return Err(Malformed(format!("a read answer's flag of {b}"))),
+            },
+            HOST_REPLY => Call::HostReply {
+                req: r.req()?,
+                how: r.bytes()?,
+                reach: r.bytes()?,
+                reply: r.bytes()?,
+                body: match r.u8()? {
+                    0 => None,
+                    1 => Some(r.bytes()?),
+                    b => return Err(Malformed(format!("a body flag of {b}"))),
+                },
+            },
+            HOST_ANSWER => Call::HostAnswer {
+                req: r.req()?,
+                json: r.bytes()?,
+                completion: match r.u64()? {
+                    c @ (0 | 1) => c as u32,
+                    c => return Err(Malformed(format!("a completion type of {c}"))),
+                },
+                body: match r.u8()? {
+                    0 => None,
+                    1 => Some(r.bytes()?),
+                    b => return Err(Malformed(format!("a body flag of {b}"))),
+                },
+            },
+            HOST_DECLINE => Call::HostDecline {
+                req: r.req()?,
+                reason: r.bytes()?,
             },
             k => return Err(Malformed(format!("a call of kind {k:#x}"))),
         };
@@ -642,6 +751,30 @@ mod tests {
             Call::SpillWritten(9),
             Call::SpillBytes(None),
             Call::SpillBytes(Some(b"blob".to_vec())),
+            Call::HostReply {
+                req: 7,
+                how: b"sent".to_vec(),
+                reach: b"derived".to_vec(),
+                reply: b"{}".to_vec(),
+                body: Some(b"<p>".to_vec()),
+            },
+            Call::HostReply {
+                req: u32::MAX,
+                how: b"unknown".to_vec(),
+                reach: b"observed".to_vec(),
+                reply: b"{}".to_vec(),
+                body: None,
+            },
+            Call::HostAnswer {
+                req: 4,
+                json: b"{\"peer\":\"https://b.test\",\"held\":\"h1\"}".to_vec(),
+                completion: 0,
+                body: None,
+            },
+            Call::HostDecline {
+                req: 3,
+                reason: b"blocked-signal:driven=driven".to_vec(),
+            },
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

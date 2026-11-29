@@ -16,6 +16,7 @@ use apiclient_engine::process::EngineFailure;
 
 use crate::fetch::ZoneFetch;
 use crate::registry::{InstanceId, Registry};
+use crate::requests::Held;
 
 /// navigable_notice.h's provision record: the split length and the fields this reads.
 const PROVISION_PARTS: usize = 14;
@@ -25,6 +26,7 @@ const P_PROVENANCE: usize = 4;
 const P_DRIVEN: usize = 5;
 const P_PINNED: usize = 6;
 const P_ISSUER: usize = 7;
+const P_HELD: usize = 9;
 const P_METHOD: usize = 11;
 
 fn declined(notice: &str, token: &str) {
@@ -38,11 +40,23 @@ fn declined(notice: &str, token: &str) {
 pub fn judge(
     zone: &ZoneFetch,
     reg: &Registry,
+    held: &mut Held,
     at: InstanceId,
     line: &str,
 ) -> Result<(), EngineFailure> {
     let f: Vec<&str> = line.split('\t').collect();
     let verb = f[0];
+    // `navigable.committed <held>`: the instance built the Document of the load the zone holds `held` for in
+    // its own heap (navigable.c), so nothing names the token again.
+    if verb == "navigable.committed" {
+        if f.len() != 2 || f[1].is_empty() {
+            return Err(EngineFailure(format!(
+                "a navigable.committed notice does not name one token: {line:?}"
+            )));
+        }
+        held.release(at, f[1]);
+        return Ok(());
+    }
     if verb != "navigable.navigate" && verb != "navigable.swap" {
         apiclient_check::dfail!(&format!(
             "the engine posted a `{verb}` notice, which needs the instance registry this host does not have; build \
@@ -61,6 +75,20 @@ pub fn judge(
         declined(&what, "blocked-asker:issuer-unprovisioned");
         return Ok(());
     };
+    // A held token names a response the zone fetched for this instance's own §7.4.5 load and judged then
+    // (requests.rs), so the record's load is that response and its decision is not asked again.
+    if f[P_HELD] != "-" {
+        let Some(response) = held.take(at, f[P_HELD], f[P_ADDRESS]) else {
+            declined(&what, "blocked-asker:held-response-unknown");
+            return Ok(());
+        };
+        apiclient_check::dfail!(&format!(
+            "the zone holds the response {} for {what}, whose document belongs to another instance; build the \
+             provisioning that seats it in its agent cluster's instance",
+            response.url
+        ));
+        return Ok(());
+    }
     let provenance = match f[P_PROVENANCE] {
         "observed" => Reach::Observed,
         "derived" => Reach::Derived,

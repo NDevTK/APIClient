@@ -127,7 +127,7 @@ fn mode_of(word: &str) -> Option<Mode> {
     })
 }
 
-fn reach_word(r: Reach) -> &'static [u8] {
+pub fn reach_word(r: Reach) -> &'static [u8] {
     match r {
         Reach::Observed => b"observed",
         Reach::Derived => b"derived",

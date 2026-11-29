@@ -61,6 +61,9 @@ pub struct Seated {
 }
 
 struct Instance {
+    /// The origin of the instance's first document: an engine instance holds the documents of one origin
+    /// (navigable.c's child_in_this_agent).
+    origin: Origin,
     documents: Vec<Seated>,
 }
 
@@ -75,7 +78,8 @@ pub struct Registry {
     instances: BTreeMap<InstanceId, Instance>,
 }
 
-fn serialized(origin: &Origin) -> String {
+/// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
+pub fn serialized_origin(origin: &Origin) -> String {
     match origin {
         Origin::Tuple { scheme, host, port } => match port {
             Some(p) => format!("{scheme}://{host}:{p}"),
@@ -95,7 +99,7 @@ impl Registry {
     /// sees the origin; the group's historical key for the origin once it has one. The group's cross-origin
     /// isolation mode is "none": this zone opens no cross-origin isolated group.
     pub fn agent_cluster_key(&mut self, url: &Url, requests_oac: bool) -> AgentClusterKey {
-        let origin = serialized(&origin_of_url(url));
+        let origin = serialized_origin(&origin_of_url(url));
         if let Some(k) = self.historical.get(&origin) {
             return k.clone();
         }
@@ -108,8 +112,9 @@ impl Registry {
         key
     }
 
-    /// `id` is the instance that holds `cluster`, a new one: the loop spawned it for this cluster.
-    pub fn add_instance(&mut self, id: InstanceId, cluster: AgentClusterKey) {
+    /// `id` is the instance that holds `cluster`, a new one the loop spawned for this cluster, whose documents
+    /// are of `origin`.
+    pub fn add_instance(&mut self, id: InstanceId, cluster: AgentClusterKey, origin: Origin) {
         assert!(
             !self.instances.contains_key(&id),
             "instance {id:?} was added to the registry twice"
@@ -122,9 +127,15 @@ impl Registry {
         self.instances.insert(
             id,
             Instance {
+                origin,
                 documents: Vec::new(),
             },
         );
+    }
+
+    /// The origin instance `id`'s documents are of; None for an id the registry does not hold.
+    pub fn origin(&self, id: InstanceId) -> Option<&Origin> {
+        self.instances.get(&id).map(|i| &i.origin)
     }
 
     /// The zone seated `seated`'s document in instance `id`.
@@ -190,7 +201,8 @@ mod tests {
             r.agent_cluster_key(&b, true),
             AgentClusterKey::Origin("https://b.a.test".to_owned())
         );
-        r.add_instance(InstanceId(1), k.clone());
+        r.add_instance(InstanceId(1), k.clone(), origin_of_url(&a));
+        assert_eq!(r.origin(InstanceId(1)), Some(&origin_of_url(&a)));
         r.seat(
             InstanceId(1),
             Seated {

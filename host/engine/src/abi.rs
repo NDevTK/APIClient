@@ -38,6 +38,9 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_decline", "(i64,i64)"),
     ("qjs_host_requests", "i64()"),
     ("qjs_host_notices", "i64()"),
+    ("qjs_host_reply", "(i32,i64,i64,i64,i64,i32)"),
+    ("qjs_host_decline", "i32(i32,i64)"),
+    ("qjs_host_answer", "(i32,i64,i32,i64,i32)"),
     ("qjs_result", "i64()"),
     ("qjs_emit_partial", "(i32)"),
     ("qjs_result_next", "i64()"),
@@ -307,6 +310,71 @@ impl EngineInstance {
         let a = [self.str_arg(line), self.str_arg(reason)];
         self.call("qjs_decline", &a, &mut []);
         self.release_args(&a);
+    }
+
+    /// qjs_host_reply: the zone's answer to the rendezvous `req` that is a network send, as qjs_provide's `how`,
+    /// `reach`, record and body (None for a network error). Every operand is copied within the call.
+    pub fn qjs_host_reply(
+        &mut self,
+        req: u32,
+        how: &[u8],
+        reach: &[u8],
+        reply: &[u8],
+        body: Option<&[u8]>,
+    ) {
+        let mut a = vec![
+            Val::I32(req as i32),
+            self.str_arg(how),
+            self.str_arg(reach),
+            self.str_arg(reply),
+        ];
+        let len = body.map_or(0, <[u8]>::len);
+        let len = u32::try_from(len)
+            .expect("a reply body is shorter than qjs_host_reply's length parameter names");
+        let body_arg = match body {
+            Some(b) => Val::I64(to_guest_i64(self.place(b))),
+            None => Val::I64(0),
+        };
+        a.push(body_arg);
+        a.push(Val::I32(len as i32));
+        self.call("qjs_host_reply", &a, &mut []);
+        self.release_args(&a[1..4]);
+        if body.is_some() {
+            self.release(guest_address(&body_arg));
+        }
+    }
+
+    /// qjs_host_answer: the zone's answer `json` to the rendezvous `req`, a completion of type `completion`, with
+    /// bytes beside it (None: the answer carries none). Every operand is copied within the call.
+    pub fn qjs_host_answer(&mut self, req: u32, json: &[u8], completion: u32, body: Option<&[u8]>) {
+        let json_arg = self.str_arg(json);
+        let len = u32::try_from(body.map_or(0, <[u8]>::len))
+            .expect("an answer's body is shorter than qjs_host_answer's length parameter names");
+        let body_arg = match body {
+            Some(b) => Val::I64(to_guest_i64(self.place(b))),
+            None => Val::I64(0),
+        };
+        let a = [
+            Val::I32(req as i32),
+            json_arg,
+            Val::I32(completion as i32),
+            body_arg,
+            Val::I32(len as i32),
+        ];
+        self.call("qjs_host_answer", &a, &mut []);
+        self.release(guest_address(&json_arg));
+        if body.is_some() {
+            self.release(guest_address(&body_arg));
+        }
+    }
+
+    /// qjs_host_decline: the zone's refusal of the rendezvous `req` for `reason`; 1 when a parked flow held it.
+    pub fn qjs_host_decline(&mut self, req: u32, reason: &[u8]) -> i32 {
+        let a = [Val::I32(req as i32), self.str_arg(reason)];
+        let mut r = [Val::I32(0)];
+        self.call("qjs_host_decline", &a, &mut r);
+        self.release_args(&a[1..]);
+        i32_of(&r[0])
     }
 
     pub fn qjs_host_requests(&mut self) -> Vec<u8> {

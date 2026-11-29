@@ -161,6 +161,26 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_emit_partial(whole);
             Event::Unit
         }
+        Call::HostReply {
+            req,
+            how,
+            reach,
+            reply,
+            body,
+        } => {
+            inst.qjs_host_reply(req, &how, &reach, &reply, body.as_deref());
+            Event::Unit
+        }
+        Call::HostAnswer {
+            req,
+            json,
+            completion,
+            body,
+        } => {
+            inst.qjs_host_answer(req, &json, completion, body.as_deref());
+            Event::Unit
+        }
+        Call::HostDecline { req, reason } => Event::I32(inst.qjs_host_decline(req, &reason)),
         Call::Teardown => {
             inst.qjs_teardown();
             send(&Event::Unit);

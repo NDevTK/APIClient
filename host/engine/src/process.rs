@@ -369,6 +369,51 @@ impl EngineProcess {
         })
     }
 
+    pub fn qjs_host_reply(
+        &mut self,
+        req: u32,
+        how: &[u8],
+        reach: &[u8],
+        reply: &[u8],
+        body: Option<&[u8]>,
+    ) -> Result<(), EngineFailure> {
+        self.unit_call(Call::HostReply {
+            req,
+            how: how.to_vec(),
+            reach: reach.to_vec(),
+            reply: reply.to_vec(),
+            body: body.map(<[u8]>::to_vec),
+        })
+    }
+
+    pub fn qjs_host_answer(
+        &mut self,
+        req: u32,
+        json: &[u8],
+        completion: u32,
+        body: Option<&[u8]>,
+    ) -> Result<(), EngineFailure> {
+        self.unit_call(Call::HostAnswer {
+            req,
+            json: json.to_vec(),
+            completion,
+            body: body.map(<[u8]>::to_vec),
+        })
+    }
+
+    /// Whether a parked flow held `req` when the refusal arrived; an answer other than 0 or 1 is the engine
+    /// failing.
+    pub fn qjs_host_decline(&mut self, req: u32, reason: &[u8]) -> Result<bool, EngineFailure> {
+        match self.i32_call(Call::HostDecline {
+            req,
+            reason: reason.to_vec(),
+        })? {
+            0 => Ok(false),
+            1 => Ok(true),
+            v => Err(EngineFailure(format!("qjs_host_decline answered {v}"))),
+        }
+    }
+
     pub fn qjs_emit_partial(&mut self, whole: bool) -> Result<(), EngineFailure> {
         self.unit_call(Call::EmitPartial(whole))
     }
