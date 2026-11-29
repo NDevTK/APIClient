@@ -3,6 +3,8 @@
 //! WASM sandbox is the instance's inner wall: it reaches nothing but the imports `imports.rs` defines, and every
 //! address it hands back is checked against its own linear memory before the process reads through it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use wasmtime::{
     Config, Engine, Extern, FuncType, Instance, Linker, Memory, Module, ResourceLimiter, Store,
     Val, ValType,
@@ -126,6 +128,17 @@ pub fn runtime_config() -> Config {
     config.async_stack_size(ENGINE_THREAD_STACK_BYTES);
     config.wasm_memory64(true);
     config.wasm_exceptions(true);
+    // Off, as Chromium relies on site isolation rather than in-process mitigations: an engine process holds one
+    // agent cluster's instance (EngineInstance::new asserts it) and nothing more secret than its own pages may
+    // read, so a speculative out-of-bounds read reaches only what the page could. Bounds checks still trap;
+    // only the speculative clamp on the checked address goes. A process that would hold two clusters' state
+    // turns this back on.
+    // SAFETY: a setting Cranelift validates and wasmtime records as not changing a module's interface or
+    // behaviour (its compatibility check); the precompile compatibility hash, which names the module cache's
+    // trees, covers it.
+    unsafe {
+        config.cranelift_flag_set("enable_heap_access_spectre_mitigation", "false");
+    }
     config
 }
 
@@ -152,16 +165,30 @@ fn store(engine: &Engine, host: Host) -> Store<Host> {
     store
 }
 
+/// Whether this process has made its engine instance. runtime_config's Spectre heap mitigation is off on the
+/// condition that a process holds one agent cluster's instance, so a process makes one, once.
+static INSTANTIATED: AtomicBool = AtomicBool::new(false);
+
+/// Takes this process's one instance; a second take is fatal.
+fn take_the_process_instance() {
+    assert!(
+        !INSTANTIATED.swap(true, Ordering::SeqCst),
+        "this engine process already made its instance; one process holds one agent cluster's instance, \
+         the condition on which runtime_config turns the Spectre heap mitigation off"
+    );
+}
+
 impl EngineInstance {
-    /// Deserializes the zone's compiled module, defines every import it declares from `imports.rs` (refusing one
-    /// the host has no entry for, or one whose type differs), resolves every export the host calls against its
-    /// declared type, instantiates it and runs its constructors. Only a locked-down engine process holds a
-    /// `Locked`, so no instance runs outside one.
+    /// Makes this process's one engine instance, a second being fatal: deserializes the zone's compiled module,
+    /// defines every import it declares from `imports.rs` (refusing one the host has no entry for, or one whose
+    /// type differs), resolves every export the host calls against its declared type, instantiates it and runs
+    /// its constructors. Only a locked-down engine process holds a `Locked`, so no instance runs outside one.
     pub fn new(
         _sandbox: &apiclient_sandbox::Locked,
         compiled: &[u8],
         host: Host,
     ) -> EngineInstance {
+        take_the_process_instance();
         let engine = engine();
         // SAFETY: `compiled` is `compile_bytes`'s output in a binary identical to this one, sent by the zone, the
         // trusted side of the channel; wasmtime checks its header against this engine's configuration.
@@ -323,6 +350,14 @@ mod tests {
         b'r', b'o', b'w', 0x00, 0x00, 0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x40, 0x00, 0x0b,
     ];
     const PAGE: u64 = 65_536;
+
+    /// The armed control of EngineInstance::new's one-instance check: the second take is refused.
+    #[test]
+    #[should_panic(expected = "already made its instance")]
+    fn a_second_instance_in_one_process_is_fatal() {
+        take_the_process_instance();
+        take_the_process_instance();
+    }
 
     /// An instance's store refuses growth past the zone's ceiling and grants it up to the ceiling.
     #[test]
