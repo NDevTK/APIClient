@@ -11140,9 +11140,12 @@ static void engine_trail_arrivals(Flow *f) {
    after the zone answered, and the replay passes the same boundaries. It then lands as the zone's answer does: on a
    park at its due point, on a rendezvous as host_answer writes it (normal completion, no timeline, a null-body record
    being the network error both takers read). `waiting` is whether `f`'s step just returned host-owed: its clock
-   stands still until an answer, so a record it waits on that its row places later is a replay that left its path. */
+   stands still until something wakes it, and on its recorded path what woke it there was a record taken there, so
+   a replay waiting on a due record its row places later, with no record landing now and no answer the zone still
+   owes it, has left its path. */
 static void engine_trail_land(JSContext *ctx, Flow *f, int waiting) {
-    int64_t now;
+    int64_t now, later = -1;
+    int landed = 0, live = 0;
 
     if (!f->resume_armed || JS_IsUndefined(f->pending)) return;
     now = engine_reply_clock(f);
@@ -11150,15 +11153,19 @@ static void engine_trail_land(JSContext *ctx, Flow *f, int waiting) {
         JSValue e = pending_entry(f->pending, i);
         const ReplyTrailRow *row;
 
-        if (!trail_owed(e)) { JS_FreeValue(ctx, e); continue; }
+        if (!trail_owed(e)) {
+            live |= pending_entry_host_owed(e);
+            JS_FreeValue(ctx, e);
+            continue;
+        }
         row = reply_trail_row_of(f->trail, pending_get_int(e, PEND_SLOT));
         DCHECK(row != NULL && reply_trail_id(row) == (uint64_t)pending_get_int(e, PEND_REPLY_ID),
                "a park stamped from its trail names a record no row of its slot names");
-        DCHECKF(!waiting || reply_trail_clock(row) <= now || pending_get_int(e, PEND_DUE) == 0 ||
-                    pending_get_int(e, PEND_DUE) > now,
-                "a replay waits at reply clock %lld for a reply its recorded path took at %lld — the recorded path "
-                "was not waiting there, so the replay left it", (long long)now, (long long)reply_trail_clock(row));
+        if (reply_trail_clock(row) > now && pending_get_int(e, PEND_DUE) != 0 && pending_get_int(e, PEND_DUE) <= now &&
+            (later < 0 || reply_trail_clock(row) < later))
+            later = reply_trail_clock(row);
         if (reply_trail_clock(row) <= now) {
+            landed = 1;
             pending_set(e, PEND_VALUE, reply_record_reply(ctx, reply_record_by_id(reply_trail_id(row))));
             if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ) {
                 pending_set(e, PEND_COMPLETION, JS_NewInt32(ctx, ENGINE_COMPLETION_NORMAL));
@@ -11170,6 +11177,10 @@ static void engine_trail_land(JSContext *ctx, Flow *f, int waiting) {
         }
         JS_FreeValue(ctx, e);
     }
+    DCHECKF(!waiting || landed || live || later < 0,
+            "a replay waits at reply clock %lld for a reply its recorded path took at %lld, and no record of its "
+            "trail lands here and the zone owes it nothing — its recorded path, which waited here, was woken here, "
+            "so the replay left it", (long long)now, (long long)later);
 }
 
 /* The work this slice has banked. The scheduler loop asks it between steps, where the running flow's standing
