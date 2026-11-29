@@ -980,6 +980,9 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       rather than a regression. */
                    "css/css-sizing", "css/css-flexbox", "css/css-position", "css/css-writing-modes",
                    "css/css-overflow", "css/css-display", "css/css-logical",
+                   /* css-grid-1 §8 "Placing Grid Items" and §7.5 "The Implicit Grid": check-layout-th.js
+                      documents over grid-auto-flow, dense packing and the tracks placement creates. */
+                   "css/css-grid/placement", "css/css-grid/implicit-grids",
                    /* CSS Color 4 and 5: `<color>`, its conversions, color-mix() and the relative syntax. Its
                       `parsing/` tests load css/support's color-testcommon.js, which is listed above. */
                    "css/css-color",
@@ -1877,7 +1880,10 @@ const WPT_OWN_LEVEL = [
   /* The 59 tests at css-view-transitions' own level, on disk because `navigation` is listed above. They assert
      single-document view transitions (`document.startViewTransition`), which are unbuilt; its unlisted
      subdirectories are nested/, parsing/, scoped/ and support/. */
-  "css/css-view-transitions"];
+  "css/css-view-transitions",
+  /* The files at css-grid's own level, on disk because `placement` and `implicit-grids` are listed above. Its
+     unlisted subdirectories are mostly reftests; each is a decision for whoever takes it. */
+  "css/css-grid"];
 
 if (!existsSync(join(WPT, "resources", "testharness.js"))) {
   /* NO --depth 1. The corpus is PINNED, and a depth-1 clone has only the tip — `git checkout bf4714d` in it
