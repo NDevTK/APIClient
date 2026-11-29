@@ -31257,6 +31257,7 @@ TF_UNIT void probes_shapewidth(const char *js, Probe *tab, int *n) {
         { "w8", "646.046875", "Liberation Serif `AVAWAY Wave`" },
         { "w9", "361.234375", "DejaVu Sans Mono `office`" },
         { "w10", "372.5625", "Liberation Sans `To. Ta Y.`" },
+        { "w11", "329.84375", "DejaVu Sans a, two unpaired surrogates, b" },
         { "n", "2", "the wrapped run's line count" },
         { "l0", "179.75", "the wrapped run's first line, cut after a space before a kerned pair" },
         { "l1", "238.921875", "the wrapped run's second line" },

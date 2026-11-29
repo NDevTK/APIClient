@@ -1,7 +1,8 @@
-/* The shaped width document (`shapewidth`): eleven runs in the four installed faces at 100px, each a
+/* The shaped width document (`shapewidth`): twelve runs in the four installed faces at 100px, each a
    `white-space: pre` span, and one run wrapped at a 250px width, whose widths are HarfBuzz's shaping as Blink
    lays it (core/layout/text_run.h): ligatures (DejaVu Sans `office`), GPOS kerning (`AVAWAY`), combining marks,
-   Arabic joining and Hebrew, and a line cut after a space before a kerned pair. test_forced.c's probes hold each
+   Arabic joining and Hebrew, two unpaired surrogates the script writes (which render as U+FFFD), and a line cut
+   after a space before a kerned pair. test_forced.c's probes hold each
    width to Chrome for Testing 155.0.8059.84's getBoundingClientRect().width (getClientRects() for the wrapped
    run) over the same pinned face files loaded by @font-face.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
@@ -27,10 +28,12 @@ static const char HTML_SHAPEWIDTH[] =
     SW_SPAN("Liberation Serif", "AVAWAY Wave")
     SW_SPAN("DejaVu Sans Mono", "office")
     SW_SPAN("Liberation Sans", "To. Ta Y.")
+    SW_SPAN("DejaVu Sans", "")
     "</div><div style=\"font-family:'Liberation Sans';font-size:100px;width:250px\"><span id=swWrap>AVA TAVA</span>"
     "</div>"
     "<script>"
     "var swS = document.getElementById('swRuns').getElementsByTagName('span'), swQ = [];"
+    "swS[11].textContent = 'a\\uDC00\\uD800b';"
     "for (var i = 0; i < swS.length; i++) swQ.push('w' + i + '=' + swS[i].getBoundingClientRect().width);"
     "var swR = document.getElementById('swWrap').getClientRects();"
     "swQ.push('n=' + swR.length, 'l0=' + swR[0].width, 'l1=' + swR[1].width);"

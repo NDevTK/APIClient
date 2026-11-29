@@ -563,12 +563,17 @@ void text_run_measure_text_step(TextRunMeasure *m, TextRunText *t)
     t->units += len;
     /* Lexbor's decoder, rather than another hand-rolled UTF-8 walk. It requires well-formed bytes, which a DOM
        string has: lexbor's parser replaces malformed input and quickjs's encoder emits the three-byte form even
-       for an unpaired surrogate, which decodes to that code point and is stopped by
-       font_matching_font_for_character's scalar-value assert. */
+       for an unpaired surrogate, which decodes to that code point. */
     DCHECK(cp != (uint32_t)LXB_ENCODING_DECODE_ERROR,
            "a DOM string held bytes that are not well-formed UTF-8. Lexbor's parser replaces malformed "
            "input and every other writer of character data in this engine goes through quickjs's own "
            "encoder, so a tree containing one was built by something that did neither");
+    /* A page can put an unpaired surrogate in a Text node (`textContent = '\uD800'`), and fonts map scalar
+       values only. The run holds Infra §4.7 "Strings"' conversion into a scalar value string ("replace any
+       surrogates with U+FFFD"), as Blink's HarfBuzz path does (hb_buffer_add_utf16's replacement code point);
+       Chrome for Testing 155.0.8059.84 measures `a\uDC00\uD800b` as `a\uFFFD\uFFFDb`. It stays one code unit
+       of its source. Every code point past this line is a scalar value, which the font components assert. */
+    if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFD;
     /* §4.1.3: under `pre` and `pre-line` "segment breaks are not collapsible and are instead transformed into a
        preserved line feed (U+000A)", which §3 makes a forced line break — the same item HTML §15.3.4's `br`
        adds. Spaces beside it are collapsible under `pre-line`, and §4.1.1 step 1's removal of them is §4.1.2's
