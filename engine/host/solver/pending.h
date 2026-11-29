@@ -549,7 +549,9 @@ int64_t pending_get_int(JSValueConst e, int field);
  * (engine_sibling_assemble unshares it and mints a fresh rendezvous id, because its answer is computed under
  * the ASKING flow's world), so exactly one register can name it — the same sentence engine_host_answer's walk
  * already stops on its first hit for. Every transition of this count therefore has exactly one register, and
- * the one transition that happens outside this file is HANDED it (`pending_answer_rendezvous` below).
+ * the one transition that happens outside this file is HANDED it (`pending_answer_rendezvous` below). The async
+ * count's shared records, network sends a fork shared, are settled on each register naming them by
+ * engine_host_answer's walk, which hands each register to `pending_answer_rendezvous_named`.
  *
  * THE COUNT IS THE FACT AND THIS IS A PREDICATE OVER IT. A caller that comes to want HOW MANY reads the same
  * number through a second predicate over the one fact, never a second bit that can disagree with this one
@@ -860,6 +862,10 @@ void pending_set_int(JSValueConst e, int field, int64_t v);
  * fact that has to be checked at the site relying on it, and the register is exactly the half the record
  * cannot confirm on its own. */
 void pending_answer_rendezvous(JSValueConst reg, JSValueConst e);
+/* The same transition for another register naming `e`, a network send a fork shared, whose answer the first
+   register's pending_answer_rendezvous already wrote: lowers `reg`'s count of the rendezvous it is owed and
+   writes nothing on the record. Asserts that `e` is an answered asynchronous HOSTREQ that `reg` holds. */
+void pending_answer_rendezvous_named(JSValueConst reg, JSValueConst e);
 
 /* Make the host rendezvous `e`, just pushed onto `reg`, one its flow is not blocked on: XHR §3.5.6's
    asynchronous send() fetches in parallel, so the flow runs on and the answer is delivered to `e`'s RESOLVE as

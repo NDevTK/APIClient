@@ -1129,10 +1129,10 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason);
  * request has no (method, mode, url), and pending_push keeps FLOW_PENDING_HOSTREQ out of the pair index, so
  * engine_decline cannot reach it (a §7.4 navigation is the first case). It is a separate entry, not a third
  * completion: a decline means the operation did not happen, and a refusal arriving at engine_host_take as a
- * value is what flow_decline_fork asserts against. Exactly one flow's register can name the id
- * (engine_sibling_assemble unshares an unanswered synchronous request and mints a fresh rendezvous), so the
- * walk stops at the first match. It records the fact and does not settle the rendezvous; flow_decline_fork
- * builds the pair. Returns 1 if a record was marked, 0 if no flow is parked on that id. */
+ * value is what flow_decline_fork asserts against. One record answers to the id: a fork re-issues an unanswered
+ * cross-agent operation under a fresh rendezvous and shares a network send's one record, whose every register
+ * the walk reaches. It records the fact and does not settle the rendezvous; flow_decline_fork builds the pair.
+ * Returns 1 if a record was marked, 0 if no flow is parked on that id. */
 int engine_host_decline(JSContext *ctx, uint32_t req, const char *reason);
 
 /* Install as JSTimeTravelHooks.gen_fork: a concolic branch inside a generator or async generator body forked

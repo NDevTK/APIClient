@@ -1594,6 +1594,22 @@ static int host_op_is_send(const char *op) {
     return !strncmp(op, "xhr.send\t", 9) || !strncmp(op, "document.fetch\t", 15);
 }
 
+/* Whether the rendezvous entry `e` is a network send (host_op_is_send of its op). */
+static int host_entry_is_send(JSContext *ctx, JSValueConst e) {
+    JSValue ov;
+    const char *op;
+    int send;
+
+    if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ) return 0;
+    ov = pending_get(e, PEND_OP);
+    op = JS_ToCString(ctx, ov);
+    CHECK(op != NULL, "engine: OOM reading a rendezvous's op");
+    send = host_op_is_send(op);
+    JS_FreeCString(ctx, op);
+    JS_FreeValue(ctx, ov);
+    return send;
+}
+
 static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k);
 static void host_send_key_free(ReplyRecordKey *k);
 static JSValue host_request_entry_of(JSContext *ctx, Flow *f, uint32_t req, int *slot);
@@ -1958,16 +1974,32 @@ typedef struct { uint32_t id; char *asker; char *op; } HandedSend;
 static HandedSend *g_handed;
 static int g_handed_n, g_handed_cap;
 
-/* A register lets go of rendezvous entry `e` before taking its answer. A send the zone can still be asked
-   (the join's own predicate) is kept as handed; one whose address holds no bytes is the step's own unaddressed
-   rendezvous, which never leaves the engine and is taken off the count host_requests_decline_unaddressed
-   refuses. Any other rendezvous has nothing outstanding at the zone. */
-static void host_send_hand(JSContext *ctx, JSValueConst e) {
+/* Whether a register other than `f`'s names the record `e`: an arm a fork shared a network send with. */
+static int host_send_named_elsewhere(const Flow *f, JSValueConst e) {
+    for (int k = 0; ; k++) { Flow *g = flow_at(k); if (!g) return 0;
+        if (g == f) continue;
+        for (int i = 0, n = pending_count(g->pending); i < n; i++) {
+            JSValue q = pending_entry(g->pending, i);
+            int same = JS_VALUE_GET_PTR(q) == JS_VALUE_GET_PTR(e);
+
+            JS_FreeValue(pending_ctx(), q);
+            if (same) return 1;
+        }
+    }
+}
+
+/* `f`'s register lets go of rendezvous entry `e` before taking its answer. A send the zone can still be asked
+   (the join's own predicate) is kept as handed once no other register names it; one whose address holds no bytes
+   is the step's own unaddressed rendezvous, which never leaves the engine and is taken off the count
+   host_requests_decline_unaddressed refuses. Any other rendezvous has nothing outstanding at the zone. */
+static void host_send_hand(JSContext *ctx, const Flow *f, JSValueConst e) {
     JSValue ov;
     const char *op;
 
     if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ || !pending_entry_host_owed(e) ||
         pending_get_int(e, PEND_ANSWER_STANDBY)) return;
+    /* An arm still waiting on the shared send keeps it listed through its own register. */
+    if (host_entry_is_send(ctx, e) && host_send_named_elsewhere(f, e)) return;
     if (pending_get_int(e, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN) {
         DCHECK(g_unaddressed_opened > 0,
                "an unaddressed rendezvous the zone could still be asked was let go outside the step that opened "
@@ -1981,8 +2013,8 @@ static void host_send_hand(JSContext *ctx, JSValueConst e) {
     if (host_op_is_send(op)) {
         uint32_t id = (uint32_t)pending_get_int(e, PEND_REQ_HOST);
         for (int i = 0; i < g_handed_n; i++)
-            DCHECKF(g_handed[i].id != id, "send %u was handed to the zone twice — exactly one register names an "
-                                          "unanswered rendezvous, and it lets go once", id);
+            DCHECKF(g_handed[i].id != id, "send %u was handed to the zone twice — the last register naming an "
+                                          "unanswered send lets go of it once", id);
         if (g_handed_n == g_handed_cap) {
             g_handed_cap = g_handed_cap ? 2 * g_handed_cap : 8;
             g_handed = realloc(g_handed, (size_t)g_handed_cap * sizeof *g_handed);
@@ -2042,7 +2074,7 @@ void engine_cancel_entry(JSContext *ctx, Flow *f, int slot) {
     /* A removal gives back this register's naming; the request stays with the zone, which was handed it at
        the park, and its reply reaches no flow that let go of it (pending_index_unref, host_send_hand). */
     if (rendezvous) {
-        if (g_sess_live) host_send_hand(ctx, e);
+        if (g_sess_live) host_send_hand(ctx, f, e);
         g_host_terminated++;
     }
     /* HTML §13.2.7's spin on a parsing-blocking script also ends when the parser's aborted is true, which is what
@@ -2073,7 +2105,7 @@ static void flow_hand_sends(JSContext *ctx, Flow *f) {
         JSValue e = pending_entry(f->pending, i);
         if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && !pending_get_int(e, PEND_HAVE_VALUE)) {
             if (pending_get_int(e, PEND_ASYNC)) g_host_terminated++;
-            if (g_sess_live) host_send_hand(ctx, e);
+            if (g_sess_live) host_send_hand(ctx, f, e);
         }
         JS_FreeValue(ctx, e);
     }
@@ -2081,8 +2113,8 @@ static void flow_hand_sends(JSContext *ctx, Flow *f) {
 
 /* See engine.h. It walks the frontier, not the running flow: its two callers are teardowns (a step machine's
    `fini` under an exception unwind, and HTML §7.5.10 Destroying documents), where `flow_running()` need not hold
-   the id. As in engine_host_answer, an unanswered synchronous request is the one record a fork does not share
-   (engine_sibling_assemble unshares it and mints a fresh id), so exactly one register names the id. An answer
+   the id. As in engine_host_answer, an unanswered synchronous request has one register: a fork re-issues a
+   cross-agent operation under a fresh id and never forks a flow blocked on a send (engine_sibling_assemble). An answer
    already on the entry is discarded with it: the value's only reader is gone, and XHR §3.5.1 step 10 ("A fetch
    can be ongoing at this point") discards a reply by name in the same way. What is freed is a reply, never a
    work item; the flow keeps its snapshot, programs and place, and is unblocked here. A session that is over is
@@ -2120,7 +2152,7 @@ void engine_host_terminate(JSContext *ctx, uint32_t req) {
             }
 #endif
             /* The request stays with the zone, which was handed it at the park (host_send_hand). */
-            host_send_hand(ctx, p);
+            host_send_hand(ctx, f, p);
             JS_FreeValue(ctx, p);
             pending_remove(&f->pending, i);
             /* The flow is askable again: a withdrawal is the host event flow_set_host_owed's mark waits for.
@@ -2325,6 +2357,8 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
                        int completion, int source, const char *how, const char *reach) {
     int extra = 0, fixed = 0, refused = 0;
     StepUnit verdict;
+    /* The record of the network send this answer was written onto, once it has been (a pointer, compared only). */
+    const void *sent = NULL;
 
     DCHECK(req != 0, "the host answered a request with no id");
     DCHECK(completion == ENGINE_COMPLETION_NORMAL || completion == ENGINE_COMPLETION_THROW,
@@ -2378,6 +2412,17 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
             /* Matched on the host's name: `req` is the id this zone was shown and quotes back. */
             if (pending_get_int(p, PEND_KIND) != FLOW_PENDING_HOSTREQ ||
                 (uint32_t)pending_get_int(p, PEND_REQ_HOST) != req) { JS_FreeValue(ctx, p); continue; }
+            /* Another register naming the network send this answer has just been written onto: the arms a fork
+               shared it with (engine_sibling_assemble) take the one answer, each on its own register. */
+            if (sent != NULL) {
+                DCHECKF(JS_VALUE_GET_PTR(p) == sent,
+                        "two records answer to the network send %u — a fork shares the send's one record, so a "
+                        "second record under its host name is the act made twice", req);
+                pending_answer_rendezvous_named(f->pending, p);
+                flow_clear_host_owed(f);
+                JS_FreeValue(ctx, p);
+                continue;
+            }
             if (!pending_get_int(p, PEND_HAVE_VALUE)) {
                 DCHECK(!pending_get_int(p, PEND_ANSWER_FIXED),
                        "a request whose answer was fixed by an answer fork is unanswered — the arm is built from the "
@@ -2428,16 +2473,20 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
                    a register crashes instead of leaving a flow blocked with its answer on it. */
                 reply_arrived(f, p);
                 /* The flow is askable again: this is the event a flow parked on a synchronous request waits
-                   for, so the mark comes off here, on the flow the answer reached (flow.h). The first answer
-                   stops at the first flow because an unanswered synchronous request is not shared by a fork
-                   (engine_sibling_assemble unshares it and mints a fresh id), so exactly one register names it.
-                   Sharing is never a reason for a per-flow clear to stop early: an arm that shared a record
-                   would still need its own mark cleared. */
+                   for, so the mark comes off here, on the flow the answer reached (flow.h). A cross-agent
+                   operation's first answer stops at the first flow, because a fork re-issues it under a fresh
+                   id (engine_sibling_assemble), so exactly one register names it. A network send's walk goes on
+                   to the other registers naming its one record, each of which clears its own mark above. */
                 flow_clear_host_owed(f);
                 /* The pay half of the rate above. A standby's answer is another peer timeline answering an ask
                    its family's first answer already settled, so it is counted with the extras. */
                 if (pending_get_int(p, PEND_ANSWER_STANDBY)) g_host_answers_extra++;
                 else g_host_answered++;
+                if (source == ENGINE_ANSWER_HOST && pending_get_int(p, PEND_ASYNC) && host_entry_is_send(ctx, p)) {
+                    sent = JS_VALUE_GET_PTR(p);
+                    JS_FreeValue(ctx, p);
+                    continue;
+                }
                 JS_FreeValue(ctx, p);
                 return 1;
             }
@@ -2480,7 +2529,7 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
             extra++;
         }
     }
-    if (extra) return 1;
+    if (extra || sent) return 1;
     /* The session is live and no live register took this answer. Four states reach here; each has its own
        message because they are observed differently. */
 
@@ -2556,9 +2605,44 @@ static const char *engine_asker_name(JSValueConst p) {
     return name;
 }
 
+/* The host names one listing has written (engine_host_requests), so a network send several registers name is
+   listed once. Open addressing over a power-of-two table of nonzero ids, emptied at each listing. */
+static uint32_t *g_listed;
+static size_t g_listed_cap, g_listed_n;
+
+static void listed_clear(void) {
+    if (g_listed_n) memset(g_listed, 0, g_listed_cap * sizeof *g_listed);
+    g_listed_n = 0;
+}
+
+/* Adds `id`, answering 1 when it was not yet listed. */
+static int listed_add(uint32_t id) {
+    size_t h;
+
+    DCHECK(id != 0, "a host name of 0 was listed — mint_req never mints it, and it marks an empty slot here");
+    if ((g_listed_n + 1) * 2 > g_listed_cap) {
+        uint32_t *old = g_listed;
+        size_t old_cap = g_listed_cap;
+
+        g_listed_cap = old_cap ? 2 * old_cap : 64;
+        g_listed = calloc(g_listed_cap, sizeof *g_listed);
+        CHECK(g_listed != NULL, "engine: OOM keeping a listing's host names");
+        g_listed_n = 0;
+        for (size_t i = 0; i < old_cap; i++)
+            if (old[i]) (void)listed_add(old[i]);
+        free(old);
+    }
+    for (h = (id * 2654435761u) & (g_listed_cap - 1); g_listed[h]; h = (h + 1) & (g_listed_cap - 1))
+        if (g_listed[h] == id) return 0;
+    g_listed[h] = id;
+    g_listed_n++;
+    return 1;
+}
+
 /* What the host still owes, as `id\tasker\top\n` records, `asker` being the asking document's name
-   (engine_asker_name). Pulled each step like the pending URLs and not deduplicated: two identical questions
-   from two flows are two questions, each answered under its own world. */
+   (engine_asker_name). Pulled each step like the pending URLs. Two identical cross-agent questions from two
+   flows are two questions, each answered under its own world; a network send a fork shared is one question its
+   registers all name, listed once. */
 const char *engine_host_requests(void) {
     static char *join;
     static size_t cap;
@@ -2571,6 +2655,7 @@ const char *engine_host_requests(void) {
         CHECK(join, "engine: OOM joining the outstanding host requests");
     }
     join[0] = 0;
+    listed_clear();
     /* Only the registers owed a rendezvous of either class (pending_owed_register): a register owing none lists
        nothing below, and an async one leaves its flow runnable, so the blocking count alone would never show the
        host an asynchronous send. Nothing below writes a register, so the set holds still while it is read. */
@@ -2600,6 +2685,13 @@ const char *engine_host_requests(void) {
             /* The host's name is what the host is shown. This buffer is the only place an id leaves the engine,
                so every id the zone can quote back comes from here; the machine's name would give the host two
                arms' identical names and land one answer in two contradictory worlds. */
+            if (!listed_add((uint32_t)pending_get_int(p, PEND_REQ_HOST))) {
+                DCHECK(host_entry_is_send(pending_ctx(), p),
+                       "a cross-agent operation's host name is on two registers — a fork re-issues one under a "
+                       "fresh name (engine_sibling_assemble), so only a shared network send is named twice");
+                JS_FreeValue(pending_ctx(), p);
+                continue;
+            }
             idlen = snprintf(idbuf, sizeof idbuf, "%u\t", (uint32_t)pending_get_int(p, PEND_REQ_HOST));
             asker = engine_asker_name(p);
             al = strlen(asker);
@@ -5725,8 +5817,8 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
 /* The same refusal for a synchronous request; engine.h says why it is keyed on the rendezvous and is a second
    entry rather than a third completion. The walk is engine_host_answer's, the one other writer that reaches a
    HOSTREQ record from outside the asking flow, so it is the statement of where such a record can be. It stops at
-   the first match: exactly one register names an unanswered rendezvous, because a fork unshares it and mints a
-   fresh id. */
+   the first match for a cross-agent operation, which a fork re-issues under a fresh id, and reaches every
+   register naming a network send's one shared record. */
 
 /* See engine.h. The rendezvous is opened and marked; the scheduler refuses it once the step returns. A refusal
    written while the step runs lands before the step's own host-owed report, which would then hold the flow out
@@ -5767,11 +5859,14 @@ static void host_requests_decline_unaddressed(void)
 
     if (!g_unaddressed_opened) return;
 
+    /* A send a fork shared is on several registers under one host name, and is refused once. */
+    listed_clear();
     for (int k = 0; (f = flow_at(k)) != NULL; k++)
         for (int i = 0, n = pending_count(f->pending); i < n; i++) {
             JSValue p = pending_entry(f->pending, i);
             if (pending_get_int(p, PEND_KIND) == FLOW_PENDING_HOSTREQ &&
-                pending_get_int(p, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN && pending_entry_host_owed(p)) {
+                pending_get_int(p, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN && pending_entry_host_owed(p) &&
+                listed_add((uint32_t)pending_get_int(p, PEND_REQ_HOST))) {
                 CHECK(paged_grow(&ids, (size_t)n_ids + 1), "engine: OOM collecting unaddressed rendezvous");
                 *(uint32_t *)paged_at(&ids, (size_t)n_ids++) = (uint32_t)pending_get_int(p, PEND_REQ_HOST);
             }
@@ -5791,6 +5886,10 @@ static void host_requests_decline_unaddressed(void)
 }
 
 int engine_host_decline(JSContext *ctx, uint32_t req, const char *reason) {
+    /* The record of the network send this refusal was written onto, once it has been (compared only). */
+    const void *sent = NULL;
+    int n_reached = 0;
+
     DCHECK(req != 0, "a synchronous request with no id was refused — the id is this kind's only identity");
     /* The reason is required, for the address-keyed refusal's reason. */
     DCHECK(reason != NULL && *reason != '\0',
@@ -5804,6 +5903,15 @@ int engine_host_decline(JSContext *ctx, uint32_t req, const char *reason) {
             /* Matched on the host's name: a refusal is the zone answering about an id it was shown. */
             if (pending_get_int(p, PEND_KIND) != FLOW_PENDING_HOSTREQ ||
                 (uint32_t)pending_get_int(p, PEND_REQ_HOST) != req) { JS_FreeValue(ctx, p); continue; }
+            /* Another register naming the shared network send just refused: its flow is askable again. */
+            if (sent != NULL) {
+                DCHECKF(JS_VALUE_GET_PTR(p) == sent,
+                        "two records answer to the network send %u — a fork shares the send's one record", req);
+                flow_clear_host_owed(f);
+                n_reached++;
+                JS_FreeValue(ctx, p);
+                continue;
+            }
             /* A refusal and an answer cannot both be true of one rendezvous: the asking machine would take an
                answer while a sibling arm waited for one. */
             DCHECK(!pending_get_int(p, PEND_HAVE_VALUE),
@@ -5817,14 +5925,17 @@ int engine_host_decline(JSContext *ctx, uint32_t req, const char *reason) {
                       "engine: OOM recording the trusted zone's refusal of a synchronous request");
                 pending_set(p, PEND_DECLINED, rv);
             }
-            JS_FreeValue(ctx, p);
             /* The flow is askable again, on the flow the refusal reached, as for an answer: a refusal is one of
                the two things that can change what it told the scheduler, and `flow_decline_fork` runs on a flow
-               the scheduler picks. */
+               the scheduler picks. A network send's walk goes on to the arms sharing it. */
             flow_clear_host_owed(f);
-            return 1;
+            n_reached++;
+            if (!host_entry_is_send(ctx, p)) { JS_FreeValue(ctx, p); return 1; }
+            sent = JS_VALUE_GET_PTR(p);
+            JS_FreeValue(ctx, p);
         }
     }
+    if (n_reached) return 1;
     /* Nobody is parked on it. Unlike the address-keyed refusal this does not abort: that one answers a record
        the join listed, while a rendezvous id handed out by `qjs_host_requests` may outlive its asking flow, as
        `qjs_host_answer` says of the same miss ("a zero return means that flow is gone, which is not an error:
@@ -7181,12 +7292,15 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        edited, and `arm` is a per-row fact, so copying entries carries it. A per-arm field added to the row would
        be an obligation here and at flow_release. */
     sib->deliver_world_q = flow_world_commit_fork(ctx, parent);
-    /* An unanswered synchronous request is re-issued, never inherited: its answer is computed under the asking
+    /* An unanswered cross-agent operation is re-issued, never inherited: its answer is computed under the asking
        flow's world, and the sibling's world differs from here on (two arms that navigated a frame differently
-       must not resolve to one Window). An already-answered one keeps its id: both arms observed that answer. */
+       must not resolve to one Window). An already-answered one keeps its id: both arms observed that answer. A
+       network send is neither: it is one act the path made before the branch, so both arms wait on the one
+       request under the one host name, as both wait on a shared park (host_entry_is_send). */
     for (int i = 0, n = pending_count(sib->pending); i < n; i++) {
         JSValue p = pending_entry(sib->pending, i);
-        if (pending_get_int(p, PEND_KIND) == FLOW_PENDING_HOSTREQ && !pending_get_int(p, PEND_HAVE_VALUE)) {
+        if (pending_get_int(p, PEND_KIND) == FLOW_PENDING_HOSTREQ && !pending_get_int(p, PEND_HAVE_VALUE) &&
+            !host_entry_is_send(ctx, p)) {
             /* The one record the sibling cannot share, because this id is the field the arms must disagree on. */
             JS_FreeValue(ctx, p);
             p = pending_unshare(sib->pending, i);
@@ -7226,10 +7340,18 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
                 DCHECKF(sm == pm, "a fork moved the arm's machine name for host request %u to %u — the name lives in "
                                   "the asking machine's step state inside the cloned frame, so nothing out here may "
                                   "rewrite it", pm, sm);
-                DCHECKF(answered || sh != ph,
-                        "a fork left an unanswered host request sharing its parent's host name %u — the arm's world "
-                        "differs from the parent's from this instant, so one answer would land in two contradictory "
-                        "worlds", ph);
+                int send = host_entry_is_send(ctx, sp);
+
+                DCHECKF(answered || send || sh != ph,
+                        "a fork left an unanswered cross-agent operation sharing its parent's host name %u — the "
+                        "arm's world differs from the parent's from this instant, so one answer would land in two "
+                        "contradictory worlds", ph);
+                DCHECKF(!send || answered || pending_get_int(sp, PEND_ASYNC) || pending_entry_declined(sp),
+                        "a flow blocked on its synchronous send %u forked over something other than its refusal — "
+                        "a blocked flow runs no code, so no branch is reached while the send is unanswered", ph);
+                DCHECKF(!send || (sh == ph && JS_VALUE_GET_PTR(sp) == JS_VALUE_GET_PTR(pp)),
+                        "a fork re-issued the network send %u as host name %u — the send is one act of the path "
+                        "before the branch, so a second name would send it twice", ph, sh);
             }
             JS_FreeValue(ctx, pp);
             JS_FreeValue(ctx, sp);

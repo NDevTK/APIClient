@@ -1204,6 +1204,22 @@ void pending_answer_rendezvous(JSValueConst reg, JSValueConst e)
     pend_rv_owed_set(reg, PEND_RV_SYNC, owed - 1);
 }
 
+void pending_answer_rendezvous_named(JSValueConst reg, JSValueConst e)
+{
+    int owed = pend_rv_owed(reg, PEND_RV_ASYNC);
+
+    DCHECK(pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && pending_get_int(e, PEND_ASYNC) &&
+               pending_get_int(e, PEND_HAVE_VALUE),
+           "a second register was settled on a record that is not an answered asynchronous rendezvous — only a "
+           "network send in parallel is shared by a fork, and its first register's answer writes `haveValue`");
+#if APICLIENT_DEV
+    DCHECK(pend_slot_of(reg, e) >= 0, "a shared send's answer was settled on a register that does not hold it");
+#endif
+    DCHECK(owed > 0, "a register naming a shared send counts no async rendezvous owed — the fork copied the count "
+                     "with the entry");
+    pend_rv_owed_set(reg, PEND_RV_ASYNC, owed - 1);
+}
+
 void pending_mark_async(JSValueConst reg, JSValueConst e)
 {
     int owed = pend_rv_owed(reg, PEND_RV_SYNC);
@@ -1687,9 +1703,9 @@ JSValue pending_fork(JSValueConst reg)
     cow_engine_write_begin();
     /* THE COUNT IS INHERITED WHOLE, and O(1) rather than recounted, because the sibling's register names the
        SAME records in the same states at this instant — the arm has not run. What follows in
-       engine_sibling_assemble does not move it either: it unshares each unanswered synchronous record and mints
-       a fresh rendezvous id, and a field-identical copy of an unanswered request is still an unanswered
-       request. The audit above is what makes copying a number safe rather than a hope. */
+       engine_sibling_assemble does not move it either: it unshares each unanswered cross-agent operation and
+       mints a fresh rendezvous id, and a field-identical copy of an unanswered request is still an unanswered
+       request; an unanswered network send stays shared. The audit above is what makes copying a number safe rather than a hope. */
     pend_rv_owed_set(out, PEND_RV_SYNC, pend_rv_owed(reg, PEND_RV_SYNC));
     pend_rv_owed_set(out, PEND_RV_ASYNC, pend_rv_owed(reg, PEND_RV_ASYNC));
     for (i = 0; i < n; i++) {
