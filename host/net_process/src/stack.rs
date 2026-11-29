@@ -1,5 +1,6 @@
-//! One network partition's sends through libcurl-impersonate (curl over BoringSSL and nghttp2, configured to the
-//! followed Chrome's wire by `chrome_wire`). The zone computes every header for the one request, Origin, Referer
+//! The network process's sends through libcurl-impersonate (curl over BoringSSL and nghttp2, configured to the
+//! followed Chrome's wire by `chrome_wire`), every one in flight at once on one curl multi handle, each answered
+//! as its transfer ends. The zone computes every header for the one request, Origin, Referer
 //! and Cookie included; this adds only the framing fields below and keeps no cookies. The body
 //! returns with its content codings decoded, as the followed Chromium's network service decodes them (Fetch
 //! §4.7 HTTP-network fetch: a response's body is its bytes after "handle content codings"), its header list as
@@ -13,7 +14,8 @@
 //! `Connection`, keeps `priority` and splits `Cookie`. Next diff: the head chosen once the protocol is known.
 //! Its absence shows as an HTTP/1.1-only TLS server receiving `priority`, and `Host` after Chrome's fields.
 
-use std::ffi::{CStr, CString, c_char, c_long, c_void};
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
 use std::ptr::{self, NonNull};
 use std::sync::Once;
 
@@ -21,13 +23,65 @@ use apiclient_net::{Header, Protocol, Reply, Request, SendError};
 
 use crate::{chrome_wire, curl};
 
-/// The sends of one network partition (Fetch §2.7 Network partition keys: here the top-level site), which own
-/// its connections. curl keeps an easy handle's connection cache and TLS session cache on the handle, so one
-/// handle per partition pools connections within it and never across one.
+/// One network partition (Fetch §2.7 Network partition keys: here the top-level site): a curl share handle
+/// holding its connection pool, TLS session cache and DNS cache, which every send of the partition uses and no
+/// other partition's does.
 pub struct Partition {
-    h: NonNull<curl::Curl>,
+    share: NonNull<curl::Share>,
     resolve: *mut curl::Slist,
-    error: Box<[c_char; curl::CURL_ERROR_SIZE as usize]>,
+}
+
+impl Partition {
+    fn new() -> Partition {
+        // SAFETY: curl_share_init has no preconditions once global init has run; null is handled below.
+        let share = NonNull::new(unsafe { curl::curl_share_init() })
+            .expect("out of memory creating a network partition");
+        for data in [
+            curl::CURL_LOCK_DATA_CONNECT,
+            curl::CURL_LOCK_DATA_SSL_SESSION,
+            curl::CURL_LOCK_DATA_DNS,
+        ] {
+            // SAFETY: `share` is live and CURLSHOPT_SHARE takes a curl_lock_data, passed as an int.
+            let rc = unsafe {
+                curl::curl_share_setopt(
+                    share.as_ptr(),
+                    curl::code(curl::CURLSHOPT_SHARE),
+                    curl::code(data),
+                )
+            };
+            assert!(
+                rc == curl::code(curl::CURLSHE_OK),
+                "libcurl-impersonate refused to share {data}: {rc}"
+            );
+        }
+        Partition {
+            share,
+            resolve: ptr::null_mut(),
+        }
+    }
+
+    /// Test endpoints only: resolves `host:port:address` in this partition (CURLOPT_RESOLVE on each of its
+    /// sends). The product never asks it.
+    fn endpoint_for_test(&mut self, host_port_address: &str) {
+        let hpa = CString::new(host_port_address).expect("a test endpoint holds no NUL");
+        // SAFETY: curl_slist_append copies `hpa` into a list node; the list is this partition's until Drop.
+        self.resolve = unsafe { curl::curl_slist_append(self.resolve, hpa.as_ptr()) };
+        assert!(
+            !self.resolve.is_null(),
+            "out of memory adding a test endpoint"
+        );
+    }
+}
+
+impl Drop for Partition {
+    fn drop(&mut self) {
+        // SAFETY: the share and the resolve list are this partition's own; the stack removed every handle that
+        // used the share before dropping it.
+        unsafe {
+            curl::curl_share_cleanup(self.share.as_ptr());
+            curl::curl_slist_free_all(self.resolve);
+        }
+    }
 }
 
 static GLOBAL_INIT: Once = Once::new();
@@ -93,8 +147,8 @@ extern "C" fn on_body(data: *const c_char, size: usize, n: usize, ctx: *mut c_vo
     let len = size
         .checked_mul(n)
         .expect("libcurl hands a chunk whose length fits usize");
-    // SAFETY: `ctx` is the CURLOPT_WRITEDATA `send` set to its own live `Collect` for this perform, and curl
-    // calls this only within that perform; `data` holds `len` bytes for the call's duration.
+    // SAFETY: `ctx` is the CURLOPT_WRITEDATA a Transfer set to its own boxed `Collect`, which lives until the
+    // transfer is dropped after its handle left the multi handle; `data` holds `len` bytes for the call.
     let (c, bytes) = unsafe {
         (
             &mut *ctx.cast::<Collect>(),
@@ -111,7 +165,7 @@ extern "C" fn on_header(data: *const c_char, size: usize, n: usize, ctx: *mut c_
     let len = size
         .checked_mul(n)
         .expect("libcurl hands a header line whose length fits usize");
-    // SAFETY: as in `on_body`, `ctx` is `send`'s live `Collect` (CURLOPT_HEADERDATA) and `data` holds `len` bytes.
+    // SAFETY: as in `on_body`, `ctx` is the transfer's live `Collect` (CURLOPT_HEADERDATA); `data` holds `len`.
     let (c, line) = unsafe {
         (
             &mut *ctx.cast::<Collect>(),
@@ -156,37 +210,42 @@ extern "C" fn on_header(data: *const c_char, size: usize, n: usize, ctx: *mut c_
     len
 }
 
-impl Partition {
-    /// A partition whose connections verify servers against the CA bundle `ca_bundle`.
-    pub fn new(ca_bundle: &CStr) -> Partition {
-        GLOBAL_INIT.call_once(|| {
-            // SAFETY: curl_global_init runs once, before any other curl call, as curl requires.
-            let rc = unsafe { curl::curl_global_init(curl::CURL_GLOBAL_DEFAULT as c_long) };
-            assert!(
-                rc == curl::code(curl::CURLE_OK),
-                "libcurl's global initialization failed: {rc}"
-            );
-        });
+/// One send's curl easy handle, with the error buffer curl writes its detail into.
+pub(crate) struct Easy {
+    h: NonNull<curl::Curl>,
+    error: Box<[c_char; curl::CURL_ERROR_SIZE as usize]>,
+}
+
+impl Easy {
+    /// A handle for one send in `partition` whose connections verify servers against the CA bundle `ca_bundle`.
+    fn new(ca_bundle: &CStr, partition: &Partition) -> Easy {
         // SAFETY: curl_easy_init has no preconditions once global init has run; null is handled below.
-        let h = NonNull::new(unsafe { curl::curl_easy_init() })
-            .expect("out of memory creating a network partition");
-        let p = Partition {
+        let h =
+            NonNull::new(unsafe { curl::curl_easy_init() }).expect("out of memory creating a send");
+        let e = Easy {
             h,
-            resolve: ptr::null_mut(),
             error: Box::new([0; curl::CURL_ERROR_SIZE as usize]),
         };
-        chrome_wire::apply(&p);
+        chrome_wire::apply(&e);
         // curl's own cookie engine stays off (no CURLOPT_COOKIEFILE): the zone's jar for this partition writes
         // the Cookie header and reads Set-Cookie from the reply. Redirects are not followed, so a 3xx is a reply
         // and the zone judges the next hop. curl decodes a coding only once CURLOPT_ACCEPT_ENCODING names the
         // ones it may; the field itself is the zone's, so curl's own is removed where the zone composed none.
-        p.set_static_str(curl::CURLOPT_ACCEPT_ENCODING, c"gzip, deflate, br, zstd");
-        p.set_long(curl::CURLOPT_HTTP_CONTENT_DECODING, 1);
-        p.set_long(curl::CURLOPT_HTTP_TRANSFER_DECODING, 1);
-        p.set_long(curl::CURLOPT_FOLLOWLOCATION, 0);
-        p.set_ptr(curl::CURLOPT_ERRORBUFFER, p.error.as_ptr().cast());
-        p.set_ptr(curl::CURLOPT_CAINFO, ca_bundle.as_ptr().cast());
-        p
+        e.set_static_str(curl::CURLOPT_ACCEPT_ENCODING, c"gzip, deflate, br, zstd");
+        e.set_long(curl::CURLOPT_HTTP_CONTENT_DECODING, 1);
+        e.set_long(curl::CURLOPT_HTTP_TRANSFER_DECODING, 1);
+        e.set_long(curl::CURLOPT_FOLLOWLOCATION, 0);
+        e.set_ptr(curl::CURLOPT_ERRORBUFFER, e.error.as_ptr().cast());
+        e.set_ptr(curl::CURLOPT_CAINFO, ca_bundle.as_ptr().cast());
+        e.set_ptr(curl::CURLOPT_SHARE, partition.share.as_ptr().cast());
+        // A send to an origin whose connection is still being made waits to learn whether it multiplexes
+        // (HTTP/2) rather than opening a second one, as Chromium's SpdySessionPool holds a request for a
+        // session that is being established.
+        e.set_long(curl::CURLOPT_PIPEWAIT, 1);
+        if !partition.resolve.is_null() {
+            e.set_ptr(curl::CURLOPT_RESOLVE, partition.resolve.cast());
+        }
+        e
     }
 
     /// Sets a `long` option; the option's number must say it takes one.
@@ -195,7 +254,7 @@ impl Partition {
             (0..10000).contains(&opt),
             "curl option {opt} does not take a long"
         );
-        // SAFETY: `h` is this partition's live handle and `opt` takes a long, which is what is passed.
+        // SAFETY: `h` is this send's live handle and `opt` takes a long, which is what is passed.
         let rc = unsafe { curl::curl_easy_setopt(self.h.as_ptr(), curl::code(opt), v) };
         assert!(
             rc == curl::code(curl::CURLE_OK),
@@ -280,21 +339,52 @@ impl Partition {
         v
     }
 
-    /// Test endpoints only: resolves `host:port:address` in this partition (CURLOPT_RESOLVE). The product never
-    /// asks it.
-    pub fn endpoint_for_test(&mut self, host_port_address: &str) {
-        let hpa = CString::new(host_port_address).expect("a test endpoint holds no NUL");
-        // SAFETY: curl_slist_append copies `hpa` into a list node; the list is this partition's until Drop.
-        self.resolve = unsafe { curl::curl_slist_append(self.resolve, hpa.as_ptr()) };
-        assert!(
-            !self.resolve.is_null(),
-            "out of memory adding a test endpoint"
-        );
-        self.set_ptr(curl::CURLOPT_RESOLVE, self.resolve.cast());
+    /// curl's message for `rc`, with the detail its error buffer holds for this transfer.
+    fn error_text(&self, rc: i32) -> String {
+        // SAFETY: curl_easy_strerror answers a static NUL-terminated string for any code.
+        let what = unsafe { CStr::from_ptr(curl::curl_easy_strerror(rc)) }.to_string_lossy();
+        // SAFETY: the error buffer is CURL_ERROR_SIZE bytes, zeroed when the handle was made, curl writes NUL-terminated.
+        let detail = unsafe { CStr::from_ptr(self.error.as_ptr()) }.to_string_lossy();
+        if detail.is_empty() {
+            what.into_owned()
+        } else {
+            format!("{what}: {detail}")
+        }
     }
+}
 
-    /// Sends `r` in this partition and answers its reply.
-    pub fn send(&mut self, r: &Request) -> Result<Reply, SendError> {
+impl Drop for Easy {
+    fn drop(&mut self) {
+        // SAFETY: the handle is this send's own, removed from the multi handle before it is dropped.
+        unsafe { curl::curl_easy_cleanup(self.h.as_ptr()) };
+    }
+}
+
+/// One send in flight: its handle and everything curl reads from it until the transfer ends.
+struct Transfer {
+    id: u64,
+    easy: Easy,
+    _url: CString,
+    _method: CString,
+    _lines: Vec<CString>,
+    _order: CString,
+    list: *mut curl::Slist,
+    _body: Vec<u8>,
+    collect: Box<Collect>,
+}
+
+impl Drop for Transfer {
+    fn drop(&mut self) {
+        // SAFETY: the list was built for this transfer and is freed once, after the handle that read it is
+        // removed from the multi handle; the handle itself is cleaned up after it by Easy's Drop.
+        unsafe { curl::curl_slist_free_all(self.list) };
+    }
+}
+
+impl Transfer {
+    /// The send `id` of `r` in `partition`, its handle configured and not yet added to a multi handle, or the
+    /// refusal of a request HTTP cannot carry.
+    fn new(ca: &CStr, partition: &Partition, id: u64, r: &Request) -> Result<Transfer, SendError> {
         assert!(
             (1..=256).contains(&r.priority_weight),
             "an HTTP/2 weight is 1 to 256 (RFC 9113 §6.2 HEADERS), and the zone computed {}",
@@ -409,71 +499,81 @@ impl Partition {
             assert!(!list.is_null(), "out of memory composing a request");
         }
 
-        let mut c = Collect::default();
-        let collect: *mut Collect = &mut c;
-        self.set_ptr(curl::CURLOPT_URL, url.as_ptr().cast());
+        let easy = Easy::new(ca, partition);
+        let mut c = Box::<Collect>::default();
+        let collect: *mut Collect = &mut *c;
+        easy.set_ptr(curl::CURLOPT_URL, url.as_ptr().cast());
         let version = if cleartext {
             curl::CURL_HTTP_VERSION_1_1
         } else {
             curl::CURL_HTTP_VERSION_2_0
         };
-        self.set_long(curl::CURLOPT_HTTP_VERSION, version as c_long);
-        self.set_ptr(curl::CURLOPT_HTTPHEADER, list.cast());
+        easy.set_long(curl::CURLOPT_HTTP_VERSION, version as c_long);
+        easy.set_ptr(curl::CURLOPT_HTTPHEADER, list.cast());
         // curl-impersonate refuses an empty order; a request with no header field has no order to state.
         let order_ptr = if order.as_bytes().is_empty() {
             ptr::null()
         } else {
             order.as_ptr()
         };
-        self.set_ptr(curl::CURLOPT_HTTPHEADER_ORDER, order_ptr.cast());
-        self.set_long(curl::CURLOPT_STREAM_WEIGHT, c_long::from(r.priority_weight));
-        self.set_callback(curl::CURLOPT_WRITEFUNCTION, on_body);
-        self.set_ptr(curl::CURLOPT_WRITEDATA, collect.cast());
-        self.set_callback(curl::CURLOPT_HEADERFUNCTION, on_header);
-        self.set_ptr(curl::CURLOPT_HEADERDATA, collect.cast());
+        easy.set_ptr(curl::CURLOPT_HTTPHEADER_ORDER, order_ptr.cast());
+        easy.set_long(curl::CURLOPT_STREAM_WEIGHT, c_long::from(r.priority_weight));
+        easy.set_callback(curl::CURLOPT_WRITEFUNCTION, on_body);
+        easy.set_ptr(curl::CURLOPT_WRITEDATA, collect.cast());
+        easy.set_callback(curl::CURLOPT_HEADERFUNCTION, on_header);
+        easy.set_ptr(curl::CURLOPT_HEADERDATA, collect.cast());
+        // The transfer's own copy of the body, which curl reads (CURLOPT_POSTFIELDS copies nothing) until it ends.
+        let body = r.body.clone().unwrap_or_default();
         // CURLOPT_HTTPGET also clears CURLOPT_NOBODY, so HEAD's NOBODY is set after it.
         if get || head {
-            self.set_long(curl::CURLOPT_HTTPGET, 1);
-            self.set_long(curl::CURLOPT_NOBODY, c_long::from(head));
-            self.set_ptr(curl::CURLOPT_CUSTOMREQUEST, ptr::null());
+            easy.set_long(curl::CURLOPT_HTTPGET, 1);
+            easy.set_long(curl::CURLOPT_NOBODY, c_long::from(head));
+            easy.set_ptr(curl::CURLOPT_CUSTOMREQUEST, ptr::null());
         } else if bodyless {
-            self.set_long(curl::CURLOPT_HTTPGET, 1);
-            self.set_long(curl::CURLOPT_NOBODY, 0);
-            self.set_ptr(curl::CURLOPT_CUSTOMREQUEST, method.as_ptr().cast());
+            easy.set_long(curl::CURLOPT_HTTPGET, 1);
+            easy.set_long(curl::CURLOPT_NOBODY, 0);
+            easy.set_ptr(curl::CURLOPT_CUSTOMREQUEST, method.as_ptr().cast());
         } else {
-            let body = r.body.as_deref().unwrap_or_default();
-            self.set_long(curl::CURLOPT_NOBODY, 0);
-            self.set_off(
+            easy.set_long(curl::CURLOPT_NOBODY, 0);
+            easy.set_off(
                 curl::CURLOPT_POSTFIELDSIZE_LARGE,
                 i64::try_from(body.len()).expect("a body fits curl_off_t"),
             );
-            self.set_ptr(curl::CURLOPT_POSTFIELDS, body.as_ptr().cast());
-            self.set_ptr(curl::CURLOPT_CUSTOMREQUEST, method.as_ptr().cast());
+            easy.set_ptr(curl::CURLOPT_POSTFIELDS, body.as_ptr().cast());
+            easy.set_ptr(curl::CURLOPT_CUSTOMREQUEST, method.as_ptr().cast());
         }
-        self.error[0] = 0;
-        // SAFETY: `h` is live; every pointer set above (the URL, the header list and order, the body, `c`)
-        // outlives this call, and the ones curl does not copy are cleared before they are dropped.
-        let rc = unsafe { curl::curl_easy_perform(self.h.as_ptr()) };
-        self.set_ptr(curl::CURLOPT_HTTPHEADER, ptr::null());
-        self.set_ptr(curl::CURLOPT_POSTFIELDS, ptr::null());
-        self.set_ptr(curl::CURLOPT_WRITEDATA, ptr::null());
-        self.set_ptr(curl::CURLOPT_HEADERDATA, ptr::null());
-        // SAFETY: `list` was built above, is no longer set on the handle, and is freed once.
-        unsafe { curl::curl_slist_free_all(list) };
-        if let Some(why) = c.malformed {
-            return Err(SendError::Network(why));
+        Ok(Transfer {
+            id,
+            easy,
+            _url: url,
+            _method: method,
+            _lines: lines,
+            _order: order,
+            list,
+            _body: body,
+            collect: c,
+        })
+    }
+
+    /// The reply of a transfer curl ended with `rc`.
+    fn reply(self, rc: c_int) -> Result<Reply, SendError> {
+        let Transfer { easy, collect, .. } = &self;
+        if let Some(why) = &collect.malformed {
+            return Err(SendError::Network(why.clone()));
         }
         if rc != curl::code(curl::CURLE_OK) {
-            return Err(SendError::Network(self.error_text(rc)));
+            return Err(SendError::Network(easy.error_text(rc)));
         }
-        let status = u16::try_from(self.info_long(curl::CURLINFO_RESPONSE_CODE))
+        let status = u16::try_from(easy.info_long(curl::CURLINFO_RESPONSE_CODE))
             .expect("libcurl answers a three-digit status for a completed transfer");
-        let protocol = match self.info_long(curl::CURLINFO_HTTP_VERSION) {
+        let protocol = match easy.info_long(curl::CURLINFO_HTTP_VERSION) {
             v if v == curl::CURL_HTTP_VERSION_2_0 => Protocol::H2,
             v if v == curl::CURL_HTTP_VERSION_1_1 => Protocol::Http11,
             v if v == curl::CURL_HTTP_VERSION_1_0 => Protocol::Http10,
-            v => panic!("libcurl answered HTTP version {v}, which this partition never offers"),
+            v => panic!("libcurl answered HTTP version {v}, which this stack never offers"),
         };
+        let mut this = self;
+        let c = std::mem::take(&mut *this.collect);
         Ok(Reply {
             status,
             protocol,
@@ -482,28 +582,165 @@ impl Partition {
             body: c.body,
         })
     }
+}
 
-    /// curl's message for `rc`, with the detail its error buffer holds for this perform.
-    fn error_text(&self, rc: i32) -> String {
-        // SAFETY: curl_easy_strerror answers a static NUL-terminated string for any code.
-        let what = unsafe { CStr::from_ptr(curl::curl_easy_strerror(rc)) }.to_string_lossy();
-        // SAFETY: the error buffer is CURL_ERROR_SIZE bytes curl writes NUL-terminated, cleared before perform.
-        let detail = unsafe { CStr::from_ptr(self.error.as_ptr()) }.to_string_lossy();
-        if detail.is_empty() {
-            what.into_owned()
-        } else {
-            format!("{what}: {detail}")
-        }
+/// Every send the zone has out, on one curl multi handle, which runs their transfers together: an HTTP/2
+/// connection multiplexes the sends of its partition, and no transfer waits on another's server.
+pub struct Stack {
+    multi: NonNull<curl::Multi>,
+    ca: CString,
+    partitions: HashMap<String, Partition>,
+    /// The transfers on the multi handle, by their easy handle's address.
+    transfers: HashMap<usize, Transfer>,
+}
+
+/// Wakes the stack's wait from another thread (curl_multi_wakeup, which libcurl makes safe to call so).
+pub struct Waker(NonNull<curl::Multi>);
+
+// SAFETY: the waker only calls curl_multi_wakeup, which libcurl documents as callable from any thread, on a
+// multi handle that outlives it (main.rs ends the reader thread that holds it before the stack is dropped).
+unsafe impl Send for Waker {}
+// SAFETY: as for Send; curl_multi_wakeup takes the handle by pointer and writes only its wakeup descriptor.
+unsafe impl Sync for Waker {}
+
+impl Waker {
+    pub fn wake(&self) {
+        // SAFETY: the multi handle is live for the waker's life (see the Send impl).
+        let rc = unsafe { curl::curl_multi_wakeup(self.0.as_ptr()) };
+        assert!(
+            rc == curl::code(curl::CURLM_OK),
+            "libcurl could not wake its wait: {rc}"
+        );
     }
 }
 
-impl Drop for Partition {
-    fn drop(&mut self) {
-        // SAFETY: the handle and the resolve list are this partition's own, and nothing uses them after Drop.
-        unsafe {
-            curl::curl_easy_cleanup(self.h.as_ptr());
-            curl::curl_slist_free_all(self.resolve);
+impl Stack {
+    /// A stack whose connections verify servers against the CA bundle `ca_bundle`.
+    pub fn new(ca_bundle: CString) -> Stack {
+        GLOBAL_INIT.call_once(|| {
+            // SAFETY: curl_global_init runs once, before any other curl call, as curl requires.
+            let rc = unsafe { curl::curl_global_init(curl::CURL_GLOBAL_DEFAULT as c_long) };
+            assert!(
+                rc == curl::code(curl::CURLE_OK),
+                "libcurl's global initialization failed: {rc}"
+            );
+        });
+        // SAFETY: curl_multi_init has no preconditions once global init has run; null is handled below.
+        let multi = NonNull::new(unsafe { curl::curl_multi_init() })
+            .expect("out of memory creating the stack");
+        // Chromium's limit of six connections per group (net/socket/client_socket_pool_manager.cc's
+        // g_max_sockets_per_group for the normal socket pool), over which a send waits for a free one.
+        // SAFETY: `multi` is live and CURLMOPT_MAX_HOST_CONNECTIONS takes a long.
+        let rc = unsafe {
+            curl::curl_multi_setopt(
+                multi.as_ptr(),
+                curl::code(curl::CURLMOPT_MAX_HOST_CONNECTIONS),
+                6 as c_long,
+            )
+        };
+        assert!(
+            rc == curl::code(curl::CURLM_OK),
+            "libcurl-impersonate refused the per-host connection limit: {rc}"
+        );
+        Stack {
+            multi,
+            ca: ca_bundle,
+            partitions: HashMap::new(),
+            transfers: HashMap::new(),
         }
+    }
+
+    pub fn waker(&self) -> Waker {
+        Waker(self.multi)
+    }
+
+    fn partition(&mut self, name: String) -> &mut Partition {
+        self.partitions.entry(name).or_insert_with(Partition::new)
+    }
+
+    /// Test endpoints only: resolves `host:port:address` in `partition`. The product never asks it.
+    pub fn endpoint_for_test(&mut self, partition: String, host_port_address: &str) {
+        self.partition(partition)
+            .endpoint_for_test(host_port_address);
+    }
+
+    /// Starts the send `id` of `r` in `partition`; Err answers a request HTTP cannot carry, which never leaves.
+    pub fn start(&mut self, id: u64, partition: String, r: &Request) -> Result<(), SendError> {
+        let ca = self.ca.clone();
+        let t = Transfer::new(&ca, self.partition(partition), id, r)?;
+        // SAFETY: both handles are live; the easy handle is in no multi handle yet.
+        let rc = unsafe { curl::curl_multi_add_handle(self.multi.as_ptr(), t.easy.h.as_ptr()) };
+        assert!(
+            rc == curl::code(curl::CURLM_OK),
+            "libcurl-impersonate refused a send's handle: {rc}"
+        );
+        self.transfers.insert(t.easy.h.as_ptr() as usize, t);
+        Ok(())
+    }
+
+    /// Runs every transfer as far as its sockets allow and answers the sends whose transfers ended.
+    pub fn perform(&mut self) -> Vec<(u64, Result<Reply, SendError>)> {
+        let mut running: c_int = 0;
+        // SAFETY: the multi handle is live and `running` is writable.
+        let rc = unsafe { curl::curl_multi_perform(self.multi.as_ptr(), &mut running) };
+        assert!(
+            rc == curl::code(curl::CURLM_OK),
+            "libcurl-impersonate's multi handle failed: {rc}"
+        );
+        let mut done = Vec::new();
+        loop {
+            let mut left: c_int = 0;
+            // SAFETY: the multi handle is live; the message it answers stays valid until the next call into it.
+            let m = unsafe { curl::curl_multi_info_read(self.multi.as_ptr(), &mut left) };
+            if m.is_null() {
+                break;
+            }
+            // SAFETY: a non-null answer points at a message curl owns, read before the next call into curl.
+            let (msg, easy, result) = unsafe { ((*m).msg, (*m).easy_handle, (*m).data.result) };
+            if i64::from(msg) != curl::CURLMSG_DONE {
+                continue;
+            }
+            let t = self
+                .transfers
+                .remove(&(easy as usize))
+                .expect("a transfer that ended is one this stack started");
+            // SAFETY: the handle is on this multi handle; removing it is what ends its use there.
+            let rc = unsafe { curl::curl_multi_remove_handle(self.multi.as_ptr(), easy) };
+            assert!(
+                rc == curl::code(curl::CURLM_OK),
+                "libcurl-impersonate refused to remove an ended send: {rc}"
+            );
+            let id = t.id;
+            done.push((id, t.reply(result)));
+        }
+        done
+    }
+
+    /// Waits until a transfer's socket is ready, one of curl's timers is due or a `Waker` wakes it.
+    pub fn wait(&self) {
+        let mut n: c_int = 0;
+        // SAFETY: the multi handle is live, no extra descriptor is passed, and `n` is writable.
+        let rc = unsafe {
+            curl::curl_multi_poll(self.multi.as_ptr(), ptr::null_mut(), 0, c_int::MAX, &mut n)
+        };
+        assert!(
+            rc == curl::code(curl::CURLM_OK),
+            "libcurl-impersonate's wait failed: {rc}"
+        );
+    }
+}
+
+impl Drop for Stack {
+    fn drop(&mut self) {
+        for (easy, t) in self.transfers.drain() {
+            // SAFETY: each handle is on this multi handle and is removed before its transfer is dropped.
+            unsafe { curl::curl_multi_remove_handle(self.multi.as_ptr(), easy as *mut curl::Curl) };
+            drop(t);
+        }
+        // Each partition's share is released once no handle uses it, then the multi handle.
+        self.partitions.clear();
+        // SAFETY: the multi handle is this stack's own and holds no handle now.
+        unsafe { curl::curl_multi_cleanup(self.multi.as_ptr()) };
     }
 }
 

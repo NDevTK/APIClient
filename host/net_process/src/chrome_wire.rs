@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use crate::boringssl;
 use crate::curl::*;
-use crate::stack::Partition;
+use crate::stack::Easy;
 
 /// The trust anchor IDs Chrome 155 requests (draft-ietf-tls-trust-anchor-ids), in the order it sends them.
 const TRUST_ANCHORS: &str = "44947.2.1,44947.2.6,44947.2.13,44947.2.14,44947.2.15,44947.2.18,44947.2.19,44947.2.20,\
@@ -68,8 +68,8 @@ extern "C" fn on_ssl_ctx(_h: *mut Curl, ctx: *mut c_void, _user: *mut c_void) ->
     code(CURLE_OK)
 }
 
-/// Applies the wire to `p`'s handle, which has no other TLS or HTTP/2 option set.
-pub(crate) fn apply(p: &Partition) {
+/// Applies the wire to the send handle `p`, which has no other TLS or HTTP/2 option set.
+pub(crate) fn apply(p: &Easy) {
     // ClientHello: cipher suites, groups (X25519MLKEM768 first, two key shares), signature algorithms with
     // ML-DSA, brotli certificate compression, ALPN h2/http1.1, ALPS on its new codepoint 0x44cd, session
     // tickets, SCT and OCSP status requests, GREASE, and BoringSSL's per-connection extension permutation.

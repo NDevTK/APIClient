@@ -8,13 +8,14 @@
 //! A create whose agent cluster another instance already runs joins its document to that instance (qjs_join),
 //! and a cross-agent operation (`windowproxy.*`, `object.*`) is handed to the instance holding its target and
 //! answered through that instance's notices.
+
 //!
 //! Named residual. Not covered: the cluster's timeline for records other than posts (`world.gone`, a join and
 //! an operation and its answers are written before the receiver's next step, at no due point). Next diff:
 //! trusted.mjs's crossSend due points for every record. Its absence shows as an operation's answer landing in
 //! the asker before a reply that arrived earlier on the cluster's line.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
@@ -36,13 +37,16 @@ use apiclient_zone::egress_policy::{
 use apiclient_zone::request_referrer::ReferrerPolicy;
 
 use crate::fetch::{
-    DocumentRecord, FetchRequest, Outcome, ZoneFetch, header_block, origin_of_url, site_of_url,
+    DocumentRecord, FetchId, FetchRequest, Outcome, ZoneFetch, header_block, origin_of_url,
+    site_of_url,
 };
 use crate::notice::{self, Create, Effect, declined, marks_ok, sandbox_word};
 use crate::operations::{self, Handed};
+use crate::pay::{Paying, Payment};
 use crate::registry::{InstanceId, Registry, Seated, requests_oac, serialized_origin};
-use crate::requests::{self, Held};
+use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::{pay, secure_context};
+use apiclient_zone::pending::PendingLine;
 
 /// extension/lib/reply-schedule.js's PEER_RECORD_LATENCY_WORK, the engine's ENGINE_REPLY_LATENCY_WORK: the
 /// latency of a record one instance causes in a peer, in engine work. A placeholder heuristic with no evidence
@@ -100,6 +104,71 @@ enum Delivery {
         facts: Vec<Vec<u8>>,
         arrival: String,
     },
+    /// The answer a fetch of the zone ended with, and the line it answers, owed until it is written.
+    Owed {
+        owed: Owed,
+        clears: Clears,
+    },
+}
+
+/// The line a delivered answer stops being owed for.
+enum Clears {
+    /// A `qjs_pending` request, by its identity.
+    Line(String),
+    /// A rendezvous, by its id.
+    Req(u32),
+}
+
+/// What the session does with the outcome of one of the zone's fetches.
+enum Then {
+    /// Answers instance `at`'s pending line.
+    Pay {
+        at: InstanceId,
+        payment: Payment,
+        key: String,
+    },
+    /// Answers instance `at`'s rendezvous.
+    Rendezvous { at: InstanceId, r: Rendezvous },
+    /// Seats the child navigable's document.
+    Provision(Box<Provisioning>),
+    /// Seats the person's top-level document in a new engine process.
+    Seed { seed: String },
+}
+
+/// A `navigable.create` whose load is out: what seating its document needs once the load ends.
+struct Provisioning {
+    at: InstanceId,
+    c: Create,
+    creator: Seated,
+    sandbox: u16,
+    record: DocRecord,
+    what: String,
+}
+
+/// A `windowproxy.post` to a child whose load is out, routed once its document is seated or refused.
+struct HeldPost {
+    from: InstanceId,
+    record: String,
+    marks: String,
+    sender: String,
+    clock: u64,
+}
+
+/// The identity of a `qjs_pending` request (solver/pending_index.h's PendRequestKey), which one qjs_provide
+/// answers whichever of its lines named it.
+fn identity_key(p: &PendingLine) -> String {
+    [
+        &p.method,
+        &p.mode,
+        &p.referrer_policy,
+        &p.referrer,
+        &p.headers_key,
+        &p.body_key,
+        &p.occurrence,
+        &p.url,
+    ]
+    .map(String::as_str)
+    .join("\t")
 }
 
 /// `f`'s facts in qjs_init's order, owned.
@@ -184,6 +253,14 @@ pub struct Session {
     parked_worlds: Vec<(InstanceId, String)>,
     /// The cross-agent operations handed to a performing instance, by the token the zone minted.
     operations: operations::Table,
+    /// The zone's fetches that are out (the seed's navigation, a pending request, a rendezvous's fetch, a child's
+    /// load), with what their outcomes answer; each answer is written before its instance's next step.
+    waiting: BTreeMap<FetchId, Then>,
+    /// The pending requests (by identity) and rendezvous each instance is owed an answer for.
+    owed_lines: BTreeSet<(InstanceId, String)>,
+    owed_reqs: BTreeSet<(InstanceId, u32)>,
+    /// The children whose load is out, with the posts routed to them meanwhile.
+    loading: BTreeMap<String, Vec<HeldPost>>,
 }
 
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
@@ -307,7 +384,25 @@ impl Session {
             unmade: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
+            waiting: BTreeMap::new(),
+            owed_lines: BTreeSet::new(),
+            owed_reqs: BTreeSet::new(),
+            loading: BTreeMap::new(),
         }
+    }
+
+    /// The person's navigation to the address `seed` they named, as a browser loads a typed address; its
+    /// document is seated in an engine process of its own once the load ends.
+    pub fn navigate_seed(&mut self, seed: &str) {
+        let id = self
+            .zone
+            .begin(&mut self.net, pay::seed_request(seed), None);
+        self.waiting.insert(
+            id,
+            Then::Seed {
+                seed: seed.to_owned(),
+            },
+        );
     }
 
     /// A new engine process of the session's engine; the system refusing to sandbox it ends the host.
@@ -352,18 +447,21 @@ impl Session {
         Ok(())
     }
 
-    /// Steps every running instance together until none runs: each round sends every running instance its
-    /// step and finishes each instance's turn as its answer arrives (`Pump::next_any`), so no instance's work
-    /// quantum waits on another's. A record for an instance waits in its inbox for its next step, never written
-    /// into a step that is out. Named residual. Not covered: the zone's own work for one instance between its
-    /// steps (a network fetch, a rendezvous answer) holds this thread while the others' steps run on. Next diff:
-    /// the network process's sends issued and answered through the same pump. Its absence shows as an
-    /// instance's steps waiting on another instance's network round trip.
+    /// Steps every running instance and serves the zone's fetches until no instance runs and no fetch is owed
+    /// to a live instance: each running instance's step is sent as soon as its last turn finished, every answer
+    /// is taken as it arrives (`Pump::next_any`), the network process's among them, so no instance's work quantum
+    /// waits on another's and none waits on a network round trip. A record for an instance waits in its inbox for
+    /// its next step, never written into a step that is out.
     pub fn run(&mut self) -> Result<(), EngineFailure> {
+        self.settle()?;
+        let mut out: BTreeMap<u64, usize> = BTreeMap::new();
         loop {
-            let mut out: BTreeMap<u64, usize> = BTreeMap::new();
+            if apiclient_sandbox::platform::stop_requested() {
+                // The person's stop: a resting instance is stepped so it writes its frontier down.
+                self.wake_stalled();
+            }
             for i in 0..self.instances.len() {
-                if self.instances[i].state == State::Running {
+                if self.instances[i].state == State::Running && !out.values().any(|&k| k == i) {
                     self.named(i, |s| s.send_step(i))?;
                     let peer = self.instances[i].process.peer_id().ok_or_else(|| {
                         EngineFailure(format!("instance {} ended", self.instances[i].id.0))
@@ -371,36 +469,165 @@ impl Session {
                     out.insert(peer, i);
                 }
             }
-            if out.is_empty() {
+            if out.is_empty() && !self.owes() {
                 return Ok(());
             }
-            while !out.is_empty() {
-                let (peer, ev) = self
-                    .pump
-                    .next_any()
-                    .expect("an instance whose step is out is a peer the pump holds");
-                let Some(&i) = out.get(&peer) else {
-                    // An engine process that writes or ends while it owes nothing has broken the protocol.
-                    let Some(x) = self
-                        .instances
-                        .iter()
-                        .find(|x| x.process.peer_id() == Some(peer))
-                    else {
-                        panic!(
-                            "the pump reported peer {peer}, which is no instance and owes the zone no answer"
-                        )
-                    };
-                    return Err(EngineFailure(format!(
-                        "instance {} at {} sent {ev:?} while it owed no answer",
-                        x.id.0, x.url
-                    )));
+            let (peer, ev) = self
+                .pump
+                .next_any()
+                .expect("a step or a send that is out is a peer the pump holds");
+            if Some(peer) == self.net.peer_id() {
+                for (send, answer) in self.net.take(ev) {
+                    self.zone.on_answer(&mut self.net, send, answer);
+                }
+                self.settle()?;
+                continue;
+            }
+            let Some(&i) = out.get(&peer) else {
+                // An engine process that writes or ends while it owes nothing has broken the protocol.
+                let Some(x) = self
+                    .instances
+                    .iter()
+                    .find(|x| x.process.peer_id() == Some(peer))
+                else {
+                    panic!(
+                        "the pump reported peer {peer}, which is no instance and owes the zone no answer"
+                    )
                 };
-                if let Some(step) = self.named(i, |s| s.instances[i].process.step_event(ev))? {
-                    out.remove(&peer);
-                    self.named(i, |s| s.after_step(i, step))?;
+                return Err(EngineFailure(format!(
+                    "instance {} at {} sent {ev:?} while it owed no answer",
+                    x.id.0, x.url
+                )));
+            };
+            if let Some(step) = self.named(i, |s| s.instances[i].process.step_event(ev))? {
+                out.remove(&peer);
+                self.named(i, |s| s.after_step(i, step))?;
+            }
+        }
+    }
+
+    /// Whether a fetch that is out answers the seed, a load, or an instance that has not finished.
+    fn owes(&self) -> bool {
+        self.waiting.values().any(|t| match t {
+            Then::Seed { .. } | Then::Provision(_) => true,
+            Then::Pay { at, .. } | Then::Rendezvous { at, .. } => {
+                self.instances[self.index_of(*at)].state != State::Done
+            }
+        })
+    }
+
+    /// Every resting instance stepped again, to look anew at what it lists: a target it waited on was seated or
+    /// finished, or the person asked to stop.
+    fn wake_stalled(&mut self) {
+        for x in &mut self.instances {
+            if x.state == State::Stalled {
+                x.state = State::Running;
+            }
+        }
+    }
+
+    /// Each fetch that ended handed to what it answers.
+    fn settle(&mut self) -> Result<(), EngineFailure> {
+        loop {
+            let finished = self.zone.take_finished();
+            if finished.is_empty() {
+                return Ok(());
+            }
+            for (id, outcome) in finished {
+                let then = self
+                    .waiting
+                    .remove(&id)
+                    .expect("every fetch the session began waits in its table");
+                match then {
+                    Then::Pay { at, payment, key } => {
+                        let owed = pay::paid(payment, outcome);
+                        self.owe(at, owed, Clears::Line(key));
+                    }
+                    Then::Rendezvous { at, r } => {
+                        let req = r.req();
+                        let owed = requests::answered(r, outcome, &self.reg, &mut self.held, at);
+                        self.owe(at, owed, Clears::Req(req));
+                    }
+                    Then::Provision(p) => self.provisioned(*p, outcome)?,
+                    Then::Seed { seed } => self.seat_seed(&seed, outcome)?,
                 }
             }
         }
+    }
+
+    /// `owed` written into instance `at` before its next step; an instance that finished is owed nothing.
+    fn owe(&mut self, at: InstanceId, owed: Owed, clears: Clears) {
+        let t = self.index_of(at);
+        if self.instances[t].state == State::Done {
+            self.clear(at, clears);
+            return;
+        }
+        self.deliver(at, Delivery::Owed { owed, clears });
+    }
+
+    fn clear(&mut self, at: InstanceId, clears: Clears) {
+        let was = match clears {
+            Clears::Line(key) => self.owed_lines.remove(&(at, key)),
+            Clears::Req(req) => self.owed_reqs.remove(&(at, req)),
+        };
+        debug_assert!(was, "an answer clears a line the instance was owed");
+    }
+
+    /// The seed's document seated in a new engine process as the person's top-level traversable's document: HTML §7.4.2.2
+    /// Beginning navigation of a typed address (no initiator, user-activated), the reply seated at its response
+    /// URL, its agent's cookie store holding the zone's document-visible view for that URL (main.c's
+    /// qjs_receive_cookies). A top-level document a person names has the facts engine/top_level_facts.mjs states
+    /// for one: nothing inherited, no parent, opener or container, the empty creation sandboxing flag set, no
+    /// peer reference, and the arrival `observed,undriven,unpinned`. The seed's own load failing ends the session
+    /// with no result, since there is no document.
+    fn seat_seed(&mut self, seed: &str, outcome: Outcome) -> Result<(), EngineFailure> {
+        let doc = pay::seed_document(seed, outcome).unwrap_or_else(|why| {
+            eprintln!("[host] the session ended: {why}");
+            std::process::exit(1);
+        });
+        let mut process = self.spawn();
+        let url = doc.url.as_bytes();
+        let facts = InitFacts {
+            url,
+            doc_id: doc.name.as_bytes(),
+            headers: &doc.header_block,
+            top_level_url: url,
+            inherited_csp: b"",
+            inherited_csp_report_only: b"",
+            inherited_csp_self_origin: b"",
+            inherited_coep: b"unsafe-none",
+            inherited_coep_endpoint: b"",
+            inherited_coep_report_only: b"unsafe-none",
+            inherited_coep_report_only_endpoint: b"",
+            inherited_referrer_policy: b"strict-origin-when-cross-origin",
+            parent_navigable: b"u",
+            opener_navigable: b"N",
+            container_policy: b"null",
+            ancestor_origins: b"none",
+            frame_owner: b"-,-",
+            creation_sandbox_flags: b"none",
+        };
+        let cookies = self.zone.document_view_pairs(&doc.url, true);
+        let digest = self.digest.clone();
+        seat_document(
+            &mut process,
+            &doc.body,
+            &facts,
+            false,
+            b"observed,undriven,unpinned",
+            Some(cookies.as_bytes()),
+            digest.as_bytes(),
+        )?;
+        // A top-level document's top-level creation URL is its own.
+        let oac = requests_oac(&doc.headers, secure_context(&doc.url));
+        let seated = Seated {
+            top_level_site: site_of_url(
+                &Url::parse(&doc.url).expect("the zone's response URL is a URL"),
+            ),
+            record: doc.record,
+            sandbox: 0,
+        };
+        self.add_root(process, seated, oac)
     }
 
     /// `f`'s failure, naming instance `i`.
@@ -415,8 +642,8 @@ impl Session {
 
     /// Instance `i`'s inbox written, the person's stop asked, and its step sent.
     fn send_step(&mut self, i: usize) -> Result<(), EngineFailure> {
-        let me = &mut self.instances[i];
-        for d in std::mem::take(&mut me.inbox) {
+        for d in std::mem::take(&mut self.instances[i].inbox) {
+            let me = &mut self.instances[i];
             match d {
                 Delivery::Route { record, stamp, due } => {
                     me.process
@@ -454,8 +681,14 @@ impl Session {
                         .qjs_join(&html, &facts_view(&facts), arrival.as_bytes())?;
                     refuse_unless(r == 0, format!("qjs_join refused the document ({r})"))?;
                 }
+                Delivery::Owed { owed, clears } => {
+                    owed.write(&mut me.process)?;
+                    let at = me.id;
+                    self.clear(at, clears);
+                }
             }
         }
+        let me = &mut self.instances[i];
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
         // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
         // result is printed as at any end, then the park document (qjs_park_next). Named residual. Not covered:
@@ -470,7 +703,9 @@ impl Session {
     }
 
     /// The rest of instance `i`'s turn after its step answered `step`: the notices it posted judged, the
-    /// rendezvous it lists answered and the requests it is owed paid.
+    /// rendezvous it lists answered or fetched for and the requests it is owed fetched for, each line the zone
+    /// already owes an answer skipped. A stalled step that nothing answered at once rests the instance until a
+    /// delivery wakes it.
     fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         let me = &mut self.instances[i];
@@ -488,48 +723,68 @@ impl Session {
         }
         if step == ENGINE_STEP_DONE {
             self.instances[i].state = State::Done;
+            // An instance waiting on this one's answer is refused now, which it learns by listing again.
+            self.wake_stalled();
             return Ok(());
         }
         refuse_unless(
             step == ENGINE_STEP_YIELD || step == ENGINE_STEP_STALLED,
             format!("qjs_step answered {step}"),
         )?;
+        let mut answered = false;
         let asked = String::from_utf8(self.instances[i].process.qjs_host_requests()?)
             .map_err(|_| EngineFailure("the engine's host requests are not UTF-8".to_owned()))?;
         for line in asked.split('\n').filter(|l| !l.is_empty()) {
             if let Some((req, asker, op)) = operation_line(line)? {
-                self.ask_operation(i, req, asker, op)?;
+                answered |= self.ask_operation(i, req, asker, op)?;
                 continue;
             }
-            requests::answer(
+            let split = requests::split_line(line)?;
+            if self.owed_reqs.contains(&(at, split.0)) {
+                continue;
+            }
+            match requests::answer(&mut self.net, &mut self.zone, &self.reg, at, split)? {
+                Asked::Now(owed) => {
+                    owed.write(&mut self.instances[i].process)?;
+                    answered = true;
+                }
+                Asked::Fetching(id, r) => {
+                    self.owed_reqs.insert((at, split.0));
+                    self.waiting.insert(id, Then::Rendezvous { at, r });
+                }
+            }
+        }
+        let pending = String::from_utf8(self.instances[i].process.qjs_pending()?)
+            .map_err(|_| EngineFailure("the engine's pending list is not UTF-8".to_owned()))?;
+        for line in pending.split('\n').filter(|l| !l.is_empty()) {
+            let p =
+                PendingLine::parse(line).map_err(|e| EngineFailure(format!("{e}: {line:?}")))?;
+            let key = identity_key(&p);
+            if self.owed_lines.contains(&(at, key.clone())) {
+                continue;
+            }
+            match pay::pay_line(
                 &mut self.instances[i].process,
                 &mut self.net,
                 &mut self.zone,
                 &self.reg,
-                &mut self.held,
                 at,
-                line,
-            )?;
-        }
-        let me = &mut self.instances[i];
-        let pending = me.process.qjs_pending()?;
-        if pending.is_empty() && asked.is_empty() {
-            if step == ENGINE_STEP_STALLED {
-                me.state = State::Stalled;
+                p,
+            )? {
+                Paying::Now(owed) => {
+                    owed.write(&mut self.instances[i].process)?;
+                    answered = true;
+                }
+                Paying::Fetching(id, payment) => {
+                    self.owed_lines.insert((at, key.clone()));
+                    self.waiting.insert(id, Then::Pay { at, payment, key });
+                }
             }
-            return Ok(());
         }
-        let text = String::from_utf8(pending)
-            .map_err(|_| EngineFailure("the engine's pending list is not UTF-8".to_owned()))?;
-        for line in text.split('\n').filter(|l| !l.is_empty()) {
-            pay::pay_line(
-                &mut me.process,
-                &mut self.net,
-                &mut self.zone,
-                &self.reg,
-                at,
-                line,
-            )?;
+        self.settle()?;
+        let me = &mut self.instances[i];
+        if step == ENGINE_STEP_STALLED && !answered && me.inbox.is_empty() {
+            me.state = State::Stalled;
         }
         Ok(())
     }
@@ -628,6 +883,7 @@ impl Session {
                     return Ok(());
                 }
                 self.ask_operation(a, h.req, &h.asker_doc, &h.record)
+                    .map(|_| ())
             }
             Effect::WorldParked(vector) => {
                 // Written at one site, inside the park the zone asked for (qjs_request_park).
@@ -657,6 +913,16 @@ impl Session {
         clock: u64,
     ) -> Result<(), EngineFailure> {
         let what = format!("windowproxy.post -> {target}");
+        if let Some(held) = self.loading.get_mut(target) {
+            held.push(HeldPost {
+                from: self.instances[i].id,
+                record: record.to_owned(),
+                marks: marks.to_owned(),
+                sender: sender.to_owned(),
+                clock,
+            });
+            return Ok(());
+        }
         if let Some(why) = self.unmade.get(target) {
             declined(&what, why);
             return Ok(());
@@ -746,27 +1012,28 @@ impl Session {
     /// decline, which the asking flow forks into a waiting arm and a failure arm. Synchronous reads suspend the
     /// asking flow only: the performing instance answers by running a program on its own frontier, and every
     /// completion arrives through its notices.
+    /// Answers whether the zone refused the operation at once.
     fn ask_operation(
         &mut self,
         i: usize,
         req: u32,
         asker: &str,
         op: &str,
-    ) -> Result<(), EngineFailure> {
+    ) -> Result<bool, EngineFailure> {
         let from = self.instances[i].id;
         // The asking instance lists an operation every step until a peer timeline answers it; the zone already
         // holds one it handed.
         if self.operations.holds(&operations::Table::token(from, req)) {
-            return Ok(());
+            return Ok(false);
         }
         let verb = op.split('\t').next().unwrap_or(op);
         let what = format!("{verb} rendezvous {req}");
-        let refuse = |s: &mut Session, why: &str| -> Result<(), EngineFailure> {
+        let refuse = |s: &mut Session, why: &str| -> Result<bool, EngineFailure> {
             declined(&what, why);
             s.instances[i]
                 .process
                 .qjs_host_decline(req, why.as_bytes())
-                .map(|_| ())
+                .map(|_| true)
         };
         let o = match operations::parse(op) {
             Ok(o) => o,
@@ -783,6 +1050,10 @@ impl Session {
         if let Some(why) = self.unmade.get(o.target).cloned() {
             return refuse(self, &why);
         }
+        // A child whose load is out is asked once its document is seated or refused.
+        if self.loading.contains_key(o.target) {
+            return Ok(false);
+        }
         let Some(to) = self.reg.holder(o.target).filter(|&t| t != from) else {
             return refuse(self, "blocked-asker:target-unprovisioned");
         };
@@ -793,7 +1064,7 @@ impl Session {
         // An instance writing its frontier down hands back what it holds (remoteop.retracted) and takes nothing
         // new: the asking flow stays suspended on the operation, which its own park records.
         if self.instances[t].parking {
-            return Ok(());
+            return Ok(false);
         }
         let target_origin = serialized_origin(
             self.reg
@@ -847,7 +1118,7 @@ impl Session {
                 record: op.to_owned(),
             },
         );
-        Ok(())
+        Ok(false)
     }
 
     fn refuse_create(&mut self, child: &str, what: &str, reason: String) {
@@ -856,8 +1127,8 @@ impl Session {
     }
 
     /// A `navigable.create` of instance `i`: HTML §7.4.5's load of the child's address, made from the creating
-    /// document, and its document seated in a new instance of its agent cluster, referenced (a peer holds a
-    /// WindowProxy for it), its record the creator's joined with the notice's.
+    /// document, begun; its document is seated when the load ends (`provisioned`). Posts routed to the child
+    /// meanwhile are held for it, and operations on it wait.
     fn provision(&mut self, i: usize, c: Create) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         let what = format!("navigable.create {} {}", c.child, c.address);
@@ -908,15 +1179,15 @@ impl Session {
         // Named residual. Not covered: a `frame`, `object` or `embed` container, whose destination the create
         // record does not carry. Next diff: the container's destination on navigable_notice.h's create record.
         // Its absence shows as `Sec-Fetch-Dest: iframe` on a <frame>'s cross-origin load.
-        let outcome = self.zone.fetch(
+        let id = self.zone.begin(
             &mut self.net,
             FetchRequest {
                 method: method.to_owned(),
                 url: c.address.clone(),
-                destination: "iframe",
+                destination: "iframe".to_owned(),
                 mode: Mode::Navigate,
-                credentials: "include",
-                referrer: &creator.record.url,
+                credentials: "include".to_owned(),
+                referrer: creator.record.url.clone(),
                 referrer_policy: policy,
                 page_headers,
                 body,
@@ -928,10 +1199,53 @@ impl Session {
                 actor: Actor::Page,
                 unsafe_request: false,
                 use_cors_preflight: false,
-                client: Some(&creator.record),
+                client: Some(creator.record.clone()),
             },
-            Some(&creator.top_level_site),
+            Some(creator.top_level_site.clone()),
         );
+        self.loading.insert(c.child.clone(), Vec::new());
+        self.waiting.insert(
+            id,
+            Then::Provision(Box::new(Provisioning {
+                at,
+                c,
+                creator,
+                sandbox,
+                record,
+                what,
+            })),
+        );
+        Ok(())
+    }
+
+    /// The child's load ended with `outcome`: its document seated in a new instance of its agent cluster,
+    /// referenced (a peer holds a WindowProxy for it), its record the creator's joined with the notice's, or
+    /// joined to the instance already running that cluster; then the posts held for it routed.
+    fn provisioned(&mut self, p: Provisioning, outcome: Outcome) -> Result<(), EngineFailure> {
+        let child = p.c.child.clone();
+        let held = self
+            .loading
+            .remove(&child)
+            .expect("a child whose load ended was loading");
+        self.seat_child(p, outcome)?;
+        for h in held {
+            let i = self.index_of(h.from);
+            self.route(i, &h.record, &child, &h.marks, &h.sender, h.clock)?;
+        }
+        // An instance whose operation waited on the child lists it again.
+        self.wake_stalled();
+        Ok(())
+    }
+
+    fn seat_child(&mut self, p: Provisioning, outcome: Outcome) -> Result<(), EngineFailure> {
+        let Provisioning {
+            at,
+            c,
+            creator,
+            sandbox,
+            record,
+            what,
+        } = p;
         // A load that did not load still gives the navigable a document, an empty one of a new opaque origin.
         let (url, headers, bytes, loaded) = match outcome {
             Outcome::Declined(token) => {
@@ -1062,7 +1376,7 @@ impl Session {
         })?);
         self.reg.add_instance(id, cluster, origin.clone());
         self.reg.seat(id, seated);
-        let path_origin = self.instances[i]
+        let path_origin = self.instances[self.index_of(at)]
             .path_origin
             .checked_add(c.clock)
             .and_then(|p| p.checked_add(PEER_RECORD_LATENCY_WORK))

@@ -7,10 +7,11 @@
 //! and `complete` answers the response from the network's reply. Clocks are the caller's, in microseconds.
 //!
 //! Named residual. Not covered: `Range` requests (passed through), asynchronous stale-while-revalidate
-//! (validated before use, as Chromium without LOAD_SUPPORT_ASYNC_REVALIDATION), No-Vary-Search, eviction, and
-//! the store outliving the session. Next diff: the store persisted in the host's object store. Their absence
-//! shows as a send where Chrome answers from its cache: a repeated range request, a stale-while-revalidate
-//! resource sent before use, or a resource loaded again in a new session.
+//! (validated before use, as Chromium without LOAD_SUPPORT_ASYNC_REVALIDATION), No-Vary-Search, eviction, the
+//! cache lock's timeout, and the store outliving the session. Next diff: the store persisted in the host's
+//! object store. Their absence shows as a send where Chrome answers from its cache (a repeated range request, a
+//! stale-while-revalidate resource sent before use, a resource loaded in a new session), and as a request
+//! queued behind a held response staying queued where Chrome's bypasses the entry.
 
 mod date;
 mod fields;
@@ -19,7 +20,7 @@ mod freshness;
 pub use fields::Field;
 pub use freshness::{Lifetimes, Validation, current_age, lifetimes, requires_validation};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use fields::{comma_values, first, has_value, request_value, trim_lws, values};
 
@@ -158,17 +159,28 @@ pub enum Plan {
     /// The stored response answers the hop; nothing is sent.
     Stored(Response),
     /// The hop is sent with `validators` appended to its fields (If-None-Match, then If-Modified-Since, as
-    /// ConditionalizeRequest sets them), and `HttpCache::complete` answers its response.
+    /// ConditionalizeRequest sets them), and `HttpCache::complete` answers its response, or `abandon` ends it.
     Send(Transaction),
+    /// Another send is writing the key; the hop is planned again once that send completes or is abandoned.
+    Busy(Key),
 }
 
-/// A send the cache is party to.
+/// A send the cache is party to. One that writes holds its key until `complete` or `abandon` takes it back.
 #[derive(Debug)]
 pub struct Transaction {
     key: Key,
     mode: Mode,
     conditionalized: bool,
+    /// A conditionalized send's stored entry, which its 304 freshens even when an invalidation doomed it.
+    stored: Option<Box<Entry>>,
     pub validators: Vec<Field>,
+}
+
+impl Transaction {
+    /// The key this send writes, which it holds; None for a send that neither reads nor writes the store.
+    pub fn writes(&self) -> Option<&Key> {
+        (self.mode != Mode::None && !self.key.0.is_empty()).then_some(&self.key)
+    }
 }
 
 /// RFC 9110 §9.2.1 Safe Methods.
@@ -260,10 +272,17 @@ fn freshened(stored: &[Field], not_modified: &[Field]) -> Vec<Field> {
     out
 }
 
-/// One store for every partition, as Chromium keeps one HttpCache whose keys carry the partition.
+/// One store for every partition, as Chromium keeps one HttpCache whose keys carry the partition. Sends are
+/// concurrent, so a key has one writer at a time, as net::HttpCache's ActiveEntry admits one writer and queues
+/// the rest (the cache lock): a hop that would read or write a key another send is writing is answered `Busy`,
+/// and an unsafe method's invalidation while the key is written dooms the writer's entry.
 #[derive(Default)]
 pub struct HttpCache {
     entries: HashMap<Key, Entry>,
+    /// The keys a send out is writing (each held by one Transaction).
+    writing: HashSet<Key>,
+    /// The written keys an invalidation doomed while their send was out: that send's reply is not stored.
+    doomed: HashSet<Key>,
 }
 
 impl HttpCache {
@@ -273,13 +292,25 @@ impl HttpCache {
 
     /// The plan for one hop: `method`, and `request` the hop's fields as composed (Chromium's extra headers, the
     /// page's own among them), at `now`. `key` is None for a request whose partition is null, which passes
-    /// through.
-    pub fn plan(&self, key: Option<Key>, method: &str, request: &[Field], now: i64) -> Plan {
+    /// through. A plan that writes holds its key until the transaction is completed or abandoned.
+    pub fn plan(&mut self, key: Option<Key>, method: &str, request: &[Field], now: i64) -> Plan {
+        let plan = self.plan_unheld(key, method, request, now);
+        if let Plan::Send(tx) = &plan
+            && let Some(k) = tx.writes()
+        {
+            let fresh = self.writing.insert(k.clone());
+            debug_assert!(fresh, "a plan writes a key only another send does not hold");
+        }
+        plan
+    }
+
+    fn plan_unheld(&self, key: Option<Key>, method: &str, request: &[Field], now: i64) -> Plan {
         let pass = |key: Key| {
             Plan::Send(Transaction {
                 key,
                 mode: Mode::None,
                 conditionalized: false,
+                stored: None,
                 validators: Vec::new(),
             })
         };
@@ -299,11 +330,15 @@ impl HttpCache {
             | ("HEAD", LoadFlags::Normal | LoadFlags::ValidateCache, Some(_)) => Mode::ReadWrite,
             _ => Mode::None,
         };
+        if mode != Mode::None && self.writing.contains(&key) {
+            return Plan::Busy(key);
+        }
         let Some(entry) = entry.filter(|_| mode == Mode::ReadWrite) else {
             return Plan::Send(Transaction {
                 key,
                 mode,
                 conditionalized: false,
+                stored: None,
                 validators: Vec::new(),
             });
         };
@@ -354,8 +389,18 @@ impl HttpCache {
                 Mode::Write
             },
             conditionalized,
+            stored: conditionalized.then(|| Box::new(entry.clone())),
             validators,
         })
+    }
+
+    /// A send whose reply never arrived (a network error): its key is released and the store is unchanged.
+    pub fn abandon(&mut self, tx: Transaction) {
+        if let Some(k) = tx.writes() {
+            let held = self.writing.remove(k);
+            debug_assert!(held, "a writing transaction holds its key until it ends");
+            self.doomed.remove(k);
+        }
     }
 
     /// The response a sent hop is answered with, given the network's `reply` to `method` with `request` (the
@@ -372,26 +417,39 @@ impl HttpCache {
     ) -> Response {
         // Fetch §4.6: an unsafe method's non-error reply invalidates the stored responses of its target URI
         // (RFC 9111 §4.4 Invalidating Stored Responses). Chromium invalidates on POST, PUT, DELETE and PATCH
-        // only; the standard's every unsafe method is taken, no measurement stating the difference.
+        // only; the standard's every unsafe method is taken, no measurement stating the difference. A key
+        // another send is writing is doomed (HttpCache::DoomActiveEntry): that send's reply is not stored.
         if !safe_method(method) && (200..=399).contains(&reply.status) && !tx.key.0.is_empty() {
             self.entries.remove(&tx.key);
+            if self.writing.contains(&tx.key) && tx.writes().is_none() {
+                self.doomed.insert(tx.key.clone());
+            }
         }
+        let doomed = match tx.writes() {
+            Some(k) => {
+                let held = self.writing.remove(k);
+                debug_assert!(held, "a writing transaction holds its key until it ends");
+                self.doomed.remove(k)
+            }
+            None => false,
+        };
         let no_store = has_value(&reply.headers, "cache-control", "no-store");
         match tx.mode {
             Mode::None => reply,
             Mode::ReadWrite if tx.conditionalized && reply.status == 304 => {
-                let entry = self
-                    .entries
-                    .get_mut(&tx.key)
-                    .expect("a conditionalized send's stored response is in the store until its reply arrives");
+                let mut entry = *tx
+                    .stored
+                    .expect("a conditionalized send carries the stored entry it validates");
                 entry.response.headers = freshened(&entry.response.headers, &reply.headers);
                 entry.request_time = request_time;
                 entry.response_time = response_time;
                 entry.vary = vary_of(request, &entry.response.headers);
                 let mut r = entry.response.clone();
                 // UpdateAndReportCacheability over the freshened fields.
-                if has_value(&r.headers, "cache-control", "no-store") {
+                if has_value(&r.headers, "cache-control", "no-store") || doomed {
                     self.entries.remove(&tx.key);
+                } else {
+                    self.entries.insert(tx.key, entry);
                 }
                 if method == "HEAD" {
                     r.body.clear();
@@ -399,7 +457,7 @@ impl HttpCache {
                 r
             }
             // A HEAD's full reply replaces nothing: the stored response it would have read is discarded.
-            Mode::ReadWrite | Mode::Write if method == "HEAD" || no_store => {
+            Mode::ReadWrite | Mode::Write if method == "HEAD" || no_store || doomed => {
                 self.entries.remove(&tx.key);
                 reply
             }

@@ -1,9 +1,10 @@
 //! Answering what the engine asks the zone by rendezvous (qjs_host_requests): each `id<TAB>asker<TAB>op` line is
 //! read as untrusted input, judged against the zone's record of its asking document in the asking instance, and
-//! answered with qjs_host_reply or refused with qjs_host_decline in the zone's own words. The line is answered in
-//! the step it was listed in, so the next listing does not name it again. A cross-agent operation
-//! (`windowproxy.*`, `object.*`) is routed by the session to the instance holding its target (session.rs's
-//! ask_operation) and never reaches this file.
+//! answered with qjs_host_reply or refused with qjs_host_decline in the zone's own words. A line the zone
+//! refuses is answered at once; one it fetches for is answered when the fetch ends (`answered`), written into
+//! the instance before its next step, and the session does not judge it again while it is owed. A cross-agent
+//! operation (`windowproxy.*`, `object.*`) is routed by the session to the instance holding its target
+//! (session.rs's ask_operation) and never reaches this file.
 
 use std::collections::BTreeMap;
 
@@ -15,13 +16,109 @@ use url::Url;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::NetProcess;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach};
-use apiclient_zone::pending::forbidden_request_header;
+use apiclient_zone::pending::{PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use apiclient_zone::xhr_send::XhrSend;
 
-use crate::fetch::{FetchRequest, Outcome, ZoneFetch, isomorphic, origin_of_url};
+use crate::fetch::{FetchId, FetchRequest, Outcome, ZoneFetch, isomorphic, origin_of_url};
 use crate::pay::{reach_word, referrer_of};
 use crate::registry::{InstanceId, Registry, Seated, serialized_origin};
+
+/// An answer the zone owes an instance, written before its next step: a rendezvous's reply, answer or refusal
+/// (qjs_host_reply, qjs_host_answer, qjs_host_decline), or a pending request's reply or refusal (qjs_provide,
+/// qjs_decline).
+pub enum Owed {
+    HostReply {
+        req: u32,
+        how: &'static str,
+        reach: &'static [u8],
+        meta: String,
+        body: Option<Vec<u8>>,
+    },
+    HostAnswer {
+        req: u32,
+        answer: String,
+    },
+    HostDecline {
+        req: u32,
+        reason: String,
+    },
+    Provide {
+        line: Box<PendingLine>,
+        how: &'static str,
+        reach: &'static [u8],
+        record: String,
+        body: Option<Vec<u8>>,
+    },
+    Decline {
+        line: String,
+        reason: String,
+    },
+}
+
+impl Owed {
+    /// Writes the answer into `inst`, whose step is not out. A refusal nobody holds is the asking flow having
+    /// gone, which the engine allows.
+    pub fn write(self, inst: &mut EngineProcess) -> Result<(), EngineFailure> {
+        match self {
+            Owed::HostReply {
+                req,
+                how,
+                reach,
+                meta,
+                body,
+            } => inst.qjs_host_reply(req, how.as_bytes(), reach, meta.as_bytes(), body.as_deref()),
+            Owed::HostAnswer { req, answer } => {
+                inst.qjs_host_answer(req, answer.as_bytes(), 0, None)
+            }
+            Owed::HostDecline { req, reason } => {
+                inst.qjs_host_decline(req, reason.as_bytes()).map(|_| ())
+            }
+            Owed::Provide {
+                line,
+                how,
+                reach,
+                record,
+                body,
+            } => inst.qjs_provide(
+                &crate::pay::identity(&line),
+                how.as_bytes(),
+                reach,
+                record.as_bytes(),
+                body.as_deref(),
+            ),
+            Owed::Decline { line, reason } => inst.qjs_decline(line.as_bytes(), reason.as_bytes()),
+        }
+    }
+}
+
+/// What judging one rendezvous came to: refused at once, or a fetch the zone began, which `answered` turns
+/// into the rendezvous's answer.
+pub enum Asked {
+    Now(Owed),
+    Fetching(FetchId, Rendezvous),
+}
+
+/// A rendezvous the zone is fetching for: its id, and what its answer is made of.
+pub struct Rendezvous {
+    req: u32,
+    reach: &'static [u8],
+    url: String,
+    kind: Kind,
+}
+
+impl Rendezvous {
+    pub fn req(&self) -> u32 {
+        self.req
+    }
+}
+
+enum Kind {
+    /// HTML §7.4.5's document fetch; its response is held for the instance that builds its Document.
+    Document,
+    /// XHR §3.5.6 The send() method's fetch.
+    Xhr,
+}
 
 /// A document response the zone fetched for one instance's §7.4.5 load and holds until that instance builds its
 /// Document (`navigable.committed`) or a provisioning record names its token.
@@ -151,21 +248,16 @@ fn say(req: u32, op: &str, url: &str, verdict: &str, detail: &str) {
     );
 }
 
-/// Refuses rendezvous `req`; a refusal nobody holds is the asking flow having gone, which the engine allows.
-fn decline(inst: &mut EngineProcess, req: u32, reason: &str) -> Result<(), EngineFailure> {
-    inst.qjs_host_decline(req, reason.as_bytes()).map(|_| ())
+fn decline(req: u32, reason: &str) -> Owed {
+    Owed::HostDecline {
+        req,
+        reason: reason.to_owned(),
+    }
 }
 
-/// One qjs_host_requests line of instance `at`, answered; an Err is a line outside the engine's grammar.
-pub fn answer(
-    inst: &mut EngineProcess,
-    net: &mut NetProcess,
-    zone: &mut ZoneFetch,
-    reg: &Registry,
-    held: &mut Held,
-    at: InstanceId,
-    line: &str,
-) -> Result<(), EngineFailure> {
+/// A qjs_host_requests line split as its rendezvous id, asking document and op; an Err is a line outside the
+/// engine's grammar.
+pub fn split_line(line: &str) -> Result<(u32, &str, &str), EngineFailure> {
     let mut f = line.splitn(3, '\t');
     let (Some(id), Some(asker), Some(op)) = (f.next(), f.next(), f.next()) else {
         return Err(EngineFailure(format!(
@@ -177,17 +269,29 @@ pub fn answer(
         .ok()
         .filter(|&r| r != 0)
         .ok_or_else(|| EngineFailure(format!("a host request names the id `{id}`")))?;
+    Ok((req, asker, op))
+}
+
+/// Rendezvous `req` of instance `at`'s document `asker`, `op` its request, judged; an Err is a record outside
+/// the engine's grammar.
+pub fn answer(
+    net: &mut NetProcess,
+    zone: &mut ZoneFetch,
+    reg: &Registry,
+    at: InstanceId,
+    (req, asker, op): (u32, &str, &str),
+) -> Result<Asked, EngineFailure> {
     let verb = op.split('\t').next().unwrap_or(op);
     // A rendezvous speaks as its asking document, which must be one this zone seated in the asking instance or
     // one minted from it.
     let Some(seated) = reg.asker(at, asker) else {
         let token = "blocked-asker:asker-unprovisioned";
         say(req, verb, "", "declined", token);
-        return decline(inst, req, token);
+        return Ok(Asked::Now(decline(req, token)));
     };
     if let Some(record) = op.strip_prefix("xhr.send\t") {
-        let x = XhrSend::parse(record).map_err(|e| EngineFailure(format!("{e}: {line:?}")))?;
-        return answer_xhr_send(inst, net, zone, seated, req, x);
+        let x = XhrSend::parse(record).map_err(|e| EngineFailure(format!("{e}: {op:?}")))?;
+        return answer_xhr_send(net, zone, seated, req, x);
     }
     let Some(args) = op.strip_prefix("document.fetch\t") else {
         apiclient_check::dfail!(&format!(
@@ -195,10 +299,10 @@ pub fn answer(
         ));
         let token = format!("`{verb}` is an operation this zone does not carry");
         say(req, verb, "", "declined", &token);
-        return decline(inst, req, &token);
+        return Ok(Asked::Now(decline(req, &token)));
     };
     let d = parse_document_fetch(args)
-        .map_err(|e| EngineFailure(format!("a document.fetch request states {e}: {line:?}")))?;
+        .map_err(|e| EngineFailure(format!("a document.fetch request states {e}: {op:?}")))?;
     let doc = &seated.record;
     let reach = reach_word(doc.record.reach);
     // HTML §7.4.2.2 Beginning navigation's request: mode `navigate`, credentials `include`, its referrer the
@@ -218,15 +322,15 @@ pub fn answer(
         ),
     };
     let top_level = (d.destination != "document").then(|| seated.top_level_site.clone());
-    let outcome = zone.fetch(
+    let id = zone.begin(
         net,
         FetchRequest {
             method: method.to_owned(),
             url: d.url.to_owned(),
-            destination: d.destination,
+            destination: d.destination.to_owned(),
             mode: Mode::Navigate,
-            credentials: "include",
-            referrer: &doc.url,
+            credentials: "include".to_owned(),
+            referrer: doc.url.clone(),
             referrer_policy: d.referrer_policy,
             page_headers,
             body,
@@ -238,55 +342,88 @@ pub fn answer(
             actor: Actor::Page,
             unsafe_request: false,
             use_cors_preflight: false,
-            client: Some(doc),
+            client: Some(doc.clone()),
         },
-        top_level.as_deref(),
+        top_level,
     );
+    Ok(Asked::Fetching(
+        id,
+        Rendezvous {
+            req,
+            reach,
+            url: d.url.to_owned(),
+            kind: Kind::Document,
+        },
+    ))
+}
+
+/// The answer the fetch for rendezvous `r` of instance `at` ended with.
+pub fn answered(
+    r: Rendezvous,
+    outcome: Outcome,
+    reg: &Registry,
+    held: &mut Held,
+    at: InstanceId,
+) -> Owed {
+    let verb = match r.kind {
+        Kind::Document => "document.fetch",
+        Kind::Xhr => "xhr.send",
+    };
+    let (req, reach, url) = (r.req, r.reach, r.url.as_str());
     let response = match outcome {
         Outcome::Declined(token) => {
-            say(req, verb, d.url, "declined", &token);
-            return decline(inst, req, &token);
+            say(req, verb, url, "declined", &token);
+            return decline(req, &token);
         }
-        // A record with no body is the network error, which the engine delivers as §7.4.5's `null` and which
-        // leaves no response to hold.
+        // A record with no body is the network error, which the engine delivers as §7.4.5's `null` (or XHR
+        // §3.5.6's handle errors) and which leaves no response to hold.
         Outcome::NetworkError { how, why } => {
-            say(req, verb, d.url, "network-error", &why);
-            let meta = serde_json::json!({"status": 0, "statusText": "", "headers": [], "urlList": [d.url]});
-            return inst.qjs_host_reply(
+            say(req, verb, url, "network-error", &why);
+            let meta =
+                serde_json::json!({"status": 0, "statusText": "", "headers": [], "urlList": [url]});
+            return Owed::HostReply {
                 req,
-                how.as_bytes(),
+                how,
                 reach,
-                meta.to_string().as_bytes(),
-                None,
-            );
+                meta: meta.to_string(),
+                body: None,
+            };
         }
-        Outcome::Response(r) => {
-            say(
-                req,
-                verb,
-                d.url,
-                "response",
-                &format!(
-                    "{} {} {}B {}",
-                    r.status,
-                    r.computed_type,
-                    r.body.len(),
-                    r.how
-                ),
-            );
-            HeldResponse {
-                instance: at,
-                address: d.url.to_owned(),
-                url: r
-                    .url_list
-                    .last()
-                    .expect("a response's URL list is never empty")
-                    .clone(),
-                record: r.record_json(),
-                how: r.how,
-                body: r.body,
-            }
-        }
+        Outcome::Response(r) => r,
+    };
+    say(
+        req,
+        verb,
+        url,
+        "response",
+        &format!(
+            "{} {} {}B {}",
+            response.status,
+            response.computed_type,
+            response.body.len(),
+            response.how
+        ),
+    );
+    if let Kind::Xhr = r.kind {
+        return Owed::HostReply {
+            req,
+            how: response.how,
+            reach,
+            meta: response.record_json(),
+            body: Some(response.body),
+        };
+    }
+    let response = HeldResponse {
+        instance: at,
+        address: url.to_owned(),
+        url: response
+            .url_list
+            .last()
+            .expect("a response's URL list is never empty")
+            .clone(),
+        record: response.record_json(),
+        how: response.how,
+        body: response.body,
     };
     // HTML §7.4.5 determines the Document's origin over the response URL. A response of another origin never
     // reaches the asking instance, which is origin-keyed (navigable.c's child_in_this_agent): it learns the
@@ -305,7 +442,7 @@ pub fn answer(
         // An answer and not a reply: it is no response, so the engine records nothing under the request.
         let answer =
             serde_json::json!({"peer": serialized_origin(&dest), "held": token}).to_string();
-        return inst.qjs_host_answer(req, answer.as_bytes(), 0, None);
+        return Owed::HostAnswer { req, answer };
     }
     // The response record with the bytes beside it, `held` naming the zone's copy. Fetch §4.7 stored the
     // response's Set-Cookie fields in the zone's own store, which the engine's jar does not read yet (fetch.rs's
@@ -314,13 +451,13 @@ pub fn answer(
         serde_json::from_str(&record).expect("record_json writes JSON");
     meta["setCookies"] = serde_json::json!([]);
     meta["held"] = serde_json::Value::String(token);
-    inst.qjs_host_reply(
+    Owed::HostReply {
         req,
-        how.as_bytes(),
+        how,
         reach,
-        meta.to_string().as_bytes(),
-        Some(&body),
-    )
+        meta: meta.to_string(),
+        body: Some(body),
+    }
 }
 
 /// XHR §3.5.6 The send() method's fetch of step 6's request `x`, made from `seated`'s document: the
@@ -330,14 +467,12 @@ pub fn answer(
 /// send is the same rendezvous, and only the asking flow waits on its answer (solver/engine.h's
 /// engine_host_request).
 fn answer_xhr_send(
-    inst: &mut EngineProcess,
     net: &mut NetProcess,
     zone: &mut ZoneFetch,
     seated: &Seated,
     req: u32,
     x: XhrSend,
-) -> Result<(), EngineFailure> {
-    const VERB: &str = "xhr.send";
+) -> Result<Asked, EngineFailure> {
     if let Some(h) = x
         .content
         .headers
@@ -369,15 +504,15 @@ fn answer_xhr_send(
             .expect("XhrSend::parse admits only referrer policies")
     };
     let referrer = referrer_of(&x.referrer, doc);
-    let outcome = zone.fetch(
+    let id = zone.begin(
         net,
         FetchRequest {
             method: x.method.clone(),
             url: url.clone(),
-            destination: "",
+            destination: String::new(),
             mode: Mode::Cors,
-            credentials: x.credentials,
-            referrer: &referrer,
+            credentials: x.credentials.to_owned(),
+            referrer,
             referrer_policy: policy,
             page_headers: x.content.headers,
             body: x.content.body,
@@ -389,50 +524,19 @@ fn answer_xhr_send(
             actor: Actor::Page,
             unsafe_request: true,
             use_cors_preflight: x.use_cors_preflight,
-            client: Some(doc),
+            client: Some(doc.clone()),
         },
-        Some(&seated.top_level_site),
+        Some(seated.top_level_site.clone()),
     );
-    match outcome {
-        Outcome::Declined(token) => {
-            say(req, VERB, &url, "declined", &token);
-            decline(inst, req, &token)
-        }
-        Outcome::NetworkError { how, why } => {
-            say(req, VERB, &url, "network-error", &why);
-            let meta =
-                serde_json::json!({"status": 0, "statusText": "", "headers": [], "urlList": [url]});
-            inst.qjs_host_reply(
-                req,
-                how.as_bytes(),
-                reach,
-                meta.to_string().as_bytes(),
-                None,
-            )
-        }
-        Outcome::Response(r) => {
-            say(
-                req,
-                VERB,
-                &url,
-                "response",
-                &format!(
-                    "{} {} {}B {}",
-                    r.status,
-                    r.computed_type,
-                    r.body.len(),
-                    r.how
-                ),
-            );
-            inst.qjs_host_reply(
-                req,
-                r.how.as_bytes(),
-                reach,
-                r.record_json().as_bytes(),
-                Some(&r.body),
-            )
-        }
-    }
+    Ok(Asked::Fetching(
+        id,
+        Rendezvous {
+            req,
+            reach,
+            url,
+            kind: Kind::Xhr,
+        },
+    ))
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 //! `Set-Cookie`, and §4.8 CORS-preflight fetch with §4.9's cache, over HTTP(S) only. Each observed act (the
 //! person's load, the page's unforced run) is fetched; a forced world's request identical to an observed one is
 //! answered from that answer's record; a replay never reaches the zone (solver/engine.c's reply_trail_recorded).
+
 //!
 //! Named residual. Not covered: §4.3 Scheme fetch for non-HTTP(S) schemes, §2.10's opaque-response blocking
 //! beyond the MIME-type and nosniff checks, the cache mode and a `fetch()`'s use-CORS-preflight flag (the
@@ -14,6 +15,7 @@
 //! run's record, a `fetch(u, {cache: "no-store"})` answered from the HTTP cache, a `fetch()` with a
 //! ReadableStream body sent unpreflighted, and `statusText` empty on an HTTP/1.1 reply.
 
+use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use url::Url;
@@ -21,20 +23,20 @@ use url::Url;
 use apiclient_check::dfail;
 use apiclient_net::{Header, NetProcess, Protocol, Reply, Request, SendError};
 use apiclient_zone::chrome_request::{
-    Composition, PreflightComposition, compose, compose_preflight,
+    Composed, Composition, PreflightComposition, compose, compose_preflight,
 };
 use apiclient_zone::cors::{
     cors_check, has_unsafe_request_header, safelisted_method, unsafe_request_header_names,
 };
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
-    Actor, Admission, Body, Bytes, DocRecord, Driven, Facts, Pinned, Reach, Zone, signal_name,
-    signal_value_name,
+    Actor, Admission, Body, Bytes, Decision, DocRecord, Driven, Facts, Pinned, Reach, Zone,
+    signal_name, signal_value_name,
 };
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
 use fetch_metadata::{Mode, Origin};
-use http_cache::{Field, HttpCache, Key, Plan};
+use http_cache::{Field, HttpCache, Key, Plan, Transaction};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
 #[derive(Clone, Debug)]
@@ -65,15 +67,15 @@ impl Tainting {
 
 /// One request, every fact the zone judges and composes it from. `client` is the zone's record of the
 /// document it is made from, None for a navigation a person typed.
-pub struct FetchRequest<'a> {
+pub struct FetchRequest {
     pub method: String,
     pub url: String,
-    pub destination: &'a str,
+    pub destination: String,
     pub mode: Mode,
     /// `omit`, `same-origin` or `include`.
-    pub credentials: &'a str,
+    pub credentials: String,
     /// Fetch §2.2.5: `no-referrer` or a URL.
-    pub referrer: &'a str,
+    pub referrer: String,
     pub referrer_policy: ReferrerPolicy,
     pub page_headers: Vec<(Vec<u8>, Vec<u8>, Bytes)>,
     pub body: Option<Vec<u8>>,
@@ -87,7 +89,7 @@ pub struct FetchRequest<'a> {
     pub unsafe_request: bool,
     /// Fetch §2.2.5's use-CORS-preflight flag: XHR §3.5.6 step 6 sets it when the upload listener is true.
     pub use_cors_preflight: bool,
-    pub client: Option<&'a DocumentRecord>,
+    pub client: Option<DocumentRecord>,
 }
 
 /// A reply the engine reads: the final response, its URL list, its filtered type and computed MIME type.
@@ -257,65 +259,29 @@ impl Answer {
     }
 }
 
-/// HTTP-network fetch's send of `request` in `partition`, printed as one `@SEND` line, or the network error its
-/// failure answers.
-fn send(
-    net: &mut NetProcess,
-    partition: &str,
-    request: &Request,
-    hop: usize,
-) -> Result<Reply, Stop> {
-    let listed: Vec<String> = request
-        .headers
-        .iter()
-        .map(|h| format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value)))
-        .collect();
-    eprintln!(
-        "[host] @SEND {}",
-        serde_json::json!({"method": request.method, "url": request.url, "hop": hop,
-                           "weight": request.priority_weight, "headers": listed})
-    );
-    net.send(partition, request).map_err(|e| match e {
-        SendError::Refused(why) => Stop::NetworkError {
-            how: "answered-locally",
-            why,
-        },
-        SendError::Network(why) => Stop::NetworkError {
-            how: "unknown",
-            why,
-        },
-    })
-}
-
-/// One hop's exchange: the act as composed, whether it is the observed world's, the egress decision's refusal,
-/// the HTTP cache key and the network partition it is sent in.
-struct Exchange<'a> {
+/// One exchange of a hop: the act as composed, whether it is the observed world's, the egress decision's
+/// refusal, the HTTP cache key and the network partition it is sent in.
+struct Exchange {
     request: Request,
     observed: bool,
     refusal: Option<String>,
     key: Option<Key>,
-    partition: &'a str,
+    partition: String,
     hop: usize,
 }
 
-/// A CORS-preflight fetch's inputs: the preflight's own egress facts and composition, the URL it is sent to, its
-/// cache key and partition, and the actual request's preflight-cache match and what it asks.
-struct PreflightFacts<'a> {
-    facts: Facts<'a>,
-    composition: PreflightComposition<'a>,
-    wire: &'a Url,
-    key: Option<Key>,
-    partition: &'a str,
-    matched: &'a Matched<'a>,
-    asked: &'a Asked<'a>,
-    hop: usize,
+/// Which request of a hop an exchange carries: Fetch §4.8's CORS-preflight request, or the actual request.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Leg {
+    Preflight,
+    Actual,
 }
 
 /// The HTTP cache key of a request from `r` for `wire` in `partition` (net::HttpCache::GenerateCacheKey's
 /// inputs), or None where Fetch §2.7 makes its network partition key transient: an opaque request origin, which
 /// Chromium keys no cache entry by.
 fn cache_key(
-    r: &FetchRequest<'_>,
+    r: &FetchRequest,
     request_origin: &Origin,
     wire: &Url,
     partition: &str,
@@ -327,9 +293,10 @@ fn cache_key(
     // HttpUtil::SpecForRequest: no credentials in the key's URL.
     let _ = u.set_username("");
     let _ = u.set_password(None);
-    let subframe = matches!(r.destination, "iframe" | "frame");
+    let subframe = matches!(r.destination.as_str(), "iframe" | "frame");
     let client_site = r
         .client
+        .as_ref()
         .map(|c| site_of_url(&Url::parse(&c.url).expect("the zone's record holds a parsed URL")));
     let frame_site = match &client_site {
         Some(s) if !subframe => s.clone(),
@@ -360,8 +327,135 @@ fn now_micros() -> i64 {
     i64::try_from(us).expect("microseconds since the epoch fit i64")
 }
 
-/// The zone's state one top-level session holds: the egress table, the cookie store, the HTTP cache and the
-/// network partition.
+/// The egress decision's refusal of a hop's act, in solver/pending_index.h's PEND_DECLINE_RULES vocabulary.
+fn refusal_token(d: &Decision, hop: usize) -> Option<String> {
+    match d.admitted {
+        Admission::Refused(s) => Some(format!(
+            "blocked-signal{}:{}={}",
+            if hop > 0 { "-redirect" } else { "" },
+            signal_name(s),
+            signal_value_name(s, d.vector[s as usize])
+        )),
+        Admission::Default(..) | Admission::Widened(_) => None,
+    }
+}
+
+/// One fetch the zone is making, named by the id `ZoneFetch::begin` answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FetchId(u64);
+
+/// One hop's facts, computed at its start (Fetch §4.1 Main fetch's steps, which §4.5 HTTP-redirect fetch's
+/// recursive main fetch asks again) and held while its preflight or its actual request is out.
+struct Hop {
+    index: usize,
+    current: Url,
+    /// The URL sent: the current URL without its fragment.
+    wire: Url,
+    partition: String,
+    pairs: Vec<(Vec<u8>, Vec<u8>)>,
+    include_credentials: bool,
+    serialized_origin: String,
+    origin_header: Option<String>,
+    referer: Option<String>,
+    fetch_metadata: Vec<(&'static str, String)>,
+    cookie: Option<Vec<u8>>,
+    same_site: bool,
+    top_level_navigation: bool,
+    body_length: Option<usize>,
+    observed: bool,
+    refusal: Option<String>,
+    key: Option<Key>,
+    /// The preflight's observed-world grade, where §4.4 asks one.
+    preflight_observed: Option<bool>,
+}
+
+/// A fetch being made: Fetch §2 Infrastructure's fetch params for one request, its request's state as the algorithm
+/// mutates it across hops, and the hop that is out.
+struct Fetch {
+    r: FetchRequest,
+    top_level: Option<String>,
+    request_origin: Origin,
+    doc: DocRecord,
+    navigation: bool,
+    url_list: Vec<Url>,
+    method: String,
+    body: Option<Vec<u8>>,
+    body_class: Body,
+    page: Vec<(Vec<u8>, Vec<u8>, Bytes)>,
+    policy: ReferrerPolicy,
+    tainting: Tainting,
+    /// `sent` once a hop of it left for another party, `answered-locally` while every hop was answered from
+    /// the HTTP cache or an observed answer's record.
+    how: &'static str,
+    hop: Option<Hop>,
+}
+
+impl Fetch {
+    fn hop(&self) -> &Hop {
+        self.hop
+            .as_ref()
+            .expect("a fetch whose exchange is out holds its hop")
+    }
+
+    /// The actual request's fields (Fetch §4.6 HTTP-network-or-cache fetch over Chrome's composition), with the
+    /// HTTP cache's `validators` where its transaction adds them.
+    fn actual_fields(&self, validators: &[Field]) -> Vec<Header> {
+        self.composed(validators)
+            .headers
+            .into_iter()
+            .map(|(name, value)| Header { name, value })
+            .collect()
+    }
+
+    fn composed(&self, validators: &[Field]) -> Composed {
+        let h = self.hop();
+        compose(&Composition {
+            url: h.current.as_str(),
+            destination: &self.r.destination,
+            navigation: self.navigation,
+            page_headers: &h.pairs,
+            body_length: h.body_length,
+            origin: h.origin_header.as_deref(),
+            fetch_metadata: &h.fetch_metadata,
+            referer: h.referer.as_deref(),
+            cookie: h.cookie.as_deref(),
+            validators,
+        })
+    }
+}
+
+/// An observed send's HTTP cache transaction, with the fields it planned over and when it was sent.
+struct Cached {
+    tx: Transaction,
+    fields: Vec<Field>,
+    request_time: i64,
+}
+
+/// One send the network process has out, and the exchange it answers.
+struct Out {
+    fetch: FetchId,
+    leg: Leg,
+    x: Exchange,
+    cached: Option<Cached>,
+}
+
+/// An exchange waiting to start: on a key another observed send is writing (the HTTP cache's lock), or on an
+/// identical observed send whose answer it is to be answered from.
+struct Parked {
+    fetch: FetchId,
+    leg: Leg,
+    x: Exchange,
+}
+
+/// The next step a hop's answer leads to.
+enum Next {
+    Hop,
+    Done(Outcome),
+}
+
+/// The zone's state one top-level session holds: the egress table, the cookie store, the HTTP cache, the
+/// CORS-preflight cache, and every fetch being made, each a machine its sends' answers advance, so no reply
+/// holds another fetch, an engine instance or the person's world.
 pub struct ZoneFetch {
     pub policy: Zone,
     pub jar: Jar,
@@ -370,6 +464,16 @@ pub struct ZoneFetch {
     preflights: PreflightCache,
     /// Every request the observed world made, as composed, with the answer it was given.
     observed: Vec<(Request, Answer)>,
+    next: u64,
+    fetches: BTreeMap<FetchId, Fetch>,
+    /// The sends out, by the network process's id.
+    sends: HashMap<u64, Out>,
+    /// Exchanges waiting on a key another observed send is writing.
+    by_key: HashMap<Key, Vec<Parked>>,
+    /// Forced exchanges waiting on an identical observed send that is out.
+    behind_observed: Vec<Parked>,
+    /// Fetches that ended since `take_finished`.
+    finished: Vec<(FetchId, Outcome)>,
 }
 
 impl ZoneFetch {
@@ -383,6 +487,12 @@ impl ZoneFetch {
             cache: HttpCache::new(),
             preflights: PreflightCache::new(),
             observed: Vec::new(),
+            next: 1,
+            fetches: BTreeMap::new(),
+            sends: HashMap::new(),
+            by_key: HashMap::new(),
+            behind_observed: Vec::new(),
+            finished: Vec::new(),
         }
     }
 
@@ -405,55 +515,104 @@ impl ZoneFetch {
         serde_json::Value::Array(pairs).to_string()
     }
 
-    /// One hop answered: a forced world's request identical to one the observed world had answered, from that
-    /// answer's record (the newest where the observed world asked it more than once); the observed world's own act
-    /// by Fetch §4.6 HTTP-network-or-cache fetch, `validated` composing its fields with the HTTP cache's
-    /// validators, and recorded; a widened forced send by the network alone, the observed world's cache neither
-    /// read nor written. Answers the hop's answer and the network's reply where one was sent.
-    fn exchange(
+    /// Fetch §4 Fetching: begins fetching `r` in the network partition of the top-level site `top_level` (None
+    /// while a typed navigation has not settled one, when each hop's own site is its top-level site) and
+    /// answers its id at once; its outcome is one of `take_finished`'s, after this call or after the answer
+    /// (`on_answer`) of a send it waits on.
+    pub fn begin(
         &mut self,
         net: &mut NetProcess,
-        x: Exchange<'_>,
-        validated: &dyn Fn(&[Field]) -> Vec<Header>,
-    ) -> Result<(Answer, Option<Reply>), Stop> {
-        let recorded = if x.observed {
-            None
-        } else {
-            self.observed
-                .iter()
-                .rev()
-                .find(|(key, _)| *key == x.request)
-                .map(|(_, a)| a.clone())
+        r: FetchRequest,
+        top_level: Option<String>,
+    ) -> FetchId {
+        let id = FetchId(self.next);
+        self.next += 1;
+        let Ok(first) = Url::parse(&r.url) else {
+            let why = format!("the request URL {:?} does not parse", r.url);
+            self.finished.push((
+                id,
+                Outcome::NetworkError {
+                    how: "answered-locally",
+                    why,
+                },
+            ));
+            return id;
         };
-        match (x.observed, recorded, x.refusal) {
-            (_, Some(a), _) => Ok((a, None)),
-            (_, None, Some(token)) => Err(Stop::Declined(token)),
-            (true, None, None) => {
-                let fields: Vec<Field> = x
-                    .request
-                    .headers
-                    .iter()
-                    .map(|h| (h.name.clone(), h.value.clone()))
-                    .collect();
-                let method = x.request.method.clone();
-                let answer = match self.cache.plan(x.key, &method, &fields, now_micros()) {
-                    Plan::Stored(stored) => (Answer::of(stored), None),
-                    Plan::Send(tx) => {
-                        let sent = if tx.validators.is_empty() {
-                            x.request.clone()
-                        } else {
-                            Request {
-                                headers: validated(&tx.validators),
-                                ..x.request.clone()
-                            }
-                        };
-                        let request_time = now_micros();
-                        let reply = send(net, x.partition, &sent, x.hop)?;
+        if !matches!(first.scheme(), "http" | "https") {
+            dfail!(&format!(
+                "a request to a `{}:` URL reached the zone, which has no Fetch §4.3 scheme fetch for it; build that \
+                 scheme's fetch",
+                first.scheme()
+            ));
+            let why = format!("no scheme fetch for {}:", first.scheme());
+            self.finished.push((
+                id,
+                Outcome::NetworkError {
+                    how: "answered-locally",
+                    why,
+                },
+            ));
+            return id;
+        }
+        let navigation = matches!(
+            r.destination.as_str(),
+            "document" | "embed" | "frame" | "iframe" | "object"
+        );
+        let request_origin = r
+            .client
+            .as_ref()
+            .map_or(Origin::Opaque(0), |c| c.origin.clone());
+        let doc = r.client.as_ref().map_or(
+            DocRecord {
+                reach: Reach::Observed,
+                driven: false,
+                pinned: false,
+            },
+            |c| c.record,
+        );
+        let f = Fetch {
+            top_level,
+            request_origin,
+            doc,
+            navigation,
+            url_list: vec![first],
+            method: r.method.clone(),
+            body: r.body.clone(),
+            body_class: r.body_class,
+            page: r.page_headers.clone(),
+            policy: r.referrer_policy,
+            tainting: Tainting::Basic,
+            how: "answered-locally",
+            hop: None,
+            r,
+        };
+        self.fetches.insert(id, f);
+        self.hop(net, id);
+        id
+    }
+
+    /// The fetches that ended since the last call, each with its outcome, in the order they ended.
+    pub fn take_finished(&mut self) -> Vec<(FetchId, Outcome)> {
+        std::mem::take(&mut self.finished)
+    }
+
+    /// The network process's answer to its send `send` (apiclient_net's `take`), which advances the fetch that
+    /// sent it and every exchange waiting on it.
+    pub fn on_answer(&mut self, net: &mut NetProcess, send: u64, answer: apiclient_net::Answer) {
+        let out = self
+            .sends
+            .remove(&send)
+            .expect("the network process answers only a send this zone has out");
+        match answer {
+            Ok(reply) => {
+                let a = match out.cached {
+                    Some(c) => {
+                        let key = c.tx.writes().cloned();
                         let response = self.cache.complete(
-                            tx,
-                            &method,
-                            &fields,
-                            request_time,
+                            c.tx,
+                            &out.x.request.method,
+                            &c.fields,
+                            c.request_time,
                             now_micros(),
                             http_cache::Response {
                                 status: reply.status,
@@ -466,90 +625,531 @@ impl ZoneFetch {
                                 body: reply.body.clone(),
                             },
                         );
-                        (Answer::of(response), Some(reply))
+                        let a = Answer::of(response);
+                        self.observed.push((out.x.request.clone(), a.clone()));
+                        self.release(net, key);
+                        a
+                    }
+                    None => Answer::of_reply(&reply),
+                };
+                if out.x.observed {
+                    self.release_behind(net, &out.x.request);
+                }
+                self.answered(net, out.fetch, out.leg, Ok((a, Some(reply))));
+            }
+            Err(e) => self.failed(net, out.fetch, out.leg, out.x, out.cached, e),
+        }
+    }
+
+    /// A send that produced no reply: its cache transaction abandoned, the exchanges waiting on it started
+    /// again, and its fetch ended with Fetch's network error, with whether the request left.
+    fn failed(
+        &mut self,
+        net: &mut NetProcess,
+        id: FetchId,
+        leg: Leg,
+        x: Exchange,
+        cached: Option<Cached>,
+        e: SendError,
+    ) {
+        if let Some(c) = cached {
+            let key = c.tx.writes().cloned();
+            self.cache.abandon(c.tx);
+            self.release(net, key);
+        }
+        if x.observed {
+            self.release_behind(net, &x.request);
+        }
+        let stop = match e {
+            SendError::Refused(why) => Stop::NetworkError {
+                how: "answered-locally",
+                why,
+            },
+            SendError::Network(why) => Stop::NetworkError {
+                how: "unknown",
+                why,
+            },
+        };
+        self.answered(net, id, leg, Err(stop));
+    }
+
+    /// The exchanges waiting on the cache key `key`, started again now its writer ended.
+    fn release(&mut self, net: &mut NetProcess, key: Option<Key>) {
+        let Some(waiting) = key.and_then(|k| self.by_key.remove(&k)) else {
+            return;
+        };
+        for p in waiting {
+            self.start(net, p.fetch, p.leg, p.x);
+        }
+    }
+
+    /// The forced exchanges identical to the observed `request`, started again now it was answered or failed.
+    fn release_behind(&mut self, net: &mut NetProcess, request: &Request) {
+        let (now, later): (Vec<Parked>, Vec<Parked>) = std::mem::take(&mut self.behind_observed)
+            .into_iter()
+            .partition(|p| p.x.request == *request);
+        self.behind_observed = later;
+        for p in now {
+            self.start(net, p.fetch, p.leg, p.x);
+        }
+    }
+
+    /// One exchange started: a forced world's request identical to one the observed world had answered, from
+    /// that answer's record (the newest where the observed world asked it more than once), or once an identical
+    /// observed send that is out is answered; the observed world's own act by Fetch §4.6 HTTP-network-or-cache
+    /// fetch, its fields composed with the HTTP cache's validators, and recorded; a widened forced send by the
+    /// network alone, the observed world's cache neither read nor written.
+    fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
+        if !x.observed {
+            let recorded = self
+                .observed
+                .iter()
+                .rev()
+                .find(|(key, _)| *key == x.request)
+                .map(|(_, a)| a.clone());
+            if let Some(a) = recorded {
+                return self.answered(net, id, leg, Ok((a, None)));
+            }
+            if self
+                .sends
+                .values()
+                .any(|o| o.x.observed && o.x.request == x.request)
+            {
+                self.behind_observed.push(Parked { fetch: id, leg, x });
+                return;
+            }
+        }
+        if let Some(token) = x.refusal.clone() {
+            return self.answered(net, id, leg, Err(Stop::Declined(token)));
+        }
+        if !x.observed {
+            let sent = x.request.clone();
+            return self.issue(net, id, leg, x, sent, None);
+        }
+        let fields: Vec<Field> = x
+            .request
+            .headers
+            .iter()
+            .map(|h| (h.name.clone(), h.value.clone()))
+            .collect();
+        match self
+            .cache
+            .plan(x.key.clone(), &x.request.method, &fields, now_micros())
+        {
+            Plan::Stored(stored) => {
+                let a = Answer::of(stored);
+                self.observed.push((x.request, a.clone()));
+                self.answered(net, id, leg, Ok((a, None)));
+            }
+            Plan::Busy(key) => {
+                self.by_key
+                    .entry(key)
+                    .or_default()
+                    .push(Parked { fetch: id, leg, x })
+            }
+            Plan::Send(tx) => {
+                let sent = if tx.validators.is_empty() {
+                    x.request.clone()
+                } else {
+                    // An OPTIONS request passes through the HTTP cache, which adds no validators to it.
+                    debug_assert!(
+                        leg == Leg::Actual,
+                        "the HTTP cache conditionalized a CORS-preflight request"
+                    );
+                    let f = self
+                        .fetches
+                        .get(&id)
+                        .expect("an exchange starts on a fetch being made");
+                    Request {
+                        headers: f.actual_fields(&tx.validators),
+                        ..x.request.clone()
                     }
                 };
-                self.observed.push((x.request, answer.0.clone()));
-                Ok(answer)
-            }
-            (false, None, None) => {
-                let reply = send(net, x.partition, &x.request, x.hop)?;
-                Ok((Answer::of_reply(&reply), Some(reply)))
+                let cached = Cached {
+                    tx,
+                    fields,
+                    request_time: now_micros(),
+                };
+                self.issue(net, id, leg, x, sent, Some(cached));
             }
         }
     }
 
-    /// Fetch §4.8 CORS-preflight fetch for the actual request `p` describes, judged by the egress decision as
-    /// every act is, and §4.9's cache written where the observed world made it. Answers whether a preflight left
-    /// for the network, or the outcome that ends the actual request: a refusal or a network error.
-    fn cors_preflight(
+    /// Fetch §4.7 HTTP-network fetch's send of `sent` in the exchange's partition, printed as one `@SEND`
+    /// line; it is out until the network process answers it.
+    fn issue(
         &mut self,
         net: &mut NetProcess,
-        p: PreflightFacts<'_>,
-    ) -> Result<bool, Stop> {
-        let decision = match self.policy.decide(&p.facts) {
-            Ok(d) => d,
-            Err(e) => {
-                return Err(Stop::NetworkError {
-                    how: "answered-locally",
-                    why: format!("the zone's URL parser refuses {}: {e}", p.wire),
-                });
+        id: FetchId,
+        leg: Leg,
+        x: Exchange,
+        sent: Request,
+        cached: Option<Cached>,
+    ) {
+        let listed: Vec<String> = sent
+            .headers
+            .iter()
+            .map(|h| format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value)))
+            .collect();
+        eprintln!(
+            "[host] @SEND {}",
+            serde_json::json!({"method": sent.method, "url": sent.url, "hop": x.hop,
+                               "weight": sent.priority_weight, "headers": listed})
+        );
+        match net.issue(&x.partition, &sent) {
+            Ok(send) => {
+                self.sends.insert(
+                    send,
+                    Out {
+                        fetch: id,
+                        leg,
+                        x,
+                        cached,
+                    },
+                );
+            }
+            Err(e) => self.failed(net, id, leg, x, cached, e),
+        }
+    }
+
+    /// An exchange of fetch `id` answered (with the network's reply where one was sent), or stopped: the hop
+    /// goes on to its actual request after a passing preflight, or to the next hop or the fetch's outcome.
+    fn answered(
+        &mut self,
+        net: &mut NetProcess,
+        id: FetchId,
+        leg: Leg,
+        result: Result<(Answer, Option<Reply>), Stop>,
+    ) {
+        let (answer, network) = match result {
+            Ok(a) => a,
+            Err(s) => return self.end(id, s.into()),
+        };
+        let mut f = self
+            .fetches
+            .remove(&id)
+            .expect("an exchange answers a fetch being made");
+        match leg {
+            Leg::Preflight => match self.after_preflight(&mut f, &answer, network.is_some()) {
+                Ok(()) => {
+                    self.fetches.insert(id, f);
+                    self.actual(net, id);
+                }
+                Err(s) => self.finished.push((id, s.into())),
+            },
+            Leg::Actual => match self.after_actual(&mut f, answer, network) {
+                Next::Hop => {
+                    self.fetches.insert(id, f);
+                    self.hop(net, id);
+                }
+                Next::Done(outcome) => self.finished.push((id, outcome)),
+            },
+        }
+    }
+
+    fn end(&mut self, id: FetchId, outcome: Outcome) {
+        self.fetches.remove(&id);
+        self.finished.push((id, outcome));
+    }
+
+    /// One hop of fetch `id` begun: its facts computed, then its CORS-preflight fetch where §4.4 HTTP fetch asks
+    /// one, else its actual request.
+    fn hop(&mut self, net: &mut NetProcess, id: FetchId) {
+        let mut f = self
+            .fetches
+            .remove(&id)
+            .expect("a hop begins on a fetch being made");
+        match self.hop_facts(&mut f) {
+            Err(s) => self.finished.push((id, s.into())),
+            Ok((hop, preflight)) => {
+                f.hop = Some(hop);
+                self.fetches.insert(id, f);
+                match preflight {
+                    Some(x) => self.start(net, id, Leg::Preflight, x),
+                    None => self.actual(net, id),
+                }
+            }
+        }
+    }
+
+    /// Fetch §4.6 HTTP-network-or-cache fetch of the hop's actual request.
+    fn actual(&mut self, net: &mut NetProcess, id: FetchId) {
+        let f = self
+            .fetches
+            .get(&id)
+            .expect("an actual request is made for a fetch being made");
+        let h = f.hop();
+        // The act's identity: its fields as composed, before the HTTP cache adds validators.
+        let composed = f.composed(&[]);
+        let x = Exchange {
+            request: Request {
+                method: f.method.clone(),
+                url: h.wire.to_string(),
+                headers: composed
+                    .headers
+                    .into_iter()
+                    .map(|(name, value)| Header { name, value })
+                    .collect(),
+                body: f.body.clone(),
+                priority_weight: composed.priority_weight,
+            },
+            observed: h.observed,
+            refusal: h.refusal.clone(),
+            key: h.key.clone(),
+            partition: h.partition.clone(),
+            hop: h.index,
+        };
+        self.start(net, id, Leg::Actual, x);
+    }
+
+    /// One hop's facts (Fetch §4.1 Main fetch, asked again on every hop as §4.5's recursive main fetch asks
+    /// it): the response tainting, the egress decision, the request's `Origin`, `Referer`, Fetch Metadata and
+    /// `Cookie`, and §4.4 HTTP fetch's CORS-preflight fetch where the CORS-preflight cache does not already
+    /// permit the request, judged by the egress decision as every act is. Err is the network error that ends
+    /// the fetch before anything is asked.
+    fn hop_facts(&mut self, f: &mut Fetch) -> Result<(Hop, Option<Exchange>), Stop> {
+        let r = &f.r;
+        let index = f.url_list.len() - 1;
+        let current = f
+            .url_list
+            .last()
+            .expect("a request's URL list is never empty")
+            .clone();
+        let classes: Vec<Bytes> = f.page.iter().map(|h| h.2).collect();
+        let current_origin = origin_of_url(&current);
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> =
+            f.page.iter().map(|h| (h.0.clone(), h.1.clone())).collect();
+        let mut preflight = false;
+        f.tainting = if (current_origin == f.request_origin && f.tainting == Tainting::Basic)
+            || matches!(r.mode, Mode::Navigate | Mode::Websocket)
+        {
+            Tainting::Basic
+        } else if r.mode == Mode::SameOrigin {
+            return Err(Stop::NetworkError {
+                how: "answered-locally",
+                why: "a same-origin request to another origin".to_owned(),
+            });
+        } else if r.mode == Mode::NoCors {
+            Tainting::Opaque
+        } else {
+            // Fetch §4.1 Main fetch step 12: the use-CORS-preflight flag, or the unsafe-request flag with a
+            // method that is not CORS-safelisted or a CORS-unsafe request-header name.
+            preflight = r.use_cors_preflight
+                || (r.unsafe_request
+                    && (!safelisted_method(&f.method) || has_unsafe_request_header(&pairs)));
+            Tainting::Cors
+        };
+        let include_credentials = r.credentials == "include"
+            || (r.credentials == "same-origin" && f.tainting == Tainting::Basic);
+        let headers = if classes.is_empty() {
+            None
+        } else {
+            Some(classes.as_slice())
+        };
+        let facts = Facts {
+            url: current.as_str(),
+            destination: &r.destination,
+            provenance: r.provenance,
+            doc: f.doc,
+            pinned: r.pinned,
+            actor: r.actor,
+            driven: r.driven,
+            address: r.address,
+            body: f.body_class,
+            method: &f.method,
+            credentialed: include_credentials,
+            headers,
+        };
+        let refused_url = |e: url::ParseError| Stop::NetworkError {
+            how: "answered-locally",
+            why: format!("the zone's URL parser refuses {current}: {e}"),
+        };
+        let decision = self.policy.decide(&facts).map_err(refused_url)?;
+        let refusal = refusal_token(&decision, index);
+        let observed = self.policy.observed_world(&decision.vector);
+        let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
+        let url_origins: Vec<Origin> = f.url_list.iter().map(origin_of_url).collect();
+        let md_request = fetch_metadata::Request {
+            url_list: &url_origins,
+            origin: &f.request_origin,
+            mode: r.mode,
+            destination: &r.destination,
+            user_activation: r.client.is_none(),
+            user_initiated: r.client.is_none(),
+        };
+        let serialized_origin = fetch_metadata::serialize_request_origin(&md_request, &site_fn);
+        let origin_header = if r.client.is_none() {
+            None
+        } else {
+            request_origin_header(
+                &serialized_origin,
+                &f.method,
+                mode_word(r.mode),
+                current.as_str(),
+                f.policy,
+            )
+        };
+        let referer = match &r.client {
+            Some(c) if r.referrer != "no-referrer" => {
+                request_referrer(&r.referrer, f.policy, &c.url, current.as_str())
+            }
+            _ => None,
+        };
+        let fetch_metadata =
+            fetch_metadata::metadata_fields(&md_request, &site_fn).unwrap_or_default();
+        // RFC 6265bis-22 §5.2 "Same-site" and "cross-site" Requests: a typed navigation has no initiator; a
+        // page's request is same-site when every URL of its chain is same-site with the site it compares against.
+        let top_level_navigation = r.destination == "document";
+        let same_site = match (&r.client, &f.top_level) {
+            (None, _) => true,
+            (Some(c), t) => {
+                let reference = match t {
+                    Some(t) if !top_level_navigation => t.clone(),
+                    _ => site_of_url(
+                        &Url::parse(&c.url).expect("the zone's record holds a parsed URL"),
+                    ),
+                };
+                f.url_list.iter().all(|u| site_of_url(u) == reference)
             }
         };
-        let refusal = match decision.admitted {
-            Admission::Refused(s) => Some(format!(
-                "blocked-signal{}:{}={}",
-                if p.hop > 0 { "-redirect" } else { "" },
-                signal_name(s),
-                signal_value_name(s, decision.vector[s as usize])
-            )),
-            Admission::Default(..) | Admission::Widened(_) => None,
+        let safe_method = matches!(f.method.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
+        let cookie = include_credentials
+            .then(|| {
+                self.jar.cookie_string(
+                    jar_uri(&current),
+                    Retrieval::Http {
+                        same_site,
+                        safe_method,
+                        top_level_navigation,
+                    },
+                    now(),
+                )
+            })
+            .filter(|c| !c.is_empty());
+        let mut wire = current.clone();
+        wire.set_fragment(None);
+        let partition = f.top_level.clone().unwrap_or_else(|| site_of_url(&current));
+        let key = cache_key(r, &f.request_origin, &wire, &partition);
+        // Fetch §4.4 HTTP fetch: a preflight unless the CORS-preflight cache already permits the method (a
+        // CORS-safelisted one needs no entry unless the use-CORS-preflight flag is set) and every CORS-unsafe
+        // request-header name.
+        let mut preflight_observed = None;
+        let mut preflight_exchange = None;
+        if preflight {
+            let matched = Matched {
+                key: &partition,
+                origin: &serialized_origin,
+                url: wire.as_str(),
+                credentials_include: r.credentials == "include",
+            };
+            let names = unsafe_request_header_names(&pairs);
+            let now = now_micros();
+            let permitted = ((safelisted_method(&f.method) && !r.use_cors_preflight)
+                || self.preflights.method_match(&matched, &f.method, now))
+                && names
+                    .iter()
+                    .all(|n| self.preflights.header_match(&matched, n, now));
+            if !permitted {
+                let d = self
+                    .policy
+                    .decide(&Facts {
+                        body: Body::None,
+                        method: "OPTIONS",
+                        credentialed: false,
+                        ..facts
+                    })
+                    .map_err(|e| Stop::NetworkError {
+                        how: "answered-locally",
+                        why: format!("the zone's URL parser refuses {wire}: {e}"),
+                    })?;
+                let composed = compose_preflight(&PreflightComposition {
+                    destination: &r.destination,
+                    method: &f.method,
+                    unsafe_names: &names,
+                    origin: &serialized_origin,
+                    fetch_metadata: &fetch_metadata,
+                    referer: referer.as_deref(),
+                });
+                let observed = self.policy.observed_world(&d.vector);
+                preflight_observed = Some(observed);
+                preflight_exchange = Some(Exchange {
+                    request: Request {
+                        method: "OPTIONS".to_owned(),
+                        url: wire.to_string(),
+                        headers: composed
+                            .headers
+                            .into_iter()
+                            .map(|(name, value)| Header { name, value })
+                            .collect(),
+                        body: None,
+                        priority_weight: composed.priority_weight,
+                    },
+                    observed,
+                    refusal: refusal_token(&d, index),
+                    key: key.clone(),
+                    partition: partition.clone(),
+                    hop: index,
+                });
+            }
+        }
+        // Fetch §4.6 HTTP-network-or-cache fetch: `Content-Length` is the body's length, or `0` for a null body
+        // when the method is `POST` or `PUT`.
+        let body_length = match &f.body {
+            Some(b) => Some(b.len()),
+            None if f.method == "POST" || f.method == "PUT" => Some(0),
+            None => None,
         };
-        let observed = self.policy.observed_world(&decision.vector);
-        let composed = compose_preflight(&p.composition);
-        let request = Request {
-            method: "OPTIONS".to_owned(),
-            url: p.wire.to_string(),
-            headers: composed
-                .headers
-                .into_iter()
-                .map(|(name, value)| Header { name, value })
-                .collect(),
-            body: None,
-            priority_weight: composed.priority_weight,
-        };
-        let listed = request.headers.clone();
-        let (answer, network) = self.exchange(
-            net,
-            Exchange {
-                request,
+        Ok((
+            Hop {
+                index,
+                current,
+                wire,
+                partition,
+                pairs,
+                include_credentials,
+                serialized_origin,
+                origin_header,
+                referer,
+                fetch_metadata,
+                cookie,
+                same_site,
+                top_level_navigation,
+                body_length,
                 observed,
                 refusal,
-                key: p.key,
-                partition: p.partition,
-                hop: p.hop,
+                key,
+                preflight_observed,
             },
-            // An OPTIONS request passes through the HTTP cache, which adds no validators to it.
-            &|_| listed.clone(),
-        )?;
-        let how = if network.is_some() {
-            "sent"
-        } else {
-            "answered-locally"
+            preflight_exchange,
+        ))
+    }
+
+    /// Fetch §4.8 CORS-preflight fetch's steps after its response: the CORS check done for the actual request's
+    /// credentials mode, the ok status, and the method and header names it grants, written to §4.9's cache where
+    /// the observed world made it. Err is the network error that ends the actual request.
+    fn after_preflight(&mut self, f: &mut Fetch, answer: &Answer, sent: bool) -> Result<(), Stop> {
+        let h = f.hop();
+        let how = if sent { "sent" } else { "answered-locally" };
+        let credentials_include = f.r.credentials == "include";
+        let matched = Matched {
+            key: &h.partition,
+            origin: &h.serialized_origin,
+            url: h.wire.as_str(),
+            credentials_include,
         };
         // Step 7: the CORS check is done on the actual request, for its credentials mode, and the status is ok.
         if !cors_check(
             get(&answer.headers, "Access-Control-Allow-Origin").as_deref(),
             get(&answer.headers, "Access-Control-Allow-Credentials").as_deref(),
-            p.asked.credentials_include,
-            p.matched.origin,
+            credentials_include,
+            matched.origin,
         ) || !(200..=299).contains(&answer.status)
         {
             return Err(Stop::NetworkError {
                 how,
                 why: format!(
                     "the CORS-preflight fetch of {} failed its CORS check or status",
-                    p.wire
+                    h.wire
                 ),
             });
         }
@@ -566,476 +1166,185 @@ impl ZoneFetch {
             values("Access-Control-Allow-Headers"),
             values("Access-Control-Max-Age"),
         );
+        let asked = Asked {
+            method: &f.method,
+            headers: &h.pairs,
+            credentials_include,
+            use_cors_preflight: f.r.use_cors_preflight,
+        };
         let granted =
-            cors_preflight::judge(&slices(&acam), &slices(&acah), &slices(&max_age), p.asked)
+            cors_preflight::judge(&slices(&acam), &slices(&acah), &slices(&max_age), &asked)
                 .map_err(|why| Stop::NetworkError { how, why })?;
-        if observed {
-            self.preflights.store(p.matched, &granted, now_micros());
+        if h.preflight_observed == Some(true) {
+            self.preflights.store(&matched, &granted, now_micros());
         }
-        Ok(network.is_some())
+        if sent {
+            f.how = "sent";
+        }
+        Ok(())
     }
 
-    /// Fetches `r` in the network partition of the top-level site `top_level` (None while a typed navigation
-    /// has not settled one, when each hop's own site is its top-level site).
-    pub fn fetch(
-        &mut self,
-        net: &mut NetProcess,
-        r: FetchRequest<'_>,
-        top_level: Option<&str>,
-    ) -> Outcome {
-        let Ok(first) = Url::parse(&r.url) else {
-            return Outcome::NetworkError {
-                how: "answered-locally",
-                why: format!("the request URL {:?} does not parse", r.url),
-            };
-        };
-        if !matches!(first.scheme(), "http" | "https") {
-            dfail!(&format!(
-                "a request to a `{}:` URL reached the zone, which has no Fetch §4.3 scheme fetch for it; build that \
-                 scheme's fetch",
-                first.scheme()
-            ));
-            return Outcome::NetworkError {
-                how: "answered-locally",
-                why: format!("no scheme fetch for {}:", first.scheme()),
-            };
+    /// The hop's actual request answered: Fetch §4.7's storing of the reply's cookies, §4.4's CORS check,
+    /// §4.5 HTTP-redirect fetch's next hop, or the response, filtered by §2.10 and §3.6.1's MIME-type checks.
+    fn after_actual(&mut self, f: &mut Fetch, reply: Answer, network: Option<Reply>) -> Next {
+        if network.is_some() {
+            f.how = "sent";
         }
-        let navigation = matches!(
-            r.destination,
-            "document" | "embed" | "frame" | "iframe" | "object"
-        );
-        let request_origin = r.client.map_or(Origin::Opaque(0), |c| c.origin.clone());
-        let doc = r.client.map_or(
-            DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
-            |c| c.record,
-        );
-        let mut url_list = vec![first];
-        let mut method = r.method.clone();
-        let mut body = r.body.clone();
-        let mut body_class = r.body_class;
-        let mut page: Vec<(Vec<u8>, Vec<u8>, Bytes)> = r.page_headers.clone();
-        let mut policy = r.referrer_policy;
-        let mut tainting = Tainting::Basic;
-        // A response is `sent` once a hop of it left for another party, and `answered-locally` while every hop
-        // was answered from the HTTP cache or an observed answer's record.
-        let mut how = "answered-locally";
-        let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
-        loop {
-            let hop = url_list.len() - 1;
-            let current = url_list
-                .last()
-                .expect("a request's URL list is never empty")
-                .clone();
-            let classes: Vec<Bytes> = page.iter().map(|h| h.2).collect();
-            // Fetch §4.1 Main fetch step 12, asked again on every hop as §4.5's recursive main fetch asks it.
-            let current_origin = origin_of_url(&current);
-            let pairs: Vec<(Vec<u8>, Vec<u8>)> =
-                page.iter().map(|h| (h.0.clone(), h.1.clone())).collect();
-            let mut preflight = false;
-            tainting = if (current_origin == request_origin && tainting == Tainting::Basic)
-                || matches!(r.mode, Mode::Navigate | Mode::Websocket)
-            {
-                Tainting::Basic
-            } else if r.mode == Mode::SameOrigin {
-                return Outcome::NetworkError {
-                    how: "answered-locally",
-                    why: "a same-origin request to another origin".to_owned(),
-                };
-            } else if r.mode == Mode::NoCors {
-                Tainting::Opaque
-            } else {
-                // Fetch §4.1 Main fetch step 12: the use-CORS-preflight flag, or the unsafe-request flag with a
-                // method that is not CORS-safelisted or a CORS-unsafe request-header name.
-                preflight = r.use_cors_preflight
-                    || (r.unsafe_request
-                        && (!safelisted_method(&method) || has_unsafe_request_header(&pairs)));
-                Tainting::Cors
-            };
-            let include_credentials = r.credentials == "include"
-                || (r.credentials == "same-origin" && tainting == Tainting::Basic);
-            let decision = match self.policy.decide(&Facts {
-                url: current.as_str(),
-                destination: r.destination,
-                provenance: r.provenance,
-                doc,
-                pinned: r.pinned,
-                actor: r.actor,
-                driven: r.driven,
-                address: r.address,
-                body: body_class,
-                method: &method,
-                credentialed: include_credentials,
-                headers: if classes.is_empty() {
-                    None
-                } else {
-                    Some(&classes)
-                },
-            }) {
-                Ok(d) => d,
-                Err(e) => {
-                    return Outcome::NetworkError {
-                        how: "answered-locally",
-                        why: format!("the zone's URL parser refuses {current}: {e}"),
-                    };
-                }
-            };
-            let refusal = match decision.admitted {
-                Admission::Refused(s) => Some(format!(
-                    "blocked-signal{}:{}={}",
-                    if hop > 0 { "-redirect" } else { "" },
-                    signal_name(s),
-                    signal_value_name(s, decision.vector[s as usize])
-                )),
-                Admission::Default(..) | Admission::Widened(_) => None,
-            };
-            let url_origins: Vec<Origin> = url_list.iter().map(origin_of_url).collect();
-            let md_request = fetch_metadata::Request {
-                url_list: &url_origins,
-                origin: &request_origin,
-                mode: r.mode,
-                destination: r.destination,
-                user_activation: r.client.is_none(),
-                user_initiated: r.client.is_none(),
-            };
-            let serialized_origin = fetch_metadata::serialize_request_origin(&md_request, &site_fn);
-            let origin_header = if r.client.is_none() {
-                None
-            } else {
-                request_origin_header(
-                    &serialized_origin,
-                    &method,
-                    mode_word(r.mode),
-                    current.as_str(),
-                    policy,
-                )
-            };
-            let referer = match r.client {
-                Some(c) if r.referrer != "no-referrer" => {
-                    request_referrer(r.referrer, policy, &c.url, current.as_str())
-                }
-                _ => None,
-            };
-            let fetch_metadata =
-                fetch_metadata::metadata_fields(&md_request, &site_fn).unwrap_or_default();
-            // RFC 6265bis-22 §5.2 "Same-site" and "cross-site" Requests: a typed navigation has no initiator;
-            // a page's request is same-site when every URL of its chain is same-site with the site it compares
-            // against.
-            let top_level_navigation = r.destination == "document";
-            let same_site = match (r.client, top_level) {
-                (None, _) => true,
-                (Some(c), t) => {
-                    let reference = match t {
-                        Some(t) if !top_level_navigation => t.to_owned(),
-                        _ => site_of_url(
-                            &Url::parse(&c.url).expect("the zone's record holds a parsed URL"),
-                        ),
-                    };
-                    url_list.iter().all(|u| site_of_url(u) == reference)
-                }
-            };
-            let safe_method = matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
-            let cookie = include_credentials
-                .then(|| {
-                    self.jar.cookie_string(
-                        jar_uri(&current),
-                        Retrieval::Http {
-                            same_site,
-                            safe_method,
-                            top_level_navigation,
-                        },
-                        now(),
-                    )
-                })
-                .filter(|c| !c.is_empty());
-            let mut wire = current.clone();
-            wire.set_fragment(None);
-            let partition = top_level.map_or_else(|| site_of_url(&current), str::to_owned);
-            // Fetch §4.4 HTTP fetch: a preflight unless the CORS-preflight cache already permits the method (a
-            // CORS-safelisted one needs no entry unless the use-CORS-preflight flag is set) and every CORS-unsafe
-            // request-header name.
-            if preflight {
-                let matched = Matched {
-                    key: &partition,
-                    origin: &serialized_origin,
-                    url: wire.as_str(),
-                    credentials_include: r.credentials == "include",
-                };
-                let names = unsafe_request_header_names(&pairs);
-                let now = now_micros();
-                let permitted = ((safelisted_method(&method) && !r.use_cors_preflight)
-                    || self.preflights.method_match(&matched, &method, now))
-                    && names
-                        .iter()
-                        .all(|n| self.preflights.header_match(&matched, n, now));
-                if !permitted {
-                    let asked = Asked {
-                        method: &method,
-                        headers: &pairs,
-                        credentials_include: r.credentials == "include",
-                        use_cors_preflight: r.use_cors_preflight,
-                    };
-                    let preflight_request = PreflightFacts {
-                        facts: Facts {
-                            url: current.as_str(),
-                            destination: r.destination,
-                            provenance: r.provenance,
-                            doc,
-                            pinned: r.pinned,
-                            actor: r.actor,
-                            driven: r.driven,
-                            address: r.address,
-                            body: Body::None,
-                            method: "OPTIONS",
-                            credentialed: false,
-                            headers: if classes.is_empty() {
-                                None
-                            } else {
-                                Some(&classes)
-                            },
-                        },
-                        composition: PreflightComposition {
-                            destination: r.destination,
-                            method: &method,
-                            unsafe_names: &names,
-                            origin: &serialized_origin,
-                            fetch_metadata: &fetch_metadata,
-                            referer: referer.as_deref(),
-                        },
-                        wire: &wire,
-                        key: cache_key(&r, &request_origin, &wire, &partition),
-                        partition: &partition,
-                        matched: &matched,
-                        asked: &asked,
-                        hop,
-                    };
-                    match self.cors_preflight(net, preflight_request) {
-                        Ok(sent) => {
-                            if sent {
-                                how = "sent";
-                            }
-                        }
-                        Err(e) => return e.into(),
-                    }
-                }
-            }
-            // Fetch §4.6 HTTP-network-or-cache fetch: `Content-Length` is the body's length, or `0` for a null
-            // body when the method is `POST` or `PUT`.
-            let body_length = match &body {
-                Some(b) => Some(b.len()),
-                None if method == "POST" || method == "PUT" => Some(0),
-                None => None,
-            };
-            let composition = |validators: &[(Vec<u8>, Vec<u8>)]| {
-                compose(&Composition {
-                    url: current.as_str(),
-                    destination: r.destination,
-                    navigation,
-                    page_headers: &pairs,
-                    body_length,
-                    origin: origin_header.as_deref(),
-                    fetch_metadata: &fetch_metadata,
-                    referer: referer.as_deref(),
-                    cookie: cookie.as_deref(),
-                    validators,
-                })
-            };
-            let composed = composition(&[]);
-            // The act's identity: its fields as composed, before the HTTP cache adds validators.
-            let request = Request {
-                method: method.clone(),
-                url: wire.to_string(),
-                headers: composed
-                    .headers
-                    .into_iter()
-                    .map(|(name, value)| Header { name, value })
-                    .collect(),
-                body: body.clone(),
-                priority_weight: composed.priority_weight,
-            };
-            let key = cache_key(&r, &request_origin, &wire, &partition);
-            let (answer, network) = match self.exchange(
-                net,
-                Exchange {
-                    request,
-                    observed: self.policy.observed_world(&decision.vector),
-                    refusal,
-                    key,
-                    partition: &partition,
-                    hop,
-                },
-                &|validators| {
-                    composition(validators)
-                        .headers
-                        .into_iter()
-                        .map(|(name, value)| Header { name, value })
-                        .collect()
-                },
-            ) {
-                Ok(a) => a,
-                Err(e) => return e.into(),
-            };
-            if network.is_some() {
-                how = "sent";
-            }
-            // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
-            if let (true, Some(reply)) = (include_credentials, &network) {
-                for h in reply
-                    .headers
-                    .iter()
-                    .filter(|h| h.name.eq_ignore_ascii_case(b"set-cookie"))
-                {
-                    // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
-                    let _ignored = self.jar.receive(
-                        jar_uri(&current),
-                        &h.value,
-                        Source::Http {
-                            same_site,
-                            top_level_navigation,
-                        },
-                        now(),
-                    );
-                }
-            }
-            let reply = answer;
-            // Fetch §4.4 HTTP fetch: a CORS-tainted request's response passes the CORS check, a redirect's too.
-            if tainting == Tainting::Cors
-                && !cors_check(
-                    get(&reply.headers, "Access-Control-Allow-Origin").as_deref(),
-                    get(&reply.headers, "Access-Control-Allow-Credentials").as_deref(),
-                    r.credentials == "include",
-                    &serialized_origin,
-                )
-            {
-                return Outcome::NetworkError {
-                    how,
-                    why: format!("{current} failed the CORS check"),
-                };
-            }
-            if matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
-                let locations: Vec<&Header> = reply
-                    .headers
-                    .iter()
-                    .filter(|h| h.name.eq_ignore_ascii_case(b"location"))
-                    .collect();
-                if let [only] = locations.as_slice() {
-                    // Fetch §2.2.6 Responses' location URL, then §4.5 HTTP-redirect fetch.
-                    let Ok(mut next) = current.join(&isomorphic(&only.value)) else {
-                        return Outcome::NetworkError {
-                            how,
-                            why: "a redirect's Location is not a URL".to_owned(),
-                        };
-                    };
-                    if next.fragment().is_none() {
-                        next.set_fragment(current.fragment());
-                    }
-                    if !matches!(next.scheme(), "http" | "https") || url_list.len() > 20 {
-                        return Outcome::NetworkError {
-                            how,
-                            why: format!("a redirect to {next} that HTTP-redirect fetch refuses"),
-                        };
-                    }
-                    let credentials_in_url =
-                        !next.username().is_empty() || next.password().is_some();
-                    if credentials_in_url
-                        && ((r.mode == Mode::Cors
-                            && origin_of_url(&next) != origin_of_url(&current))
-                            || tainting == Tainting::Cors)
-                    {
-                        return Outcome::NetworkError {
-                            how,
-                            why: "a CORS redirect to a URL with credentials".to_owned(),
-                        };
-                    }
-                    if ((reply.status == 301 || reply.status == 302) && method == "POST")
-                        || (reply.status == 303 && method != "GET" && method != "HEAD")
-                    {
-                        method = "GET".to_owned();
-                        body = None;
-                        body_class = Body::None;
-                        page.retain(|h| {
-                            ![
-                                b"content-encoding".as_slice(),
-                                b"content-language",
-                                b"content-location",
-                                b"content-type",
-                            ]
-                            .iter()
-                            .any(|n| h.0.eq_ignore_ascii_case(n))
-                        });
-                    }
-                    if origin_of_url(&next) != origin_of_url(&current) {
-                        page.retain(|h| !h.0.eq_ignore_ascii_case(b"authorization"));
-                    }
-                    // Referrer Policy §8.2 Set request's referrer policy on redirect.
-                    if let Some(p) = get(&reply.headers, "Referrer-Policy").and_then(|v| {
-                        isomorphic(&v)
-                            .split(',')
-                            .rev()
-                            .find_map(|t| ReferrerPolicy::named(t.trim()))
-                    }) {
-                        policy = p;
-                    }
-                    url_list.push(next);
-                    continue;
-                }
-                if locations.len() > 1 {
-                    return Outcome::NetworkError {
-                        how,
-                        why: "a redirect with more than one Location".to_owned(),
-                    };
-                }
-            }
-            let headers: Vec<Header> = reply
+        let how = f.how;
+        let h = f.hop.take().expect("an answered hop is the fetch's hop");
+        // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
+        if let (true, Some(reply)) = (h.include_credentials, &network) {
+            for c in reply
                 .headers
-                .into_iter()
-                .filter(|h| {
-                    !h.name.eq_ignore_ascii_case(b"set-cookie")
-                        && !h.name.eq_ignore_ascii_case(b"set-cookie2")
-                })
-                .collect();
-            let content_types: Vec<&[u8]> = headers
                 .iter()
-                .filter(|h| h.name.eq_ignore_ascii_case(b"content-type"))
-                .map(|h| h.value.as_slice())
-                .collect();
-            let (supplied, apache) = mime_sniff::supplied(&content_types);
-            let nosniff = nosniff(&headers);
-            // Fetch §2.10 Should response to request be blocked due to its MIME type? and §3.6.1 … due to
-            // nosniff?, over the MIME type §3.5 extracts (approximated by the supplied type).
-            let essence = supplied.as_ref().map(mime_sniff::MimeType::essence);
-            let essence = essence.as_deref();
-            let mime_blocked = script_like(r.destination)
-                && essence.is_some_and(|e| {
-                    e.starts_with("audio/")
-                        || e.starts_with("image/")
-                        || e.starts_with("video/")
-                        || e == "text/csv"
-                });
-            let nosniff_blocked = nosniff
-                && ((script_like(r.destination) && !essence.is_some_and(javascript_essence))
-                    || (r.destination == "style" && essence != Some("text/css")));
-            if mime_blocked || nosniff_blocked {
-                return Outcome::NetworkError {
-                    how,
-                    why: format!("{current} is blocked by its MIME type {essence:?}"),
-                };
+                .filter(|c| c.name.eq_ignore_ascii_case(b"set-cookie"))
+            {
+                // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
+                let _ignored = self.jar.receive(
+                    jar_uri(&h.current),
+                    &c.value,
+                    Source::Http {
+                        same_site: h.same_site,
+                        top_level_navigation: h.top_level_navigation,
+                    },
+                    now(),
+                );
             }
-            let computed_type =
-                mime_sniff::computed(supplied.as_ref(), apache, nosniff, &reply.body);
-            return Outcome::Response(Response {
-                status: reply.status,
-                headers,
-                url_list: url_list.iter().map(Url::to_string).collect(),
-                body: reply.body,
-                tainting: tainting.word(),
-                computed_type,
+        }
+        let current = &h.current;
+        // Fetch §4.4 HTTP fetch: a CORS-tainted request's response passes the CORS check, a redirect's too.
+        if f.tainting == Tainting::Cors
+            && !cors_check(
+                get(&reply.headers, "Access-Control-Allow-Origin").as_deref(),
+                get(&reply.headers, "Access-Control-Allow-Credentials").as_deref(),
+                f.r.credentials == "include",
+                &h.serialized_origin,
+            )
+        {
+            return Next::Done(Outcome::NetworkError {
                 how,
+                why: format!("{current} failed the CORS check"),
             });
         }
+        if matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
+            let locations: Vec<&Header> = reply
+                .headers
+                .iter()
+                .filter(|h| h.name.eq_ignore_ascii_case(b"location"))
+                .collect();
+            if let [only] = locations.as_slice() {
+                // Fetch §2.2.6 Responses' location URL, then §4.5 HTTP-redirect fetch.
+                let Ok(mut next) = current.join(&isomorphic(&only.value)) else {
+                    return Next::Done(Outcome::NetworkError {
+                        how,
+                        why: "a redirect's Location is not a URL".to_owned(),
+                    });
+                };
+                if next.fragment().is_none() {
+                    next.set_fragment(current.fragment());
+                }
+                if !matches!(next.scheme(), "http" | "https") || f.url_list.len() > 20 {
+                    return Next::Done(Outcome::NetworkError {
+                        how,
+                        why: format!("a redirect to {next} that HTTP-redirect fetch refuses"),
+                    });
+                }
+                let credentials_in_url = !next.username().is_empty() || next.password().is_some();
+                if credentials_in_url
+                    && ((f.r.mode == Mode::Cors && origin_of_url(&next) != origin_of_url(current))
+                        || f.tainting == Tainting::Cors)
+                {
+                    return Next::Done(Outcome::NetworkError {
+                        how,
+                        why: "a CORS redirect to a URL with credentials".to_owned(),
+                    });
+                }
+                if ((reply.status == 301 || reply.status == 302) && f.method == "POST")
+                    || (reply.status == 303 && f.method != "GET" && f.method != "HEAD")
+                {
+                    f.method = "GET".to_owned();
+                    f.body = None;
+                    f.body_class = Body::None;
+                    f.page.retain(|h| {
+                        ![
+                            b"content-encoding".as_slice(),
+                            b"content-language",
+                            b"content-location",
+                            b"content-type",
+                        ]
+                        .iter()
+                        .any(|n| h.0.eq_ignore_ascii_case(n))
+                    });
+                }
+                if origin_of_url(&next) != origin_of_url(current) {
+                    f.page
+                        .retain(|h| !h.0.eq_ignore_ascii_case(b"authorization"));
+                }
+                // Referrer Policy §8.2 Set request's referrer policy on redirect.
+                if let Some(p) = get(&reply.headers, "Referrer-Policy").and_then(|v| {
+                    isomorphic(&v)
+                        .split(',')
+                        .rev()
+                        .find_map(|t| ReferrerPolicy::named(t.trim()))
+                }) {
+                    f.policy = p;
+                }
+                f.url_list.push(next);
+                return Next::Hop;
+            }
+            if locations.len() > 1 {
+                return Next::Done(Outcome::NetworkError {
+                    how,
+                    why: "a redirect with more than one Location".to_owned(),
+                });
+            }
+        }
+        let headers: Vec<Header> = reply
+            .headers
+            .into_iter()
+            .filter(|h| {
+                !h.name.eq_ignore_ascii_case(b"set-cookie")
+                    && !h.name.eq_ignore_ascii_case(b"set-cookie2")
+            })
+            .collect();
+        let content_types: Vec<&[u8]> = headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case(b"content-type"))
+            .map(|h| h.value.as_slice())
+            .collect();
+        let (supplied, apache) = mime_sniff::supplied(&content_types);
+        let nosniff = nosniff(&headers);
+        // Fetch §2.10 Should response to request be blocked due to its MIME type? and §3.6.1 … due to
+        // nosniff?, over the MIME type §3.5 extracts (approximated by the supplied type).
+        let essence = supplied.as_ref().map(mime_sniff::MimeType::essence);
+        let essence = essence.as_deref();
+        let destination = f.r.destination.as_str();
+        let mime_blocked = script_like(destination)
+            && essence.is_some_and(|e| {
+                e.starts_with("audio/")
+                    || e.starts_with("image/")
+                    || e.starts_with("video/")
+                    || e == "text/csv"
+            });
+        let nosniff_blocked = nosniff
+            && ((script_like(destination) && !essence.is_some_and(javascript_essence))
+                || (destination == "style" && essence != Some("text/css")));
+        if mime_blocked || nosniff_blocked {
+            return Next::Done(Outcome::NetworkError {
+                how,
+                why: format!("{current} is blocked by its MIME type {essence:?}"),
+            });
+        }
+        let computed_type = mime_sniff::computed(supplied.as_ref(), apache, nosniff, &reply.body);
+        Next::Done(Outcome::Response(Response {
+            status: reply.status,
+            headers,
+            url_list: f.url_list.iter().map(Url::to_string).collect(),
+            body: reply.body,
+            tainting: f.tainting.word(),
+            computed_type,
+            how,
+        }))
     }
 }
 

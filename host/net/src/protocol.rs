@@ -1,7 +1,8 @@
-//! The network process protocol, version 1: one frame per message over a pipe, a u32 little-endian payload
+//! The network process protocol, version 2: one frame per message over a pipe, a u32 little-endian payload
 //! length and the payload. A payload is the magic `ACNP`, the version as a u16, a kind byte and the kind's
 //! fields; an integer is little-endian, and a byte string is its u64 length and its bytes. Every zone message
-//! is answered by exactly one process message carrying its id.
+//! is answered by exactly one process message carrying its id; sends are answered as their transfers end, in
+//! any order, so several are out at once.
 //!
 //! Each side refuses a frame that does not decode to exactly one well-formed message. The process asserts on
 //! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
@@ -10,7 +11,7 @@
 use crate::{Header, Protocol, Reply, Request, SendError};
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 
 /// The largest payload either side writes or reads; a reply body above it is a network error.
 pub const MAX_PAYLOAD: usize = 1 << 30;
@@ -434,9 +435,9 @@ mod tests {
         let mut longer = p.clone();
         longer.push(0);
         assert!(FromProcess::decode(&longer).is_err());
-        let mut v2 = p.clone();
-        v2[4] = 2;
-        assert!(FromProcess::decode(&v2).is_err());
+        let mut other = p.clone();
+        other[4] = 1;
+        assert!(FromProcess::decode(&other).is_err());
         let mut kind = p;
         kind[6] = 0x99;
         assert!(FromProcess::decode(&kind).is_err());

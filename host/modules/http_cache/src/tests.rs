@@ -46,7 +46,58 @@ fn hop(
             let v = tx.validators.clone();
             (c.complete(tx, method, req, now, now, net), Some(v))
         }
+        Plan::Busy(k) => panic!("a hop with no other send out found {k:?} held"),
     }
+}
+
+#[test]
+fn one_writer_per_key() {
+    let mut c = HttpCache::new();
+    let fresh = [("Cache-Control", "max-age=600")];
+    let Plan::Send(first) = c.plan(Some(key("/a")), "GET", &[], T) else {
+        panic!("an empty store sends")
+    };
+    // A second hop of the key waits for the writer, and reads what it stored.
+    assert!(matches!(
+        c.plan(Some(key("/a")), "GET", &[], T),
+        Plan::Busy(_)
+    ));
+    // Another key is not held.
+    assert!(matches!(
+        c.plan(Some(key("/b")), "GET", &[], T),
+        Plan::Send(_)
+    ));
+    c.complete(first, "GET", &[], T, T, reply(200, &fresh, "a"));
+    assert!(matches!(c.plan(Some(key("/a")), "GET", &[], T), Plan::Stored(r) if r.body == b"a"));
+    // An abandoned writer releases its key and stores nothing.
+    let Plan::Send(lost) = c.plan(Some(key("/c")), "GET", &[], T) else {
+        panic!("an empty store sends")
+    };
+    c.abandon(lost);
+    assert!(matches!(
+        c.plan(Some(key("/c")), "GET", &[], T),
+        Plan::Send(_)
+    ));
+}
+
+#[test]
+fn invalidation_dooms_the_writer() {
+    let mut c = HttpCache::new();
+    let fresh = [("Cache-Control", "max-age=600")];
+    let Plan::Send(get) = c.plan(Some(key("/d")), "GET", &[], T) else {
+        panic!("an empty store sends")
+    };
+    // A POST to the key is not queued behind the writer, and its success dooms what the writer stores.
+    let Plan::Send(post) = c.plan(Some(key("/d")), "POST", &[], T) else {
+        panic!("a POST is sent")
+    };
+    c.complete(post, "POST", &[], T, T, reply(200, &[], "posted"));
+    let r = c.complete(get, "GET", &[], T, T, reply(200, &fresh, "d"));
+    assert_eq!(r.body, b"d");
+    assert!(matches!(
+        c.plan(Some(key("/d")), "GET", &[], T),
+        Plan::Send(_)
+    ));
 }
 
 #[test]

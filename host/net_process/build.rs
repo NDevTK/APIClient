@@ -1,13 +1,13 @@
-//! Links libcurl-impersonate and states its option numbers from its own header.
+//! Links libcurl-impersonate and states its option numbers from its own headers.
 //!
 //! The stack is the one engine/curl_impersonate.mjs builds from pinned sources: APICLIENT_CURL_INCLUDE is its
 //! include directory, APICLIENT_CURL_LIB its static archive, and APICLIENT_CURL_LIBS what the archive links
 //! (curl's Libs.private, whitespace-separated `-L<dir>`, `-l<name>` and file paths). A static archive is
 //! searched once, so those follow the archive on the link line, in their order.
 //!
-//! The constants src/curl.rs uses are evaluated from curl.h's own `#define`s, `CURLOPT(...)` entries and enum
-//! entries, so an option number is the header's and never a copy: curl-impersonate's options are its fork's
-//! numbering, which no upstream table holds.
+//! The constants src/curl.rs uses are evaluated from curl.h's and multi.h's own `#define`s, `CURLOPT(...)`
+//! entries and enum entries, so an option number is the header's and never a copy: curl-impersonate's options
+//! are its fork's numbering, which no upstream table holds.
 
 use std::collections::HashMap;
 use std::env;
@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Every constant src/curl.rs reads, by its curl.h name.
+/// Every constant src/curl.rs reads, by its name in curl.h or multi.h.
 const NAMES: &[&str] = &[
     "CURLE_OK",
     "CURL_GLOBAL_DEFAULT",
@@ -68,6 +68,16 @@ const NAMES: &[&str] = &[
     "CURLOPT_HTTP2_WINDOW_UPDATE",
     "CURLOPT_HTTP2_PSEUDO_HEADERS_ORDER",
     "CURLOPT_STREAM_EXCLUSIVE",
+    "CURLOPT_SHARE",
+    "CURLOPT_PIPEWAIT",
+    "CURLM_OK",
+    "CURLMSG_DONE",
+    "CURLMOPT_MAX_HOST_CONNECTIONS",
+    "CURLSHE_OK",
+    "CURLSHOPT_SHARE",
+    "CURL_LOCK_DATA_DNS",
+    "CURL_LOCK_DATA_SSL_SESSION",
+    "CURL_LOCK_DATA_CONNECT",
 ];
 
 fn var(name: &str) -> String {
@@ -77,7 +87,7 @@ fn var(name: &str) -> String {
     })
 }
 
-/// curl.h with its comments removed and its continued lines joined.
+/// A header with its comments removed and its continued lines joined.
 fn header_text(path: &Path) -> String {
     let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut out = String::with_capacity(raw.len());
@@ -95,7 +105,7 @@ fn header_text(path: &Path) -> String {
 }
 
 /// Each name's defining expression: `#define NAME EXPR`, `CURLOPT(NAME, TYPE, NUMBER)` as TYPE + NUMBER, and an
-/// enum entry `NAME = EXPR,` or a bare `NAME,` following another entry (its predecessor plus one).
+/// enum entry `NAME = EXPR,` or a bare `NAME,` (its predecessor plus one, or 0 as the enum's first).
 fn definitions(text: &str) -> HashMap<String, String> {
     let mut defs = HashMap::new();
     let mut previous: Option<String> = None;
@@ -123,19 +133,26 @@ fn definitions(text: &str) -> HashMap<String, String> {
                 }
                 None if ident(entry) && previous.is_some() => {
                     let p = previous.replace(entry.to_owned()).unwrap_or_default();
-                    defs.insert(entry.to_owned(), format!("{p} + 1"));
+                    // An enum's first entry with no value is 0 (C11 §6.7.2.2 Enumeration specifiers).
+                    let v = if p.is_empty() {
+                        "0".to_owned()
+                    } else {
+                        format!("{p} + 1")
+                    };
+                    defs.insert(entry.to_owned(), v);
                 }
                 _ => previous = None,
             }
         } else if !l.is_empty() {
-            previous = None;
+            // An enum's opening line: its first bare entry is 0.
+            previous = (l.ends_with('{') && l.contains("enum")).then(String::new);
         }
     }
     defs
 }
 
-/// The integer constant expressions curl.h's defines use: integer literals with an L suffix, names, parentheses,
-/// `+`, `<<` and `|`, with C's precedence among them.
+/// The integer constant expressions curl.h's and multi.h's definitions use: integer literals with an L suffix,
+/// names, parentheses, unary `-`, `+`, `<<` and `|`, with C's precedence among them.
 struct Eval<'a> {
     defs: &'a HashMap<String, String>,
 }
@@ -186,6 +203,9 @@ impl Eval<'_> {
             .expect("curl.h: an expression ends early")
             .clone();
         *at += 1;
+        if tok == "-" {
+            return -self.primary(t, at, d);
+        }
         if tok == "(" {
             let v = self.or(t, at, d);
             assert!(
@@ -212,7 +232,7 @@ fn tokens(expr: &str) -> Vec<String> {
     while let Some(c) = chars.next() {
         match c {
             c if c.is_whitespace() => {}
-            '(' | ')' | '+' | '|' => out.push(c.to_string()),
+            '(' | ')' | '+' | '-' | '|' => out.push(c.to_string()),
             '<' => {
                 assert!(chars.next() == Some('<'), "curl.h: a `<` that is not `<<`");
                 out.push("<<".to_owned());
@@ -260,9 +280,14 @@ fn main() {
     let lib = PathBuf::from(var("APICLIENT_CURL_LIB"));
     let libs = var("APICLIENT_CURL_LIBS");
 
-    let header = include.join("curl").join("curl.h");
-    println!("cargo::rerun-if-changed={}", header.display());
-    let defs = definitions(&header_text(&header));
+    let mut text = String::new();
+    for name in ["curl.h", "multi.h"] {
+        let header = include.join("curl").join(name);
+        println!("cargo::rerun-if-changed={}", header.display());
+        text.push_str(&header_text(&header));
+        text.push('\n');
+    }
+    let defs = definitions(&text);
     let eval = Eval { defs: &defs };
     let mut consts = String::from("// Evaluated by build.rs from libcurl-impersonate's curl.h.\n");
     for name in NAMES {

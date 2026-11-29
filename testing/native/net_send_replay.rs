@@ -81,7 +81,15 @@ fn main() {
             "send" => {
                 let r = request.take().expect("a send follows a request");
                 let mut out = stdout.lock();
-                match net.send(partition, &r) {
+                let answer = net.issue(partition, &r).and_then(|id| {
+                    let done = net.next_answers();
+                    assert!(
+                        done.len() == 1 && done[0].0 == id,
+                        "one send is out, so its answer is the one that arrives"
+                    );
+                    done.into_iter().next().expect("one answer").1
+                });
+                match answer {
                     Ok(reply) => writeln!(
                         out,
                         "reply\t{}\t{}\t{}",

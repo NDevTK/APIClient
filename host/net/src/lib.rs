@@ -6,6 +6,7 @@
 
 pub mod protocol;
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::time::Duration;
@@ -76,12 +77,21 @@ pub enum SendError {
     Network(String),
 }
 
-/// The running network process, held in the zone's pump. Requests are answered one at a time, in order.
+/// One send's answer: the reply, or why there is none.
+pub type Answer = Result<Reply, SendError>;
+
+/// The running network process, held in the zone's pump. Sends are issued without waiting: each is answered
+/// once, in whatever order its transfer ends, through an event the zone's pump reports for this process's peer
+/// (`take`), so a server holding one reply open holds no other send and no other peer.
 pub struct NetProcess {
     /// The process and its channel; None once it broke or ended.
     peer: Option<Peer>,
     frames: FrameBuffer,
     next_id: u64,
+    /// The sends out, by id, each answered exactly once.
+    out: BTreeSet<u64>,
+    /// Whether the process has answered once, after which its pid is in its sandbox's list.
+    answered: bool,
     /// Why the process is no longer trusted to answer, once it broke the protocol or ended.
     broken: Option<String>,
 }
@@ -131,12 +141,29 @@ impl NetProcess {
             peer: Some(pump.add(child, chan)),
             frames: protocol::frames(),
             next_id: 1,
+            out: BTreeSet::new(),
+            answered: false,
             broken: None,
         })
     }
 
+    /// The pump's id for this process's peer, whose events `take` reads; None once it broke or ended.
+    pub fn peer_id(&self) -> Option<u64> {
+        self.peer.as_ref().map(Peer::id)
+    }
+
+    /// How many sends are out.
+    pub fn outstanding(&self) -> usize {
+        self.out.len()
+    }
+
     /// Closes the channel, which ends the process's loop, and answers how it ended within the pump's grace.
     pub fn finish(mut self) -> Exit {
+        assert!(
+            self.out.is_empty(),
+            "the network process was ended with {} sends unanswered",
+            self.out.len()
+        );
         match self.peer.take() {
             Some(p) => p.end_and_reap(END_GRACE),
             None => panic!(
@@ -146,71 +173,137 @@ impl NetProcess {
         }
     }
 
-    /// The next frame's payload from the process. Err once its channel closed, with the grace a process that
-    /// closed its channel has to end itself, or at once for a frame that breaks the framing.
-    fn frame(&mut self) -> Result<Vec<u8>, (String, Duration)> {
-        loop {
-            if let Some(f) = self.frames.take() {
-                return f.map_err(|e| {
-                    (
-                        format!("the network process broke the framing: {}", e.0),
-                        Duration::ZERO,
-                    )
-                });
-            }
-            let peer = self.peer.as_mut().expect("a live process has its peer");
-            match peer.next_event() {
-                PeerEvent::Bytes(b) => self.frames.push(&b),
-                PeerEvent::Closed | PeerEvent::Ended(_) => {
-                    let why = match self.frames.finish() {
-                        Ok(()) => "the network process ended".to_owned(),
-                        Err(e) => format!("the network process ended inside a frame: {}", e.0),
-                    };
-                    return Err((why, END_GRACE));
-                }
-            }
-        }
-    }
-
-    /// One exchange: `m` out, its answer back, checked as input. A failure breaks the process for good.
-    fn exchange(&mut self, m: impl FnOnce(u64) -> ToProcess) -> Result<FromProcess, SendError> {
+    /// Sends `request` in the network partition `partition` (Fetch §2.7 Network partition keys: here the
+    /// top-level site), whose connections no other partition shares, and answers the id its answer carries; Err
+    /// at once when the process broke earlier.
+    ///
+    /// Named residual. Not covered: an end for a wire that stays silent, and a reply's body before its end; the
+    /// zone is answered once the whole reply arrived. Next diff streams the reply's body as it arrives
+    /// (qjs_provide_body) and ends a send whose head has not begun within Firefox's
+    /// `network.http.response.timeout` (Chrome has none), graded a decline. Its absence shows as a request
+    /// whose server holds its response open staying unanswered, its body read by no flow before its end.
+    pub fn issue(&mut self, partition: &str, request: &Request) -> Result<u64, SendError> {
         if let Some(why) = &self.broken {
             return Err(SendError::Network(why.clone()));
         }
         let id = self.next_id;
         self.next_id += 1;
+        let m = ToProcess::Send {
+            id,
+            partition: partition.to_owned(),
+            request: request.clone(),
+        };
         self.peer
             .as_ref()
             .expect("a live process has its peer")
-            .send(m(id).encode());
-        let first = id == 1;
-        let answer = self.frame().and_then(|p| {
-            let broke = |why: String| (why, Duration::ZERO);
-            let a = FromProcess::decode(&p)
-                .map_err(|e| broke(format!("the network process broke the protocol: {}", e.0)))?;
-            if a.id() == id {
-                Ok(a)
-            } else {
-                Err(broke(format!(
-                    "the network process answered id {} for {id}",
-                    a.id()
-                )))
+            .send(m.encode());
+        self.out.insert(id);
+        Ok(id)
+    }
+
+    /// The answers one event of this process's peer completes (`Pump::next_any` reported it under `peer_id`),
+    /// each checked as input. A frame that breaks the protocol, or the channel's end, breaks the process for
+    /// good and answers every send still out with why.
+    pub fn take(&mut self, ev: PeerEvent) -> Vec<(u64, Answer)> {
+        let mut done = Vec::new();
+        match ev {
+            PeerEvent::Bytes(b) => self.frames.push(&b),
+            PeerEvent::Closed | PeerEvent::Ended(_) => {
+                let why = match self.frames.finish() {
+                    Ok(()) => "the network process ended".to_owned(),
+                    Err(e) => format!("the network process ended inside a frame: {}", e.0),
+                };
+                let why = match ev {
+                    PeerEvent::Ended(exit) => {
+                        drop(self.peer.take());
+                        let why = format!("{why} (the network process ended: {exit:?})");
+                        self.broken = Some(why.clone());
+                        why
+                    }
+                    _ => self.break_with(why, END_GRACE),
+                };
+                self.answer_all(&why, &mut done);
+                return done;
             }
-        });
-        if first && answer.is_ok() {
-            // The program has run since it answered, so its pid is in its sandbox's list.
-            let peer = self.peer.as_ref().expect("a live process has its peer");
-            apiclient_check::emit(&apiclient_sandbox::process_record(
-                Role::Network,
-                &peer.pids(),
+        }
+        while let Some(f) = self.frames.take() {
+            match f
+                .map_err(|e| format!("the network process broke the framing: {}", e.0))
+                .and_then(|p| self.answer_of(&p))
+            {
+                Ok(a) => done.push(a),
+                Err(why) => {
+                    let why = self.break_with(why, Duration::ZERO);
+                    self.answer_all(&why, &mut done);
+                    return done;
+                }
+            }
+        }
+        done
+    }
+
+    /// The next answers, read from this process's own peer: for a caller that serves no other peer of the
+    /// pump through `next_any` (a test driver), while a send is out.
+    pub fn next_answers(&mut self) -> Vec<(u64, Answer)> {
+        assert!(!self.out.is_empty(), "no send is out to be answered");
+        loop {
+            let ev = self
+                .peer
+                .as_mut()
+                .expect("a process with a send out has its peer")
+                .next_event();
+            let done = self.take(ev);
+            if !done.is_empty() {
+                return done;
+            }
+        }
+    }
+
+    /// One frame's message, which must answer a send that is out.
+    fn answer_of(&mut self, payload: &[u8]) -> Result<(u64, Answer), String> {
+        let a = FromProcess::decode(payload)
+            .map_err(|e| format!("the network process broke the protocol: {}", e.0))?;
+        let (id, answer) = match a {
+            FromProcess::Reply { id, reply } => (id, Ok(reply)),
+            FromProcess::Error { id, error } => (id, Err(error)),
+            FromProcess::TestEndpointSet { id } => {
+                return Err(format!(
+                    "the network process acknowledged a test endpoint ({id}) the zone did not ask for"
+                ));
+            }
+        };
+        if !self.out.remove(&id) {
+            return Err(format!(
+                "the network process answered id {id}, which is no send that is out"
             ));
         }
-        answer.map_err(|(why, grace)| self.break_with(why, grace))
+        self.record_once();
+        Ok((id, answer))
+    }
+
+    /// The process's record, once its first answer shows its program has run.
+    fn record_once(&mut self) {
+        if self.answered {
+            return;
+        }
+        self.answered = true;
+        let peer = self.peer.as_ref().expect("a live process has its peer");
+        apiclient_check::emit(&apiclient_sandbox::process_record(
+            Role::Network,
+            &peer.pids(),
+        ));
+    }
+
+    /// Every send still out, answered `why`.
+    fn answer_all(&mut self, why: &str, done: &mut Vec<(u64, Answer)>) {
+        for id in std::mem::take(&mut self.out) {
+            done.push((id, Err(SendError::Network(why.to_owned()))));
+        }
     }
 
     /// Stops trusting the process: it has `grace` to end itself, is then killed and reaped, and every later
     /// send answers `why` with how it ended.
-    fn break_with(&mut self, why: String, grace: Duration) -> SendError {
+    fn break_with(&mut self, why: String, grace: Duration) -> String {
         let exit = self
             .peer
             .take()
@@ -218,47 +311,42 @@ impl NetProcess {
             .end_and_reap(grace);
         let why = format!("{why} (the network process ended: {exit:?})");
         self.broken = Some(why.clone());
-        SendError::Network(why)
+        why
     }
 
-    /// Sends `request` in the network partition `partition` (Fetch §2.7 Network partition keys: here the
-    /// top-level site), whose connections no other partition shares.
-    ///
-    /// Named residual. Not covered: an end for a wire that stays silent; the zone waits for the whole reply.
-    /// Next diff streams the reply through the pump and ends a send whose head has not begun within Firefox's
-    /// `network.http.response.timeout` (Chrome has none), graded a decline. Its absence shows as a run whose zone
-    /// stops stepping while a server holds a response open.
-    pub fn send(&mut self, partition: &str, request: &Request) -> Result<Reply, SendError> {
-        let request = request.clone();
-        let partition = partition.to_owned();
-        match self.exchange(|id| ToProcess::Send {
-            id,
-            partition,
-            request,
-        })? {
-            FromProcess::Reply { reply, .. } => Ok(reply),
-            FromProcess::Error { error, .. } => Err(error),
-            FromProcess::TestEndpointSet { .. } => Err(self.break_with(
-                "the network process answered a send with a test endpoint's acknowledgement"
-                    .to_owned(),
-                Duration::ZERO,
-            )),
-        }
-    }
-
-    /// Test endpoints only: resolves `host:port:address` in `partition` (curl's CURLOPT_RESOLVE). The product
-    /// never calls it.
+    /// Test endpoints only: resolves `host:port:address` in `partition` (curl's CURLOPT_RESOLVE), waiting for its
+    /// acknowledgement on this process's own peer. The product never calls it.
     pub fn endpoint_for_test(&mut self, partition: &str, host_port_address: &str) {
-        let (partition, host_port_address) = (partition.to_owned(), host_port_address.to_owned());
-        let a = self.exchange(|id| ToProcess::TestEndpoint {
-            id,
-            partition,
-            host_port_address,
-        });
         assert!(
-            matches!(a, Ok(FromProcess::TestEndpointSet { .. })),
+            self.out.is_empty() && self.broken.is_none(),
+            "a test endpoint is set on a live process with no send out"
+        );
+        let id = self.next_id;
+        self.next_id += 1;
+        let m = ToProcess::TestEndpoint {
+            id,
+            partition: partition.to_owned(),
+            host_port_address: host_port_address.to_owned(),
+        };
+        let peer = self.peer.as_mut().expect("a live process has its peer");
+        peer.send(m.encode());
+        let payload = loop {
+            if let Some(f) = self.frames.take() {
+                break f.expect("the process frames its acknowledgement");
+            }
+            match peer.next_event() {
+                PeerEvent::Bytes(b) => self.frames.push(&b),
+                ev => panic!(
+                    "the network process ended before it acknowledged a test endpoint: {ev:?}"
+                ),
+            }
+        };
+        let a = FromProcess::decode(&payload);
+        assert!(
+            a == Ok(FromProcess::TestEndpointSet { id }),
             "the network process did not acknowledge a test endpoint: {a:?}"
         );
+        self.record_once();
     }
 }
 

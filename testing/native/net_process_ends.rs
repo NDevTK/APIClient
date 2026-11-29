@@ -1,7 +1,8 @@
 //! The zone against network processes that break the conversation: one that closes its channel and sleeps
 //! fails the send that was out and ends within the pump's bound, and one that never answers holds no other
-//! network process. The control is an honest stand-in that acknowledges a test endpoint and exits when its
-//! channel closes. The stand-ins are this binary, started in the network role.
+//! network process. A stand-in that answers two sends in the reverse of their order is taken at its word, each
+//! answer completing its own send. The control is an honest stand-in that acknowledges a test endpoint and exits
+//! when its channel closes. The stand-ins are this binary, started in the network role.
 //!
 //!   cargo test --profile host-dev -p apiclient-net --test net_process_ends
 
@@ -33,6 +34,34 @@ fn stand_in(ca: &str, mode: &str) -> ! {
     match mode {
         "close-sleep" => chan.close(),
         "silent" => {}
+        "reorder" => {
+            let mut frames = FrameReader::new(&chan, LEN_BYTES, MAX_PAYLOAD as u64);
+            let mut ids = Vec::new();
+            while ids.len() < 2 {
+                let p = frames
+                    .read_frame()
+                    .expect("the zone's channel reads")
+                    .expect("the zone sends two sends")
+                    .expect("well formed");
+                let ToProcess::Send { id, .. } = ToProcess::decode(&p).expect("a message decodes")
+                else {
+                    panic!("the reordering stand-in takes sends only");
+                };
+                ids.push(id);
+            }
+            for id in ids.into_iter().rev() {
+                let error = SendError::Network(format!("stand-in answer {id}"));
+                (&chan)
+                    .write_all(&FromProcess::Error { id, error }.encode())
+                    .expect("the zone's channel writes");
+            }
+            while frames
+                .read_frame()
+                .expect("the zone's channel reads")
+                .is_some()
+            {}
+            std::process::exit(0);
+        }
         "honest" => {
             let mut frames = FrameReader::new(&chan, LEN_BYTES, MAX_PAYLOAD as u64);
             while let Some(p) = frames.read_frame().expect("the zone's channel reads") {
@@ -82,17 +111,23 @@ fn main() {
 
     // A process that closed its channel and sleeps fails the send, and is killed once its grace runs out.
     let t = Instant::now();
-    let r = spawn(&pump, "close-sleep").send(
-        "https://example.com",
-        &Request {
-            method: "GET".into(),
-            url: "https://example.com/".into(),
-            headers: vec![],
-            body: None,
-            priority_weight: 220,
-        },
+    let request = Request {
+        method: "GET".into(),
+        url: "https://example.com/".into(),
+        headers: vec![],
+        body: None,
+        priority_weight: 220,
+    };
+    let mut closed = spawn(&pump, "close-sleep");
+    let id = closed
+        .issue("https://example.com", &request)
+        .expect("a live process takes a send");
+    let done = closed.next_answers();
+    assert!(
+        done.len() == 1 && done[0].0 == id,
+        "the one send out is answered"
     );
-    match r {
+    match done.into_iter().next().expect("one answer").1 {
         Err(SendError::Network(why)) => assert!(
             why.starts_with("the network process ended")
                 && why.ends_with("(the network process ended: Killed)"),
@@ -101,6 +136,24 @@ fn main() {
         r => panic!("a closed network process answered {r:?}"),
     }
     assert!(t.elapsed() >= END_GRACE, "killed before its grace");
+
+    // Answers arriving in the reverse of the sends' order each complete their own send.
+    let mut reorder = spawn(&pump, "reorder");
+    let first = reorder
+        .issue("p", &request)
+        .expect("a live process takes a send");
+    let second = reorder
+        .issue("p", &request)
+        .expect("a live process takes a send");
+    let mut order = Vec::new();
+    while reorder.outstanding() > 0 {
+        for (id, a) in reorder.next_answers() {
+            assert_eq!(a, Err(SendError::Network(format!("stand-in answer {id}"))));
+            order.push(id);
+        }
+    }
+    assert_eq!(order, [second, first]);
+    assert_eq!(reorder.finish(), Exit::Code(0));
 
     // A process that never answers holds no other network process.
     let silent = spawn(&pump, "silent");

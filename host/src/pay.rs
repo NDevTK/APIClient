@@ -1,7 +1,8 @@
 //! Paying what the engine is owed: each `qjs_pending` line is read as untrusted input, judged against the zone's
-//! record of its asking documents, fetched through the zone (fetch.rs) and answered with `qjs_provide`, or refused
-//! with `qjs_decline` in the zone's own words. Every fired request is printed to stderr as one `@SEND` JSON line
-//! (fetch.rs writes them) and every answer as one `@PAID` line, so a run states its own egress.
+//! record of its asking documents, fetched through the zone (fetch.rs) and answered with `qjs_provide` when the
+//! fetch ends (`paid`), or refused with `qjs_decline` in the zone's own words. Every fired request is printed to
+//! stderr as one `@SEND` JSON line (fetch.rs writes them) and every answer as one `@PAID` line, so a run states
+//! its own egress.
 
 use url::Url;
 
@@ -13,8 +14,23 @@ use apiclient_zone::pending::{Content, PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use fetch_metadata::Mode;
 
-use crate::fetch::{DocumentRecord, FetchRequest, Outcome, ZoneFetch, isomorphic};
+use crate::fetch::{DocumentRecord, FetchId, FetchRequest, Outcome, ZoneFetch, isomorphic};
 use crate::registry::{InstanceId, Registry};
+use crate::requests::Owed;
+
+/// The identity fields of `p`, which qjs_request and qjs_provide take.
+pub fn identity(p: &PendingLine) -> RequestIdentity<'_> {
+    RequestIdentity {
+        method: p.method.as_bytes(),
+        mode: p.mode.as_bytes(),
+        referrer_policy: p.referrer_policy.as_bytes(),
+        referrer: p.referrer.as_bytes(),
+        headers: p.headers_key.as_bytes(),
+        body: p.body_key.as_bytes(),
+        occurrence: p.occurrence.as_bytes(),
+        url: p.url.as_bytes(),
+    }
+}
 
 /// The zone's record of a document a person named at `url`: observed, neither driven nor pinned.
 pub fn observed_record(name: &str, url: &str) -> Result<DocumentRecord, String> {
@@ -47,35 +63,31 @@ const ROOT_NAME: &str = "d1";
 
 /// The navigation to the address a person typed: a GET whose destination is `document`, mode `navigate`,
 /// credentials `include`, with no initiator; the egress decision's tool arm admits it.
-pub fn navigate_seed(
-    net: &mut NetProcess,
-    zone: &mut ZoneFetch,
-    seed: &str,
-) -> Result<SeedDocument, String> {
-    let outcome = zone.fetch(
-        net,
-        FetchRequest {
-            method: "GET".to_owned(),
-            url: seed.to_owned(),
-            destination: "document",
-            mode: Mode::Navigate,
-            credentials: "include",
-            referrer: "no-referrer",
-            referrer_policy: ReferrerPolicy::StrictOriginWhenCrossOrigin,
-            page_headers: Vec::new(),
-            body: None,
-            body_class: apiclient_zone::egress_policy::Body::None,
-            provenance: Reach::Observed,
-            pinned: Pinned::Unpinned,
-            driven: Driven::Unstated,
-            address: Bytes::Concrete,
-            actor: Actor::Tool,
-            unsafe_request: false,
-            use_cors_preflight: false,
-            client: None,
-        },
-        None,
-    );
+pub fn seed_request(seed: &str) -> FetchRequest {
+    FetchRequest {
+        method: "GET".to_owned(),
+        url: seed.to_owned(),
+        destination: "document".to_owned(),
+        mode: Mode::Navigate,
+        credentials: "include".to_owned(),
+        referrer: "no-referrer".to_owned(),
+        referrer_policy: ReferrerPolicy::StrictOriginWhenCrossOrigin,
+        page_headers: Vec::new(),
+        body: None,
+        body_class: apiclient_zone::egress_policy::Body::None,
+        provenance: Reach::Observed,
+        pinned: Pinned::Unpinned,
+        driven: Driven::Unstated,
+        address: Bytes::Concrete,
+        actor: Actor::Tool,
+        unsafe_request: false,
+        use_cors_preflight: false,
+        client: None,
+    }
+}
+
+/// The seed's document, from the outcome of its navigation (`seed_request`); Err says why there is none.
+pub fn seed_document(seed: &str, outcome: Outcome) -> Result<SeedDocument, String> {
     let r = match outcome {
         Outcome::Response(r) => r,
         Outcome::Declined(why) => return Err(format!("the zone refused the seed {seed}: {why}")),
@@ -141,29 +153,42 @@ pub fn reach_word(r: Reach) -> &'static [u8] {
     }
 }
 
-/// One `qjs_pending` line, paid. An answer the engine is owed is always given (a reply, a network error or a
-/// refusal); an Err is a statement outside the engine's grammar, which ends the session.
+/// What judging one `qjs_pending` line came to: answered at once, or a fetch the zone began, which `paid` turns
+/// into the line's answer.
+pub enum Paying {
+    Now(Owed),
+    Fetching(FetchId, Payment),
+}
+
+/// A pending line the zone is fetching for, and the grade its answer carries.
+pub struct Payment {
+    line: Box<PendingLine>,
+    reach: &'static [u8],
+}
+
+fn say(p: &PendingLine, verdict: &str, detail: &str) {
+    eprintln!(
+        "[host] @PAID {}",
+        serde_json::json!({"method": p.method, "url": p.url, "destination": p.destination,
+                           "provenance": String::from_utf8_lossy(reach_word(p.provenance)),
+                           "verdict": verdict, "detail": detail})
+    );
+}
+
+/// One `qjs_pending` line of instance `at`, parsed, judged and fetched for. An answer the engine is owed is
+/// always given (a reply, a network error or a refusal); an Err is a statement outside the engine's grammar,
+/// which ends the session.
 pub fn pay_line(
     inst: &mut EngineProcess,
     net: &mut NetProcess,
     zone: &mut ZoneFetch,
     reg: &Registry,
     at: InstanceId,
-    line: &str,
-) -> Result<(), EngineFailure> {
-    let p = PendingLine::parse(line).map_err(|e| EngineFailure(format!("{e}: {line:?}")))?;
-    let id = RequestIdentity {
-        method: p.method.as_bytes(),
-        mode: p.mode.as_bytes(),
-        referrer_policy: p.referrer_policy.as_bytes(),
-        referrer: p.referrer.as_bytes(),
-        headers: p.headers_key.as_bytes(),
-        body: p.body_key.as_bytes(),
-        occurrence: p.occurrence.as_bytes(),
-        url: p.url.as_bytes(),
-    };
+    p: PendingLine,
+) -> Result<Paying, EngineFailure> {
+    let line = p.line.clone();
     let content = if p.has_content() {
-        let json = String::from_utf8(inst.qjs_request(&id)?)
+        let json = String::from_utf8(inst.qjs_request(&identity(&p))?)
             .map_err(|_| EngineFailure(format!("a request's content is not UTF-8: {line:?}")))?;
         Content::parse(&json, &p).map_err(|e| EngineFailure(format!("{e}: {line:?}")))?
     } else {
@@ -179,14 +204,6 @@ pub fn pay_line(
             isomorphic(&h.0)
         )));
     }
-    let say = |verdict: &str, detail: &str| {
-        eprintln!(
-            "[host] @PAID {}",
-            serde_json::json!({"method": p.method, "url": p.url, "destination": p.destination,
-                               "provenance": String::from_utf8_lossy(reach_word(p.provenance)),
-                               "verdict": verdict, "detail": detail})
-        );
-    };
     // A request speaks as its asking documents: every one must be a document this zone seated in the asking
     // instance or one minted from it, and their records meet.
     let Some(doc) = p
@@ -196,9 +213,11 @@ pub fn pay_line(
         .collect::<Option<Vec<_>>>()
     else {
         let token = "blocked-asker:asker-unprovisioned";
-        say("declined", token);
-        inst.qjs_decline(line.as_bytes(), token.as_bytes())?;
-        return Ok(());
+        say(&p, "declined", token);
+        return Ok(Paying::Now(Owed::Decline {
+            line,
+            reason: token.to_owned(),
+        }));
     };
     let seated = doc[0];
     let doc = &seated.record;
@@ -211,31 +230,30 @@ pub fn pay_line(
             .expect("PendingLine::parse admits only referrer policies")
     };
     let referrer = referrer_of(&p.referrer, doc);
+    let reach = reach_word(doc.record.reach);
     let Some(mode) = mode_of(&p.mode) else {
         apiclient_check::dfail!(&format!(
             "a `{}` request reached the zone, which builds no such fetch",
             p.mode
         ));
-        say("network-error", "unbuilt mode");
-        inst.qjs_provide(
-            &id,
-            b"answered-locally",
-            reach_word(doc.record.reach),
-            b"null",
-            None,
-        )?;
-        return Ok(());
+        say(&p, "network-error", "unbuilt mode");
+        return Ok(Paying::Now(Owed::Provide {
+            line: Box::new(p),
+            how: "answered-locally",
+            reach,
+            record: "null".to_owned(),
+            body: None,
+        }));
     };
-    let top_level = Some(seated.top_level_site.clone());
-    let outcome = zone.fetch(
+    let id = zone.begin(
         net,
         FetchRequest {
             method: p.method.clone(),
             url: p.url.clone(),
-            destination: &p.destination,
+            destination: p.destination.clone(),
             mode,
-            credentials: &p.credentials,
-            referrer: &referrer,
+            credentials: p.credentials.clone(),
+            referrer,
             referrer_policy: policy,
             page_headers: content.headers.clone(),
             body: content.body.clone(),
@@ -247,22 +265,43 @@ pub fn pay_line(
             actor: Actor::Page,
             unsafe_request: p.destination.is_empty() && mode != Mode::Websocket,
             use_cors_preflight: false,
-            client: Some(doc),
+            client: Some(doc.clone()),
         },
-        top_level.as_deref(),
+        Some(seated.top_level_site.clone()),
     );
-    let reach = reach_word(doc.record.reach);
+    Ok(Paying::Fetching(
+        id,
+        Payment {
+            line: Box::new(p),
+            reach,
+        },
+    ))
+}
+
+/// The answer the fetch for the pending line `m` ended with.
+pub fn paid(m: Payment, outcome: Outcome) -> Owed {
+    let Payment { line: p, reach } = m;
     match outcome {
         Outcome::Declined(token) => {
-            say("declined", &token);
-            inst.qjs_decline(line.as_bytes(), token.as_bytes())?;
+            say(&p, "declined", &token);
+            Owed::Decline {
+                line: p.line,
+                reason: token,
+            }
         }
         Outcome::NetworkError { how, why } => {
-            say("network-error", &why);
-            inst.qjs_provide(&id, how.as_bytes(), reach, b"null", None)?;
+            say(&p, "network-error", &why);
+            Owed::Provide {
+                line: p,
+                how,
+                reach,
+                record: "null".to_owned(),
+                body: None,
+            }
         }
         Outcome::Response(r) => {
             say(
+                &p,
                 "response",
                 &format!(
                     "{} {} {}B {}",
@@ -272,14 +311,13 @@ pub fn pay_line(
                     r.how
                 ),
             );
-            inst.qjs_provide(
-                &id,
-                r.how.as_bytes(),
+            Owed::Provide {
+                line: p,
+                how: r.how,
                 reach,
-                r.record_json().as_bytes(),
-                Some(&r.body),
-            )?;
+                record: r.record_json(),
+                body: Some(r.body),
+            }
         }
     }
-    Ok(())
 }

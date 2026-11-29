@@ -10,7 +10,7 @@
 //! for a debugger: a development vehicle its `@DEVENGINE` record states. The shipped path is the WASM engine.
 //!
 //! With `--seed`, the zone navigates to the address a person named, as a browser loads a typed address, and seats
-//! the document its reply is. Otherwise the record is test_forced.c's `--abi` document record
+//! the document its reply is (session.rs's navigate_seed). Otherwise the record is test_forced.c's `--abi` document record
 //! (engine/top_level_facts.mjs's documentRecord composes it), so the native engine build and this host are
 //! seated from one statement of the document and its facts. Fields are tab-separated; bytes cross base64'd.
 
@@ -196,66 +196,6 @@ fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, 
     })
 }
 
-/// The document a person named at `seed`: the zone navigates to it (HTML §7.4.2.2 Beginning navigation, a
-/// typed address: no initiator, user-activated) and seats the reply at its response URL (the last of its URL
-/// list), its agent's cookie store holding the zone's document-visible view for that URL (main.c's
-/// qjs_receive_cookies). A top-level document a person names has the facts engine/top_level_facts.mjs states
-/// for one: nothing inherited, no parent, opener or container, the empty creation sandboxing flag set, no peer
-/// reference, and the arrival `observed,undriven,unpinned`. The seed's own load failing ends the session with
-/// no result, since there is no document.
-fn seed(
-    inst: &mut EngineProcess,
-    net: &mut NetProcess,
-    zone: &mut fetch::ZoneFetch,
-    seed: &str,
-    digest: &[u8],
-) -> Result<Seating, EngineFailure> {
-    let doc = pay::navigate_seed(net, zone, seed).unwrap_or_else(|why| {
-        eprintln!("[host] the session ended: {why}");
-        std::process::exit(1);
-    });
-    let url = doc.url.as_bytes();
-    let facts = InitFacts {
-        url,
-        doc_id: doc.name.as_bytes(),
-        headers: &doc.header_block,
-        top_level_url: url,
-        inherited_csp: b"",
-        inherited_csp_report_only: b"",
-        inherited_csp_self_origin: b"",
-        inherited_coep: b"unsafe-none",
-        inherited_coep_endpoint: b"",
-        inherited_coep_report_only: b"unsafe-none",
-        inherited_coep_report_only_endpoint: b"",
-        inherited_referrer_policy: b"strict-origin-when-cross-origin",
-        parent_navigable: b"u",
-        opener_navigable: b"N",
-        container_policy: b"null",
-        ancestor_origins: b"none",
-        frame_owner: b"-,-",
-        creation_sandbox_flags: b"none",
-    };
-    let cookies = zone.document_view_pairs(&doc.url, true);
-    seat_document(
-        inst,
-        &doc.body,
-        &facts,
-        false,
-        b"observed,undriven,unpinned",
-        Some(cookies.as_bytes()),
-        digest,
-    )?;
-    // A top-level document's top-level creation URL is its own.
-    Ok(Seating {
-        requests_oac: requests_oac(&doc.headers, secure_context(&doc.url)),
-        seated: Seated {
-            top_level_site: site_of(&doc.url),
-            record: doc.record,
-            sandbox: 0,
-        },
-    })
-}
-
 /// SHA-256 of the engine file at `path`, lower-case hex: the module, or the native program, the instance runs.
 fn file_digest(path: &str) -> String {
     let bytes = std::fs::read(path)
@@ -269,16 +209,13 @@ fn file_digest(path: &str) -> String {
 /// `--engine-native`: the development vehicle (EngineProcess::spawn_native_for_dev), a command-line option as
 /// Chromium's `--no-sandbox` is, in either build regime so the vehicle stage compares both. Its record precedes
 /// everything the run writes, so no reading of the run is taken for the shipped engine's.
-fn native_engine(
-    pump: &Pump,
-    program: &str,
-    limits: Limits,
-) -> (EngineProcess, EngineBinary, String) {
+/// Answers the engine and its digest; the session spawns each instance of it.
+fn native_engine(program: &str) -> (EngineBinary, String) {
     // The vehicle is the native engine build, which this host builds on Linux only: elsewhere it is refused,
     // and nothing runs.
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (pump, program, limits);
+        let _ = program;
         refused(&Refused(
             "the native engine vehicle (--engine-native) is built on Linux only; run the shipped engine \
              with --engine"
@@ -292,11 +229,7 @@ fn native_engine(
             "@DEVENGINE {{\"program\":{},\"digest\":\"{digest}\",\"sandboxed\":false}}\n",
             serde_json::Value::String(program.to_owned())
         ));
-        (
-            EngineProcess::spawn_native_for_dev(pump, Path::new(program), limits),
-            EngineBinary::Native(program.into()),
-            digest,
-        )
+        (EngineBinary::Native(program.into()), digest)
     }
 }
 
@@ -376,7 +309,7 @@ fn host_main() -> Result<(), EngineFailure> {
     // The zone's one event loop over its sandboxed processes.
     let pump = Pump::new();
     // The network process, the zone's only route to the network, runs for the host's lifetime.
-    let mut net = NetProcess::spawn(
+    let net = NetProcess::spawn(
         &pump,
         Path::new(&arg("--net-process")),
         Path::new(&arg("--ca-bundle")),
@@ -400,31 +333,31 @@ fn host_main() -> Result<(), EngineFailure> {
     if let Some(share) = limits.spill_share {
         apiclient_check::emit(&format!("@SPILLSHARE {{\"bytes\":{share}}}\n"));
     }
-    // The engine every instance runs, the person's top-level document's instance first, and the zone's
-    // statement of which engine that is.
-    let (mut inst, engine, digest) = match (opt("--engine"), opt("--engine-native")) {
+    // The engine every instance runs, and the zone's statement of which engine that is.
+    let (engine, digest) = match (opt("--engine"), opt("--engine-native")) {
         (Some(wasm), None) => {
             let compiled = module_cache::compiled(&wasm, Path::new(&arg("--store")));
-            let inst =
-                EngineProcess::spawn(&pump, &compiled, limits).unwrap_or_else(|r| refused(&r));
-            (inst, EngineBinary::Wasm(compiled), file_digest(&wasm))
+            (EngineBinary::Wasm(compiled), file_digest(&wasm))
         }
-        (None, Some(program)) => native_engine(&pump, &program, limits),
+        (None, Some(program)) => native_engine(&program),
         _ => panic!("{USAGE}"),
     };
-    let mut zone = fetch::ZoneFetch::new();
+    let zone = fetch::ZoneFetch::new();
     let seeded = args
         .windows(2)
         .find(|w| w[0] == "--seed")
         .map(|w| w[1].clone());
-    let seating = match seeded {
-        Some(url) => seed(&mut inst, &mut net, &mut zone, &url, digest.as_bytes())?,
-        None => seat(&mut inst, &read_record(), digest.as_bytes())?,
-    };
     // The person's top-level traversable opens the registry's one browsing context group, and the instance
-    // holds the agent cluster its first document is given.
-    let mut session = Session::new(pump, engine, limits, digest, net, zone);
-    session.add_root(inst, seating.seated, seating.requests_oac)?;
+    // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
+    let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone);
+    match seeded {
+        Some(url) => session.navigate_seed(&url),
+        None => {
+            let mut inst = session.spawn();
+            let seating = seat(&mut inst, &read_record(), digest.as_bytes())?;
+            session.add_root(inst, seating.seated, seating.requests_oac)?;
+        }
+    }
     session.run()?;
     session.finish()
 }
