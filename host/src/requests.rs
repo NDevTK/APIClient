@@ -3,10 +3,9 @@
 //! answered with qjs_host_reply or refused with qjs_host_decline in the zone's own words. The line is answered in
 //! the step it was listed in, so the next listing does not name it again.
 //!
-//! Named residual. Not covered: every operation but `document.fetch` (`xhr.send`, and the `windowproxy.*` and
-//! `object.*` operations another instance performs). Next diff builds `xhr.send` through the zone's fetch and
-//! routes the cross-instance operations to the instance the registry holds for their target. Its absence shows
-//! as this file's dfail! site in a run's record, naming the operation.
+//! Named residual. Not covered: the `windowproxy.*` and `object.*` operations another instance performs. Next
+//! diff routes them to the instance the registry holds for their target. Its absence shows as this file's
+//! dfail! site in a run's record, naming the operation.
 
 use std::collections::BTreeMap;
 
@@ -18,11 +17,13 @@ use url::Url;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_net::NetProcess;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach};
+use apiclient_zone::pending::forbidden_request_header;
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use apiclient_zone::xhr_send::XhrSend;
 
-use crate::fetch::{FetchRequest, Outcome, ZoneFetch, origin_of_url};
-use crate::pay::reach_word;
-use crate::registry::{InstanceId, Registry, serialized_origin};
+use crate::fetch::{FetchRequest, Outcome, ZoneFetch, isomorphic, origin_of_url};
+use crate::pay::{reach_word, referrer_of};
+use crate::registry::{InstanceId, Registry, Seated, serialized_origin};
 
 /// A document response the zone fetched for one instance's §7.4.5 load and holds until that instance builds its
 /// Document (`navigable.committed`) or a provisioning record names its token.
@@ -186,11 +187,14 @@ pub fn answer(
         say(req, verb, "", "declined", token);
         return decline(inst, req, token);
     };
+    if let Some(record) = op.strip_prefix("xhr.send\t") {
+        let x = XhrSend::parse(record).map_err(|e| EngineFailure(format!("{e}: {line:?}")))?;
+        return answer_xhr_send(inst, net, zone, seated, req, x);
+    }
     let Some(args) = op.strip_prefix("document.fetch\t") else {
         apiclient_check::dfail!(&format!(
-            "the engine asked the zone `{verb}` by rendezvous, which this host does not answer; build it (xhr.send \
-             through the zone's fetch, the cross-instance operations through the registry's instance for their \
-             target)"
+            "the engine asked the zone `{verb}` by rendezvous, which this host does not answer; build the \
+             cross-instance operations through the registry's instance for their target"
         ));
         let token = format!("`{verb}` is an operation this zone does not carry");
         say(req, verb, "", "declined", &token);
@@ -236,6 +240,7 @@ pub fn answer(
             address: Bytes::Unstated,
             actor: Actor::Page,
             unsafe_request: false,
+            use_cors_preflight: false,
             client: Some(doc),
         },
         top_level.as_deref(),
@@ -319,6 +324,118 @@ pub fn answer(
         meta.to_string().as_bytes(),
         Some(&body),
     )
+}
+
+/// XHR §3.5.6 The send() method's fetch of step 6's request `x`, made from `seated`'s document: the
+/// unsafe-request flag set, destination the empty string, its client the asking document, and the zone's reply
+/// record answered as a `reply` the engine records under the request (main.c's qjs_host_reply). A network
+/// error is a reply whose record has no body, so the page's object runs §3.5.6's handle errors. A synchronous
+/// send is the same rendezvous, and only the asking flow waits on its answer (solver/engine.h's
+/// engine_host_request).
+fn answer_xhr_send(
+    inst: &mut EngineProcess,
+    net: &mut NetProcess,
+    zone: &mut ZoneFetch,
+    seated: &Seated,
+    req: u32,
+    x: XhrSend,
+) -> Result<(), EngineFailure> {
+    const VERB: &str = "xhr.send";
+    if let Some(h) = x
+        .content
+        .headers
+        .iter()
+        .find(|h| forbidden_request_header(&h.0, &h.1))
+    {
+        return Err(EngineFailure(format!(
+            "an xhr.send record carries the forbidden request-header `{}`, which XHR §3.5.2 \
+             setRequestHeader() refuses to set",
+            isomorphic(&h.0)
+        )));
+    }
+    let doc = &seated.record;
+    let reach = reach_word(doc.record.reach);
+    // XHR §3.5.1 The open() method parsed the URL against the relevant settings object's API base URL.
+    let url = match Url::parse(&doc.url).and_then(|base| base.join(&x.url)) {
+        Ok(u) => u.to_string(),
+        Err(e) => {
+            return Err(EngineFailure(format!(
+                "an xhr.send record's URL {:?} does not parse: {e}",
+                x.url
+            )));
+        }
+    };
+    let policy = if x.referrer_policy.is_empty() {
+        ReferrerPolicy::StrictOriginWhenCrossOrigin
+    } else {
+        ReferrerPolicy::named(&x.referrer_policy)
+            .expect("XhrSend::parse admits only referrer policies")
+    };
+    let referrer = referrer_of(&x.referrer, doc);
+    let outcome = zone.fetch(
+        net,
+        FetchRequest {
+            method: x.method.clone(),
+            url: url.clone(),
+            destination: "",
+            mode: Mode::Cors,
+            credentials: x.credentials,
+            referrer: &referrer,
+            referrer_policy: policy,
+            page_headers: x.content.headers,
+            body: x.content.body,
+            body_class: x.content.body_class,
+            provenance: x.provenance,
+            pinned: x.pinned,
+            driven: x.driven,
+            address: x.address,
+            actor: Actor::Page,
+            unsafe_request: true,
+            use_cors_preflight: x.use_cors_preflight,
+            client: Some(doc),
+        },
+        Some(&seated.top_level_site),
+    );
+    match outcome {
+        Outcome::Declined(token) => {
+            say(req, VERB, &url, "declined", &token);
+            decline(inst, req, &token)
+        }
+        Outcome::NetworkError { how, why } => {
+            say(req, VERB, &url, "network-error", &why);
+            let meta =
+                serde_json::json!({"status": 0, "statusText": "", "headers": [], "urlList": [url]});
+            inst.qjs_host_reply(
+                req,
+                how.as_bytes(),
+                reach,
+                meta.to_string().as_bytes(),
+                None,
+            )
+        }
+        Outcome::Response(r) => {
+            say(
+                req,
+                VERB,
+                &url,
+                "response",
+                &format!(
+                    "{} {} {}B {}",
+                    r.status,
+                    r.computed_type,
+                    r.body.len(),
+                    r.how
+                ),
+            );
+            inst.qjs_host_reply(
+                req,
+                r.how.as_bytes(),
+                reach,
+                r.record_json().as_bytes(),
+                Some(&r.body),
+            )
+        }
+    }
 }
 
 #[cfg(test)]

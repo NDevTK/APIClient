@@ -71,6 +71,7 @@ pub fn navigate_seed(
             address: Bytes::Concrete,
             actor: Actor::Tool,
             unsafe_request: false,
+            use_cors_preflight: false,
             client: None,
         },
         None,
@@ -114,6 +115,19 @@ pub fn navigate_seed(
         body: r.body,
         record,
     })
+}
+
+/// The referrer a request from `doc` is sent with, where `stated` is the untrusted engine's statement. Fetch
+/// §5.4 Request class makes a referrer that is not same-origin with the document `client`, so the zone's own
+/// record of the document is the source then.
+pub fn referrer_of(stated: &str, doc: &DocumentRecord) -> String {
+    if stated == "no-referrer"
+        || Url::parse(stated).is_ok_and(|u| crate::fetch::origin_of_url(&u) == doc.origin)
+    {
+        stated.to_owned()
+    } else {
+        doc.url.clone()
+    }
 }
 
 fn mode_of(word: &str) -> Option<Mode> {
@@ -204,15 +218,7 @@ pub fn pay_line(
         ReferrerPolicy::named(&p.referrer_policy)
             .expect("PendingLine::parse admits only referrer policies")
     };
-    // The referrer is the untrusted engine's statement. Fetch §5.4 Request class makes a referrer that is not
-    // same-origin with the document `client`, so the zone's own record of the document is the source then.
-    let referrer = if p.referrer == "no-referrer"
-        || Url::parse(&p.referrer).is_ok_and(|u| crate::fetch::origin_of_url(&u) == doc.origin)
-    {
-        p.referrer.clone()
-    } else {
-        doc.url.clone()
-    };
+    let referrer = referrer_of(&p.referrer, doc);
     let Some(mode) = mode_of(&p.mode) else {
         apiclient_check::dfail!(&format!(
             "a `{}` request reached the zone, which builds no such fetch",
@@ -248,6 +254,7 @@ pub fn pay_line(
             address: p.address,
             actor: Actor::Page,
             unsafe_request: p.destination.is_empty() && mode != Mode::Websocket,
+            use_cors_preflight: false,
             client: Some(doc),
         },
         top_level.as_deref(),

@@ -7,11 +7,12 @@
 //! answered from that answer's record; a replay never reaches the zone (solver/engine.c's reply_trail_recorded).
 //!
 //! Named residual. Not covered: §4.3 Scheme fetch for non-HTTP(S) schemes, §2.10's opaque-response blocking
-//! beyond the MIME-type and nosniff checks, the cache mode and use-CORS-preflight flag (the pending line carries
-//! neither), and an HTTP/1.x status message (net::Reply carries none). Next diff: the cache mode and the flag on
-//! the pending line. Their absence shows as this file's dfail! site in a run's record, a `fetch(u, {cache:
-//! "no-store"})` answered from the HTTP cache, an XMLHttpRequest with upload listeners sent unpreflighted, and
-//! `statusText` empty on an HTTP/1.1 reply.
+//! beyond the MIME-type and nosniff checks, the cache mode and a `fetch()`'s use-CORS-preflight flag (the
+//! pending line carries neither; an XMLHttpRequest's record carries the flag), the use-URL-credentials flag
+//! (§4.6's authorization value from the URL), and an HTTP/1.x status message (net::Reply carries none). Next
+//! diff: the cache mode and the flag on the pending line. Their absence shows as this file's dfail! site in a
+//! run's record, a `fetch(u, {cache: "no-store"})` answered from the HTTP cache, a `fetch()` with a
+//! ReadableStream body sent unpreflighted, and `statusText` empty on an HTTP/1.1 reply.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -84,6 +85,8 @@ pub struct FetchRequest<'a> {
     pub actor: Actor,
     /// Fetch's unsafe-request flag: set by `fetch()` and XMLHttpRequest, which are the empty destination.
     pub unsafe_request: bool,
+    /// Fetch §2.2.5's use-CORS-preflight flag: XHR §3.5.6 step 6 sets it when the upload listener is true.
+    pub use_cors_preflight: bool,
     pub client: Option<&'a DocumentRecord>,
 }
 
@@ -630,10 +633,11 @@ impl ZoneFetch {
             } else if r.mode == Mode::NoCors {
                 Tainting::Opaque
             } else {
-                // The use-CORS-preflight flag (XMLHttpRequest's upload listeners) is not on the pending line,
-                // so only the unsafe-request flag's arm is asked.
-                preflight = r.unsafe_request
-                    && (!safelisted_method(&method) || has_unsafe_request_header(&pairs));
+                // Fetch §4.1 Main fetch step 12: the use-CORS-preflight flag, or the unsafe-request flag with a
+                // method that is not CORS-safelisted or a CORS-unsafe request-header name.
+                preflight = r.use_cors_preflight
+                    || (r.unsafe_request
+                        && (!safelisted_method(&method) || has_unsafe_request_header(&pairs)));
                 Tainting::Cors
             };
             let include_credentials = r.credentials == "include"
@@ -735,8 +739,9 @@ impl ZoneFetch {
             let mut wire = current.clone();
             wire.set_fragment(None);
             let partition = top_level.map_or_else(|| site_of_url(&current), str::to_owned);
-            // Fetch §4.4 HTTP fetch: a preflight unless the CORS-preflight cache already permits the method and
-            // every CORS-unsafe request-header name.
+            // Fetch §4.4 HTTP fetch: a preflight unless the CORS-preflight cache already permits the method (a
+            // CORS-safelisted one needs no entry unless the use-CORS-preflight flag is set) and every CORS-unsafe
+            // request-header name.
             if preflight {
                 let matched = Matched {
                     key: &partition,
@@ -746,7 +751,7 @@ impl ZoneFetch {
                 };
                 let names = unsafe_request_header_names(&pairs);
                 let now = now_micros();
-                let permitted = (safelisted_method(&method)
+                let permitted = ((safelisted_method(&method) && !r.use_cors_preflight)
                     || self.preflights.method_match(&matched, &method, now))
                     && names
                         .iter()
@@ -756,7 +761,7 @@ impl ZoneFetch {
                         method: &method,
                         headers: &pairs,
                         credentials_include: r.credentials == "include",
-                        use_cors_preflight: false,
+                        use_cors_preflight: r.use_cors_preflight,
                     };
                     let preflight_request = PreflightFacts {
                         facts: Facts {

@@ -2,7 +2,7 @@
 //! `egress_url` reads off its address), the Origin and Referer it speaks with (`request_referrer`), the header
 //! list the followed Chromium sends (`chrome_request`), the CORS protocol over it and its reply (`cors`, with the
 //! CORS-preflight fetch's judgement and cache in `cors_preflight`), and the
-//! engine's statement of what it is owed (`pending`).
+//! engine's statement of what it is owed (`pending`, and `xhr_send` for an XMLHttpRequest's fetch).
 
 pub mod chrome_request;
 pub mod cors;
@@ -11,3 +11,4 @@ pub mod egress_policy;
 pub mod egress_url;
 pub mod pending;
 pub mod request_referrer;
+pub mod xhr_send;

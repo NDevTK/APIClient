@@ -73,7 +73,7 @@ const MODES: [&str; 6] = [
 ];
 const CREDENTIALS: [&str; 3] = ["omit", "same-origin", "include"];
 /// Referrer Policy §3 Referrer Policies, the empty string included.
-const REFERRER_POLICIES: [&str; 9] = [
+pub(crate) const REFERRER_POLICIES: [&str; 9] = [
     "",
     "no-referrer",
     "no-referrer-when-downgrade",
@@ -226,6 +226,19 @@ impl Content {
     pub fn parse(json: &str, line: &PendingLine) -> Result<Content, String> {
         let v: serde_json::Value = serde_json::from_str(json)
             .map_err(|e| format!("a request's content is not JSON: {e}"))?;
+        let c = Content::of_record(&v)?;
+        if c.headers.is_empty() != (line.headers_key == "-") {
+            return Err("a request's content contradicts its header list digest".to_owned());
+        }
+        if c.body.is_none() != (line.body_key == "-") {
+            return Err("a request's content contradicts its body digest".to_owned());
+        }
+        Ok(c)
+    }
+
+    /// The `headers`, `body` and `bodyClass` members of a record that states a request's content: a
+    /// `qjs_request` answer, or an `xhr.send` record (xml_http_request.c's xhr_request_op).
+    pub fn of_record(v: &serde_json::Value) -> Result<Content, String> {
         let bad = |why: &str| Err(format!("a request's content {why}"));
         let Some(list) = v.get("headers").and_then(|h| h.as_array()) else {
             return bad("holds no header list");
@@ -256,9 +269,6 @@ impl Content {
             };
             headers.push((n, val, class));
         }
-        if headers.is_empty() != (line.headers_key == "-") {
-            return bad("contradicts its header list digest");
-        }
         let body_class = match v.get("bodyClass").and_then(|c| c.as_str()) {
             Some("none") => Body::None,
             Some("concrete") => Body::Concrete,
@@ -275,9 +285,8 @@ impl Content {
             ),
             _ => return bad("holds a body that is neither null nor base64 text"),
         };
-        if body.is_none() != (body_class == Body::None) || body.is_none() != (line.body_key == "-")
-        {
-            return bad("contradicts its body class or body digest");
+        if body.is_none() != (body_class == Body::None) {
+            return bad("contradicts its body class");
         }
         Ok(Content {
             headers,
