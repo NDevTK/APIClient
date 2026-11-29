@@ -19,6 +19,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use apiclient_view::identity::{Identity, Line};
+use apiclient_view::surface::{Construct, Feed, GapRow, Row};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
@@ -146,6 +148,8 @@ pub struct Reporter {
     partition: String,
     handed: u64,
     counted: HashMap<(String, Identity), u64>,
+    /// Its instance's latest crossing count of each gap construct, with the site line it stated.
+    gaps: HashMap<Construct, (u32, u64)>,
 }
 
 impl Reporter {
@@ -177,6 +181,10 @@ pub struct RecordStore {
     /// The next change's sequence number.
     seq: u64,
     reporters: ReporterId,
+    /// The solver panel's rows.
+    feed: Feed,
+    /// Each gap row's crossings summed over the reporters, by partition and construct.
+    gap_totals: HashMap<(String, Construct), u64>,
 }
 
 /// A spelling as a set text's first line carries it: non-empty, with no whitespace or control character.
@@ -195,6 +203,8 @@ impl RecordStore {
             parts: BTreeMap::new(),
             seq: 1,
             reporters: RESTORED,
+            feed: Feed::default(),
+            gap_totals: HashMap::new(),
         }
     }
 
@@ -227,6 +237,7 @@ impl RecordStore {
             partition: partition.to_owned(),
             handed: 0,
             counted: HashMap::new(),
+            gaps: HashMap::new(),
         }
     }
 
@@ -318,6 +329,70 @@ impl RecordStore {
         }
         self.seq = seq;
         out
+    }
+
+    /// The solver panel's rows and their changes.
+    pub fn feed(&self) -> &Feed {
+        &self.feed
+    }
+
+    /// The DFAIL constructs `r`'s instance states it crossed (a result document's `_instanceGaps`,
+    /// solver/gap_report.h: `[{siteFile, siteLine, message, composed, reached}]`, lifetime counts of the
+    /// instance) folded into the Gaps rows of its partition, each row's count the sum of its reporters' latest.
+    /// The list is the engine's statement: one of another shape is refused whole, and a row alone where its
+    /// count falls below what `r` stated before. The rows describe this session's builds, so they are not kept
+    /// in the profile.
+    pub fn gaps(&mut self, r: &mut Reporter, list: &Value) -> Vec<Refusal> {
+        let refuse = |v: &Value, reason: &str| Refusal {
+            line: v.to_string().chars().take(200).collect(),
+            reason: reason.to_owned(),
+        };
+        let Some(rows) = list.as_array() else {
+            return vec![refuse(list, "`_instanceGaps` is not an array")];
+        };
+        let mut refused = Vec::new();
+        for v in rows {
+            let fields = (
+                v.get("siteFile").and_then(Value::as_str),
+                v.get("message").and_then(Value::as_str),
+                v.get("siteLine")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+                v.get("reached").and_then(Value::as_u64).filter(|&n| n > 0),
+            );
+            let (Some(site_file), Some(message), Some(site_line), Some(reached)) = fields else {
+                refused.push(refuse(
+                    v,
+                    "not {siteFile, siteLine, message, reached} with a crossing",
+                ));
+                continue;
+            };
+            let construct = Construct {
+                site_file: site_file.to_owned(),
+                message: message.to_owned(),
+            };
+            let last = r.gaps.get(&construct).map_or(0, |g| g.1);
+            if reached < last {
+                refused.push(refuse(
+                    v,
+                    "a crossing count below the one this instance stated",
+                ));
+                continue;
+            }
+            r.gaps.insert(construct.clone(), (site_line, reached));
+            let total = self
+                .gap_totals
+                .entry((r.partition.clone(), construct.clone()))
+                .or_insert(0);
+            *total += reached - last;
+            self.feed.upsert(Row::Gap(GapRow {
+                partition: r.partition.clone(),
+                construct,
+                site_line,
+                reached: *total,
+            }));
+        }
+        refused
     }
 
     /// What `r` has not yet been handed of its partition, as novelty.h's set texts (the spelling line, then one
@@ -670,5 +745,40 @@ mod tests {
         let (path, _) = dir.file();
         std::fs::write(&path, format!("{MAGIC}\tp\n")).expect("the forged file");
         dir.open().reporter("o");
+    }
+
+    /// A gap row sums its reporters' latest counts; a re-stated count changes nothing; a falling count and a
+    /// malformed row are refused.
+    #[test]
+    fn gaps_sum_their_reporters() {
+        let dir = Scratch::new("gaps");
+        let mut s = dir.open();
+        let (mut one, mut two) = (s.reporter("o"), s.reporter("o"));
+        let g = |n: u64| serde_json::json!([{"siteFile": "a.c", "siteLine": 3, "message": "m", "composed": false, "reached": n}]);
+        assert!(s.gaps(&mut one, &g(2)).is_empty());
+        assert!(s.gaps(&mut two, &g(1)).is_empty());
+        let rev = s.feed().revision();
+        assert!(s.gaps(&mut one, &g(2)).is_empty());
+        assert_eq!(s.feed().revision(), rev, "a re-stated count is no change");
+        let rows: Vec<_> = s.feed().rows().cloned().collect();
+        assert_eq!(
+            rows,
+            vec![Row::Gap(GapRow {
+                partition: "o".to_owned(),
+                construct: Construct {
+                    site_file: "a.c".to_owned(),
+                    message: "m".to_owned()
+                },
+                site_line: 3,
+                reached: 3,
+            })]
+        );
+        assert_eq!(s.gaps(&mut one, &g(1)).len(), 1);
+        assert_eq!(
+            s.gaps(&mut one, &serde_json::json!([{"siteFile": "a.c"}]))
+                .len(),
+            1
+        );
+        assert_eq!(s.gaps(&mut one, &serde_json::json!({})).len(), 1);
     }
 }

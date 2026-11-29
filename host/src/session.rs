@@ -1012,7 +1012,9 @@ impl Session {
         // A real page's frontier rarely drains, so the surface is printed as it grows, every 750 ms: an output
         // cadence, which orders nothing the scheduler runs.
         if me.last_partial.elapsed() >= Duration::from_millis(750) {
-            put_result(&me.process.qjs_surface_document()?, &[]);
+            let doc = me.process.qjs_surface_document()?;
+            put_result(&doc, &[]);
+            fold_gaps(&mut self.store, me, &doc)?;
             me.last_partial = Instant::now();
         }
         let notices = String::from_utf8(me.process.qjs_host_notices()?)
@@ -2179,6 +2181,7 @@ impl Session {
                                    "identities": store.partition_size(x.reporter.partition())})
             );
             let doc = x.process.qjs_result_document()?;
+            fold_gaps(&mut store, &mut x, &doc)?;
             let mut park = Vec::new();
             loop {
                 let page = x.process.qjs_park_next()?;
@@ -2224,6 +2227,22 @@ fn put_result(doc: &[u8], park: &[u8]) {
     }
     out.flush()
         .unwrap_or_else(|e| panic!("the result could not be flushed: {e}"));
+}
+
+/// The DFAIL constructs instance `x`'s result document `doc` states it crossed, folded into the record store's
+/// Gaps rows, each refused row as `[host] @SURFACEREFUSED <json>`. A document that is not JSON is the engine
+/// failing.
+fn fold_gaps(store: &mut RecordStore, x: &mut Instance, doc: &[u8]) -> Result<(), EngineFailure> {
+    let v: serde_json::Value = serde_json::from_slice(doc)
+        .map_err(|e| EngineFailure(format!("the result document is not JSON: {e}")))?;
+    let gaps = v.get("_instanceGaps").unwrap_or(&serde_json::Value::Null);
+    for r in store.gaps(&mut x.reporter, gaps) {
+        eprintln!(
+            "[host] @SURFACEREFUSED {}",
+            serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})
+        );
+    }
+    Ok(())
 }
 
 /// What instance `x` filed since its last take folded into `store` through its account, each refused
