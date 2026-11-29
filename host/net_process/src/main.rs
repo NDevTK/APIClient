@@ -5,9 +5,10 @@
 //! the channel and hands each message to the stack's thread, waking its wait, so the loop needs no descriptor
 //! of the channel and is the same on every platform.
 //!
-//!   apiclient-net-process --ca-bundle <pem file> [--sandbox-control exec]
+//!   apiclient-net-process --ca-bundle <pem file> [--host-resolver-rules <rules>] [--sandbox-control exec]
 //!
-//! The zone starts it through host/sandbox (apiclient_net::NetProcess::spawn). `--sandbox-control exec` is the
+//! The zone starts it through host/sandbox (apiclient_net::NetProcess::spawn). `--host-resolver-rules` is
+//! Chromium's test switch, which the zone passes on when it was given it (stack.rs's host_resolver_connect_to). `--sandbox-control exec` is the
 //! sandbox's armed control: once sealed, the process attempts execve(2), which the allowlist kills with SIGSYS.
 
 mod boringssl;
@@ -25,16 +26,23 @@ use apiclient_sandbox::Channel;
 fn main() {
     apiclient_check::install();
     let args: Vec<String> = std::env::args().collect();
-    let control = match args.len() {
-        3 => false,
-        5 if args[3] == "--sandbox-control" && args[4] == "exec" => true,
-        _ => false,
+    let usage = || -> ! {
+        panic!(
+            "usage: apiclient-net-process --ca-bundle <pem file> [--host-resolver-rules <rules>] \
+             [--sandbox-control exec], and this was started with {args:?}"
+        )
     };
-    assert!(
-        (args.len() == 3 || control) && args[1] == "--ca-bundle",
-        "usage: apiclient-net-process --ca-bundle <pem file> [--sandbox-control exec], and this was started with \
-         {args:?}"
-    );
+    if args.len() < 3 || args[1] != "--ca-bundle" {
+        usage();
+    }
+    let (mut rules, mut control) = (None, false);
+    for pair in args[3..].chunks(2) {
+        match pair {
+            [k, v] if k == "--host-resolver-rules" && rules.is_none() => rules = Some(v.as_str()),
+            [k, v] if k == "--sandbox-control" && v == "exec" && !control => control = true,
+            _ => usage(),
+        }
+    }
     let ca = CString::new(args[2].as_bytes()).expect("a path argument holds no NUL");
     // The network role's sandbox (host/sandbox): its channel, its stderr, TCP connect, the resolver's files
     // and the CA bundle.
@@ -43,7 +51,7 @@ fn main() {
         &[std::path::Path::new(&args[2])],
     );
     let chan = locked.channel();
-    let mut stack = stack::Stack::new(ca);
+    let mut stack = stack::Stack::new(ca, rules);
     let waker = stack.waker();
     let (to_stack, messages) = mpsc::channel::<Option<ToProcess>>();
     std::thread::scope(|s| {

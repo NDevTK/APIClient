@@ -65,6 +65,7 @@ use crate::registry::{
     requests_oac, serialized_origin,
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
+use crate::web_test;
 use crate::{pay, secure_context};
 use apiclient_view::surface::{PassiveOutcome as ViewOutcome, PassiveRow};
 use apiclient_zone::pending::PendingLine;
@@ -428,6 +429,9 @@ pub struct Session {
     /// The provision rendezvous waiting on a document's load, by its name: the first ask and each arm forked
     /// while it was out, every one answered from the one provisioning (`seated_or_refused`).
     provision_askers: BTreeMap<String, Vec<(InstanceId, u32)>>,
+    /// Web-test mode's report (web_test.rs) and the top-level instance whose console it reads; None in the
+    /// product.
+    web_test: Option<(web_test::Report, Option<InstanceId>)>,
 }
 
 /// The record store's set texts `texts` stated to `inst`. Before qjs_init they precede the document, so the
@@ -650,7 +654,24 @@ impl Session {
             loading: BTreeMap::new(),
             addresses: BTreeMap::new(),
             provision_askers: BTreeMap::new(),
+            web_test: None,
         }
+    }
+
+    /// Web-test mode (web_test.rs): the top-level document's report lines printed, and its harness's verdict
+    /// ending the session. Asked before the top-level document is seated.
+    pub fn run_web_tests(&mut self) {
+        assert!(
+            self.instances.is_empty(),
+            "web-test mode is asked before the top-level document is seated"
+        );
+        self.web_test = Some((web_test::Report::default(), None));
+    }
+
+    /// The person asked the host to stop, or in web-test mode the harness printed its verdict.
+    fn stopping(&self) -> bool {
+        apiclient_sandbox::platform::stop_requested()
+            || self.web_test.as_ref().is_some_and(|(r, _)| r.done())
     }
 
     /// The person's navigation to the address `seed` they named, as a browser loads a typed address; its
@@ -712,7 +733,7 @@ impl Session {
     /// acts are then the only performance of the page's own.
     pub fn add_root(
         &mut self,
-        process: EngineProcess,
+        mut process: EngineProcess,
         seated: Seated,
         oac: bool,
         reporter: Reporter,
@@ -730,6 +751,14 @@ impl Session {
             && observed
         {
             v.root = Some(id);
+        }
+        if let Some((_, root)) = &mut self.web_test {
+            assert!(
+                observed && root.is_none(),
+                "web-test mode seats one top-level document, the person's own"
+            );
+            *root = Some(id);
+            process.tap_console();
         }
         let url = Url::parse(&seated.record.url)
             .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
@@ -775,7 +804,7 @@ impl Session {
         self.settle()?;
         let mut out: BTreeMap<u64, usize> = BTreeMap::new();
         loop {
-            if apiclient_sandbox::platform::stop_requested() {
+            if self.stopping() {
                 // The person's stop: a resting instance is stepped so it writes its frontier down.
                 self.wake_stalled();
             }
@@ -1083,6 +1112,7 @@ impl Session {
                 }
             }
         }
+        let stopping = self.stopping();
         let me = &mut self.instances[i];
         learn(&mut me.process, &self.store.owed(&mut me.reporter))?;
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
@@ -1091,7 +1121,7 @@ impl Session {
         // the zone keeps the park document nowhere. Next diff builds: its write to the profile (profile.rs) and
         // the next run's qjs_begin from it. How its absence would show: a stopped seed's next run starting from
         // the seed.
-        if !me.parking && apiclient_sandbox::platform::stop_requested() {
+        if !me.parking && stopping {
             me.process.qjs_request_park()?;
             me.parking = true;
         }
@@ -1142,6 +1172,13 @@ impl Session {
             put_result(&doc, &[]);
             fold_gaps(&mut self.store, me, &doc)?;
             me.last_partial = Instant::now();
+        }
+        if let Some((report, Some(root))) = &mut self.web_test
+            && *root == at
+        {
+            for record in me.process.take_console() {
+                report.record(&record);
+            }
         }
         let notices = String::from_utf8(me.process.qjs_host_notices()?)
             .map_err(|_| EngineFailure("the engine's notices are not UTF-8".to_owned()))?;

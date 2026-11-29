@@ -92,11 +92,7 @@ for _ in range(5):
 sys.path.insert(0, os.path.join(root, "tools"))
 import localpaths  # noqa: F401  — puts tools/third_party/* on the path, which is how wpt itself does it
 
-from wptserve import server, handlers, stash, routes as default_routes, config as wptconfig
-
-# The routes tools/serve/serve.py builds for a plain HTTP virtual host, in its order: the rewrites and special
-# paths it declares, then the python-script handler for `.py`, then the file handler for everything else.
-routes = default_routes.routes
+from wptserve import server, stash, config as wptconfig
 
 # THE REWRITES, WHICH THIS FILE'S OWN DOCSTRING CLAIMED IT APPLIED AND DID NOT. `WebTestHttpd` takes them as a
 # constructor argument — tools/serve/serve.py passes `rewrites=rewrites` to every server it starts — and the
@@ -108,7 +104,12 @@ routes = default_routes.routes
 # is why the `.any.js` idlharness files were unaffected and this stayed invisible.)
 # IMPORTED, NEVER RETYPED, for the reason every other line here defers to the corpus's own tools: a table
 # copied into this file is a second authority free to drift from the one the corpus is written against.
-from serve.serve import rewrites  # noqa: E402
+from serve.serve import rewrites, RoutesBuilder  # noqa: E402
+
+# This project's vendor hook, served at /resources/testharnessreport.js the way
+# tools/wptrunner/wptrunner/environment.py serves a vendor's (RoutesBuilder.add_static), so the corpus's own
+# placeholder never reaches a test. See that file for what it reports and to whom.
+_report = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wpt_testharnessreport.js")
 
 # THE HOST NAMES THE CORPUS IS WRITTEN AGAINST. A `.sub.html` is a TEMPLATE: wptserve's `sub` pipe replaces
 # `{{host}}`, `{{hosts[alt][]}}` and `{{ports[http][0]}}` with the names and ports the run is using, which is
@@ -172,6 +173,13 @@ _stash_addr = ("127.0.0.1", _stash_port.getsockname()[1])
 _stash_port.close()
 
 with stash.StashServer(_stash_addr, authkey=str(uuid.uuid4())), _cfg as cfg:
+    # The routes tools/serve/serve.py builds (its RoutesBuilder, with no aliases and no injected script): the
+    # forbidden paths, the generated wrappers (`.any.html`, `.window.html`, `.worker.html`) a `.js` test is
+    # loaded through, the python-script handler for `.py` and the file handler for everything else, with the
+    # vendor hook ahead of them.
+    _builder = RoutesBuilder()
+    _builder.add_static(_report, {}, "text/javascript;charset=utf8", "/resources/testharnessreport.js")
+    routes = _builder.get_routes()
     httpd = server.WebTestHttpd(host="127.0.0.1", port=port, doc_root=root, routes=routes,
                                 rewrites=rewrites,
                                 config=cfg, use_ssl=False, key_file=None, certificate=None)

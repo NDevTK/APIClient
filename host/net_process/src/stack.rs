@@ -29,10 +29,12 @@ use crate::{chrome_wire, curl};
 pub struct Partition {
     share: NonNull<curl::Share>,
     resolve: *mut curl::Slist,
+    /// The stack's host resolver rule as curl's CURLOPT_CONNECT_TO list, null when it has none.
+    connect_to: *mut curl::Slist,
 }
 
 impl Partition {
-    fn new() -> Partition {
+    fn new(connect_to: Option<&CStr>) -> Partition {
         // SAFETY: curl_share_init has no preconditions once global init has run; null is handled below.
         let share = NonNull::new(unsafe { curl::curl_share_init() })
             .expect("out of memory creating a network partition");
@@ -54,9 +56,19 @@ impl Partition {
                 "libcurl-impersonate refused to share {data}: {rc}"
             );
         }
+        let mut list = ptr::null_mut();
+        if let Some(entry) = connect_to {
+            // SAFETY: curl_slist_append copies `entry` into a list node; the list is this partition's until Drop.
+            list = unsafe { curl::curl_slist_append(list, entry.as_ptr()) };
+            assert!(
+                !list.is_null(),
+                "out of memory adding the host resolver rule"
+            );
+        }
         Partition {
             share,
             resolve: ptr::null_mut(),
+            connect_to: list,
         }
     }
 
@@ -80,6 +92,7 @@ impl Drop for Partition {
         unsafe {
             curl::curl_share_cleanup(self.share.as_ptr());
             curl::curl_slist_free_all(self.resolve);
+            curl::curl_slist_free_all(self.connect_to);
         }
     }
 }
@@ -244,6 +257,9 @@ impl Easy {
         e.set_long(curl::CURLOPT_PIPEWAIT, 1);
         if !partition.resolve.is_null() {
             e.set_ptr(curl::CURLOPT_RESOLVE, partition.resolve.cast());
+        }
+        if !partition.connect_to.is_null() {
+            e.set_ptr(curl::CURLOPT_CONNECT_TO, partition.connect_to.cast());
         }
         e
     }
@@ -589,6 +605,8 @@ impl Transfer {
 pub struct Stack {
     multi: NonNull<curl::Multi>,
     ca: CString,
+    /// `host_resolver_rules`'s CURLOPT_CONNECT_TO entry, which every partition's sends carry.
+    connect_to: Option<CString>,
     partitions: HashMap<String, Partition>,
     /// The transfers on the multi handle, by their easy handle's address.
     transfers: HashMap<usize, Transfer>,
@@ -615,8 +633,9 @@ impl Waker {
 }
 
 impl Stack {
-    /// A stack whose connections verify servers against the CA bundle `ca_bundle`.
-    pub fn new(ca_bundle: CString) -> Stack {
+    /// A stack whose connections verify servers against the CA bundle `ca_bundle`, each connecting where the
+    /// rule `host_resolver_rules` (`host_resolver_connect_to`) maps its host, if one is given.
+    pub fn new(ca_bundle: CString, host_resolver_rules: Option<&str>) -> Stack {
         GLOBAL_INIT.call_once(|| {
             // SAFETY: curl_global_init runs once, before any other curl call, as curl requires.
             let rc = unsafe { curl::curl_global_init(curl::CURL_GLOBAL_DEFAULT as c_long) };
@@ -645,6 +664,7 @@ impl Stack {
         Stack {
             multi,
             ca: ca_bundle,
+            connect_to: host_resolver_rules.map(host_resolver_connect_to),
             partitions: HashMap::new(),
             transfers: HashMap::new(),
         }
@@ -655,7 +675,10 @@ impl Stack {
     }
 
     fn partition(&mut self, name: String) -> &mut Partition {
-        self.partitions.entry(name).or_insert_with(Partition::new)
+        let connect_to = self.connect_to.as_deref();
+        self.partitions
+            .entry(name)
+            .or_insert_with(|| Partition::new(connect_to))
     }
 
     /// Test endpoints only: resolves `host:port:address` in `partition`. The product never asks it.
@@ -730,6 +753,24 @@ impl Stack {
     }
 }
 
+/// Chromium's `--host-resolver-rules` switch (net/dns/mapped_host_resolver.h), as test runners give it the
+/// browser so a test server's names reach a loopback listener: the one rule `MAP * <IPv4 address>`, every host
+/// resolving to that address, as curl's CURLOPT_CONNECT_TO entry for any host and port (`::<address>:`), which
+/// keeps the URL's host for `Host` and TLS. Any other rule is refused: it is the zone's argument, so a rule this
+/// stack cannot carry is the zone asking for something it does not have.
+fn host_resolver_connect_to(rules: &str) -> CString {
+    let words: Vec<&str> = rules.split_ascii_whitespace().collect();
+    let address = match words.as_slice() {
+        ["MAP", "*", address] => address.parse::<std::net::Ipv4Addr>().unwrap_or_else(|e| {
+            panic!("the host resolver rule {rules:?} maps to no IPv4 address: {e}")
+        }),
+        _ => panic!(
+            "the host resolver rules {rules:?} are not the one rule this stack carries, `MAP * <IPv4 address>`"
+        ),
+    };
+    CString::new(format!("::{address}:")).expect("an address holds no NUL")
+}
+
 impl Drop for Stack {
     fn drop(&mut self) {
         for (easy, t) in self.transfers.drain() {
@@ -754,6 +795,20 @@ mod tests {
         assert_eq!(authority("http://u:p@a.test/"), "a.test");
         assert_eq!(authority("http://[::1]:8080"), "[::1]:8080");
         assert_eq!(authority("http://a.test?q"), "a.test");
+    }
+
+    #[test]
+    fn host_resolver_rule() {
+        assert_eq!(
+            super::host_resolver_connect_to("MAP * 127.0.0.1").as_bytes(),
+            b"::127.0.0.1:"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "not the one rule")]
+    fn host_resolver_rules_beyond_map_all() {
+        super::host_resolver_connect_to("MAP *.test 127.0.0.1");
     }
 
     #[test]

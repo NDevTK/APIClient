@@ -47,6 +47,28 @@ pub struct EngineProcess {
     /// The answer the process owes for the call that is out.
     owed: Option<AnswerType>,
     broken: Option<EngineFailure>,
+    /// The instance's stderr lines kept for the zone (`tap_console`), and the partial line after them; None in
+    /// the product, which only relays the stream.
+    console: Option<ConsoleTap>,
+}
+
+/// The engine's `@LOG` records (browser/core/console's Printer) out of its stderr, line by line as they cross.
+#[derive(Default)]
+struct ConsoleTap {
+    lines: Vec<Vec<u8>>,
+    partial: Vec<u8>,
+}
+
+impl ConsoleTap {
+    fn push(&mut self, bytes: &[u8]) {
+        self.partial.extend_from_slice(bytes);
+        while let Some(at) = self.partial.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.partial.drain(..=at).collect();
+            if let Some(record) = line[..at].strip_prefix(b"@LOG ") {
+                self.lines.push(record.to_vec());
+            }
+        }
+    }
 }
 
 impl EngineProcess {
@@ -140,12 +162,29 @@ impl EngineProcess {
             frames: frames_from_engine(),
             owed: module.answer_type(),
             broken: None,
+            console: None,
         };
         p.peer
             .as_ref()
             .expect("a new process has its peer")
             .send(module.encode());
         p
+    }
+
+    /// From now on the instance's console records (each `@LOG` line of its stderr, the prefix removed) are also
+    /// kept for `take_console`; the stream is relayed as before.
+    pub fn tap_console(&mut self) {
+        self.console.get_or_insert_with(ConsoleTap::default);
+    }
+
+    /// The console records kept since the last take, in the order the instance wrote them. A record is the
+    /// instance's text, so the caller parses it as input.
+    pub fn take_console(&mut self) -> Vec<Vec<u8>> {
+        let tap = self
+            .console
+            .as_mut()
+            .expect("console records are taken from an instance whose console the zone taps");
+        std::mem::take(&mut tap.lines)
     }
 
     /// The zone's peer id for this process (Pump's `Peer::id`), which names the instance to the zone; None once
@@ -223,7 +262,12 @@ impl EngineProcess {
                 });
             match event {
                 Err(why) => return Err(self.fail(why, Duration::ZERO)),
-                Ok(Event::Output { stream, bytes }) => relay(stream, &bytes),
+                Ok(Event::Output { stream, bytes }) => {
+                    if let (2, Some(tap)) = (stream, self.console.as_mut()) {
+                        tap.push(&bytes);
+                    }
+                    relay(stream, &bytes);
+                }
                 // The instance's disk tier: answered here, a suspend point for this instance alone.
                 Ok(Event::SpillWrite(blob)) => {
                     let key = self.spill.write(&blob, self.pump.live(Role::Engine));
@@ -732,4 +776,22 @@ fn owned(id: &RequestIdentity<'_>) -> [Vec<u8>; IDENTITY] {
         id.occurrence.to_vec(),
         id.url.to_vec(),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ConsoleTap;
+
+    #[test]
+    fn console_records_across_output_events() {
+        let mut tap = ConsoleTap::default();
+        tap.push(b"@WHY {}\n@LOG {\"a\"");
+        assert!(
+            tap.lines.is_empty(),
+            "a partial record is held until its line ends"
+        );
+        tap.push(b":1}\nplain text\n@LOG {}\n@LO");
+        assert_eq!(tap.lines, vec![b"{\"a\":1}".to_vec(), b"{}".to_vec()]);
+        assert_eq!(tap.partial, b"@LO");
+    }
 }

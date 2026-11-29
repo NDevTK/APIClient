@@ -2,10 +2,11 @@
  * each zone call read from the channel at descriptor 3 is answered by the main.c entry it names, one call at a
  * time, and the instance's disk tier is the zone's, asked for through the protocol's storage requests.
  *
- * It is a development vehicle (`apiclient-host --engine-native`): the zone starts this program unsandboxed, so it
- * keeps the zone's stdout and stderr and writes its records there itself, flushing both before each answer so
- * every byte a call wrote precedes the answer, as the WASM engine process's Output events do. The shipped engine
- * process is host/engine's, around the WASM build. The zone's frames are this codebase's computation, so a frame
+ * It is a development vehicle (`apiclient-host --engine-native`): the zone starts this program unsandboxed, so a
+ * debugger can attach. Its stdio streams are written as the protocol's Output events, as the WASM engine
+ * process's fd_write is, and both are flushed before each answer, so every byte a call wrote precedes the answer.
+ * check.h's records go to descriptor 2 with write(2), past stdio, and reach the zone's stderr without this
+ * channel. The shipped engine process is host/engine's, around the WASM build. The zone's frames are this codebase's computation, so a frame
  * that does not decode is a CHECK. */
 #if !defined(__EMSCRIPTEN__)
 #include <errno.h>
@@ -109,6 +110,36 @@ static void write_all(struct iovec *v, int n)
             v->iov_len -= (size_t)w;
         }
     }
+}
+
+/* One write of stdio stream `cookie` (1 or 2) as an Output event: host/engine/src/imports.rs's fd_write for the
+   WASM instance, whose output the zone relays and reads (host/engine/src/process.rs). */
+static ssize_t output_write(void *cookie, const char *b, size_t n)
+{
+    uint8_t h[FRAME_HEAD + 9];
+    struct iovec v[2];
+
+    put_head(h, ACEP_HEAD + 9 + n, K_OUTPUT);
+    h[FRAME_HEAD] = (uint8_t)(uintptr_t)cookie;
+    put_u64(h + FRAME_HEAD + 1, n);
+    v[0] = (struct iovec){ h, sizeof h };
+    v[1] = (struct iovec){ (void *)b, n };
+    write_all(v, 2);
+    return (ssize_t)n;
+}
+
+/* stdout and stderr replaced by line-buffered streams whose writes are Output events. */
+static void output_install(void)
+{
+    FILE *out = fopencookie((void *)(uintptr_t)1, "w", (cookie_io_functions_t){ .write = output_write });
+    FILE *err = fopencookie((void *)(uintptr_t)2, "w", (cookie_io_functions_t){ .write = output_write });
+
+    CHECK(out != NULL && err != NULL, "the engine process could not open its Output streams");
+    CHECK(fflush(stdout) == 0 && fflush(stderr) == 0, "the engine process could not flush its streams");
+    CHECK(setvbuf(out, NULL, _IOLBF, BUFSIZ) == 0 && setvbuf(err, NULL, _IOLBF, BUFSIZ) == 0,
+          "the engine process could not line-buffer its Output streams");
+    stdout = out;
+    stderr = err;
 }
 
 /* The frame head of a storage answer of `kind`, read into `h`, answering its payload's length. */
@@ -407,6 +438,7 @@ int engine_process_main(void)
     take_room(&c);
     call_end(&c);
     engine_set_spill_store(&ACEP_SPILL);
+    output_install();
     answer(K_READY, NULL, 0, NULL, 0);
     while (call_read(&c, &kind)) {
         switch (kind) {

@@ -103,6 +103,18 @@ impl NetProcess {
         NetProcess::start(pump, binary, ca_bundle, &[])
     }
 
+    /// As `spawn`, the process resolving hosts by Chromium's test switch `--host-resolver-rules` (the network
+    /// process's stack.rs states the rule it carries), so a test server's names reach its listener.
+    pub fn spawn_with_host_resolver_rules(
+        pump: &Pump,
+        binary: &Path,
+        ca_bundle: &Path,
+        rules: &str,
+    ) -> Result<NetProcess, Refused> {
+        let flag = OsStr::new("--host-resolver-rules");
+        NetProcess::start(pump, binary, ca_bundle, &[flag, OsStr::new(rules)])
+    }
+
     /// Test only: the process started with `extra` after its CA bundle. `--sandbox-control exec` is the
     /// sandbox's armed control: once sealed, the process attempts execve(2) (SIGSYS where the sandbox holds).
     pub fn spawn_with_args_for_test(

@@ -24,6 +24,7 @@ mod registry;
 mod requests;
 mod session;
 mod ui;
+mod web_test;
 
 use std::io::BufRead;
 use std::path::Path;
@@ -380,7 +381,7 @@ fn host_main(
     show: Option<Box<dyn FnMut(apiclient_engine::protocol::Picture)>>,
 ) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--spill-share <bytes>] [--window] (--seed <url> | < document-record) | --sandbox-selftest";
+    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--spill-share <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] (--seed <url> | < document-record) | --sandbox-selftest";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
@@ -391,11 +392,18 @@ fn host_main(
     // The zone's one event loop over its sandboxed processes.
     let pump = Pump::new();
     // The network process, the zone's only route to the network, runs for the host's lifetime.
-    let net = NetProcess::spawn(
-        &pump,
-        Path::new(&arg("--net-process")),
-        Path::new(&arg("--ca-bundle")),
-    )
+    // Two test switches carry Chromium's names: `--host-resolver-rules` maps hosts for the network process, so a
+    // test server's names reach its listener, and `--run-web-tests` runs the seed as a testharness.js document.
+    let (net_binary, ca_bundle) = (arg("--net-process"), arg("--ca-bundle"));
+    let net = match opt("--host-resolver-rules") {
+        None => NetProcess::spawn(&pump, Path::new(&net_binary), Path::new(&ca_bundle)),
+        Some(rules) => NetProcess::spawn_with_host_resolver_rules(
+            &pump,
+            Path::new(&net_binary),
+            Path::new(&ca_bundle),
+            &rules,
+        ),
+    }
     .unwrap_or_else(|r| refused(&r));
     // Test inputs, stated in the run's output: a ceiling on the instance's memory and a share of disk for its
     // spill tier below what the zone computes, so pressure can be observed on a machine with more.
@@ -434,6 +442,10 @@ fn host_main(
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
     if let Some(show) = show {
         session.show_pages(show);
+    }
+    if args.iter().any(|a| a == "--run-web-tests") {
+        assert!(seeded.is_some(), "{USAGE}");
+        session.run_web_tests();
     }
     match seeded {
         Some(url) => session.navigate_seed(&url),
