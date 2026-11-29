@@ -13349,6 +13349,28 @@ JSValue concolic_source_wrap_joint(JSContext *ctx, const char *const *shapes, co
     return out;
 }
 
+/* See concolic.h. Minted beside the source mint and not through it, for the affine variant's reason below. */
+JSValue concolic_source_wrap_joint_derived(JSContext *ctx, const char *const *shapes, const char *const *srcs,
+                                           int n, unsigned types, char *ident, JSValue computed)
+{
+    char *shape, *src;
+    JSValue out;
+
+    DCHECKF(types != 0 && !(types & ~(unsigned)CONCOLIC_TYF_ALL),
+            "a value derived from environment facts was minted with the type set 0x%x, which is empty or holds a "
+            "bit that is no ECMAScript language type", types);
+    if (g_source_overlay != SOURCE_OVERLAY_EXPLORING) {
+        free(ident);
+        return computed;
+    }
+    METRIC_ADD(source_reads, 1);
+    joint_compose(shapes, srcs, n, &shape, &src);
+    out = concolic_derived(ctx, shape, src, src, 1u << CONCOLIC_WHOSE_WORLD, ident, computed);
+    if (types != CONCOLIC_TYF_ALL) concolic_type_state(out, cty_of_tyf(types));
+    free(shape); free(src);
+    return out;
+}
+
 /* See concolic.h. The value is derived from the facts rather than read as one, so it is minted beside the
    source mint and not through it: a pin this flow holds on a fact names the fact, never this function of it. */
 JSValue concolic_source_wrap_joint_affine(JSContext *ctx, const char *const *shapes, const char *const *srcs,

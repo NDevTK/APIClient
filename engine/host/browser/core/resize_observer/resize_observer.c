@@ -288,7 +288,7 @@ static CssPx ro_box_length(JSContext *rctx, lxb_dom_element_t *el, RoBoxOption b
    768` is, and a bare `JS_NewFloat64` at either site would delete the arm the other viewport takes. */
 static JSValue ro_length_value(JSContext *rctx, CssPx len)
 {
-    return viewport_env_derived(len, idl_member_types("ResizeObserverSize", "inlineSize"),
+    return viewport_env_derived(len, VIEWPORT_LENGTH_NUMBER, idl_member_types("ResizeObserverSize", "inlineSize"),
                                 JS_NewFloat64(rctx, len.px));
 }
 

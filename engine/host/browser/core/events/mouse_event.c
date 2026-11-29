@@ -541,7 +541,8 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
        where a responsive bundle branches on it. The page coordinate carries no fact (`md_page_coord`'s own
        DCHECK), so it enters as a bare example and the union css_px_sub forms is the origin's alone. */
     off = css_px_sub(css_px(page), magic == MD_CLIENT_Y ? origin.y : origin.x);
-    *presult = viewport_env_derived(off, idl_member_types("MouseEvent", "offsetX"), JS_NewFloat64(ctx, off.px));
+    *presult = viewport_env_derived(off, VIEWPORT_LENGTH_NUMBER, idl_member_types("MouseEvent", "offsetX"),
+                                    JS_NewFloat64(ctx, off.px));
     return JS_STEP_DONE;
 }
 

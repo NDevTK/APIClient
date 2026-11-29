@@ -185,7 +185,7 @@ bool viewport_canvas_region(JSContext *ctx, CssPx out[4]);
    table over `CssEnvFact` — so a length that crosses to JS anywhere in this engine mints its domain here or
    not at all. The facts are the ICB's two dimensions and the DEVICE PIXEL RATIO, which css-values §6's
    snap-a-length-as-a-line-width divides a computed `border-*-width` by, so a page measuring a border is asking
-   the same question `devicePixelRatio > 1` asks and gets the same source key for it.
+   a question over the fact `devicePixelRatio > 1` asks about, and the value carries that fact's provenance.
    A LENGTH IS A FUNCTION OF A SET OF THEM, AND THE SET IS ONE DOMAIN. The used content width of a `width: auto`
    box with a real border is `containing block − margins − paddings − snapped borders`, so it moves with the ICB
    AND with the ratio, and `100vmin` takes both viewport axes as operands in a single token. Each fact in the
@@ -196,8 +196,15 @@ bool viewport_canvas_region(JSContext *ctx, CssPx out[4]);
    `computed` is the SERIALIZED example the member's own IDL type demanded (CSSOM §6.7.2's `1264px` for a
    resolved value, §6's `long` for a client extent) and is CONSUMED. A length whose `env` is CSS_ENV_NONE is
    handed back unchanged — that is the positive statement css_length.h describes, not a missing domain. */
-/* `types` is the declared type of the member `computed` serializes for, as concolic_new takes it. */
-JSValue viewport_env_derived(CssPx len, unsigned types, JSValue computed);
+/* The value is a function of the facts and not one of them, so it is minted as a derivation whose identity is
+   `op`, the crossing that makes `computed` from the length (VIEWPORT_LENGTH_NUMBER for the number itself; a
+   serialization names itself and every concrete operand it reads, by value), over the length's form: two
+   lengths are one value exactly where their forms are one function. A length whose form is not known has no
+   identity, so a branch over it keeps both arms. `types` is the declared type of the member `computed`
+   serializes for, as concolic_new takes it. */
+JSValue viewport_env_derived(CssPx len, const char *op, unsigned types, JSValue computed);
+/* The crossing of a length as its own number of CSS pixels. */
+#define VIEWPORT_LENGTH_NUMBER "the length in CSS pixels"
 
 /* Environment fact `fact`'s value in `realm`: the one number a length minted from it carries as its example and
    a form is evaluated at (core/css/css_length.h). Each fact is picked per realm and does not move while the

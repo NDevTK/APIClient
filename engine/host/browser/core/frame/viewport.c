@@ -326,9 +326,14 @@ static int viewport_env_members(CssPx len, ViewportEnvMembers *m)
     return n;
 }
 
-JSValue viewport_env_derived(CssPx len, unsigned types, JSValue computed)
+static char *ve_spell_poly(JSContext *realm, const char *tag, double c, const CssPxMonomial *m, int n,
+                           const char *const *keys);
+
+JSValue viewport_env_derived(CssPx len, const char *op, unsigned types, JSValue computed)
 {
     ViewportEnvMembers m;
+    const char *keys[CSS_ENV_FACT_COUNT] = { NULL };
+    char *ident = NULL;
     int n;
 
     if (len.env == CSS_ENV_NONE) {
@@ -338,8 +343,22 @@ JSValue viewport_env_derived(CssPx len, unsigned types, JSValue computed)
                "field-by-field past that entry");
         return computed;
     }
+    DCHECK(op != NULL && *op, "a length crossed with no name for the crossing that makes its value");
     n = viewport_env_members(len, &m);
-    return concolic_source_wrap_joint(len.realm, m.shapes, m.srcs, n, types, computed);
+    if (len.form->known) {
+        const char *fields[2];
+        char *term;
+
+        /* No fact moves the length, so it is its example in every world. */
+        if (len.form->n == 0) return computed;
+        for (int i = 0; i < n; i++) keys[m.fact[i]] = m.srcs[i];
+        term = ve_spell_poly(len.realm, "cssom-length", len.form->c, len.form->m, len.form->n, keys);
+        fields[0] = op;
+        fields[1] = term;
+        ident = concolic_ident_compose("cssom-env", fields, 2);
+        free(term);
+    }
+    return concolic_source_wrap_joint_derived(len.realm, m.shapes, m.srcs, n, types, ident, computed);
 }
 
 /* An atom spelled by its name (core/css/css_length.h's css_px_atom_name), the digest of its definition with facts
@@ -438,7 +457,8 @@ JSValue viewport_env_derived_long(CssPx len, JSValue computed)
     JSValue out;
 
     /* This seam's members are a Web IDL `long`, a Number. */
-    if (len.env == CSS_ENV_NONE || !len.form->known) return viewport_env_derived(len, CONCOLIC_TYF_NUMBER, computed);
+    if (len.env == CSS_ENV_NONE || !len.form->known)
+        return viewport_env_derived(len, "CSSOM View a length rounded to a long", CONCOLIC_TYF_NUMBER, computed);
     n = viewport_env_members(len, &m);
     /* The form evaluated at this realm's facts is the example the layout computed: a writer that replaced the
        number and kept the form would fail here (css_px_atom is the route that replaces it). */

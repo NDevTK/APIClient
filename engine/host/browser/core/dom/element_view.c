@@ -1288,7 +1288,8 @@ static JSValue ev_client_edge(JSContext *ctx, const EvTarget *t, bool vertical)
 static JSValue ev_client_px(JSContext *ctx, CssPx v)
 {
     /* A DOMRect coordinate: each member is the `x` member's `unrestricted double`. */
-    return viewport_env_derived(v, idl_member_types("DOMRectReadOnly", "x"), JS_NewFloat64(ctx, v.px));
+    return viewport_env_derived(v, VIEWPORT_LENGTH_NUMBER, idl_member_types("DOMRectReadOnly", "x"),
+                                JS_NewFloat64(ctx, v.px));
 }
 
 /* A matrix entry that is the concrete number `k` in every world. */

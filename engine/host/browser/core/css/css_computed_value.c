@@ -3369,7 +3369,8 @@ static JSValue css_resolved_px(JSContext *ctx, CssPx len)
     JSValue v = JS_NewString(ctx, text);
 
     free(text);
-    return viewport_env_derived(len, idl_member_types("CSSStyleDeclaration", "getPropertyValue"), v);
+    return viewport_env_derived(len, "serialize a length as <number>px",
+                                idl_member_types("CSSStyleDeclaration", "getPropertyValue"), v);
 }
 
 /* The computed value, for a property whose resolved value §9 says the computed value IS. A length-valued one
@@ -3442,7 +3443,14 @@ static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, cons
             /* The percentage is unresolved, so what this string DERIVES from is the length term's facts — a
                `calc(100% - 2rem)` reports a different `calc(100% - Npx)` to a reader whose default font size
                differs, and that is the same fork `css_resolved_px` mints for a bare `2rem`. */
-            return viewport_env_derived(len.px, idl_member_types("CSSStyleDeclaration", "getPropertyValue"), out);
+            {
+                /* The string reads the percentage too, so it is an operand of the crossing, by value. */
+                char op[64];
+
+                snprintf(op, sizeof op, "serialize calc(%.17g%% + <number>px)", len.pct);
+                return viewport_env_derived(len.px, op, idl_member_types("CSSStyleDeclaration", "getPropertyValue"),
+                                            out);
+            }
         }
         DCHECK(len.kind == CSS_LENGTH_KEYWORD,
                "a computed length is none of the four kinds css_length.h defines — the parse answers exactly "

@@ -779,10 +779,14 @@ static JSValue io_rect_value(JSContext *rctx, IoRect r)
     unsigned types = idl_member_types("DOMRectReadOnly", "x");   /* its four members share one type */
 
     return dom_rect_readonly_new_values(rctx,
-                                        viewport_env_derived(r.x, types, JS_NewFloat64(rctx, r.x.px)),
-                                        viewport_env_derived(r.y, types, JS_NewFloat64(rctx, r.y.px)),
-                                        viewport_env_derived(r.w, types, JS_NewFloat64(rctx, r.w.px)),
-                                        viewport_env_derived(r.h, types, JS_NewFloat64(rctx, r.h.px)));
+                                        viewport_env_derived(r.x, VIEWPORT_LENGTH_NUMBER, types,
+                                                             JS_NewFloat64(rctx, r.x.px)),
+                                        viewport_env_derived(r.y, VIEWPORT_LENGTH_NUMBER, types,
+                                                             JS_NewFloat64(rctx, r.y.px)),
+                                        viewport_env_derived(r.w, VIEWPORT_LENGTH_NUMBER, types,
+                                                             JS_NewFloat64(rctx, r.w.px)),
+                                        viewport_env_derived(r.h, VIEWPORT_LENGTH_NUMBER, types,
+                                                             JS_NewFloat64(rctx, r.h.px)));
 }
 
 /* §3.2.6 "QUEUE AN IntersectionObserverEntry":
@@ -818,7 +822,7 @@ static void io_queue_entry(JSContext *ctx, JSValueConst observer, JSValueConst s
                                             io_rect_value(rctx, root), io_rect_value(rctx, target_rect),
                                             io_rect_value(rctx, inter),
                                             JS_NewBool(rctx, is_intersecting), JS_NewBool(rctx, is_visible),
-                                            viewport_env_derived(ratio,
+                                            viewport_env_derived(ratio, VIEWPORT_LENGTH_NUMBER,
                                                                  idl_member_types("IntersectionObserverEntry",
                                                                                   "intersectionRatio"),
                                                                  JS_NewFloat64(rctx, ratio.px)),
