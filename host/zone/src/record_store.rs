@@ -1,22 +1,16 @@
-//! The trusted zone's record store: the merged surface of every document and session, the one copy both of its
-//! readers use. The scheduler's novelty against the product reads its identity sets (an instance is handed what
-//! the product holds and pays a credit only for what it lacks), and the browser's solver panel reads the same
-//! store's records.
+//! The trusted zone's record store: the merged surface of every document and session, the one copy that
+//! novelty against the product (an instance is handed what the product holds and pays only for what it lacks)
+//! and the browser's solver panel both read.
 //!
-//! The identities are engine/host/solver/novelty.h's, kept per partition and per spelling. The partition is the
-//! origin this zone stamped on the emitting instance's cluster, never anything the engine wrote: an engine runs
-//! the page's bundle, so a set it could write into another origin's partition would let one page zero the
-//! reward of another's discoveries. A spelling is the engine build's statement of how it digests, so two
-//! spellings' sets are disjoint, and none is dropped: the product only grows.
+//! Identities are engine/host/solver/novelty.h's, kept per partition and spelling. The partition is the origin
+//! this zone stamped on the emitting instance, never the engine's word: a set an engine could write into another
+//! origin's partition would let one page zero the reward of another's discoveries. Spellings' sets are disjoint
+//! and none is dropped. An identity is held once and a counted one holds one total, so a set grows with novel
+//! identities, never with repeats; each change takes a sequence number, so a handover costs what changed.
 //!
-//! A set grows with novel identities, never with repeats: an identity is held once, and a counted identity (a
-//! drive of uncalled code) holds one total that each reporter's rise adds to. Each change takes the store's next
-//! sequence number, and an instance's handover reads the changes after the last one it was handed, so a
-//! handover costs what changed, never the set's size.
-//!
-//! Named residual. Not covered: persistence across sessions, so each session starts from an empty product.
-//! Next diff builds: each partition's set in the host's store, read when an instance of it is seated and
-//! appended as it grows. Its absence shows as a second session's census paying every identity the first held.
+//! Named residual. Not covered: persistence across sessions. Next diff builds: each partition's set in the
+//! host's store, read when an instance of it is seated and appended as it grows. Its absence shows as a second
+//! session's census paying every identity the first held.
 
 use std::collections::{BTreeMap, HashMap};
 
