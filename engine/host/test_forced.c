@@ -2819,6 +2819,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/codepoint.h"
 #include "fixture/splitarr.h"
 #include "fixture/slotunk.h"
+#include "fixture/recordmiss.h"
 #include "fixture/evsrc.h"
 #include "fixture/compress.h"
 #include "fixture/rxcompile.h"
@@ -3820,6 +3821,7 @@ TF_DOCS[] = {
     { "codepoint", HTML_CODEPOINT },
     { "splitarr", HTML_SPLITARR },
     { "slotunk", HTML_SLOTUNK },
+    { "recordmiss", HTML_RECORDMISS },
     { "evsrc", HTML_EVSRC },
     { "compress", HTML_COMPRESS },
     { "rxcompile", HTML_RXCOMPILE },
@@ -32488,6 +32490,39 @@ TF_UNIT void probes_splitarr(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `recordmiss` document (fixture/recordmiss.h): a member a published record lacks is unknown
+   with its absence as the example, so a built-in's protocol read of it takes the observed arm in the observed
+   world; a field the served record lacks still forks; a member the page deleted reads as deleted in its unit. */
+TF_UNIT void probes_recordmiss(const char *js, Probe *tab, int *n) {
+    const char *j_why = NULL; int j_tt = 1;
+    fold_row(&j_tt, &j_why, param_value_only_undriven(js, "/api/rm-json", "o", "string") &&
+                            param_value_only_undriven(js, "/api/rm-json", "s", "string"),
+             "the observed world's JSON.stringify of a published record did not answer a String: step 2.b took "
+             "the absent `toJSON` as callable in the world where its example is undefined");
+    fold_row(&j_tt, &j_why, param_value_only_undriven(js, "/api/rm-parse", "o", "1") &&
+                            param_value_only_undriven(js, "/api/rm-parse", "s", "2"),
+             "the observed world's JSON round trip of a published record did not carry the served members");
+    const char *c_why = NULL; int c_tt = 1;
+    fold_row(&c_tt, &c_why, emitted_record_graded_has(js, "/api/rm-cfg-admin", "forced", "\"door\":\"fetch\"") &&
+                            emitted_record_graded_has(js, "/api/rm-cfg-user", "derived", "\"door\":\"fetch\""),
+             "a field the served `__RMCONFIG__` lacks did not fork: its truthy arm is the logged-in visitor's");
+    const char *d_why = NULL; int d_tt = 1;
+    fold_row(&d_tt, &d_why, emitted_record_graded_has(js, "/api/rm-del-same-f", "derived", "\"door\":\"fetch\"") &&
+                            !strstr(js, "\"/api/rm-del-same-t\""),
+             "a member the page deleted was read as an assumed unknown in the unit that deleted it, where "
+             "run-to-completion leaves no code that could have written it back");
+    fold_row(&d_tt, &d_why, emitted_record_graded_has(js, "/api/rm-del-later-t", "forced", "\"door\":\"fetch\"") &&
+                            !!strstr(js, "as the page deleted it in an earlier task"),
+             "a member deleted in an earlier task lost its assumed arm, or the arm's source does not name the "
+             "delete it assumes unobserved code undid");
+    const Probe rows[] = {
+        { "recordmiss-tojson", j_tt, "/api/rm-json", SESS_EXPLORE, j_why },
+        { "recordmiss-config", c_tt, "/api/rm-cfg-admin", SESS_EXPLORE, c_why },
+        { "recordmiss-deleted", d_tt, "/api/rm-del-same-f", SESS_EXPLORE, d_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `slotunk` document (fixture/slotunk.h): a built-in's receiver check over an unknown carrier
    answers by the carrier's types, and forks where an Object may or may not hold the slot. */
 TF_UNIT void probes_slotunk(const char *js, Probe *tab, int *n) {
@@ -39634,6 +39669,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_codepoint);
     PROBES_DOC(probes_splitarr);
     PROBES_DOC(probes_slotunk);
+    PROBES_DOC(probes_recordmiss);
     PROBES_DOC(probes_evsrc);
     PROBES_DOC(probes_compress);
     PROBES_DOC(probes_rxcompile);
