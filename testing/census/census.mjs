@@ -13,7 +13,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -47,6 +46,31 @@ export function roomMiB(cg = CGROUP) {
 /* A construct's identity: its file without the line, and its message with digit runs folded. */
 export const fold = (s) => String(s).replace(/0x[0-9a-f]+/gi, '0x#').replace(/[0-9]+/g, '#');
 const fileOf = (at) => String(at).replace(/:\d+(:\d+)?$/, '');
+
+/* A child stream's lines, each handed to `onLine(head, buf, bytes)` with its first 16 bytes, its bytes when it
+   fits in `cap` (else null) and its length, so a line is never held past `cap`: a host's `@RESULT` and `@PARK`
+   lines can outgrow the longest string V8 holds. */
+function splitLines(stream, cap, onLine) {
+  let parts = [], bytes = 0, head = Buffer.alloc(0), over = false;
+  const end = () => {
+    onLine(head.toString('latin1'), over ? null : Buffer.concat(parts), bytes);
+    parts = []; bytes = 0; head = Buffer.alloc(0); over = false;
+  };
+  stream.on('data', (chunk) => {
+    for (let at = 0; ;) {
+      const nl = chunk.indexOf(10, at);
+      const piece = chunk.subarray(at, nl === -1 ? chunk.length : nl);
+      if (head.length < 16) head = Buffer.concat([head, piece.subarray(0, 16 - head.length)]);
+      bytes += piece.length;
+      if (!over && bytes > cap) { over = true; parts = []; }
+      if (!over) parts.push(Buffer.from(piece));
+      if (nl === -1) break;
+      end(); at = nl + 1;
+    }
+  });
+  stream.on('end', () => { if (bytes > 0) end(); });
+}
+const RESULT_CAP = 128 * 1048576, STDERR_LINE_CAP = 4 * 1048576;
 
 /* One stderr line as {name, body} when it is a record (`@NAME {json}`, the zone's `[host] ` prefix removed).
    engine/qjs's DCHECK and DFAIL share one plain record, `@WHY <reason> (<file>:<line>)` (quickjs-check.h),
@@ -118,15 +142,19 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const records = [], counts = {}, loose = [];
   const sends = [], paid = [], declined = [], logs = [];
   let why = null, err = null, panic = null;
-  const out = createInterface({ input: child.stdout, crlfDelay: Infinity });
-  out.on('line', (l) => {
-    if (l.startsWith('@RESULT ')) { lastResult = l.slice(8); partials++; }
-    else if (l.startsWith('@PARK ')) parkBytes += l.length;
+  let resultBytes = 0, resultsOverCap = 0, lastPrintedKept = false;
+  splitLines(child.stdout, RESULT_CAP, (head, buf, bytes) => {
+    if (head.startsWith('@RESULT ')) {
+      partials++; resultBytes = bytes;
+      lastPrintedKept = buf !== null;
+      if (buf) lastResult = buf.subarray(8).toString('utf8'); else resultsOverCap++;
+    } else if (head.startsWith('@PARK ')) parkBytes += bytes;
     else otherStdout++;
   });
-  const errs = createInterface({ input: child.stderr, crlfDelay: Infinity });
-  let panicNext = false;
-  errs.on('line', (l) => {
+  let panicNext = false, stderrOverCap = 0;
+  splitLines(child.stderr, STDERR_LINE_CAP, (head, buf) => {
+    if (!buf) { stderrOverCap++; return; }
+    const l = buf.toString('utf8');
     const r = recordOf(l);
     if (!r) {
       const p = /panicked at (.+?):\d+:\d+:?(.*)$/.exec(l);
@@ -191,7 +219,8 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
       routedPosts: Array.isArray(result.routedPosts) ? result.routedPosts.length : null,
       flows: result._flows ?? null, unitsDone: result._unitsDone ?? null,
     } : null,
-    resultPartials: partials, parkBytes,
+    /* The surface above is the last `@RESULT` that fit RESULT_CAP; `lastPrintedKept` says whether that was the last one printed. */
+    resultPartials: partials, resultBytes, resultsOverCap, lastPrintedKept, parkBytes, stderrOverCap,
     pageErrors: result && Array.isArray(result.pageErrors) ? result.pageErrors.map((m) => String(m).slice(0, 400)) : null,
     pageErrorsExplored: result && Array.isArray(result.pageErrorsExplored) ? result.pageErrorsExplored.map((m) => String(m).slice(0, 400)) : null,
     instanceGaps: gaps,
