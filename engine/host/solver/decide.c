@@ -52,13 +52,15 @@ static int dec_owed_take(uint32_t asked, int arm);   /* an owed arrival consumed
    `depth` is the segment's height in its chain, 1 at the bottom, and `jump` an ancestor chosen by Myers' skew-binary
    rule ("An applicative random-access stack", IPL 17(5), 1983; dec_seg_link), the bottom's own `jump` being
    itself, so dec_seg_find reaches the segment holding any slot in O(log depth) steps. `jump` is no reference: it
-   names an ancestor, which `base` keeps alive. */
+   names an ancestor, which `base` keeps alive. `dig` is the decision state digest's fold (dec_digest) of every slot
+   from the bottom through this segment's last, written at the link, so a digest folds the head and not the path. */
 typedef struct DecSeg {
     uint64_t *h;        /* the history hash through each slot; owns the block, with `k`, `r` and `e` inside it */
     uint32_t *k;        /* the asked question per slot — points into `h`'s allocation */
     uint32_t *r;        /* the root signature of each question's subject — points into `h`'s allocation */
     signed char *e;     /* the arms — points into `h`'s allocation, after the three word columns */
     int n, below, depth; struct DecSeg *base, *jump; int refcount; long park_id;
+    uint64_t dig;
 } DecSeg;
 
 /* What one slot costs in the frozen chain and in the head, stated once so the census subtracts exactly what the
@@ -359,8 +361,20 @@ static uint64_t dec_hist_below(int k) {
    onto. */
 static uint64_t dec_seg_hist_top(const DecSeg *base) { return base ? base->h[base->n - 1] : DEC_HIST_SEED; }
 
-/* Stand `s` over `base`: its origin, its height and its `jump` (Myers' rule: the parent's jump's jump when the
-   parent's jump spans as far as the jump below it does, else the parent). Every construction site links here. */
+/* FNV-1a 64 over one slot field's eight bytes, folded onto `h`: the decision state digest's step (dec_digest). */
+static uint64_t dec_fold(uint64_t h, uint64_t v) {
+    for (int i = 0; i < 8; i++) { h ^= (v >> (8 * i)) & 0xff; h *= 1099511628211ULL; }
+    return h;
+}
+#define DEC_DIGEST_SEED 14695981039346656037ULL
+/* One slot's arm, question and root signature folded onto `h`, in that order. */
+static uint64_t dec_fold_slot(uint64_t h, signed char e, uint32_t k, uint32_t r) {
+    return dec_fold(dec_fold(dec_fold(h, (uint64_t)(uint8_t)e), k), r);
+}
+
+/* Stand `s` over `base`: its origin, its height, its `jump` (Myers' rule: the parent's jump's jump when the
+   parent's jump spans as far as the jump below it does, else the parent) and its digest prefix. Every construction
+   site fills the columns first and links here. */
 static void dec_seg_link(DecSeg *s, DecSeg *base) {
     s->base = base;
     s->below = base ? base->below + base->n : 0;
@@ -370,6 +384,8 @@ static void dec_seg_link(DecSeg *s, DecSeg *base) {
     else s->jump = base;
     DCHECK(s->jump->depth <= s->depth && (s->jump == s) == (base == NULL),
            "a decision segment's jump names no ancestor of it");
+    s->dig = base ? base->dig : DEC_DIGEST_SEED;
+    for (int i = 0; i < s->n; i++) s->dig = dec_fold_slot(s->dig, s->e[i], s->k[i], s->r[i]);
 }
 
 /* Append one decision to the head with the question it answers and its subject's root signature (0 for a
@@ -1362,33 +1378,16 @@ void decide_blob_state(const void *blob, int *cursor, uint64_t *mint_h, int *min
     *owed_n = b->owed_n;
 }
 
-static uint64_t dec_fold(uint64_t h, uint64_t v) {
-    for (int i = 0; i < 8; i++) { h ^= (v >> (8 * i)) & 0xff; h *= 1099511628211ULL; }
-    return h;
-}
-/* The digest of a decision state as its parts: the frozen chain under `seg`, then `n` head slots, then the state
-   beyond them. */
+/* The digest of a decision state as its parts: the frozen chain under `seg` (its prefix, dec_seg_link), then `n`
+   head slots, then the state beyond them. */
 static uint64_t dec_digest(const DecSeg *seg, const signed char *e, const uint32_t *k, const uint32_t *r, int n,
                            int c, uint64_t mint_h, int mints, const int *owed, int owed_n,
                            const unsigned char *met, int met_n) {
-    uint64_t h = 14695981039346656037ULL;
-    int depth = 0, d;
-    const DecSeg **chain;
+    uint64_t h = seg ? seg->dig : DEC_DIGEST_SEED;
     BookSpan span;
 
     BOOK_BEGIN(&span, BOOK_DEC_DIGEST);
-    for (const DecSeg *s = seg; s; s = s->base) depth++;
-    chain = malloc((size_t)(depth ? depth : 1) * sizeof *chain);
-    CHECK(chain != NULL, "decide: OOM walking a decision chain for its digest");
-    d = depth;
-    for (const DecSeg *s = seg; s; s = s->base) chain[--d] = s;
-    for (d = 0; d < depth; d++) {
-        for (int i = 0; i < chain[d]->n; i++)
-            h = dec_fold(dec_fold(dec_fold(h, (uint64_t)(uint8_t)chain[d]->e[i]), chain[d]->k[i]), chain[d]->r[i]);
-        BOOK_UNITS(&span, chain[d]->n);
-    }
-    free(chain);
-    for (int i = 0; i < n; i++) h = dec_fold(dec_fold(dec_fold(h, (uint64_t)(uint8_t)e[i]), k[i]), r[i]);
+    for (int i = 0; i < n; i++) h = dec_fold_slot(h, e[i], k[i], r[i]);
     h = dec_fold(dec_fold(dec_fold(h, (uint64_t)c), mint_h), (uint64_t)mints);
     for (int i = 0; i < owed_n; i++) h = dec_fold(h, (uint64_t)owed[i]);
     for (int i = 0; i < met_n; i++) h = dec_fold(h, (uint64_t)met[i]);
