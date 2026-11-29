@@ -1516,6 +1516,11 @@ static int tf_replytwice_pay(JSContext *ctx) {
     return filled;
 }
 
+/* The concacts document's request (fixture/concacts.h): the highest occurrence a bill listed it at, and the
+   replies written for it. */
+#define TF_CONC_URL "https://x.test/api/concacts"
+static struct { int occurrence_max, answered; } g_tf_cc = { -1, 0 };
+
 /* The zone's latency on one refusal and one reply, for the declinekey document (fixture/declinekey.h), as
    engine/trusted.mjs and extension/bridge.js behave: an answer is composed from the line that was in the bill
    when the request was first shown, a request whose answer is owed is not worked again when a later bill shows
@@ -2352,6 +2357,10 @@ static int fixture_provide(JSContext *ctx) {
             if (!strcmp(abs, TF_REPLYTWICE_URL)) g_tf_r2.answered++;
             if (!strncmp(abs, TF_REPLYTWICE_DUE, strlen(TF_REPLYTWICE_DUE))) g_tf_r2.due = g_tf_payments;
             if (!strcmp(abs, TF_DK_URL) && strcmp(provenance, PENDING_PROVENANCE_FORCED)) g_tf_dk.answered++;
+            if (!strcmp(abs, TF_CONC_URL)) {
+                if (atoi(occurrence) > g_tf_cc.occurrence_max) g_tf_cc.occurrence_max = atoi(occurrence);
+                g_tf_cc.answered++;
+            }
             if (!strcmp(abs, TF_DKREV_URL)) g_tf_dk.rev_answered++;
             if (!strcmp(abs, TF_DKREV_PRE_URL)) g_tf_dk.rev_pre_at = g_tf_payments;
             if (!strcmp(abs, TF_RPBUSY_URL)) g_tf_rp.busy = 1;
@@ -2489,6 +2498,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gcsale.h"
 #include "fixture/replytwice.h"
 #include "fixture/declinekey.h"
+#include "fixture/concacts.h"
 #include "fixture/realmsellclose.h"
 #include "fixture/adoptexpando.h"
 #include "fixture/reflectint.h"
@@ -3431,6 +3441,7 @@ TF_DOCS[] = {
     { "gcsale", HTML_GCSALE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "replytwice", HTML_REPLYTWICE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "declinekey", HTML_DECLINEKEY },
+    { "concacts", HTML_CONCACTS },
     { "realmsellclose", HTML_REALMSELLCLOSE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "adoptexpando", HTML_ADOPTEXPANDO },
     { "reflectint", HTML_REFLECTINT },
@@ -34774,6 +34785,25 @@ TF_UNIT void probes_replytwice(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `concacts` document (fixture/concacts.h). concurrent-acts: two outstanding fetch() calls of
+   one path are listed at two occurrences and each is answered, and the page's Promise.all settles. */
+TF_UNIT void probes_concacts(const char *js, Probe *tab, int *n) {
+    const char *cc_why = NULL;
+    int cc_tt = 1;
+    (void)js;
+    fold_row(&cc_tt, &cc_why, g_tf_cc.answered >= 1,
+             "NOT REACHED: no line for /api/concacts was answered, so the page's two calls never parked");
+    fold_row(&cc_tt, &cc_why, g_tf_cc.occurrence_max >= 1 && g_tf_cc.answered >= 2,
+             "the two outstanding calls were listed as one request: no line stated a second occurrence, so one "
+             "reply answered both acts");
+    fold_row(&cc_tt, &cc_why, tf_seen_line("https://x.test/api/concacts-done", PENDING_PINNED_NO, NULL),
+             "both occurrences were answered and the page's Promise.all never settled");
+    const Probe rows[] = {
+        { "concurrent-acts", cc_tt, "/api/concacts", SESS_EXPLORE, cc_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `declinekey` document (fixture/declinekey.h). decline-key-own-sent: a refusal judged on the
    assumed arm's `forced` line, written after the page's own run parked on the same request, leaves the own
    run's park outstanding, so it is sent and the own run resumes on the reply unforced.
@@ -39649,6 +39679,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_gcsale);
     PROBES_DOC(probes_replytwice);
     PROBES_DOC(probes_declinekey);
+    PROBES_DOC(probes_concacts);
     PROBES_DOC(probes_realmsellclose);
     PROBES_DOC(probes_adoptexpando);
     PROBES_DOC(probes_reflectint);
