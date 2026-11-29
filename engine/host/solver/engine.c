@@ -16747,6 +16747,45 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     return 1;
 }
 
+/* The refusal edge (quickjs.h's JSMemoryReclaimFunc): engine_reclaim_tail on the scheduler's own time. A refusal
+   can come from inside a flow's step, where that flow's capture route, generation stamp and DOM capture are up;
+   what the edge sells, sheds or releases is another member, which writes into no world, so the edge runs as at
+   rest between slices (no route, stamp 0, no DOM capture) and puts the asker's marks back after. */
+static int engine_reclaim_edge(JSRuntime *rt, void *opaque, size_t wanted) {
+    const Flow *run = flow_running() ? flow_running() : g_reclaim_keep;
+    const CowDelta *route = cow_current();
+    const uint32_t gen = JS_FlowGen();
+    const int dom_capture = g_dom_capture;
+    long heap_n = 0, heap_n_after = 0, bytes;
+    int dom_n = 0, dom_n_after = 0;
+    int r;
+
+    /* The route the edge puts down is the asker's: the running flow's, the one being switched in, or none. */
+    DCHECK(route == NULL || (run != NULL && route == run->delta),
+           "the reclaim edge was asked with a capture route that is no member's being switched in or running — "
+           "the route it puts back would send the asker's next writes to a stranger's delta");
+    if (run && run->delta) cow_delta_head_stats(run->delta, &heap_n, &bytes);
+    if (run) dom_buf_current(&dom_n, NULL);
+    cow_engine_write_begin();
+    JS_SetFlowGen(0);
+    g_dom_capture = 0;
+    r = engine_reclaim_tail(rt, opaque, wanted);
+    DCHECKF(JS_FlowGen() == 0 && !g_dom_capture && cow_current() == NULL,
+            "the reclaim edge's sale raised a mark of a flow's time (stamp %u, DOM capture %d, route %p) — a sale "
+            "forks nothing and runs no flow, so it writes into no world", (unsigned)JS_FlowGen(), g_dom_capture,
+            (const void *)cow_current());
+    if (run && run->delta) cow_delta_head_stats(run->delta, &heap_n_after, &bytes);
+    if (run) dom_buf_current(&dom_n_after, NULL);
+    DCHECKF(heap_n_after == heap_n && dom_n_after == dom_n,
+            "the reclaim edge changed the asking flow's head (%ld heap entries before, %ld after; %d DOM entries "
+            "before, %d after) — what it sells is another member, so the asker's delta is no part of it", heap_n,
+            heap_n_after, dom_n, dom_n_after);
+    g_dom_capture = dom_capture;
+    JS_SetFlowGen(gen);
+    cow_engine_write_end();
+    return r;
+}
+
 Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const struct SourceCutLog *log) {
     JSValue *clone;
     void *parked;
@@ -17439,7 +17478,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        there is a frontier to page, so a refusal asks engine_reclaim_tail, which sells the lowest-weight member to
        the cold tier and answers "retry". Every allocator, not only the runtime's (solver/reclaim.h): most of this
        engine's memory is the HTML parser's, so most refusals are Lexbor's. */
-    reclaim_install(JS_GetRuntime(ctx), engine_reclaim_tail, engine_reclaim_funded, NULL);
+    reclaim_install(JS_GetRuntime(ctx), engine_reclaim_edge, engine_reclaim_funded, NULL);
     engine_ram_limit_read();
     /* The cycle collector's steps are this scheduler's from here: the allocation threshold owes a collection and
        engine_sched_step pays it (engine_collect_slice). */
