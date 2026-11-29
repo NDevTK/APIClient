@@ -1,4 +1,4 @@
-//! The engine process protocol, version 11: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 12: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 11;
+pub const VERSION: u16 = 12;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -154,6 +154,9 @@ pub enum Call {
     /// qjs_request_paint_every_world: from the next step on, the engine yields at each world's closing edge
     /// with that world standing.
     RequestPaintEveryWorld,
+    /// qjs_set_observed_world: this instance runs the person's own world, once and without forking; stated
+    /// before Init.
+    SetObservedWorld,
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -207,6 +210,7 @@ impl Call {
             | Call::Perform { .. }
             | Call::HostAnswersExhausted(_)
             | Call::RequestPaintEveryWorld
+            | Call::SetObservedWorld
             | Call::RequestPark => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
@@ -352,6 +356,7 @@ const HOST_ANSWERS_EXHAUSTED: u8 = 32;
 const JOIN: u8 = 33;
 const PAINT: u8 = 34;
 const REQUEST_PAINT_EVERY_WORLD: u8 = 35;
+const SET_OBSERVED_WORLD: u8 = 36;
 const NOVELTY_LEARN: u8 = 40;
 const NOVELTY_TAKE: u8 = 41;
 const READY: u8 = 0x81;
@@ -576,6 +581,7 @@ impl Call {
             Call::RequestPark => bare(REQUEST_PARK),
             Call::Paint => bare(PAINT),
             Call::RequestPaintEveryWorld => bare(REQUEST_PAINT_EVERY_WORLD),
+            Call::SetObservedWorld => bare(SET_OBSERVED_WORLD),
             Call::SetAttackerSite(b) => one(SET_ATTACKER_SITE, b),
             Call::SetBinaryDigest(b) => one(SET_BINARY_DIGEST, b),
             Call::ReceiveCookies(b) => one(RECEIVE_COOKIES, b),
@@ -785,6 +791,7 @@ impl Call {
             REQUEST_PARK => Call::RequestPark,
             PAINT => Call::Paint,
             REQUEST_PAINT_EVERY_WORLD => Call::RequestPaintEveryWorld,
+            SET_OBSERVED_WORLD => Call::SetObservedWorld,
             SET_ATTACKER_SITE => Call::SetAttackerSite(r.bytes()?),
             SET_BINARY_DIGEST => Call::SetBinaryDigest(r.bytes()?),
             RECEIVE_COOKIES => Call::ReceiveCookies(r.bytes()?),
@@ -1127,6 +1134,7 @@ mod tests {
             },
             Call::Paint,
             Call::RequestPaintEveryWorld,
+            Call::SetObservedWorld,
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

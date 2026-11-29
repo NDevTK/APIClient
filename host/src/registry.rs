@@ -9,7 +9,7 @@
 //! builds the engine's agent keyed by the cluster key the zone states. Its absence shows as two same-site
 //! documents of such a cluster unable to reach each other after both set `document.domain`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use url::Url;
 
@@ -107,6 +107,9 @@ pub struct Registry {
     /// The zone's ids for the opaque origins it minted (HTML §7.1.1), each its own cluster.
     opaque_serial: u64,
     groups: u64,
+    /// The groups whose documents re-execute the person's world (a solving instance's), as opposed to the
+    /// groups of the person's own instances.
+    replaying: BTreeSet<GroupId>,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -125,10 +128,34 @@ impl Registry {
         Registry::default()
     }
 
-    /// HTML §7.3.2.3's create a new browsing context group, the zone's id for it.
-    pub fn new_group(&mut self) -> GroupId {
+    /// HTML §7.3.2.3's create a new browsing context group, the zone's id for it: one of the person's own
+    /// world, or one that re-executes it (`replays`). A group never mixes the two, so a group made from
+    /// another's document takes that group's answer.
+    pub fn new_group(&mut self, replays: bool) -> GroupId {
         self.groups += 1;
-        GroupId(self.groups)
+        let g = GroupId(self.groups);
+        if replays {
+            self.replaying.insert(g);
+        }
+        g
+    }
+
+    /// Whether instance `id` re-executes the person's world. The id is one the zone seated.
+    pub fn replays(&self, id: InstanceId) -> bool {
+        let g = self
+            .group(id)
+            .unwrap_or_else(|| panic!("instance {} is not one the zone seated", id.0));
+        self.group_replays(g)
+    }
+
+    /// Whether the documents of `group` re-execute the person's world.
+    pub fn group_replays(&self, group: GroupId) -> bool {
+        debug_assert!(
+            group.0 >= 1 && group.0 <= self.groups,
+            "group {} is not one new_group made",
+            group.0
+        );
+        self.replaying.contains(&group)
     }
 
     /// HTML §8.1.2.2's obtain a similar-origin window agent, its key steps in `group`: the site of `url`'s
@@ -312,7 +339,7 @@ mod tests {
     #[test]
     fn keys_and_askers() {
         let mut r = Registry::new();
-        let g = r.new_group();
+        let g = r.new_group(false);
         let a = Url::parse("https://www.a.test/x").unwrap();
         let k = r.agent_cluster_key(g, &a, false);
         assert_eq!(k, AgentClusterKey::Site("https://a.test".to_owned()));
@@ -324,7 +351,7 @@ mod tests {
             AgentClusterKey::Origin("https://b.a.test".to_owned())
         );
         // Another group keeps its own historical map.
-        let h = r.new_group();
+        let h = r.new_group(false);
         assert_eq!(
             r.agent_cluster_key(h, &a, true),
             AgentClusterKey::Origin("https://www.a.test".to_owned())
@@ -366,7 +393,7 @@ mod tests {
     #[test]
     fn openers() {
         let mut r = Registry::new();
-        let g = r.new_group();
+        let g = r.new_group(false);
         let a = Url::parse("https://a.test/").unwrap();
         let k = r.agent_cluster_key(g, &a, true);
         r.add_instance(InstanceId(1), g, k, origin_of_url(&a));

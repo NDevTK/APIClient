@@ -628,6 +628,11 @@ impl EngineProcess {
         self.unit_call(Call::RequestPaintEveryWorld)
     }
 
+    /// This instance runs the person's own world; stated before `qjs_init`.
+    pub fn qjs_set_observed_world(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetObservedWorld)
+    }
+
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.
     pub fn qjs_paint(&mut self) -> Result<Picture, EngineFailure> {
         match self.call(Call::Paint)? {

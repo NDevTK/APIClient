@@ -78,9 +78,27 @@ The host is the browser the person uses, so time travel covers the whole product
 - No JavaScript runs in the product. The Chrome extension and the Node trusted zone are deleted. The zone owns
   egress, referrer, cookies, the HTTP cache, fetch and provisioning.
 
-The host has no window yet: a run is a command line whose output is the result document and the record stream
-above. The browser UI is being built in the host: a native window composited by the zone, a sandboxed chrome
-process, and panels that show the observed world beside what solving computed.
+`--window` opens the host's browser window and shows the person's world in it:
+
+```
+engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
+  --net-process engine/host/out/apiclient-net-process --ca-bundle /etc/ssl/certs/ca-certificates.crt \
+  --window --seed https://example.com/
+```
+
+- The window is winit's, and softbuffer presents it (`host/window`). It is the platform layer's windowing on X11,
+  Wayland, Win32 and AppKit.
+- The zone composites the frames it is handed (`host/compositor`). A frame is checked RGBA that an engine
+  process painted with the project's own layout, paint and rasterizer. The zone decodes no format.
+- Closing the window is the person's stop: the session writes its frontier and prints its result.
+- The person's world runs in an engine instance of its own, which does not fork. Solving instances re-execute
+  it: their trunk's requests are answered from the person's instance's record, never sent again. The person's
+  instance's result is printed as `[host] @OBSERVEDRESULT`, beside the solver's `@RESULT`, and never merged
+  into it.
+
+The rest of the UI is being built: the chrome (tabs, toolbar, address bar) as a script-free document drawn by a
+sandboxed chrome process, the person's input, a docked solver panel, and a timeline of the worlds that solving
+forked.
 
 ## CI
 

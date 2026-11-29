@@ -43,6 +43,9 @@
    qjs_join adds one, the joined document's arrival grade, which a rooted instance states through
    qjs_set_arrival instead because its boot flow does not exist until qjs_begin. Both keep `html` without copying
    it (the load reads through it across its fills), so the caller frees it only with the instance. */
+/* This instance runs the person's own world, once and without forking, as a browser does; stated before
+   qjs_init (main.c). A solving instance states nothing. */
+QJS_EXPORT void qjs_set_observed_world(void);
 QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, const char *doc_id,
                         const char *headers, const char *top_level_url,
                         const char *inherited_csp, const char *inherited_csp_report_only,

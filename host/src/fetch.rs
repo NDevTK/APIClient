@@ -90,6 +90,10 @@ pub struct FetchRequest {
     /// Fetch §2.2.5's use-CORS-preflight flag: XHR §3.5.6 step 6 sets it when the upload listener is true.
     pub use_cors_preflight: bool,
     pub client: Option<DocumentRecord>,
+    /// The asker re-executes the person's world (a solving instance): its act on the unforced run is the
+    /// observed world's, which the person's own instance performs, so it is answered from that act's record and
+    /// never sent.
+    pub replays: bool,
 }
 
 /// A reply the engine reads: the final response, its URL list, its filtered type and computed MIME type.
@@ -264,6 +268,9 @@ impl Answer {
 struct Exchange {
     request: Request,
     observed: bool,
+    /// A re-execution of an observed-world act (`FetchRequest::replays`): answered from that act's record once
+    /// the person's instance performs it, never sent.
+    replay: bool,
     refusal: Option<String>,
     key: Option<Key>,
     partition: String,
@@ -340,6 +347,38 @@ fn refusal_token(d: &Decision, hop: usize) -> Option<String> {
     }
 }
 
+/// Whether two composed requests are one act, which an observed answer's record answers (CLAUDE.md's "a
+/// forced world's request identical to one the unforced run had answered is served from that answer's record"):
+/// every field equal but the `Cookie` header's value. Its presence is compared, since it is the credential state;
+/// its value is the store's state when the request was composed, which a re-execution composed later reads
+/// differently for the same act.
+fn same_act(a: &Request, b: &Request) -> bool {
+    fn fields(r: &Request) -> Vec<(&[u8], &[u8])> {
+        r.headers
+            .iter()
+            .map(|h| {
+                let value: &[u8] = if h.name.eq_ignore_ascii_case(b"cookie") {
+                    b""
+                } else {
+                    &h.value
+                };
+                (h.name.as_slice(), value)
+            })
+            .collect()
+    }
+    a.method == b.method
+        && a.url == b.url
+        && a.body == b.body
+        && a.priority_weight == b.priority_weight
+        && fields(a) == fields(b)
+}
+
+/// A request an observed arm admits, split by whose act it is: the person's instance's own (`observed`, sent),
+/// or a solving instance's re-execution of it (`replay`, answered from its record).
+fn observed_or_replay(own: bool, r: &FetchRequest) -> (bool, bool) {
+    (own && !r.replays, own && r.replays)
+}
+
 /// One fetch the zone is making, named by the id `ZoneFetch::begin` answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FetchId(u64);
@@ -363,6 +402,7 @@ struct Hop {
     top_level_navigation: bool,
     body_length: Option<usize>,
     observed: bool,
+    replay: bool,
     refusal: Option<String>,
     key: Option<Key>,
     /// The preflight's observed-world grade, where §4.4 asks one.
@@ -472,6 +512,8 @@ pub struct ZoneFetch {
     by_key: HashMap<Key, Vec<Parked>>,
     /// Forced exchanges waiting on an identical observed send that is out.
     behind_observed: Vec<Parked>,
+    /// Re-executions of observed-world acts the person's instance has not performed yet.
+    awaiting_observed: Vec<Parked>,
     /// Fetches that ended since `take_finished`.
     finished: Vec<(FetchId, Outcome)>,
 }
@@ -492,6 +534,7 @@ impl ZoneFetch {
             sends: HashMap::new(),
             by_key: HashMap::new(),
             behind_observed: Vec::new(),
+            awaiting_observed: Vec::new(),
             finished: Vec::new(),
         }
     }
@@ -626,13 +669,13 @@ impl ZoneFetch {
                             },
                         );
                         let a = Answer::of(response);
-                        self.observed.push((out.x.request.clone(), a.clone()));
                         self.release(net, key);
                         a
                     }
                     None => Answer::of_reply(&reply),
                 };
                 if out.x.observed {
+                    self.observed.push((out.x.request.clone(), a.clone()));
                     self.release_behind(net, &out.x.request);
                 }
                 self.answered(net, out.fetch, out.leg, Ok((a, Some(reply))));
@@ -683,15 +726,39 @@ impl ZoneFetch {
         }
     }
 
-    /// The forced exchanges identical to the observed `request`, started again now it was answered or failed.
+    /// The exchanges the same act as the observed `request` (`same_act`), started again now it was answered or
+    /// failed: forced ones behind its send, and re-executions that waited for the person's instance to perform it.
     fn release_behind(&mut self, net: &mut NetProcess, request: &Request) {
-        let (now, later): (Vec<Parked>, Vec<Parked>) = std::mem::take(&mut self.behind_observed)
-            .into_iter()
-            .partition(|p| p.x.request == *request);
-        self.behind_observed = later;
+        let mut now = Vec::new();
+        for list in [&mut self.behind_observed, &mut self.awaiting_observed] {
+            let (these, later): (Vec<Parked>, Vec<Parked>) = std::mem::take(list)
+                .into_iter()
+                .partition(|p| same_act(&p.x.request, request));
+            *list = later;
+            now.extend(these);
+        }
         for p in now {
             self.start(net, p.fetch, p.leg, p.x);
         }
+    }
+
+    /// Every re-execution still waiting, declined with `replay-unobserved` (solver/pending_index.h): the
+    /// person's world has ended, so the act it waits for is one the observed world never performed. Asked
+    /// when no instance of the person's world runs.
+    pub fn decline_unobserved_replays(&mut self, net: &mut NetProcess) {
+        for p in std::mem::take(&mut self.awaiting_observed) {
+            self.answered(
+                net,
+                p.fetch,
+                p.leg,
+                Err(Stop::Declined("replay-unobserved".to_owned())),
+            );
+        }
+    }
+
+    /// Whether a re-execution waits for the person's instance.
+    pub fn awaits_observed(&self) -> bool {
+        !self.awaiting_observed.is_empty()
     }
 
     /// One exchange started: a forced world's request identical to one the observed world had answered, from
@@ -705,7 +772,7 @@ impl ZoneFetch {
                 .observed
                 .iter()
                 .rev()
-                .find(|(key, _)| *key == x.request)
+                .find(|(key, _)| same_act(key, &x.request))
                 .map(|(_, a)| a.clone());
             if let Some(a) = recorded {
                 return self.answered(net, id, leg, Ok((a, None)));
@@ -713,9 +780,13 @@ impl ZoneFetch {
             if self
                 .sends
                 .values()
-                .any(|o| o.x.observed && o.x.request == x.request)
+                .any(|o| o.x.observed && same_act(&o.x.request, &x.request))
             {
                 self.behind_observed.push(Parked { fetch: id, leg, x });
+                return;
+            }
+            if x.replay {
+                self.awaiting_observed.push(Parked { fetch: id, leg, x });
                 return;
             }
         }
@@ -738,7 +809,8 @@ impl ZoneFetch {
         {
             Plan::Stored(stored) => {
                 let a = Answer::of(stored);
-                self.observed.push((x.request, a.clone()));
+                self.observed.push((x.request.clone(), a.clone()));
+                self.release_behind(net, &x.request);
                 self.answered(net, id, leg, Ok((a, None)));
             }
             Plan::Busy(key) => {
@@ -894,6 +966,7 @@ impl ZoneFetch {
                 priority_weight: composed.priority_weight,
             },
             observed: h.observed,
+            replay: h.replay,
             refusal: h.refusal.clone(),
             key: h.key.clone(),
             partition: h.partition.clone(),
@@ -966,7 +1039,8 @@ impl ZoneFetch {
         };
         let decision = self.policy.decide(&facts).map_err(refused_url)?;
         let refusal = refusal_token(&decision, index);
-        let observed = self.policy.observed_world(&decision.vector);
+        let (observed, replay) =
+            observed_or_replay(self.policy.observed_world(&decision.vector), r);
         let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
         let url_origins: Vec<Origin> = f.url_list.iter().map(origin_of_url).collect();
         let md_request = fetch_metadata::Request {
@@ -1070,7 +1144,8 @@ impl ZoneFetch {
                     fetch_metadata: &fetch_metadata,
                     referer: referer.as_deref(),
                 });
-                let observed = self.policy.observed_world(&d.vector);
+                let (observed, replay) =
+                    observed_or_replay(self.policy.observed_world(&d.vector), r);
                 preflight_observed = Some(observed);
                 preflight_exchange = Some(Exchange {
                     request: Request {
@@ -1085,6 +1160,7 @@ impl ZoneFetch {
                         priority_weight: composed.priority_weight,
                     },
                     observed,
+                    replay,
                     refusal: refusal_token(&d, index),
                     key: key.clone(),
                     partition: partition.clone(),
@@ -1116,6 +1192,7 @@ impl ZoneFetch {
                 top_level_navigation,
                 body_length,
                 observed,
+                replay,
                 refusal,
                 key,
                 preflight_observed,
@@ -1399,5 +1476,48 @@ impl Response {
             "type": self.tainting,
         })
         .to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(headers: &[(&str, &str)]) -> Request {
+        Request {
+            method: "GET".to_owned(),
+            url: "https://a.test/x".to_owned(),
+            headers: headers
+                .iter()
+                .map(|(n, v)| Header {
+                    name: n.as_bytes().to_vec(),
+                    value: v.as_bytes().to_vec(),
+                })
+                .collect(),
+            body: None,
+            priority_weight: 220,
+        }
+    }
+
+    #[test]
+    fn an_act_is_its_fields_but_the_cookie_value() {
+        let before = request(&[("Accept", "*/*"), ("Cookie", "s=1")]);
+        // The store gained a cookie between the observed send and its re-execution.
+        assert!(same_act(
+            &before,
+            &request(&[("Accept", "*/*"), ("Cookie", "s=1; t=2")])
+        ));
+        // The credential state is part of the act: a request with no cookie is another act.
+        assert!(!same_act(&before, &request(&[("Accept", "*/*")])));
+        assert!(!same_act(
+            &before,
+            &request(&[("Accept", "text/css"), ("Cookie", "s=1")])
+        ));
+        let mut other_url = before.clone();
+        other_url.url.push('y');
+        assert!(!same_act(&before, &other_url));
+        let mut posted = before.clone();
+        posted.body = Some(b"a".to_vec());
+        assert!(!same_act(&before, &posted));
     }
 }

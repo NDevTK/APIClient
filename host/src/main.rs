@@ -429,9 +429,17 @@ fn host_main(
     match seeded {
         Some(url) => session.navigate_seed(&url),
         None => {
-            let mut inst = session.spawn();
+            // A document record's run seats no person's world: its one solving instance performs the page's own
+            // acts.
+            let mut inst = session.spawn(false)?;
             let seating = seat(&mut session, &mut inst, &read_record(), digest.as_bytes())?;
-            session.add_root(inst, seating.seated, seating.requests_oac, seating.reporter)?;
+            session.add_root(
+                inst,
+                seating.seated,
+                seating.requests_oac,
+                seating.reporter,
+                (false, false),
+            )?;
         }
     }
     session.run()?;

@@ -144,7 +144,8 @@ void pending_index_declined(JSValueConst rec, int rule);
    zone's refusal of a request a resumed instance awaits from a send its parked instance took, when the record of
    that send was not kept (safe-fetch.js's record-only send). The `unaddressed` row is the
    engine's own refusal of a keyed request whose address holds no bytes (engine.h's
-   PENDING_DECLINED_UNADDRESSED). */
+   PENDING_DECLINED_UNADDRESSED). The `replay-unobserved` row is the zone's refusal of a solving instance's
+   re-execution of an observed-world act the person's own instance ended without performing. */
 #define PEND_DECLINE_RULES(X) \
     X(DESTINATION, 1, "destination", reply_declined_destination) \
     X(ACTOR, 1, "actor", reply_declined_actor) \
@@ -169,7 +170,8 @@ void pending_index_declined(JSValueConst rec, int rule);
     X(AWAITED_UNKEPT, 0, "awaited-unkept", reply_declined_awaited_unkept) \
     X(UNADDRESSED, 0, "unaddressed", reply_declined_unaddressed) \
     X(UNMETHODED, 0, "unmethoded", reply_declined_unmethoded) \
-    X(UNREFERRED, 0, "unreferred", reply_declined_unreferred)
+    X(UNREFERRED, 0, "unreferred", reply_declined_unreferred) \
+    X(REPLAY_UNOBSERVED, 0, "replay-unobserved", reply_declined_replay_unobserved)
 #define PEND_DECLINE_ENUM_(id, is_signal, token, metric) PEND_DECLINE_##id,
 enum { PEND_DECLINE_RULES(PEND_DECLINE_ENUM_) PEND_DECLINE_RULE_N };
 /* The rule `reason` names, or -1 for a reason of no rule above. Reads only the reason's bytes. */

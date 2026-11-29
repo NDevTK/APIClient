@@ -293,7 +293,7 @@ pub fn answer(
     };
     if let Some(record) = op.strip_prefix("xhr.send\t") {
         let x = XhrSend::parse(record).map_err(|e| EngineFailure(format!("{e}: {op:?}")))?;
-        return answer_xhr_send(net, zone, seated, req, x);
+        return answer_xhr_send(net, zone, seated, req, x, reg.replays(at));
     }
     let Some(args) = op.strip_prefix("document.fetch\t") else {
         apiclient_check::dfail!(&format!(
@@ -345,6 +345,7 @@ pub fn answer(
             unsafe_request: false,
             use_cors_preflight: false,
             client: Some(doc.clone()),
+            replays: reg.replays(at),
         },
         top_level,
     );
@@ -475,6 +476,7 @@ fn answer_xhr_send(
     seated: &Seated,
     req: u32,
     x: XhrSend,
+    replays: bool,
 ) -> Result<Asked, EngineFailure> {
     if let Some(h) = x
         .content
@@ -528,6 +530,7 @@ fn answer_xhr_send(
             unsafe_request: true,
             use_cors_preflight: x.use_cors_preflight,
             client: Some(doc.clone()),
+            replays,
         },
         Some(seated.top_level_site.clone()),
     );

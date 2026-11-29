@@ -50,7 +50,6 @@ pub fn observed_record(name: &str, url: &str) -> Result<DocumentRecord, String> 
 /// The seed's document: its record, the response's header list and header block (`name: value` lines) and its
 /// bytes.
 pub struct SeedDocument {
-    pub name: String,
     pub url: String,
     pub headers: Vec<(Vec<u8>, Vec<u8>)>,
     pub header_block: Vec<u8>,
@@ -58,8 +57,11 @@ pub struct SeedDocument {
     pub record: DocumentRecord,
 }
 
-/// The root document's name, `d1`, the first of the session's document names.
+/// The root document's name, `d1`, the first of the session's document names: the solving instance's.
 const ROOT_NAME: &str = "d1";
+/// The person's own instance's root document's name. Every document name derives from its creator's
+/// (registry.rs's name_parent), so the person's world and its re-execution never share a name.
+pub const PERSON_ROOT_NAME: &str = "p1";
 
 /// The navigation to the address a person typed: a GET whose destination is `document`, mode `navigate`,
 /// credentials `include`, with no initiator; the egress decision's tool arm admits it.
@@ -83,6 +85,7 @@ pub fn seed_request(seed: &str) -> FetchRequest {
         unsafe_request: false,
         use_cors_preflight: false,
         client: None,
+        replays: false,
     }
 }
 
@@ -108,7 +111,6 @@ pub fn seed_document(seed: &str, outcome: Outcome) -> Result<SeedDocument, Strin
     );
     let record = observed_record(ROOT_NAME, &url)?;
     Ok(SeedDocument {
-        name: ROOT_NAME.to_owned(),
         url,
         headers: r
             .headers
@@ -266,6 +268,7 @@ pub fn pay_line(
             unsafe_request: p.destination.is_empty() && mode != Mode::Websocket,
             use_cors_preflight: false,
             client: Some(doc.clone()),
+            replays: reg.replays(at),
         },
         Some(seated.top_level_site.clone()),
     );

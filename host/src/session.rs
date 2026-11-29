@@ -181,6 +181,7 @@ fn navigation_request(
     referrer_policy: ReferrerPolicy,
     post: &Option<(String, Vec<u8>)>,
     (provenance, driven, pinned): (Reach, Driven, Pinned),
+    replays: bool,
 ) -> FetchRequest {
     let (page_headers, body, body_class, method) = match post {
         None => (Vec::new(), None, Body::None, "GET"),
@@ -214,6 +215,7 @@ fn navigation_request(
         unsafe_request: false,
         use_cors_preflight: false,
         client: Some(client.record.clone()),
+        replays,
     }
 }
 
@@ -362,6 +364,8 @@ fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
 struct Instance {
     id: InstanceId,
     process: EngineProcess,
+    /// The instance runs the person's own world (qjs_set_observed_world): one world, forking nothing.
+    observed: bool,
     url: String,
     /// The instance's origin as a receiving page reads a sender's (HTML §7.1.1: `null` for an opaque one).
     stamp: String,
@@ -663,8 +667,17 @@ impl Session {
         self.view = Some(PageView { show, root: None });
     }
 
-    /// A new engine process of the session's engine; the system refusing to sandbox it ends the host.
-    pub fn spawn(&self) -> EngineProcess {
+    /// A new engine process of the session's engine, running the person's own world (`observed`) or solving;
+    /// the system refusing to sandbox it ends the host.
+    pub fn spawn(&self, observed: bool) -> Result<EngineProcess, EngineFailure> {
+        let mut process = self.spawn_process();
+        if observed {
+            process.qjs_set_observed_world()?;
+        }
+        Ok(process)
+    }
+
+    fn spawn_process(&self) -> EngineProcess {
         match &self.engine {
             EngineBinary::Wasm(compiled) => EngineProcess::spawn(&self.pump, compiled, self.limits)
                 .unwrap_or_else(|r| crate::refused(&r)),
@@ -683,29 +696,35 @@ impl Session {
         (r, learn)
     }
 
-    /// The person's top-level traversable's document, seated in `process`: the registry's first agent cluster.
+    /// A top-level traversable's document, seated in `process`, in a browsing context group of its own: the
+    /// person's own world (`observed`), which the window shows; a solving instance re-executing it (`replays`);
+    /// or a solving instance with no person's world beside it (a document record's run), whose unforced run's
+    /// acts are then the only performance of the page's own.
     pub fn add_root(
         &mut self,
-        mut process: EngineProcess,
+        process: EngineProcess,
         seated: Seated,
         oac: bool,
         reporter: Reporter,
+        (observed, replays): (bool, bool),
     ) -> Result<(), EngineFailure> {
+        debug_assert!(
+            !(observed && replays),
+            "the person's own world was seated as a re-execution of itself"
+        );
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("the engine process ended while it was seated".to_owned())
         })?);
-        // The window shows the first root, the person's own top-level traversable; each world it mints then
-        // yields at its closing edge with that world standing, so its last frame is read before it goes.
         if let Some(v) = &mut self.view
             && v.root.is_none()
+            && observed
         {
             v.root = Some(id);
-            process.qjs_request_paint_every_world()?;
         }
         let url = Url::parse(&seated.record.url)
             .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
         // HTML §7.3.1.2's create a fresh top-level traversable: a null opener, so a new browsing context group.
-        let group = self.reg.new_group();
+        let group = self.reg.new_group(replays);
         let cluster = self.reg.agent_cluster_key(group, &url, oac);
         self.reg
             .add_instance(id, group, cluster, seated.record.origin.clone());
@@ -718,6 +737,7 @@ impl Session {
         self.instances.push(Instance {
             id,
             process,
+            observed,
             url: seated.record.url.clone(),
             reporter,
             stamp,
@@ -752,6 +772,18 @@ impl Session {
                     })?;
                     out.insert(peer, i);
                 }
+            }
+            // A re-execution waits for the act the person's instance performs; once no instance of the person's
+            // world runs, every act still awaited is one it never performed.
+            if self.zone.awaits_observed()
+                && !self
+                    .instances
+                    .iter()
+                    .any(|x| x.state != State::Done && x.observed)
+            {
+                self.zone.decline_unobserved_replays(&mut self.net);
+                self.settle()?;
+                continue;
             }
             if out.is_empty() && !self.owes() {
                 return Ok(());
@@ -866,22 +898,38 @@ impl Session {
         debug_assert!(was, "an answer clears a line the instance was owed");
     }
 
-    /// The seed's document seated in a new engine process as the person's top-level traversable's document: HTML §7.4.2.2
-    /// Beginning navigation of a typed address (no initiator, user-activated), the reply seated at its response
-    /// URL, its agent's cookie store holding the zone's document-visible view for that URL (main.c's
-    /// qjs_receive_cookies). A top-level document a person names has the facts engine/top_level_facts.mjs states
-    /// for one: nothing inherited, no parent, opener or container, the empty creation sandboxing flag set, no
-    /// peer reference, and the arrival `observed,undriven,unpinned`. The seed's own load failing ends the session
-    /// with no result, since there is no document.
+    /// The seed's document seated twice, from the one reply: in the person's own instance, which runs the observed
+    /// world and is what the window shows, and in a solving instance, which re-executes it (CLAUDE.md: "The world
+    /// the person sees is served apart from solving, by its own instance"). HTML §7.4.2.2 Beginning navigation of
+    /// a typed address (no initiator, user-activated), the reply seated at its response URL, each agent's cookie
+    /// store holding the zone's document-visible view for that URL (main.c's qjs_receive_cookies). A top-level
+    /// document a person names has the facts engine/top_level_facts.mjs states for one: nothing inherited, no
+    /// parent, opener or container, the empty creation sandboxing flag set, no peer reference, and the arrival
+    /// `observed,undriven,unpinned`. The seed's own load failing ends the session with no result, since there is
+    /// no document.
     fn seat_seed(&mut self, seed: &str, outcome: Outcome) -> Result<(), EngineFailure> {
         let doc = pay::seed_document(seed, outcome).unwrap_or_else(|why| {
             eprintln!("[host] the session ended: {why}");
             std::process::exit(1);
         });
-        let mut process = self.spawn();
+        let person = pay::observed_record(pay::PERSON_ROOT_NAME, &doc.url)
+            .expect("the zone's response URL is a URL");
+        self.seat_root(&doc, person, false)?;
+        self.seat_root(&doc, doc.record.clone(), true)
+    }
+
+    /// `doc` seated under `record` as a new top-level traversable's document, in the person's own instance or
+    /// in a solving one (`replays`).
+    fn seat_root(
+        &mut self,
+        doc: &pay::SeedDocument,
+        record: DocumentRecord,
+        replays: bool,
+    ) -> Result<(), EngineFailure> {
+        let mut process = self.spawn(!replays)?;
         let facts = top_level_facts(
             doc.url.as_bytes(),
-            doc.name.as_bytes(),
+            record.name.as_bytes(),
             &doc.header_block,
             b"N",
             b"none",
@@ -905,11 +953,11 @@ impl Session {
             top_level_site: site_of_url(
                 &Url::parse(&doc.url).expect("the zone's response URL is a URL"),
             ),
-            record: doc.record,
+            record,
             sandbox: 0,
             navigable: Navigable::TopLevel(None),
         };
-        self.add_root(process, seated, oac, reporter)
+        self.add_root(process, seated, oac, reporter, (!replays, replays))
     }
 
     /// `f`'s failure, naming instance `i`.
@@ -995,20 +1043,24 @@ impl Session {
         if let Some(v) = &mut self.view
             && v.root == Some(at)
         {
-            // The frame the standing world last painted, shown when it is a whole picture of a world no
-            // forced arm reached. Named residual. Not covered: the person's world is served by the solving
-            // instance, so a frame reaches the window when the scheduler next stands that world, and the
-            // world shown is whichever unforced member stands, not one named. Next diff builds the observed
-            // world named by the engine (the oldest observed-class member) and painted by name. How its
-            // absence would show: a page whose own run animates updating in the window only as often as the
-            // solving schedule happens to stand its flow.
+            // The person's own instance runs one world and forks nothing, so its picture is never of a forced
+            // path. Named residual. Not covered: frames paced by the window's redraw requests at HTML §8.1.7.3's
+            // update the rendering, with damage; a picture is read after every step. Next diff builds the
+            // window's frame request carried to the engine's rendering opportunity. How its absence would show:
+            // a whole-window repaint per step while nothing on the page changed.
             let p = self.instances[i].process.qjs_paint()?;
-            if p.framed && p.complete && p.grade != Grade::Forced {
+            refuse_unless(
+                p.grade != Grade::Forced,
+                "the person's own instance painted a forced world".to_owned(),
+            )?;
+            if p.framed && p.complete {
                 (v.show)(p);
             }
         }
         let me = &mut self.instances[i];
-        absorb(&mut self.store, me)?;
+        if !me.observed {
+            absorb(&mut self.store, me)?;
+        }
         // A real page's frontier rarely drains, so the surface is printed as it grows, every 750 ms: an output
         // cadence, which orders nothing the scheduler runs.
         if me.last_partial.elapsed() >= Duration::from_millis(750) {
@@ -1552,7 +1604,10 @@ impl Session {
         // record does not carry. Next diff: the container's destination on navigable_notice.h's create record.
         // Its absence shows as `Sec-Fetch-Dest: iframe` on a <frame>'s cross-origin load.
         let marks = (c.provenance, c.driven, c.pinned);
-        let request = navigation_request(&c.address, "iframe", &creator, policy, &c.post, marks);
+        let replays = self.reg.replays(at);
+        let request = navigation_request(
+            &c.address, "iframe", &creator, policy, &c.post, marks, replays,
+        );
         let id = self
             .zone
             .begin(&mut self.net, request, Some(creator.top_level_site.clone()));
@@ -1612,7 +1667,7 @@ impl Session {
             return Ok(());
         };
         let group = if c.group == "new" {
-            self.reg.new_group()
+            self.reg.new_group(self.reg.replays(at))
         } else {
             self.reg
                 .group(at)
@@ -1621,7 +1676,10 @@ impl Session {
         let policy = ReferrerPolicy::named(&c.referrer_policy)
             .unwrap_or(ReferrerPolicy::StrictOriginWhenCrossOrigin);
         let marks = (c.provenance, c.driven, c.pinned);
-        let request = navigation_request(&c.address, "document", creator, policy, &c.post, marks);
+        let replays = self.reg.replays(at);
+        let request = navigation_request(
+            &c.address, "document", creator, policy, &c.post, marks, replays,
+        );
         // A top-level traversable's partition is its destination's own site.
         let id = self.zone.begin(&mut self.net, request, None);
         self.loading.insert(c.child.clone(), Vec::new());
@@ -1748,7 +1806,7 @@ impl Session {
             },
         );
         let group = if p.swap {
-            self.reg.new_group()
+            self.reg.new_group(self.reg.replays(at))
         } else {
             self.reg
                 .group(at)
@@ -1785,6 +1843,7 @@ impl Session {
                 ReferrerPolicy::StrictOriginWhenCrossOrigin,
                 &p.post,
                 (p.provenance, p.driven, p.pinned),
+                self.reg.replays(at),
             );
             let id = self.zone.begin(&mut self.net, request, None);
             self.waiting.insert(id, Then::TopLevel(Box::new(t)));
@@ -2107,7 +2166,9 @@ impl Session {
             );
             return Ok(());
         }
-        let mut process = self.spawn();
+        // A document joins the world its creator runs: the person's own instances run only it.
+        let observed = self.instances[self.index_of(d.by)].observed;
+        let mut process = self.spawn(observed)?;
         let digest = self.digest.clone();
         let (reporter, known) = self.reporter(&origin);
         learn(&mut process, &known)?;
@@ -2141,6 +2202,7 @@ impl Session {
         self.instances.push(Instance {
             id,
             process,
+            observed,
             url,
             reporter,
             stamp: stamp_of(&origin),
@@ -2153,11 +2215,13 @@ impl Session {
         Ok(())
     }
 
-    /// The root's result document on stdout as `@RESULT <json>`, and its park document (the ';'-joined records
-    /// qjs_begin takes) as `@PARK <records>` where it has one; each peer's on stderr as `[host] @PEERRESULT
-    /// <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets, never merged);
-    /// each instance's last identities folded into the record store, with its partition's size after as
-    /// `[host] @SURFACE <json>`; every instance torn down. Named residual. Not covered: the zone's acceptance of a result document by the
+    /// The solving root's result document on stdout as `@RESULT <json>`, and its park document (the ';'-joined
+    /// records qjs_begin takes) as `@PARK <records>` where it has one; each solving peer's on stderr as `[host]
+    /// @PEERRESULT <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets,
+    /// never merged), and each instance of the person's world's as `[host] @OBSERVEDRESULT <head> <json>`; each
+    /// solving instance's last identities folded into the record store, with its partition's size after as
+    /// `[host] @SURFACE <json>`; every instance torn down. Named residual. Not covered: the zone's acceptance of a
+    /// result document by the
     /// census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
     /// engine wrote it. Next diff: the row sets generated into the host and asserted here. Its absence shows as
     /// a census row the engine stopped writing read by testing/census as a zero.
@@ -2174,12 +2238,14 @@ impl Session {
         let mut first = true;
         let mut store = self.store;
         for mut x in self.instances {
-            absorb(&mut store, &mut x)?;
-            eprintln!(
-                "[host] @SURFACE {}",
-                serde_json::json!({"instance": x.id.0, "partition": x.reporter.partition(),
-                                   "identities": store.partition_size(x.reporter.partition())})
-            );
+            if !x.observed {
+                absorb(&mut store, &mut x)?;
+                eprintln!(
+                    "[host] @SURFACE {}",
+                    serde_json::json!({"instance": x.id.0, "partition": x.reporter.partition(),
+                                       "identities": store.partition_size(x.reporter.partition())})
+                );
+            }
             let doc = x.process.qjs_result_document()?;
             fold_gaps(&mut store, &mut x, &doc)?;
             let mut park = Vec::new();
@@ -2190,11 +2256,19 @@ impl Session {
                 }
                 park.extend_from_slice(&page);
             }
-            if first {
+            let head = serde_json::json!({"instance": x.id.0, "url": x.url, "origin": x.stamp,
+                                          "ended": format!("{:?}", x.state)});
+            if x.observed {
+                // The person's own world: what it observed is passive discovery, shown beside the solver's
+                // surface and never merged into it; it parks no frontier.
+                eprintln!(
+                    "[host] @OBSERVEDRESULT {head} {}",
+                    String::from_utf8_lossy(&doc)
+                );
+            } else if first {
+                first = false;
                 put_result(&doc, &park);
             } else {
-                let head = serde_json::json!({"instance": x.id.0, "url": x.url, "origin": x.stamp,
-                                              "ended": format!("{:?}", x.state)});
                 eprintln!(
                     "[host] @PEERRESULT {head} {}",
                     String::from_utf8_lossy(&doc)
@@ -2203,7 +2277,6 @@ impl Session {
                     eprintln!("[host] @PEERPARK {head} {}", String::from_utf8_lossy(&park));
                 }
             }
-            first = false;
             x.process.qjs_teardown()?;
         }
         Ok(())
@@ -2245,9 +2318,14 @@ fn fold_gaps(store: &mut RecordStore, x: &mut Instance, doc: &[u8]) -> Result<()
     Ok(())
 }
 
-/// What instance `x` filed since its last take folded into `store` through its account, each refused
-/// line as `[host] @SURFACEREFUSED <json>`.
+/// What solving instance `x` filed since its last take folded into `store` through its account, each refused
+/// line as `[host] @SURFACEREFUSED <json>`. The person's own world is passive discovery, never the solver's
+/// surface, so it is never absorbed.
 fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure> {
+    debug_assert!(
+        !x.observed,
+        "the person's own world was folded into the solver's surface"
+    );
     for page in x.process.qjs_novelty_taken()? {
         let text = String::from_utf8(page)
             .map_err(|_| EngineFailure("the engine's identity take is not UTF-8".to_owned()))?;
