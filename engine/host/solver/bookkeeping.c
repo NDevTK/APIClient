@@ -7,7 +7,8 @@
 typedef struct { long calls, units, units_max; int64_t ns; } BookRow;
 static BookRow g_book[BOOK_SITES];
 static const char *const g_book_name[BOOK_SITES] = {
-    "decRead", "decScan", "decHistory", "consEach", "witness", "actList", "cowInstall", "domInstall",
+    "decRead", "decScan", "decHistory", "consEach", "consWitnessed", "witness", "actList", "cowInstall",
+    "domInstall", "cowWait", "decDigest",
 };
 
 /* This thread's CPU clock in nanoseconds; on emscripten every clock answers the wall clock (solver/quantum.c). */

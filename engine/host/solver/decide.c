@@ -1374,20 +1374,26 @@ static uint64_t dec_digest(const DecSeg *seg, const signed char *e, const uint32
     uint64_t h = 14695981039346656037ULL;
     int depth = 0, d;
     const DecSeg **chain;
+    BookSpan span;
 
+    BOOK_BEGIN(&span, BOOK_DEC_DIGEST);
     for (const DecSeg *s = seg; s; s = s->base) depth++;
     chain = malloc((size_t)(depth ? depth : 1) * sizeof *chain);
     CHECK(chain != NULL, "decide: OOM walking a decision chain for its digest");
     d = depth;
     for (const DecSeg *s = seg; s; s = s->base) chain[--d] = s;
-    for (d = 0; d < depth; d++)
+    for (d = 0; d < depth; d++) {
         for (int i = 0; i < chain[d]->n; i++)
             h = dec_fold(dec_fold(dec_fold(h, (uint64_t)(uint8_t)chain[d]->e[i]), chain[d]->k[i]), chain[d]->r[i]);
+        BOOK_UNITS(&span, chain[d]->n);
+    }
     free(chain);
     for (int i = 0; i < n; i++) h = dec_fold(dec_fold(dec_fold(h, (uint64_t)(uint8_t)e[i]), k[i]), r[i]);
     h = dec_fold(dec_fold(dec_fold(h, (uint64_t)c), mint_h), (uint64_t)mints);
     for (int i = 0; i < owed_n; i++) h = dec_fold(h, (uint64_t)owed[i]);
     for (int i = 0; i < met_n; i++) h = dec_fold(h, (uint64_t)met[i]);
+    BOOK_UNITS(&span, n + owed_n + met_n);
+    BOOK_END(&span);
     return h;
 }
 uint64_t decide_blob_digest(const void *blob) {

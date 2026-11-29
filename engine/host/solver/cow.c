@@ -488,9 +488,16 @@ static void cow_seg_loosed(CowSeg *x) {
         if (!next) break;
         n = next;
     }
-    for (CowSeg *s = x->base; s; s = s->base) {
-        DCHECK(s->wsub >= total, "a segment counts fewer waiters above it than one of the segments it bases holds");
-        s->wsub -= total;
+    {
+        BookSpan span;
+
+        BOOK_BEGIN(&span, BOOK_COW_WAIT);
+        for (CowSeg *s = x->base; s; s = s->base) {
+            DCHECK(s->wsub >= total, "a segment counts fewer waiters above it than one of the segments it bases holds");
+            s->wsub -= total;
+            BOOK_UNITS(&span, 1);
+        }
+        BOOK_END(&span);
     }
 }
 
@@ -504,7 +511,13 @@ void cow_chain_wait(const CowDelta *d, CowWait *w) {
     if (!d->base) return;
     if (w->next) w->next->prev = w;
     d->base->waiters = w;
-    for (CowSeg *s = d->base; s; s = s->base) s->wsub++;
+    {
+        BookSpan span;
+
+        BOOK_BEGIN(&span, BOOK_COW_WAIT);
+        for (CowSeg *s = d->base; s; s = s->base) { s->wsub++; BOOK_UNITS(&span, 1); }
+        BOOK_END(&span);
+    }
 }
 
 void cow_chain_unwait(CowWait *w) {
@@ -513,9 +526,16 @@ void cow_chain_unwait(CowWait *w) {
     if (!w->at) return;
     if (w->prev) w->prev->next = w->next; else w->at->waiters = w->next;
     if (w->next) w->next->prev = w->prev;
-    for (CowSeg *s = w->at; s; s = s->base) {
-        DCHECK(s->wsub > 0, "a waiter was unfiled from a chain that counts none");
-        s->wsub--;
+    {
+        BookSpan span;
+
+        BOOK_BEGIN(&span, BOOK_COW_WAIT);
+        for (CowSeg *s = w->at; s; s = s->base) {
+            DCHECK(s->wsub > 0, "a waiter was unfiled from a chain that counts none");
+            s->wsub--;
+            BOOK_UNITS(&span, 1);
+        }
+        BOOK_END(&span);
     }
     w->next = w->prev = NULL; w->at = NULL;
 }

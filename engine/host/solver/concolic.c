@@ -3234,7 +3234,7 @@ static void cons_each_witnessed(ConsVisit visit, void *ud) {
     const ConsSeg *s;
     BookSpan span;
 
-    BOOK_BEGIN(&span, BOOK_CONS_EACH);
+    BOOK_BEGIN(&span, BOOK_CONS_WIT);
     BOOK_UNITS(&span, g_pins_n);
     for (int i = 0; i < g_pins_n; i++)
         if (g_pins[i].val || g_pins[i].adec) cons_each_entry(g_pins, i, g_pins_hash, g_pins_hash_cap, visit, ud);
