@@ -1719,6 +1719,8 @@ static void sj_take_unknown(JSContext *ctx, JSJsonStr *s, JSValue *pv)
         s->unknown = js_dup(*pv);
     if (JS_IsUndefined(ex))
         s->exampleless = 1;
+    if (pv != &s->space && s->sp == 1)
+        s->root_open = 1;
     JS_FreeValue(ctx, *pv);
     *pv = ex;
 }
@@ -1730,6 +1732,7 @@ static void sj_take_unknown(JSContext *ctx, JSJsonStr *s, JSValue *pv)
 static JSValue sj_finish(JSContext *ctx, JSJsonStr *s, JSValue text)
 {
     JSValue c;
+    const int wrote = !JS_IsUndefined(text);   /* the root's settled value wrote a text */
 
     if (JS_IsUndefined(s->unknown))
         return text;
@@ -1741,6 +1744,9 @@ static JSValue sj_finish(JSContext *ctx, JSJsonStr *s, JSValue text)
     DCHECK(!JS_IsUninitialized(c),
            "the concolic derivation declined an operand this machine had already recognised as unknown "
            "external input — the value semantics were installed without the builtin-derivation hook");
+    /* A concrete root fixes the completion's type: unknown members change the text, not whether there is one. */
+    if (!s->root_open && g_concolic.is(c) && g_concolic.lang_types(c) == JS_LANG_TYPE_ALL)
+        g_concolic.type_fix(ctx, c, wrote ? JS_LANG_TYPE_STRING : JS_LANG_TYPE_UNDEFINED);
     JS_FreeValue(ctx, s->unknown);
     s->unknown = JS_UNDEFINED;
     return c;
