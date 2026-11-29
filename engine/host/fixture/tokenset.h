@@ -18,7 +18,7 @@ static const char HTML_TOKENSET[] =
     /* Date.now()'s first digit is 1 from 2001 until 2286. */
     "  a.className = '1';"
     "  b.className = 'z';"
-    "  fetch('/api/tokenset?v=' + (a.classList.contains(t) ? 'A' : 'a') + (b.classList.contains(t) ? 'B' : 'b'));"
+    "  fetch('/api/tsetq?v=' + (a.classList.contains(t) ? 'A' : 'a') + (b.classList.contains(t) ? 'B' : 'b'));"
     "})();"
     "</script>"
     TF_CANVAS_INK
