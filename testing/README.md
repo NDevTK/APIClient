@@ -6,6 +6,22 @@ started and left running — not a batch scorer.
 
 No harness code lives inside `extension/` — the extension runs unchanged.
 
+## The native host on a real seed
+
+The shipped host's run of a seed address is the native host over the WASM engine. `node engine/build.mjs
+native-host` builds `engine/host/out/apiclient-host` and `apiclient-net-process` beside it:
+
+```
+engine/host/out/apiclient-host --engine extension/lib/qjs/qjs.wasm --store <object store> \
+  --net-process engine/host/out/apiclient-net-process --ca-bundle /etc/ssl/certs/ca-certificates.crt \
+  --seed https://example.com/
+```
+
+`--engine-native <qjs-native program>` in place of `--engine` and `--store` is the development vehicle: the
+native engine build (`node engine/build.mjs native`, `engine/host/out/qjs-native-none`) runs as the engine
+process, unsandboxed, under the same zone. Its run's first record is `@DEVENGINE`, and `@PROCESS` names the
+engine's pid, so `gdb -p <pid>` attaches to it. No reading of such a run is a reading of the shipped engine.
+
 ## What this file used to say, and why that mattered
 
 Every section below replaced prose describing a program that was deleted long ago: a batch
