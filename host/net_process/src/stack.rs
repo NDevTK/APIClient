@@ -381,10 +381,15 @@ impl Partition {
                 line.extend_from_slice(&h.value);
             }
             lines.push(CString::new(line).expect("a token and a header value hold no NUL"));
-            if !order.is_empty() {
-                order.push(b',');
+            // curl-impersonate's order names each field once (it refuses a repeated name), and places every
+            // field of that name, in list order, at its first position.
+            let lower = h.name.to_ascii_lowercase();
+            if !order.split(|&b| b == b',').any(|n| n == lower.as_slice()) {
+                if !order.is_empty() {
+                    order.push(b',');
+                }
+                order.extend(lower);
             }
-            order.extend(h.name.iter().map(u8::to_ascii_lowercase));
         }
         // What curl would add of its own to a request the zone composed without it.
         for default in ["Accept", "Accept-Encoding", "Content-Type", "Expect"] {

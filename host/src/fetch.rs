@@ -802,13 +802,20 @@ impl ZoneFetch {
                     }
                 }
             }
+            // Fetch §4.6 HTTP-network-or-cache fetch: `Content-Length` is the body's length, or `0` for a null
+            // body when the method is `POST` or `PUT`.
+            let body_length = match &body {
+                Some(b) => Some(b.len()),
+                None if method == "POST" || method == "PUT" => Some(0),
+                None => None,
+            };
             let composition = |validators: &[(Vec<u8>, Vec<u8>)]| {
                 compose(&Composition {
                     url: current.as_str(),
                     destination: r.destination,
                     navigation,
                     page_headers: &pairs,
-                    body_length: body.as_ref().map(Vec::len),
+                    body_length,
                     origin: origin_header.as_deref(),
                     fetch_metadata: &fetch_metadata,
                     referer: referer.as_deref(),
