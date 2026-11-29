@@ -5100,6 +5100,15 @@ int flow_deliver_pending(const Flow *f) {
     return engine_queue_len(f->deliver_q, "delivery queue");
 }
 
+/* Element `i` of a queue or record this file owns (a flow's job, delivery and world queues and their entries),
+   written by [[DefineOwnProperty]] (ECMA-262 §7.3.6 CreateDataPropertyOrThrow): each is an Array of the page's
+   realm, and a [[Set]] at or past its end consults %Array.prototype%, where a page may put a setter. The define
+   is captured for the delta as a [[Set]] is. Takes `v`. */
+static void flow_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "flow: OOM writing a queue");
+}
+
 /* The unmade-delivery FIFO (flow.h has the shape, and why all three mutators live beside the field). An entry is an
    immutable three-element [record, senderOrigin, due] Array, so append, take-from-the-front and fork are the whole
    of it. */
@@ -5116,15 +5125,15 @@ void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *
                               "sent and this document never received, which the page cannot tell from having "
                               "registered no handler");
     cow_engine_write_begin();
-    JS_SetPropertyUint32(ctx, e, 0, JS_NewString(ctx, record));
-    JS_SetPropertyUint32(ctx, e, 1, JS_NewString(ctx, sender_origin));
-    JS_SetPropertyUint32(ctx, e, 2, JS_NewInt64(ctx, due));
+    flow_list_put(ctx, e, 0, JS_NewString(ctx, record));
+    flow_list_put(ctx, e, 1, JS_NewString(ctx, sender_origin));
+    flow_list_put(ctx, e, 2, JS_NewInt64(ctx, due));
     if (!JS_IsObject(f->deliver_q)) {
         JS_FreeValue(ctx, f->deliver_q);
         f->deliver_q = JS_NewArray(ctx);
         CHECK(!JS_IsException(f->deliver_q), "flow: OOM allocating a flow's delivery queue");
     }
-    JS_SetPropertyUint32(ctx, f->deliver_q, (uint32_t)at, e);
+    flow_list_put(ctx, f->deliver_q, (uint32_t)at, e);
     cow_engine_write_end();
 }
 
@@ -5141,7 +5150,7 @@ JSValue flow_deliver_take(JSContext *ctx, Flow *f) {
     e = flow_deliver_entry(f, 0);
     cow_engine_write_begin();
     for (i = 1; i < n; i++)
-        JS_SetPropertyUint32(ctx, f->deliver_q, (uint32_t)(i - 1),
+        flow_list_put(ctx, f->deliver_q, (uint32_t)(i - 1),
                              JS_GetPropertyUint32(ctx, f->deliver_q, (uint32_t)i));
     flow_queue_shrink(ctx, &f->deliver_q, n - 1);
     cow_engine_write_end();
@@ -5188,7 +5197,7 @@ JSValue flow_deliver_fork(JSContext *ctx, const Flow *parent) {
                                 "the peer's message never reached");
     cow_engine_write_begin();
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, (uint32_t)i, JS_GetPropertyUint32(ctx, parent->deliver_q, (uint32_t)i));
+        flow_list_put(ctx, out, (uint32_t)i, JS_GetPropertyUint32(ctx, parent->deliver_q, (uint32_t)i));
     cow_engine_write_end();
     return out;
 }
@@ -5319,15 +5328,15 @@ void flow_world_commit_push_at(JSContext *ctx, Flow *f, const char *vector, int 
     CHECK(!JS_IsException(e), "flow: OOM recording which sending timeline a receiving flow is in — without it "
                               "this timeline would go on to accept a message from the arm it did not take");
     cow_engine_write_begin();
-    JS_SetPropertyUint32(ctx, e, 0, JS_NewString(ctx, vector));
-    JS_SetPropertyUint32(ctx, e, 1, JS_NewInt32(ctx, taken));
-    JS_SetPropertyUint32(ctx, e, 2, JS_NewInt32(ctx, (int)arm));
+    flow_list_put(ctx, e, 0, JS_NewString(ctx, vector));
+    flow_list_put(ctx, e, 1, JS_NewInt32(ctx, taken));
+    flow_list_put(ctx, e, 2, JS_NewInt32(ctx, (int)arm));
     if (!JS_IsObject(f->deliver_world_q)) {
         JS_FreeValue(ctx, f->deliver_world_q);
         f->deliver_world_q = JS_NewArray(ctx);
         CHECK(!JS_IsException(f->deliver_world_q), "flow: OOM allocating a flow's delivery-world record");
     }
-    JS_SetPropertyUint32(ctx, f->deliver_world_q, (uint32_t)flow_world_commits(f), e);
+    flow_list_put(ctx, f->deliver_world_q, (uint32_t)flow_world_commits(f), e);
     cow_engine_write_end();
     /* And the ledger's own count, raised on the line that performs the append. This is the only site that appends
        (the fork shares its parent's entries and states nothing), so a row on a flow that was never counted here is
@@ -5349,7 +5358,7 @@ JSValue flow_world_commit_fork(JSContext *ctx, const Flow *parent) {
                                 "is a receiver that has forgotten which of its sender's arms it took");
     cow_engine_write_begin();
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, (uint32_t)i,
+        flow_list_put(ctx, out, (uint32_t)i,
                              JS_GetPropertyUint32(ctx, parent->deliver_world_q, (uint32_t)i));
     cow_engine_write_end();
     return out;
@@ -5596,17 +5605,17 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
           "flow: OOM allocating a queued job — a dropped reaction corrupts async exploration, and it is "
           "invisible from outside: it looks exactly like a page that registered no handler");
     cow_engine_write_begin();
-    JS_SetPropertyUint32(ctx, e, JOB_FN, JS_NewInt32(ctx, job_fn_id(fn)));
-    JS_SetPropertyUint32(ctx, e, JOB_TASK, JS_NewInt32(ctx, task ? 1 : 0));
-    JS_SetPropertyUint32(ctx, e, JOB_EXTERNAL, JS_DupValue(ctx, g_job_external));
+    flow_list_put(ctx, e, JOB_FN, JS_NewInt32(ctx, job_fn_id(fn)));
+    flow_list_put(ctx, e, JOB_TASK, JS_NewInt32(ctx, task ? 1 : 0));
+    flow_list_put(ctx, e, JOB_EXTERNAL, JS_DupValue(ctx, g_job_external));
     /* The key HTML §7.5.10 "Destroying documents" step 5 compares, held as a reference (flow.h). JS_GetGlobalObject
        is the realm's identity as a JS value, so a destroyed document's jobs are found by comparing two objects,
        neither of which can be freed underneath the comparison. */
-    JS_SetPropertyUint32(ctx, e, JOB_GLOBAL, JS_GetGlobalObject(ctx));
+    flow_list_put(ctx, e, JOB_GLOBAL, JS_GetGlobalObject(ctx));
     /* The name the runtime issued (flow.h's handle bullet says why it is a JS number). JS_NewInt64 keeps the
        small-integer tag for the first 2^31 handles and widens to a float64 past it; both are exact below 2^53,
        which js_task_handle_new asserts is the whole range. */
-    JS_SetPropertyUint32(ctx, e, JOB_HANDLE, JS_NewInt64(ctx, (int64_t)handle));
+    flow_list_put(ctx, e, JOB_HANDLE, JS_NewInt64(ctx, (int64_t)handle));
     /* And when it arrived, on the clock the program sequence is named by (g_work_seq). This makes HTML §8.1.7.1
        "Definitions"' one-source-one-queue rule answerable for a flow whose work is split across two carriers: the
        sequence's rows carry the same clock in `dyn_id`, so flow_step compares two work items by when they were
@@ -5614,9 +5623,9 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
        the runtime, whose own queues and baseline list issue callbacks this file never sees, while a stamp orders this
        flow's `jobs` against its `dyn`, the host's alone. The baseline handover therefore stamps a task when a flow
        adopts it, since nothing orders it against a row before it has a flow. */
-    JS_SetPropertyUint32(ctx, e, JOB_SEQ, JS_NewInt64(ctx, (int64_t)(seq ? seq : flow_work_seq_next())));
+    flow_list_put(ctx, e, JOB_SEQ, JS_NewInt64(ctx, (int64_t)(seq ? seq : flow_work_seq_next())));
     for (i = 0; i < argc; i++)
-        JS_SetPropertyUint32(ctx, e, (uint32_t)(JOB_HDR + i), JS_DupValue(ctx, argv[i]));
+        flow_list_put(ctx, e, (uint32_t)(JOB_HDR + i), JS_DupValue(ctx, argv[i]));
     at = job_queue_len(*q);
     if (!JS_IsObject(*q)) {
         JS_FreeValue(ctx, *q);
@@ -5629,12 +5638,12 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
         JSValue prev = job_entry(*q, at - 1);
         int later = job_field_u64(prev, JOB_SEQ, "a task placed by arrival") > seq;
 
-        if (later) JS_SetPropertyUint32(ctx, *q, (uint32_t)at, JS_DupValue(ctx, prev));
+        if (later) flow_list_put(ctx, *q, (uint32_t)at, JS_DupValue(ctx, prev));
         JS_FreeValue(ctx, prev);
         if (!later) break;
         at--;
     }
-    JS_SetPropertyUint32(ctx, *q, (uint32_t)at, e);
+    flow_list_put(ctx, *q, (uint32_t)at, e);
     cow_engine_write_end();
 }
 
@@ -5743,7 +5752,7 @@ JSValue flow_job_take(JSContext *ctx, Flow *f) {
     e = job_entry(*q, pick);
     cow_engine_write_begin();
     for (i = pick + 1; i < n; i++)
-        JS_SetPropertyUint32(ctx, *q, (uint32_t)(i - 1), JS_GetPropertyUint32(ctx, *q, (uint32_t)i));
+        flow_list_put(ctx, *q, (uint32_t)(i - 1), JS_GetPropertyUint32(ctx, *q, (uint32_t)i));
     flow_queue_shrink(ctx, q, n - 1);
     cow_engine_write_end();
     return e;
@@ -5814,7 +5823,7 @@ int flow_job_drop_realm(JSContext *ctx, Flow *f, JSContext *realm) {
         if (mine && job_is_external(e))
             engine_routed_task_end(ROUTED_TASK_TARGET_GONE);
         if (mine) { JS_FreeValue(ctx, e); continue; }
-        JS_SetPropertyUint32(ctx, *q, (uint32_t)keep++, e);
+        flow_list_put(ctx, *q, (uint32_t)keep++, e);
     }
     flow_queue_shrink(ctx, q, keep);
     cow_engine_write_end();
@@ -5861,7 +5870,7 @@ int flow_job_remove(Flow *f, JSTaskHandle handle) {
                 JS_FreeValue(ctx, e);
                 continue;
             }
-            JS_SetPropertyUint32(ctx, *q, (uint32_t)keep++, e);
+            flow_list_put(ctx, *q, (uint32_t)keep++, e);
         }
         flow_queue_shrink(ctx, q, keep);
         cow_engine_write_end();
@@ -5892,7 +5901,7 @@ void flow_job_fork(JSContext *ctx, Flow *sib, const Flow *parent) {
                                     "reactions never run, which the WFQ is forbidden to do to a work item");
         cow_engine_write_begin();
         for (i = 0; i < n; i++)
-            JS_SetPropertyUint32(ctx, out, (uint32_t)i, JS_GetPropertyUint32(ctx, pq, (uint32_t)i));
+            flow_list_put(ctx, out, (uint32_t)i, JS_GetPropertyUint32(ctx, pq, (uint32_t)i));
         cow_engine_write_end();
         sib->agents[a].jobs = out;
     }
@@ -5914,7 +5923,7 @@ JSValue flow_jobs_parked(JSContext *ctx, const Flow *f) {
         JSValue e = job_entry(q, i);
 
         if (job_is_external(e)) JS_FreeValue(ctx, e);
-        else JS_SetPropertyUint32(ctx, out, (uint32_t)keep++, e);
+        else flow_list_put(ctx, out, (uint32_t)keep++, e);
     }
     if (keep) return out;
     JS_FreeValue(ctx, out);
@@ -5999,17 +6008,17 @@ int flow_job_retract_external(JSContext *ctx, Flow *f) {
             JSValue e = job_entry(*jq, i);
 
             if (job_is_external(e)) {
-                JS_SetPropertyUint32(ctx, q, (uint32_t)back++, JS_GetPropertyUint32(ctx, e, JOB_EXTERNAL));
+                flow_list_put(ctx, q, (uint32_t)back++, JS_GetPropertyUint32(ctx, e, JOB_EXTERNAL));
                 engine_routed_task_end(ROUTED_TASK_RETRACTED);
                 JS_FreeValue(ctx, e);
                 continue;
             }
-            JS_SetPropertyUint32(ctx, *jq, (uint32_t)keep++, e);
+            flow_list_put(ctx, *jq, (uint32_t)keep++, e);
         }
         flow_queue_shrink(ctx, jq, keep);
     }
     if (back) {
-        for (i = 0; i < d; i++) JS_SetPropertyUint32(ctx, q, (uint32_t)(back + i), flow_deliver_entry(f, i));
+        for (i = 0; i < d; i++) flow_list_put(ctx, q, (uint32_t)(back + i), flow_deliver_entry(f, i));
         JS_FreeValue(ctx, f->deliver_q);
         f->deliver_q = q;
     } else {
