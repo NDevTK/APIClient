@@ -93775,7 +93775,7 @@ enum { PRF_THENABLE_FULFIL = 0, PRF_THENABLE_ADOPT, PRF_THENABLE_THROWS };
    and then throws reaches step 1.c.i's reject as a no-op and is INDISTINGUISHABLE, to the page, from one that
    merely called resolve. Which capability was called FIRST is the whole of what is observable, and that is a
    three-way partition however many times the callee calls them.
-   OUTCOME 0 IS "RESOLVE WAS CALLED", and it is forced by the same numbering rule as PROTO_LINK_END and as the
+   OUTCOME 0 IS "RESOLVE WAS CALLED", and it is forced by the same numbering rule as PROTO_CHAIN_ENDS and as the
    ask above it, read against these three completions. The driver takes outcome 0 where no forking policy
    answers — the @S candidate re-fire — so 0 must be an arm that lets that run FINISH ITS BUSINESS: outcome 2
    settles nothing, so every reaction registered on this promise and every `await` of it would be left standing

@@ -29,18 +29,16 @@ static bool for_in_is_ordinary(JSContext *ctx, JSObject *p)
 }
 
 /* THE TWO COMPLETIONS OF ONE STEP OF A PROTOTYPE-CHAIN WALK WHOSE ONLY STOPPING TEST IS `is null`, over a
-   link that is unknown external input. It is the SIBLING of PROTO_LINK_END/MATCH/MORE and deliberately not
-   that numbering: those three belong to a walk that ALSO compares each link against an object it is looking
-   for, and a walk carrying no such comparison has no MATCH to number. Declaring three completions where two
-   are feasible is the same defect as declaring two where three are — a machine stating a world its algorithm
-   cannot reach — so each site counts from what the PAGE can observe at ITS ask and never from the arms of a
-   neighbouring algorithm's prose.
-   ZERO ENDS THE WALK, forced rather than chosen and for the identical reason the three-way numbering puts its
-   own END at 0: the driver takes outcome 0 where no forking policy answers, so a numbering whose 0 were MORE
-   would walk an unknown chain for ever in exactly the run that has no scheduler to park it.
+   link that is unknown external input. A walk that compares each link against an object it looks for
+   (§7.3.21 step 6, §20.1.3.3 step 3) asks no per-link question: its whole answer is one fact about the value
+   (JSConcolicHooks.chain_holds). Declaring three completions where two are feasible is the same defect as
+   declaring two where three are — a machine stating a world its algorithm cannot reach — so each site counts
+   from what the PAGE can observe at ITS ask and never from the arms of a neighbouring algorithm's prose.
+   ZERO ENDS THE WALK, forced rather than chosen: the driver takes outcome 0 where no forking policy answers, so
+   a numbering whose 0 were MORE would walk an unknown chain for ever in exactly the run that has no scheduler
+   to park it.
    SHARING A NUMBERING IS NOT SHARING A QUESTION. The constraint key is (operand, operation, completion), so
-   every site still spells an operation string of its own — see PROTO_LINK_END's note for what goes wrong when
-   two walks that ask different things about one link agree on a name. */
+   every site still spells an operation string of its own. */
 #define PROTO_CHAIN_ENDS 0   /* the chain ends at this link: this walk is over */
 #define PROTO_CHAIN_MORE 1   /* there is another link: ask this one for ITS [[GetPrototypeOf]] */
 

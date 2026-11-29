@@ -3323,6 +3323,12 @@ typedef struct JSConcolicHooks {
        is an unknown boolean derived from both operands, whose example is HasProperty over `obj`'s example where
        the flow holds one. JS_UNINITIALIZED when `obj` is not concolic. */
     JSValue (*has_property)(JSContext *ctx, JSValueConst obj, JSValueConst key);
+    /* §7.3.21 OrdinaryHasInstance ( ctor, instance ) step 6 and §20.1.3.3 Object.prototype.isPrototypeOf ( value )
+       step 3 at an unknown `link`: whether `target` is `link` or on its chain is the value's own fact, so the walk's
+       answer is an unknown Boolean derived from both operands, which a branch forks on its two arms. The walk ends
+       (§10.1.2.1 OrdinarySetPrototypeOf's note: no chain of ordinary objects has a cycle, and an unknown's
+       [[GetPrototypeOf]] runs no page code). JS_UNINITIALIZED when `link` is not concolic. */
+    JSValue (*chain_holds)(JSContext *ctx, JSValueConst link, JSValueConst target);
     /* 7.1.4 ToNumber OVER UNKNOWN INPUT, answered where the SPEC says the operator computes — never at the
        conversion boundary, which owes C a real number. `-x`, `~x`, `x*2`, `x**2`, `++x` yield a DERIVED
        concolic that keeps the source's identity, so a later branch still forks and a later sink still solves

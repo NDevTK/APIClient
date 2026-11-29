@@ -1115,6 +1115,9 @@ JSValue     concolic_typeof_hook(JSContext *ctx, JSValueConst v);   /* JS_UNINIT
 JSValue     concolic_isarray_hook(JSContext *ctx, JSValueConst v);  /* JS_UNINITIALIZED = not concolic, run IsArray */
 /* `key in obj` over an unknown `obj` (JSConcolicHooks.has_property); JS_UNINITIALIZED = `obj` is not concolic */
 JSValue     concolic_has_property_hook(JSContext *ctx, JSValueConst obj, JSValueConst key);
+/* Whether `target` is the unknown `link` or on its chain (JSConcolicHooks.chain_holds); JS_UNINITIALIZED = `link`
+   is not concolic. */
+JSValue     concolic_chain_holds_hook(JSContext *ctx, JSValueConst link, JSValueConst target);
 /* JSConcolicHooks.arith / .to_str — §7.1.4 ToNumber ( arg ) and §7.1.19 ToString ( arg ) over unknown input,
    answered by the OPERATOR (the conversion boundary owes C a real primitive). The result keeps the source; the
    example is the REAL op run on the operands' examples, or absent when there is nothing concrete to run.

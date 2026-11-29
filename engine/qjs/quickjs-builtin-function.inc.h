@@ -1505,10 +1505,6 @@ typedef struct JSInstanceOf {
 enum { INSTOF_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_instanceof_steps[] = { INSTOF_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* 7.3.21's step 6 numbers its completions through the SHARED prototype-walk numbering above (PROTO_LINK_*),
-   because 20.1.3.3 step 3 is the same three-step loop and the two must not number it differently. The op
-   string below is what keeps the two walks' constraint keys apart. */
-
 /* steps 6.a-c over ORDINARY links, which have no [[GetPrototypeOf]] of their own to run: the shape's proto is
    the answer. Returns 0 = keep walking from s->val (a PROXY link needs the request), 1 = decided. */
 static int js_instanceof_walk(JSContext *ctx, JSInstanceOf *s)
@@ -1656,47 +1652,20 @@ static int js_instanceof_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
             return 18;
         }
         DCHECK(s->hdr.stage == IO_LINK_GOT, "the instanceof machine resumed in no stage");
-        /* THREE WAYS TO ARRIVE HERE AND ONLY ONE OF THEM CARRIES A LINK. The ordinary one is step 6.a's
-           request answering, whose result IS the link. The second is this stage's own fork being answered,
-           and there `cb_result` is the driver's filler rather than a value from the algorithm — taking it as
-           the link would overwrite the very operand the fork was asked about. THE THIRD is the SIBLING that
-           fork minted, resuming at the ask. `fork_phase` was what told them apart and it CANNOT — it is
-           FORK_PH_ASK on the request-answered entry AND in the sibling's snapshot, deliberately, so the
-           sentence that stood here ("FORK_PH_ASK on every entry that is not a fork's delivery") was true of
-           the value and false of what it was read to mean. step_fork_pending is the predicate; this arm read
-           the sibling as a link, and js_instanceof_walk takes the `while` false for a non-object, so
-           `x instanceof C` answered FALSE on the very arm the fork existed to explore. */
-        if (!step_fork_pending(&s->hdr)) {
-            if (JS_IsException(cb_result)) return -1;
-            step_adopt_link(ctx, &s->val, &cb_result);
-            STEP_CHECK_PROTO_LINK(s->val);
-        }
-        /* STEP 6.b AND 6.c OVER AN UNKNOWN LINK ARE NOT DECIDABLE IN C, so they are asked. Both are identity
-           comparisons — `is null`, and SameValue against `proto` — and an unknown answers neither: it is an
-           ordinary Object at the C level, so the tests below would silently take the "keep walking" arm at
-           every link and this Repeat would never terminate. The operand is the LINK and never its depth, so
-           the constraint key the seam composes is a fact about a value that survives a park; a position in
-           the chain is an ordinal over something the page can lengthen, and a replayed ordinal names a
-           different link than the one that recorded it.
-           `s->val` IS WHERE THE OPERAND HAS TO LIVE. step_fork_run borrows it for the length of the request
-           and the sibling's snapshot is taken at the ask, so it must be reachable from js_instanceof_visit —
-           which is what makes this the machine's own field rather than a C local. */
+        /* Step 6.a's request answered, and its result is the link: this stage asks no fork, so no other route
+           reaches it. */
+        DCHECK(!step_fork_pending(&s->hdr), "the instanceof walk's link stage was entered with a fork outstanding");
+        if (JS_IsException(cb_result)) return -1;
+        step_adopt_link(ctx, &s->val, &cb_result);
+        STEP_CHECK_PROTO_LINK(s->val);
+        /* Steps 6.b and 6.c over an unknown link and its chain are one fact about the value, whether `proto` is the
+           link or on its chain: the walk's whole answer is that unknown Boolean (JSConcolicHooks.chain_holds), and
+           a branch over it forks on the two outcomes the algorithm returns. The operand is the link, never its
+           depth, so the key survives a park. */
         if (js_value_is_concolic(s->val)) {
-            int arm, r;
-            JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
-            /* `real` IS UNSTATED because nothing observed says which completion a real session reaches: the
-               derived link carries no example, so this machine has no ground to declare one and a claim here
-               would be a primacy nothing computed. */
-            r = step_fork_run(ctx, &s->hdr, s->val, "OrdinaryHasInstance step 6", 3,
-                              JS_OUTCOME_REAL_UNSTATED, &arm);
-            if (r) return r;
-            if (arm == PROTO_LINK_END) { s->result = JS_FALSE; return 0; }    /* step 6.b */
-            if (arm == PROTO_LINK_MATCH) { s->result = JS_TRUE; return 0; }   /* step 6.c */
-            /* PROTO_LINK_MORE — step 6.a on the next link. The ask is re-entered at the link that arrives,
-               under ITS identity, so an unknown chain is a chain of forks and not one question repeated. */
-            s->hdr.cb_coerce[0] = s->val;
-            *out_cb = s->hdr.cb_coerce; *out_argc = 0;
-            return 18;
+            s->result = g_concolic.chain_holds(ctx, s->val, s->proto);
+            DCHECK(!JS_IsUninitialized(s->result), "the chain hook declined a link `is` answered unknown for");
+            return JS_IsException(s->result) ? -1 : 0;
         }
         if (JS_IsNull(s->val)) { s->result = JS_FALSE; return 0; }          /* step 6.b */
         if (JS_VALUE_GET_TAG(s->val) == JS_TAG_OBJECT

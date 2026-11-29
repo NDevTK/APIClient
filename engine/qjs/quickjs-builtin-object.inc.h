@@ -2556,26 +2556,6 @@ typedef struct JSProtoChain {
     JSValue obj;      /* ToObject(this) (owned) */
     JSValue cur;      /* the link being walked (owned) */
 } JSProtoChain;
-/* THE THREE COMPLETIONS OF ONE STEP OF A PROTOTYPE-CHAIN WALK, over a link that is unknown external input.
-   ONE numbering for BOTH walks, because 20.1.3.3 step 3 and 7.3.21 step 6 are literally the same three-step
-   loop: advance to the next link, return false if it is null, return true if SameValue says it is the object
-   we are looking for. Two copies of this would be two chances to number it differently.
-   EVERY ONE OF THE THREE IS A COMPLETION OF THE ITERATION, which is the part that is easy to get wrong: the
-   question is not "does the walk stop?" — that names the false arm and the true arm at once and then cannot
-   say which, and asked as a BOOLEAN it deletes the world in which the operator is TRUE. Enumerate what the
-   page can observe (false, true, not yet), never the branches of the prose.
-   ZERO ENDS THE WALK AND CLAIMS NOTHING, and that is forced rather than chosen. The driver takes outcome 0
-   when no forking policy answers — the @S candidate re-fire — so a numbering whose 0 were MORE would walk an
-   unknown chain for ever in exactly the run that has no scheduler to park it; and of the two that do end it,
-   the false arm asserts nothing about the value while the true arm asserts a relationship.
-   WHAT EACH SITE MUST NOT SHARE IS THE OPERATION NAME. The constraint key is (operand, operation, completion),
-   and these two walks ask DIFFERENT questions about the same link — one compares it against the constructor's
-   `prototype`, the other against the receiver — so a shared op string would let a flow that answered one
-   decide the other. */
-#define PROTO_LINK_END   0   /* the chain ends at this link: the operator is false */
-#define PROTO_LINK_MATCH 1   /* this link IS the object being looked for: the operator is true */
-#define PROTO_LINK_MORE  2   /* neither: ask this link for ITS [[GetPrototypeOf]] */
-
 /* The walk rests at step 3.a once per link; steps 3.b and 3.c decide from what that link answered and run none
    of the page's code. */
 #define PROTOCHAIN_STAGES(X) \
@@ -2602,34 +2582,19 @@ static int js_proto_chain_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         goto ask;
     }
     DCHECK(s->hdr.stage == PROTOCHAIN_LINK, "isPrototypeOf's walk resumed in no stage");
-    /* THREE WAYS TO ARRIVE HERE AND ONLY ONE OF THEM CARRIES A LINK — step 3.a's request answering; this
-       stage's own fork being ANSWERED; and the SIBLING that fork minted, resuming at the ask. The last two
-       carry the driver's filler, and taking it as the link would overwrite the very operand the fork was
-       asked about. step_fork_pending is what tells them apart and `fork_phase` is NOT — see its definition.
-       This arm read the sibling as a link, and since JS_UNDEFINED is neither concolic nor null and its
-       [[GetPrototypeOf]] is null, the walk answered `false` for a chain it had not walked: the SILENT half of
-       the defect the enumeration walk aborts on. See the instanceof walk, which is the same algorithm. */
-    if (!step_fork_pending(&s->hdr)) {
-        if (JS_IsException(cb_result)) return -1;
-        step_adopt_link(ctx, &s->cur, &cb_result);                    /* step 3.a's answer */
-        STEP_CHECK_PROTO_LINK(s->cur);
-    }
-    /* STEPS 3.b AND 3.c OVER AN UNKNOWN LINK ARE NOT DECIDABLE IN C. Both are identity comparisons and an
-       unknown rides an ordinary Object, so both tests below would silently take the keep-walking arm at every
-       link and this walk would never terminate — which is what it did the moment the solver's value class
-       stopped aborting in its [[GetPrototypeOf]] and started answering a derivation. The operand is the LINK
-       and never its depth, and it lives in `s->cur` because step_fork_run borrows it across the request and
-       the sibling's snapshot is taken at the ask, so it has to be reachable from js_proto_chain_visit. */
+    /* Step 3.a's request answered, and its result is the link: this stage asks no fork, so no other route
+       reaches it. */
+    DCHECK(!step_fork_pending(&s->hdr), "isPrototypeOf's link stage was entered with a fork outstanding");
+    if (JS_IsException(cb_result)) return -1;
+    step_adopt_link(ctx, &s->cur, &cb_result);                        /* step 3.a's answer */
+    STEP_CHECK_PROTO_LINK(s->cur);
+    /* Steps 3.b and 3.c over an unknown link and its chain are one fact about the value, whether `obj` is the link
+       or on its chain: the walk's whole answer is that unknown Boolean (JSConcolicHooks.chain_holds), the question
+       §7.3.21 step 6 asks of its own target, so `C.prototype.isPrototypeOf(x)` and `x instanceof C` are one fact. */
     if (js_value_is_concolic(s->cur)) {
-        int arm, r;
-        JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
-        /* `real` UNSTATED: the derived link carries no example, so this machine has no ground to say which
-           completion a real session reaches. */
-        r = step_fork_run(ctx, &s->hdr, s->cur, "isPrototypeOf step 3", 3, JS_OUTCOME_REAL_UNSTATED, &arm);
-        if (r) return r;
-        if (arm == PROTO_LINK_END) { s->result = JS_FALSE; return 0; }    /* step 3.b */
-        if (arm == PROTO_LINK_MATCH) { s->result = JS_TRUE; return 0; }   /* step 3.c */
-        goto ask;                                                         /* PROTO_LINK_MORE: step 3.a again */
+        s->result = g_concolic.chain_holds(ctx, s->cur, s->obj);
+        DCHECK(!JS_IsUninitialized(s->result), "the chain hook declined a link `is` answered unknown for");
+        return JS_IsException(s->result) ? -1 : 0;
     }
     if (JS_IsNull(s->cur)) { s->result = JS_FALSE; return 0; }         /* step 3.b */
     if (JS_VALUE_GET_TAG(s->cur) == JS_TAG_OBJECT
@@ -2783,10 +2748,9 @@ static int js_lookup_acc_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
        is not this ask's to declare — it is decided one internal method down, by the link's own
        [[GetOwnProperty]], and a walk that answered it here would file a second answer to that question under
        a key the record's own method cannot spell.
-       BOTH FORMS SHARE THE OPERATION STRING, WHICH IS THE OPPOSITE OF PROTO_LINK_END's WARNING AND FOR ITS OWN
-       REASON: that note keeps two walks apart because they ask DIFFERENT things about one link. These two ask
-       the SAME thing — whether the chain ends here — and the answer cannot depend on which half of an accessor
-       the caller wanted, so one key is correct and two would be one world recorded twice.
+       BOTH FORMS SHARE THE OPERATION STRING: they ask the same thing — whether the chain ends here — and the
+       answer cannot depend on which half of an accessor the caller wanted, so one key is correct and two would
+       be one world recorded twice.
        THE CRASH THAT STOOD HERE was right that both exits of this loop are unreachable over a pristine derived
        chain, and its remedy clause named the three-way numbering, which would have declared a MATCH arm whose
        value this machine cannot produce without fabricating a descriptor. The reachability half is kept as a

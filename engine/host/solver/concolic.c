@@ -9767,6 +9767,47 @@ JSValue concolic_has_property_hook(JSContext *ctx, JSValueConst obj, JSValueCons
     return concolic_new_derived(ctx, "in", ops, 2, example);
 }
 
+/* Whether `target` is `ex` or on its chain, by the walk §7.3.21 step 6 runs, over an example, which runs none of
+   the page's code: 1 with *holds set, or 0 where a link is a Proxy, whose [[GetPrototypeOf]] is the page's. */
+static int example_chain_holds(JSContext *ctx, JSValueConst ex, JSValueConst target, int *holds)
+{
+    JSValue o = JS_DupValue(ctx, ex), proto;
+
+    *holds = 0;
+    while (JS_IsObject(o)) {
+        if (JS_IsProxy(o)) { JS_FreeValue(ctx, o); return 0; }
+        if (JS_VALUE_GET_PTR(o) == JS_VALUE_GET_PTR(target)) { JS_FreeValue(ctx, o); *holds = 1; return 1; }
+        proto = JS_GetPrototype(ctx, o);
+        JS_FreeValue(ctx, o);
+        o = proto;
+    }
+    CHECK(!JS_IsException(o), "concolic: an example's prototype could not be read");
+    return 1;
+}
+
+JSValue concolic_chain_holds_hook(JSContext *ctx, JSValueConst link, JSValueConst target) {
+    JSValueConst ops[2] = { link, target };
+    JSValue example = JS_UNDEFINED, r;
+    ConcolicExState st;
+
+    if (!concolic_is(link)) return JS_UNINITIALIZED;
+    DCHECK(JS_IsObject(target), "a prototype chain was asked whether it holds something that is not an Object — "
+                                "§7.3.21 step 5 and §20.1.3.3 step 2 each make the target an Object first");
+    st = concolic_example_state(link);
+    if (!concolic_is(target) && (st == CONCOLIC_EX_HELD || st == CONCOLIC_EX_DETERMINED)) {
+        JSValue ex = concolic_example(ctx, link);
+        int holds;
+
+        /* A null link ends the walk (step 6.b); a primitive example is no link [[GetPrototypeOf]] answers. */
+        if (JS_IsNull(ex)) example = JS_FALSE;
+        else if (JS_IsObject(ex) && example_chain_holds(ctx, ex, target, &holds)) example = JS_NewBool(ctx, holds);
+        JS_FreeValue(ctx, ex);
+    }
+    r = concolic_new_derived(ctx, "[[GetPrototypeOf]] chain holds", ops, 2, example);
+    concolic_type_state(r, CTY_BOOLEAN);   /* §7.3.21 and §20.1.3.3 each return a Boolean */
+    return r;
+}
+
 /* `x in concolic` / property existence: a concolic collection "has" any key, so a membership gate still runs. */
 static int concolic_exotic_has(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     (void)ctx; (void)atom;
@@ -10223,11 +10264,10 @@ static int concolic_exotic_delete(JSContext *ctx, JSValueConst obj, JSAtom prop)
 /* §10.1.1 [[GetPrototypeOf]] ( ) over an unknown. This class registers no class_proto, so without this entry
  * its objects would answer JS_NULL, a claim nothing observed and the one answer that makes a prototype walk
  * throw instead of fork. The answer is a derivation over the receiver, memoised (see the `proto` field).
- * It does not terminate on its own, so the link walk forks: §7.3.21 OrdinaryHasInstance ( ctor, instance )
- * step 6 repeats 6.a "Set instance to ? instance.[[GetPrototypeOf]]()", 6.b "If instance is null, return
- * false" and 6.c "If SameValue(proto, instance) is true, return true" in C, which a chain of derived unknowns
- * never satisfies. "How long" is a question asked at the walk, which alone holds `proto`, and it has three
- * completions (the chain ends, this link is proto, neither); js_instanceof_step declares all three.
+ * A chain of derived unknowns never satisfies §7.3.21 OrdinaryHasInstance ( ctor, instance ) step 6.b "If
+ * instance is null, return false" or 6.c "If SameValue(proto, instance) is true, return true" in C, so the walk
+ * asks at its first unknown link whether `proto` is that link or on its chain, one fact over the two
+ * (concolic_chain_holds_hook), and returns it.
  * §10.4.7.2 SetImmutablePrototype ( obj, proto ), reached from JS_SetPrototypeInternal, DCHECKs rather than
  * answering: step 2's SameValue between Objects never holds for a derived `current`, so any answer would
  * refuse a write Chrome accepts; the check names the ask to build (step 6.c's two-completion question).
@@ -12125,7 +12165,7 @@ static JSConcolicHooks g_hooks = {
     .rel = concolic_rel_hook, .type_of = concolic_typeof_hook, .is_array = concolic_isarray_hook,
     .json_parse = concolic_new_json_parse, .member_never_callable = concolic_member_never_callable,
     .member_get_never_throws = concolic_member_get_never_throws, .import_namespace = concolic_import_namespace,
-    .has_property = concolic_has_property_hook,
+    .has_property = concolic_has_property_hook, .chain_holds = concolic_chain_holds_hook,
     .arith = concolic_arith_hook, .to_str = concolic_tostr_hook,
     .to_bool = concolic_tobool_hook,
     .key_read = concolic_key_read_hook,
