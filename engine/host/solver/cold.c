@@ -2357,7 +2357,6 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     *head = NULL;
     *chain_id = 0;
     *head_count = 0;
-    park_scripts_flush();
     DCHECK(f->orphan || (JS_IsUndefined(f->fn) && JS_IsUndefined(f->orphan_claim_fn)),
            "a member that is no drive holds a function to drive — `fn` is written where a drive's call is built");
     if (!d) {
@@ -2496,8 +2495,13 @@ static uint32_t park_dom_chain(const void *seg, ParkCrossKinds *k)
     return seg ? park_map_get(&g_park_dom_segs, seg) : 0;
 }
 
+/* A stub other than a restoring one: its state is its sale's bytes (a written one) or gone (an unwritten one), never
+   in this park's form, so its recipe replays it whatever its state's writers would find, and none of them runs on it
+   (park_member_parts). */
+static bool park_stub_replays(const Flow *f) { return flow_cold(f) && f->restore == NULL; }
+
 /* The member's DOM delta: its chain, then its head as a block over the chain's top, before its flow record. A stub
-   other than a restoring one holds no head here (park_member_gaps names it), so it writes none. */
+   park_stub_replays names writes none. */
 static void park_dom_member(Flow *f, ParkCrossKinds *k)
 {
     const void *top = f->dom_base;
@@ -2505,7 +2509,8 @@ static void park_dom_member(Flow *f, ParkCrossKinds *k)
 
     DCHECK(f != flow_running() && dom_cow_baseline_shown(),
            "a member's DOM delta was written while the document shows a flow's writes");
-    if ((flow_cold(f) && f->restore == NULL) || (f->dom_n == 0 && top == NULL)) return;
+    DCHECK(!park_stub_replays(f), "a stub's DOM delta was surveyed — its recipe replays it");
+    if (f->dom_n == 0 && top == NULL) return;
     chain = park_dom_chain(top, k);
     if (chain == PARK_SEG_UNWRITABLE) return;
     if (park_dom_block(NULL, f->dom, f->dom_n, top ? (long)chain - 1 : -1,
@@ -3125,14 +3130,13 @@ static void park_rec_gaps(const ParkCrossKinds *k)
 
 /* The rest of a started member's gap set, into `k` after the kinds its writers found: the parts of its delta, DOM,
    frames, agents and flow record with no cross-session writer. `slots` is whether its heap
-   slots were written. A stub other than a restoring one holds no state in a form this park writes (a written one's
-   is its sale's bytes, an unwritten one's is gone), so it is the gap `stub written` or `stub unwritten` and its
-   recipe replays it. */
+   slots were written. A stub park_stub_replays names is the gap `stub written` or `stub unwritten` in place of its
+   delta's kinds. */
 static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
 {
     DCHECK(f->started, "an unstarted member's gap set was surveyed — its record is `i-` and names no part");
-    if (flow_cold(f) && f->restore == NULL) park_cross_kind(k, f->sold ? "stub written" : "stub unwritten");
-    if (f->delta) {
+    if (park_stub_replays(f)) park_cross_kind(k, f->sold ? "stub written" : "stub unwritten");
+    else if (f->delta) {
         CowDeltaKinds c;
 
         cow_delta_kinds((const CowDelta *)f->delta, &c);
@@ -3233,12 +3237,16 @@ typedef struct {
 static void park_member_parts(Flow *f, ParkParts *p)
 {
     *p = (ParkParts){ .slots = true };
+    const bool state = f->started && !park_stub_replays(f);
+
+    /* The programs compiled so far, which a closure any record after this writes may name. */
+    if (f->started) park_scripts_flush();
     /* Its DOM delta first, which names the nodes it created for every record after it. */
-    if (f->started) park_dom_member(f, &p->kinds);
+    if (state) park_dom_member(f, &p->kinds);
     /* The heap slots it stands on, in the cross-session form: shared parts before its record, its head after. */
-    if (f->started)
+    if (state)
         p->slots = park_heap_slots(f, &p->kinds, &p->slot_head, &p->slot_head_len, &p->slot_chain, &p->slot_count);
-    if (f->started) p->reg = park_register(f, &p->kinds, &p->reg_len, &p->standing, &p->standing_n);
+    if (state) p->reg = park_register(f, &p->kinds, &p->reg_len, &p->standing, &p->standing_n);
     if (p->reg || f->trail) park_register_replies(f, &p->kinds);
     park_rows_shared(f);
     park_nested_shared(f, &p->kinds);
