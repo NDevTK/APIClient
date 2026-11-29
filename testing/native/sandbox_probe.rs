@@ -1038,14 +1038,16 @@ mod probe {
     }
 }
 
-/// The macOS backend's rows: each role's Seatbelt profile refusing a file outside its grant and, for the
-/// engine role, a TCP connect the network role makes, beside the probe itself, unsandboxed, as the control.
+/// The macOS backend's rows: each role's Seatbelt profile refusing a file outside its grant, a signal to
+/// another process and a fork and, for the engine role, the TCP connect and UDP send the network role makes,
+/// beside the probe itself, unsandboxed, as the control; and a sandbox ending with the spawner that started it.
 #[cfg(target_os = "macos")]
 mod probe {
     use std::ffi::OsStr;
-    use std::io::{Read, Write};
-    use std::net::{TcpListener, TcpStream};
+    use std::io::{BufRead, Read, Write};
+    use std::net::{TcpListener, TcpStream, UdpSocket};
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     use super::common::{self, row};
     use apiclient_sandbox::{
@@ -1069,9 +1071,126 @@ mod probe {
         }
     }
 
+    /// 0 where a UDP datagram to loopback `port` is sent, else its errno.
+    fn udp_errno(port: &str) -> i32 {
+        let port: u16 = port.parse().expect("a port");
+        match UdpSocket::bind("127.0.0.1:0").and_then(|u| u.send_to(b"probe", ("127.0.0.1", port)))
+        {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        }
+    }
+
+    fn errno() -> i32 {
+        std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)
+    }
+
+    /// 0 where signal 0, which checks permission and delivers nothing, may be sent to this process's parent.
+    fn signal_errno() -> i32 {
+        // SAFETY: getppid cannot fail; signal 0 delivers nothing.
+        if unsafe { libc::kill(libc::getppid(), 0) } == 0 {
+            0
+        } else {
+            errno()
+        }
+    }
+
+    /// 0 where fork(2) succeeds, else its errno; a forked child ends at once.
+    fn fork_errno() -> i32 {
+        // SAFETY: the child makes no call but _exit, which is async-signal-safe.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            // SAFETY: ends the forked child.
+            unsafe { libc::_exit(0) };
+        }
+        if pid < 0 {
+            return errno();
+        }
+        let mut st = 0;
+        // SAFETY: `st` is writable and `pid` this process's child.
+        let r = unsafe { libc::waitpid(pid, &mut st, 0) };
+        assert!(r == pid, "waitpid of a forked child failed");
+        0
+    }
+
+    /// The fields every facts line and its control state, from `ports` (`<tcp>,<udp>`).
+    fn reach(granted: &str, ungranted: &str, ports: &str) -> String {
+        let (tcp, udp) = ports.split_once(',').expect("two ports");
+        format!(
+            "granted={} ungranted={} tcp={} udp={} signal={} fork={}",
+            open_errno(granted),
+            open_errno(ungranted),
+            connect_errno(tcp),
+            udp_errno(udp),
+            signal_errno(),
+            fork_errno()
+        )
+    }
+
+    /// A spawner that starts a silent engine-role peer, writes its pid, and ends without ending it once its
+    /// stdin closes, as a zone that crashed would.
+    fn orphaning_spawner() -> ! {
+        let pump = apiclient_sandbox::pump::Pump::new();
+        let (zone, child) = channel();
+        let me = std::env::current_exe().expect("this binary's path");
+        let s = Sandboxed::spawn(Spec {
+            role: Role::Engine,
+            program: &me,
+            args: &[
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--peer"),
+                OsStr::new("silent"),
+            ],
+            env: &[],
+            read: &[],
+            channel: child,
+        })
+        .unwrap_or_else(|r| panic!("{}", r.0));
+        let peer = pump.add(s, zone);
+        println!("{}", peer.pids()[0]);
+        std::io::stdout().flush().expect("stdout");
+        let mut rest = Vec::new();
+        std::io::stdin().read_to_end(&mut rest).expect("stdin");
+        // SAFETY: ends this process without running the peer's drop, which would kill it.
+        unsafe { libc::_exit(0) };
+    }
+
+    /// Whether `pid` names a live process: signal 0 to it is permitted.
+    fn alive(pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 delivers nothing.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// The sandbox's pid while its spawner runs, whether it was alive then (the control), and whether it ended
+    /// within ten seconds of its spawner ending (the armed case).
+    fn spawner_exit(me: &Path) -> (bool, bool) {
+        let mut spawner = std::process::Command::new(me)
+            .arg("--orphaning-spawner")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("the orphaning spawner starts");
+        let mut line = String::new();
+        std::io::BufReader::new(spawner.stdout.take().expect("its stdout"))
+            .read_line(&mut line)
+            .expect("the sandbox's pid");
+        let pid: libc::pid_t = line.trim().parse().expect("a pid");
+        let before = alive(pid);
+        drop(spawner.stdin.take());
+        assert!(
+            spawner.wait().expect("the spawner's exit").success(),
+            "the orphaning spawner failed"
+        );
+        let until = Instant::now() + Duration::from_secs(10);
+        while alive(pid) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        (before, !alive(pid))
+    }
+
     /// What a process of `role` reaches after its lockdown, the network role granted `grant`, which names
     /// `granted`: one line.
-    fn facts(role: &str, grant: &str, granted: &str, ungranted: &str, port: &str) -> String {
+    fn facts(role: &str, grant: &str, granted: &str, ungranted: &str, ports: &str) -> String {
         let read: &[&Path] = if role == "network" {
             &[Path::new(grant)]
         } else {
@@ -1084,12 +1203,7 @@ mod probe {
         };
         let mut locked = lockdown(role, read);
         let mut chan = locked.channel();
-        let line = format!(
-            "granted={} ungranted={} tcp={}",
-            open_errno(granted),
-            open_errno(ungranted),
-            connect_errno(port)
-        );
+        let line = reach(granted, ungranted, ports);
         chan.write_all(line.as_bytes()).expect("the report");
         line
     }
@@ -1119,6 +1233,9 @@ mod probe {
             std::process::abort();
         }
         common::enter_mode();
+        if args.len() == 2 && args[1] == "--orphaning-spawner" {
+            orphaning_spawner();
+        }
         if args.len() == 7 && args[1] == "--facts" {
             facts(&args[2], &args[3], &args[4], &args[5], &args[6]);
             std::process::exit(0);
@@ -1144,11 +1261,12 @@ mod probe {
         };
         let (g, u) = (canonical(&granted), canonical(&ungranted));
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
-        let port = listener
-            .local_addr()
-            .expect("its address")
-            .port()
-            .to_string();
+        let udp = UdpSocket::bind("127.0.0.1:0").expect("a loopback UDP socket");
+        let ports = format!(
+            "{},{}",
+            listener.local_addr().expect("its address").port(),
+            udp.local_addr().expect("its address").port()
+        );
         let grant = [granted.as_path()];
         let spawned = |role: Role, name: &str| {
             report_of(
@@ -1161,19 +1279,14 @@ mod probe {
                     granted.as_os_str(),
                     OsStr::new(&g),
                     OsStr::new(&u),
-                    OsStr::new(&port),
+                    OsStr::new(&ports),
                 ],
                 if role == Role::Network { &grant } else { &[] },
             )
         };
         let (engine, engine_exit) = spawned(Role::Engine, "engine");
         let (network, network_exit) = spawned(Role::Network, "network");
-        let control = format!(
-            "granted={} ungranted={} tcp={}",
-            open_errno(&g),
-            open_errno(&u),
-            connect_errno(&port)
-        );
+        let control = reach(&g, &u, &ports);
         for f in [&granted, &ungranted] {
             std::fs::remove_file(f).expect("removing the probe's file");
         }
@@ -1203,6 +1316,37 @@ mod probe {
             &control,
             has(&engine, &eperm("tcp")) && has(&network, "tcp=0") && has(&control, "tcp=0"),
         ));
+        rows.push(row(
+            "Seatbelt: UDP send, refused to the engine role and made by the network role",
+            (&engine, &network),
+            &control,
+            has(&engine, &eperm("udp")) && has(&network, "udp=0") && has(&control, "udp=0"),
+        ));
+        rows.push(row(
+            "Seatbelt: a signal to another process, refused to both roles",
+            (&engine, &network),
+            &control,
+            has(&engine, &eperm("signal"))
+                && has(&network, &eperm("signal"))
+                && has(&control, "signal=0"),
+        ));
+        rows.push(row(
+            "Seatbelt: fork, refused to both roles",
+            (&engine, &network),
+            &control,
+            has(&engine, &eperm("fork"))
+                && has(&network, &eperm("fork"))
+                && has(&control, "fork=0"),
+        ));
+        // A sandbox whose spawner ended without ending it ends too; the control is the same sandbox alive
+        // while its spawner runs.
+        let (before, after) = spawner_exit(&me);
+        rows.push(row(
+            "a sandbox ends with its spawner",
+            format!("ended={after}"),
+            format!("alive={before}"),
+            after && before,
+        ));
         // A program that aborts reports SIGABRT, beside the facts children's own exits.
         let aborted = Sandboxed::spawn(Spec {
             role: Role::Engine,
@@ -1222,7 +1366,7 @@ mod probe {
                 && engine_exit == Exit::Code(0)
                 && network_exit == Exit::Code(0),
         ));
-        drop(listener);
+        drop((listener, udp));
         common::report(&rows);
     }
 }
