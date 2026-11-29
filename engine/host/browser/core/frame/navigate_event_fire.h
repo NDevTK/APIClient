@@ -66,7 +66,7 @@ typedef struct {
        "traverse" and no other string can ever be here. */
     const char *navigation_type;
     bool        same_document;   /* the wrapper's isSameDocument, which becomes destination's is same document */
-    JSValue     url;             /* the destination URL, serialized (owned string) */
+    JSValue     url;             /* the destination URL, serialized, as an address value (owned) */
     JSValue     classic;         /* §7.2.6.10.1's classic history API state: the bytes (ArrayBuffer) or JS_NULL */
     /* §7.2.6.10.4's navigationAPIState, which step 11 makes the DESTINATION's state — the bytes (ArrayBuffer),
        or JS_UNDEFINED for the wrapper's own default. JS_UNDEFINED is a POSITIVE statement and not a hole: the
@@ -91,44 +91,32 @@ void navigate_event_fire_work_start(NavigateEventFireWork *w);
 void navigate_event_fire_work_visit(JSContext *ctx, NavigateEventFireWork *w, JSStepVisit *v);
 void navigate_event_fire_work_release(JSContext *ctx, NavigateEventFireWork *w);
 
-/* §7.2.6.10.4's FIRE A PUSH/REPLACE/RELOAD NAVIGATE EVENT, at the moment the operation is CREATED — it takes
- * its values and performs nothing else, because every step of the wrapper past its arguments is a step that can
- * observe the page's state and therefore belongs to the machine's own first stage.
- *   `navigation_type` is one of §7.2.6.3's four and must be a static string (it outlives a park).
- *   `destination_url` is the wrapper's destinationURL, already serialized; COPIED.
- *   `is_same_document` is the wrapper's isSameDocument.
- *   `classic_state` is its classicHistoryAPIState — the serialized bytes a `pushState` carries, or NULL for
- *      every navigation that has none. BORROWED; the bytes are copied.
- *   `navigation_api_state` is its navigationAPIState, as the SERIALIZED bytes core/frame/session_history.c
- *      holds one in (an ArrayBuffer), or JS_UNDEFINED for the wrapper's declared default,
- *      StructuredSerializeForStorage(null). BORROWED; the value is duplicated.
- *      IT IS A PARAMETER BECAUSE TWO OF THE THREE CALLERS PASS SOMETHING ELSE, and both pass the SAME thing
- *      for the same reason: §7.4.2.3.3 "Fragment navigations" step 3 and §7.4.3 "Reloading and traversing"
- *      step 1.2 each open with "let destinationNavigationAPIState be navigable's ACTIVE SESSION HISTORY
- *      ENTRY's navigation API state", which §7.4.1.1's own note explains — "for other fragment navigations,
- *      including user-initiated ones, the navigation API state is CARRIED OVER from the previous entry". The
- *      default is §7.2.5's `pushState`/`replaceState` alone. It is read by `event.destination.getState()`, so
- *      a caller passing the default where the standard carries the entry's state answers a page's own
- *      `navigate` listener with the serialization of `null` for a state the page put there itself.
- * THE WRAPPER'S OTHER FOUR ARGUMENTS ARE AT THE STANDARD'S OWN DEFAULTS and are not parameters, because a
- * parameter whose only caller passes the default is a field with one writer: userInvolvement is "none" (a
- * script called this, not the browser UI), sourceElement is null (no link, form or submit button is
- * responsible), formDataEntryList is null (a POST form submission is what fills it), and apiMethodTracker is
- * null (§7.2.6.7's `navigate`/`reload` are its only producers). Each becomes a parameter with the caller that
- * passes something else. */
+/* §7.2.6.10.4's fire a push/replace/reload navigate event, at the moment the operation is created: it takes its
+ * values and performs nothing else, since every later step can observe the page's state and is the machine's.
+ * `navigation_type` is one of §7.2.6.3's four, a static string (it outlives a park). `destination_url` is the
+ * destinationURL, serialized, as an address value (core/dom/document.h's document_url_value), borrowed.
+ * `classic_state` is the classicHistoryAPIState bytes a `pushState` carries, or NULL; borrowed, copied.
+ * `navigation_api_state` is the navigationAPIState as serialized bytes (an ArrayBuffer), or JS_UNDEFINED for the
+ * wrapper's default StructuredSerializeForStorage(null); borrowed, duplicated. It is a parameter because
+ * §7.4.2.3.3 "Fragment navigations" step 3 and §7.4.3 "Reloading and traversing" step 1.2 pass the active
+ * entry's state (§7.4.1.1: "the navigation API state is carried over from the previous entry"), which
+ * `event.destination.getState()` answers; the default is `pushState`/`replaceState`'s alone.
+ * The other four arguments are at the standard's defaults: userInvolvement "none" (a script called this),
+ * sourceElement null, formDataEntryList null (a POST form submission fills it) and apiMethodTracker null
+ * (§7.2.6.7's `navigate`/`reload` make one); each becomes a parameter with the caller that passes another. */
 void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEventFireWork *w,
-                                                   const char *navigation_type, const char *destination_url,
+                                                   const char *navigation_type, JSValueConst destination_url,
                                                    bool is_same_document, const StructuredData *classic_state,
                                                    JSValueConst navigation_api_state);
 
 /* §7.2.6.10.4's FIRE A TRAVERSE NAVIGATE EVENT, at the moment the operation is created, for the same reason as
- * the wrapper above. `destination_url` is destinationSHE's URL, serialized; COPIED. `destination_entry` is the
- * destinationNHE the caller found (core/frame/navigation.h's navigation_entry_of) or JS_NULL, and
+ * the wrapper above. `destination_url` is destinationSHE's URL, an address value, borrowed. `destination_entry`
+ * is the destinationNHE the caller found (core/frame/navigation.h's navigation_entry_of) or JS_NULL, and
  * `navigation_api_state` destinationSHE's navigation API state (an ArrayBuffer), used only with a non-null
  * entry; both BORROWED. `is_same_document` is whether destinationSHE's document is this one. userInvolvement
  * is the wrapper's default "none": §7.4.3's traversal is reached from a script's history.back(), not the
  * browser UI. This wrapper has no abort loop, so the machine starts at the inner algorithm. */
-void navigate_event_fire_traverse_begin(JSContext *ctx, NavigateEventFireWork *w, const char *destination_url,
+void navigate_event_fire_traverse_begin(JSContext *ctx, NavigateEventFireWork *w, JSValueConst destination_url,
                                         JSValueConst destination_entry, JSValueConst navigation_api_state,
                                         bool is_same_document);
 

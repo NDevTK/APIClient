@@ -48,6 +48,7 @@
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
 #include "core/realm.h"
+#include "solver/concolic.h"
 
 static JSValue   g_key = JS_UNDEFINED;   /* the private Symbol this interface's own slots hang off */
 static JSClassID g_hce_class;   /* the class exists for its per-REALM prototype slot; nothing wears it */
@@ -112,33 +113,27 @@ static int hce_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst old_url,
     return 0;
 }
 
-/* The shared body of the two makers: an event of `type` carrying the two URLs. `old_url` and `new_url` are the
-   already-serialized addresses; `trusted` is what separates the engine's fire from §4.5's factory instance. */
-static JSValue hce_new(JSContext *ctx, const char *type, const char *old_url, const char *new_url, bool trusted)
+/* The shared body of the two makers: an event of `type` carrying the two URLs, borrowed. `old_url` and `new_url`
+   are the serialized addresses as address values (core/dom/document.h's document_url_value): a string, or the
+   derivation the run computed it as. `trusted` is what separates the engine's fire from §4.5's factory instance. */
+static JSValue hce_new(JSContext *ctx, const char *type, JSValueConst old_url, JSValueConst new_url, bool trusted)
 {
-    JSValue tv, ov, nv, ev;
+    JSValue tv, ev;
 
     DCHECK(g_ready, "a HashChangeEvent was minted before hash_change_event_init declared the interface");
-    DCHECK(old_url != NULL && new_url != NULL,
-           "a HashChangeEvent was minted with a null URL — §7.2.7.3 types both attributes USVString with an "
-           "empty-string default, so there is no absent value for one to carry");
+    DCHECK((JS_IsString(old_url) || concolic_is(old_url)) && (JS_IsString(new_url) || concolic_is(new_url)),
+           "a HashChangeEvent was minted with a URL that is not an address value — §7.2.7.3 types both "
+           "attributes USVString, and §7.4.6.2 initializes them to the serializations of two URLs");
     tv = JS_NewString(ctx, type);
-    ov = JS_NewString(ctx, old_url);
-    nv = JS_NewString(ctx, new_url);
-    if (JS_IsException(tv) || JS_IsException(ov) || JS_IsException(nv)) {
-        JS_FreeValue(ctx, tv); JS_FreeValue(ctx, ov); JS_FreeValue(ctx, nv);
-        return JS_EXCEPTION;
-    }
+    if (JS_IsException(tv)) return JS_EXCEPTION;
     /* DOM's fire-an-event with none of the three flags set, because §7.4.6.2 sets none of them. */
     ev = event_new_derived(ctx, hce_proto(ctx), tv, /*bubbles*/ false, /*cancelable*/ false,
                            /*composed*/ false, trusted);
     JS_FreeValue(ctx, tv);
-    if (!JS_IsException(ev) && hce_init_slots(ctx, ev, ov, nv) < 0) {
+    if (!JS_IsException(ev) && hce_init_slots(ctx, ev, old_url, new_url) < 0) {
         JS_FreeValue(ctx, ev);
         ev = JS_EXCEPTION;
     }
-    JS_FreeValue(ctx, ov);
-    JS_FreeValue(ctx, nv);
     return ev;
 }
 
@@ -146,10 +141,15 @@ static JSValue hce_new(JSContext *ctx, const char *type, const char *old_url, co
    owes is only "a default instance of this interface" — here, both USVStrings at their un-initialized value. */
 JSValue hash_change_event_new(JSContext *ctx)
 {
-    return hce_new(ctx, "", "", "", /*trusted*/ false);
+    JSValue empty = JS_NewString(ctx, ""), ev;
+
+    if (JS_IsException(empty)) return JS_EXCEPTION;
+    ev = hce_new(ctx, "", empty, empty, /*trusted*/ false);
+    JS_FreeValue(ctx, empty);
+    return ev;
 }
 
-JSValue hash_change_event_new_to_fire(JSContext *ctx, const char *old_url, const char *new_url)
+JSValue hash_change_event_new_to_fire(JSContext *ctx, JSValueConst old_url, JSValueConst new_url)
 {
     return hce_new(ctx, "hashchange", old_url, new_url, /*trusted*/ true);
 }

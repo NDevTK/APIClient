@@ -2748,7 +2748,6 @@ void navigable_reload_visit(JSContext *ctx, NavigableReloadWork *w, JSStepVisit 
 void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w)
 {
     JSValue state;
-    const char *addr;
 
     DCHECK(JS_IsUndefined(w->url),
            NAV_RELOAD_ALGORITHM " was begun twice over one work record — a reload holds ONE destination and "
@@ -2763,7 +2762,6 @@ void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w)
        Document's address are two fields with two writers. */
     w->url = session_history_active_entry_url(ctx);
     state = session_history_active_entry_navigation_state(ctx);
-    addr = document_address_example(ctx, w->url);
     /* STEP 1.4: "let continue be the result of FIRING A PUSH/REPLACE/RELOAD NAVIGATE EVENT at navigation with
        navigationType set to \"reload\", isSameDocument set to FALSE, userInvolvement set to userInvolvement,
        destinationURL set to navigable's active session history entry's URL, navigationAPIState set to
@@ -2771,9 +2769,8 @@ void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w)
        ITS classicHistoryAPIState IS NULL, which is the wrapper's own default and the same asymmetry
        §7.4.2.3.3 has: §7.2.5's `pushState` is the one caller that serializes bytes to pass, and §7.4.1.1 says
        an entry's classic history API state "is never carried over". */
-    navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, "reload", addr,
+    navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, "reload", w->url,
                                                   /*is_same_document*/ false, /*classic_state*/ NULL, state);
-    JS_FreeCString(ctx, addr);
     JS_FreeValue(ctx, state);
 }
 

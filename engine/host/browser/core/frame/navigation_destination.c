@@ -35,6 +35,7 @@
 #include "core/idl_slots.h"
 #include "core/realm.h"
 #include "core/structured_clone.h"
+#include "solver/concolic.h"
 
 static JSValue   g_key;         /* the private Symbol this interface's own slots hang off */
 static JSClassID g_dest_class;
@@ -95,7 +96,7 @@ static JSValue dest_field(JSContext *ctx, JSValueConst dest, const char *name)
     return v;
 }
 
-JSValue navigation_destination_new(JSContext *ctx, const char *url, JSValueConst entry, JSValue state,
+JSValue navigation_destination_new(JSContext *ctx, JSValueConst url, JSValueConst entry, JSValue state,
                                    bool same_doc)
 {
     JSValue proto = dest_proto(ctx), obj, slots;
@@ -106,9 +107,10 @@ JSValue navigation_destination_new(JSContext *ctx, const char *url, JSValueConst
        which inside an assert would leave a pending exception behind in dev and none in release. */
     const uint8_t *state_bytes = JS_GetArrayBuffer(ctx, &state_len, state);
 
-    DCHECK(url != NULL, "§7.2.6.10.4 built a NavigationDestination with no URL — all three of its wrappers set "
-                        "destination's URL, two from a URL they were handed and one from the destination "
-                        "session history entry's own");
+    DCHECK(JS_IsString(url) || concolic_is(url),
+           "§7.2.6.10.4 built a NavigationDestination whose URL is not an address value — all three of its "
+           "wrappers set destination's URL, two from a URL they were handed and one from the destination "
+           "session history entry's own, each a string or the derivation the run computed it as");
     DCHECK(JS_IsNull(entry) || JS_GetClassID(entry) == navigation_history_entry_class(),
            "§7.2.6.10.3's `entry` was set to something that is not a NavigationHistoryEntry — it is "
            "\"a NavigationHistoryEntry or null\", and the one wrapper that sets it non-null takes it out of "
@@ -123,7 +125,7 @@ JSValue navigation_destination_new(JSContext *ctx, const char *url, JSValueConst
     if (JS_IsException(obj)) { JS_FreeValue(ctx, state); return obj; }
     slots = idl_slots_new(ctx);
     CHECK(!JS_IsException(slots), "a NavigationDestination's slot record could not be allocated");
-    JS_SetPropertyStr(ctx, slots, DEST_URL, JS_NewString(ctx, url));
+    JS_SetPropertyStr(ctx, slots, DEST_URL, JS_DupValue(ctx, url));
     JS_SetPropertyStr(ctx, slots, DEST_ENTRY, JS_DupValue(ctx, entry));
     JS_SetPropertyStr(ctx, slots, DEST_STATE, state);
     JS_SetPropertyStr(ctx, slots, DEST_SAME_DOC, JS_NewBool(ctx, same_doc));
@@ -138,7 +140,7 @@ static JSValue navigation_destination_url(JSContext *ctx, JSValueConst dest)
 {
     JSValue v = dest_field(ctx, dest, DEST_URL);
 
-    DCHECK(JS_IsString(v), "§7.2.6.10.3's URL held something that is not a serialized URL");
+    DCHECK(JS_IsString(v) || concolic_is(v), "§7.2.6.10.3's URL held something that is not an address value");
     return v;
 }
 
@@ -174,8 +176,8 @@ static JSValue js_dest_get(JSContext *ctx, JSValueConst this_val, int magic)
     if (!dest_brand(ctx, this_val)) return JS_EXCEPTION;
     DCHECK(magic >= DEST_M_URL && magic < DEST_M_N,
            "a NavigationDestination accessor was installed with a magic this interface has no member for");
-    /* "The url getter steps are to return this's URL, SERIALIZED" — and it is stored serialized, because the
-       three wrappers that build one each already hold the URL as a string. */
+    /* "The url getter steps are to return this's URL, serialized" — and it is stored serialized, as the address
+       value the three wrappers each hold, so a branch on it forks where the address does. */
     if (magic == DEST_M_URL) return navigation_destination_url(ctx, this_val);
     /* "The sameDocument getter steps are to return this's is same document." */
     if (magic == DEST_M_SAME_DOCUMENT) return JS_NewBool(ctx, navigation_destination_is_same_document(ctx, this_val));

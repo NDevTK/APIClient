@@ -20,12 +20,12 @@ JSValue hash_change_event_new(JSContext *ctx);
 
 /* HTML §7.4.6.2's "fire an event named hashchange at document's relevant global object, USING HashChangeEvent,
    with the oldURL attribute initialized to the serialization of oldURL and the newURL attribute initialized to
-   the serialization of entry's URL" — the EVENT half of it. Both arguments are already SERIALIZED URLs, because
-   that is what the standard's own step says and because the caller is the one holding the two URL records.
+   the serialization of entry's URL" — the event half of it. Both arguments are already serialized URLs, as the
+   address values (core/dom/document.h's document_url_value) the caller holds, borrowed.
    The dispatch is QUEUED (§7.4.6.2 queues a global task on the DOM manipulation task source for it), which is
    why this hands back an event rather than firing: event_target_fire is the queued reach.
    `hashchange` neither bubbles nor is cancelable — §7.4.6.2 sets none of the flags. isTrusted is TRUE.
    Returns a new owned HashChangeEvent. */
-JSValue hash_change_event_new_to_fire(JSContext *ctx, const char *old_url, const char *new_url);
+JSValue hash_change_event_new_to_fire(JSContext *ctx, JSValueConst old_url, JSValueConst new_url);
 
 #endif

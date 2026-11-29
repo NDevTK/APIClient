@@ -1063,15 +1063,17 @@ hashchange:
        into §2.9 (event_target_fire) and not a second request. */
     {
         const char *old_url = document_address_example(ctx, a->old_url), *new_url;
+        JSValue new_url_value = JS_GetPropertyStr(ctx, a->target_entry, SH_E_URL);
 
         new_url = sh_entry_url(ctx, a->target_entry);
         if (!sh_fragment_equal(old_url, new_url)) {
             JSValue win = JS_GetGlobalObject(ctx);
 
-            event_target_fire(ctx, win, hash_change_event_new_to_fire(ctx, old_url, new_url), JS_UNDEFINED,
-                              TASK_SOURCE_DOM_MANIPULATION);   /* §7.4.6.2 queues this one, and names it */
+            event_target_fire(ctx, win, hash_change_event_new_to_fire(ctx, a->old_url, new_url_value),
+                              JS_UNDEFINED, TASK_SOURCE_DOM_MANIPULATION);   /* §7.4.6.2 queues this one */
             JS_FreeValue(ctx, win);
         }
+        JS_FreeValue(ctx, new_url_value);
         JS_FreeCString(ctx, new_url);
         JS_FreeCString(ctx, old_url);
     }
@@ -1927,7 +1929,6 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
                                      JSValue **out_cb, int *out_argc)
 {
     JSValue rec, active;
-    const char *url;
     int r;
 
     STEP_DISPATCH(SHFRAG_STAGES, w->stage, SHFRAG_ALGORITHM, JS_STEP_ABRUPT);
@@ -1955,16 +1956,14 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
        ITS classicHistoryAPIState IS NULL AND THAT IS THE SPEC'S OWN ASYMMETRY, not an omission: §7.2.5's
        pushState passes the bytes it serialized and this wrapper has none to pass, which is the same sentence
        §7.4.1.1 states about the entry ("the classic history API state is never carried over"). */
-    url = document_address_example(ctx, w->url);
     {
         JSValue dest_state = session_history_active_entry_navigation_state(ctx);
 
-        navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, w->history_handling, url,
+        navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, w->history_handling, w->url,
                                                       /*is_same_document*/ true, /*classic_state*/ NULL,
                                                       dest_state);
         JS_FreeValue(ctx, dest_state);
     }
-    JS_FreeCString(ctx, url);
     /* AND IT RETURNS RATHER THAN RUNNING ON: the dispatch is the next stage, and a body that sets its stage and
        falls into the next arm has crossed a boundary the driver never saw. `in` is this entry's request answer
        and nothing below has asked for one, so it is released here rather than carried across the rest point. */
@@ -2221,11 +2220,9 @@ static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             JSValue url = JS_GetPropertyStr(ctx, she, SH_E_URL);
             JSValue state = JS_GetPropertyStr(ctx, she, SH_E_NAV_STATE);
             JSValue nhe = navigation_entry_of(ctx, she);
-            const char *u = document_address_example(ctx, url);
 
             navigate_event_fire_work_start(&s->fire);
-            navigate_event_fire_traverse_begin(ctx, &s->fire, u, nhe, state, /*is_same_document*/ true);
-            JS_FreeCString(ctx, u);
+            navigate_event_fire_traverse_begin(ctx, &s->fire, url, nhe, state, /*is_same_document*/ true);
             JS_FreeValue(ctx, nhe);
             JS_FreeValue(ctx, state);
             JS_FreeValue(ctx, url);

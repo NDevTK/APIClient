@@ -40,7 +40,8 @@ JSClassID navigation_destination_class(void);
    the four fields its three wrapper algorithms then set. They are set HERE rather than by four setters because
    every one of the three sets all four before anything can observe the object, and a field a caller may leave
    unwritten is a field the getters would have to default.
-     `url`      — §7.2.6.10.3's URL, already serialized (the getter returns "this's URL, serialized").
+     `url`      — §7.2.6.10.3's URL, already serialized (the getter returns "this's URL, serialized"), as an
+                  address value (core/dom/document.h's document_url_value).
      `entry`    — the destination NavigationHistoryEntry, or JS_NULL. Non-null IF AND ONLY IF the navigation is
                   a "traverse", which §7.2.6.10.3 states and which navigation_destination.c asserts against the
                   key it then answers with.
@@ -48,7 +49,7 @@ JSClassID navigation_destination_class(void);
                   in. CONSUMED.
      `same_doc` — §7.2.6.10.3's is same document.
    `url` and `entry` are BORROWED. The result is OWNED. */
-JSValue navigation_destination_new(JSContext *ctx, const char *url, JSValueConst entry, JSValue state,
+JSValue navigation_destination_new(JSContext *ctx, JSValueConst url, JSValueConst entry, JSValue state,
                                    bool same_doc);
 
 /* THE THREE FIELDS §7.2.6.10.4's INNER ALGORITHM BRANCHES ON — the URL (its canIntercept and hashChange

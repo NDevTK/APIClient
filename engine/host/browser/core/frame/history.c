@@ -517,7 +517,7 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
        omission — §7.4.1.1's carry-over note is about a FRAGMENT navigation's entry, and `pushState` builds an
        entry whose navigation API state §7.4.4 takes from §7.4.1.1's initial value instead. */
     navigate_event_fire_push_replace_reload_begin(ctx, &s->fire, magic == HIST_PUSH ? "push" : "replace",
-                                                  new_url, /*is_same_document*/ true, &serialized.data,
+                                                  s->new_url, /*is_same_document*/ true, &serialized.data,
                                                   JS_UNDEFINED);
     free(new_url);
     structured_with_transfer_free(ctx, &serialized);

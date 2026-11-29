@@ -29,6 +29,7 @@
 #include "core/realm.h"
 #include "core/structured_clone.h"
 #include "core/url/url.h"
+#include "solver/concolic.h"
 
 /* ---- the inner navigate event firing algorithm ------------------------------------------------------------- */
 
@@ -118,8 +119,15 @@ void navigate_event_fire_work_release(JSContext *ctx, NavigateEventFireWork *w)
     w->phase = 0;
 }
 
+/* A wrapper's destinationURL is an address value (core/dom/document.h's document_url_value): a string, or the
+   derivation the run computed the address as, so the event's destination forks where the address does. */
+#define nef_assert_address(url, wrapper)                                                                       \
+    DCHECK(JS_IsString(url) || concolic_is(url),                                                             \
+           "§7.2.6.10.4's " wrapper " was given a destinationURL that is not an address value — its caller "  \
+           "holds the serialized URL as a string or as the derivation that computed it")
+
 void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEventFireWork *w,
-                                                   const char *navigation_type, const char *destination_url,
+                                                   const char *navigation_type, JSValueConst destination_url,
                                                    bool is_same_document, const StructuredData *classic_state,
                                                    JSValueConst navigation_api_state)
 {
@@ -134,14 +142,10 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
            "§7.2.6.10.4's fire-a-push/replace/reload-navigate-event was given a NavigationType outside the "
            "three its name lists — a \"traverse\" arrives through fire-a-traverse-navigate-event, which takes "
            "a session history entry rather than a URL and which has its own call site");
-    DCHECK(destination_url != NULL && *destination_url,
-           "§7.2.6.10.4's fire-a-push/replace/reload-navigate-event was given no destinationURL — its caller "
-           "holds one by the time it fires, because the navigate event is what asks the page's listeners about "
-           "THAT address");
+    nef_assert_address(destination_url, "fire-a-push/replace/reload-navigate-event");
     w->navigation_type = navigation_type;
     w->same_document = is_same_document;
-    w->url = JS_NewString(ctx, destination_url);
-    CHECK(!JS_IsException(w->url), "navigate event: the destination URL could not be allocated");
+    w->url = JS_DupValue(ctx, destination_url);
     /* THE CLASSIC HISTORY API STATE IS COPIED HERE AND NOWHERE ELSE. Its producer is §7.2.5's `pushState`,
        which serialized it before this navigation existed and frees its bytes when its own stage ends; the
        navigate event is dispatched a rest point later, so a borrowed pointer would name freed memory by the
@@ -169,21 +173,19 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
     w->nav_state = JS_DupValue(ctx, navigation_api_state);
 }
 
-void navigate_event_fire_traverse_begin(JSContext *ctx, NavigateEventFireWork *w, const char *destination_url,
+void navigate_event_fire_traverse_begin(JSContext *ctx, NavigateEventFireWork *w, JSValueConst destination_url,
                                         JSValueConst destination_entry, JSValueConst navigation_api_state,
                                         bool is_same_document)
 {
     DCHECK(w->stage == NEF_ABORT && JS_IsUndefined(w->url),
            "§7.2.6.10.4's fire-a-traverse-navigate-event was created over a work record already carrying one");
-    DCHECK(destination_url != NULL && *destination_url,
-           "§7.2.6.10.4's fire-a-traverse-navigate-event was given no destinationSHE URL");
+    nef_assert_address(destination_url, "fire-a-traverse-navigate-event");
     DCHECK(JS_IsNull(destination_entry) || JS_IsArrayBuffer(navigation_api_state),
            "§7.2.6.10.4's fire-a-traverse-navigate-event was given a destinationNHE without destinationSHE's "
            "serialized navigation API state, which becomes the destination's state");
     w->navigation_type = "traverse";
     w->same_document = is_same_document;
-    w->url = JS_NewString(ctx, destination_url);
-    CHECK(!JS_IsException(w->url), "navigate event: the destination URL could not be allocated");
+    w->url = JS_DupValue(ctx, destination_url);
     /* Wrapper steps 1-2: the event, with its classic history API state null. */
     w->classic = JS_NULL;
     /* Wrapper steps 4-5: destination's entry and state are destinationNHE and destinationSHE's navigation API
@@ -288,7 +290,7 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
     STEP_DISPATCH(NEF_STAGES, w->stage, NEF_ALGORITHM, JS_STEP_ABRUPT);
 
     STEP_ARM(NEF_ABORT);
-    DCHECK(JS_IsString(w->url),
+    DCHECK(JS_IsString(w->url) || concolic_is(w->url),
            "§7.2.6.10.4's wrapper was entered over a work record that was never created — "
            "navigate_event_fire_push_replace_reload_begin is what takes the destination URL, and an algorithm "
            "with no destination has nothing to ask the page about");
@@ -343,9 +345,8 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
     } else {
         state = JS_DupValue(ctx, w->nav_state);
     }
-    url = JS_ToCString(ctx, w->url);
-    CHECK(url != NULL, "navigate event: the destination URL could not be read back");
-    w->destination = navigation_destination_new(ctx, url, w->entry, state, w->same_document);
+    url = document_address_example(ctx, w->url);
+    w->destination = navigation_destination_new(ctx, w->url, w->entry, state, w->same_document);
     CHECK(!JS_IsException(w->destination), "navigate event: the NavigationDestination could not be allocated");
 
     /* INNER STEP 1: "if navigation has entries and events disabled, then … return TRUE." Its three asserts are
