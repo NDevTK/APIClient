@@ -62,6 +62,8 @@ fetch_metadata = { path = "modules/fetch_metadata" }
 http_cache = { path = "modules/http_cache" }
 mime_sniff = { path = "modules/mime_sniff" }
 public_suffix = { path = "modules/public_suffix" }
+# RFC 9651 Structured Field Values, the parser Fetch §2.2.2's "get a structured field value" runs.
+sfv = "=0.16.1"
 
 [lints]
 workspace = true

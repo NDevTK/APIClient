@@ -14,8 +14,8 @@ use apiclient_zone::egress_policy::{
 
 use apiclient_engine::process::EngineFailure;
 
-use crate::fetch::{DocumentRecord, ZoneFetch};
-use crate::pay::asker_record;
+use crate::fetch::ZoneFetch;
+use crate::registry::{InstanceId, Registry};
 
 /// navigable_notice.h's provision record: the split length and the fields this reads.
 const PROVISION_PARTS: usize = 14;
@@ -34,8 +34,13 @@ fn declined(notice: &str, token: &str) {
     );
 }
 
-/// One notice line, judged; an Err is a notice outside the engine's grammar.
-pub fn judge(zone: &ZoneFetch, root: &DocumentRecord, line: &str) -> Result<(), EngineFailure> {
+/// One notice line of instance `at`, judged; an Err is a notice outside the engine's grammar.
+pub fn judge(
+    zone: &ZoneFetch,
+    reg: &Registry,
+    at: InstanceId,
+    line: &str,
+) -> Result<(), EngineFailure> {
     let f: Vec<&str> = line.split('\t').collect();
     let verb = f[0];
     if verb != "navigable.navigate" && verb != "navigable.swap" {
@@ -52,7 +57,7 @@ pub fn judge(zone: &ZoneFetch, root: &DocumentRecord, line: &str) -> Result<(), 
         )));
     }
     let what = format!("{verb} {} {}", f[P_DOCUMENT], f[P_ADDRESS]);
-    let Some(issuer) = asker_record(root, f[P_ISSUER]) else {
+    let Some(issuer) = reg.asker(at, f[P_ISSUER]).map(|s| &s.record) else {
         declined(&what, "blocked-asker:issuer-unprovisioned");
         return Ok(());
     };

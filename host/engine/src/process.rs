@@ -101,6 +101,12 @@ impl EngineProcess {
         Ok(p)
     }
 
+    /// The zone's peer id for this process (Pump's `Peer::id`), which names the instance to the zone; None once
+    /// the process failed.
+    pub fn peer_id(&self) -> Option<u64> {
+        self.peer.as_ref().map(Peer::id)
+    }
+
     /// Ends the process, letting it end itself for `grace`, and records `why` with how it ended; every later
     /// call answers it.
     fn fail(&mut self, why: String, grace: Duration) -> EngineFailure {

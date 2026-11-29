@@ -14,6 +14,7 @@
 mod fetch;
 mod notice;
 mod pay;
+mod registry;
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -31,7 +32,29 @@ use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
 use sha2::{Digest, Sha256};
 
+use url::Url;
+
 use fetch::DocumentRecord;
+use registry::{InstanceId, Registry, Seated, requests_oac};
+
+/// A document the zone seated in the instance: its seat in the registry, and whether its response requests an
+/// origin-keyed agent cluster (registry::requests_oac).
+struct Seating {
+    seated: Seated,
+    requests_oac: bool,
+}
+
+/// HTML §8.1.3.5 Secure contexts for a document's environment whose top-level creation URL is `url`.
+fn secure_context(url: &str) -> bool {
+    !url.starts_with("data:") && apiclient_zone::request_referrer::url_potentially_trustworthy(url)
+}
+
+fn site_of(url: &str) -> String {
+    fetch::site_of_url(
+        &Url::parse(url)
+            .unwrap_or_else(|e| panic!("a seated document's URL {url:?} is not a URL: {e}")),
+    )
+}
 
 fn read_record() -> Vec<u8> {
     let mut line = Vec::new();
@@ -117,11 +140,7 @@ fn seat_document(
 }
 
 /// A record's document, seated; answers the zone's record of it, which a record states as a person's own.
-fn seat(
-    inst: &mut EngineProcess,
-    rec: &[u8],
-    digest: &[u8],
-) -> Result<DocumentRecord, EngineFailure> {
+fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, EngineFailure> {
     let mut p = Fields { rest: Some(rec) };
     assert!(
         p.take("verb") == b"document",
@@ -177,11 +196,30 @@ fn seat(
         None,
         digest,
     )?;
-    Ok(pay::observed_record(
+    let header_list: Vec<(Vec<u8>, Vec<u8>)> = headers
+        .split(|&b| b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let at = l
+                .windows(2)
+                .position(|w| w == b": ")
+                .unwrap_or_else(|| panic!("the record's header block holds a line with no `: `"));
+            (l[..at].to_vec(), l[at + 2..].to_vec())
+        })
+        .collect();
+    let top_level = String::from_utf8_lossy(top_level_url).into_owned();
+    let record: DocumentRecord = pay::observed_record(
         &String::from_utf8_lossy(doc_id),
         &String::from_utf8_lossy(url),
     )
-    .unwrap_or_else(|why| panic!("the document record's address is not a URL: {why}")))
+    .unwrap_or_else(|why| panic!("the document record's address is not a URL: {why}"));
+    Ok(Seating {
+        requests_oac: requests_oac(&header_list, secure_context(&top_level)),
+        seated: Seated {
+            top_level_site: site_of(&top_level),
+            record,
+        },
+    })
 }
 
 /// The document a person named at `seed`: the zone navigates to it (HTML §7.4.2.2 Beginning navigation, a
@@ -197,7 +235,7 @@ fn seed(
     zone: &mut fetch::ZoneFetch,
     seed: &str,
     digest: &[u8],
-) -> Result<DocumentRecord, EngineFailure> {
+) -> Result<Seating, EngineFailure> {
     let doc = pay::navigate_seed(net, zone, seed).unwrap_or_else(|why| {
         eprintln!("[host] the session ended: {why}");
         std::process::exit(1);
@@ -233,7 +271,14 @@ fn seed(
         Some(cookies.as_bytes()),
         digest,
     )?;
-    Ok(doc.record)
+    // A top-level document's top-level creation URL is its own.
+    Ok(Seating {
+        requests_oac: requests_oac(&doc.headers, secure_context(&doc.url)),
+        seated: Seated {
+            top_level_site: site_of(&doc.url),
+            record: doc.record,
+        },
+    })
 }
 
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
@@ -248,7 +293,8 @@ fn run(
     inst: &mut EngineProcess,
     net: &mut NetProcess,
     zone: &mut fetch::ZoneFetch,
-    root: &DocumentRecord,
+    reg: &Registry,
+    at: InstanceId,
 ) -> Result<(), EngineFailure> {
     // A real page's frontier rarely drains, so the surface is printed as it grows, on extension/bridge.js's
     // PARTIAL_MS cadence: an output cadence, which orders nothing the scheduler runs.
@@ -266,7 +312,7 @@ fn run(
         let notices = String::from_utf8(inst.qjs_host_notices()?)
             .map_err(|_| EngineFailure("the engine's notices are not UTF-8".to_owned()))?;
         for line in notices.split('\n').filter(|l| !l.is_empty()) {
-            notice::judge(zone, root, line)?;
+            notice::judge(zone, reg, at, line)?;
         }
         if step == ENGINE_STEP_DONE {
             return Ok(());
@@ -295,7 +341,7 @@ fn run(
         let text = String::from_utf8(pending)
             .map_err(|_| EngineFailure("the engine's pending list is not UTF-8".to_owned()))?;
         for line in text.split('\n').filter(|l| !l.is_empty()) {
-            pay::pay_line(inst, net, zone, root, line)?;
+            pay::pay_line(inst, net, zone, reg, at, line)?;
         }
     }
 }
@@ -412,11 +458,23 @@ fn host_main() -> Result<(), EngineFailure> {
         .windows(2)
         .find(|w| w[0] == "--seed")
         .map(|w| w[1].clone());
-    let root = match seeded {
+    let seating = match seeded {
         Some(url) => seed(&mut inst, &mut net, &mut zone, &url, digest.as_bytes())?,
         None => seat(&mut inst, &read_record(), digest.as_bytes())?,
     };
-    run(&mut inst, &mut net, &mut zone, &root)?;
+    // The person's top-level traversable opens the registry's one browsing context group, and the instance
+    // holds the agent cluster its first document is given.
+    let mut reg = Registry::new();
+    let at =
+        InstanceId(inst.peer_id().ok_or_else(|| {
+            EngineFailure("the engine process ended while it was seated".to_owned())
+        })?);
+    let url = Url::parse(&seating.seated.record.url)
+        .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
+    let cluster = reg.agent_cluster_key(&url, seating.requests_oac);
+    reg.add_instance(at, cluster);
+    reg.seat(at, seating.seated);
+    run(&mut inst, &mut net, &mut zone, &reg, at)?;
     let mut out = std::io::stdout().lock();
     let mut put = |b: &[u8]| {
         out.write_all(b)

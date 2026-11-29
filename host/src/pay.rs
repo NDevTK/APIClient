@@ -14,6 +14,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use fetch_metadata::Mode;
 
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, ZoneFetch, isomorphic};
+use crate::registry::{InstanceId, Registry};
 
 /// The zone's record of a document a person named at `url`: observed, neither driven nor pinned.
 pub fn observed_record(name: &str, url: &str) -> Result<DocumentRecord, String> {
@@ -30,10 +31,12 @@ pub fn observed_record(name: &str, url: &str) -> Result<DocumentRecord, String> 
     })
 }
 
-/// The seed's document: its record, the response's header block (`name: value` lines) and its bytes.
+/// The seed's document: its record, the response's header list and header block (`name: value` lines) and its
+/// bytes.
 pub struct SeedDocument {
     pub name: String,
     pub url: String,
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
     pub header_block: Vec<u8>,
     pub body: Vec<u8>,
     pub record: DocumentRecord,
@@ -102,37 +105,15 @@ pub fn navigate_seed(
     Ok(SeedDocument {
         name: ROOT_NAME.to_owned(),
         url,
+        headers: r
+            .headers
+            .iter()
+            .map(|h| (h.name.clone(), h.value.clone()))
+            .collect(),
         header_block,
         body: r.body,
         record,
     })
-}
-
-/// The name of the document `name` was minted from (solver/world.c's world_mint_doc names a document
-/// `<creator>.<ordinal>-<sixteen hex digits>`), or None for a name with no creator component.
-fn name_parent(name: &str) -> Option<&str> {
-    let (parent, tail) = name.rsplit_once('.')?;
-    let (ordinal, history) = tail.split_once('-')?;
-    let ok = !parent.is_empty()
-        && !ordinal.is_empty()
-        && ordinal.bytes().all(|b| b.is_ascii_digit())
-        && history.len() == 16
-        && history
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    ok.then_some(parent)
-}
-
-/// The zone's record an asking document is judged by: the provisioned document it is, or the nearest one it was
-/// minted from. This host provisions one document, so any other name is unprovisioned.
-pub(crate) fn asker_record<'a>(root: &'a DocumentRecord, name: &str) -> Option<&'a DocumentRecord> {
-    let mut n = name;
-    loop {
-        if n == root.name {
-            return Some(root);
-        }
-        n = name_parent(n)?;
-    }
 }
 
 fn mode_of(word: &str) -> Option<Mode> {
@@ -160,7 +141,8 @@ pub fn pay_line(
     inst: &mut EngineProcess,
     net: &mut NetProcess,
     zone: &mut ZoneFetch,
-    root: &DocumentRecord,
+    reg: &Registry,
+    at: InstanceId,
     line: &str,
 ) -> Result<(), EngineFailure> {
     let p = PendingLine::parse(line).map_err(|e| EngineFailure(format!("{e}: {line:?}")))?;
@@ -199,12 +181,12 @@ pub fn pay_line(
                                "verdict": verdict, "detail": detail})
         );
     };
-    // A request speaks as its asking documents: every one must be a document this zone provisioned or one
-    // minted from it, and their records meet. This host holds one.
+    // A request speaks as its asking documents: every one must be a document this zone seated in the asking
+    // instance or one minted from it, and their records meet.
     let Some(doc) = p
         .askers
         .iter()
-        .map(|a| asker_record(root, a))
+        .map(|a| reg.asker(at, a))
         .collect::<Option<Vec<_>>>()
     else {
         let token = "blocked-asker:asker-unprovisioned";
@@ -212,7 +194,8 @@ pub fn pay_line(
         inst.qjs_decline(line.as_bytes(), token.as_bytes())?;
         return Ok(());
     };
-    let doc = doc[0];
+    let seated = doc[0];
+    let doc = &seated.record;
     // An empty policy left after Fetch §4.1 Main fetch gave the request its policy container's is Referrer
     // Policy §3's default referrer policy.
     let policy = if p.referrer_policy.is_empty() {
@@ -245,9 +228,7 @@ pub fn pay_line(
         )?;
         return Ok(());
     };
-    let top_level = Url::parse(&root.url)
-        .map(|u| crate::fetch::site_of_url(&u))
-        .ok();
+    let top_level = Some(seated.top_level_site.clone());
     let outcome = zone.fetch(
         net,
         FetchRequest {
