@@ -693,6 +693,14 @@ JSContext *window_proxy_realm(JSContext *ctx, JSValueConst proxy);
    in order to ask is the heap exhaustion navigable.c's deferral exists to avoid. */
 bool window_proxy_materialized(JSValueConst proxy);
 
+/* HTML §6.4.1 Data model's values of a deferred navigable's active window, which §6.4.2's notification and
+   consumptions set before anything has built that Window's realm (core/html/user_activation.c owns their meaning):
+   `last` is JS_UNDEFINED where neither wrote it, else the unsafe moment of the notification or negative infinity
+   where a consumption spent it; `history` is a byte of flags user_activation.c defines. Per flow. The read borrows `*last`; the write consumes `last` and asserts the navigable is
+   hosted and deferred. proxy_realm hands both to the realm it builds (user_activation_adopt). */
+void window_proxy_deferred_activation(JSValueConst proxy, JSValueConst *last, uint8_t *history);
+void window_proxy_set_deferred_activation(JSContext *ctx, JSValueConst proxy, JSValue last, uint8_t history);
+
 /* §7.2.2.4's `parent`, `top` and `opener` — the NAVIGABLE's, so a Window answers them from the same record its
    own WindowProxy does. One navigable, one answer, whether a page reads `parent` or `otherW.parent`. Owned. */
 JSValue window_proxy_parent(JSContext *ctx, JSValueConst proxy);

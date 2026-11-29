@@ -145,6 +145,12 @@ int  user_activation_consume_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase);
 int  user_activation_assumed(JSContext *wctx);
 void user_activation_consume_history_action(JSContext *ctx);
 
+/* §6.4.2's writes to a Window made while its realm was deferred, handed to `rctx` once it is built
+   (core/frame/window_proxy.c's proxy_realm): the stored timestamp (JS_UNDEFINED, the notification's unsafe moment,
+   or negative infinity after a consumption, borrowed) and the byte beside it, as window_proxy_deferred_activation
+   reads them. */
+void user_activation_adopt(JSContext *rctx, JSValueConst last, uint8_t flags);
+
 /* §6.4.4's `UserActivation` OBJECT for this realm's Window — what §6.4.4's
    `partial interface Navigator { [SameObject] readonly attribute UserActivation userActivation; }` answers
    with, and the only thing navigator.c needs from this component. OWNED: the caller frees.

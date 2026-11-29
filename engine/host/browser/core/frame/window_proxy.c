@@ -42,6 +42,7 @@
    surface owns them too and takes them from the component that owns §6.6.4's steps. */
 #include "core/html/focus.h"
 #include "core/html/html_iframe.h"
+#include "core/html/user_activation.h"   /* §6.4.1's values a deferred Window hands its realm */
 #include "core/frame/navigable.h"
 #include "core/frame/window.h"
 #include "core/frame/location.h"
@@ -169,6 +170,11 @@ typedef struct {
        is JS_UNDEFINED until a document of this heap obtains session storage in the traversable or legacy-clone
        fills it, which is the shed's initial empty state. Per flow through proxy_for_write. */
     JSValue session_shed;
+    /* HTML §6.4.1's values of the active window while its realm is deferred (window_proxy_deferred_activation):
+       the notification's unsafe moment, negative infinity after a consumption, or JS_UNDEFINED, and the history
+       byte beside it. Per flow through proxy_for_write; handed to the realm proxy_realm builds. */
+    JSValue deferred_activation;
+    uint8_t deferred_history;
     /* HTML §7.1.7's policy container the creator handed this navigable, taken at creation and kept in the form it
        crosses a seam in, which is what §7.1.7's "clone a policy container" is here (policy_container_clone
        re-parses these bytes). Here rather than read off whichever realm materializes the document, because a
@@ -349,7 +355,9 @@ static int g_wp_location_setter_id = -1;
 
 #define WP_OFF(f) (uint16_t)offsetof(ProxyData, f)
 static const uint16_t PROXY_VALS[] = { WP_OFF(window), WP_OFF(parent), WP_OFF(opener), WP_OFF(container),
-                                       WP_OFF(name_val), WP_OFF(created), WP_OFF(session_shed) };
+                                       WP_OFF(name_val), WP_OFF(created), WP_OFF(session_shed),
+                                       WP_OFF(deferred_activation) };
+#define PROXY_N_VALS ((int)(sizeof PROXY_VALS / sizeof PROXY_VALS[0]))
 
 /* The record's cross-session form (solver/cow.h's CowRecordCross): every pointer and id field by the name its
    target has in another process of the same build. A proxy is its owner's one record. */
@@ -613,7 +621,7 @@ static void *proxy_at(JSValueConst owner, uint32_t place)
 }
 static const CowRecordCross PROXY_CROSS = { "window proxy", proxy_place, PROXY_NAMES,
                                             (int)(sizeof PROXY_NAMES / sizeof PROXY_NAMES[0]), proxy_at };
-static const CowRecord PROXY_REC = { sizeof(ProxyData), PROXY_VALS, 7, .host = &PROXY_CROSS };
+static const CowRecord PROXY_REC = { sizeof(ProxyData), PROXY_VALS, PROXY_N_VALS, .host = &PROXY_CROSS };
 
 /* The read accessor answers the flow's view as a const record and captures nothing; proxy_for_write captures before
    it answers a mutable one, and every write holds that pointer. `origin` is a POD pointer and `doc` a POD id inside
@@ -936,6 +944,10 @@ static JSContext *proxy_realm(JSContext *ctx, JSValueConst proxy, const ProxyDat
         w->realm = navigable_realm(ctx, p->doc, p->url, p->top_level_url, p->origin, proxy, NULL, 0, NULL, NULL,
                                    p->creator_policy, p->creator_base_url, p->creation_sandbox_flags, p->created);
         wp_set(ctx, proxy, w, &w->window, JS_GetGlobalObject(w->realm));
+        /* HTML §6.4.2's writes to this Window while it had no realm are its record's from here. */
+        user_activation_adopt(w->realm, w->deferred_activation, w->deferred_history);
+        w->deferred_history = 0;
+        wp_set(ctx, proxy, w, &w->deferred_activation, JS_UNDEFINED);
     }
     return p->realm;
 }
@@ -1006,6 +1018,10 @@ void window_proxy_navigate(JSContext *ctx, JSValueConst proxy, JSContext *realm,
            "off the queue without running; they are not work to preserve");
     p->realm  = realm;
     wp_set(ctx, proxy, p, &p->window, JS_GetGlobalObject(realm));
+    /* The incoming Document has a Window of its own, built at its load with its own §6.4.1 values, so whatever
+       §6.4.2 wrote for a Window this navigable never built goes with that Window. */
+    p->deferred_history = 0;
+    wp_set(ctx, proxy, p, &p->deferred_activation, JS_UNDEFINED);
     p->doc    = doc;
     /* The old strings are not freed: a parked flow's saved bytes still name them (see proxy_of). */
     p->url    = proxy_intern(url);
@@ -1068,6 +1084,8 @@ void window_proxy_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t 
        remote proxy holds neither, which window_proxy_is_remote asserts on every ask. */
     p->realm = NULL;
     wp_set(ctx, proxy, p, &p->window, JS_UNDEFINED);
+    p->deferred_history = 0;
+    wp_set(ctx, proxy, p, &p->deferred_activation, JS_UNDEFINED);
     p->doc = doc;
     p->url = proxy_intern(url);       /* the old strings stay: a parked flow's saved bytes still name them */
     DCHECK(origin != NULL, "a navigable was navigated to a peer's document with no origin — the load computed one");
@@ -1231,6 +1249,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
     p->window = JS_UNDEFINED;   /* materialized by proxy_realm, at creation or on the first read */
     p->name_val = JS_UNDEFINED;
     p->session_shed = JS_UNDEFINED;
+    p->deferred_activation = JS_UNDEFINED;
     p->realm  = NULL;
     p->url    = url ? proxy_intern(url) : NULL;   /* NULL only for the self proxy, whose realm is already built */
     p->created = created;
@@ -1454,6 +1473,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
     p->window = JS_UNDEFINED;   /* it lives in another instance; there is nothing local to hold */
     p->name_val = JS_UNDEFINED;
     p->session_shed = JS_UNDEFINED;
+    p->deferred_activation = JS_UNDEFINED;
     p->created = JS_UNDEFINED;   /* its environment is the peer's, which stated its own time origin */
     DCHECK(origin != NULL, "a remote navigable was minted with no origin — the peer's principal is what every "
                            "cross-origin filter over this proxy compares, and it is stated by the trusted zone");
@@ -1731,6 +1751,7 @@ void window_proxy_set_destroyed(JSContext *ctx, JSValueConst proxy)
        rewinding this flow restores the binding exactly, as in window_proxy_navigate. That is what lets a
        destruction give memory back without a flow losing the document it stands in. */
     wp_set(ctx, proxy, p, &p->window, JS_UNDEFINED);
+    wp_set(ctx, proxy, p, &p->deferred_activation, JS_UNDEFINED);
     p->realm  = NULL;
     /* `materialized` now answers that this navigable has no active document; proxy_realm asserts the other side:
        a NULL realm on a destroyed navigable means "there is none", never "not yet". */
@@ -2018,6 +2039,30 @@ bool window_proxy_materialized(JSValueConst proxy)
     const ProxyData *p = JS_GetOpaque(proxy, g_proxy_class);
     DCHECK(p != NULL, "something that is not a WindowProxy was asked whether its document is materialized");
     return p->realm != NULL;
+}
+
+void window_proxy_deferred_activation(JSValueConst proxy, JSValueConst *last, uint8_t *history)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL && last != NULL && history != NULL,
+           "a deferred Window's activation values were read off something that is not a WindowProxy, or into "
+           "nowhere");
+    *last = p->deferred_activation;
+    *history = p->deferred_history;
+}
+
+void window_proxy_set_deferred_activation(JSContext *ctx, JSValueConst proxy, JSValue last, uint8_t history)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL && p->realm == NULL && world_doc_hosted(p->doc) && !p->destroyed,
+           "a deferred Window's activation values were written for a navigable whose realm is built, whose active "
+           "document is a peer's, or which §7.5.10 destroyed — only a hosted deferred Window has them");
+    DCHECK(history <= 3 && (JS_IsUndefined(last) || JS_IsNumber(last) || concolic_is(last)),
+           "a deferred Window's activation values are neither unwritten, a moment nor negative infinity");
+    p->deferred_history = history;
+    wp_set(ctx, proxy, p, &p->deferred_activation, last);
 }
 
 bool window_proxy_is_remote(JSValueConst proxy)
@@ -4354,10 +4399,10 @@ static bool proxy_record_valid(const void *rec)
     return p->doc != 0 && p->origin != NULL && p->name_known <= 1 && p->is_popup <= 1 && p->is_auxiliary <= 1 &&
            p->opened_by_page <= 1 &&
            p->ever_navigated <= 1 && p->created_by_web_content <= 1 && p->closing <= 1 && p->destroyed <= 1 &&
-           p->bc_discarded <= 1 && (p->realm != NULL) == JS_IsObject(p->window);
+           p->bc_discarded <= 1 && p->deferred_history <= 3 && (p->realm != NULL) == JS_IsObject(p->window);
 }
 static const JSRecordLayout PROXY_LAYOUT = {
-    .size = sizeof(ProxyData), .val_off = PROXY_VALS, .n_val = 7, .fields = PROXY_FIELDS,
+    .size = sizeof(ProxyData), .val_off = PROXY_VALS, .n_val = PROXY_N_VALS, .fields = PROXY_FIELDS,
     .n_fields = (int)(sizeof PROXY_FIELDS / sizeof PROXY_FIELDS[0]), .valid = proxy_record_valid,
     .index_owner = proxy_index_owner, .cross_names = PROXY_GRAPH_NAMES,
     .n_cross_names = (int)(sizeof PROXY_GRAPH_NAMES / sizeof PROXY_GRAPH_NAMES[0]),

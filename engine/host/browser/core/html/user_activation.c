@@ -17,6 +17,7 @@
 #include "core/html/html_iframe.h"
 #include "core/html/user_activation.h"
 #include "core/timing/hr_time.h"
+#include "core/timing/event_loop.h"   /* the unsafe moment a deferred Window's notification is stored at */
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -62,6 +63,10 @@
    Zero is "ask the first", which is what a zeroed byte already reads as and what every answered question
    leaves behind. */
 enum { UA_PH_STICKY = 0, UA_PH_RECENT };
+
+/* The byte a deferred navigable carries beside its stored timestamp (window_proxy_deferred_activation): whether
+   §6.4.2's notification ran for its Window, and whether a history-action consumption ran after the last one. */
+enum { UA_DEFERRED_NOTIFIED = 1, UA_DEFERRED_HISTORY_SPENT = 2 };
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;
 
@@ -329,27 +334,32 @@ static void ua_activate(JSContext *rctx)
     close_watcher_notify_user_activation(rctx);
 }
 
-/* THE ACTIVE DOCUMENT'S REALM OF A NAVIGABLE IN THE SET — with the two states that are not realms named at the
-   point they are reached rather than skipped past.
-   A navigable in ANOTHER INSTANCE holds its Window in the peer's heap; a timestamp written here would be
-   written into a record no read of that Window will ever see.
-   An UNMATERIALIZED navigable is the harder one: §7.4 already created the Window this step must write to and
-   navigable.c DEFERS building its realm until something reaches it, so the Window the standard is talking
-   about exists and its state has nowhere to live yet. */
-static JSContext *ua_window_realm(JSContext *ctx, JSValueConst proxy)
+/* §6.4.2 step 5 for the active window of `proxy`, a navigable of this agent: its realm's record where the realm is
+   built, and otherwise the navigable's deferred values (window_proxy_deferred_activation), stored as the unsafe
+   moment so the realm adopts the timestamp measured from its own time origin when it is built (user_activation_
+   adopt). A realm is never built from this walk: materializing every navigable a frontier created in order to
+   look at it is the heap exhaustion the deferral exists to avoid. Answers the realm, or NULL for a deferred
+   navigable, which shows its initial about:blank and has no child navigables (window_proxy_materialized). */
+static JSContext *ua_activate_navigable(JSContext *ctx, JSValueConst proxy)
 {
+    JSContext *rctx;
+
     DCHECK(!window_proxy_is_remote(proxy),
-           "§6.4.2's activation walk reached a navigable whose ACTIVE WINDOW is a PEER instance's — its "
-           "§6.4.1 values live in that instance's heap, so the write has to be POSTED to the instance "
-           "holding that document (window_proxy_doc names which one) exactly as a cross-instance read is");
-    DCHECK(window_proxy_materialized(proxy),
-           "§6.4.2's activation walk reached a navigable whose realm is still DEFERRED — §7.4 created its "
-           "Window and this step sets that Window's last activation timestamp, so BUILD the deferred Window's "
-           "activation state: carry §6.4.1's three values on the NAVIGABLE and hand them to the realm when "
-           "it materializes, never materialize a realm from this walk (window_proxy.h: materializing every "
-           "navigable a frontier ever created in order to look at it is the heap exhaustion the deferral "
-           "exists to avoid)");
-    return window_proxy_realm(ctx, proxy);
+           "§6.4.2's activation walk reached a navigable whose active window is a peer instance's — its §6.4.1 "
+           "values live in that instance's heap, so post the write to the instance holding that document "
+           "(window_proxy_doc names which one) as a cross-instance read is posted");
+    if (!window_proxy_materialized(proxy)) {
+        JSValueConst last;
+        uint8_t flags;
+
+        window_proxy_deferred_activation(proxy, &last, &flags);
+        window_proxy_set_deferred_activation(ctx, proxy, event_loop_now(ctx),
+                                             (uint8_t)((flags | UA_DEFERRED_NOTIFIED) & ~UA_DEFERRED_HISTORY_SPENT));
+        return NULL;
+    }
+    rctx = window_proxy_realm(ctx, proxy);
+    ua_activate(rctx);
+    return rctx;
 }
 
 /* STEP 3 — "Extend windows with the active window of each of document's ancestor navigables". NO ORIGIN FILTER:
@@ -362,7 +372,7 @@ static void ua_notify_ancestors(JSContext *ctx, JSValueConst self)
     while (window_proxy_is(p)) {
         JSValue next;
 
-        ua_activate(ua_window_realm(ctx, p));
+        (void)ua_activate_navigable(ctx, p);
         next = window_proxy_parent_navigable(ctx, p);
         JS_FreeValue(ctx, p);
         p = next;
@@ -372,8 +382,8 @@ static void ua_notify_ancestors(JSContext *ctx, JSValueConst self)
 
 /* STEP 4 — "Extend windows with the active window of each of document's descendant navigables, filtered to
    include only those navigables whose active document's origin is same origin with document's origin".
-   THE FILTER DOES NOT PRUNE THE SUBTREE, and that is why a cross-origin descendant is the cross-instance gap
-   ua_window_realm names rather than a case to skip past: a SAME-ORIGIN GRANDCHILD under a cross-origin child is
+   THE FILTER DOES NOT PRUNE THE SUBTREE, and that is why a cross-origin descendant is a cross-instance gap the
+   walk asserts rather than a case to skip past: a SAME-ORIGIN GRANDCHILD under a cross-origin child is
    a descendant navigable whose active document is same origin, so it is in this set, and skipping the child
    would silently drop everything under it. Within one instance the filter is therefore always true — an
    instance is an origin-keyed agent cluster — which is asserted rather than assumed, because a filter that
@@ -404,13 +414,19 @@ static void ua_notify_descendants(JSContext *ctx, JSContext *from)
             JS_FreeValue(ctx, kid);
             continue;
         }
-        kctx = ua_window_realm(ctx, kid);
+        DCHECK(!window_proxy_is_remote(kid),
+               "§6.4.2 step 4's walk reached a navigable whose active document is a peer instance's — a "
+               "same-origin descendant under it lives in that instance's walk, so post the notification there");
         same = window_proxy_same_origin_of(kid);
         DCHECK(same,
                "a navigable THIS agent holds answered cross-origin — an instance is an origin-keyed agent "
-               "cluster, so every document in it shares one origin and ua_window_realm has already crashed on "
-               "the ones that do not");
-        if (same) ua_activate(kctx);
+               "cluster, so every document in it shares one origin");
+        kctx = same ? ua_activate_navigable(ctx, kid)
+             : window_proxy_materialized(kid) ? window_proxy_realm(ctx, kid) : NULL;
+        if (kctx == NULL) {   /* a deferred navigable has no child navigables */
+            JS_FreeValue(ctx, kid);
+            continue;
+        }
         n = iframe_child_navigable_count(kctx);
         for (i = n - 1; i >= 0; i--)
             JS_SetPropertyUint32(ctx, stack, ntop++, iframe_child_navigable(kctx, i));
@@ -472,26 +488,37 @@ static bool ua_consume_page(JSContext *ctx, bool history, bool sticky, bool prob
             JS_FreeValue(ctx, nav);
             continue;
         }
-        if (!window_proxy_materialized(nav)) {
-            /* THIS USED TO BE A SKIP, AND ITS JUSTIFICATION DIED WITH THE CONSTANT. It read "step 5 is a no-op
-               on it": the Window had never been activated, so its timestamp was positive infinity and neither
-               write changed anything. That is no longer true — a Window whose realm has not been built yet has
-               no record, and the record it will be BORN with holds the unknown, so a consumption that skips it
-               leaves it answering §6.4.1's transient question out of the arm this very flow committed to when
-               it decided to consume. That is the deep-iframe abuse §6.4.2's note names the exhaustive walk to
-               prevent, arriving by the one door the walk does not cover. */
-            DFAIL("§6.4.2's consumption reached a navigable whose realm is still DEFERRED, and its Window's "
-                  "activation state has nowhere to be spent — BUILD what ua_window_realm's own assert names: "
-                  "carry §6.4.1's three values on the NAVIGABLE and hand them to the realm when it "
-                  "materializes, so a consumption reaches a Window that has not run any code yet. Never "
-                  "materialize a realm from this walk (window_proxy.h: materializing every navigable a frontier "
-                  "ever created in order to look at it is the heap exhaustion the deferral exists to avoid)");
-        }
         DCHECK(!window_proxy_is_remote(nav),
                "§6.4.2's consumption reached a navigable whose ACTIVE WINDOW is a PEER instance's — the walk "
                "is deliberately NOT origin-filtered, so a cross-origin frame is IN this set and skipping it "
                "would leave it holding an activation this page has already spent; POST the consumption to the "
                "instance holding that document exactly as a cross-instance read is posted");
+        if (!window_proxy_materialized(nav)) {
+            /* A Window whose realm is deferred: step 5 writes the navigable's deferred values, which its realm
+               adopts when it is built (user_activation_adopt). Where nothing wrote them it is born holding the
+               activation source this realm's record holds, so `sticky` answers for it as for any Window holding
+               it. It has no child navigables. */
+            JSValueConst last;
+            uint8_t flags;
+
+            window_proxy_deferred_activation(nav, &last, &flags);
+            if (history) {
+                if (!probe)
+                    window_proxy_set_deferred_activation(ctx, nav, JS_DupValue(ctx, last),
+                                                         (uint8_t)(flags | UA_DEFERRED_HISTORY_SPENT));
+            } else {
+                JSValue src = ua_ts(ctx, UA_SOURCE);
+                bool unknown = JS_IsUndefined(last) && concolic_is(src);
+                bool activated = !JS_IsUndefined(last) || (unknown && sticky);
+
+                JS_FreeValue(ctx, src);
+                if (unknown) any_unknown = true;
+                if (!probe && activated)
+                    window_proxy_set_deferred_activation(ctx, nav, JS_NewFloat64(ctx, -INFINITY), flags);
+            }
+            JS_FreeValue(ctx, nav);
+            continue;
+        }
         nctx = window_proxy_realm(ctx, nav);
         if (history) {
             /* "set window's has history-action activation to false" */
@@ -548,6 +575,28 @@ int user_activation_consume_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase)
 void user_activation_consume_history_action(JSContext *ctx)
 {
     ua_consume_page(ctx, true, /*sticky, unread by the copy*/ false, /*probe*/ false);
+}
+
+void user_activation_adopt(JSContext *rctx, JSValueConst last, uint8_t flags)
+{
+    bool notified = (flags & UA_DEFERRED_NOTIFIED) != 0;
+    bool consumed = JS_IsNumber(last) && !concolic_is(last) && ua_number(rctx, last) == -INFINITY;
+
+    DCHECK(flags <= (UA_DEFERRED_NOTIFIED | UA_DEFERRED_HISTORY_SPENT) &&
+           (JS_IsUndefined(last) ? !notified : notified || consumed),
+           "a deferred Window's §6.4.1 values are inconsistent — a stored timestamp is a notification's moment or "
+           "a consumption's negative infinity, and only a notification sets the notified flag");
+    if (!JS_IsUndefined(last)) {
+        /* Step 5.1's "current high resolution time" given this Window at the notification's moment, or the
+           consumption's negative infinity; step 5.3's sticky activation holds either way. */
+        ua_set(rctx, UA_LAST, consumed ? JS_NewFloat64(rctx, -INFINITY) : hr_time_relative(rctx, last));
+        ua_set(rctx, UA_STICKY, JS_TRUE);
+    }
+    if (flags & UA_DEFERRED_HISTORY_SPENT) ua_set(rctx, UA_HISTORY, JS_FALSE);
+    else if (notified) ua_set(rctx, UA_HISTORY, JS_TRUE);   /* step 5.2 */
+    /* Step 5.4. No close watcher of this Window existed before its realm, so its manager is the initial one, on
+       which a second notification with no group established between changes nothing. */
+    if (notified) close_watcher_notify_user_activation(rctx);
 }
 
 /* ---- §6.4.4's UserActivation INTERFACE -----------------------------------------------------------------------
