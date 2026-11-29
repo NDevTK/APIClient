@@ -16306,12 +16306,14 @@ static int engine_chain_spill(const Flow *keep) {
     g_chain_asks++;
 #if APICLIENT_DEV
     /* The pins' reach against a split census's marks over every chain a switch-in may apply (each resident
-       member's, `keep`'s, each foreign world's, the one the heap shows), at flow_pick's sampled cadence: every
-       written stub's chain is spillable by both or by neither. */
+       member's, `keep`'s, each foreign world's, the one the heap shows): every written stub's chain is spillable
+       by both or by neither. At every ask while the frontier is short, and past 256 members once per a quarter
+       of its count in asks, so the census costs each ask a constant amortized. */
     {
-        static long asks;
+        static long asks, due;   /* the asks so far, and the one the next long census is due at */
 
-        if (flow_count() <= 256 || (++asks & 63) == 0) {
+        if (flow_count() <= 256 || ++asks >= due) {
+            due = asks + flow_count() / 4;
             cow_chain_split_begin();
             for (int m = 0; m < flow_count(); m++) {
                 const Flow *f = flow_at(m);
