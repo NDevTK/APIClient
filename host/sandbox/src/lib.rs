@@ -123,6 +123,12 @@ pub fn policy_kill() -> Exit {
     backend::policy_kill()
 }
 
+/// How a sandboxed program that aborts ends: abort(3)'s SIGABRT on Linux, the __fastfail that Rust's abort
+/// raises on Windows (STATUS_STACK_BUFFER_OVERRUN).
+pub fn abort_exit() -> Exit {
+    backend::abort_exit()
+}
+
 /// How long a process whose conversation ended may take to end itself before its sandbox is killed: the two
 /// seconds Chromium's EnsureProcessTerminated (base/process/kill_posix.cc) gives a child.
 pub const END_GRACE: Duration = Duration::from_secs(2);

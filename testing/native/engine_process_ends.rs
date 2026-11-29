@@ -18,10 +18,6 @@ use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::pump::{PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Role, Sandboxed, Spec, lockdown};
 
-/// SIGABRT's number, which abort(3) raises: 6 on every Linux architecture (signal(7)). The DFAIL rows read
-/// Linux's ending of a process; on another backend they read that backend's.
-const SIGABRT: i32 = 6;
-
 const MODE: &str = "--stand-in";
 
 fn stand_in(mode: &str) -> ! {
@@ -188,18 +184,24 @@ fn main() {
     drop(silent);
 
     // A sealed engine process's DFAIL reaches the zone as its record and ends as the abort it is. The
-    // control, a process that sealed without routing its records, shows what the row would read otherwise.
+    // control seals without routing its records: on Linux its panic's write to stderr is refused by the
+    // allowlist (the failure the routing fixed); on Windows it has no stderr, and it aborts with no record.
     let (armed, armed_end) = records_and_end(&pump, "dfail-sealed");
     assert!(
         armed.contains("\"phase\":\"assert\"") && armed.contains("a sealed stand-in's DFAIL"),
         "the sealed DFAIL's record did not reach the zone: {armed:?}"
     );
-    assert_eq!(armed_end, Exit::Terminated(SIGABRT), "{armed}");
+    assert_eq!(armed_end, apiclient_sandbox::abort_exit(), "{armed}");
     let (control, control_end) = records_and_end(&pump, "dfail-unrouted");
     assert!(
         control.is_empty(),
         "an unrouted DFAIL reached the zone: {control:?}"
     );
-    assert_eq!(control_end, apiclient_sandbox::policy_kill(), "{control}");
+    let unrouted = if cfg!(target_os = "linux") {
+        apiclient_sandbox::policy_kill()
+    } else {
+        apiclient_sandbox::abort_exit()
+    };
+    assert_eq!(control_end, unrouted, "{control}");
     println!("engine_process_ends: every row holds");
 }

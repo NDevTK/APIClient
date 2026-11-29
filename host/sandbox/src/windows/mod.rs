@@ -250,6 +250,12 @@ pub(crate) fn available() -> Result<(), crate::Refused> {
 
 pub(crate) fn enter_reaper_if_requested() {}
 
+/// NTSTATUS STATUS_STACK_BUFFER_OVERRUN, which __fastfail ends a process with (measured on windows-latest as
+/// the exit of a sandboxed program that aborted).
+pub(crate) fn abort_exit() -> Exit {
+    Exit::Terminated(0xC000_0409_u32 as i32)
+}
+
 pub(crate) fn policy_kill() -> Exit {
     Exit::Terminated(POLICY_REFUSED as i32)
 }

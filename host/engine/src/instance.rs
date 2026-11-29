@@ -52,9 +52,9 @@ pub const ENGINE_THREAD_STACK_BYTES: usize = WASM_STACK_BYTES + (8 << 20);
 
 /// The link's target (engine/build.mjs's WASM_TARGET and WASM_SJLJ): Memory64 and the exception-handling
 /// proposal, under Cranelift's default optimizer and register allocator, one function at a time: the dev
-/// artifact's compile peaks at 2.7 GB resident serially, dominated by JS_CallInternal, and a parallel compile
-/// adds each worker's function to that. Winch is not an option, since it compiles no GC types and the setjmp
-/// lowering (fg_write) holds an exnref.
+/// artifact's compile peaks at 2.7 GB resident serially and 3.1 GB in parallel, JS_CallInternal deciding
+/// both, and on a loaded host the serial compile is also the faster. Winch is not an option, since it
+/// compiles no GC types and the setjmp lowering (fg_write) holds an exnref.
 pub fn runtime_config() -> Config {
     let mut config = Config::new();
     config.parallel_compilation(false);

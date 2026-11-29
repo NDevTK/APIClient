@@ -99,6 +99,10 @@ pub(crate) fn seal(_role: Role) {
 
 pub(crate) fn enter_reaper_if_requested() {}
 
+pub(crate) fn abort_exit() -> Exit {
+    panic!("{UNBUILT}");
+}
+
 pub(crate) fn policy_kill() -> Exit {
     panic!("{UNBUILT}");
 }

@@ -634,8 +634,11 @@ mod probe {
 fn main() {
     #[cfg(any(target_os = "linux", windows))]
     probe::main();
+    // The macOS backend's residual: the probe refuses, which is how that backend's absence shows.
     #[cfg(not(any(target_os = "linux", windows)))]
-    panic!(
-        "the sandbox probe has a Linux and a Windows backend; this target has no sandbox backend"
-    );
+    {
+        let r = apiclient_sandbox::available().expect_err("an unbuilt backend refuses");
+        println!("sandbox probe: refused: {}", r.0);
+        std::process::exit(1);
+    }
 }

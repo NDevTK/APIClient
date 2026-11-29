@@ -106,6 +106,10 @@ pub(crate) fn policy_kill() -> crate::Exit {
     crate::Exit::Terminated(libc::SIGSYS)
 }
 
+pub(crate) fn abort_exit() -> crate::Exit {
+    crate::Exit::Terminated(libc::SIGABRT)
+}
+
 /// execve(2) of /bin/true, which every role's allowlist kills.
 pub(crate) fn attempt_exec() {
     let argv = [c"/bin/true".as_ptr(), std::ptr::null()];
