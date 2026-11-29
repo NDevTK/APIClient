@@ -443,7 +443,7 @@ const char *concolic_lit_report_name(ConcolicLit k)
  *   - no field's contents can spell another field's boundary, so two different sequences never write the same
  *     string. A separator with a forbidden byte (concolic_source_wrap_joint's scheme) cannot work here: a
  *     member is often a property name, which a page may spell with any byte.
- *   - the length is measured and written by the same snprintf, so no buffer can truncate; a truncated key is
+ *   - the length is measured and written by the same function, so no buffer can truncate; a truncated key is
  *     two predicates under one name.
  * An absent member makes the whole composition absent (see the struct above).
  * A spelling longer than CONCOLIC_IDENT_SPELL_MAX is replaced by its digest (ident_digest), so every identity is
@@ -451,23 +451,35 @@ const char *concolic_lit_report_name(ConcolicLit k)
  * (`src = src.substring(re.exec(src)[0].length)`) would otherwise double its identity at every iteration. */
 #define CONCOLIC_IDENT_SPELL_MAX 256
 
+/* A field's `<byte length>:` prefix, written into the end of `pre` in decimal; answers where it starts. */
+static size_t ident_field_prefix(char pre[24], size_t l)
+{
+    size_t at = 23;
+
+    pre[at] = ':';
+    do {
+        pre[--at] = (char)('0' + l % 10);
+        l /= 10;
+    } while (l);
+    return at;
+}
+
 static size_t ident_field_len(const char *f)
 {
     char pre[24];
-    int w = snprintf(pre, sizeof pre, "%lu:", (unsigned long)strlen(f));
-    DCHECK(w > 0 && (size_t)w < sizeof pre, "an identity field's length did not fit its own prefix");
-    return (size_t)w + strlen(f);
+    size_t l = strlen(f);
+
+    return 24 - ident_field_prefix(pre, l) + l;
 }
 
 static size_t ident_field_put(char *out, size_t at, const char *f)
 {
     char pre[24];
-    int w = snprintf(pre, sizeof pre, "%lu:", (unsigned long)strlen(f));
-    size_t l = strlen(f);
-    DCHECK(w > 0 && (size_t)w < sizeof pre, "an identity field's length did not fit its own prefix");
-    memcpy(out + at, pre, (size_t)w);
-    memcpy(out + at + (size_t)w, f, l);
-    return at + (size_t)w + l;
+    size_t l = strlen(f), from = ident_field_prefix(pre, l);
+
+    memcpy(out + at, pre + from, 24 - from);
+    memcpy(out + at + (24 - from), f, l);
+    return at + (24 - from) + l;
 }
 
 /* The identity of a spelling too long to keep: the composition `#` over the first 128 bits of the spelling's
@@ -544,9 +556,9 @@ static void ident_set_order(const char *const *idents, int n, int *order)
     }
 }
 
-/* The display shape, sized from its parts. concolic_exotic_get's shape is also the field path an @S candidate
-   is injected at, so a truncated shape would give two sources one provenance. Measured once, written once,
-   freed by the caller. */
+/* A display shape that formats a number, sized from its parts; one assembled from strings alone is shape_cat's.
+   concolic_exotic_get's shape is also the field path an @S candidate is injected at, so a truncated shape would
+   give two sources one provenance. Measured once, written once, freed by the caller. */
 static char *shapef(const char *fmt, ...)
 {
     va_list ap;
@@ -566,6 +578,34 @@ static char *shapef(const char *fmt, ...)
     (void)m;
     return out;
 }
+
+/* A display shape that is its parts written one after another: `n` borrowed NUL-terminated strings, measured
+   once and copied once, so a shape assembled from strings is never formatted. Freed by the caller. A NULL part
+   is a caller that skipped its `? :` default; the release arm spells it as shapef's printf did. */
+static char *shape_cat_parts(const char *const *parts, size_t n)
+{
+    size_t total = 0, at = 0, i;
+    char *out;
+
+    for (i = 0; i < n; i++) {
+        DCHECK(parts[i] != NULL, "a display shape was assembled from an absent part; its caller writes the "
+                                 "`{}` or `?` that stands for an operand with no shape");
+        total += strlen(parts[i] ? parts[i] : "(null)");
+    }
+    out = reclaim_malloc(total + 1);
+    CHECK(out, "concolic: OOM building a display shape");
+    for (i = 0; i < n; i++) {
+        const char *p = parts[i] ? parts[i] : "(null)";
+        size_t l = strlen(p);
+        memcpy(out + at, p, l);
+        at += l;
+    }
+    out[at] = '\0';
+    return out;
+}
+#define shape_cat(...)                                                                                     \
+    shape_cat_parts((const char *const[]){ __VA_ARGS__ },                                                  \
+                    sizeof((const char *const[]){ __VA_ARGS__ }) / sizeof(const char *))
 
 /* Which kind of concrete operand this is, and whether this engine may spell it at all. Asked here and nowhere
    else, because a comparison spells its other operand twice (as half the predicate's identity and as the value
@@ -873,19 +913,19 @@ static char *lit_shape(ConcolicLit kind, const char *tok)
     case CONCOLIC_LIT_STRING: r = shape_quote(tok); break;
     /* §6.1.6.2 The BigInt Type spells 5n as "5", the Number's spelling, so the `n` keeps the two apart as the
        identity's kind does. */
-    case CONCOLIC_LIT_BIGINT: r = shapef("%sn", tok); break;
+    case CONCOLIC_LIT_BIGINT: r = shape_cat(tok, "n"); break;
     case CONCOLIC_LIT_NUMBER:
     case CONCOLIC_LIT_BOOL:
     case CONCOLIC_LIT_NULL:
     case CONCOLIC_LIT_UNDEFINED:
         /* §7.1.19 ToString ( arg ) of each of these is the literal a page writes for it, and no two of the
            four spell one token, so the token alone separates what the identity separates. */
-        r = shapef("%s", tok);
+        r = shape_cat(tok);
         break;
     /* Refused above. Listed so the switch has no `default` and a kind added to ConcolicLit draws a -Wswitch
        warning; the release arm is the same "?" the unspellable path answers. */
     case CONCOLIC_LIT_NONE:
-        r = shapef("?");
+        r = shape_cat("?");
         break;
     }
     return r;
@@ -906,7 +946,7 @@ static char *derived_operand_shape(JSContext *ctx, JSValueConst v)
 
     if (concolic_is(v)) {
         const char *sh = concolic_shape_c(v);
-        return shapef("%s", sh ? sh : "{}");
+        return shape_cat(sh ? sh : "{}");
     }
     tok = literal_tok(ctx, v, &kind);
     /* An intrinsic renders as the name literal_ident composed its identity from, in §6.1.7.4 Well-Known
@@ -914,14 +954,14 @@ static char *derived_operand_shape(JSContext *ctx, JSValueConst v)
     if (!tok) {
         char *nm = intrinsic_name(ctx, v);
         char *q;
-        if (nm) { r = shapef("%s", nm); free(nm); return r; }
+        if (nm) { r = shape_cat(nm); free(nm); return r; }
         /* A registered symbol renders as the call the page wrote, from the key literal_ident composed its
            identity from. The key is quoted by shape_quote, so the shape separates every pair of keys the
            identity does, and `Symbol.for("k")` stays clear of a String operand's `"k"`. */
         q = registry_key(ctx, v);
         if (q) {
             char *quoted = shape_quote(q);
-            r = shapef("Symbol.for(%s)", quoted);
+            r = shape_cat("Symbol.for(", quoted, ")");
             free(quoted); free(q);
             return r;
         }
@@ -930,9 +970,9 @@ static char *derived_operand_shape(JSContext *ctx, JSValueConst v)
            symbol, a String or a Number, and a class added to JS_CreationName moves both halves at once. */
         {
             char *cn = creation_name(ctx, v);
-            if (cn) { r = shapef("%s", cn); free(cn); return r; }
+            if (cn) { r = shape_cat(cn); free(cn); return r; }
         }
-        return shapef("?");
+        return shape_cat("?");
     }
     r = lit_shape(kind, tok);
     free(tok);
@@ -965,7 +1005,7 @@ static char *regexp_value_name(JSContext *ctx, JSValueConst v)
     CHECK(s != NULL, "concolic: OOM copying a regular expression's value name");
     /* A source holding a NUL is page bytes a NUL-terminated copy would truncate onto another's name. */
     if (len != strlen(s)) { JS_FreeCString(ctx, s); return NULL; }
-    r = stateful ? shapef("%s#%u", s, (unsigned)concolic_mint_ordinal_hook(ctx)) : shapef("%s", s);
+    r = stateful ? shapef("%s#%u", s, (unsigned)concolic_mint_ordinal_hook(ctx)) : shape_cat(s);
     JS_FreeCString(ctx, s);
     return r;
 }
@@ -3382,9 +3422,9 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
 
     DCHECK(key != NULL && op != NULL, "an assumed outcome was noted with no key or no operation");
     DCHECK(completion >= 0, "an assumed outcome was noted with no completion");
-    /* Spelled before the entry is taken: shapef allocates through reclaim, and cons_entry's result is dead
+    /* Spelled before the entry is taken: shape_cat allocates through reclaim, and cons_entry's result is dead
        across anything that may grow the head. */
-    spelled = shapef("%s(%s)", op, operand_shape ? operand_shape : "{}");
+    spelled = shape_cat(op, "(", operand_shape ? operand_shape : "{}", ")");
     c = cons_entry(key);
     DCHECKF(c->truth == 1,
             "an assumed outcome was noted under `%s`, a completion the constraint has not settled — outcome_settle "
@@ -4940,7 +4980,7 @@ static void gates_clear(void)
    output is not the empty string, then append U+0026 (&) to output." */
 static void tuple_join(char **list, char *tuple)
 {
-    char *out = **list ? shapef("%s&%s", *list, tuple) : reclaim_strdup(tuple);
+    char *out = **list ? shape_cat(*list, "&", tuple) : reclaim_strdup(tuple);
 
     CHECK(out != NULL, "concolic: OOM joining a gate's tuple onto its base");
     free(*list);
@@ -5753,7 +5793,7 @@ const char *concolic_source_identity(const char *src)
 
         CHECK(name != NULL, "concolic: OOM naming a member of an event sequence");
         for (int i = 0; i < g_members[m].n; i++) {
-            char *seg = row_segment(g_members[m].path[i]), *grown = shapef("%s.%s", name, seg);
+            char *seg = row_segment(g_members[m].path[i]), *grown = shape_cat(name, ".", seg);
 
             free(seg);
             free(name);
@@ -5878,7 +5918,7 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
 
     if (!c) return JS_UNDEFINED;
     field = JS_AtomToCString(ctx, atom);
-    shape = shapef("%s.%s", c->shape ? c->shape : "{}", field ? field : "?");
+    shape = shape_cat(c->shape ? c->shape : "{}", ".", field ? field : "?");
     f[0] = c->ident; f[1] = field;                           /* a name that would not convert -> no identity */
     ident = concolic_ident_compose(".", f, 2);
     member_row_file(c, shape, ident, field, 0);
@@ -5956,9 +5996,9 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
 
             CHECK(mname != NULL, "concolic: OOM reading a member's name");
             {
-                char *seg = row_segment(mname), *path = shapef("%s.%s", g_srcs[nrow].path, mname);
+                char *seg = row_segment(mname), *path = shape_cat(g_srcs[nrow].path, ".", mname);
 
-                nsrc = shapef("%s.%s", g_srcs[nrow].src, seg);
+                nsrc = shape_cat(g_srcs[nrow].src, ".", seg);
                 concolic_declare_named_source(nsrc, g_srcs[nrow].parent, path);
                 free(seg);
                 free(path);
@@ -5974,10 +6014,10 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
             CHECK(mname != NULL, "concolic: OOM reading a member's name");
             {
                 char *seg = row_segment(mname);
-                char *path = *g_srcs[jrow].json ? shapef("%s.%s", g_srcs[jrow].json, seg) : shapef("%s", seg);
+                char *path = *g_srcs[jrow].json ? shape_cat(g_srcs[jrow].json, ".", seg) : shape_cat(seg);
 
                 DCHECK(nsrc == NULL, "a member read extended a named-access row and a JSON row at once");
-                nsrc = shapef("%s.%s", g_srcs[jrow].src, seg);
+                nsrc = shape_cat(g_srcs[jrow].src, ".", seg);
                 concolic_declare_json_source(nsrc, g_srcs[jrow].parent, path);
                 free(seg);
                 free(path);
@@ -6793,7 +6833,7 @@ JSValue concolic_new_cmp(JSContext *ctx, const char *src, int op, ConcolicLit ki
     sf[0] = src;
     kf[0] = lit_tag(kind); kf[1] = tok;
     ts = lit_shape(kind, tok);
-    shape = shapef("{%s}%s%s", src ? src : "", cmp_op_ident(JS_CONCOLIC_EQ_STRICT), ts);
+    shape = shape_cat("{", src ? src : "", "}", cmp_op_ident(JS_CONCOLIC_EQ_STRICT), ts);
     free(ts);
     /* The strict spelling, which makes this one entry with the page's own test: these members are defined as
        strict string equalities (HTML §6.2 Page visibility: "The `hidden` getter steps are to return true if
@@ -6839,7 +6879,7 @@ static JSValue rel_new(JSContext *ctx, const char *op, const char *a_name, JSVal
            "in the frontier over a question the engine can already answer");
     opq = concolic_is(a) ? a : b;
     if (a_name) {
-        sa = shapef("{%s}", a_name);
+        sa = shape_cat("{", a_name, "}");
         ia = concolic_ident_compose("named", &a_name, 1);
         CHECK(ia, "concolic: OOM composing a named operand's identity");
     } else {
@@ -6847,7 +6887,7 @@ static JSValue rel_new(JSContext *ctx, const char *op, const char *a_name, JSVal
         ia = ident_of_operand(ctx, a);
     }
     sb = derived_operand_shape(ctx, b);
-    shape = shapef("%s(%s, %s)", op, sa, sb);
+    shape = shape_cat(op, "(", sa, ", ", sb, ")");
     free(sa); free(sb);
     return pred_new(ctx, op, concolic_src_c(opq), concolic_root_c(opq), root_whose_of(opq),
                     ia, ident_of_operand(ctx, b),
@@ -6912,8 +6952,8 @@ JSValue concolic_new_conj(JSContext *ctx, JSValueConst a, JSValueConst b)
     side[1] = JS_GetOpaque(b, g_concolic_class);
     /* The conjunction as written, which is what a report states a decision over it as. The identity is the
        set and the shape the order the page gave; one set may have two shapes, never one shape two sets. */
-    shape = shapef("%s&&%s", concolic_shape_c(a) ? concolic_shape_c(a) : "{}",
-                   concolic_shape_c(b) ? concolic_shape_c(b) : "{}");
+    shape = shape_cat(concolic_shape_c(a) ? concolic_shape_c(a) : "{}", "&&",
+                      concolic_shape_c(b) ? concolic_shape_c(b) : "{}");
     /* The members, flattened: a conjunct that is itself a conjunction contributes its members, so
        `(p ∧ q) ∧ r` and `p ∧ (q ∧ r)` are one set and one key. */
     for (i = 0; i < 2; i++) {
@@ -7284,8 +7324,8 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
     {
         char *sa = derived_operand_shape(ctx, a), *sb = derived_operand_shape(ctx, b);
         /* An operator is written between its operands; SameValueZero is an abstract operation, so a call. */
-        shape = op == JS_CONCOLIC_EQ_SAME_VALUE_ZERO ? shapef("SameValueZero(%s, %s)", sa, sb)
-                                                     : shapef("%s%s%s", sa, cmp_op_ident(op), sb);
+        shape = op == JS_CONCOLIC_EQ_SAME_VALUE_ZERO ? shape_cat("SameValueZero(", sa, ", ", sb, ")")
+                                                     : shape_cat(sa, cmp_op_ident(op), sb);
         free(sa); free(sb);
     }
     res = pred_new(ctx, cmp_op_ident(op), src, root, root_whose_of(opq), iu, io,
@@ -7592,12 +7632,12 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
 
             derived_operand_name(ctx, argv[i], &owned[i], &a);
             f[i + 1] = owned[i];
-            next = args ? shapef("%s, %s", args, a) : shapef("%s", a);
+            next = args ? shape_cat(args, ", ", a) : shape_cat(a);
             free(a);
             free(args);
             args = next;
         }
-        shape = shapef("%s(%s)", c->shape ? c->shape : "{}", args ? args : "");
+        shape = shape_cat(c->shape ? c->shape : "{}", "(", args ? args : "", ")");
         free(args);
     }
     ident = concolic_ident_compose("()", f, argc + 1);
@@ -7779,7 +7819,7 @@ int concolic_rel_hook(JSContext *ctx, JSValue *sp, int op) {
     {
         JSValueConst opq = ca ? a : b, other = ca ? b : a;
         char *sa = derived_operand_shape(ctx, a), *sb = derived_operand_shape(ctx, b);
-        char *shape = shapef("%s%s%s", sa, rel_op_spelling(rel), sb);
+        char *shape = shape_cat(sa, rel_op_spelling(rel), sb);
         JSValue res;
 
         free(sa); free(sb);
@@ -7949,7 +7989,7 @@ int concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
     if (unary) {
         const char *f[1];
         char *ia = ident_of_operand(ctx, a);
-        shape = shapef("%s%s", name, concolic_shape_c(a) ? concolic_shape_c(a) : "{}");
+        shape = shape_cat(name, concolic_shape_c(a) ? concolic_shape_c(a) : "{}");
         f[0] = ia;
         ident = concolic_ident_compose(name, f, 1);
         free(ia);
@@ -7961,7 +8001,7 @@ int concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
            and it would render `x * 2` and `x * "2"` alike. An operand this engine refuses to spell renders `?`. */
         char *sa = derived_operand_shape(ctx, a);
         char *sb = derived_operand_shape(ctx, b);
-        shape = shapef("%s%s%s", sa, name, sb);
+        shape = shape_cat(sa, name, sb);
         free(sa); free(sb);
         f[0] = ia; f[1] = ib;
         ident = concolic_ident_compose(name, f, 2);
@@ -8068,7 +8108,7 @@ JSValue concolic_tostr_hook(JSContext *ctx, JSValueConst v) {
     src = concolic_src_c(v);
     root = concolic_root_c(v);
     sh = concolic_shape_c(v);
-    shape = shapef("String(%s)", sh ? sh : "{}");
+    shape = shape_cat("String(", sh ? sh : "{}", ")");
     f[0] = concolic_ident_c(v);
     ident = concolic_ident_compose("String", f, 1);
     ex = concolic_example(ctx, v);
@@ -8113,7 +8153,7 @@ JSValue concolic_tobool_hook(JSContext *ctx, JSValueConst v, int negate) {
     src  = concolic_src_c(v);
     root = concolic_root_c(v);
     sh   = concolic_shape_c(v);
-    shape = shapef(negate ? "!%s" : "Boolean(%s)", sh ? sh : "{}");
+    shape = negate ? shape_cat("!", sh ? sh : "{}") : shape_cat("Boolean(", sh ? sh : "{}", ")");
     /* The polarity is in the identity, because `!p` and `Boolean(p)` are opposite values, and not in the
        branch key, which is the same predicate for both. */
     f[0] = negate ? "!" : "ToBoolean"; f[1] = concolic_ident_c(v);
@@ -8240,7 +8280,7 @@ static JSValue derived_mint(JSContext *ctx, const char *op, const JSValueConst *
     /* The shape: one operand renders as a method on it; two or more render as the operation applied to them,
        since no one operand is the subject. */
     if (n == 1) {
-        shape = shapef("%s.%s()", parts[0], op);
+        shape = shape_cat(parts[0], ".", op, "()");
     } else {
         /* One pass over the operands' shapes: a machine's operand list is as long as the page's call made it. */
         size_t len = 0, at = 0;
@@ -8256,7 +8296,7 @@ static JSValue derived_mint(JSContext *ctx, const char *op, const JSValueConst *
             at += pl;
         }
         args[at] = '\0';
-        shape = shapef("%s(%s)", op, args);
+        shape = shape_cat(op, "(", args, ")");
     }
     /* `example` is what the caller got by running the real operation on the operands' own examples. */
     r = concolic_derived(ctx, shape, src ? src : shape, root ? root : shape,
@@ -8514,7 +8554,7 @@ JSValue concolic_new_named_access(JSContext *ctx, JSValueConst markup, JSValueCo
     if (row < 0 || g_srcs[row].path || !g_markup_component)
         return concolic_new_derived(ctx, "HTML §7.2.2.3 named access", ops, 2, JS_UNDEFINED);
     seg = row_segment(name_c);
-    src = shapef("%s.named(%s)", g_srcs[row].src, seg);
+    src = shape_cat(g_srcs[row].src, ".named(", seg, ")");
     concolic_declare_named_source(src, g_srcs[row].src, name_c);
     for (i = 0; i < 2; i++) fields[i] = ident_of_operand(ctx, ops[i]);
     fields[2] = "HTML §7.2.2.3 named access";
@@ -8605,15 +8645,15 @@ static char *json_row_compose(const char *path, const char *bytes)
     for (const char *p = path; *p;) {
         const char *dot = strchr(p, '.');
         size_t n = dot ? (size_t)(dot - p) : strlen(p);
-        char *name = row_segment_name(p, n), *q = json_quote(ctx, name, strlen(name)), *h = shapef("%s{%s:", head, q),
-             *t = shapef("}%s", tail);
+        char *name = row_segment_name(p, n), *q = json_quote(ctx, name, strlen(name)),
+             *h = shape_cat(head, "{", q, ":"), *t = shape_cat("}", tail);
 
         free(name); free(q); free(head); free(tail);
         head = h; tail = t;
         p += n + (dot ? 1 : 0);
     }
     v = json_quote(ctx, bytes, strlen(bytes));
-    out = shapef("%s%s%s", head, v, tail);
+    out = shape_cat(head, v, tail);
     free(head); free(tail); free(v);
     return out;
 }
@@ -8647,7 +8687,7 @@ JSValue concolic_new_json_parse(JSContext *ctx, JSValueConst text, JSValue value
         return r;
     }
     part = derived_operand_shape(ctx, text);
-    src = shapef("%s.JSON.parse()", part);
+    src = shape_cat(part, ".JSON.parse()");
     if (!node) concolic_declare_json_source(src, g_srcs[row].src, "");
     fields[0] = ident_of_operand(ctx, text);
     fields[1] = "JSON.parse";
@@ -8760,7 +8800,7 @@ JSValue concolic_new_urlencoded_value(JSContext *ctx, const char *op, JSValueCon
        search never fires. */
     row = tuple_base_row(list);
     if (row < 0) return concolic_new_derived(ctx, op, ops, 2, example);
-    src = shapef("%s[%s]", concolic_shape_c(list), key);
+    src = shape_cat(concolic_shape_c(list), "[", key, "]");
     concolic_declare_keyed_source(src, g_srcs[row].src, key);
     for (i = 0; i < 2; i++) fields[i] = ident_of_operand(ctx, ops[i]);
     fields[2] = op;
@@ -9524,7 +9564,7 @@ static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst k
     io = ident_of_operand(ctx, obj);
     ik = ident_of_operand(ctx, key);
     { char *os = derived_operand_shape(ctx, obj);
-      shape = shapef("%s[%s]", os, concolic_shape_c(key) ? concolic_shape_c(key) : "{}");
+      shape = shape_cat(os, "[", concolic_shape_c(key) ? concolic_shape_c(key) : "{}", "]");
       free(os); }
     f[0] = io; f[1] = ik;
     ident = concolic_ident_compose("[]", f, 2);
@@ -9567,7 +9607,7 @@ JSValue concolic_typeof_hook(JSContext *ctx, JSValueConst v) {
        and `typeof (x+2)` would share a shape over two identities, and the page wrote typeof of the derived
        value. */
     sh = concolic_shape_c(v);
-    shape = shapef("typeof %s", sh ? sh : "{}");
+    shape = shape_cat("typeof ", sh ? sh : "{}");
     f[0] = concolic_ident_c(v);
     ident = concolic_ident_compose("typeof", f, 1);
     r = concolic_derived(ctx, shape, shape, concolic_root_c(v), root_whose_of(v), ident, example);
@@ -9637,7 +9677,7 @@ JSValue concolic_isarray_hook(JSContext *ctx, JSValueConst v) {
         JS_FreeValue(ctx, ex);
     }
     sh = concolic_shape_c(v);
-    shape = shapef("Array.isArray(%s)", sh ? sh : "{}");
+    shape = shape_cat("Array.isArray(", sh ? sh : "{}", ")");
     f[0] = concolic_ident_c(v);
     ident = concolic_ident_compose("isArray", f, 1);
     r = concolic_alloc(ctx, shape, concolic_src_c(v), concolic_root_c(v), root_whose_of(v), ident, example);
@@ -11991,7 +12031,7 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     } else {
         char *ea = derived_operand_shape(ctx, a), *eb = derived_operand_shape(ctx, b);
 
-        shape = shapef("%s+%s", ea, eb);
+        shape = shape_cat(ea, "+", eb);
         free(ea); free(eb);
     }
 
@@ -12319,7 +12359,7 @@ JSValue concolic_source_wrap(JSContext *ctx, const char *shape, const char *src,
     METRIC_ADD(source_reads, 1);
 #if APICLIENT_DEV
     if (src && concolic_source_encodes(src)) {
-        char *hole = shapef("{%s}", src);
+        char *hole = shape_cat("{", src, "}");
 
         DCHECKF(shape && !strcmp(shape, hole),
                 "the attacker source `%s` was minted with the display shape `%s`, and the one its own "
