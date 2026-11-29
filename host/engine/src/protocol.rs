@@ -1,4 +1,4 @@
-//! The engine process protocol, version 2: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 3: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -12,7 +12,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -26,8 +26,12 @@ pub const INIT_FACTS: usize = 18;
 /// A message from the zone to the engine process.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Call {
-    /// The compiled module (wasmtime's serialization, made by the zone); answered by `Ready`.
-    Module(Vec<u8>),
+    /// The compiled module (wasmtime's serialization, made by the zone) and the instance's first grant of the
+    /// platform's room (`room`, as `Step`'s); answered by `Ready`.
+    Module {
+        compiled: Vec<u8>,
+        room: u64,
+    },
     Init {
         html: Vec<u8>,
         facts: Vec<Vec<u8>>,
@@ -39,7 +43,11 @@ pub enum Call {
         recipes: Vec<u8>,
         writer: Vec<u8>,
     },
-    Step,
+    /// qjs_step, with the bytes of the platform's room the zone grants the instance now: what it may still
+    /// commit beside what it holds (ram_limit.c's platform room).
+    Step {
+        room: u64,
+    },
     Pending,
     HostRequests,
     HostNotices,
@@ -83,8 +91,8 @@ pub enum AnswerType {
 impl Call {
     pub fn answer_type(&self) -> AnswerType {
         match self {
-            Call::Module(_) => AnswerType::Ready,
-            Call::Init { .. } | Call::Load | Call::Step => AnswerType::I32,
+            Call::Module { .. } => AnswerType::Ready,
+            Call::Init { .. } | Call::Load | Call::Step { .. } => AnswerType::I32,
             Call::Pending
             | Call::HostRequests
             | Call::HostNotices
@@ -260,9 +268,10 @@ impl Call {
             w.frame()
         };
         match self {
-            Call::Module(m) => {
+            Call::Module { compiled, room } => {
                 let mut w = Writer::new(MODULE);
-                w.bytes(m);
+                w.bytes(compiled);
+                w.u64(*room);
                 w.frame()
             }
             Call::Init { html, facts } => {
@@ -295,7 +304,11 @@ impl Call {
                 w.bytes(writer);
                 w.frame()
             }
-            Call::Step => bare(STEP),
+            Call::Step { room } => {
+                let mut w = Writer::new(STEP);
+                w.u64(*room);
+                w.frame()
+            }
             Call::Pending => bare(PENDING),
             Call::HostRequests => bare(HOST_REQUESTS),
             Call::HostNotices => bare(HOST_NOTICES),
@@ -352,7 +365,10 @@ impl Call {
     pub fn decode(p: &[u8]) -> Result<Call, Malformed> {
         let (mut r, kind) = Reader::open(p)?;
         let c = match kind {
-            MODULE => Call::Module(r.bytes()?),
+            MODULE => Call::Module {
+                compiled: r.bytes()?,
+                room: r.u64()?,
+            },
             INIT => {
                 let html = r.bytes()?;
                 let facts = (0..INIT_FACTS)
@@ -371,7 +387,7 @@ impl Call {
                 recipes: r.bytes()?,
                 writer: r.bytes()?,
             },
-            STEP => Call::Step,
+            STEP => Call::Step { room: r.u64()? },
             PENDING => Call::Pending,
             HOST_REQUESTS => Call::HostRequests,
             HOST_NOTICES => Call::HostNotices,
@@ -482,7 +498,10 @@ mod tests {
     #[test]
     fn every_message_round_trips() {
         let calls = [
-            Call::Module(vec![1, 2, 3]),
+            Call::Module {
+                compiled: vec![1, 2, 3],
+                room: 1 << 33,
+            },
             Call::Init {
                 html: b"<p>".to_vec(),
                 facts: (0..INIT_FACTS).map(|i| vec![i as u8; i]).collect(),
@@ -494,7 +513,7 @@ mod tests {
                 recipes: vec![],
                 writer: b"w".to_vec(),
             },
-            Call::Step,
+            Call::Step { room: 7 },
             Call::Pending,
             Call::HostRequests,
             Call::HostNotices,

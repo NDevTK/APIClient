@@ -46,3 +46,10 @@ pub(crate) fn touch(path: &std::path::Path) -> std::io::Result<()> {
         Err(std::io::Error::last_os_error())
     }
 }
+
+/// Unbuilt with the macOS backend (macos/mod.rs's residual), which starts no engine process to grant room to.
+pub(crate) fn commit_room() -> u64 {
+    panic!(
+        "the macOS commit room is unbuilt with the macOS sandbox backend, which starts no engine process"
+    );
+}

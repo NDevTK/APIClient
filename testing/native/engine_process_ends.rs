@@ -57,9 +57,9 @@ fn stand_in(mode: &str) -> ! {
         "malformed" => put(&[4, 0, 0, 0, 0, 0, 0, 0, b'X', b'X', b'X', b'X']),
         "silent" => {}
         "honest" => {
-            assert!(matches!(call(), Call::Module(_)));
+            assert!(matches!(call(), Call::Module { .. }));
             put(&Event::Ready.encode());
-            assert_eq!(call(), Call::Step);
+            assert!(matches!(call(), Call::Step { .. }));
             put(&Event::Output {
                 stream: 2,
                 bytes: b"stand-in output\n".to_vec(),

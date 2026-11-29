@@ -182,6 +182,7 @@ impl NetProcess {
             .as_ref()
             .expect("a live process has its peer")
             .send(m(id).encode());
+        let first = id == 1;
         let answer = self.frame().and_then(|p| {
             let broke = |why: String| (why, Duration::ZERO);
             let a = FromProcess::decode(&p)
@@ -195,6 +196,14 @@ impl NetProcess {
                 )))
             }
         });
+        if first && answer.is_ok() {
+            // The program has run since it answered, so its pid is in its sandbox's list.
+            let peer = self.peer.as_ref().expect("a live process has its peer");
+            apiclient_check::emit(&apiclient_sandbox::process_record(
+                Role::Network,
+                &peer.pids(),
+            ));
+        }
         answer.map_err(|(why, grace)| self.break_with(why, grace))
     }
 

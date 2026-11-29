@@ -24,3 +24,8 @@ pub fn owner_token() -> String {
 pub fn touch(path: &std::path::Path) -> std::io::Result<()> {
     backend::platform::touch(path)
 }
+
+/// The bytes the system could still commit to this host's processes beside what they hold now.
+pub fn commit_room() -> u64 {
+    backend::platform::commit_room()
+}

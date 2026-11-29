@@ -420,6 +420,12 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
 }
 
 impl Process {
+    /// The program's process id: the job holds it alone.
+    pub(crate) fn pids(&self) -> Vec<u32> {
+        // SAFETY: a process handle this process owns.
+        vec![unsafe { windows_sys::Win32::System::Threading::GetProcessId(self.process()) }]
+    }
+
     pub(crate) fn process(&self) -> HANDLE {
         raw(&self.process)
     }

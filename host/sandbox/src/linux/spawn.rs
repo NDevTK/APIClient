@@ -376,6 +376,20 @@ impl Process {
     }
 
     /// The descriptor that becomes readable once the sandbox's init has ended (pidfd_open(2)).
+    /// The sandbox's processes as this process's PID namespace numbers them: its init, then the init's
+    /// children (the program, once forked), read from /proc/<init>/task/<init>/children.
+    pub fn pids(&self) -> Vec<u32> {
+        let mut out = vec![self.pid as u32];
+        let children = format!("/proc/{0}/task/{0}/children", self.pid);
+        if let Ok(text) = std::fs::read_to_string(children) {
+            out.extend(
+                text.split_whitespace()
+                    .filter_map(|p| p.parse::<u32>().ok()),
+            );
+        }
+        out
+    }
+
     pub fn pidfd(&self) -> RawFd {
         self.pidfd.as_raw_fd()
     }

@@ -24,6 +24,8 @@ use super::protocol::{AnswerType, Call, Event, IDENTITY, frames_from_engine};
 pub struct EngineFailure(pub String);
 
 pub struct EngineProcess {
+    /// The zone's pump, which counts the live instances the platform's room is shared among.
+    pump: Pump,
     peer: Option<Peer>,
     frames: FrameBuffer,
     /// The answer the process owes for the call that is out.
@@ -71,9 +73,14 @@ impl EngineProcess {
             env: &[],
             channel: child_end,
         })?;
-        let module = Call::Module(compiled.to_vec());
+        let peer = pump.add(child, chan);
+        let module = Call::Module {
+            compiled: compiled.to_vec(),
+            room: room_share(pump),
+        };
         let p = EngineProcess {
-            peer: Some(pump.add(child, chan)),
+            pump: pump.clone(),
+            peer: Some(peer),
             frames: frames_from_engine(),
             owed: Some(module.answer_type()),
             broken: None,
@@ -147,6 +154,14 @@ impl EngineProcess {
                 Ok(Event::Output { stream, bytes }) => relay(stream, &bytes),
                 Ok(e) if e.answer_type() == Some(want) => {
                     self.owed = None;
+                    if want == AnswerType::Ready {
+                        // The program has run since it sent Ready, so its pid is in its sandbox's list.
+                        let peer = self.peer.as_ref().expect("a live process has its peer");
+                        apiclient_check::emit(&apiclient_sandbox::process_record(
+                            Role::Engine,
+                            &peer.pids(),
+                        ));
+                    }
                     return Ok(e);
                 }
                 Ok(e) => {
@@ -240,7 +255,8 @@ impl EngineProcess {
     }
 
     pub fn qjs_step(&mut self) -> Result<i32, EngineFailure> {
-        self.i32_call(Call::Step)
+        let room = room_share(&self.pump);
+        self.i32_call(Call::Step { room })
     }
 
     pub fn qjs_pending(&mut self) -> Result<Vec<u8>, EngineFailure> {
@@ -322,6 +338,18 @@ impl EngineProcess {
             ))),
         }
     }
+}
+
+/// The platform's room the zone grants one instance: an equal share, among the live engine instances, of what
+/// the system could still commit to this host (apiclient_sandbox::platform::commit_room), read at each grant.
+/// The equal division is a heuristic, set by the coordinator for this host without site evidence yet.
+fn room_share(pump: &Pump) -> u64 {
+    let live = pump.live(Role::Engine);
+    assert!(
+        live > 0,
+        "the zone grants room to an instance its pump holds"
+    );
+    apiclient_sandbox::platform::commit_room() / live as u64
 }
 
 /// The engine's output, on this process's stream of the same number.

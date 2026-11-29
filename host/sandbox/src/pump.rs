@@ -42,7 +42,7 @@ impl Pump {
 
     /// Takes `child` and the zone's end of its channel into the pump.
     pub fn add(&self, child: Sandboxed, chan: Channel) -> Peer {
-        let id = self.0.borrow_mut().add(child.0, chan.0);
+        let id = self.0.borrow_mut().add(child.process, chan.0, child.role);
         Peer {
             id,
             pump: self.clone(),
@@ -54,6 +54,12 @@ impl Pump {
     /// answers; None when no peer is left to report one. A peer read here is not also read by its handle.
     pub fn next_any(&self) -> Option<(u64, PeerEvent)> {
         self.0.borrow_mut().next_any()
+    }
+
+    /// How many peers of `role` the pump holds whose sandbox has not ended: the zone's count of its live
+    /// instances, among which it shares the platform's room.
+    pub fn live(&self, role: crate::Role) -> usize {
+        self.0.borrow().live(role)
     }
 
     /// Serves every peer once without waiting: what arrived is read, queued bytes are written, ended
@@ -73,6 +79,12 @@ pub struct Peer {
 impl Peer {
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// The OS process ids of the peer's sandbox as this process sees them (on Linux its init, then the
+    /// program), so a kill the OS reports by pid can be attributed; empty once it is reaped.
+    pub fn pids(&self) -> Vec<u32> {
+        self.pump.0.borrow_mut().pids(self.id)
     }
 
     /// Queues `bytes` for the channel. After the conversation ended they are dropped, and the peer's own

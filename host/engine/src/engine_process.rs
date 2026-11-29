@@ -56,7 +56,7 @@ fn identity(id: &[Vec<u8>; IDENTITY]) -> RequestIdentity<'_> {
 
 fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
     Some(match call {
-        Call::Module(_) => panic!("the zone sent a second module"),
+        Call::Module { .. } => panic!("the zone sent a second module"),
         Call::Init { html, facts } => {
             let f = |i: usize| facts[i].as_slice();
             Event::I32(inst.qjs_init(
@@ -96,7 +96,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_begin(&recipes, &writer);
             Event::Unit
         }
-        Call::Step => Event::I32(inst.qjs_step()),
+        Call::Step { room } => {
+            inst.grant_room(room);
+            Event::I32(inst.qjs_step())
+        }
         Call::Pending => Event::Bytes(inst.qjs_pending()),
         Call::HostRequests => Event::Bytes(inst.qjs_host_requests()),
         Call::HostNotices => Event::Bytes(inst.qjs_host_notices()),
@@ -160,11 +163,15 @@ fn serve(locked: Locked) {
         .get()
         .expect("the channel is set before the first call");
     let mut calls = FrameReader::new(chan, LEN_BYTES, u64::MAX);
-    let Some(Call::Module(compiled)) = next_call(&mut calls) else {
+    let Some(Call::Module { compiled, room }) = next_call(&mut calls) else {
         panic!("the zone's first message to an engine process is not its module");
     };
-    let mut inst = EngineInstance::new(&locked, &compiled, Host { output });
+    let mut inst = EngineInstance::new(&locked, &compiled, Host::new(output));
     drop(compiled);
+    // main.c's qjs_set_platform_room, stated once before Init: RAM pressure's limit is then the heap size the
+    // zone's grant allows (ram_limit.c's platform room).
+    inst.grant_room(room);
+    inst.qjs_set_platform_room();
     let _sealed = locked.seal();
     send(&Event::Ready);
     while let Some(call) = next_call(&mut calls) {

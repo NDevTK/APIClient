@@ -123,6 +123,22 @@ pub fn policy_kill() -> Exit {
     backend::policy_kill()
 }
 
+/// The `@PROCESS` line a spawner writes once a sandboxed process of `role` is running: the spawner's own pid
+/// and the sandbox's `pids` (Peer::pids), so a process the OS kills by pid is attributed to its role.
+pub fn process_record(role: Role, pids: &[u32]) -> String {
+    let role = match role {
+        Role::Engine => "engine",
+        Role::Network => "network",
+        Role::Chrome => "chrome",
+    };
+    let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+    format!(
+        "@PROCESS {{\"role\":\"{role}\",\"zone_pid\":{},\"pids\":[{}]}}\n",
+        std::process::id(),
+        pids.join(",")
+    )
+}
+
 /// How a sandboxed program that aborts ends: abort(3)'s SIGABRT on Linux, the __fastfail that Rust's abort
 /// raises on Windows (STATUS_STACK_BUFFER_OVERRUN).
 pub fn abort_exit() -> Exit {
@@ -144,19 +160,23 @@ pub fn available() -> Result<(), Refused> {
 }
 
 /// A running sandboxed process. Dropping one that was not ended kills and reaps it.
-pub struct Sandboxed(backend::Process);
+pub struct Sandboxed {
+    process: backend::Process,
+    role: Role,
+}
 
 impl Sandboxed {
     /// Starts `spec.program` in `spec.role`'s sandbox, or refuses where the system withholds what the sandbox
     /// is built on. Any other step the OS refuses is fatal: nothing runs unsandboxed.
     pub fn spawn(spec: Spec<'_>) -> Result<Sandboxed, Refused> {
-        backend::spawn(spec).map(Sandboxed)
+        let role = spec.role;
+        backend::spawn(spec).map(|process| Sandboxed { process, role })
     }
 
     /// Lets the program end itself for at most `grace`, then kills the sandbox and every process in it, and
     /// answers how it ended. This thread waits; a zone serving other peers ends one through its `Pump`.
     pub fn end(self, grace: Duration) -> Exit {
-        self.0.end(grace)
+        self.process.end(grace)
     }
 }
 

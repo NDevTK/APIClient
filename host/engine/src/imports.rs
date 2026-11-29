@@ -168,6 +168,20 @@ fn random_get(mut caller: Caller<'_, Host>, buf: i64, n: i64) -> i32 {
     0
 }
 
+/// renderer.html's Module.platformRoom, as ram_limit.c's rl_platform_room_js calls it: the bytes the platform
+/// would still commit beside everything this instance holds, at most `cap`. The zone grants the room
+/// (process.rs) and the heap's growth since the grant has taken its part; a negative answer, a room above
+/// what a probe can say, is not needed, since the grant is a number.
+fn platform_room(mut caller: Caller<'_, Host>, cap: f64) -> f64 {
+    assert!(
+        cap >= 0.0 && cap == cap.trunc(),
+        "ram_limit.c asked for the platform's room under a cap that is not a byte count: {cap}"
+    );
+    let heap = memory(&mut caller).data_size(&caller) as u64;
+    let room = caller.data().room(heap) as f64;
+    room.min(cap)
+}
+
 /// gmtime(3)'s first eight struct tm fields for the time_t `t` (seconds since the epoch, UTC): tm_sec, tm_min,
 /// tm_hour, tm_mday, tm_mon (0-11), tm_year (since 1900), tm_wday (0 is Sunday) and tm_yday (0-365). The date
 /// is the proleptic Gregorian calendar's, by Howard Hinnant's civil_from_days, which holds for every day JS's
@@ -265,8 +279,6 @@ fn unbuilt<T>(msg: &'static str) -> Result<T> {
 
 const HOST_TURN_WAIT: &str = "qjs_host_turn_wait is unbuilt: build the host's in-step turn (the native host's own \
                               event loop turn) and state it through qjs_host_turn_stated";
-const PLATFORM_ROOM: &str = "rl_platform_room_js is unbuilt: build the host's answer of the OS commit room the \
-                             native ram_limit reads, and state it through rl_platform_room_stated";
 const SPILL: &str =
     "the spill tier's imports are unbuilt: build the host's disk store for the spill tier";
 const LOCALTIME: &str = "_localtime_js was asked: a C caller read the operating system's local time, which the \
@@ -296,17 +308,15 @@ pub fn define(l: &mut Linker<Host>) {
         "emscripten_get_heap_max",
     );
     // The host-service probes (ram_limit.c's rl_platform_room_stated, spill_js.c's spill_js_stated, main.c's
-    // qjs_host_turn_stated): whether the host states the service. This host states none yet, so the engine
-    // takes its no-service arm.
+    // qjs_host_turn_stated): whether the host states the service. This host states the platform's room, and
+    // not the disk tier or the host's turn yet.
     define_or_die(
-        l.func_wrap(ENV, "rl_platform_room_stated", || 0i32),
+        l.func_wrap(ENV, "rl_platform_room_stated", || 1i32),
         ENV,
         "rl_platform_room_stated",
     );
     define_or_die(
-        l.func_wrap(ENV, "rl_platform_room_js", |_: f64| {
-            unbuilt::<f64>(PLATFORM_ROOM)
-        }),
+        l.func_wrap(ENV, "rl_platform_room_js", platform_room),
         ENV,
         "rl_platform_room_js",
     );

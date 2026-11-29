@@ -44,3 +44,20 @@ pub(crate) fn touch(path: &std::path::Path) -> std::io::Result<()> {
         .open(path)?
         .set_modified(std::time::SystemTime::now())
 }
+
+/// GlobalMemoryStatusEx: the least of the physical memory and the commit limit's room still available.
+pub(crate) fn commit_room() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a live MEMORYSTATUSEX whose length field is set.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut m) };
+    assert!(
+        ok != 0,
+        "GlobalMemoryStatusEx failed: {}",
+        std::io::Error::last_os_error()
+    );
+    m.ullAvailPhys.min(m.ullAvailPageFile)
+}

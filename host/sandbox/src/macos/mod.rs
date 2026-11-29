@@ -59,7 +59,7 @@ impl Pump {
     pub(crate) fn new() -> Pump {
         panic!("{UNBUILT}");
     }
-    pub(crate) fn add(&mut self, _process: Process, _chan: Stream) -> u64 {
+    pub(crate) fn add(&mut self, _process: Process, _chan: Stream, _role: Role) -> u64 {
         match self.0 {}
     }
     pub(crate) fn send(&mut self, _id: u64, _frame: Vec<u8>) {
@@ -78,6 +78,12 @@ impl Pump {
         match self.0 {}
     }
     pub(crate) fn poll(&mut self) {
+        match self.0 {}
+    }
+    pub(crate) fn pids(&mut self, _id: u64) -> Vec<u32> {
+        match self.0 {}
+    }
+    pub(crate) fn live(&self, _role: Role) -> usize {
         match self.0 {}
     }
     pub(crate) fn forget(&mut self, _id: u64) {

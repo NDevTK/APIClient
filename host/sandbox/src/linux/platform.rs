@@ -69,3 +69,100 @@ pub(crate) fn touch(path: &std::path::Path) -> std::io::Result<()> {
         Err(std::io::Error::last_os_error())
     }
 }
+
+/// The first unsigned number in `path`, or None when the file is absent or states none (cgroup v2's "max").
+fn read_u64(path: &str) -> Option<u64> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let digits: String = text
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// A memory.stat key's value, 0 where the hierarchy keeps no such count.
+fn stat_key(stat: &str, key: &str) -> u64 {
+    stat.lines()
+        .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(' ')))
+        .map_or(0, |v| v.trim().parse().unwrap_or(0))
+}
+
+/// Every memory cgroup level this process sits under, deepest first, with whether it is cgroup v2: the walk
+/// engine/host/solver/ram_limit.c's rl_levels_read makes.
+fn cgroup_levels() -> Vec<(String, bool)> {
+    let Ok(text) = std::fs::read_to_string("/proc/self/cgroup") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut f = line.splitn(3, ':');
+        let (_, controllers, path) = match (f.next(), f.next(), f.next()) {
+            (Some(a), Some(b), Some(c)) => (a, b, c),
+            _ => continue,
+        };
+        let (root, v2) = if controllers.is_empty() {
+            ("/sys/fs/cgroup", true)
+        } else if controllers.split(',').any(|c| c == "memory") {
+            ("/sys/fs/cgroup/memory", false)
+        } else {
+            continue;
+        };
+        let mut p = path.trim_end_matches('/').to_owned();
+        loop {
+            out.push((format!("{root}{p}"), v2));
+            match p.rfind('/') {
+                Some(i) => p.truncate(i),
+                None => break,
+            }
+        }
+    }
+    out
+}
+
+/// The bytes the system could still commit to this host's processes: the least of the kernel's MemAvailable
+/// and every memory cgroup level's headroom, where a level's headroom is ram_limit.c's rl_cgroup_headroom
+/// (its limit less its usage, less the file cache reclaim would take first, the shared, dirty and writeback
+/// pages of which it cannot).
+pub(crate) fn commit_room() -> u64 {
+    let meminfo = std::fs::read_to_string("/proc/meminfo")
+        .unwrap_or_else(|e| panic!("/proc/meminfo is unreadable: {e}"));
+    let available = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemAvailable:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+        .expect("/proc/meminfo states MemAvailable in kB")
+        * 1024;
+    let mut room = available;
+    for (dir, v2) in cgroup_levels() {
+        let (limit_file, usage_file) = if v2 {
+            ("memory.max", "memory.current")
+        } else {
+            ("memory.limit_in_bytes", "memory.usage_in_bytes")
+        };
+        let Some(limit) = read_u64(&format!("{dir}/{limit_file}")) else {
+            continue;
+        };
+        let usage = read_u64(&format!("{dir}/{usage_file}"))
+            .unwrap_or_else(|| panic!("the memory cgroup {dir} states a limit and no usage"));
+        let stat = std::fs::read_to_string(format!("{dir}/memory.stat")).unwrap_or_default();
+        let (cache, kept) = if v2 {
+            (
+                stat_key(&stat, "file"),
+                stat_key(&stat, "shmem")
+                    + stat_key(&stat, "file_dirty")
+                    + stat_key(&stat, "file_writeback"),
+            )
+        } else {
+            (
+                stat_key(&stat, "total_cache"),
+                stat_key(&stat, "total_shmem")
+                    + stat_key(&stat, "total_dirty")
+                    + stat_key(&stat, "total_writeback"),
+            )
+        };
+        let charged = usage.saturating_sub(cache.saturating_sub(kept));
+        room = room.min(limit.saturating_sub(charged));
+    }
+    room
+}

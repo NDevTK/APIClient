@@ -41,6 +41,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_result", "i64()"),
     ("qjs_emit_partial", "(i32)"),
     ("qjs_result_next", "i64()"),
+    ("qjs_set_platform_room", "()"),
     ("qjs_teardown", "()"),
 ];
 
@@ -324,6 +325,11 @@ impl EngineInstance {
     /// alone, or every row with `whole`.
     pub fn qjs_emit_partial(&mut self, whole: bool) {
         self.call("qjs_emit_partial", &[Val::I32(i32::from(whole))], &mut []);
+    }
+
+    /// main.c's qjs_set_platform_room: the host measures the platform's room (rl_platform_room_js).
+    pub fn qjs_set_platform_room(&mut self) {
+        self.call("qjs_set_platform_room", &[], &mut []);
     }
 
     pub fn qjs_teardown(&mut self) {

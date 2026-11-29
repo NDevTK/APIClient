@@ -32,6 +32,29 @@ pub fn spell(ty: &FuncType) -> String {
 /// and stderr (2) go.
 pub struct Host {
     pub output: fn(u8, &[u8]),
+    /// The zone's last grant of the platform's room and the heap size it was made at (`grant_room`).
+    room: Option<RoomGrant>,
+}
+
+/// The bytes of the platform's room the zone granted, and the instance's linear memory size then.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RoomGrant {
+    pub(crate) bytes: u64,
+    pub(crate) heap: u64,
+}
+
+impl Host {
+    pub fn new(output: fn(u8, &[u8])) -> Host {
+        Host { output, room: None }
+    }
+
+    /// The room left of the last grant with the heap now `heap`: what the heap grew since the grant took.
+    pub(crate) fn room(&self, heap: u64) -> u64 {
+        let g = self
+            .room
+            .expect("the engine asked for the platform's room before the zone granted any");
+        g.bytes.saturating_sub(heap.saturating_sub(g.heap))
+    }
 }
 
 pub struct EngineInstance {
@@ -135,6 +158,12 @@ impl EngineInstance {
         // emscripten's initRuntime: the static constructors, before any export (INVOKE_RUN=0 runs no main).
         inst.call("__wasm_call_ctors", &[], &mut []);
         inst
+    }
+
+    /// Records the zone's grant: `bytes` the instance may still commit beside what it holds now.
+    pub fn grant_room(&mut self, bytes: u64) {
+        let heap = self.memory.data_size(&self.store) as u64;
+        self.store.data_mut().room = Some(RoomGrant { bytes, heap });
     }
 
     /// Calls the export `name` with `args` into `results`. A trap is the engine instance failing: its message
