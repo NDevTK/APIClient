@@ -105,10 +105,9 @@ pub struct EngineInstance {
 }
 
 /// The native stack wasm frames may take. The engine's own calls trampoline onto its heap stack, so only the C
-/// frames a native callback re-enters are live at once; 8 MiB holds about 30 JS_CallInternal frames under
-/// Cranelift's default pipeline (host3 measured HOST_FIXTURE running at 512 KiB and trapping at 256 KiB in its
-/// second frame), and stays until real-site nesting is measured. A frame past it traps, and the trap is
-/// reported as the instance failing.
+/// frames a native callback re-enters are live at once; a dev JS_CallInternal frame is about 7 KiB under
+/// Cranelift's default pipeline, so 8 MiB holds over a thousand, and stays until real-site nesting is measured.
+/// A frame past it traps, and the trap is reported as the instance failing.
 pub const WASM_STACK_BYTES: usize = 8 << 20;
 /// The thread an engine instance runs on: wasm frames run on the native stack, so it holds the wasm stack and
 /// room for the host's own frames beneath it, which the process's main thread is not sized for.
@@ -116,8 +115,8 @@ pub const ENGINE_THREAD_STACK_BYTES: usize = WASM_STACK_BYTES + (8 << 20);
 
 /// The link's target (engine/build.mjs's WASM_TARGET and WASM_SJLJ): Memory64 and the exception-handling
 /// proposal, under Cranelift's default optimizer and register allocator, one function at a time: the dev
-/// artifact's compile peaks at 2.7 GB resident serially and 3.1 GB in parallel, JS_CallInternal deciding
-/// both, and on a loaded host the serial compile is also the faster. Winch is not an option, since it
+/// artifact's compile peaks at about 0.7 GB resident serially and 1.0 GB in parallel, and on a loaded host the
+/// serial compile is also the faster. Winch is not an option, since it
 /// compiles no GC types and the setjmp lowering (fg_write) holds an exnref.
 pub fn runtime_config() -> Config {
     let mut config = Config::new();
