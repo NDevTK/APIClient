@@ -574,10 +574,19 @@ static JSValue js_tl_contains(JSContext *ctx, JSValueConst this_val, int argc, J
        `if (el.classList.contains(x))` for the flow and delete the other arm, which is where a bundle gates its
        admin UI. Its example is §7.1's steps run on the token's own example, and absent where it has none. */
     if (concolic_is(argv[0])) {
+        JSValue ops[2];
+
         tok = token_example_bytes(ctx, argv[0], &tlen);
         out = tok ? JS_NewBool(ctx, value_has(v, vlen, tok, tlen)) : JS_UNDEFINED;
         if (tok) JS_FreeCString(ctx, tok);
-        return concolic_builtin_hook(ctx, argv[0], "DOMTokenList.contains", out);
+        /* The answer reads this's token set as well as the token, so the set's attribute value is the first
+           operand, by value: two lists asked of one unknown token are two values. */
+        ops[0] = JS_NewStringLen(ctx, v, vlen);
+        CHECK(!JS_IsException(ops[0]), "DOMTokenList: OOM spelling a token set as a derivation operand");
+        ops[1] = argv[0];
+        out = concolic_new_derived(ctx, "DOM §7.1 DOMTokenList contains(token)", (const JSValueConst *)ops, 2, out);
+        JS_FreeValue(ctx, ops[0]);
+        return out;
     }
     tok = token_bytes(ctx, argv[0], &tlen, NULL);
     if (!tok) return JS_EXCEPTION;
@@ -659,7 +668,27 @@ static JSValue js_tl_supports(JSContext *ctx, JSValueConst this_val, int argc, J
         out = JS_NewBool(ctx, html_supported_token(el, attr, lower, tlen) == HTML_TOKENS_PRESENT);
         free(lower);
     }
-    return concolic_builtin_hook(ctx, argv[0], "DOMTokenList.supports", out);
+    {
+        /* The supported tokens are the element's and the attribute's (HTML's, through supported_tokens.h), so
+           the pair is the first operand, by value: one unknown token asked of `link.relList` and of
+           `a.relList` is two values. */
+        size_t ln = 0;
+        const lxb_char_t *local = lxb_dom_element_local_name(el, &ln);
+        char *owner = lexbor_malloc(ln + strlen(attr) + 2);
+        JSValue ops[2];
+
+        CHECK(local != NULL && owner != NULL, "DOMTokenList: OOM spelling a supports() owner as an operand");
+        memcpy(owner, local, ln);
+        owner[ln] = ' ';
+        memcpy(owner + ln + 1, attr, strlen(attr) + 1);
+        ops[0] = JS_NewString(ctx, owner);
+        free(owner);
+        CHECK(!JS_IsException(ops[0]), "DOMTokenList: OOM spelling a supports() owner as an operand");
+        ops[1] = argv[0];
+        out = concolic_new_derived(ctx, "DOM §7.1 DOMTokenList supports(token)", (const JSValueConst *)ops, 2, out);
+        JS_FreeValue(ctx, ops[0]);
+        return out;
+    }
 }
 
 /* ONE TOKEN ARGUMENT, held as the bytes the walk compares against. A list of these is what makes `add` and
