@@ -16,7 +16,7 @@ if [ "$skip" != chrome ]; then
   rm -f "$caps/$id"/chrome-*.json
   # The backstop is inside the lock so that it ends the capture itself and the lock with it.
   QUIET_MS=${QUIET_MS:-20000} MAX_MS=${MAX_MS:-90000} flock "$slot" timeout 600 \
-    node "$here/chrome_requests.cjs" "$caps" "$loads" "$id" "$url" > "$out.chrome.out" 2>&1
+    node "$here/../census/chrome_observe.cjs" "$caps" "$loads" "$id" "$url" > "$out.chrome.out" 2>&1
   echo "$id chromium exit $?: $(tail -n 1 "$out.chrome.out")"
 fi
 if [ "$skip" != engine ]; then

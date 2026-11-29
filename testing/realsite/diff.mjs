@@ -1,6 +1,6 @@
 /* The real-site request diff: what Chromium requests on a logged-out load against what an engine run sent.
  *   node testing/realsite/diff.mjs <captures>/<id> <wire.jsonl> <results.json[.gz]> [--json <out>]
- * Inputs: the chrome-<n>.json loads chrome_requests.cjs wrote, the wire log testing/bench/wire.mjs wrote for one
+ * Inputs: the chrome-<n>.json loads testing/census/chrome_observe.cjs wrote, the wire log testing/bench/wire.mjs wrote for one
  * engine run (one line per send the trusted zone let out), and that run's result documents (one per instance).
  * A load counts only when its navigation answered 2xx/3xx and its page did not crash; the count is printed.
  * Chromium's STABLE set is the identities every counted load requested, in the first counted load's order;
@@ -100,7 +100,7 @@ const extra = [...sent.entries()].filter(([k]) => !everyKey.has(k)).map(([k, s])
 const out = [];
 const P = (s = '') => out.push(s);
 P(`# ${capDir}`);
-P(`Chromium ${counted[0].chromium}: ${counted.length} of ${loads.length} loads counted` +
+P(`Chrome ${counted[0].chrome}: ${counted.length} of ${loads.length} loads counted` +
   (refused.length ? `; not counted: ${JSON.stringify(refused)}` : '') +
   `; windows ended by ${counted.map((l) => l.endedBy).join(',')}; load1 ${counted.map((l) => l.load1.toFixed(1)).join(',')}`);
 P(`Chromium request identities: ${stable.length} in every counted load, ${varying.length} in some, ` +
@@ -163,8 +163,11 @@ for (const d of docs) {
 }
 P();
 P('## Chromium console errors and uncaught exceptions (first counted load)');
-for (const e of counted[0].errors.slice(0, 20)) P(`${e.atMs}ms ${e.kind}: ${e.text.split('\n')[0].slice(0, 300)}`);
-if (counted[0].errors.length === 0) P('none');
+const uncaught = [...counted[0].errors.map((e) => ({ atMs: e.atMs, kind: 'pageerror', text: e.message })),
+                  ...counted[0].console.filter((c) => c.type === 'error').map((c) => ({ atMs: c.atMs, kind: 'console.error', text: c.text }))]
+  .sort((x, y) => x.atMs - y.atMs);
+for (const e of uncaught.slice(0, 20)) P(`${e.atMs}ms ${e.kind}: ${e.text.split('\n')[0].slice(0, 300)}`);
+if (uncaught.length === 0) P('none');
 console.log(out.join('\n'));
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ capDir, wireFile, resultsFile, loads: loads.length, counted: counted.length,
   refused, stable, varying, missing, extra,

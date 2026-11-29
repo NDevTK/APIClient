@@ -1,0 +1,32 @@
+{
+  "source": "initial pick by the coordinator; the user sets it",
+  "about": "The real-site census's seed list (CLAUDE.md, Build and testing): public, logged-out, JS-heavy app pages, each an address a person would type, plus one control. The list is a heuristic and is the user's to set; edit it here. `id` names a seed's artifacts and is unique; `control` marks a seed whose expected terminal event is DONE with no gap.",
+  "seeds": [
+    { "id": "example", "url": "https://example.com/", "control": true },
+    { "id": "excalidraw", "url": "https://excalidraw.com/" },
+    { "id": "tldraw", "url": "https://www.tldraw.com/" },
+    { "id": "diagrams", "url": "https://app.diagrams.net/" },
+    { "id": "github-explore", "url": "https://github.com/explore" },
+    { "id": "reddit", "url": "https://www.reddit.com/" },
+    { "id": "youtube", "url": "https://www.youtube.com/" },
+    { "id": "notion", "url": "https://www.notion.so/" },
+    { "id": "linear", "url": "https://linear.app/" },
+    { "id": "vercel", "url": "https://vercel.com/" },
+    { "id": "codepen", "url": "https://codepen.io/" },
+    { "id": "stackblitz", "url": "https://stackblitz.com/" },
+    { "id": "figma", "url": "https://www.figma.com/" },
+    { "id": "canva", "url": "https://www.canva.com/" },
+    { "id": "discord", "url": "https://discord.com/" },
+    { "id": "slack", "url": "https://slack.com/" },
+    { "id": "airbnb", "url": "https://www.airbnb.com/" },
+    { "id": "booking", "url": "https://www.booking.com/" },
+    { "id": "spotify", "url": "https://open.spotify.com/" },
+    { "id": "twitch", "url": "https://www.twitch.tv/" },
+    { "id": "bbc", "url": "https://www.bbc.com/" },
+    { "id": "nytimes", "url": "https://www.nytimes.com/" },
+    { "id": "google-maps", "url": "https://maps.google.com/" },
+    { "id": "x", "url": "https://x.com/" },
+    { "id": "whatsapp-web", "url": "https://web.whatsapp.com/" },
+    { "id": "outlook", "url": "https://outlook.live.com/" }
+  ]
+}
