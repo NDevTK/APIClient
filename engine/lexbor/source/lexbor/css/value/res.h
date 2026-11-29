@@ -391,10 +391,11 @@ static const lxb_css_data_t lxb_css_value_data[LXB_CSS_VALUE__LAST_ENTRY] =
     {(lxb_char_t *) "vertical-rl", 11, LXB_CSS_VALUE_VERTICAL_RL},
     {(lxb_char_t *) "vertical-lr", 11, LXB_CSS_VALUE_VERTICAL_LR},
     {(lxb_char_t *) "sideways-rl", 11, LXB_CSS_VALUE_SIDEWAYS_RL},
-    {(lxb_char_t *) "sideways-lr", 11, LXB_CSS_VALUE_SIDEWAYS_LR}
+    {(lxb_char_t *) "sideways-lr", 11, LXB_CSS_VALUE_SIDEWAYS_LR},
+    {(lxb_char_t *) "fit-content", 11, LXB_CSS_VALUE_FIT_CONTENT}
 };
 
-static const lexbor_shs_entry_t lxb_css_value_shs[373] = 
+static const lexbor_shs_entry_t lxb_css_value_shs[374] = 
 {
     {NULL, NULL, 253, 0}, 
     {"salmon", (void *) LXB_CSS_VALUE_SALMON, 6, 2}, 
@@ -464,7 +465,7 @@ static const lexbor_shs_entry_t lxb_css_value_shs[373] =
     {"flex-start", (void *) LXB_CSS_VALUE_FLEX_START, 10, 227}, 
     {"slategray", (void *) LXB_CSS_VALUE_SLATEGRAY, 9, 67}, 
     {"slategrey", (void *) LXB_CSS_VALUE_SLATEGREY, 9, 68}, 
-    {"darkmagenta", (void *) LXB_CSS_VALUE_DARKMAGENTA, 11, 0}, 
+    {"darkmagenta", (void *) LXB_CSS_VALUE_DARKMAGENTA, 11, 373}, 
     {"sandybrown", (void *) LXB_CSS_VALUE_SANDYBROWN, 10, 0}, 
     {"field", (void *) LXB_CSS_VALUE_FIELD, 5, 234}, 
     {"monospace", (void *) LXB_CSS_VALUE_MONOSPACE, 9, 78}, 
@@ -768,7 +769,8 @@ static const lexbor_shs_entry_t lxb_css_value_shs[373] =
     {"ui-sans-serif", (void *) LXB_CSS_VALUE_UI_SANS_SERIF, 13, 0}, 
     {"condensed", (void *) LXB_CSS_VALUE_CONDENSED, 9, 0}, 
     {"ruby-text-container", (void *) LXB_CSS_VALUE_RUBY_TEXT_CONTAINER, 19, 0}, 
-    {"orangered", (void *) LXB_CSS_VALUE_ORANGERED, 9, 0}
+    {"orangered", (void *) LXB_CSS_VALUE_ORANGERED, 9, 0}, 
+    {"fit-content", (void *) LXB_CSS_VALUE_FIT_CONTENT, 11, 0}
 };
 
 

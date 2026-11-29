@@ -427,6 +427,7 @@ lxb_css_property_state_width_handler(lxb_css_parser_t *parser,
             case LXB_CSS_VALUE_AUTO:
             case LXB_CSS_VALUE_MIN_CONTENT:
             case LXB_CSS_VALUE_MAX_CONTENT:
+            case LXB_CSS_VALUE_FIT_CONTENT:
                 width->type = type;
                 break;
 
@@ -1645,6 +1646,7 @@ lxb_css_property_state_width(lxb_css_parser_t *parser,
             case LXB_CSS_VALUE_AUTO:
             case LXB_CSS_VALUE_MIN_CONTENT:
             case LXB_CSS_VALUE_MAX_CONTENT:
+            case LXB_CSS_VALUE_FIT_CONTENT:
                 declar->u.width->type = type;
                 break;
 
@@ -1737,6 +1739,7 @@ lxb_css_property_state_max_width(lxb_css_parser_t *parser,
             case LXB_CSS_VALUE_NONE:
             case LXB_CSS_VALUE_MIN_CONTENT:
             case LXB_CSS_VALUE_MAX_CONTENT:
+            case LXB_CSS_VALUE_FIT_CONTENT:
                 declar->u.width->type = type;
                 break;
 
