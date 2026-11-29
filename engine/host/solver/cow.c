@@ -367,7 +367,9 @@ static void *cow_delta_calloc(size_t k, size_t n) {
    reading the tier: its entries are frozen and the blocks they own stay here. `pin` counts the pinned deltas based
    on it and the segments based on it that a pin reaches (cow_delta_pin), so a pin reaches it exactly while `pin`
    is non-zero, and reaches every segment below one it reaches. `kid` and `sib_*` link the segments based on it;
-   `waiters` are the CowWaits filed at a delta based on it, and `wsub` counts those filed at it and above it. */
+   `waiters` are the CowWaits filed at a delta based on it, and `wsub` counts those plus the segments based on it
+   whose own `wsub` is not zero, so it is not zero exactly while a waiter is filed at it or above it, and a filing
+   or an unfiling changes the counts only up to the first segment whose answer does not change. */
 typedef struct { long pod, rec, rec_n; } CowSegSplit;
 /* `depth` is the segment's height in its chain, 1 at the bottom, written at birth (cow_seg_born), so a switch finds
    the common ancestor in what the two chains diverged by (cow_seg_common), never in their depth. */
@@ -458,6 +460,31 @@ static void cow_seg_born(CowSeg *s) {
     if (s->base) s->base->kid = s;
 }
 
+/* The waiter counts (CowSeg's `wsub`) over a chain from `s` down: one more holder at `s`, passed to the segment
+   below only where `s`'s count leaves zero, and one fewer, passed on only where it reaches zero, as a pin's reach
+   is (cow_seg_reach_add). */
+static void cow_seg_wsub_add(CowSeg *s) {
+    BookSpan span;
+
+    BOOK_BEGIN(&span, BOOK_COW_WAIT);
+    for (; s; s = s->base) {
+        BOOK_UNITS(&span, 1);
+        if (s->wsub++ > 0) break;
+    }
+    BOOK_END(&span);
+}
+static void cow_seg_wsub_drop(CowSeg *s) {
+    BookSpan span;
+
+    BOOK_BEGIN(&span, BOOK_COW_WAIT);
+    for (; s; s = s->base) {
+        BOOK_UNITS(&span, 1);
+        DCHECK(s->wsub > 0, "a waiter count was dropped from a segment with no waiter at or above it");
+        if (--s->wsub > 0) break;
+    }
+    BOOK_END(&span);
+}
+
 /* `x`, whose entries are here, became loose: every chain through it holds a loose segment now, so each waiter
    filed at it or above it is woken. A walk of the subtree that enters only segments with a waiter at or above them,
    by the tree's own links, so it allocates nothing and costs the waiters it wakes and the segments they stand on. */
@@ -488,17 +515,8 @@ static void cow_seg_loosed(CowSeg *x) {
         if (!next) break;
         n = next;
     }
-    {
-        BookSpan span;
-
-        BOOK_BEGIN(&span, BOOK_COW_WAIT);
-        for (CowSeg *s = x->base; s; s = s->base) {
-            DCHECK(s->wsub >= total, "a segment counts fewer waiters above it than one of the segments it bases holds");
-            s->wsub -= total;
-            BOOK_UNITS(&span, 1);
-        }
-        BOOK_END(&span);
-    }
+    /* `x` counted one in its base, which it no longer does. */
+    if (x->base) cow_seg_wsub_drop(x->base);
 }
 
 void cow_chain_wait(const CowDelta *d, CowWait *w) {
@@ -511,13 +529,7 @@ void cow_chain_wait(const CowDelta *d, CowWait *w) {
     if (!d->base) return;
     if (w->next) w->next->prev = w;
     d->base->waiters = w;
-    {
-        BookSpan span;
-
-        BOOK_BEGIN(&span, BOOK_COW_WAIT);
-        for (CowSeg *s = d->base; s; s = s->base) { s->wsub++; BOOK_UNITS(&span, 1); }
-        BOOK_END(&span);
-    }
+    cow_seg_wsub_add(d->base);
 }
 
 void cow_chain_unwait(CowWait *w) {
@@ -526,17 +538,7 @@ void cow_chain_unwait(CowWait *w) {
     if (!w->at) return;
     if (w->prev) w->prev->next = w->next; else w->at->waiters = w->next;
     if (w->next) w->next->prev = w->prev;
-    {
-        BookSpan span;
-
-        BOOK_BEGIN(&span, BOOK_COW_WAIT);
-        for (CowSeg *s = w->at; s; s = s->base) {
-            DCHECK(s->wsub > 0, "a waiter was unfiled from a chain that counts none");
-            s->wsub--;
-            BOOK_UNITS(&span, 1);
-        }
-        BOOK_END(&span);
-    }
+    cow_seg_wsub_drop(w->at);
     w->next = w->prev = NULL; w->at = NULL;
 }
 void cow_chain_stats(long *segs, long *entries) {
