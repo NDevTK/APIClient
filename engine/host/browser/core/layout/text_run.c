@@ -10,6 +10,7 @@
 #include <lexbor/dom/dom.h>
 #include <lexbor/encoding/decode.h>
 #include <unicode/ubidi.h>
+#include <unicode/uchar.h>
 #include <unicode/utf16.h>
 
 #include "check.h"
@@ -1215,7 +1216,7 @@ typedef enum {
     TR_PREP_EDGES,       /* a run of box edges only, summed as its one line */
     TR_PREP_COPY,        /* the code points and their items, copied out for [UAX14] and shaping */
     TR_PREP_SCRIPT,      /* each code point's script (core/fonts/run_segmenter.h) */
-    TR_PREP_BIDI,        /* each code point's bidi level, in one step */
+    TR_PREP_BIDI,        /* each code point's bidi level, one UAX #9 paragraph per step */
     TR_PREP_RUNS,        /* each character's item run and shape run */
     TR_PREP_SHAPE,       /* one shape run shaped per step */
     TR_PREP_BREAKS,      /* core/layout/line_break.h's pass */
@@ -1261,32 +1262,48 @@ static UBiDiLevel tr_paragraph_level(const TextRunMeasure *m)
     return css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL) ? 1 : 0;
 }
 
-/* UAX #9's embedding level of every code point of the run, by ICU's ubidi over its UTF-16 form. One step over
-   the whole run: ubidi resolves a paragraph at once. */
-static void tr_bidi_levels(TextRunMeasure *m)
+/* UAX #9's embedding level of the code points of one paragraph, from `m->cursor`, by ICU's ubidi over its
+   UTF-16 form; the step ends after it. §3.3.1 "The Paragraph Level"'s P1 makes paragraphs independent ("Split
+   the text into separate paragraphs. A paragraph separator (type B) is kept with the previous paragraph. Within
+   each paragraph, apply all the other rules of this algorithm"), and each is given the one level the block
+   container's `direction` sets, so a paragraph a step is the levels ubidi gives the whole run. The run has no
+   U+000D (§4.1.1 makes it a space), so a type B code point ends a paragraph alone.
+   Named residual. Not covered: a step inside a paragraph. ubidi resolves a paragraph in one call, UAX #9's W
+   and N rules read arbitrarily far past a boundary, and ubidi_setContext's edge context is not exact (ubidi.h's
+   Note 3), so ICU's API admits no exact smaller split; the step is linear in the paragraph and charged one unit
+   per code point of it. Next diff builds: a resolver
+   of UAX #9 §3.3 whose isolating run sequences park between steps. Absence shows as: one step over a page's
+   longest paragraph that is many quanta of work. */
+static void tr_bidi_paragraph_step(TextRunMeasure *m)
 {
-    UChar *u = lexbor_malloc(2 * m->ncps * sizeof *u);
-    int32_t *at = lexbor_malloc(m->ncps * sizeof *at);
+    size_t lo = m->cursor, hi = lo, k;
+    UChar *u;
+    int32_t *at, len = 0;
     UErrorCode err = U_ZERO_ERROR;
     UBiDi *bidi;
-    int32_t len = 0;
-    size_t k;
 
-    CHECK(u != NULL && at != NULL, "out of memory resolving one text run's bidi levels");
-    CHECKF(m->ncps <= INT32_MAX / 2, "a text run of %zu code points is past what ICU's ubidi indexes", m->ncps);
-    for (k = 0; k < m->ncps; k++) {
-        at[k] = len;
+    DCHECK(lo < m->ncps, "a bidi paragraph was resolved past the run's last code point");
+    if (lo == 0) m->para_level = tr_paragraph_level(m);
+    while (hi < m->ncps && u_charDirection((UChar32)m->cps[hi]) != U_BLOCK_SEPARATOR) hi++;
+    if (hi < m->ncps) hi++;
+    CHECKF(hi - lo <= INT32_MAX / 2, "a paragraph of %zu code points is past what ICU's ubidi indexes", hi - lo);
+    u = lexbor_malloc(2 * (hi - lo) * sizeof *u);
+    at = lexbor_malloc((hi - lo) * sizeof *at);
+    CHECK(u != NULL && at != NULL, "out of memory resolving one paragraph's bidi levels");
+    for (k = lo; k < hi; k++) {
+        at[k - lo] = len;
         U16_APPEND_UNSAFE(u, len, m->cps[k]);
     }
-    m->para_level = tr_paragraph_level(m);
     bidi = ubidi_openSized(len, 0, &err);
     ubidi_setPara(bidi, u, len, m->para_level, NULL, &err);
-    CHECKF(U_SUCCESS(err), "ICU's ubidi failed over a text run of %d code units (%s)", len, u_errorName(err));
-    for (k = 0; k < m->ncps; k++) m->levels[k] = ubidi_getLevelAt(bidi, at[k]);
+    CHECKF(U_SUCCESS(err), "ICU's ubidi failed over a paragraph of %d code units (%s)", len, u_errorName(err));
+    DCHECK(ubidi_countParagraphs(bidi) == 1, "a text split at its type B code points held two paragraphs");
+    for (k = lo; k < hi; k++) m->levels[k] = ubidi_getLevelAt(bidi, at[k - lo]);
     ubidi_close(bidi);
     free(u);
     free(at);
-    thread_work_charge(THREAD_WORK_TEXT_SHAPE, m->ncps);
+    thread_work_charge(THREAD_WORK_TEXT_SHAPE, hi - lo);
+    m->cursor = hi;
 }
 
 /* Item `i`'s item run and shape run, given its code point `k`'s script and level. A character continues the
@@ -1426,10 +1443,12 @@ static void tr_prep_step(TextRunMeasure *m)
         run_segmenter_step(&m->segmenter, m->cps, m->ncps, m->scripts);
         thread_work_charge(THREAD_WORK_TEXT_SHAPE, 1);
         if (!run_segmenter_done(&m->segmenter, m->ncps)) return;
+        m->cursor = 0;
         m->prep = TR_PREP_BIDI;
         return;
     case TR_PREP_BIDI:
-        tr_bidi_levels(m);
+        tr_bidi_paragraph_step(m);
+        if (m->cursor < m->ncps) return;
         m->cursor = 0;
         m->copied = 0;
         m->prep = TR_PREP_RUNS;
