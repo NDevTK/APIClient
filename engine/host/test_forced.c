@@ -3024,6 +3024,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/poisonset.h"
 #include "fixture/poisonro.h"
 #include "fixture/intlcfg.h"
+#include "fixture/arrivalexit.h"
 #include "fixture/arrlenrec.h"
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
@@ -4048,6 +4049,7 @@ TF_DOCS[] = {
     { "poisonset", HTML_POISONSET },
     { "poisonro", HTML_POISONRO },
     { "intlcfg", HTML_INTLCFG },
+    { "arrivalexit", HTML_ARRIVALEXIT },
     { "arrlenrec", HTML_ARRLENREC },
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
@@ -32772,6 +32774,20 @@ TF_UNIT void probes_poisonro(const char *js, Probe *tab, int *n) {
     }
 }
 
+/* The row of the `arrivalexit` document (fixture/arrivalexit.h): the observed run reaches the fetch's reaction,
+   so no race a frame asked of the aborted XHR's arrival decided the race the frame asks of the fetch's. */
+TF_UNIT void probes_arrivalexit(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/axend", "derived", "\"axDone\""),
+             "NOT REACHED: no derived /api/axend record, so the document aborted first (a deadline's race named "
+             "its arrival by a count the XHR's abort does not move, so the frame's race after the abort was "
+             "decided by its answer about the XHR)");
+    const Probe rows[] = {
+        { "arrivalexit", tt, "/api/axend", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `intlcfg` document (fixture/intlcfg.h): on the observed run each DateTimeFormat's parts are
    its own, so the second list's length question is not decided by the first's answer. The observed run's record
    is the one at provenance `derived`; the forced arm of `!a && b` sends ok=0 at `forced`. */
@@ -39431,6 +39447,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_poisonset);
     PROBES_DOC(probes_poisonro);
     PROBES_DOC(probes_intlcfg);
+    PROBES_DOC(probes_arrivalexit);
     PROBES_DOC(probes_arrlenrec);
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
