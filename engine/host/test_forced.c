@@ -54440,6 +54440,11 @@ int main(int argc, char **argv) {
 #endif
     JSRuntime *rt;
     native_ceiling_arm();
+    /* The native host's engine process (engine_process.c), a return for the `--abi` arm's reason, taken before
+       the attacker's site is stated: the zone states it, as it does to a WASM instance. */
+#if !defined(__EMSCRIPTEN__)
+    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH)) return engine_process_main();
+#endif
     /* The attacker's site (solver/concolic.h's concolic_set_attacker_site): the host the person verifying
        controls, stated by the party that spawned this process, for the ABI arm and a `--doc` run alike; a
        spawn that names none is stated RFC 2606's `attacker.test`, as the trusted zone states it unconfigured. */
@@ -54476,10 +54481,6 @@ int main(int argc, char **argv) {
        it is the state SECURITY.md's one-instance-per-cluster rule exists to prevent, with the frontier's own
        registry initialised twice. So this is a return, not a branch. */
     if (arg_has(argc, argv, "--abi")) return abi_main(argc, argv);
-#if !defined(__EMSCRIPTEN__)
-    /* The native host's engine process (engine_process.c), a return for the `--abi` arm's reason. */
-    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH)) return engine_process_main();
-#endif
     {
         const char *act = arg_val(argc, argv, "--pressure-act");
 
