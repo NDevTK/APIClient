@@ -220,13 +220,6 @@ double font_metrics_advance_measure_em(InstalledFont font, uint32_t codepoint,
 double font_metrics_typical_advance_measure_em(InstalledFont font, uint32_t codepoint,
                                                FontMetricsAdvanceDirection direction);
 
-/* The scalar value `k` places after a character in its run (k = 0 is the next), or -1 past the run's end. */
-typedef int32_t (*FontMetricsCodepointAfter)(void *arg, size_t k);
-
-/* The horizontal pair kerning `font` applies to the character `left` in its run, as a multiple of the em
-   (core/fonts/pair_kerning.h): the adjustment to its advance from the pairs it forms with what follows. */
-double font_metrics_kerning_em(InstalledFont font, uint32_t left, FontMetricsCodepointAfter after, void *arg);
-
 /* CSS 2.1 §10.8.1's `A` — `font`'s "characteristic height above the baseline" — for that face
    rendered at `font_size`, in CSS pixels. It is the used value css-values-4 §6.1.1's `cap` unit falls back to.
    IT TAKES THE SIZE RATHER THAN ANSWERING A RATIO because the ascent is a METRIC and not a multiplier: a
@@ -266,41 +259,21 @@ CssPx font_metrics_normal_line_height_px(JSContext *realm, InstalledFont font, C
    the face. core/layout/line_box.h is that caller. */
 CssPx font_metrics_descent_px(JSContext *realm, InstalledFont font, CssPx font_size);
 
-/* THE OUTLINE OF ONE SCALAR VALUE'S GLYPH IN `font`, PLACED AND SCALED — appended to `out`, in the
- * destination's own pixels, with `origin` the PEN POSITION and its y the BASELINE.
+/* The outline of glyph `glyph` of `font`, placed and scaled: appended to `out` in the destination's own pixels,
+ * with `origin` the pen position and its y the baseline. The glyph is the one HarfBuzz shaped the run to
+ * (core/layout/line_box.h's glyph carries it with its face), so the glyph drawn is the one measured; .notdef
+ * is glyph 0, which css-fonts-4 §5.2 has the user agent draw for a character no face covers.
  *
- * IT IS THE SHAPE HALF OF THE ADVANCE ENTRY ABOVE AND GOES THROUGH THE SAME FACE AND THE SAME 'cmap'. One
- * asks how far a character moves the pen and the other asks what it draws, so the caller passes the face
- * core/fonts/font_matching.h chose for the character when it was measured (core/layout/line_box.h's glyph
- * carries it), and the glyph drawn is the one every advance in the layout was measured against.
+ * `em_px` is how many of the destination's own pixels one em is, and the caller fixes the unit: a caller
+ * rasterizing at `devicePixelRatio` hands the used `font-size` multiplied by it, since core/fonts/glyph_outline.h
+ * states its coordinates in device pixels and this entry reads no viewport (core/paint/display_list.h's rule
+ * that a component reading an environment fact would read whichever world it stood in). The divisor is the
+ * face's `unitsPerEm`, applied here as every metric above applies it.
  *
- * `em_px` IS HOW MANY OF THE DESTINATION'S OWN PIXELS ONE EM IS, AND THE UNIT IS THE CALLER'S TO FIX. Every
- * other entry here is stated in CSS pixels because CSS asks its questions there; core/fonts/glyph_outline.h
- * states as an invariant that its coordinates are DEVICE pixels, so a caller rasterizing at
- * `devicePixelRatio` hands the used `font-size` multiplied by it and hands an origin in the same unit. This
- * entry does not read a viewport and cannot: core/paint/display_list.h's own rule is that a component which
- * asked a realm for an environment fact would read whichever world it happened to be standing in, when two
- * arms of one fork have two viewports. So the ratio arrives multiplied in, or it does not arrive.
- * THE DIVISOR IS THE FACE'S `unitsPerEm` AND IS APPLIED HERE for the reason the advance entry gives one line
- * up: it is what the em is worth in design units, it is the same divisor every metric above uses, and a
- * caller that had to apply it would need the face this entry exists to keep private.
- *
- * THE THREE OUTCOMES ARE core/fonts/glyph_outline.h's AND ARE NOT COLLAPSED, because a composite glyph is a
- * VALID glyph that decoder does not build yet and a malformed one is a file that lied — merging them would
- * report every accented letter of a good font as a broken font. A FOURTH state is not an outcome and is a
- * refusal: a face carrying no 'glyf'/'loca' pair at all has no TrueType outline for any glyph, which is the
- * ordinary shape of a CFF face, and that is why this entry crashes rather than answering MALFORMED — a face
- * with CFF outlines has broken no rule, and the work its absence names is a CFF decoder beside
- * core/fonts/glyph_outline.h rather than a repair to anything here.
- * A CODE POINT THE FACE DOES NOT COVER IS .notdef AND IS NOT AN ERROR, exactly as it is for the advance:
- * OpenType's own character-map chapter makes glyph 0 the special glyph that represents a missing character,
- * and css-fonts-4 §5.2 has the user agent draw it. So the shape this answers for an uncovered character is
- * the shape that really gets drawn, which is the one a reader of the page sees.
- * THE OpenType SENTENCE IS PARAPHRASED AND NOT QUOTED ON PURPOSE. OpenType is not a standard this tree's
- * citation audit indexes, so a quoted run of it takes the nearest PRECEDING numbered citation as its anchor —
- * which here is a CSS one — and is then compared against a document it does not come from. The quotation is
- * exact at core/fonts/open_type_metrics.h, where the surrounding citations are OpenType's own. */
-GlyphOutlineResult font_metrics_glyph_outline(InstalledFont font, uint32_t codepoint, double em_px,
+ * The outcomes are core/fonts/glyph_outline.h's, not collapsed: a composite this decoder does not build is a
+ * valid glyph and a malformed one is a file that lied. A face with no 'glyf'/'loca' pair (the shape of a CFF
+ * face) crashes rather than answering MALFORMED, naming a CFF decoder as the work. */
+GlyphOutlineResult font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px,
                                               double origin_x, double origin_y,
                                               RasterPath *out, const char **reject);
 

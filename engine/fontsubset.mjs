@@ -145,8 +145,9 @@ const FACES = {
   },
 };
 
-/* THE TABLES THE ENGINE READS. 'GDEF', 'GSUB', 'GPOS' and 'kern' are kept WHEN PRESENT: HarfBuzz shapes a face
-   without them with its characters' own glyphs and advances, as it does in Chrome. 'vhea'/'vmtx' are kept WHEN PRESENT and are not required: OpenType makes them
+/* The tables the engine reads. 'GDEF', 'GSUB', 'GPOS' and 'kern' are kept when present: HarfBuzz shapes a face
+   without them with its characters' own glyphs and advances, as it does in Chrome. 'vhea'/'vmtx' are kept when
+   present and are not required: OpenType makes them
    optional, and css-writing-modes-4 §5.1.1 "Vertical Typesetting and Font Features" says the UA "must
    synthesize vertical font metrics for fonts that lack them" while defining no heuristic for doing so — so
    their absence is a capability to build, stated at the lookup, not a hole to paper over here.

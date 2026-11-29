@@ -1,6 +1,6 @@
 /* The inline-axis measurement of a text run: css-text-3 §4.1 "The White Space Processing Rules" for which
  * characters remain, css-text-3 §5 "Line Breaking and Word Boundaries" (over core/layout/line_break.h's
- * [UAX14]) for where it may break, and css-values-4 §6.1.1's advance measure for each character's width.
+ * [UAX14]) for where it may break, and HarfBuzz's shaping (core/fonts/harfbuzz_shaper.h) for its width.
  *
  * It answers css-sizing-3 §2.1 "Auto Box Sizes"' two sizes from one walk: max-content "if none of the soft wrap
  * opportunities within the box were taken" ("the 'preferred width' in CSS2.1§10.3.5") and min-content "if all
@@ -48,9 +48,18 @@
    none of which the cascade computes, which text_run.c asserts.
    Not measured, and asserted in text_run.c: css-text-3 §7.1 "Word Spacing: the word-spacing property", §7.2
    "Tracking: the letter-spacing property" and §2.1 "Case Transforms: the text-transform property", none of
-   which the cascade computes; the assert fires when one gains a computed value. A character's advance gains
-   its 'GPOS' pair kerning (css_font_kerning_px, which reads css-fonts-4 §6.3's `font-kerning`). Ligatures are
-   absent because no installed face (core/fonts/installed_font.h) ships 'GSUB'. */
+   which the cascade computes; the assert fires when one gains a computed value. */
+
+/* Shaping is Blink's: the collected code points are segmented into runs of one element, script and bidi level
+   (Blink's InlineItem, snapped as one width) and, within those, of one face (core/fonts/run_segmenter.h, ICU's
+   ubidi), each shaped once by HarfBuzz into clusters; a character's advance is its cluster's, carried by the
+   cluster's first character. A line that ends inside a shape run where HarfBuzz marks the boundary unsafe to
+   break is reshaped from the last safe boundary to its end, as Blink's ShapingLineBreaker does, so kerning and
+   contextual forms across a break do not count on either line.
+   Named residual. Not covered: the same reshape at a line's start, where ShapingLineBreaker reshapes from the
+   break to the next safe boundary; paint draws the whole run's glyphs where the line end was reshaped. Next
+   diff builds: a head override beside the tail one in TextRunLineEnd. Absence shows as: a wrapped line in a
+   joining script whose first cluster measures, or any reshaped line end that draws, unlike Chrome's. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -61,6 +70,8 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/fonts/font_matching.h"
+#include "core/fonts/harfbuzz_shaper.h"
+#include "core/fonts/run_segmenter.h"
 #include "core/layout/line_break.h"
 
 /* The run is a sequence of items, four kinds of which only one is text.
@@ -149,9 +160,15 @@ typedef struct {
     /* The installed face css-fonts-4 §5.2 renders a character with, chosen once at collection so the advance
        summed and the glyph painted are one face's. Only a character has one. */
     InstalledFont face;
-    /* A character's advance measure in that face (css-values-4 §6.1.1), at its element's `font-size`, measured
-       once at collection; a tab's is unused, since §4.2's tab stop is positioned where it lands. */
+    /* A character's shaped advance at its element's `font-size`: its cluster's whole advance when it begins one,
+       zero inside one. Written by the shape phase; a tab's is unused, since §4.2's tab stop is positioned where
+       it lands. */
     CssPx advance;
+    /* The character's item run (`seg`), its shape run in `shapes` (TEXT_RUN_NO_SHAPE for a tab, which no run
+       holds), its cluster's glyphs `[glyph_lo, glyph_lo + glyph_n)` in `glyphs` (none inside a cluster), and
+       whether its shape run may be cut before it without reshaping. Written by the shape phases. */
+    uint32_t seg, shape, glyph_lo, glyph_n;
+    bool safe_before;
     /* css-text-3 §3's `nowrap` "suppresses line breaks (text wrapping) within the source" while leaving white
        space collapsible, so whether an opportunity exists is a second per-element fact (§5.5). */
     bool wraps;
@@ -172,16 +189,26 @@ typedef struct {
     uint8_t src_len;
 } TextRunItem;
 
-/* One reading of a line sum: the sized items and closed shaping runs, and the run still open. A shaping run is
-   one element's consecutive characters; its advances, each with css-fonts-4 §6.3's pair kerning, are snapped
-   once where it ends. The kernings of `[kern_lo, end)` depend on what follows them, so they are read when the
-   sum is. Held as sums (core/css/css_length.h), so a partial sum's form is interned only where it is read. */
+/* One reading of a line sum: the sized items and closed item runs, and the run still open. An item run's
+   advances are snapped once where it ends. The advances of `[pend_lo, end)` depend on where the line cuts their
+   shape run, so they are read when the sum is. Held as sums (core/css/css_length.h), so a partial sum's form is
+   interned only where it is read. */
+#define TEXT_RUN_NO_SEG UINT32_MAX
+#define TEXT_RUN_NO_SHAPE UINT32_MAX
 typedef struct {
     CssPxSum closed;
     CssPxSum run;
-    lxb_dom_element_t *run_style;   /* the open run's element; NULL when none is open */
-    size_t kern_lo, end;            /* `end` is one past the last item this reading holds */
+    uint32_t run_seg;               /* the open run's `seg`; TEXT_RUN_NO_SEG when none is open */
+    size_t pend_lo, end;            /* `end` is one past the last item this reading holds */
 } TextRunLineEnd;
+
+/* One shape run: the characters `[lo, hi)`, consecutive items of one item run and one face, shaped together. */
+typedef struct {
+    size_t lo, hi;
+    InstalledFont face;
+    UScriptCode script;
+    bool rtl;
+} TextRunShapeRun;
 
 /* css-text-3 §4.1.2's per-line sum over `[lo, at)`, taken forward one item at a time so a walk that is still
    deciding where a line ends pays for each item once. It is the one summation of a line's items: the line
@@ -233,16 +260,25 @@ typedef struct {
     /* css-fonts-4 §5.2's walk over the same box's `@font-face` families (core/css/css_font_selector.h), NULL
        where its list names none. Owned; freed when the box changes and by `text_run_measure_release`. */
     struct CssFontSelectorWalk *web_faces;
-    /* The same box's advance operands (core/css/css_computed_value.h), held for the same reason. */
-    lxb_dom_element_t *advance_of;
-    CssFontAdvanceBasis advance_basis;
     /* The collection is closed (`text_run_measure_finish_begin`). */
     bool finished;
-    /* Where the steps after the collection stand: counting the code points, copying them out, [UAX14]'s pass,
-       §5.5's tailoring, then §2.1's walk. `cursor` is the phase's next item or position, `copied` the code
-       points copied so far; text_run.c's `TrPrep` names the phases. */
+    /* Where the steps after the collection stand: counting the code points, copying them out, the shape phases,
+       [UAX14]'s pass, §5.5's tailoring, then §2.1's walk. `cursor` is the phase's next item or position, `copied`
+       the code points copied so far; text_run.c's `TrPrep` names the phases. */
     int prep;
     size_t cursor, copied;
+    /* The shape phases: each code point's resolved script and bidi level (freed once the runs are formed), the
+       shape runs, every shaped glyph, and the last line-end reshape (text_run.c's TrCut, a cache over the
+       items, which are fixed once collected). Owned. */
+    RunSegmenter segmenter;
+    UScriptCode *scripts;
+    uint8_t *levels;
+    TextRunShapeRun *shapes;
+    size_t nshapes, shapes_cap, shaped;
+    uint32_t nsegs;
+    HarfBuzzGlyph *glyphs;
+    size_t nglyphs, glyphs_cap;
+    struct TrCut *cut;
     LineBreakPass breaks;
     /* §2.1's walk over the code point positions: the next one (from 1), the code points it classifies, and the
        open line of each of the two partitions. `cps` is owned and freed when the walk completes. */
@@ -429,7 +465,7 @@ bool text_run_measure_item_is_placeholder(const TextRunMeasure *m, size_t i);
    It refuses forced breaks (U+000A, which exists "to be given to [UAX14] and to nothing else") and atomics
    (U+FFFC, css-text-3 §5.5's "soft wrap opportunity before and after each replaced element or other atomic
    inline"): neither is a character the document contains, and drawing them would render .notdef for a `br`.
-   A character the face lacks is still its code point; core/css/font_metrics.h answers .notdef for it. */
+   A character the face lacks is still its code point; its glyph is .notdef. */
 uint32_t text_run_measure_item_cp(const TextRunMeasure *m, size_t i);
 
 /* Item `i`'s source, for the character kind only: false for supplied characters; true with the Text node and
@@ -437,9 +473,13 @@ uint32_t text_run_measure_item_cp(const TextRunMeasure *m, size_t i);
 bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_dom_node_t **node, uint32_t *off,
                                   uint32_t *len);
 
-/* Item `i`'s face, for the character kind only: the one its advance was measured in and its glyph is drawn
-   from (core/fonts/font_matching.h). */
+/* Item `i`'s face, for the character kind only: the one it was shaped in and its glyphs are drawn from
+   (core/fonts/font_matching.h). */
 InstalledFont text_run_measure_item_face(const TextRunMeasure *m, size_t i);
+
+/* Item `i`'s glyphs, for the character kind only: the cluster it begins, in logical order, stored at `*glyphs`
+   (borrowed until the release); zero glyphs for a character inside a cluster or a tab. */
+size_t text_run_measure_item_glyphs(const TextRunMeasure *m, size_t i, const HarfBuzzGlyph **glyphs);
 
 /* css-sizing-3 §2.1's max-content and min-content inline sizes, in CSS pixels, read through entries that assert
    the relation between them. */

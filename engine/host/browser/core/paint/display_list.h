@@ -307,12 +307,12 @@ typedef struct {
    of the ROOT element's and therefore of whatever picked facts that one is a function of. A `double` here
    would drop that between the cascade that derived it and `display_list_env`, exactly as it would on a
    rectangle, and the union reads all three of these lengths.
-   THE FACE RIDES AND THE GLYPH ID DOES NOT. css-fonts-4 §5.2 "Matching font styles" chooses a face per
-   character, and core/layout/line_box.h measured the character in that face, so the mark names it — as an
-   installed-font id, not a pointer, which the header forbids — and the glyph drawn is the one measured. The
-   'cmap' lookup that selects a glyph id stays core/css/font_metrics.h's, so no second holder answers it. */
+   The face and the glyph id ride. css-fonts-4 §5.2 "Matching font styles" chooses a face per character and
+   HarfBuzz shaped the run in that face (core/layout/text_run.h), so the mark names the face — as an
+   installed-font id, not a pointer, which the header forbids — and the glyph the shaper chose, so the glyph
+   drawn is the one measured. */
 typedef struct {
-    uint32_t cp;                 /* the code point, as css-text-3 §4.1.1's Phase I left it */
+    uint16_t glyph;              /* the glyph id in `face` HarfBuzz shaped the run to */
     InstalledFont face;          /* the face css-fonts-4 §5.2 renders it with */
     DisplayPx origin_x, origin_y; /* the PEN POSITION; `origin_y` is the BASELINE */
     DisplayPx em;                 /* css-values-4 §6.1.1's em — the used `font-size` this glyph is scaled to */

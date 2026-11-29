@@ -461,21 +461,6 @@ CssPx css_font_size_px(lxb_dom_element_t *el);
    `ic`, which names what reading css-writing-modes-4 §5.1's `text-orientation` there needs. */
 CssPx css_font_advance_measure_px(lxb_dom_element_t *el, InstalledFont face, uint32_t codepoint);
 
-/* The two per-element operands of that entry, read once: `el`'s computed `font-size` and `writing-mode`. A
-   caller measuring many characters of one element holds this and asks the entry below per character, which
-   reads no computed value. The direction stays per character, resolved from the held `writing-mode`. */
-typedef struct {
-    CssPx      font_size;
-    CssKeyword writing_mode;
-} CssFontAdvanceBasis;
-CssFontAdvanceBasis css_font_advance_basis(lxb_dom_element_t *el);
-CssPx css_font_advance_measure_basis_px(const CssFontAdvanceBasis *basis, InstalledFont face, uint32_t codepoint);
-
-/* The pair kerning `face` adds to the advance of `codepoint` in `el`'s run, at `el`'s font size, given what
-   follows it in that run (core/css/font_metrics.h). Zero in a vertical inline axis, whose 'vkrn' is not built. */
-CssPx css_font_kerning_px(lxb_dom_element_t *el, InstalledFont face, uint32_t codepoint,
-                          FontMetricsCodepointAfter after, void *arg);
-
 /* css-values-4 §6.1.1's `ch` on `el`, in CSS pixels: the typical advance measure of "0" in the face that
    renders it, at `el`'s own computed `font-size`. css-text-3 §4.1.2's 0.5ch tab threshold is its reader. */
 CssPx css_font_ch_px(lxb_dom_element_t *el);

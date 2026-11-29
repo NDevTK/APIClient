@@ -1,5 +1,5 @@
 /* css-text-3 §4.1's white space processing and §5's line breaking, over core/layout/line_break.h's [UAX14]
-   rules and the advance measures core/css/font_metrics.h reads off the first available font. See text_run.h for
+   rules and the advances HarfBuzz shapes the run's characters to. See text_run.h for
    the two answers this produces, for why it is an accumulator, for why it collects before it measures, and for
    the one rule §4.1.2's trimming becomes once the lines are known. */
 #include <math.h>
@@ -9,6 +9,8 @@
 
 #include <lexbor/dom/dom.h>
 #include <lexbor/encoding/decode.h>
+#include <unicode/ubidi.h>
+#include <unicode/utf16.h>
 
 #include "check.h"
 #include "core/dom/flat_tree.h"
@@ -18,6 +20,7 @@
 #include "core/layout/block_flow.h"
 #include "core/layout/line_break.h"
 #include "core/layout/text_run.h"
+#include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* ---- the `white-space` value this component measures ------------------------------------------------------
@@ -154,8 +157,15 @@ void text_run_measure_init(TextRunMeasure *m)
     m->faces_of = NULL;
     m->faces.n = 0;
     m->web_faces = NULL;
-    m->advance_of = NULL;
     m->finished = false;
+    m->scripts = NULL;
+    m->levels = NULL;
+    m->shapes = NULL;
+    m->nshapes = m->shapes_cap = m->shaped = 0;
+    m->glyphs = NULL;
+    m->nglyphs = m->glyphs_cap = 0;
+    m->nsegs = 0;
+    m->cut = NULL;
     m->prep = 0;
     m->cursor = 0;
     m->copied = 0;
@@ -187,6 +197,11 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
     it->cp = 0;
     it->face = INSTALLED_FONT_COUNT;
     it->advance = css_px(0.0);
+    it->seg = TEXT_RUN_NO_SEG;
+    it->shape = TEXT_RUN_NO_SHAPE;
+    it->glyph_lo = 0;
+    it->glyph_n = 0;
+    it->safe_before = false;
     it->wraps = false;
     it->space = TEXT_RUN_SPACE_NONE;
     it->size[TEXT_RUN_SIZE_MIN_CONTENT] = css_px(0.0);
@@ -214,19 +229,8 @@ static void tr_append(TextRunMeasure *m, uint32_t cp, const TextRunText *t, uint
        153 requests no font for an element whose text is white space only. */
     if (m->web_faces != NULL && space != TEXT_RUN_SPACE_COLLAPSIBLE)
         css_font_selector_walk_character(m->web_faces, cp);
-    if (m->advance_of != style) {
-        m->advance_basis = css_font_advance_basis(style);
-        m->advance_of = style;
-    }
     c->cp = cp;
     c->face = font_matching_font_for_character(&m->faces, cp);
-    if (cp != 0x0009) {
-        c->advance = css_font_advance_measure_basis_px(&m->advance_basis, c->face, cp);
-        DCHECK(c->advance.px >= 0.0,
-               "the first available font reported a NEGATIVE advance measure for a character. OpenType 'hmtx' — "
-               "Horizontal Metrics Table's advanceWidth is a UFWORD, .notdef's included, and a computed "
-               "`font-size` is non-negative — so this is a derivation that lost a sign");
-    }
     c->wraps = wraps;
     c->space = space;
     c->src = t->src;
@@ -559,8 +563,8 @@ void text_run_measure_text_step(TextRunMeasure *m, TextRunText *t)
     t->units += len;
     /* Lexbor's decoder, rather than another hand-rolled UTF-8 walk. It requires well-formed bytes, which a DOM
        string has: lexbor's parser replaces malformed input and quickjs's encoder emits the three-byte form even
-       for an unpaired surrogate, which decodes to that code point and is stopped by the advance measure's own
-       scalar-value assert. */
+       for an unpaired surrogate, which decodes to that code point and is stopped by
+       font_matching_font_for_character's scalar-value assert. */
     DCHECK(cp != (uint32_t)LXB_ENCODING_DECODE_ERROR,
            "a DOM string held bytes that are not well-formed UTF-8. Lexbor's parser replaces malformed "
            "input and every other writer of character data in this engine goes through quickjs's own "
@@ -641,47 +645,139 @@ static CssPx tr_tab_advance(lxb_dom_element_t *style, CssPx pos)
     return css_px_atom("css-text-3 tab stop", args, 3, stop - pos.px);
 }
 
-/* What follows character `at` in its shaping run for pair kerning: the characters after it on the line in the
-   same element and face, up to a box edge, an atomic inline, a forced break or `end`. `reached_end` records an
-   answer that stopped at `end` rather than at the run, which a longer line could change. */
-typedef struct { const TextRunMeasure *m; size_t at, end; bool reached_end; } TrKernRun;
-
-static int32_t tr_kern_after(void *arg, size_t k)
+/* The code points HarfBuzz is handed for the characters `[from, to)`: those, with up to
+   HARFBUZZ_SHAPER_CONTEXT code points of the run's other code-point-bearing items on each side as context, as
+   Blink hands HarfBuzz the whole inline formatting context's text. `*start` is where `from` lands. The buffer
+   is newly allocated and the caller frees it. */
+static uint32_t *tr_shape_text(const TextRunMeasure *m, size_t from, size_t to, size_t *start, size_t *n)
 {
-    TrKernRun *r = arg;
-    size_t j = r->at + 1 + k;
-    const TextRunItem *left = &r->m->items[r->at];
+    uint32_t *t = lexbor_malloc((to - from + 2 * HARFBUZZ_SHAPER_CONTEXT) * sizeof *t);
+    size_t i, k = 0, pre = 0;
 
-    if (j >= r->end) {
-        r->reached_end = true;
-        return -1;
-    }
-    if (r->m->items[j].kind != TEXT_RUN_ITEM_CHAR || r->m->items[j].style != left->style ||
-        r->m->items[j].face != left->face)
-        return -1;
-    return (int32_t)r->m->items[j].cp;
+    CHECK(t != NULL, "out of memory gathering one shape run's text for HarfBuzz");
+    for (i = from; i > 0 && pre < HARFBUZZ_SHAPER_CONTEXT; i--)
+        if (tr_kind_has_code_point(m->items[i - 1].kind)) pre++;
+    for (; i < from; i++)
+        if (tr_kind_has_code_point(m->items[i].kind)) t[k++] = tr_code_point_at(m, i);
+    *start = k;
+    for (i = from; i < to; i++) t[k++] = tr_char_at(m, i)->cp;
+    for (i = to; i < m->count && k < *start + (to - from) + HARFBUZZ_SHAPER_CONTEXT; i++)
+        if (tr_kind_has_code_point(m->items[i].kind)) t[k++] = tr_code_point_at(m, i);
+    *n = k;
+    return t;
 }
 
-/* Character `p`'s pair kerning against what follows it before `end`, under css-fonts-4 §6.3 "Kerning: the
-   font-kerning property", which "controls metric kerning, kerning that utilizes adjustment data contained in
-   the font". `*settled` is whether the answer stands however far the line grows. A preserved tab has none. */
-static CssPx tr_kerning(const TextRunMeasure *m, size_t p, size_t end, bool *settled)
+/* Shape run `r`'s characters `[from, to)`, HarfBuzz's glyphs stored at `*g` (freed by the caller). The run's
+   element supplies the size and css-fonts-4 §6.3 "Kerning: the font-kerning property"'s `none`, which real
+   Chrome shapes with 'kern' off (Chromium's font_features.cc, for kNoneKerning alone). */
+static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t from, size_t to,
+                       HarfBuzzGlyph **g, size_t *start)
+{
+    lxb_dom_element_t *style = m->items[r->lo].style;
+    HarfBuzzShapeRequest q;
+    ThreadWorkSpan span;
+    uint32_t *text;
+    size_t n, len;
+
+    if (!css_computed_keyword_is(style, "writing-mode", CSS_KEYWORD_HORIZONTAL_TB))
+        DFAIL("a text run was shaped in a vertical `writing-mode`. css-writing-modes-4 §5.1 \"Orienting Text: "
+              "the text-orientation property\" decides which characters are typeset upright, and those are "
+              "shaped in HarfBuzz's vertical direction with 'vmtx' advances: build that orientation segmentation "
+              "(Blink's RunSegmenter orientation dimension) and HB_DIRECTION_TTB runs");
+    q.face = r->face;
+    q.font_size_px = css_font_size_px(style).px;
+    q.script = r->script;
+    q.rtl = r->rtl;
+    q.kerning = !css_computed_keyword_is(style, "font-kerning", CSS_KEYWORD_NONE);
+    text = tr_shape_text(m, from, to, start, &len);
+    thread_work_begin(&span);
+    n = harfbuzz_shaper_shape(&q, text, len, *start, to - from, g);
+    thread_work_end(&span, THREAD_WORK_TEXT_SHAPE, to - from);
+    thread_work_charge(THREAD_WORK_TEXT_SHAPE, to - from);
+    free(text);
+    return n;
+}
+
+/* A cluster's advance at its element's size: HarfBuzz's 16.16 pixels with the size's own form. */
+static CssPx tr_cluster_advance(lxb_dom_element_t *style, int64_t units)
+{
+    CssPx size = css_font_size_px(style);
+
+    if (size.px == 0.0) return css_px(0.0);
+    return css_px_scale(size, ((double)units / 65536.0) / size.px);
+}
+
+/* The last line-end reshape: shape run `shape`'s characters `[from, cut)` reshaped alone, one advance per
+   character. A cache over the items, which do not change once collected, so it lives as long as they do. */
+typedef struct TrCut {
+    size_t shape, from, cut;
+    CssPx *adv;
+    size_t cap;
+} TrCut;
+
+/* Shape run `r`'s last boundary at or before `cut` that it may be cut at without reshaping. */
+static size_t tr_prev_safe(const TextRunMeasure *m, const TextRunShapeRun *r, size_t cut)
+{
+    size_t q = cut;
+
+    while (q > r->lo && !m->items[q].safe_before) q--;
+    return q;
+}
+
+/* Character `p`'s advance in `[from, cut)` reshaped alone, through the cache. */
+static CssPx tr_cut_advance(const TextRunMeasure *m, uint32_t shape, size_t from, size_t cut, size_t p)
+{
+    TrCut *c = m->cut;
+
+    DCHECK(c != NULL && from <= p && p < cut, "a line-end reshape was read outside the range it reshapes");
+    if (c->adv == NULL || c->shape != shape || c->from != from || c->cut != cut) {
+        const TextRunShapeRun *r = &m->shapes[shape];
+        HarfBuzzGlyph *g;
+        size_t n, start, j, i;
+
+        if (c->cap < cut - from) {
+            free(c->adv);
+            c->cap = cut - from;
+            c->adv = lexbor_malloc(c->cap * sizeof *c->adv);
+            CHECK(c->adv != NULL, "out of memory holding one line end's reshaped advances");
+        }
+        for (i = from; i < cut; i++) c->adv[i - from] = css_px(0.0);
+        n = tr_shape(m, r, from, cut, &g, &start);
+        for (j = 0; j < n;) {
+            size_t at = from + (g[j].cluster - start);
+            int64_t units = 0;
+            uint32_t cl = g[j].cluster;
+
+            for (; j < n && g[j].cluster == cl; j++) units += g[j].x_advance;
+            c->adv[at - from] = tr_cluster_advance(m->items[r->lo].style, units);
+        }
+        free(g);
+        c->shape = shape;
+        c->from = from;
+        c->cut = cut;
+    }
+    return c->adv[p - from];
+}
+
+/* Character `p`'s advance on a line that cuts its item run before item `cut`: the whole shape run's answer,
+   unless `cut` falls inside the shape run past its last safe boundary before `p`, where the run is reshaped
+   from that boundary to `cut`. `*settled` is whether the answer stands however far the line grows. */
+static CssPx tr_advance(const TextRunMeasure *m, size_t p, size_t cut, bool *settled)
 {
     const TextRunItem *c = tr_char_at(m, p);
-    TrKernRun kr;
-    CssPx k;
+    const TextRunShapeRun *r;
+    size_t ps;
 
-    if (c->cp == 0x0009) {
-        *settled = true;
-        return css_px(0.0);
-    }
-    kr.m = m;
-    kr.at = p;
-    kr.end = end;
-    kr.reached_end = false;
-    k = css_font_kerning_px(c->style, c->face, c->cp, tr_kern_after, &kr);
-    *settled = !kr.reached_end;
-    return k;
+    DCHECKF(c->shape != TEXT_RUN_NO_SHAPE && p < cut,
+            "item %zu's shaped advance was read with the line cut before item %zu, or for a tab, which no shape "
+            "run holds", p, cut);
+    r = &m->shapes[c->shape];
+    *settled = true;
+    if (cut >= r->hi) return c->advance;
+    ps = tr_prev_safe(m, r, cut);
+    if (p < ps) return c->advance;
+    *settled = false;
+    return tr_cut_advance(m, c->shape, ps, cut, p);
 }
 
 /* A shaping run's inline size, as real Chrome snaps it: Chromium 0842759f
@@ -704,24 +800,24 @@ static void tr_end_open(TextRunLineEnd *e, size_t lo)
 {
     css_px_sum_init(&e->closed);
     css_px_sum_init(&e->run);
-    e->run_style = NULL;
-    e->kern_lo = e->end = lo;
+    e->run_seg = TEXT_RUN_NO_SEG;
+    e->pend_lo = e->end = lo;
 }
 
-/* The open run's kernings that can no longer change, given what lies before `end`, join `run` in order. */
+/* The open run's advances that can no longer change, given a cut before `end`, join `run` in order. */
 static void tr_end_settle(const TextRunMeasure *m, TextRunLineEnd *e, size_t end)
 {
-    while (e->kern_lo < e->end) {
+    while (e->pend_lo < e->end) {
         bool settled;
-        CssPx k = tr_kerning(m, e->kern_lo, end, &settled);
+        CssPx a = tr_advance(m, e->pend_lo, end, &settled);
 
         if (!settled) return;
-        css_px_sum_add(&e->run, k);
-        e->kern_lo++;
+        css_px_sum_add(&e->run, a);
+        e->pend_lo++;
     }
 }
 
-/* The open run's unsettled kernings, read against what lies before `end`. */
+/* The open run's unsettled advances, read with the line cut before `end`. */
 static CssPx tr_end_pending(const TextRunMeasure *m, const TextRunLineEnd *e, size_t end)
 {
     CssPxSum s;
@@ -729,70 +825,71 @@ static CssPx tr_end_pending(const TextRunMeasure *m, const TextRunLineEnd *e, si
     bool settled;
 
     css_px_sum_init(&s);
-    for (p = e->kern_lo; p < e->end; p++) css_px_sum_add(&s, tr_kerning(m, p, end, &settled));
+    for (p = e->pend_lo; p < e->end; p++) css_px_sum_add(&s, tr_advance(m, p, end, &settled));
     return css_px_sum_value(&s);
 }
 
-/* The open run ends: its kernings are read against the line as it stands and its width is snapped once. */
+/* The open run ends: its advances are read with the line cut where it stands and its width is snapped once. */
 static void tr_end_close(const TextRunMeasure *m, TextRunLineEnd *e)
 {
-    if (e->run_style != NULL) {
+    if (e->run_seg != TEXT_RUN_NO_SEG) {
         css_px_sum_add(&e->run, tr_end_pending(m, e, e->end));
         css_px_sum_add(&e->closed, tr_snapped_width(css_px_sum_value(&e->run)));
         css_px_sum_init(&e->run);
-        e->run_style = NULL;
+        e->run_seg = TEXT_RUN_NO_SEG;
     }
-    e->kern_lo = e->end;
+    e->pend_lo = e->end;
 }
 
-/* Character `i` joins the open run, or opens one in another element. The run's earlier kernings are settled
-   against it before a preserved tab is positioned, so the tab stop is measured from where the tab begins. */
+/* Character `i` joins the open run, or opens one in another item run. A preserved tab is in no shape run, so
+   every advance before it is settled and its tab stop is measured from where it begins. */
 static void tr_end_add_char(const TextRunMeasure *m, TextRunLineEnd *e, size_t i)
 {
     const TextRunItem *c = tr_char_at(m, i);
-    CssPx advance;
 
-    if (e->run_style != c->style) {
+    if (e->run_seg != c->seg) {
         tr_end_close(m, e);
-        e->run_style = c->style;
-        e->kern_lo = e->end = i;
+        e->run_seg = c->seg;
+        e->pend_lo = e->end = i;
     }
     DCHECKF(e->end == i, "item %zu joined a shaping run that ends at item %zu, so a character between them is "
             "on the line and in no run", i, e->end);
-    tr_end_settle(m, e, i + 1);
     if (c->cp == 0x0009) {
-        CssPx at = css_px_add(css_px_add(css_px_sum_value(&e->closed), css_px_sum_value(&e->run)),
-                              tr_end_pending(m, e, i + 1));
-
-        advance = tr_tab_advance(c->style, at);
-    } else {
-        advance = c->advance;
+        tr_end_settle(m, e, i);
+        DCHECKF(e->pend_lo == i, "a tab at item %zu follows an unsettled advance at item %zu, but no shape run "
+                "holds a tab, so the run before it ended", i, e->pend_lo);
+        css_px_sum_add(&e->run, tr_tab_advance(c->style, css_px_add(css_px_sum_value(&e->closed),
+                                                                   css_px_sum_value(&e->run))));
+        e->pend_lo = e->end = i + 1;
+        return;
     }
-    css_px_sum_add(&e->run, advance);
     e->end = i + 1;
+    tr_end_settle(m, e, i + 1);
 }
 
-/* Where the open run stands if it continues past the end of the sum: unsnapped, with its kernings read
-   against what lies before `kend`. */
+/* Where the open run stands if it continues past the end of the sum: unsnapped, with its advances read with
+   the line cut before `kend`. */
 static CssPx tr_end_offset(const TextRunMeasure *m, const TextRunLineEnd *e, size_t kend)
 {
     return css_px_add(css_px_add(css_px_sum_value(&e->closed), css_px_sum_value(&e->run)),
                       tr_end_pending(m, e, kend));
 }
 
-/* The sum's inline size with its open run ending where the sum does. */
-static CssPx tr_end_size(const TextRunMeasure *m, const TextRunLineEnd *e)
+/* The sum's inline size with its open run ending where the sum does, on a line that ends before item `cut`.
+   The cut is the line's end and not the sum's: Blink shapes a line up to its break and then removes the
+   trailing spaces' advances, so a character keeps the kerning it forms with a space the line trims. */
+static CssPx tr_end_size(const TextRunMeasure *m, const TextRunLineEnd *e, size_t cut)
 {
-    if (e->run_style == NULL) return css_px_sum_value(&e->closed);
+    if (e->run_seg == TEXT_RUN_NO_SEG) return css_px_sum_value(&e->closed);
     return css_px_add(css_px_sum_value(&e->closed),
-                      tr_snapped_width(css_px_add(css_px_sum_value(&e->run), tr_end_pending(m, e, e->end))));
+                      tr_snapped_width(css_px_add(css_px_sum_value(&e->run), tr_end_pending(m, e, cut))));
 }
 
 /* The same size as a number alone, for a comparison that interns no form. */
-static double tr_end_size_px(const TextRunMeasure *m, const TextRunLineEnd *e)
+static double tr_end_size_px(const TextRunMeasure *m, const TextRunLineEnd *e, size_t cut)
 {
-    if (e->run_style == NULL) return e->closed.v.px;
-    return e->closed.v.px + tr_snapped_px(e->run.v.px + tr_end_pending(m, e, e->end).px);
+    if (e->run_seg == TEXT_RUN_NO_SEG) return e->closed.v.px;
+    return e->closed.v.px + tr_snapped_px(e->run.v.px + tr_end_pending(m, e, cut).px);
 }
 
 static void tr_line_sum_open(TextRunLineSum *s, size_t lo)
@@ -860,7 +957,7 @@ static void tr_line_sum_to(const TextRunMeasure *m, TextRunLineSum *s, size_t at
    spaces are left out, which is the size a line is fitted, aligned and min-content-measured by. */
 static CssPx tr_line_sum_size(const TextRunMeasure *m, const TextRunLineSum *s)
 {
-    return tr_end_size(m, &s->size);
+    return tr_end_size(m, &s->size, s->at);
 }
 
 /* The same line with its hanging spaces in: the size of a line a forced break or the end of the text ends,
@@ -868,7 +965,7 @@ static CssPx tr_line_sum_size(const TextRunMeasure *m, const TextRunLineSum *s)
    hanging-punctuation property" says such glyphs "are taken into account for max-content sizes". */
 static CssPx tr_line_sum_hung_size(const TextRunMeasure *m, const TextRunLineSum *s)
 {
-    return tr_end_size(m, &s->hung);
+    return tr_end_size(m, &s->hung, s->at);
 }
 
 /* How far along line `[lo, hi)` item `upto` begins: the sum of the sizes and advances of `[lo, upto)`, less
@@ -876,7 +973,7 @@ static CssPx tr_line_sum_hung_size(const TextRunMeasure *m, const TextRunLineSum
    beginning of a line is removed", "a sequence of collapsible spaces at the end of a line is removed"). It is
    the line sum taken to `upto`; past the line's last kept item it is where that item ends. A hanging space is
    kept, so it has a position past the line's size. A position inside a shaping run that continues on the line
-   is unsnapped, with the pair it forms with `upto` kerned. `upto == hi` is where the line's last kept item ends
+   is unsnapped, with its advances read as the line cuts them. `upto == hi` is where the line's last kept item ends
    (a fragment's far edge), which is the line's size unless spaces hang there. */
 static CssPx tr_line_prefix(const TextRunMeasure *m, size_t lo, size_t hi, size_t upto,
                             TextRunSizeBasis basis)
@@ -894,10 +991,10 @@ static CssPx tr_line_prefix(const TextRunMeasure *m, size_t lo, size_t hi, size_
         if (tr_item_is_kept(&m->items[i - 1])) { keep_hi = i; break; }
     tr_line_sum_open(&s, lo);
     tr_line_sum_to(m, &s, upto, basis);
-    if (upto > keep_hi) return tr_line_sum_hung_size(m, &s);
+    if (upto > keep_hi) return tr_end_size(m, &s.hung, hi);
     continues = upto < keep_hi && m->items[upto].kind == TEXT_RUN_ITEM_CHAR &&
-                m->items[upto].style == s.sum.run_style;
-    return continues ? tr_end_offset(m, &s.sum, keep_hi) : tr_end_size(m, &s.sum);
+                m->items[upto].seg == s.sum.run_seg;
+    return continues ? tr_end_offset(m, &s.sum, hi) : tr_end_size(m, &s.sum, hi);
 }
 
 /* One line's inline size, summed from its start: what CSS 2.2 §9.4.2's distribution compares against an
@@ -1089,7 +1186,11 @@ static void tr_floor_max_content(TextRunMeasure *m)
 typedef enum {
     TR_PREP_COUNT = 0,   /* the code-point-bearing items, counted */
     TR_PREP_EDGES,       /* a run of box edges only, summed as its one line */
-    TR_PREP_COPY,        /* the code points and their items, copied out for [UAX14] */
+    TR_PREP_COPY,        /* the code points and their items, copied out for [UAX14] and shaping */
+    TR_PREP_SCRIPT,      /* each code point's script (core/fonts/run_segmenter.h) */
+    TR_PREP_BIDI,        /* each code point's bidi level, in one step */
+    TR_PREP_RUNS,        /* each character's item run and shape run */
+    TR_PREP_SHAPE,       /* one shape run shaped per step */
     TR_PREP_BREAKS,      /* core/layout/line_break.h's pass */
     TR_PREP_TAILOR,      /* css-text-3 §5.5's U+00A0 tailoring and §3's preserved white space */
     TR_PREP_WALK         /* §2.1's walk */
@@ -1116,6 +1217,120 @@ bool text_run_measure_finish_done(const TextRunMeasure *m)
 {
     DCHECK(m != NULL && m->finished, "a text run measurement's walk was asked about before its collection closed");
     return m->answered;
+}
+
+/* The bidi paragraph level of the run: UAX #9's paragraph level from the computed `direction` of the block
+   container establishing the context, as Blink's BidiParagraph takes the block's base direction.
+   Named residual. Not covered: css-writing-modes-4's `unicode-bidi` embeddings and isolates of inline boxes,
+   and UAX #9's L2 reordering of a line's runs into visual order (glyphs are placed in logical order). Next
+   diff builds: the inline boxes' controls in the ubidi text, and reordering in core/layout/line_box.c's glyph
+   placement. Absence shows as: an RTL or mixed-direction line painted in logical order where Chrome reorders it. */
+static UBiDiLevel tr_paragraph_level(const TextRunMeasure *m)
+{
+    lxb_dom_element_t *el = m->items[m->item_of_cp[0]].style;
+
+    while (el != NULL && !block_flow_display_is_block_container(css_computed_display(el)))
+        el = css_parent_element(el);
+    DCHECK(el != NULL, "a text run has no block container ancestor to take its bidi paragraph level from");
+    return css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL) ? 1 : 0;
+}
+
+/* UAX #9's embedding level of every code point of the run, by ICU's ubidi over its UTF-16 form. One step over
+   the whole run: ubidi resolves a paragraph at once. */
+static void tr_bidi_levels(TextRunMeasure *m)
+{
+    UChar *u = lexbor_malloc(2 * m->ncps * sizeof *u);
+    int32_t *at = lexbor_malloc(m->ncps * sizeof *at);
+    UErrorCode err = U_ZERO_ERROR;
+    UBiDi *bidi;
+    int32_t len = 0;
+    size_t k;
+
+    CHECK(u != NULL && at != NULL, "out of memory resolving one text run's bidi levels");
+    CHECKF(m->ncps <= INT32_MAX / 2, "a text run of %zu code points is past what ICU's ubidi indexes", m->ncps);
+    for (k = 0; k < m->ncps; k++) {
+        at[k] = len;
+        U16_APPEND_UNSAFE(u, len, m->cps[k]);
+    }
+    bidi = ubidi_openSized(len, 0, &err);
+    ubidi_setPara(bidi, u, len, tr_paragraph_level(m), NULL, &err);
+    CHECKF(U_SUCCESS(err), "ICU's ubidi failed over a text run of %d code units (%s)", len, u_errorName(err));
+    for (k = 0; k < m->ncps; k++) m->levels[k] = ubidi_getLevelAt(bidi, at[k]);
+    ubidi_close(bidi);
+    free(u);
+    free(at);
+    thread_work_charge(THREAD_WORK_TEXT_SHAPE, m->ncps);
+}
+
+/* Item `i`'s item run and shape run, given its code point `k`'s script and level. A character continues the
+   previous item's item run when that is a character of the same element, script and level, and its shape run
+   when it also has the same face and neither is a tab. */
+static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
+{
+    TextRunItem *c = &m->items[i];
+    const TextRunItem *p = i > 0 && m->items[i - 1].kind == TEXT_RUN_ITEM_CHAR ? &m->items[i - 1] : NULL;
+
+    if (p != NULL && p->style == c->style && m->scripts[k - 1] == m->scripts[k] && m->levels[k - 1] == m->levels[k])
+        c->seg = p->seg;
+    else
+        c->seg = m->nsegs++;
+    if (c->cp == 0x0009) return;
+    if (p != NULL && p->cp != 0x0009 && p->seg == c->seg && p->face == c->face) {
+        c->shape = p->shape;
+        m->shapes[c->shape].hi = i + 1;
+        return;
+    }
+    if (m->nshapes == m->shapes_cap) {
+        size_t cap = m->shapes_cap ? 2 * m->shapes_cap : 16;
+        TextRunShapeRun *grown = lexbor_realloc(m->shapes, cap * sizeof *grown);
+
+        CHECK(grown != NULL, "out of memory holding one text run's shape runs");
+        m->shapes = grown;
+        m->shapes_cap = cap;
+    }
+    c->shape = (uint32_t)m->nshapes;
+    m->shapes[m->nshapes].lo = i;
+    m->shapes[m->nshapes].hi = i + 1;
+    m->shapes[m->nshapes].face = c->face;
+    m->shapes[m->nshapes].script = m->scripts[k];
+    m->shapes[m->nshapes].rtl = (m->levels[k] & 1) != 0;
+    m->nshapes++;
+}
+
+/* Shape run `r`, whole, once: each cluster's glyphs and advance go to the cluster's first character, which may be
+   cut before when HarfBuzz does not mark its first glyph unsafe to break. */
+static void tr_shape_run(TextRunMeasure *m, const TextRunShapeRun *r)
+{
+    HarfBuzzGlyph *g;
+    size_t n, start, j;
+
+    n = tr_shape(m, r, r->lo, r->hi, &g, &start);
+    DCHECKF(g[0].cluster == start, "a shape run's first glyph is in cluster %u, not the run's first code point "
+            "%zu; HarfBuzz's logical-order clusters begin at the run", g[0].cluster, start);
+    if (m->nglyphs + n > m->glyphs_cap) {
+        size_t cap = m->glyphs_cap ? m->glyphs_cap : 64;
+        HarfBuzzGlyph *grown;
+
+        while (cap < m->nglyphs + n) cap *= 2;
+        grown = lexbor_realloc(m->glyphs, cap * sizeof *grown);
+        CHECK(grown != NULL, "out of memory holding one text run's shaped glyphs");
+        m->glyphs = grown;
+        m->glyphs_cap = cap;
+    }
+    memcpy(m->glyphs + m->nglyphs, g, n * sizeof *g);
+    for (j = 0; j < n;) {
+        TextRunItem *c = &m->items[r->lo + (g[j].cluster - start)];
+        uint32_t cl = g[j].cluster;
+        int64_t units = 0;
+
+        c->glyph_lo = (uint32_t)(m->nglyphs + j);
+        c->safe_before = cl == start || !g[j].unsafe_to_break;
+        for (; j < n && g[j].cluster == cl; j++) units += g[j].x_advance;
+        c->glyph_n = (uint32_t)(m->nglyphs + j - c->glyph_lo);
+        c->advance = tr_cluster_advance(c->style, units);
+    }
+    m->nglyphs += n;
+    free(g);
 }
 
 /* One step before §2.1's walk. */
@@ -1171,10 +1386,51 @@ static void tr_prep_step(TextRunMeasure *m)
         DCHECK(m->copied == m->ncps,
                "the copy found fewer CODE-POINT-BEARING items than the count did, so the [UAX14] arrays are "
                "sized for a run that is not the one copied into them");
+        m->scripts = lexbor_malloc(m->ncps * sizeof *m->scripts);
+        m->levels = lexbor_malloc(m->ncps * sizeof *m->levels);
+        m->cut = lexbor_calloc(1, sizeof *m->cut);
+        CHECK(m->scripts != NULL && m->levels != NULL && m->cut != NULL,
+              "out of memory holding one text run's scripts and bidi levels");
+        run_segmenter_begin(&m->segmenter);
+        m->prep = TR_PREP_SCRIPT;
+        return;
+    }
+    case TR_PREP_SCRIPT:
+        run_segmenter_step(&m->segmenter, m->cps, m->ncps, m->scripts);
+        thread_work_charge(THREAD_WORK_TEXT_SHAPE, 1);
+        if (!run_segmenter_done(&m->segmenter, m->ncps)) return;
+        m->prep = TR_PREP_BIDI;
+        return;
+    case TR_PREP_BIDI:
+        tr_bidi_levels(m);
+        m->cursor = 0;
+        m->copied = 0;
+        m->prep = TR_PREP_RUNS;
+        return;
+    case TR_PREP_RUNS: {
+        size_t i = m->cursor++;
+
+        if (tr_kind_has_code_point(m->items[i].kind)) {
+            if (m->items[i].kind == TEXT_RUN_ITEM_CHAR) tr_form_runs_at(m, i, m->copied);
+            m->copied++;
+        }
+        if (m->cursor < m->count) return;
+        free(m->scripts);
+        free(m->levels);
+        m->scripts = NULL;
+        m->levels = NULL;
+        m->prep = TR_PREP_SHAPE;
+        return;
+    }
+    case TR_PREP_SHAPE:
+        if (m->shaped < m->nshapes) {
+            tr_shape_run(m, &m->shapes[m->shaped]);
+            m->shaped++;
+        }
+        if (m->shaped < m->nshapes) return;
         line_break_pass_begin(&m->breaks, m->cps, m->ncps, m->actions);
         m->prep = TR_PREP_BREAKS;
         return;
-    }
     case TR_PREP_BREAKS:
         line_break_pass_step(&m->breaks);
         if (!line_break_pass_done(&m->breaks)) return;
@@ -1315,6 +1571,17 @@ void text_run_measure_release(TextRunMeasure *m)
     free(m->actions);
     free(m->item_of_cp);
     free(m->cps);   /* held only while §2.1's walk is incomplete */
+    free(m->scripts);
+    free(m->levels);
+    free(m->shapes);
+    free(m->glyphs);
+    if (m->cut != NULL) free(m->cut->adv);
+    free(m->cut);
+    m->scripts = NULL;
+    m->levels = NULL;
+    m->shapes = NULL;
+    m->glyphs = NULL;
+    m->cut = NULL;
     m->items = NULL;
     m->actions = NULL;
     m->item_of_cp = NULL;
@@ -1458,6 +1725,19 @@ bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_d
     return true;
 }
 
+size_t text_run_measure_item_glyphs(const TextRunMeasure *m, size_t i, const HarfBuzzGlyph **glyphs)
+{
+    const TextRunItem *c;
+
+    tr_require_answers(m);
+    c = tr_char_at(m, i);
+    DCHECKF(c->glyph_lo + (size_t)c->glyph_n <= m->nglyphs,
+            "item %zu's glyphs [%u, +%u) lie past the run's %zu shaped glyphs", i, c->glyph_lo, c->glyph_n,
+            m->nglyphs);
+    *glyphs = m->glyphs + c->glyph_lo;
+    return c->glyph_n;
+}
+
 InstalledFont text_run_measure_item_face(const TextRunMeasure *m, size_t i)
 {
     tr_require_answers(m);
@@ -1594,7 +1874,7 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
         /* "cannot fit horizontally within a single line box", measured over the line as it would be if this
            position were not taken: the comparison is at `at` and the emission at `prev`. `prev > start` is
            §9.4.2's cannot-be-split condition stated positively. */
-        if (f->prev > f->start && !tr_fits_px(tr_end_size_px(m, &f->line.size), f->available.px)) {
+        if (f->prev > f->start && !tr_fits_px(tr_end_size_px(m, &f->line.size, f->line.at), f->available.px)) {
             tr_fill_emit(f, m, f->prev, tr_line_sum_size(m, &f->at_prev));
             f->line = f->seg;
         }

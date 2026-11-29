@@ -2883,6 +2883,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flatshadow.h"
 #include "fixture/longline.h"
 #include "fixture/blocklead.h"
+#include "fixture/shapewidth.h"
 #include "fixture/scrollrest.h"
 #include "fixture/prewrap.h"
 #include "fixture/jsonlead.h"
@@ -3894,6 +3895,7 @@ TF_DOCS[] = {
     { "flatshadow", HTML_FLATSHADOW },
     { "longline", HTML_LONGLINE },
     { "blocklead", HTML_BLOCKLEAD },
+    { "shapewidth", HTML_SHAPEWIDTH },
     { "scrollrest", HTML_SCROLLREST },
     { "prewrap", HTML_PREWRAP },
     { "jsonlead", HTML_JSONLEAD },
@@ -30987,6 +30989,41 @@ TF_UNIT void probes_longline(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `shapewidth` document (fixture/shapewidth.h): each run's width against Chrome for Testing
+   155.0.8059.84's over the same face files (the document's header). */
+TF_UNIT void probes_shapewidth(const char *js, Probe *tab, int *n) {
+    static const struct { const char *param, *chrome, *what; } W[] = {
+        { "w0", "274.375", "DejaVu Sans `office`, its ffi ligature" },
+        { "w1", "402.109375", "DejaVu Sans `AVAWAY`, GPOS kerned" },
+        { "w2", "61.53125", "DejaVu Sans e with a combining acute" },
+        { "w3", "61.28125", "DejaVu Sans a with two combining marks" },
+        { "w4", "231.203125", "DejaVu Sans Arabic marhaba, joined" },
+        { "w5", "221.296875", "DejaVu Sans Hebrew shalom" },
+        { "w6", "683.59375", "Liberation Sans `AVAWAY Tokyo`" },
+        { "w7", "418.75", "Liberation Sans `office fi ffl`" },
+        { "w8", "646.046875", "Liberation Serif `AVAWAY Wave`" },
+        { "w9", "361.234375", "DejaVu Sans Mono `office`" },
+        { "w10", "372.5625", "Liberation Sans `To. Ta Y.`" },
+        { "n", "2", "the wrapped run's line count" },
+        { "l0", "179.75", "the wrapped run's first line, cut after a space before a kerned pair" },
+        { "l1", "238.921875", "the wrapped run's second line" },
+    };
+    static char why[sizeof W / sizeof W[0]][200], name[sizeof W / sizeof W[0]][24];
+    Probe rows[sizeof W / sizeof W[0]];
+    size_t i;
+    bool reached = !!strstr(js, "\"/api/shapewidth\"");
+
+    for (i = 0; i < COUNTOF(W); i++) {
+        int ok = reached && param_value_is(js, "/api/shapewidth", W[i].param, W[i].chrome);
+
+        snprintf(why[i], sizeof why[i], reached ? "%s is not Chrome 155's %s" : "NOT REACHED: no /api/shapewidth "
+                 "record, so the document aborted before its fetch (%s, Chrome %s)", W[i].what, W[i].chrome);
+        snprintf(name[i], sizeof name[i], "shape-width-%s", W[i].param);
+        rows[i] = (Probe){ name[i], ok, "/api/shapewidth", SESS_EXPLORE, ok ? NULL : why[i] };
+    }
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `blocklead` document (fixture/blocklead.h): the stack walk's style ask over a child sequence
    led by a block-level box, under getBoundingClientRect's resting drive. */
 TF_UNIT void probes_blocklead(const char *js, Probe *tab, int *n) {
@@ -38831,6 +38868,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_flatshadow);
     PROBES_DOC(probes_longline);
     PROBES_DOC(probes_blocklead);
+    PROBES_DOC(probes_shapewidth);
     PROBES_DOC(probes_scrollrest);
     PROBES_DOC(probes_prewrap);
     PROBES_DOC(probes_jsonlead);
@@ -45673,6 +45711,12 @@ static void tf_gc_shifted(const double *a, size_t an, const double *b, size_t bn
     }
 }
 
+/* DejaVu Sans's glyph for `cp` by its own 'cmap', the glyph HarfBuzz shapes a lone character of it to. */
+static uint16_t tf_dejavu_glyph(uint32_t cp)
+{
+    return open_type_metrics_glyph_id(installed_font_metrics(INSTALLED_FONT_DEJAVU_SANS), cp);
+}
+
 static void tf_gc_same(const double *a, size_t an, const double *b, size_t bn, const char *what)
 {
     CHECKF(an == bn && (an == 0 || memcmp(a, b, an * sizeof *a) == 0),
@@ -46195,7 +46239,7 @@ TF_UNIT void face_outline_selftest(void)
           "read of the same bytes found them. The two are the same constant array, so this is one of the two "
           "roads reaching a different face");
     raster_path_init(&viaface);
-    r = font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, 0x41u, 64.0, 0.0, 0.0, &viaface, &why);
+    r = font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0x41u), 64.0, 0.0, 0.0, &viaface, &why);
     CHECKF(r == GLYPH_OUTLINE_OK && viaface.n == a64.n &&
            memcmp(viaface.v, a64.v, a64.n * sizeof *a64.v) == 0,
            "U+0041's outline through core/css/font_metrics.h answered %d with %zu values where this file's "
@@ -46211,7 +46255,7 @@ TF_UNIT void face_outline_selftest(void)
     {
         RasterPath filled;
         raster_path_init(&filled);
-        r = font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, 0x41u, 48.0, 8.0, 56.0, &filled, &why);
+        r = font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0x41u), 48.0, 8.0, 56.0, &filled, &why);
         CHECK(r == GLYPH_OUTLINE_OK, "U+0041 did not decode at the size this row fills it at");
         spans = tf_raster_fill_count(&filled, RASTER_FILL_NONZERO, 64, 64, &c, &edges);
         raster_path_free(&filled);
@@ -47208,7 +47252,7 @@ static void tf_glyph_append(DisplayList *dl, uint32_t cp, double em, double x, d
     DisplayMark m;
 
     m.kind = DISPLAY_MARK_GLYPH;
-    m.glyph.cp = cp;
+    m.glyph.glyph = tf_dejavu_glyph(cp);
     m.glyph.face = INSTALLED_FONT_DEJAVU_SANS;
     m.glyph.em = display_px(css_px(em));
     m.glyph.origin_x = display_px(css_px(x));
@@ -47329,10 +47373,9 @@ TF_UNIT void glyph_mark_selftest(void)
            moved.pixels, big.pixels);
 
     /* 6. A CODE POINT THE FACE DOES NOT COVER DRAWS .notdef, AND THAT IS AN ANSWER RATHER THAN AN ERROR.
-       core/css/font_metrics.h says so in its own words — OpenType makes glyph 0 the special glyph that
-       represents a missing character and css-fonts-4 §5.2 "Matching font styles" has the user agent draw it,
-       so "the shape this answers for an uncovered character is the shape that really gets drawn, which is the
-       one a reader of the page sees". U+4E2D is in NO subtable of this face — MEASURED — and glyph 0 carries
+       OpenType makes glyph 0 the special glyph that represents a missing character and css-fonts-4 §5.2
+       "Matching font styles" has the user agent draw it (core/css/font_metrics.h), so the shape drawn for an
+       uncovered character is the one a reader of the page sees. U+4E2D is in NO subtable of this face — MEASURED — and glyph 0 carries
        two contours, so the assertion is that ink arrives. A ZERO HERE IS THE DEFECT THIS ROW EXISTS FOR: it
        would mean an uncovered character silently draws nothing, and a page in a script this face lacks would
        render blank rather than visibly missing. */
@@ -47509,7 +47552,7 @@ TF_UNIT void display_list_selftest(JSContext *ctx)
        a kind does not use is therefore one no consumer of that kind may read", and the only way a fixture can
        hold a consumer to that is to put something READABLE there and prove it was not read. */
     m.kind = DISPLAY_MARK_GLYPH;
-    m.glyph.cp = 0x48u;                                        /* U+0048 LATIN CAPITAL LETTER H */
+    m.glyph.glyph = tf_dejavu_glyph(0x48u);                    /* U+0048 LATIN CAPITAL LETTER H */
     m.glyph.face = INSTALLED_FONT_DEJAVU_SANS;
     m.glyph.origin_x = display_px(css_px_env(CSS_ENV_ICB_WIDTH, ctx, 12.0));
     m.glyph.origin_y = display_px(css_px(56.0));
@@ -47535,7 +47578,7 @@ TF_UNIT void display_list_selftest(JSContext *ctx)
           "storage");
 
     CHECK(dl.n == TF_DL_MARKS + 5 && dl.v[dl.n - 1].kind == DISPLAY_MARK_GLYPH &&
-          dl.v[dl.n - 1].glyph.cp == 0x48u && dl.v[dl.n - 2].kind == DISPLAY_MARK_BORDER &&
+          dl.v[dl.n - 1].glyph.glyph == tf_dejavu_glyph(0x48u) && dl.v[dl.n - 2].kind == DISPLAY_MARK_BORDER &&
           dl.v[dl.n - 3].kind == DISPLAY_MARK_FILL_CANVAS && dl.v[0].kind == DISPLAY_MARK_FILL_RECT,
           "a mark's KIND changed where the list put it. core/paint/display_list.h has no entry that sorts or "
           "compares two marks, so a canvas mark is APPENDED like every other and lands where its builder put "
@@ -47780,7 +47823,7 @@ static bool tf_pt_same_mark(const DisplayMark *a, const DisplayMark *b)
 
     if (a->kind != b->kind) return false;
     if (a->kind == DISPLAY_MARK_GLYPH)
-        return a->glyph.cp == b->glyph.cp && a->glyph.origin_x.px == b->glyph.origin_x.px &&
+        return a->glyph.glyph == b->glyph.glyph && a->glyph.origin_x.px == b->glyph.origin_x.px &&
                a->glyph.origin_y.px == b->glyph.origin_y.px;
     for (k = 0; k < 4; k++)
         if (a->rect[k].px != b->rect[k].px) return false;
@@ -47826,11 +47869,11 @@ static void tf_pt_run(const DisplayList *dl, size_t base, size_t n, const uint32
                "7.2.1's text: it declares no background and no border, so css-backgrounds-3 §2.2 \"Base "
                "Color: the background-color property\"'s `Initial: transparent` gives its box nothing for "
                "CSS 2.1 §E.2's step 4 to lay", base + i, pass);
-        CHECKF(m->glyph.cp == cp[i],
-               "glyph %zu of pass %s draws U+%04X where css-text-3 §4.1.1's Phase I leaves U+%04X. The whole "
+        CHECKF(m->glyph.glyph == open_type_metrics_glyph_id(installed_font_metrics(m->glyph.face), cp[i]),
+               "glyph %zu of pass %s draws glyph %u where css-text-3 §4.1.1's Phase I leaves U+%04X. The whole "
                "sequence is this file's own derivation over its own text — a run of collapsible spaces leaves "
-               "ONE U+0020 and every other character is itself",
-               i, pass, (unsigned)m->glyph.cp, (unsigned)cp[i]);
+               "ONE U+0020 and every other character is itself, which shapes to its own glyph",
+               i, pass, (unsigned)m->glyph.glyph, (unsigned)cp[i]);
         CHECKF(m->glyph.em.px == (double)TF_PT_EM_PX,
                "glyph %zu of pass %s carries an em of %g where this paragraph declares `font-size: 32px`. "
                "css-values-4 §6.1.1 defines the `em` AS the element's computed `font-size`, and core/paint/"

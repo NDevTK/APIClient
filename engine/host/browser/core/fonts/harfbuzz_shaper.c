@@ -1,0 +1,106 @@
+/* See harfbuzz_shaper.h. */
+#include <limits.h>
+#include <math.h>
+#include <stdlib.h>
+
+#include <harfbuzz/hb.h>
+#include <harfbuzz/hb-icu.h>
+
+#include "check.h"
+#include "core/fonts/harfbuzz_shaper.h"
+#include "core/fonts/open_type_metrics.h"
+#include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
+
+/* One HarfBuzz font per installed face, made immutable at init. A module static for installed_font.c's reason:
+   the bytes are the binary's and no flow writes them; a shape takes a sub-font scaled to its run. */
+static hb_font_t *g_fonts[INSTALLED_FONT_COUNT];
+
+void harfbuzz_shaper_init(void)
+{
+    int f;
+
+    if (g_fonts[0] != NULL) return;   /* a later runtime's declare column: the faces are the binary's */
+    for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
+        const OpenTypeMetrics *m = installed_font_metrics((InstalledFont)f);
+        hb_blob_t *blob = hb_blob_create((const char *)m->sfnt, (unsigned)m->len, HB_MEMORY_MODE_READONLY, NULL,
+                                         NULL);
+        hb_face_t *face = hb_face_create(blob, 0);
+
+        hb_blob_destroy(blob);
+        CHECKF(hb_face_get_glyph_count(face) == m->num_glyphs && hb_face_get_upem(face) == m->units_per_em,
+               "HarfBuzz read installed font %s as %u glyphs at %u units per em where its own parse read %u at "
+               "%u; the two readers of one face's bytes disagree", installed_font_family((InstalledFont)f),
+               hb_face_get_glyph_count(face), hb_face_get_upem(face), (unsigned)m->num_glyphs,
+               (unsigned)m->units_per_em);
+        g_fonts[f] = hb_font_create(face);
+        hb_face_destroy(face);
+        hb_font_make_immutable(g_fonts[f]);
+    }
+}
+
+/* Blink's SkiaScalarToHarfBuzzPosition: 16.16 fixed point, clamped to int (base::ClampTo truncates). */
+static int hbs_position(double px)
+{
+    double v = px * 65536.0;
+
+    if (v >= (double)INT_MAX) return INT_MAX;
+    return (int)v;
+}
+
+size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text, size_t text_len, size_t start,
+                             size_t len, HarfBuzzGlyph **out)
+{
+    hb_buffer_t *buf;
+    hb_font_t *font;
+    hb_feature_t kern_off = { HB_TAG('k', 'e', 'r', 'n'), 0, 0, (unsigned)-1 };
+    const hb_glyph_info_t *info;
+    const hb_glyph_position_t *pos;
+    unsigned n, i;
+    HarfBuzzGlyph *g;
+    int scale;
+
+    DCHECK(r != NULL && text != NULL && out != NULL, "a shape was asked with no request, text or answer");
+    DCHECKF(len > 0 && start + len <= text_len && text_len <= UINT_MAX,
+            "a shape of [%zu, %zu) was asked over a text of %zu code points", start, start + len, text_len);
+    DCHECK((unsigned)r->face < (unsigned)INSTALLED_FONT_COUNT && g_fonts[r->face] != NULL,
+           "a shape named no installed face, or ran before harfbuzz_shaper_init");
+    DCHECK(r->font_size_px >= 0.0 && isfinite(r->font_size_px),
+           "a shape was asked at a font size that is not a finite non-negative length; a used `font-size` is one");
+    for (i = 0; i < text_len; i++)
+        DCHECKF(text[i] <= 0x10FFFF && !(text[i] >= 0xD800 && text[i] <= 0xDFFF),
+                "code point %u of a shaped text is U+%04X, not a Unicode scalar value", i, (unsigned)text[i]);
+    scale = hbs_position(r->font_size_px);
+    font = hb_font_create_sub_font(g_fonts[r->face]);
+    hb_font_set_scale(font, scale, scale);
+    buf = hb_buffer_create();
+    hb_buffer_add_utf32(buf, text, (int)text_len, (unsigned)start, (int)len);
+    hb_buffer_set_script(buf, hb_icu_script_to_script(r->script));
+    hb_buffer_set_direction(buf, r->rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
+    /* One fixed language, so every host shapes alike; the header's residual names the content language. */
+    hb_buffer_set_language(buf, hb_language_from_string("en-us", -1));
+    hb_shape(font, buf, r->kerning ? NULL : &kern_off, r->kerning ? 0 : 1);
+    CHECK(hb_buffer_allocation_successful(buf), "out of memory shaping one run of text with HarfBuzz");
+    if (r->rtl) hb_buffer_reverse(buf);
+    info = hb_buffer_get_glyph_infos(buf, &n);
+    pos = hb_buffer_get_glyph_positions(buf, NULL);
+    DCHECK(n > 0, "HarfBuzz shaped a non-empty run into no glyphs; every code point keeps at least one");
+    g = lexbor_malloc(n * sizeof *g);
+    CHECK(g != NULL, "out of memory holding one shaped run's glyphs");
+    for (i = 0; i < n; i++) {
+        DCHECKF(info[i].codepoint < 0x10000 && info[i].cluster >= start && info[i].cluster < start + len &&
+                    (i == 0 || info[i].cluster >= info[i - 1].cluster),
+                "HarfBuzz answered glyph %u as id %u in cluster %u of a run [%zu, %zu); a glyph id is 16-bit and "
+                "logical-order clusters lie in the run and ascend", i, info[i].codepoint, info[i].cluster, start,
+                start + len);
+        g[i].glyph = (uint16_t)info[i].codepoint;
+        g[i].cluster = info[i].cluster;
+        g[i].unsafe_to_break = (hb_glyph_info_get_glyph_flags(&info[i]) & HB_GLYPH_FLAG_UNSAFE_TO_BREAK) != 0;
+        g[i].x_advance = pos[i].x_advance;
+        g[i].x_offset = pos[i].x_offset;
+        g[i].y_offset = pos[i].y_offset;
+    }
+    hb_buffer_destroy(buf);
+    hb_font_destroy(font);
+    *out = g;
+    return n;
+}

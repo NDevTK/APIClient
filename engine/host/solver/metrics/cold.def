@@ -634,6 +634,11 @@ METRIC(tw_style_ask_input, "twStyleAskInput", LIFETIME, "ask", PROCESS, "core/ti
 METRIC(tw_image_decode_spans, "twImageDecodeSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_image_decode_bytes, "twImageDecodeBytes", LIFETIME, "byte", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_image_decode_us, "twImageDecodeUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)
+/* …and the code points a text run's shape phases segmented and shaped (core/layout/text_run.c), with their own CPU. */
+METRIC(tw_text_shape_spans, "twTextShapeSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)
+METRIC(tw_text_shape_code_points, "twTextShapeCodePoints", LIFETIME, "codepoint", PROCESS,
+       "core/timing/thread_work.c", INT)
+METRIC(tw_text_shape_us, "twTextShapeUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)
 /* …and the rule text a style sheet's CSSOM build made objects of, a rule counting as
    THREAD_WORK_CSSOM_BYTES_PER_RULE bytes, with its spans' own CPU. */
 METRIC(tw_cssom_build_spans, "twCssomBuildSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)

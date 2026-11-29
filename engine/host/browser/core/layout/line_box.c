@@ -2339,7 +2339,10 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxGlyph 
         CssPx baseline = css_px_add(facts[i].top, facts[i].e.above);
 
         for (j = f->lines[i].from; j < f->lines[i].to; j++) {
-            CssPx align;
+            CssPx align, at;
+            const HarfBuzzGlyph *hb;
+            size_t k, nh;
+            double pen = 0.0;
 
             /* The other three kinds are refused by `text_run_measure_item_cp`, whose message says what a forced
                break's U+000A and an atomic's U+FFFC are for; this is the test every line walk makes. */
@@ -2349,20 +2352,29 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxGlyph 
             /* css-text-4 §7.3's distribution, read only where a character is placed, so a context whose lines
                all collapsed away never asks `lb_align_offset` for a computed `direction` and `text-align` (a
                crash surface, as core/layout/scrolling_area.c's origin read is). */
+            nh = text_run_measure_item_glyphs(&f->m, j, &hb);
+            if (nh == 0) continue;   /* a character inside a cluster: its cluster's first character draws it */
             align = lb_fill_align(f, style, i);
-            v = lb_glyphs_room(v, ng, &cap);
-            v[ng].cp = text_run_measure_item_cp(&f->m, j);
-            v[ng].style = text_run_measure_item_style(&f->m, j);
-            v[ng].face = text_run_measure_item_face(&f->m, j);
-            /* The offset is `text_run_measure_line_offset` at this item, the walk `TextRunLine.size` is taken by,
-               so a glyph's position and its line's width describe one text; no advance is accumulated here. */
-            v[ng].origin_x = css_px_add(align, text_run_measure_line_offset(&f->m, f->lines[i], j));
-            if (v[ng].style != shift_of) {
-                shift_of = v[ng].style;
+            /* The cluster's offset is `text_run_measure_line_offset` at this item, the walk `TextRunLine.size` is
+               taken by, so a cluster's position and its line's width describe one text. */
+            at = css_px_add(align, text_run_measure_line_offset(&f->m, f->lines[i], j));
+            if (text_run_measure_item_style(&f->m, j) != shift_of) {
+                shift_of = text_run_measure_item_style(&f->m, j);
                 shift = lb_inline_boxes_shift(shift_of);
             }
-            v[ng].baseline_y = css_px_sub(baseline, shift);
-            ng++;
+            for (k = 0; k < nh; k++) {
+                v = lb_glyphs_room(v, ng, &cap);
+                v[ng].glyph = hb[k].glyph;
+                v[ng].style = shift_of;
+                v[ng].face = text_run_measure_item_face(&f->m, j);
+                v[ng].origin_x = pen + hb[k].x_offset == 0.0 ? at
+                                     : css_px_add(at, css_px((pen + hb[k].x_offset) / 65536.0));
+                v[ng].baseline_y = css_px_sub(baseline, shift);
+                if (hb[k].y_offset != 0)
+                    v[ng].baseline_y = css_px_sub(v[ng].baseline_y, css_px(hb[k].y_offset / 65536.0));
+                pen += hb[k].x_advance;
+                ng++;
+            }
         }
     }
     layout_job_drive_end(&d);

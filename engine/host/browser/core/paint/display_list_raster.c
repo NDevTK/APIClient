@@ -530,10 +530,10 @@ static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface,
     GlyphOutlineResult r;
 
     raster_path_init(&p);
-    r = font_metrics_glyph_outline(m->glyph.face, m->glyph.cp, m->glyph.em.px * s,
+    r = font_metrics_glyph_outline(m->glyph.face, m->glyph.glyph, m->glyph.em.px * s,
                                    m->glyph.origin_x.px * s, m->glyph.origin_y.px * s, &p, &reject);
     if (r == GLYPH_OUTLINE_UNSUPPORTED)
-        DFAILF("U+%04X selected a glyph built in a way this engine has no decoder for. core/fonts/"
+        DFAILF("glyph %u is built in a way this engine has no decoder for. core/fonts/"
                "glyph_outline.h answers that outcome rather than crashing because such a glyph is a VALID "
                "glyph a good font is entitled to carry, so what is missing is the decoder and not a repair "
                "here. EXACTLY ONE construct is in that outcome today and the header's residual names it: a "
@@ -543,13 +543,13 @@ static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface,
                "offset vector. BUILD THE POINT LIST it needs: the parent's accumulated points in design "
                "units, renumbered as each child is incorporated, which the decoder does not retain today "
                "because it writes segments as it walks",
-               (unsigned)m->glyph.cp);
+               (unsigned)m->glyph.glyph);
     DCHECKF(r != GLYPH_OUTLINE_MALFORMED,
-            "U+%04X's outline in installed face %s broke a rule: %s. The face is this repository's own "
+            "glyph %u's outline in installed face %s broke a rule: %s. The face is this repository's own "
             "bytes, whose table directory read is already an always-fatal CHECK in core/fonts/installed_font.c "
             "— a page's own `@font-face` bytes do not reach it — so this is a claim about bytes this tree "
             "committed and never about a document's. Re-run engine/fontsubset.mjs rather than editing them",
-            (unsigned)m->glyph.cp, installed_font_family(m->glyph.face),
+            (unsigned)m->glyph.glyph, installed_font_family(m->glyph.face),
             reject == NULL ? "(no reason given)" : reject);
     if (r == GLYPH_OUTLINE_OK) dlr_fill(&p, &m->color, surface, count);
     raster_path_free(&p);

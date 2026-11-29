@@ -175,7 +175,7 @@ CssPx line_box_content_height(lxb_dom_element_t *style, BlockFlowRun run, LineBo
 bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                                bool vertical, CssPx *lo, CssPx *hi);
 
-/* One placed character of this context's line boxes: the code point, its inline box, and the pen position
+/* One placed glyph of this context's line boxes: the glyph id, its inline box, and the pen position
  * CSS 2.1 §E.2 "Painting order"'s step 7.2.1 draws it from, as offsets from the establishing box's content box
  * origin (the frame of `line_box_content_span_ask` and of core/layout/block_flow.h's `BlockFlowAnonBox` origin).
  *
@@ -194,10 +194,12 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
    zero (an empty inline box, or text §4.1.1 collapsed away) stores NULL and is a positive answer. `style` must
    be `horizontal-tb`, asserted, because `origin_x` and `baseline_y` are physical left and top. `style` and
    `run` mean what they mean for `line_box_content_height`. */
+/* A character's cluster draws its HarfBuzz glyphs (core/layout/text_run.h), each at the cluster's offset plus
+   the advances of the cluster's glyphs before it and its own offset. */
 typedef struct {
-    uint32_t cp;                /* the code point that draws — always a css-text-3 §4.1.1 Phase I character */
+    uint16_t glyph;             /* the glyph id in `face`, shaped from css-text-3 §4.1.1 Phase I characters */
     lxb_dom_element_t *style;   /* the inline box it is in, whose `font-size` and `color` it has */
-    InstalledFont face;         /* the face it was measured in and is drawn from (core/fonts/font_matching.h) */
+    InstalledFont face;         /* the face it was shaped in and is drawn from (core/fonts/font_matching.h) */
     CssPx origin_x;             /* the pen position, from the content box's left edge (horizontal-tb, asserted) */
     CssPx baseline_y;           /* its baseline, from the content box's top edge (horizontal-tb, asserted) */
 } LineBoxGlyph;

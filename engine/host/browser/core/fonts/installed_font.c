@@ -1,5 +1,6 @@
 /* See installed_font.h. */
 #include "check.h"
+#include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/installed_font.h"
 #include "core/fonts/installed_font_data.h"
 
@@ -16,13 +17,11 @@ typedef struct {
     bool metrics_read;
     GlyphOutlines outlines;
     bool outlines_read;
-    PairKerning kerning;
-    bool kerning_read;
 } InstalledFace;
 
 static InstalledFace g_faces[INSTALLED_FONT_COUNT] = {
 #define INSTALLED_FONT_ROW(id, family, fact, bytes) \
-    { family, bytes, &bytes##_LEN, { 0 }, false, { 0 }, false, { 0 }, false },
+    { family, bytes, &bytes##_LEN, { 0 }, false, { 0 }, false },
     INSTALLED_FONT_LIST(INSTALLED_FONT_ROW)
 #undef INSTALLED_FONT_ROW
 };
@@ -78,21 +77,6 @@ static void installed_face_read_outlines(InstalledFace *face)
     face->outlines_read = true;
 }
 
-static void installed_face_read_kerning(InstalledFace *face)
-{
-    const OpenTypeMetrics *m = &face->metrics;
-    const unsigned char *gpos, *gdef;
-    size_t gpos_len, gdef_len;
-
-    open_type_metrics_layout_tables(m, &gpos, &gpos_len, &gdef, &gdef_len);
-    /* A CHECK for the reason the metrics read gives: the bytes are this user agent's own. */
-    CHECKF(pair_kerning_read(&face->kerning, gpos, gpos_len, gdef, gdef_len),
-           "installed font %s carries 'GPOS' kerning this engine cannot state (%s); re-run "
-           "engine/fontsubset.mjs rather than editing the bytes", face->family,
-           face->kerning.reject ? face->kerning.reject : "no reason given");
-    face->kerning_read = true;
-}
-
 void installed_font_init(void)
 {
     int f;
@@ -101,8 +85,8 @@ void installed_font_init(void)
     for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
         installed_face_read_metrics(&g_faces[f]);
         installed_face_read_outlines(&g_faces[f]);
-        installed_face_read_kerning(&g_faces[f]);
     }
+    harfbuzz_shaper_init();
 }
 
 const OpenTypeMetrics *installed_font_metrics(InstalledFont f)
@@ -119,12 +103,4 @@ const GlyphOutlines *installed_font_outlines(InstalledFont f)
 
     DCHECK(face->outlines_read, "an installed face's outlines were read before installed_font_init read them");
     return &face->outlines;
-}
-
-const PairKerning *installed_font_kerning(InstalledFont f)
-{
-    InstalledFace *face = installed_face(f);
-
-    DCHECK(face->kerning_read, "an installed face's kerning was read before installed_font_init read it");
-    return &face->kerning;
 }

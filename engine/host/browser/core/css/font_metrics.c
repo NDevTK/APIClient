@@ -148,25 +148,6 @@ static const struct { uint32_t cp; FontMetricsAdvanceDirection dir; double em; }
    synthesize vertical font metrics for fonts that lack them. (This specification does not define heuristics
    for synthesizing such metrics.)" — at which point the measure becomes determinable and the assumption stops
    applying. Until then the crash that names that work lives at the entry above, where a line break asks. */
-/* The run's following scalar values as the face's glyphs, for pair_kerning_x_advance. */
-typedef struct { FontMetricsCodepointAfter after; void *arg; const OpenTypeMetrics *face; } FontMetricsGlyphs;
-
-static int32_t font_metrics_glyph_after(void *arg, size_t k)
-{
-    FontMetricsGlyphs *g = arg;
-    int32_t cp = g->after(g->arg, k);
-
-    return cp < 0 ? -1 : (int32_t)open_type_metrics_glyph_id(g->face, (uint32_t)cp);
-}
-
-double font_metrics_kerning_em(InstalledFont font, uint32_t left, FontMetricsCodepointAfter after, void *arg)
-{
-    FontMetricsGlyphs g = { after, arg, installed_font_metrics(font) };
-
-    return (double)pair_kerning_x_advance(installed_font_kerning(font), open_type_metrics_glyph_id(g.face, left),
-                                          font_metrics_glyph_after, &g) / g.face->units_per_em;
-}
-
 double font_metrics_typical_advance_measure_em(InstalledFont font, uint32_t codepoint,
                                                FontMetricsAdvanceDirection direction)
 {
@@ -341,19 +322,17 @@ bool font_metrics_has_outlines(InstalledFont font)
     return installed_font_outlines(font)->reject == NULL;
 }
 
-GlyphOutlineResult font_metrics_glyph_outline(InstalledFont font, uint32_t codepoint, double em_px,
+GlyphOutlineResult font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px,
                                               double origin_x, double origin_y,
                                               RasterPath *out, const char **reject)
 {
     const OpenTypeMetrics *face = installed_font_metrics(font);
     const GlyphOutlines *g = installed_font_outlines(font);
 
-    DCHECK(codepoint <= 0x10FFFF && !(codepoint >= 0xD800 && codepoint <= 0xDFFF),
-           "a glyph outline was asked for something that is not a Unicode scalar value — a surrogate code "
-           "point or one past U+10FFFF. A glyph is selected for a SCALAR VALUE and OpenType 'cmap' — "
-           "Character to Glyph Index Mapping Table maps nothing else, so a lone surrogate here is a caller "
-           "that split a string between its two halves. It is the same precondition the advance measure "
-           "asserts, because it is the same lookup");
+    DCHECKF(glyph < face->num_glyphs,
+            "a glyph outline was asked for glyph %u of installed face %s, which has %u; the glyph came from "
+            "HarfBuzz shaping this face, which answers only its own glyph ids", (unsigned)glyph,
+            installed_font_family(font), (unsigned)face->num_glyphs);
     if (g->reject != NULL)
         DFAIL("a glyph OUTLINE was asked of a face that has no TrueType outline tables. Every installed "
               "face carries 'glyf' — Glyph Data and 'loca' — Index to Location, so reaching this means "
@@ -377,6 +356,5 @@ GlyphOutlineResult font_metrics_glyph_outline(InstalledFont font, uint32_t codep
            "used `font-size` is a length CSS has already refused a non-finite value for and css-fonts-4 §2.5 "
            "\"Font size: the font-size property\" makes it non-negative, so this is arithmetic in this "
            "codebase between that length and the device pixel ratio");
-    return glyph_outline_append(g, open_type_metrics_glyph_id(face, codepoint),
-                                origin_x, origin_y, em_px / (double)face->units_per_em, out, reject);
+    return glyph_outline_append(g, glyph, origin_x, origin_y, em_px / (double)face->units_per_em, out, reject);
 }

@@ -97,6 +97,11 @@
    row written, fitted with this one on real sites' images. Absence shows as: a step whose `stepUs` is large
    against its `stepWork` while twImageDecodeBytes moved by little. */
 #define THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE 92
+/* A text shape, per Ki code points handed to HarfBuzz or segmented for it (core/layout/text_run.c's shape
+   phases). A placeholder, not a value: one unit a code point, a line item's price, fitted to nothing. What sets
+   it is a fit of twTextShapeUs over twTextShapeCodePoints on real sites' text against each run's CPU per unit of
+   its other work. */
+#define THREAD_WORK_UNITS_PER_KI_TEXT_SHAPE 1024
 
 #include <stddef.h>
 #include <stdbool.h>
@@ -120,6 +125,7 @@ typedef enum {
     THREAD_WORK_CSSOM_BUILD,    /* rule text a style sheet's CSSOM build made objects of (core/css/css_rule.c) */
     THREAD_WORK_STYLE_ASK,      /* a match the cascade record served (core/css/css_cascade_pass.c) */
     THREAD_WORK_IMAGE_DECODE,   /* encoded image bytes revealed to a decoder (core/image/image_decoder.c) */
+    THREAD_WORK_TEXT_SHAPE,     /* code points segmented and shaped (core/layout/text_run.c's shape phases) */
     THREAD_WORK_N
 } ThreadWorkKind;
 

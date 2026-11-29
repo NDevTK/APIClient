@@ -27,8 +27,9 @@ static const char *const PASS_NAMES[PASS_N] = {
     "regexp-compile", "codegen", "compile-paid", "collector-births", "host-other", "css-parse-cssom",
     "decode", "html-parse", "css-parse-cascade", "xml-parse", "constraint", "orphan-walk", "intl", "layout-box",
     "layout-line", "selector-match", "dom-walk", "cssom-build", "style-ask", "image-decode",
+    "text-shape",
 };
-_Static_assert(THREAD_WORK_SCRIPT_PARSE == 0 && THREAD_WORK_IMAGE_DECODE == THREAD_WORK_N - 1 && PASS_N == 26,
+_Static_assert(THREAD_WORK_SCRIPT_PARSE == 0 && THREAD_WORK_TEXT_SHAPE == THREAD_WORK_N - 1 && PASS_N == 27,
                "PASS_NAMES spells core/timing/thread_work.h's kinds after script parse in their order");
 
 #define STRETCH_ATTRIBUTE_WORK (ENGINE_QUANTUM_WORK / 100)

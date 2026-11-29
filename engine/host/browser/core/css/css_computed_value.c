@@ -1088,42 +1088,8 @@ CssPx css_font_advance_measure_px(lxb_dom_element_t *el, InstalledFont face, uin
     DCHECK(el != NULL, "css-values-4 §6.1.1's advance measure was asked for with no element. The section states "
                        "it over \"the element on which it is used\" — both the glyph's orientation and the size "
                        "it is measured at come from one, so there is no elementless form of this question");
-    {
-        CssFontAdvanceBasis b = css_font_advance_basis(el);
-
-        return css_font_advance_measure_basis_px(&b, face, codepoint);
-    }
-}
-
-CssFontAdvanceBasis css_font_advance_basis(lxb_dom_element_t *el)
-{
-    CssFontAdvanceBasis b;
-
-    DCHECK(el != NULL, "css-values-4 §6.1.1's advance measure operands were asked for with no element");
-    b.font_size = css_font_size_px(el);
-    b.writing_mode = css_computed_keyword(el, "writing-mode");
-    return b;
-}
-
-CssPx css_font_advance_measure_basis_px(const CssFontAdvanceBasis *basis, InstalledFont face, uint32_t codepoint)
-{
-    DCHECK(basis != NULL, "an advance measure was asked for with no held operands");
-    return css_px_scale(basis->font_size,
-                        font_metrics_advance_measure_em(face, codepoint,
-                                                        css_cv_advance_direction_in(basis->writing_mode, codepoint)));
-}
-
-/* css-fonts-4 §6.3 "Kerning: the font-kerning property": `none` turns metric kerning off; `auto` leaves it
-   "at the discretion of the user agent", and real Chrome kerns there as for `normal`, appending a 'kern'-off
-   feature for kNoneKerning alone (third_party/blink/renderer/platform/fonts/shaping/font_features.cc,
-   Chromium 0842759f, the switch over FontDescription::GetKerning()). */
-CssPx css_font_kerning_px(lxb_dom_element_t *el, InstalledFont face, uint32_t codepoint,
-                          FontMetricsCodepointAfter after, void *arg)
-{
-    DCHECK(el != NULL, "a pair kerning was asked for with no element to take its size and axis from");
-    if (css_computed_keyword_is(el, "font-kerning", CSS_KEYWORD_NONE)) return css_px(0.0);
-    if (css_cv_advance_direction(el, codepoint) != FONT_METRICS_ADVANCE_HORIZONTAL) return css_px(0.0);
-    return css_px_scale(css_font_size_px(el), font_metrics_kerning_em(face, codepoint, after, arg));
+    return css_px_scale(css_font_size_px(el),
+                        font_metrics_advance_measure_em(face, codepoint, css_cv_advance_direction(el, codepoint)));
 }
 
 CssPx css_font_ch_px(lxb_dom_element_t *el)
