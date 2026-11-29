@@ -8,6 +8,10 @@
 //! A create whose agent cluster another instance already runs joins its document to that instance (qjs_join),
 //! and a cross-agent operation (`windowproxy.*`, `object.*`) is handed to the instance holding its target and
 //! answered through that instance's notices.
+//!
+//! A top-level traversable's document of another agent cluster (a `navigable.navigate`, a `navigable.swap`, or
+//! a create with no parent) is seated the same way in its browsing context group, with the opener the zone
+//! recorded when the auxiliary navigable was opened (`navigable.open`), never the one the engine claims.
 
 //!
 //! Named residual. Not covered: the cluster's timeline for records other than posts (`world.gone`, a join and
@@ -26,7 +30,7 @@ use url::Url;
 
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
-use apiclient_net::NetProcess;
+use apiclient_net::{Header, NetProcess};
 #[cfg(not(target_os = "linux"))]
 #[cfg(target_os = "linux")]
 use apiclient_sandbox::Refused;
@@ -40,10 +44,15 @@ use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Outcome, ZoneFetch, header_block, origin_of_url,
     site_of_url,
 };
-use crate::notice::{self, Create, Effect, declined, marks_ok, sandbox_word};
+use crate::notice::{
+    self, Create, Effect, Open, Provision, declined, marks_ok, navigable_identity, sandbox_word,
+};
 use crate::operations::{self, Handed};
 use crate::pay::{Paying, Payment};
-use crate::registry::{InstanceId, Registry, Seated, requests_oac, serialized_origin};
+use crate::registry::{
+    AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, name_parent,
+    requests_oac, serialized_origin,
+};
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::{pay, secure_context};
 use apiclient_zone::pending::PendingLine;
@@ -54,8 +63,10 @@ use apiclient_zone::pending::PendingLine;
 /// cross-origin messages measured in Chrome, converted at core/timing/event_loop.h's EVENT_LOOP_WORK_PER_MS.
 const PEER_RECORD_LATENCY_WORK: u64 = 5_000_000;
 
-/// HTML §7.1.5's sandboxed origin browsing context flag, as notice.rs's SANDBOX_FLAGS orders it.
+/// HTML §7.1.5's flags this file reads, as notice.rs's SANDBOX_FLAGS orders them.
+const SANDBOXED_AUXILIARY_NAVIGATION: u16 = 1 << 1;
 const SANDBOXED_ORIGIN: u16 = 1 << 4;
+const SANDBOX_PROPAGATES_TO_AUXILIARY: u16 = 1 << 10;
 
 /// The engine every instance of the session runs: the shipped WASM module, compiled, or the native program the
 /// development vehicle starts unsandboxed.
@@ -119,6 +130,82 @@ enum Clears {
     Req(u32),
 }
 
+/// How a document's load ended, as seating reads it: the zone's refusal, Fetch's network error, or the
+/// response's URL, header list and bytes (fetched now, or held from the instance's own load).
+enum Load {
+    Refused(String),
+    Failed(String),
+    Loaded {
+        url: String,
+        headers: Vec<Header>,
+        body: Vec<u8>,
+    },
+}
+
+impl Load {
+    fn of(outcome: Outcome) -> Load {
+        match outcome {
+            Outcome::Declined(token) => Load::Refused(token),
+            Outcome::NetworkError { why, .. } => Load::Failed(why),
+            Outcome::Response(r) => Load::Loaded {
+                url: r
+                    .url_list
+                    .last()
+                    .expect("a response's URL list is never empty")
+                    .clone(),
+                headers: r.headers,
+                body: r.body,
+            },
+        }
+    }
+}
+
+/// HTML §7.4.2.2 Beginning navigation's request of `address` for `destination`, made from `client`'s document:
+/// mode `navigate`, credentials `include`, its referrer that document, and a body only for §7.4.5 step 6's POST
+/// resource; `marks` are the notice's provenance, drive mark and witness mark.
+fn navigation_request(
+    address: &str,
+    destination: &str,
+    client: &Seated,
+    referrer_policy: ReferrerPolicy,
+    post: &Option<(String, Vec<u8>)>,
+    (provenance, driven, pinned): (Reach, Driven, Pinned),
+) -> FetchRequest {
+    let (page_headers, body, body_class, method) = match post {
+        None => (Vec::new(), None, Body::None, "GET"),
+        Some((ctype, bytes)) => (
+            vec![(
+                b"Content-Type".to_vec(),
+                ctype.as_bytes().to_vec(),
+                Bytes::Concrete,
+            )],
+            Some(bytes.clone()),
+            Body::Concrete,
+            "POST",
+        ),
+    };
+    FetchRequest {
+        method: method.to_owned(),
+        url: address.to_owned(),
+        destination: destination.to_owned(),
+        mode: Mode::Navigate,
+        credentials: "include".to_owned(),
+        referrer: client.record.url.clone(),
+        referrer_policy,
+        page_headers,
+        body,
+        body_class,
+        provenance,
+        pinned,
+        driven,
+        address: Bytes::Unstated,
+        actor: Actor::Page,
+        unsafe_request: false,
+        use_cors_preflight: false,
+        client: Some(client.record.clone()),
+    }
+}
+
 /// What the session does with the outcome of one of the zone's fetches.
 enum Then {
     /// Answers instance `at`'s pending line.
@@ -131,6 +218,8 @@ enum Then {
     Rendezvous { at: InstanceId, r: Rendezvous },
     /// Seats the child navigable's document.
     Provision(Box<Provisioning>),
+    /// Seats a top-level traversable's document.
+    TopLevel(Box<TopLevel>),
     /// Seats the person's top-level document in a new engine process.
     Seed { seed: String },
 }
@@ -143,6 +232,43 @@ struct Provisioning {
     sandbox: u16,
     record: DocRecord,
     what: String,
+}
+
+/// A top-level traversable's document another agent cluster hosts (an auxiliary navigable created at its
+/// destination, or a navigation into a peer or a new browsing context group), whose load is out or held: what
+/// seating it needs.
+struct TopLevel {
+    /// The instance whose notice asked.
+    at: InstanceId,
+    document: String,
+    address: String,
+    /// The browsing context group its browsing context is in.
+    group: GroupId,
+    /// HTML §7.2.2.4's opener its browsing context has: the engine's identity token and the zone's record.
+    opener: Option<(String, Opener)>,
+    /// Whether a peer holds a WindowProxy for its navigable.
+    referenced: bool,
+    record: DocRecord,
+    sandbox: u16,
+    /// The asking flow's reply clock.
+    clock: u64,
+    what: String,
+}
+
+/// A document the zone seats in its agent cluster's instance: the instance that holds the cluster, or a new
+/// one of it.
+struct NewDocument<'a> {
+    /// The instance whose notice asked.
+    by: InstanceId,
+    group: GroupId,
+    cluster: AgentClusterKey,
+    seated: Seated,
+    html: Vec<u8>,
+    facts: InitFacts<'a>,
+    referenced: bool,
+    cookies: Option<String>,
+    clock: u64,
+    what: &'a str,
 }
 
 /// A `windowproxy.post` to a child whose load is out, routed once its document is seated or refused.
@@ -259,8 +385,10 @@ pub struct Session {
     /// The pending requests (by identity) and rendezvous each instance is owed an answer for.
     owed_lines: BTreeSet<(InstanceId, String)>,
     owed_reqs: BTreeSet<(InstanceId, u32)>,
-    /// The children whose load is out, with the posts routed to them meanwhile.
+    /// The documents whose load is out, with the posts routed to them meanwhile.
     loading: BTreeMap<String, Vec<HeldPost>>,
+    /// The address each document a navigable notice named was announced at, by its name.
+    addresses: BTreeMap<String, String>,
 }
 
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
@@ -362,6 +490,85 @@ fn stamp_of(o: &Origin) -> String {
     }
 }
 
+/// HTML §7.1.1.1 Sites' site of an origin, as site_of_url states it; an opaque origin is its own.
+fn site_of_origin(o: &Origin) -> String {
+    match o {
+        Origin::Tuple { scheme, host, .. } => site_of_url(
+            &Url::parse(&format!("{scheme}://{host}/"))
+                .unwrap_or_else(|e| panic!("the tuple origin {o:?} is not a URL's: {e}")),
+        ),
+        Origin::Opaque(_) => stamp_of(o),
+    }
+}
+
+/// The record and creation sandboxing flag set of an auxiliary navigable `creator` opened, whose notice states
+/// `own` and `own_sandbox`, by HTML §7.3.1.7 Navigable target names' rules for choosing a navigable over the
+/// zone's record of the creator: None where "sandboxingFlagSet has the sandboxed auxiliary navigation browsing
+/// context flag set", which creates none; the creator's flags joined in where its "sandbox propagates to
+/// auxiliary browsing contexts flag is set". The risk marks join whatever the flags do (document-record.js's
+/// docRecordAuxiliary): they describe this tool's act, which no attribute the page writes opts out of.
+fn auxiliary(creator: &Seated, own: DocRecord, own_sandbox: u16) -> Option<(DocRecord, u16)> {
+    if creator.sandbox & SANDBOXED_AUXILIARY_NAVIGATION != 0 {
+        return None;
+    }
+    let inherited = if creator.sandbox & SANDBOX_PROPAGATES_TO_AUXILIARY != 0 {
+        creator.sandbox
+    } else {
+        0
+    };
+    Some((join(creator.record.record, own), own_sandbox | inherited))
+}
+
+/// The engine's opener claim `token` against the opener `allowed` the zone's record holds: `N` always stands
+/// (an engine may state less), an identity only when it names that document at that origin. Ok holds the
+/// opener the document is seated with; Ok(Err) is the refusal token; Err a token outside nav_encode's grammar.
+#[allow(clippy::type_complexity)]
+fn opener_claim(
+    token: &str,
+    allowed: Option<&Opener>,
+) -> Result<Result<Option<(String, Opener)>, &'static str>, EngineFailure> {
+    let Some((doc, origin)) = navigable_identity(token).map_err(EngineFailure)? else {
+        return Ok(Ok(None));
+    };
+    Ok(match allowed {
+        Some(a) if a.doc == doc && a.origin == origin => Ok(Some((token.to_owned(), a.clone()))),
+        _ => Err("blocked-asker:opener-foreign"),
+    })
+}
+
+/// HTML §7.5.1 Shared document creation infrastructure's facts for a document that is its own top-level
+/// traversable's (engine/top_level_facts.mjs): its top-level creation URL is its own address; nothing is
+/// inherited, since §7.1.7 clones no creator's policy container for it; it has no parent, container or
+/// ancestor list. Its opener (`N` for none) and creation sandboxing flag set are the caller's.
+fn top_level_facts<'a>(
+    url: &'a [u8],
+    doc_id: &'a [u8],
+    headers: &'a [u8],
+    opener: &'a [u8],
+    sandbox: &'a [u8],
+) -> InitFacts<'a> {
+    InitFacts {
+        url,
+        doc_id,
+        headers,
+        top_level_url: url,
+        inherited_csp: b"",
+        inherited_csp_report_only: b"",
+        inherited_csp_self_origin: b"",
+        inherited_coep: b"unsafe-none",
+        inherited_coep_endpoint: b"",
+        inherited_coep_report_only: b"unsafe-none",
+        inherited_coep_report_only_endpoint: b"",
+        inherited_referrer_policy: b"strict-origin-when-cross-origin",
+        parent_navigable: b"u",
+        opener_navigable: opener,
+        container_policy: b"null",
+        ancestor_origins: b"none",
+        frame_owner: b"-,-",
+        creation_sandbox_flags: sandbox,
+    }
+}
+
 impl Session {
     pub fn new(
         pump: Pump,
@@ -388,6 +595,7 @@ impl Session {
             owed_lines: BTreeSet::new(),
             owed_reqs: BTreeSet::new(),
             loading: BTreeMap::new(),
+            addresses: BTreeMap::new(),
         }
     }
 
@@ -429,9 +637,11 @@ impl Session {
         })?);
         let url = Url::parse(&seated.record.url)
             .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
-        let cluster = self.reg.agent_cluster_key(&url, oac);
+        // HTML §7.3.1.2's create a fresh top-level traversable: a null opener, so a new browsing context group.
+        let group = self.reg.new_group();
+        let cluster = self.reg.agent_cluster_key(group, &url, oac);
         self.reg
-            .add_instance(id, cluster, seated.record.origin.clone());
+            .add_instance(id, group, cluster, seated.record.origin.clone());
         self.instances.push(Instance {
             id,
             process,
@@ -515,7 +725,7 @@ impl Session {
     /// Whether a fetch that is out answers the seed, a load, or an instance that has not finished.
     fn owes(&self) -> bool {
         self.waiting.values().any(|t| match t {
-            Then::Seed { .. } | Then::Provision(_) => true,
+            Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) => true,
             Then::Pay { at, .. } | Then::Rendezvous { at, .. } => {
                 self.instances[self.index_of(*at)].state != State::Done
             }
@@ -554,7 +764,8 @@ impl Session {
                         let owed = requests::answered(r, outcome, &self.reg, &mut self.held, at);
                         self.owe(at, owed, Clears::Req(req));
                     }
-                    Then::Provision(p) => self.provisioned(*p, outcome)?,
+                    Then::Provision(p) => self.provisioned(*p, Load::of(outcome))?,
+                    Then::TopLevel(t) => self.top_level_loaded(*t, Load::of(outcome))?,
                     Then::Seed { seed } => self.seat_seed(&seed, outcome)?,
                 }
             }
@@ -592,27 +803,13 @@ impl Session {
             std::process::exit(1);
         });
         let mut process = self.spawn();
-        let url = doc.url.as_bytes();
-        let facts = InitFacts {
-            url,
-            doc_id: doc.name.as_bytes(),
-            headers: &doc.header_block,
-            top_level_url: url,
-            inherited_csp: b"",
-            inherited_csp_report_only: b"",
-            inherited_csp_self_origin: b"",
-            inherited_coep: b"unsafe-none",
-            inherited_coep_endpoint: b"",
-            inherited_coep_report_only: b"unsafe-none",
-            inherited_coep_report_only_endpoint: b"",
-            inherited_referrer_policy: b"strict-origin-when-cross-origin",
-            parent_navigable: b"u",
-            opener_navigable: b"N",
-            container_policy: b"null",
-            ancestor_origins: b"none",
-            frame_owner: b"-,-",
-            creation_sandbox_flags: b"none",
-        };
+        let facts = top_level_facts(
+            doc.url.as_bytes(),
+            doc.name.as_bytes(),
+            &doc.header_block,
+            b"N",
+            b"none",
+        );
         let cookies = self.zone.document_view_pairs(&doc.url, true);
         let digest = self.digest.clone();
         seat_document(
@@ -632,6 +829,7 @@ impl Session {
             ),
             record: doc.record,
             sandbox: 0,
+            navigable: Navigable::TopLevel(None),
         };
         self.add_root(process, seated, oac)
     }
@@ -724,7 +922,7 @@ impl Session {
         let notices = String::from_utf8(me.process.qjs_host_notices()?)
             .map_err(|_| EngineFailure("the engine's notices are not UTF-8".to_owned()))?;
         for line in notices.split('\n').filter(|l| !l.is_empty()) {
-            let effect = notice::judge(&self.zone, &self.reg, &mut self.held, at, line)?;
+            let effect = notice::judge(&self.reg, &mut self.held, at, line)?;
             self.apply(i, effect)?;
         }
         if step == ENGINE_STEP_DONE {
@@ -808,6 +1006,8 @@ impl Session {
         match effect {
             Effect::None => Ok(()),
             Effect::Create(c) => self.provision(i, *c),
+            Effect::Open(o) => self.open(i, *o),
+            Effect::Provision(p) => self.provision_top_level(i, *p),
             Effect::Post {
                 record,
                 target,
@@ -1132,28 +1332,98 @@ impl Session {
         self.unmade.insert(child.to_owned(), reason);
     }
 
+    /// Whether a navigable notice names a document the zone already provisions, loads or refused, at
+    /// `address`: solver/world.c's world_mint_doc re-mints a creation's name in every timeline whose history
+    /// made it, so the first notice serves them all. One at another address is two documents claiming one name,
+    /// refused. Records the address of a name not yet held.
+    fn name_held(&mut self, what: &str, role: &str, name: &str, address: &str) -> bool {
+        match self.addresses.get(name) {
+            None => {
+                self.addresses.insert(name.to_owned(), address.to_owned());
+                false
+            }
+            Some(first) => {
+                if first != address {
+                    declined(what, &format!("blocked-asker:{role}-readdressed"));
+                }
+                true
+            }
+        }
+    }
+
+    /// A `navigable.open` of instance `i`: an auxiliary navigable its agent created and holds, recorded so a
+    /// later navigation of it into a peer is bounded by the zone's record rather than the engine's word. Its
+    /// initial about:blank document (HTML §7.3.2.1 Creating browsing contexts: the creator's origin) is seated
+    /// in the creating instance under the record §7.3.1.7's rules compose from the creator's, with the opener
+    /// HTML §7.3.2.1's create a new auxiliary browsing context and document gives it: the creator, or none.
+    fn open(&mut self, i: usize, o: Open) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let what = format!("navigable.open {}", o.child);
+        let Some(creator) = self.reg.asker(at, &o.creator).cloned() else {
+            declined(&what, "blocked-asker:creator-unprovisioned");
+            return Ok(());
+        };
+        if name_parent(&o.child) != Some(o.creator.as_str()) {
+            declined(&what, "blocked-asker:child-not-minted");
+            return Ok(());
+        }
+        if self.reg.seated(&o.child).is_some() || self.unmade.contains_key(&o.child) {
+            return Ok(());
+        }
+        let allowed = Opener {
+            doc: o.creator.clone(),
+            origin: self.instances[i].stamp.clone(),
+        };
+        let opener = match opener_claim(&o.opener, Some(&allowed))? {
+            Ok(opener) => opener,
+            Err(token) => {
+                self.refuse_create(&o.child, &what, token.to_owned());
+                return Ok(());
+            }
+        };
+        let own = DocRecord {
+            reach: o.provenance,
+            driven: o.driven == Driven::Driven,
+            pinned: o.pinned == Pinned::Pinned,
+        };
+        let Some((record, sandbox)) = auxiliary(&creator, own, o.sandbox) else {
+            self.refuse_create(&o.child, &what, "blocked-asker:child-sandboxed".to_owned());
+            return Ok(());
+        };
+        let origin = creator.record.origin.clone();
+        self.reg.seat(
+            at,
+            Seated {
+                top_level_site: site_of_origin(&origin),
+                record: DocumentRecord {
+                    name: o.child,
+                    url: "about:blank".to_owned(),
+                    origin,
+                    record,
+                },
+                sandbox,
+                navigable: Navigable::TopLevel(opener.map(|(_, o)| o)),
+            },
+        );
+        Ok(())
+    }
+
     /// A `navigable.create` of instance `i`: HTML §7.4.5's load of the child's address, made from the creating
     /// document, begun; its document is seated when the load ends (`provisioned`). Posts routed to the child
     /// meanwhile are held for it, and operations on it wait.
     fn provision(&mut self, i: usize, c: Create) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         let what = format!("navigable.create {} {}", c.child, c.address);
+        if self.name_held(&what, "child", &c.child, &c.address) {
+            return Ok(());
+        }
         let creator = self
             .reg
             .asker(at, &c.creator)
             .expect("notice.rs judged the creator a document of this instance")
             .clone();
         if c.parent == "u" {
-            apiclient_check::dfail!(&format!(
-                "{what} is an auxiliary navigable of another agent cluster; build its provisioning (the opener \
-                 record, a `new` browsing context group)"
-            ));
-            self.refuse_create(
-                &c.child,
-                &what,
-                "an auxiliary navigable this zone does not provision".to_owned(),
-            );
-            return Ok(());
+            return self.provision_auxiliary(i, c, &creator, what);
         }
         // HTML §7.1.5: a child's creation sandboxing flag set holds its parent's active set, so the zone's record
         // of the creator is a floor under the engine's statement.
@@ -1166,49 +1436,17 @@ impl Session {
                 pinned: c.pinned == Pinned::Pinned,
             },
         );
-        let (page_headers, body, body_class, method) = match &c.post {
-            None => (Vec::new(), None, Body::None, "GET"),
-            Some((ctype, bytes)) => (
-                vec![(
-                    b"Content-Type".to_vec(),
-                    ctype.as_bytes().to_vec(),
-                    Bytes::Concrete,
-                )],
-                Some(bytes.clone()),
-                Body::Concrete,
-                "POST",
-            ),
-        };
         let policy = ReferrerPolicy::named(&c.referrer_policy)
             .unwrap_or(ReferrerPolicy::StrictOriginWhenCrossOrigin);
         // HTML §7.4.2.2 Beginning navigation's request for a child navigable, made from the creating document.
         // Named residual. Not covered: a `frame`, `object` or `embed` container, whose destination the create
         // record does not carry. Next diff: the container's destination on navigable_notice.h's create record.
         // Its absence shows as `Sec-Fetch-Dest: iframe` on a <frame>'s cross-origin load.
-        let id = self.zone.begin(
-            &mut self.net,
-            FetchRequest {
-                method: method.to_owned(),
-                url: c.address.clone(),
-                destination: "iframe".to_owned(),
-                mode: Mode::Navigate,
-                credentials: "include".to_owned(),
-                referrer: creator.record.url.clone(),
-                referrer_policy: policy,
-                page_headers,
-                body,
-                body_class,
-                provenance: c.provenance,
-                pinned: c.pinned,
-                driven: c.driven,
-                address: Bytes::Unstated,
-                actor: Actor::Page,
-                unsafe_request: false,
-                use_cors_preflight: false,
-                client: Some(creator.record.clone()),
-            },
-            Some(creator.top_level_site.clone()),
-        );
+        let marks = (c.provenance, c.driven, c.pinned);
+        let request = navigation_request(&c.address, "iframe", &creator, policy, &c.post, marks);
+        let id = self
+            .zone
+            .begin(&mut self.net, request, Some(creator.top_level_site.clone()));
         self.loading.insert(c.child.clone(), Vec::new());
         self.waiting.insert(
             id,
@@ -1224,26 +1462,226 @@ impl Session {
         Ok(())
     }
 
-    /// The child's load ended with `outcome`: its document seated in a new instance of its agent cluster,
+    /// A create with no parent: HTML §7.3.1.7's auxiliary navigable created at its destination, which the
+    /// engine does only under `noopener` (core/frame/navigable.c), so in a new browsing context group
+    /// (§7.3.1.2's create a new top-level traversable given a null opener). Its load is a top-level
+    /// traversable's, made from the creating document, and its document is seated as one.
+    fn provision_auxiliary(
+        &mut self,
+        i: usize,
+        c: Create,
+        creator: &Seated,
+        what: String,
+    ) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let allowed = Opener {
+            doc: c.creator.clone(),
+            origin: self.instances[i].stamp.clone(),
+        };
+        let opener = match opener_claim(&c.opener, Some(&allowed))? {
+            Ok(opener) => opener,
+            Err(token) => {
+                self.refuse_create(&c.child, &what, token.to_owned());
+                return Ok(());
+            }
+        };
+        // navigable.c states the group `new` exactly where it creates the navigable with a null opener.
+        refuse_unless(
+            (c.group == "new") == (c.opener == "N"),
+            format!(
+                "{what} states the group `{}` beside the opener {}",
+                c.group, c.opener
+            ),
+        )?;
+        let own = DocRecord {
+            reach: c.provenance,
+            driven: c.driven == Driven::Driven,
+            pinned: c.pinned == Pinned::Pinned,
+        };
+        let Some((record, sandbox)) = auxiliary(creator, own, c.sandbox) else {
+            self.refuse_create(&c.child, &what, "blocked-asker:child-sandboxed".to_owned());
+            return Ok(());
+        };
+        let group = if c.group == "new" {
+            self.reg.new_group()
+        } else {
+            self.reg
+                .group(at)
+                .expect("the registry holds the creating instance")
+        };
+        let policy = ReferrerPolicy::named(&c.referrer_policy)
+            .unwrap_or(ReferrerPolicy::StrictOriginWhenCrossOrigin);
+        let marks = (c.provenance, c.driven, c.pinned);
+        let request = navigation_request(&c.address, "document", creator, policy, &c.post, marks);
+        // A top-level traversable's partition is its destination's own site.
+        let id = self.zone.begin(&mut self.net, request, None);
+        self.loading.insert(c.child.clone(), Vec::new());
+        let referenced = opener.is_some();
+        self.waiting.insert(
+            id,
+            Then::TopLevel(Box::new(TopLevel {
+                at,
+                document: c.child,
+                address: c.address,
+                group,
+                opener,
+                referenced,
+                record,
+                sandbox,
+                clock: c.clock,
+                what,
+            })),
+        );
+        Ok(())
+    }
+
+    /// A `navigable.navigate` or `navigable.swap` of instance `i`: a top-level traversable's document another
+    /// agent cluster hosts, from the response the zone holds for the load or from the zone's load of its
+    /// address. Its record is the issuing document's (HTML §7.4.2.2's sourceDocument) and the navigable's
+    /// joined with the notice's marks, so it keeps every mark above it; its flags are the navigable's. A
+    /// navigation keeps the browsing context, its group and its opener (HTML §7.2.2.4 Accessing related windows),
+    /// as the zone recorded it, and the navigating instance's proxy names the document; HTML §7.1.3.2 Browsing
+    /// context group switches due to opener policy builds it in a new group with no opener, and nothing names it.
+    fn provision_top_level(&mut self, i: usize, p: Provision) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let verb = if p.swap {
+            "navigable.swap"
+        } else {
+            "navigable.navigate"
+        };
+        let what = format!("{verb} {} {}", p.document, p.address);
+        let Some(issuer) = self.reg.asker(at, &p.issuer).cloned() else {
+            declined(&what, "blocked-asker:issuer-unprovisioned");
+            return Ok(());
+        };
+        let Some(outgoing) = name_parent(&p.document) else {
+            declined(&what, "blocked-asker:document-not-minted");
+            return Ok(());
+        };
+        if let Some(why) = self.unmade.get(outgoing).cloned() {
+            declined(&what, &why);
+            return Ok(());
+        }
+        let Some(nav) = self.reg.asker(at, outgoing).cloned() else {
+            declined(&what, "blocked-asker:navigable-unprovisioned");
+            return Ok(());
+        };
+        if self.name_held(&what, "document", &p.document, &p.address) {
+            return Ok(());
+        }
+        let opener = if p.swap {
+            // §7.3.2.3 creates the new browsing context with a null opener: a swap severs it.
+            refuse_unless(
+                p.opener == "N",
+                format!("{what} claims the opener {}", p.opener),
+            )?;
+            None
+        } else {
+            let allowed = match self.reg.opener_of(at, &p.document) {
+                Ok(a) => a,
+                Err(token) => {
+                    self.refuse_create(&p.document, &what, token.to_owned());
+                    return Ok(());
+                }
+            };
+            match opener_claim(&p.opener, allowed.as_ref())? {
+                Ok(o) => o,
+                Err(token) => {
+                    self.refuse_create(&p.document, &what, token.to_owned());
+                    return Ok(());
+                }
+            }
+        };
+        let record = join(
+            join(issuer.record.record, nav.record.record),
+            DocRecord {
+                reach: p.provenance,
+                driven: p.driven == Driven::Driven,
+                pinned: p.pinned == Pinned::Pinned,
+            },
+        );
+        let group = if p.swap {
+            self.reg.new_group()
+        } else {
+            self.reg
+                .group(at)
+                .expect("the registry holds the navigating instance")
+        };
+        let t = TopLevel {
+            at,
+            document: p.document.clone(),
+            address: p.address.clone(),
+            group,
+            opener,
+            referenced: !p.swap,
+            record,
+            sandbox: nav.sandbox,
+            clock: p.clock,
+            what,
+        };
+        self.loading.insert(p.document.clone(), Vec::new());
+        let Some(token) = p.held else {
+            // HTML §7.4.2.2's request for a top-level traversable, made from the issuing document under the
+            // default referrer policy, its partition the destination's own site.
+            // Named residual. Not covered: the issuing document's own referrer policy (a `Referrer-Policy`
+            // header or a `<meta name=referrer>`), which the provision record does not carry. Next diff: the
+            // issuer's policy container's referrer policy on navigable_notice.h's provision record. Its absence
+            // shows as a full-URL `Referer` on a peer navigation from a page whose policy is `no-referrer`.
+            let request = navigation_request(
+                &p.address,
+                "document",
+                &issuer,
+                ReferrerPolicy::StrictOriginWhenCrossOrigin,
+                &p.post,
+                (p.provenance, p.driven, p.pinned),
+            );
+            let id = self.zone.begin(&mut self.net, request, None);
+            self.waiting.insert(id, Then::TopLevel(Box::new(t)));
+            return Ok(());
+        };
+        // A held token names a response the zone fetched for this instance's own §7.4.5 load and judged then
+        // (requests.rs), so that response is the load and no decision is asked again.
+        let Some(r) = self.held.take(at, &token, &p.address) else {
+            self.loading.remove(&p.document);
+            self.refuse_create(
+                &p.document,
+                &t.what,
+                "blocked-asker:held-response-unknown".to_owned(),
+            );
+            return Ok(());
+        };
+        let load = Load::Loaded {
+            url: r.url,
+            headers: r.headers,
+            body: r.body,
+        };
+        self.top_level_loaded(t, load)
+    }
+    /// The child's load ended with `load`: its document seated in a new instance of its agent cluster,
     /// referenced (a peer holds a WindowProxy for it), its record the creator's joined with the notice's, or
     /// joined to the instance already running that cluster; then the posts held for it routed.
-    fn provisioned(&mut self, p: Provisioning, outcome: Outcome) -> Result<(), EngineFailure> {
+    fn provisioned(&mut self, p: Provisioning, load: Load) -> Result<(), EngineFailure> {
         let child = p.c.child.clone();
+        self.seat_child(p, load)?;
+        self.seated_or_refused(&child)
+    }
+
+    /// The posts held for the document `name`, whose load ended, routed; and every instance whose operation
+    /// waited on it asked to list again.
+    fn seated_or_refused(&mut self, name: &str) -> Result<(), EngineFailure> {
         let held = self
             .loading
-            .remove(&child)
-            .expect("a child whose load ended was loading");
-        self.seat_child(p, outcome)?;
+            .remove(name)
+            .expect("a document whose load ended was loading");
         for h in held {
             let i = self.index_of(h.from);
-            self.route(i, &h.record, &child, &h.marks, &h.sender, h.clock)?;
+            self.route(i, &h.record, name, &h.marks, &h.sender, h.clock)?;
         }
-        // An instance whose operation waited on the child lists it again.
         self.wake_stalled();
         Ok(())
     }
 
-    fn seat_child(&mut self, p: Provisioning, outcome: Outcome) -> Result<(), EngineFailure> {
+    fn seat_child(&mut self, p: Provisioning, load: Load) -> Result<(), EngineFailure> {
         let Provisioning {
             at,
             c,
@@ -1252,50 +1690,21 @@ impl Session {
             record,
             what,
         } = p;
-        // A load that did not load still gives the navigable a document, an empty one of a new opaque origin.
-        let (url, headers, bytes, loaded) = match outcome {
-            Outcome::Declined(token) => {
-                self.refuse_create(&c.child, &what, token);
-                return Ok(());
-            }
-            Outcome::NetworkError { why, .. } => {
-                eprintln!(
-                    "[host] @LOADFAILED {}",
-                    serde_json::json!({"notice": what, "why": why})
-                );
-                (c.address.clone(), Vec::new(), Vec::new(), false)
-            }
-            Outcome::Response(r) => (
-                r.url_list
-                    .last()
-                    .expect("a response's URL list is never empty")
-                    .clone(),
-                r.headers,
-                r.body,
-                true,
-            ),
+        let Some((url, headers, bytes, loaded)) =
+            self.load_parts(&c.child, &c.address, &what, load)
+        else {
+            return Ok(());
         };
         let u = Url::parse(&url)
             .unwrap_or_else(|e| panic!("the child's URL {url:?} is not a URL: {e}"));
-        // HTML §7.3.2.1's determine the origin: a new opaque origin under the sandboxed origin flag, and the URL's
-        // otherwise, itself opaque for a `data:` URL.
-        let tuple = origin_of_url(&u);
+        let group = self
+            .reg
+            .group(at)
+            .expect("the registry holds the creating instance");
+        let secure = secure_context(&url) && secure_context(&c.top_level_url);
         let (origin, cluster) =
-            if !loaded || sandbox & SANDBOXED_ORIGIN != 0 || matches!(tuple, Origin::Opaque(_)) {
-                self.reg.opaque_origin()
-            } else {
-                let pairs: Vec<(Vec<u8>, Vec<u8>)> = headers
-                    .iter()
-                    .map(|h| (h.name.clone(), h.value.clone()))
-                    .collect();
-                let secure = secure_context(&url) && secure_context(&c.top_level_url);
-                (
-                    tuple,
-                    self.reg.agent_cluster_key(&u, requests_oac(&pairs, secure)),
-                )
-            };
-        let holder = self.reg.cluster(&cluster);
-        if holder == Some(at) {
+            self.origin_and_cluster(group, &u, &headers, loaded, sandbox, secure);
+        if self.reg.cluster(group, &cluster) == Some(at) {
             // The server chose this origin, so it is refused rather than asserted: a cross-origin load whose
             // response was redirected back to the creator's own cluster belongs to the navigable here, which
             // handed the load to a peer, and that return is not built (core/frame/navigable.c names it).
@@ -1339,29 +1748,173 @@ impl Session {
             record: DocumentRecord {
                 name: c.child.clone(),
                 url: url.clone(),
-                origin: origin.clone(),
+                origin,
                 record,
             },
             top_level_site: creator.top_level_site.clone(),
             sandbox,
+            navigable: Navigable::Child,
         };
-        // HTML §8.1.2.2 obtain a similar-origin window agent: a cluster that already runs takes the child as a
-        // second document of its agent (A embeds B embeds A), seated under its own record, which its requests
-        // and notices are judged against.
-        if let Some(holder) = holder {
-            let to = self.index_of(holder);
-            self.reg.seat(holder, seated);
+        self.seat_in_cluster(NewDocument {
+            by: at,
+            group,
+            cluster,
+            seated,
+            html: bytes,
+            facts,
+            referenced: true,
+            cookies,
+            clock: c.clock,
+            what: &what,
+        })
+    }
+
+    /// A top-level traversable's load ended with `load`: its document seated in its agent cluster's instance
+    /// in its browsing context group, as HTML §7.5.1 creates a document for a navigable with no parent, its
+    /// opener the one the zone recorded; then the posts held for it routed.
+    fn top_level_loaded(&mut self, t: TopLevel, load: Load) -> Result<(), EngineFailure> {
+        let document = t.document.clone();
+        self.seat_top_level(t, load)?;
+        self.seated_or_refused(&document)
+    }
+
+    fn seat_top_level(&mut self, t: TopLevel, load: Load) -> Result<(), EngineFailure> {
+        let Some((url, headers, bytes, loaded)) =
+            self.load_parts(&t.document, &t.address, &t.what, load)
+        else {
+            return Ok(());
+        };
+        let u = Url::parse(&url)
+            .unwrap_or_else(|e| panic!("the top-level URL {url:?} is not a URL: {e}"));
+        // A top-level document's top-level creation URL is its own.
+        let secure = secure_context(&url);
+        let (origin, cluster) =
+            self.origin_and_cluster(t.group, &u, &headers, loaded, t.sandbox, secure);
+        if self.reg.cluster(t.group, &cluster) == Some(t.at) {
+            // As for a child: a cross-origin load the server redirected back to the navigating instance's own
+            // cluster belongs to the navigable there, and that return is not built (core/frame/navigable.c).
+            self.refuse_create(
+                &t.document,
+                &t.what,
+                format!("its response {url} is of the navigating instance's own agent cluster"),
+            );
+            return Ok(());
+        }
+        let block = header_block(&headers);
+        let sandbox_flags = sandbox_word(t.sandbox);
+        let opener = t.opener.as_ref().map_or("N", |(token, _)| token.as_str());
+        let facts = top_level_facts(
+            url.as_bytes(),
+            t.document.as_bytes(),
+            &block,
+            opener.as_bytes(),
+            sandbox_flags.as_bytes(),
+        );
+        // A top-level document is same-site with its own top-level traversable's.
+        let cookies = matches!(origin, Origin::Tuple { .. })
+            .then(|| self.zone.document_view_pairs(&url, true));
+        let seated = Seated {
+            record: DocumentRecord {
+                name: t.document.clone(),
+                url: url.clone(),
+                origin,
+                record: t.record,
+            },
+            top_level_site: site_of_url(&u),
+            sandbox: t.sandbox,
+            navigable: Navigable::TopLevel(t.opener.as_ref().map(|(_, o)| o.clone())),
+        };
+        self.seat_in_cluster(NewDocument {
+            by: t.at,
+            group: t.group,
+            cluster,
+            seated,
+            html: bytes,
+            facts,
+            referenced: t.referenced,
+            cookies,
+            clock: t.clock,
+            what: &t.what,
+        })
+    }
+
+    /// A load's response URL, header list, bytes and whether it loaded; None when the zone refused it, which
+    /// refuses the document `name`. A load that did not load still gives the navigable a document, an empty
+    /// one of a new opaque origin.
+    #[allow(clippy::type_complexity)]
+    fn load_parts(
+        &mut self,
+        name: &str,
+        address: &str,
+        what: &str,
+        load: Load,
+    ) -> Option<(String, Vec<Header>, Vec<u8>, bool)> {
+        match load {
+            Load::Refused(token) => {
+                self.refuse_create(name, what, token);
+                None
+            }
+            Load::Failed(why) => {
+                eprintln!(
+                    "[host] @LOADFAILED {}",
+                    serde_json::json!({"notice": what, "why": why})
+                );
+                Some((address.to_owned(), Vec::new(), Vec::new(), false))
+            }
+            Load::Loaded { url, headers, body } => Some((url, headers, body, true)),
+        }
+    }
+
+    /// HTML §7.3.2.1's determine the origin of a document at `u` in `group` and its agent cluster: a new opaque
+    /// origin for a load that did not load or under the sandboxed origin flag, the URL's otherwise (itself
+    /// opaque for a `data:` URL), keyed as §8.1.2.2 obtains its agent.
+    fn origin_and_cluster(
+        &mut self,
+        group: GroupId,
+        u: &Url,
+        headers: &[Header],
+        loaded: bool,
+        sandbox: u16,
+        secure: bool,
+    ) -> (Origin, AgentClusterKey) {
+        let tuple = origin_of_url(u);
+        if !loaded || sandbox & SANDBOXED_ORIGIN != 0 || matches!(tuple, Origin::Opaque(_)) {
+            return self.reg.opaque_origin();
+        }
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = headers
+            .iter()
+            .map(|h| (h.name.clone(), h.value.clone()))
+            .collect();
+        let key = self
+            .reg
+            .agent_cluster_key(group, u, requests_oac(&pairs, secure));
+        (tuple, key)
+    }
+
+    /// `d`'s document seated: HTML §8.1.2.2 obtain a similar-origin window agent, so a cluster that already runs
+    /// takes it as a further document of its agent (qjs_join), under its own record, which its requests and
+    /// notices are judged against; otherwise a new instance of the cluster, its reply clocks starting a latency
+    /// after the asking flow's point on the cluster's line.
+    fn seat_in_cluster(&mut self, d: NewDocument<'_>) -> Result<(), EngineFailure> {
+        let arrival = arrival_word(d.seated.record.record);
+        let (name, url, origin) = (
+            d.seated.record.name.clone(),
+            d.seated.record.url.clone(),
+            d.seated.record.origin.clone(),
+        );
+        if let Some(holder) = self.reg.cluster(d.group, &d.cluster) {
+            self.reg.seat(holder, d.seated);
             eprintln!(
                 "[host] @JOINED {}",
-                serde_json::json!({"instance": holder.0, "by": at.0, "document": c.child, "url": url,
+                serde_json::json!({"instance": holder.0, "by": d.by.0, "document": name, "url": url,
                                    "origin": serialized_origin(&origin)})
             );
             self.deliver(
-                self.instances[to].id,
+                holder,
                 Delivery::Join {
-                    html: bytes,
-                    facts: facts_owned(&facts),
-                    arrival: arrival_word(record),
+                    html: d.html,
+                    facts: facts_owned(&d.facts),
+                    arrival,
                 },
             );
             return Ok(());
@@ -1370,28 +1923,29 @@ impl Session {
         let digest = self.digest.clone();
         seat_document(
             &mut process,
-            &bytes,
-            &facts,
-            true,
-            arrival_word(record).as_bytes(),
-            cookies.as_deref().map(str::as_bytes),
+            &d.html,
+            &d.facts,
+            d.referenced,
+            arrival.as_bytes(),
+            d.cookies.as_deref().map(str::as_bytes),
             digest.as_bytes(),
         )?;
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("a provisioned engine process ended while it was seated".to_owned())
         })?);
-        self.reg.add_instance(id, cluster, origin.clone());
-        self.reg.seat(id, seated);
-        let path_origin = self.instances[self.index_of(at)]
+        self.reg
+            .add_instance(id, d.group, d.cluster, origin.clone());
+        self.reg.seat(id, d.seated);
+        let path_origin = self.instances[self.index_of(d.by)]
             .path_origin
-            .checked_add(c.clock)
+            .checked_add(d.clock)
             .and_then(|p| p.checked_add(PEER_RECORD_LATENCY_WORK))
             .ok_or_else(|| {
-                EngineFailure(format!("{what} states a clock past the cluster's line"))
+                EngineFailure(format!("{} states a clock past the cluster's line", d.what))
             })?;
         eprintln!(
             "[host] @PROVISIONED {}",
-            serde_json::json!({"instance": id.0, "by": at.0, "document": c.child, "url": url,
+            serde_json::json!({"instance": id.0, "by": d.by.0, "document": name, "url": url,
                                "origin": serialized_origin(&origin), "pathOrigin": path_origin})
         );
         self.instances.push(Instance {
@@ -1496,5 +2050,56 @@ mod tests {
         assert_eq!(join(forced, observed), forced);
         assert_eq!(arrival_word(observed), "observed,undriven,unpinned");
         assert_eq!(arrival_word(forced), "forced,undriven,pinned");
+    }
+
+    #[test]
+    fn auxiliaries() {
+        let creator = |sandbox| Seated {
+            record: crate::pay::observed_record("d1", "https://a.test/").unwrap(),
+            top_level_site: "https://a.test".to_owned(),
+            sandbox,
+            navigable: Navigable::TopLevel(None),
+        };
+        let forced = DocRecord {
+            reach: Reach::Forced,
+            driven: false,
+            pinned: false,
+        };
+        // A popup starts from its own flag set and joins the creator's marks.
+        let (record, sandbox) = auxiliary(&creator(SANDBOXED_ORIGIN), forced, 0).unwrap();
+        assert_eq!((record, sandbox), (forced, 0));
+        // The creator's flags propagate only under §7.1.5's propagates flag.
+        let sticky = SANDBOXED_ORIGIN | SANDBOX_PROPAGATES_TO_AUXILIARY;
+        assert_eq!(auxiliary(&creator(sticky), forced, 0).unwrap().1, sticky);
+        // §7.3.1.7 creates none under the sandboxed auxiliary navigation flag.
+        assert!(auxiliary(&creator(SANDBOXED_AUXILIARY_NAVIGATION), forced, 0).is_none());
+    }
+
+    #[test]
+    fn opener_claims() {
+        let a = Opener {
+            doc: "d1".to_owned(),
+            origin: "https://a.test".to_owned(),
+        };
+        let claim = "WZDE=.aHR0cHM6Ly9hLnRlc3Q=..";
+        assert_eq!(
+            opener_claim(claim, Some(&a)).unwrap(),
+            Ok(Some((claim.to_owned(), a.clone())))
+        );
+        // `N` stands against any record; an identity only against the one the record names.
+        assert_eq!(opener_claim("N", Some(&a)).unwrap(), Ok(None));
+        assert_eq!(
+            opener_claim(claim, None).unwrap(),
+            Err("blocked-asker:opener-foreign")
+        );
+        let b = Opener {
+            doc: "d2".to_owned(),
+            ..a
+        };
+        assert_eq!(
+            opener_claim(claim, Some(&b)).unwrap(),
+            Err("blocked-asker:opener-foreign")
+        );
+        assert!(opener_claim("Wbad", Some(&b)).is_err());
     }
 }

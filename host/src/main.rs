@@ -40,7 +40,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use fetch::DocumentRecord;
-use registry::{Seated, requests_oac};
+use registry::{Navigable, Seated, requests_oac};
 use session::{EngineBinary, Session, seat_document};
 
 /// A document the zone seated in the instance: its seat in the registry, and whether its response requests an
@@ -145,6 +145,13 @@ fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, 
         creation_sandbox_flags: p.take("creation sandboxing flags"),
     };
     let facts_sandbox = facts.creation_sandbox_flags;
+    // HTML §7.3.1.3: a navigable with no parent is a top-level traversable; a record states no opener the zone
+    // recorded, so it has none.
+    let navigable = if facts.parent_navigable == b"u" {
+        Navigable::TopLevel(None)
+    } else {
+        Navigable::Child
+    };
     let referenced = p.take("peer reference");
     let arrival = p.take("arrival grade");
     if let Some(extra) = p.rest {
@@ -192,6 +199,7 @@ fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, 
             sandbox: notice::sandbox_mask(&String::from_utf8_lossy(facts_sandbox)).unwrap_or_else(
                 || panic!("the record's creation sandboxing flag set is outside §7.1.5's"),
             ),
+            navigable,
         },
     })
 }

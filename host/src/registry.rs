@@ -55,6 +55,27 @@ pub enum AgentClusterKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct InstanceId(pub u64);
 
+/// A browsing context group (HTML §7.3.2.3 Groupings of browsing contexts), by the zone's id for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GroupId(u64);
+
+/// HTML §7.2.2.4 Accessing related windows' opener as the zone recorded it: the document that opened the
+/// navigable and that document's origin, serialized as a page reads it (remote_object.c's nav_encode fields).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opener {
+    pub doc: String,
+    pub origin: String,
+}
+
+/// Which navigable a seated document is the document of, as the zone records it.
+#[derive(Clone, Debug)]
+pub enum Navigable {
+    /// A child navigable's (HTML §7.3.1.3), which has no opener.
+    Child,
+    /// A top-level traversable's (HTML §7.3.1.2), with the opener its browsing context was created with.
+    TopLevel(Option<Opener>),
+}
+
 /// A document the zone seated: its record, and the site of its top-level traversable's document, which keys
 /// the cookie partition its requests carry.
 #[derive(Clone, Debug)]
@@ -63,26 +84,29 @@ pub struct Seated {
     pub top_level_site: String,
     /// HTML §7.1.5's creation sandboxing flag set the zone computed for it (notice.rs's sandbox_mask).
     pub sandbox: u16,
+    pub navigable: Navigable,
 }
 
 struct Instance {
+    group: GroupId,
     /// The origin of the instance's first document: an engine instance holds the documents of one origin
     /// (navigable.c's child_in_this_agent).
     origin: Origin,
     documents: Vec<Seated>,
 }
 
-/// One browsing context group's agent clusters and the instances that hold them. The person's top-level
-/// traversable opens the one group this registry models.
+/// The browsing context groups' agent clusters and the instances that hold them: the person's top-level
+/// traversable opens the first group, and a `noopener` auxiliary navigable or an opener policy's swap a new one.
 #[derive(Default)]
 pub struct Registry {
-    /// The group's historical agent cluster key map (HTML §7.3.2.3 Groupings of browsing contexts), from a
-    /// serialized origin to the key it was first given; it only gains entries.
-    historical: BTreeMap<String, AgentClusterKey>,
-    clusters: BTreeMap<AgentClusterKey, InstanceId>,
+    /// Each group's historical agent cluster key map (HTML §7.3.2.3 Groupings of browsing contexts), from a
+    /// serialized origin to the key it was first given in that group; it only gains entries.
+    historical: BTreeMap<(GroupId, String), AgentClusterKey>,
+    clusters: BTreeMap<(GroupId, AgentClusterKey), InstanceId>,
     instances: BTreeMap<InstanceId, Instance>,
     /// The zone's ids for the opaque origins it minted (HTML §7.1.1), each its own cluster.
     opaque_serial: u64,
+    groups: u64,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -101,13 +125,24 @@ impl Registry {
         Registry::default()
     }
 
-    /// HTML §8.1.2.2's obtain a similar-origin window agent, its key steps: the site of `url`'s origin, or the
-    /// origin when `requests_oac` (HTML §7.1.2 Origin-keyed agent clusters) asks for it the first time the group
-    /// sees the origin; the group's historical key for the origin once it has one. The group's cross-origin
-    /// isolation mode is "none": this zone opens no cross-origin isolated group.
-    pub fn agent_cluster_key(&mut self, url: &Url, requests_oac: bool) -> AgentClusterKey {
+    /// HTML §7.3.2.3's create a new browsing context group, the zone's id for it.
+    pub fn new_group(&mut self) -> GroupId {
+        self.groups += 1;
+        GroupId(self.groups)
+    }
+
+    /// HTML §8.1.2.2's obtain a similar-origin window agent, its key steps in `group`: the site of `url`'s
+    /// origin, or the origin when `requests_oac` (HTML §7.1.2 Origin-keyed agent clusters) asks for it the first
+    /// time the group sees the origin; the group's historical key for the origin once it has one. The group's
+    /// cross-origin isolation mode is "none": this zone opens no cross-origin isolated group.
+    pub fn agent_cluster_key(
+        &mut self,
+        group: GroupId,
+        url: &Url,
+        requests_oac: bool,
+    ) -> AgentClusterKey {
         let origin = serialized_origin(&origin_of_url(url));
-        if let Some(k) = self.historical.get(&origin) {
+        if let Some(k) = self.historical.get(&(group, origin.clone())) {
             return k.clone();
         }
         let key = if requests_oac {
@@ -115,7 +150,7 @@ impl Registry {
         } else {
             AgentClusterKey::Site(site_of_url(url))
         };
-        self.historical.insert(origin, key.clone());
+        self.historical.insert((group, origin), key.clone());
         key
     }
 
@@ -128,9 +163,22 @@ impl Registry {
         (o, key)
     }
 
-    /// The instance that holds `cluster`, if one does.
-    pub fn cluster(&self, cluster: &AgentClusterKey) -> Option<InstanceId> {
-        self.clusters.get(cluster).copied()
+    /// The instance that holds `cluster` of `group`, if one does.
+    pub fn cluster(&self, group: GroupId, cluster: &AgentClusterKey) -> Option<InstanceId> {
+        self.clusters.get(&(group, cluster.clone())).copied()
+    }
+
+    /// The group instance `id`'s agent cluster is in; None for an id the registry does not hold.
+    pub fn group(&self, id: InstanceId) -> Option<GroupId> {
+        self.instances.get(&id).map(|i| i.group)
+    }
+
+    /// The instance a document seated under exactly the name `name` is in, if one is.
+    pub fn seated(&self, name: &str) -> Option<InstanceId> {
+        self.instances
+            .iter()
+            .find(|(_, i)| i.documents.iter().any(|d| d.record.name == name))
+            .map(|(id, _)| *id)
     }
 
     /// The instance holding the document `name`: the one a document seated under that name, or under the
@@ -149,21 +197,33 @@ impl Registry {
         }
     }
 
-    /// `id` is the instance that holds `cluster`, a new one the loop spawned for this cluster, whose documents
-    /// are of `origin`.
-    pub fn add_instance(&mut self, id: InstanceId, cluster: AgentClusterKey, origin: Origin) {
+    /// `id` is the instance that holds `cluster` of `group`, a new one the loop spawned for this cluster, whose
+    /// documents are of `origin`.
+    pub fn add_instance(
+        &mut self,
+        id: InstanceId,
+        group: GroupId,
+        cluster: AgentClusterKey,
+        origin: Origin,
+    ) {
         assert!(
             !self.instances.contains_key(&id),
             "instance {id:?} was added to the registry twice"
         );
         assert!(
-            !self.clusters.contains_key(&cluster),
-            "the agent cluster {cluster:?} was given a second instance; one instance holds one cluster"
+            group.0 != 0 && group.0 <= self.groups,
+            "instance {id:?} was added in the group {group:?}, which the registry did not create"
         );
-        self.clusters.insert(cluster, id);
+        let key = (group, cluster);
+        assert!(
+            !self.clusters.contains_key(&key),
+            "the agent cluster {key:?} was given a second instance; one instance holds one cluster"
+        );
+        self.clusters.insert(key, id);
         self.instances.insert(
             id,
             Instance {
+                group,
                 origin,
                 documents: Vec::new(),
             },
@@ -204,6 +264,30 @@ impl Registry {
             n = name_parent(n)?;
         }
     }
+
+    /// The opener the zone's record allows a navigation minting `minted` in instance `id` to carry: the record of
+    /// the nearest top-level document on the walk up from minted's name parent (its navigable's current
+    /// document, or the one that document was minted from). Err is the refusal token: a walk that leaves the
+    /// instance's documents for another's, or ends at none of the zone's.
+    pub fn opener_of(&self, id: InstanceId, minted: &str) -> Result<Option<Opener>, &'static str> {
+        let inst = self
+            .instances
+            .get(&id)
+            .ok_or("blocked-asker:navigable-unprovisioned")?;
+        let mut n = name_parent(minted).ok_or("blocked-asker:document-not-minted")?;
+        loop {
+            match inst.documents.iter().find(|d| d.record.name == n) {
+                Some(Seated {
+                    navigable: Navigable::TopLevel(o),
+                    ..
+                }) => return Ok(o.clone()),
+                Some(_) => {}
+                None if self.seated(n).is_some() => return Err("blocked-asker:opener-elsewhere"),
+                None => {}
+            }
+            n = name_parent(n).ok_or("blocked-asker:opener-unprovisioned")?;
+        }
+    }
 }
 
 /// The document `name` was minted from, or None for a name with no creator component.
@@ -228,24 +312,33 @@ mod tests {
     #[test]
     fn keys_and_askers() {
         let mut r = Registry::new();
+        let g = r.new_group();
         let a = Url::parse("https://www.a.test/x").unwrap();
-        let k = r.agent_cluster_key(&a, false);
+        let k = r.agent_cluster_key(g, &a, false);
         assert_eq!(k, AgentClusterKey::Site("https://a.test".to_owned()));
         // The group's first key for an origin is kept, whatever a later response requests.
-        assert_eq!(r.agent_cluster_key(&a, true), k);
+        assert_eq!(r.agent_cluster_key(g, &a, true), k);
         let b = Url::parse("https://b.a.test/").unwrap();
         assert_eq!(
-            r.agent_cluster_key(&b, true),
+            r.agent_cluster_key(g, &b, true),
             AgentClusterKey::Origin("https://b.a.test".to_owned())
         );
-        r.add_instance(InstanceId(1), k.clone(), origin_of_url(&a));
+        // Another group keeps its own historical map.
+        let h = r.new_group();
+        assert_eq!(
+            r.agent_cluster_key(h, &a, true),
+            AgentClusterKey::Origin("https://www.a.test".to_owned())
+        );
+        r.add_instance(InstanceId(1), g, k.clone(), origin_of_url(&a));
         assert_eq!(r.origin(InstanceId(1)), Some(&origin_of_url(&a)));
+        assert_eq!(r.group(InstanceId(1)), Some(g));
         r.seat(
             InstanceId(1),
             Seated {
                 record: observed_record("d1", "https://www.a.test/x").unwrap(),
                 top_level_site: "https://a.test".to_owned(),
                 sandbox: 0,
+                navigable: Navigable::TopLevel(None),
             },
         );
         assert_eq!(r.asker(InstanceId(1), "d1").unwrap().record.name, "d1");
@@ -260,11 +353,78 @@ mod tests {
         // Another instance's documents answer nothing for this one.
         assert!(r.asker(InstanceId(2), "d1").is_none());
         assert_eq!(r.holder("d1.3-0123456789abcdef"), Some(InstanceId(1)));
+        assert_eq!(r.seated("d1.3-0123456789abcdef"), None);
+        assert_eq!(r.seated("d1"), Some(InstanceId(1)));
         assert_eq!(r.holder("d2"), None);
-        assert_eq!(r.cluster(&k), Some(InstanceId(1)));
+        assert_eq!(r.cluster(g, &k), Some(InstanceId(1)));
+        assert_eq!(r.cluster(h, &k), None);
         let (o1, k1) = r.opaque_origin();
         let (o2, k2) = r.opaque_origin();
         assert!(o1 != o2 && k1 != k2);
+    }
+
+    #[test]
+    fn openers() {
+        let mut r = Registry::new();
+        let g = r.new_group();
+        let a = Url::parse("https://a.test/").unwrap();
+        let k = r.agent_cluster_key(g, &a, true);
+        r.add_instance(InstanceId(1), g, k, origin_of_url(&a));
+        let seat = |r: &mut Registry, id, name: &str, navigable| {
+            r.seat(
+                id,
+                Seated {
+                    record: observed_record(name, "https://a.test/").unwrap(),
+                    top_level_site: "https://a.test".to_owned(),
+                    sandbox: 0,
+                    navigable,
+                },
+            )
+        };
+        seat(&mut r, InstanceId(1), "d1", Navigable::TopLevel(None));
+        let opener = Opener {
+            doc: "d1".to_owned(),
+            origin: "https://a.test".to_owned(),
+        };
+        let popup = "d1.1-0123456789abcdef";
+        seat(
+            &mut r,
+            InstanceId(1),
+            popup,
+            Navigable::TopLevel(Some(opener.clone())),
+        );
+        let frame = "d1.2-0123456789abcdef";
+        seat(&mut r, InstanceId(1), frame, Navigable::Child);
+        // A navigation of the popup mints from the popup's document, whose record names its opener; one of a
+        // document minted from it walks up to the popup.
+        let nav = format!("{popup}.1-0123456789abcdef");
+        assert_eq!(r.opener_of(InstanceId(1), &nav), Ok(Some(opener.clone())));
+        let deeper = format!("{nav}.4-0123456789abcdef");
+        assert_eq!(r.opener_of(InstanceId(1), &deeper), Ok(Some(opener)));
+        // The root's own navigation carries the root's (none); a child's record is walked past.
+        assert_eq!(
+            r.opener_of(InstanceId(1), "d1.9-0123456789abcdef"),
+            Ok(None)
+        );
+        assert_eq!(
+            r.opener_of(InstanceId(1), &format!("{frame}.1-0123456789abcdef")),
+            Ok(None)
+        );
+        assert_eq!(
+            r.opener_of(InstanceId(1), "d1"),
+            Err("blocked-asker:document-not-minted")
+        );
+        assert_eq!(
+            r.opener_of(InstanceId(1), "x.1-0123456789abcdef"),
+            Err("blocked-asker:opener-unprovisioned")
+        );
+        let b = Url::parse("https://b.test/").unwrap();
+        let kb = r.agent_cluster_key(g, &b, true);
+        r.add_instance(InstanceId(2), g, kb, origin_of_url(&b));
+        assert_eq!(
+            r.opener_of(InstanceId(2), &nav),
+            Err("blocked-asker:opener-elsewhere")
+        );
     }
 
     #[test]

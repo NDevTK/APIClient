@@ -14,7 +14,7 @@ use fetch_metadata::Mode;
 use url::Url;
 
 use apiclient_engine::process::{EngineFailure, EngineProcess};
-use apiclient_net::NetProcess;
+use apiclient_net::{Header, NetProcess};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach};
 use apiclient_zone::pending::{PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -130,6 +130,8 @@ pub struct HeldResponse {
     pub url: String,
     /// The reply record's JSON (fetch.rs's record_json).
     pub record: String,
+    /// The response's header list, which a provisioning record seats the document with.
+    pub headers: Vec<Header>,
     pub body: Vec<u8>,
     pub how: &'static str,
 }
@@ -423,6 +425,7 @@ pub fn answered(
             .clone(),
         record: response.record_json(),
         how: response.how,
+        headers: response.headers,
         body: response.body,
     };
     // HTML §7.4.5 determines the Document's origin over the response URL. A response of another origin never
@@ -578,6 +581,7 @@ mod tests {
             address: "https://a.test/".to_owned(),
             url: "https://b.test/".to_owned(),
             record: "{}".to_owned(),
+            headers: Vec::new(),
             body: Vec::new(),
             how: "unknown",
         };

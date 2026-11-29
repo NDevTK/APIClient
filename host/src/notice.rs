@@ -1,41 +1,48 @@
-//! The engine's one-way notices (qjs_host_notices), judged. A provisioning notice (`navigable.navigate`,
-//! `navigable.swap`: core/frame/navigable_notice.h's provision record) asks the zone to load a document for
-//! another navigable; the zone asks the egress decision of that load as it asks it of every act, and a refusal
-//! is the whole answer: the notice owes the engine nothing, so the refusal is recorded (`@DECLINED`) and nothing
-//! is provisioned.
-//!
-//! A `navigable.create` (a child navigable whose document another agent cluster hosts), a `windowproxy.post`
-//! (HTML §9.3.3 Posting messages across instances) and a `world.gone` are read here and handed to the session
-//! (session.rs), which provisions, routes or broadcasts them.
-//!
-//! Named residual. Not covered: a top-level load the decision admits into another cluster (`navigable.navigate`,
-//! `navigable.swap`, with or without a held response), an auxiliary navigable (`navigable.open`, a create with no
-//! parent) and the performing instance's `remoteop.*` notices. Next diff: the provisioning of a top-level
-//! document in its cluster's instance (trusted.mjs's navigable.navigate arm). Their absence shows as this file's
-//! dfail! sites in a run's record.
+//! The engine's one-way notices (qjs_host_notices), read as untrusted input and handed to the session
+//! (session.rs) as what they ask: a `navigable.create` (a navigable whose document another agent cluster
+//! hosts), a `navigable.open` (an auxiliary navigable the instance holds), a `navigable.navigate` or
+//! `navigable.swap` (core/frame/navigable_notice.h's provision record: a top-level document of another agent
+//! cluster), a `windowproxy.post` (HTML §9.3.3 Posting messages across instances), a `world.gone` and the
+//! performing instance's `remoteop.*`. A load any of them needs is the zone's fetch, which asks the egress
+//! decision as every act does.
 
-use apiclient_zone::egress_policy::{
-    Actor, Admission, Body, Bytes, Driven, Facts, Pinned, Reach, signal_name, signal_value_name,
-};
+use apiclient_zone::egress_policy::{Driven, Pinned, Reach};
 
 use apiclient_engine::process::EngineFailure;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use crate::fetch::ZoneFetch;
 use crate::registry::{InstanceId, Registry, name_parent};
 use crate::requests::Held;
 
-/// navigable_notice.h's provision record: the split length and the fields this reads.
+/// navigable_notice.h's provision record: the split length, and each field's position in it.
 const PROVISION_PARTS: usize = 14;
-const P_DOCUMENT: usize = 1;
-const P_ADDRESS: usize = 2;
-const P_PROVENANCE: usize = 4;
-const P_DRIVEN: usize = 5;
-const P_PINNED: usize = 6;
-const P_ISSUER: usize = 7;
-const P_HELD: usize = 9;
-const P_METHOD: usize = 11;
+mod p {
+    pub const DOCUMENT: usize = 1;
+    pub const ADDRESS: usize = 2;
+    pub const PROVENANCE: usize = 4;
+    pub const DRIVEN: usize = 5;
+    pub const PINNED: usize = 6;
+    pub const ISSUER: usize = 7;
+    pub const OPENER: usize = 8;
+    pub const HELD: usize = 9;
+    pub const CLOCK: usize = 10;
+    pub const METHOD: usize = 11;
+    pub const CONTENT_TYPE: usize = 12;
+    pub const BODY: usize = 13;
+}
+
+/// navigable_notice.h's open record: the split length, and each field's position in it.
+const OPEN_PARTS: usize = 8;
+mod o {
+    pub const CHILD: usize = 1;
+    pub const CREATOR: usize = 2;
+    pub const OPENER: usize = 3;
+    pub const SANDBOX_FLAGS: usize = 4;
+    pub const PROVENANCE: usize = 5;
+    pub const DRIVEN: usize = 6;
+    pub const PINNED: usize = 7;
+}
 
 /// navigable_notice.h's create record: the split length, and each field's position in it.
 const CREATE_PARTS: usize = 28;
@@ -132,6 +139,8 @@ pub struct Create {
     pub container_policy: String,
     pub ancestor_origins: String,
     pub frame_owner: String,
+    /// `creator` or `new`: the browsing context group the engine creates the navigable in.
+    pub group: String,
     /// The engine's statement of the child's creation sandboxing flag set, as a mask.
     pub sandbox: u16,
     pub provenance: Reach,
@@ -143,10 +152,48 @@ pub struct Create {
     pub post: Option<(String, Vec<u8>)>,
 }
 
+/// A `navigable.open` notice: an auxiliary navigable the creating document's agent created and holds (HTML
+/// §7.3.1.7 Navigable target names' rules for choosing a navigable), with the engine's statements about it.
+pub struct Open {
+    pub child: String,
+    pub creator: String,
+    /// The engine's claim of the opener, a navigable identity or `N`.
+    pub opener: String,
+    pub sandbox: u16,
+    pub provenance: Reach,
+    pub driven: Driven,
+    pub pinned: Pinned,
+}
+
+/// A `navigable.navigate` or `navigable.swap` notice: a top-level traversable's load whose document another
+/// agent cluster hosts (`swap` false), or which HTML §7.1.3.2 Browsing context group switches due to opener
+/// policy builds in a new browsing context group (`swap` true).
+pub struct Provision {
+    pub swap: bool,
+    pub document: String,
+    pub address: String,
+    pub provenance: Reach,
+    pub driven: Driven,
+    pub pinned: Pinned,
+    /// HTML §7.4.2.2 Beginning navigation's sourceDocument, by its world name.
+    pub issuer: String,
+    /// The engine's claim of the opener, a navigable identity or `N`.
+    pub opener: String,
+    /// The token of the response the zone holds for this load, or None when the zone is to load `address`.
+    pub held: Option<String>,
+    /// The issuing flow's reply clock (solver/engine.h's engine_notice_clock).
+    pub clock: u64,
+    /// HTML §7.4.5 step 6 for a load the zone makes: None for a GET, else the POST resource's request
+    /// content-type and body.
+    pub post: Option<(String, Vec<u8>)>,
+}
+
 /// What a notice asks of the session beyond this instance.
 pub enum Effect {
     None,
     Create(Box<Create>),
+    Open(Box<Open>),
+    Provision(Box<Provision>),
     /// `windowproxy.post`: the routed record (the notice up to its clock), the target document, the sending
     /// timeline's marks, the sending document named by the record's world, and the posting flow's clock.
     Post {
@@ -215,6 +262,19 @@ pub fn marks_ok(w: &str) -> bool {
         && matches!(m[2], "pinned" | "unpinned")
 }
 
+/// HTML §7.4.5 step 6's request of a record's method, content-type and body fields: None for a GET, the POST
+/// resource otherwise; Err names what is wrong.
+fn post_of(method: &str, ctype: &str, body: &str) -> Result<Option<(String, Vec<u8>)>, String> {
+    match (method, ctype, body) {
+        ("GET", "", "-") => Ok(None),
+        ("POST", ctype, body) if !ctype.is_empty() && body != "-" => STANDARD
+            .decode(body)
+            .map(|b| Some((ctype.to_owned(), b)))
+            .map_err(|e| format!("a POST body that is not base64 ({e})")),
+        _ => Err("a method and body that are no §7.4.5 step 6 request".to_owned()),
+    }
+}
+
 fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
     let bad =
         |what: &str| EngineFailure(format!("a navigable.create notice states {what}: {line:?}"));
@@ -229,13 +289,7 @@ fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
             .decode(f[i])
             .map_err(|e| bad(&format!("a {what} that is not base64 ({e})")))
     };
-    let post = match (f[c::METHOD], f[c::CONTENT_TYPE], f[c::BODY]) {
-        ("GET", "", "-") => None,
-        ("POST", ctype, body) if !ctype.is_empty() && body != "-" => {
-            Some((ctype.to_owned(), b64(c::BODY, "POST body")?))
-        }
-        _ => return Err(bad("a method and body that are no §7.4.5 step 6 request")),
-    };
+    let post = post_of(f[c::METHOD], f[c::CONTENT_TYPE], f[c::BODY]).map_err(|e| bad(&e))?;
     if f[c::CHILD].is_empty() || f[c::CREATOR].is_empty() || f[c::ADDRESS].is_empty() {
         return Err(bad("an empty child, creator or address"));
     }
@@ -264,6 +318,7 @@ fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
         container_policy: f[c::CONTAINER_POLICY].to_owned(),
         ancestor_origins: f[c::ANCESTOR_ORIGINS].to_owned(),
         frame_owner: f[c::FRAME_OWNER].to_owned(),
+        group: f[c::GROUP].to_owned(),
         sandbox: sandbox_mask(f[c::SANDBOX_FLAGS])
             .ok_or_else(|| bad("a creation sandboxing flag set outside §7.1.5's flags"))?,
         provenance: reach_of(f[c::PROVENANCE]).ok_or_else(|| bad("an unknown provenance"))?,
@@ -272,6 +327,99 @@ fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
         clock: clock_of(f[c::CLOCK]).ok_or_else(|| bad("a clock that is not a count"))?,
         post,
     })
+}
+
+fn parse_open(f: &[&str], line: &str) -> Result<Open, EngineFailure> {
+    let bad =
+        |what: &str| EngineFailure(format!("a navigable.open notice states {what}: {line:?}"));
+    if f.len() != OPEN_PARTS {
+        return Err(bad(&format!(
+            "{} fields where the record has {OPEN_PARTS}",
+            f.len()
+        )));
+    }
+    if f[o::CHILD].is_empty() || f[o::CREATOR].is_empty() || f[o::OPENER].is_empty() {
+        return Err(bad("an empty child, creator or opener"));
+    }
+    Ok(Open {
+        child: f[o::CHILD].to_owned(),
+        creator: f[o::CREATOR].to_owned(),
+        opener: f[o::OPENER].to_owned(),
+        sandbox: sandbox_mask(f[o::SANDBOX_FLAGS])
+            .ok_or_else(|| bad("a creation sandboxing flag set outside §7.1.5's flags"))?,
+        provenance: reach_of(f[o::PROVENANCE]).ok_or_else(|| bad("an unknown provenance"))?,
+        driven: driven_of(f[o::DRIVEN]).ok_or_else(|| bad("an unknown drive mark"))?,
+        pinned: pinned_of(f[o::PINNED]).ok_or_else(|| bad("an unknown witness mark"))?,
+    })
+}
+
+fn parse_provision(f: &[&str], line: &str) -> Result<Provision, EngineFailure> {
+    let bad = |what: &str| EngineFailure(format!("a {} notice states {what}: {line:?}", f[0]));
+    if f.len() != PROVISION_PARTS {
+        return Err(bad(&format!(
+            "{} fields where the record has {PROVISION_PARTS}",
+            f.len()
+        )));
+    }
+    if [p::DOCUMENT, p::ADDRESS, p::ISSUER, p::OPENER, p::HELD]
+        .iter()
+        .any(|&i| f[i].is_empty())
+    {
+        return Err(bad(
+            "an empty document, address, issuer, opener or held token",
+        ));
+    }
+    // A held response's load is the zone's own record, so its record restates no request.
+    let (held, post) = match f[p::HELD] {
+        "-" => (
+            None,
+            post_of(f[p::METHOD], f[p::CONTENT_TYPE], f[p::BODY]).map_err(|e| bad(&e))?,
+        ),
+        token => {
+            if (f[p::METHOD], f[p::CONTENT_TYPE], f[p::BODY]) != ("-", "", "-") {
+                return Err(bad("a request beside a held response"));
+            }
+            (Some(token.to_owned()), None)
+        }
+    };
+    Ok(Provision {
+        swap: f[0] == "navigable.swap",
+        document: f[p::DOCUMENT].to_owned(),
+        address: f[p::ADDRESS].to_owned(),
+        provenance: reach_of(f[p::PROVENANCE]).ok_or_else(|| bad("an unknown provenance"))?,
+        driven: driven_of(f[p::DRIVEN]).ok_or_else(|| bad("an unknown drive mark"))?,
+        pinned: pinned_of(f[p::PINNED]).ok_or_else(|| bad("an unknown witness mark"))?,
+        issuer: f[p::ISSUER].to_owned(),
+        opener: f[p::OPENER].to_owned(),
+        held,
+        clock: clock_of(f[p::CLOCK]).ok_or_else(|| bad("a clock that is not a count"))?,
+        post,
+    })
+}
+
+/// A navigable identity (core/frame/remote_object.c's nav_encode: `W`, then each field base64 and terminated
+/// by `.`, the document's world name first and its origin second) read as the document and origin it names;
+/// None for remote_object.h's `N`. Err for a token outside that grammar.
+pub fn navigable_identity(token: &str) -> Result<Option<(String, String)>, String> {
+    if token == "N" {
+        return Ok(None);
+    }
+    let parts: Vec<&str> = token.strip_prefix('W').unwrap_or("").split('.').collect();
+    let field = |b: &str| {
+        STANDARD
+            .decode(b)
+            .ok()
+            .and_then(|v| String::from_utf8(v).ok())
+            .ok_or_else(|| {
+                format!("the navigable identity {token:?} holds a field that is not base64 UTF-8")
+            })
+    };
+    if !token.starts_with('W') || parts.len() < 3 || parts.last() != Some(&"") {
+        return Err(format!(
+            "the navigable identity {token:?} is not nav_encode's `W` and '.'-terminated fields"
+        ));
+    }
+    Ok(Some((field(parts[0])?, field(parts[1])?)))
 }
 
 /// The document a world vector's head names (world.c's world_serialize begins `<doc>:<session>:<serial>`), as
@@ -294,7 +442,6 @@ pub fn declined(notice: &str, token: &str) {
 /// One notice line of instance `at`, judged, and what it asks of the session; an Err is a notice outside the
 /// engine's grammar.
 pub fn judge(
-    zone: &ZoneFetch,
     reg: &Registry,
     held: &mut Held,
     at: InstanceId,
@@ -402,107 +549,96 @@ pub fn judge(
             Effect::RemoteRetracted(f[1].to_owned())
         });
     }
-    if verb != "navigable.navigate" && verb != "navigable.swap" {
-        apiclient_check::dfail!(&format!(
-            "the engine posted a `{verb}` notice, which this host does not route; build its arm (an auxiliary \
-             navigable's opener record)"
-        ));
-        return Ok(Effect::None);
+    if verb == "navigable.open" {
+        return Ok(Effect::Open(Box::new(parse_open(&f, line)?)));
     }
-    if f.len() != PROVISION_PARTS {
-        return Err(EngineFailure(format!(
-            "a {verb} notice carries {} fields where the record has {PROVISION_PARTS}: {line:?}",
-            f.len()
-        )));
+    if verb == "navigable.navigate" || verb == "navigable.swap" {
+        return Ok(Effect::Provision(Box::new(parse_provision(&f, line)?)));
     }
-    let what = format!("{verb} {} {}", f[P_DOCUMENT], f[P_ADDRESS]);
-    let Some(issuer) = reg.asker(at, f[P_ISSUER]).map(|s| &s.record) else {
-        declined(&what, "blocked-asker:issuer-unprovisioned");
-        return Ok(Effect::None);
-    };
-    // A held token names a response the zone fetched for this instance's own §7.4.5 load and judged then
-    // (requests.rs), so the record's load is that response and its decision is not asked again.
-    if f[P_HELD] != "-" {
-        let Some(response) = held.take(at, f[P_HELD], f[P_ADDRESS]) else {
-            declined(&what, "blocked-asker:held-response-unknown");
-            return Ok(Effect::None);
-        };
-        apiclient_check::dfail!(&format!(
-            "the zone holds the response {} for {what}, whose document belongs to another instance; build the \
-             provisioning that seats it in its agent cluster's instance",
-            response.url
-        ));
-        return Ok(Effect::None);
-    }
-    let provenance = match f[P_PROVENANCE] {
-        "observed" => Reach::Observed,
-        "derived" => Reach::Derived,
-        "forced" => Reach::Forced,
-        v => {
-            return Err(EngineFailure(format!(
-                "a {verb} notice states the provenance `{v}`"
-            )));
-        }
-    };
-    let driven = match f[P_DRIVEN] {
-        "driven" => Driven::Driven,
-        "undriven" => Driven::Undriven,
-        v => {
-            return Err(EngineFailure(format!(
-                "a {verb} notice states the drive mark `{v}`"
-            )));
-        }
-    };
-    let pinned = match f[P_PINNED] {
-        "pinned" => Pinned::Pinned,
-        "unpinned" => Pinned::Unpinned,
-        v => {
-            return Err(EngineFailure(format!(
-                "a {verb} notice states the witness mark `{v}`"
-            )));
-        }
-    };
-    let method = f[P_METHOD];
-    // HTML §7.4.5's document request: credentials mode `include`, a body only for a POST resource.
-    let decision = zone.policy.decide(&Facts {
-        url: f[P_ADDRESS],
-        destination: "document",
-        provenance,
-        doc: issuer.record,
-        pinned,
-        actor: Actor::Page,
-        driven,
-        address: Bytes::Unstated,
-        body: if method == "POST" {
-            Body::Concrete
-        } else {
-            Body::None
-        },
-        method: if method == "-" { "GET" } else { method },
-        credentialed: true,
-        headers: None,
-    });
-    match decision {
-        Err(e) => declined(
-            &what,
-            &format!("the zone's URL parser refuses the address: {e}"),
-        ),
-        Ok(d) => match d.admitted {
-            Admission::Refused(s) => declined(
-                &what,
-                &format!(
-                    "blocked-signal:{}={}",
-                    signal_name(s),
-                    signal_value_name(s, d.vector[s as usize])
-                ),
-            ),
-            Admission::Default(..) | Admission::Widened(_) => {
-                apiclient_check::dfail!(&format!(
-                    "the zone admits {what}, whose document belongs to another agent cluster; build the instance \
-                     registry that provisions it"
-                ));
-            }
-        },
-    }
+    apiclient_check::dfail!(&format!(
+        "the engine posted a `{verb}` notice, which this host does not route; build its arm"
+    ));
     Ok(Effect::None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(fields: &[&str]) -> String {
+        fields.join("\t")
+    }
+
+    #[test]
+    fn open_record() {
+        let l = line(&[
+            "navigable.open",
+            "d1.1-0123456789abcdef",
+            "d1",
+            "N",
+            "none",
+            "observed",
+            "undriven",
+            "unpinned",
+        ]);
+        let f: Vec<&str> = l.split('\t').collect();
+        let o = parse_open(&f, &l).unwrap_or_else(|e| panic!("{}", e.0));
+        assert_eq!(o.child, "d1.1-0123456789abcdef");
+        assert_eq!(
+            (o.creator.as_str(), o.opener.as_str(), o.sandbox),
+            ("d1", "N", 0)
+        );
+        assert!(parse_open(&f[..7], &l).is_err());
+    }
+
+    #[test]
+    fn provision_record() {
+        let mut fields = vec![
+            "navigable.navigate",
+            "d1.1-0123456789abcdef",
+            "https://b.test/",
+            "https://b.test",
+            "observed",
+            "undriven",
+            "unpinned",
+            "d1",
+            "N",
+            "-",
+            "7",
+            "POST",
+            "text/plain",
+            "aGk=",
+        ];
+        let l = line(&fields);
+        let f: Vec<&str> = l.split('\t').collect();
+        let p = parse_provision(&f, &l).unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(!p.swap && p.held.is_none() && p.clock == 7);
+        assert_eq!(p.post, Some(("text/plain".to_owned(), b"hi".to_vec())));
+        // A held response's record restates no request.
+        fields[9] = "h3";
+        let l = line(&fields);
+        let f: Vec<&str> = l.split('\t').collect();
+        assert!(parse_provision(&f, &l).is_err());
+        fields[0] = "navigable.swap";
+        fields[11] = "-";
+        fields[12] = "";
+        fields[13] = "-";
+        let l = line(&fields);
+        let f: Vec<&str> = l.split('\t').collect();
+        let p = parse_provision(&f, &l).unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(p.swap && p.held.as_deref() == Some("h3") && p.post.is_none());
+    }
+
+    #[test]
+    fn identities() {
+        assert_eq!(navigable_identity("N"), Ok(None));
+        // `W`, then base64 of `d1`, of `https://a.test` and of an empty name, each '.'-terminated.
+        assert_eq!(
+            navigable_identity("WZDE=.aHR0cHM6Ly9hLnRlc3Q=.."),
+            Ok(Some(("d1".to_owned(), "https://a.test".to_owned())))
+        );
+        assert!(navigable_identity("WZDE=.aHR0cHM6Ly9hLnRlc3Q=").is_err());
+        assert!(navigable_identity("d1").is_err());
+        assert!(navigable_identity("W!!.aHR0cHM6Ly9hLnRlc3Q=..").is_err());
+    }
 }
