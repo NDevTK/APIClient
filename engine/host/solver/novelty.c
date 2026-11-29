@@ -44,7 +44,8 @@ static long g_paid[NOVELTY_KIND_N], g_unpaid[NOVELTY_KIND_N];
    the pick ledger differences across a member's tenure (novelty.h's NoveltyCreditLife). Never reset, so a
    difference never spans a session's reset. */
 static NoveltyCreditLife g_life[NOVELTY_KIND_N];
-/* Every drive this instance filed, with the product's count it read and its completed units at the seed. */
+/* Every drive this instance explored, with the count it read at its seed and its completed units at its first
+   dispatch. */
 typedef struct { NoveltyId id; unsigned seen; int64_t visits; } NoveltyDrive;
 PAGED_DEFINE(NoveltyDrives, NoveltyDrive)   /* in pages, as the set is */
 static NoveltyDrives g_drives = { PAGED_INIT(NoveltyDrive, reclaim_calloc) };
@@ -174,11 +175,19 @@ int novelty_kind_is_counted(NoveltyKind kind) {
     return novelty_kind_counted[kind];
 }
 
-unsigned novelty_drive_note(NoveltyId id, int64_t visits) {
+unsigned novelty_drive_seen(NoveltyId id) {
+    const NoveltySlot *s = g_cap ? slot_find(id) : NULL;
+
+    /* The product's drives (handed less this instance's own) and this instance's are disjoint, so their sum counts
+       each drive once. */
+    if (s == NULL || !s->flags) return 0;
+    DCHECK(s->kind == NOVELTY_DRIVE, "a drive's identity was filed under another emission kind");
+    return s->known_n + s->own_n;
+}
+
+void novelty_drive_explored(NoveltyId id, unsigned seen, int64_t visits) {
     NoveltySlot *s = slot_claim(id, NOVELTY_DRIVE);
-    /* Read before this drive is counted: the product's drives (handed less this instance's own) and this
-       instance's earlier ones are disjoint, so their sum counts each drive once. */
-    unsigned seen = s->known_n + s->own_n;
+
     if (!(s->flags & SLOT_OWN)) {
         s->flags |= SLOT_OWN;
         g_own_n++;
@@ -188,7 +197,6 @@ unsigned novelty_drive_note(NoveltyId id, int64_t visits) {
     CHECK(NoveltyDrives_grow(&g_drives, (size_t)g_drives_n + 1), "novelty: OOM recording a drive");
     *DRIVE_AT(g_drives_n++) = (NoveltyDrive){ id, seen, visits };
     if (seen) g_drives_lowered++;
-    return seen;
 }
 double novelty_landed_value(void) { return g_landed; }
 

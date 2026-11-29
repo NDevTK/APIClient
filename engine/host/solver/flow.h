@@ -565,8 +565,8 @@ typedef struct Flow {
        (engine_orphan_held_prune). Owned. */
     JSValue orphan_held;
     /* How many drives of this body's identity (solver/novelty.h's NOVELTY_DRIVE: quickjs's content locator)
-       were known when this drive was seeded: the product's, from every other document and session of this
-       cluster, and this instance's own earlier drives of it, a second compile of the same bytes included. A
+       were explored when this drive was seeded: the product's, from every other document and session of this
+       cluster, and this instance's own dispatched drives of it, a second compile of the same bytes included. A
        term of the optimism denominator, `1/(1 + pulls + orphan_seen + ...)`, and part of the standing class's
        identity, so members of one class read one denominator: explored code is lowered and never removed. Written
        once, at the seed (flow_set_orphan_seen), before the drive is dispatched, and copied by a fork; 0 for every

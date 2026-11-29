@@ -74,15 +74,16 @@ int novelty_kind_is_counted(NoveltyKind kind);
    thread) is counted paid in the census and is not in this sum. */
 double novelty_landed_value(void);
 
-/* Files a drive of uncalled code under `id` (NOVELTY_DRIVE) and answers how many drives of it were known before
-   this one: the product's, which the zone hands this instance less its own (novelty_learn's text), plus this
-   instance's earlier drives of it. That is the count the drive's optimism term reads (solver/flow.h's
-   `orphan_seen`). One
-   identity may be filed more than once: it names a script's content and a position, and each compile of the
-   same bytes (a chunk each flow fetches and runs) makes a body of its own that the take hands over separately.
-   The set's count column carries how many. `visits` is the drive's completed-unit count at its seed, kept for
-   the census beside the count. */
-unsigned novelty_drive_note(NoveltyId id, int64_t visits);
+/* How many drives of uncalled code under `id` (NOVELTY_DRIVE) were explored before a drive seeded now: the
+   product's, which the zone hands this instance less its own (novelty_learn's text), plus this instance's
+   explored ones. That is the count the drive's optimism term reads (solver/flow.h's `orphan_seen`). A read; a
+   drive minted and never dispatched explored nothing and is not counted. */
+unsigned novelty_drive_seen(NoveltyId id);
+/* Files a drive under `id` at its first dispatch, the start of its exploration, with the count `seen` it read at
+   its seed and its completed units `visits` there, for the census. One identity may be filed more than once: it
+   names a script's content and a position, and each compile of the same bytes (a chunk each flow fetches and
+   runs) makes a body of its own. The set's count column carries how many. */
+void novelty_drive_explored(NoveltyId id, unsigned seen, int64_t visits);
 
 /* The zone's known identities, as serialized typed text: the line NOVELTY_SPELLING, then one line per identity,
    `<kind token> <32 lowercase hex digits>`, and for a counted kind ` <count>` after it, newline-terminated; a

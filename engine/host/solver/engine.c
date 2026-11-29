@@ -9198,6 +9198,15 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
     return engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
 }
 
+/* The product's name of a drive of the body whose locator is `hash` (solver/novelty.h's NOVELTY_DRIVE). */
+static NoveltyId engine_drive_identity(uint64_t hash) {
+    char loc[17];
+    const char *fields[1] = { loc };
+
+    snprintf(loc, sizeof loc, "%016llx", (unsigned long long)hash);
+    return novelty_id(NOVELTY_DRIVE, fields, 1);
+}
+
 /* Mints the drive of `fn` (body locator `hash`, `argc` formals) beside the frameless running flow `f`: a frameless
    sibling whose first dispatch builds the call (engine_drive_dispatch), so an arm no pick reaches holds what a
    fork holds and no call, recorded as the arrival `why` keyed by `hash`, its chain the drives `f` has called
@@ -9250,13 +9259,8 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
        so one bundle at two addresses is one key. The count lowers this drive's optimism and never removes it.
        Written after the assembly's rank-neutral equality, because the drive is an arrival at the discoverer's
        coordinate and not a branch of its work. */
-    {
-        char loc[17];
-        const char *fields[1] = { loc };
-        snprintf(loc, sizeof loc, "%016llx", (unsigned long long)hash);
-        flow_stand_at(sib, FLOW_SITE_DRIVE, hash, sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
-        flow_set_orphan_seen(sib, (int64_t)novelty_drive_note(novelty_id(NOVELTY_DRIVE, fields, 1), sib->visits));
-    }
+    flow_stand_at(sib, FLOW_SITE_DRIVE, hash, sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
+    flow_set_orphan_seen(sib, (int64_t)novelty_drive_seen(engine_drive_identity(hash)));
     /* Where it enters the queue, asserted at the one entry that manufactures its own work: a drive entering at
        virtual time zero would carry the full optimism bonus ahead of the backlog, and a bundle has thousands of
        uncalled functions. It is assembled as a sibling, so flow_fork_inherit hands it the discovering flow's
@@ -9280,6 +9284,8 @@ static void engine_drive_dispatch(JSContext *ctx, Flow *f) {
            "the member its mint pushed — nothing runs a minted drive before this dispatch");
     DCHECK(flow_frame(f) == NULL, "a minted drive holds a frame before its first dispatch built its call");
     f->dispatch_due = 0;
+    /* The drive's exploration starts here, so here it is counted against the next drive of its body. */
+    novelty_drive_explored(engine_drive_identity(f->orphan_hash), (unsigned)f->orphan_seen, f->visits);
     act = f->orphan_acts[f->orphan_chain_n - 1];
     flow_install_base(f, ctx, engine_orphan_call(ctx, f->fn, f->orphan_argc, f->orphan_hash, f->call_pos, act));
     if (act_is_typing(act)) engine_orphan_type(ctx, f->fn, f->orphan_hash, f->call_pos);
