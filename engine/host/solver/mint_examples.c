@@ -129,7 +129,7 @@ static void spell_put(char spell[16], const char *s, size_t n) {
     spell[i] = '\0';
 }
 
-/* The digest of a primitive example, so two examples digest alike exactly when §7.2.11 SameValue ( x, y ) holds
+/* The digest of a primitive example, so two examples digest alike exactly when §7.2.9 SameValue ( x, y ) holds
    (up to a 64-bit collision): a type tag, then a Number's bits with every NaN one NaN and the two zeroes two,
    or a String's or a BigInt's §7.1.19 ToString ( arg ) bytes. Answers 0 for an example that is no primitive. */
 static int example_digest(JSContext *ctx, JSValueConst v, uint64_t *out, char spell[16]) {
@@ -173,8 +173,9 @@ static int example_digest(JSContext *ctx, JSValueConst v, uint64_t *out, char sp
     return 1;
 }
 
-/* The assert's own frame, so a debugger can stop on every disagreement and the census read them all. */
-__attribute__((noinline)) static void mint_examples_disagree(const char *ident, const char *was, const char *now,
+/* The assert's own frame, so a debugger can stop on every disagreement and return from it to read the next. It
+   is kept from the optimizer (optnone) so its caller is not compiled as if it never returned. */
+__attribute__((noinline, optnone)) static void mint_examples_disagree(const char *ident, const char *was, const char *now,
                                                             const char *file, int line) {
     DFAILF("%s:%d minted the identity %s with the example `%s`, and this path minted it before with `%s` — one "
            "identity names two values, so a branch over the second is decided by the first's answer. Build: the "

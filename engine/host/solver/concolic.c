@@ -11227,8 +11227,9 @@ void concolic_free(JSContext *ctx)
     }
     free(g_keynames);      g_keynames = NULL;      g_keynames_n = g_keynames_cap = 0;
     free(g_keynames_hash); g_keynames_hash = NULL; g_keynames_hash_cap = 0;
-    /* The running flow's three latches, which no flow holds once the agent ends. */
+    /* The running flow's three latches and its mint examples, which no flow holds once the agent ends. */
     g_ex_contra_any = g_pin_any = g_type_facet_any = 0;
+    mint_examples_clear();
     /* The value class is deliberately not given back here, and that is asserted (core/dom/document.c says the
        same of its realm-mark hook). Every live Concolic outlives this call: JS_FreeRuntime's finalizer reaches
        each record through this id, and the collection before it marks each example through it. A cleared id

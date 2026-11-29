@@ -17,9 +17,12 @@
 
 typedef struct MintExamples MintExamples;
 
-/* The running path minted `ident` with `example` (borrowed). An example that is no primitive (undefined, an
-   Object, a Symbol) names no value by itself and is not recorded. Asserts the path's earlier mint of `ident`, if
-   any, held the same value by §7.2.11 SameValue ( x, y ). `file`/`line` are the mint's. */
+/* The running path minted `ident` with `example` (borrowed). Asserts the path's earlier mint of `ident`, if any,
+   held the same value by §7.2.9 SameValue ( x, y ). `file`/`line` are the mint's.
+   Named residual. Not covered: an Object or Symbol example (recorded nowhere), and a flow the cold tier rebuilt
+   from its cross-session form (its record starts empty). Next diff builds: an Object example digested by its
+   creation name. How its absence shows: decide.c's refinement DFAIL over a value derived from an Object example
+   or on a cold-resumed flow, with no mint-example assert before it. */
 void mint_examples_note(JSContext *ctx, const char *ident, JSValueConst example, const char *file, int line);
 /* The running path's record, as a new reference a fork or a park holds (NULL for an empty record). */
 MintExamples *mint_examples_take(void);
