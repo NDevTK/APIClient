@@ -421,6 +421,15 @@ typedef struct JSTrampStepDef {
        (§22.1.3.9 String.prototype.indexOf), JS_SEARCH_RESULT_LAST for the last at or before it (§22.1.3.11
        String.prototype.lastIndexOf); 0 for any other. Read through JS_FunctionSearchResult. */
     unsigned char search_result;
+    /* Where the algorithm's result is a range of ToString(this value) its two arguments state: JS_PIECE_RANGE_SLICE
+       (§22.1.3.22 String.prototype.slice steps 4-8) or JS_PIECE_RANGE_SUBSTRING (§22.1.3.25
+       String.prototype.substring steps 4-10); 0 for any other. Read through JS_FunctionPieceRange. */
+    unsigned char piece_range;
+    /* Where the algorithm's result is whether ToString(argument 0) occurs in ToString(this value) where it states:
+       JS_STRING_TEST_PREFIX at the start position (§22.1.3.24 String.prototype.startsWith), JS_STRING_TEST_SUFFIX
+       ending at the end position (§22.1.3.7 String.prototype.endsWith), JS_STRING_TEST_CONTAINS at or after the
+       position (§22.1.3.8 String.prototype.includes); 0 for any other. Read through JS_FunctionStringTest. */
+    unsigned char string_test;
     /* Whether the algorithm's result, over an argument 0 that is a RegExp whose protocol is all builtins, is null
        in exactly the worlds where that RegExp's program matches nowhere in ToString(this value): §22.1.3.13
        String.prototype.match, whose step 3.b.i answers §22.2.6.8's, null at its step 5 and step 10.b.i exactly
@@ -453,6 +462,8 @@ typedef struct JSTrampStepDef {
 } JSTrampStepDef;
 
 enum { JS_SEARCH_RESULT_NONE = 0, JS_SEARCH_RESULT_FIRST = 1, JS_SEARCH_RESULT_LAST = 2 };
+enum { JS_PIECE_RANGE_NONE = 0, JS_PIECE_RANGE_SLICE = 1, JS_PIECE_RANGE_SUBSTRING = 2 };
+enum { JS_STRING_TEST_NONE = 0, JS_STRING_TEST_PREFIX = 1, JS_STRING_TEST_SUFFIX = 2, JS_STRING_TEST_CONTAINS = 3 };
 
 /* The JS_LANG_TYPE_* set a call of `f` with these arguments completes with, as a built-in function object's
    definition declares it (result_types, and result_types_primitive_arg0 where argument 0 is not an Object), or
@@ -464,6 +475,10 @@ JS_EXTERN unsigned JS_FunctionResultTypes(JSValueConst f, int argc, JSValueConst
 JS_EXTERN int JS_FunctionSearchResult(JSValueConst f);
 /* Whether `f` is a built-in function object whose definition declares string_split. Reads no property. */
 JS_EXTERN bool JS_FunctionIsStringSplit(JSValueConst f);
+/* The piece_range and the string_test a built-in function object's definition declares, 0 for any other value.
+   Read no property. */
+JS_EXTERN int JS_FunctionPieceRange(JSValueConst f);
+JS_EXTERN int JS_FunctionStringTest(JSValueConst f);
 
 /* ONE DECLARATION OF A MACHINE'S STAGES — the enum and the labels, from one list, so neither can move without
    the other. A machine writes:

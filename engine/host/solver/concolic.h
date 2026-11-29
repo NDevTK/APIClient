@@ -1819,6 +1819,9 @@ typedef struct {
     const char *const *args;    /* every argument, each as the page's own §7.1.19 ToString of it */
     int nargs;                  /* …and how many; 0 is a real answer (`x.trim()` tested as a condition) */
     const char *subject;        /* the identity of the RECEIVER — what its domain row is filed under */
+    int test;                   /* the callee's string_test (JS_FunctionStringTest) where it is the builtin in
+                                   every world the receiver admits, else JS_STRING_TEST_NONE: what the predicate
+                                   computes, which the name the page read does not state */
 } ConcolicCallPred;
 /* What a CALL RESULT records about the predicate it IS — the twin of concolic_rel, read at the branch.
    Returns 1 and fills `*out` when this value is a call over an unknown whose method, receiver-hole and EVERY
@@ -1830,15 +1833,14 @@ int         concolic_strpred(JSValueConst v, ConcolicCallPred *out);
 /* ONE SUCH PREDICATE, AS THE FLOW'S CONSTRAINT HOLDS IT. `holds` is the arm — 1 where the page's own call
    answered true on this path, 0 where it answered false — and the false one is not an absence but the half
    forced multi-path produces at exactly the same rate as the true one. */
-typedef struct { char *method; char **args; int nargs; signed char holds; } ConcolicPred;
-/* IS `p` THE SAME OBSERVATION AS (method, args, holds)? Method, arm and EVERY argument — `x.startsWith("/api")`
-   beside `x.startsWith("/admin")` is two gates and not one repeat, and the true and false arms of one gate are
-   two facts and not one. ONE SPELLER, because it is asked at both ends of the pipeline and they would
-   otherwise be free to disagree about which two predicates are one: this file dedups a repeat WITHIN a flow,
-   endpoint.c intersects sets ACROSS sightings, and an intersection using a stricter rule than the dedup drops
-   from the record a claim every observed path obeyed. */
-int         concolic_pred_same(const ConcolicPred *p, const char *method, const char *const *args, int nargs,
-                               int holds);
+typedef struct { char *method; char **args; int nargs; signed char holds, test; } ConcolicPred;
+/* Whether `p` is the same observation as (method, test, args, holds): method, test, arm and every argument.
+   `x.startsWith("/api")` beside `x.startsWith("/admin")` is two gates and not one repeat, and the true and false
+   arms of one gate are two facts. One speller, because it is asked at both ends of the pipeline: this file dedups
+   a repeat within a flow, endpoint.c intersects sets across sightings, and an intersection using a stricter rule
+   than the dedup drops from the record a claim every observed path obeyed. */
+int         concolic_pred_same(const ConcolicPred *p, const char *method, int test, const char *const *args,
+                               int nargs, int holds);
 /* WHAT ONE ROW OWNS, COPIED AND RELEASED BY ONE PAIR OF LINES EACH. Three holders keep a set of these — the
    flow's constraint head, its copy-up from an inherited segment, and endpoint.c's per-request row and merged
    param — so a field added to the struct creates an obligation at every one of them, and the only way to make
@@ -1852,8 +1854,8 @@ void        concolic_pred_release(ConcolicPred *p);
    about one parameter, and a record holding one of them is a wrong report by this header's own rule); an
    exact repeat is idempotent. Across sightings of one endpoint the merge is the OPPOSITE and lives in
    endpoint.c, for the reason stated there. */
-void        concolic_strpred_file(const char *ident, const char *method, const char *const *args, int nargs,
-                                  int holds);
+void        concolic_strpred_file(const char *ident, const char *method, int test, const char *const *args,
+                                  int nargs, int holds);
 /* What this flow's own calls proved about the value `ident` names — borrowed, valid until the running flow's
    constraint next grows, `*n` 0 with a NULL return when the flow proved nothing. That zero is a positive
    statement (no call over this value was branched on along the path that built this request). */

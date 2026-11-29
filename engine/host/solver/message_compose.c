@@ -97,7 +97,7 @@ static int excluded(const Rows *r, const char *tok)
 }
 
 /* Does `s` satisfy one string call predicate on the arm the path took? -1 for a predicate this composition
-   cannot evaluate (a method it does not run, or a position argument). */
+   cannot evaluate (a callee that is no builtin string test, or a position argument). */
 static int pred_satisfied(const ConcolicPred *p, const char *s)
 {
     size_t ls = strlen(s), la;
@@ -105,10 +105,13 @@ static int pred_satisfied(const ConcolicPred *p, const char *s)
 
     if (p->nargs != 1) return -1;
     la = strlen(p->args[0]);
-    if (!strcmp(p->method, "startsWith")) r = ls >= la && !memcmp(s, p->args[0], la);
-    else if (!strcmp(p->method, "endsWith")) r = ls >= la && !memcmp(s + ls - la, p->args[0], la);
-    else if (!strcmp(p->method, "includes")) r = strstr(s, p->args[0]) != NULL;
-    else return -1;
+    switch (p->test) {
+    case JS_STRING_TEST_PREFIX: r = ls >= la && !memcmp(s, p->args[0], la); break;
+    case JS_STRING_TEST_SUFFIX: r = ls >= la && !memcmp(s + ls - la, p->args[0], la); break;
+    case JS_STRING_TEST_CONTAINS: r = strstr(s, p->args[0]) != NULL; break;
+    case JS_STRING_TEST_NONE: return -1;
+    default: DFAIL("a call predicate carries a string test outside JS_STRING_TEST_*"); return -1;
+    }
     return r == (p->holds != 0);
 }
 
@@ -119,12 +122,12 @@ static char *pred_string(const Rows *r, const char *src, int truth, const char *
 {
     JsonBuf b = { 0 };
     char *s;
-    static const char *const ORDER[3] = { "startsWith", "includes", "endsWith" };
+    static const int ORDER[3] = { JS_STRING_TEST_PREFIX, JS_STRING_TEST_CONTAINS, JS_STRING_TEST_SUFFIX };
 
     *why = NULL;
     for (int o = 0; o < 3; o++)
         for (int i = 0; i < r->npred; i++)
-            if (r->pred[i].holds && r->pred[i].nargs == 1 && !strcmp(r->pred[i].method, ORDER[o]))
+            if (r->pred[i].holds && r->pred[i].nargs == 1 && r->pred[i].test == ORDER[o])
                 json_buf_raw(&b, r->pred[i].args[0]);
     if (truth == 1 && !b.n) json_buf_raw(&b, "x");
     s = json_buf_take(&b);

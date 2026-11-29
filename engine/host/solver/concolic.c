@@ -183,6 +183,7 @@ typedef struct {
     char *sp_meth;      /* the method the page called on the unknown: c->member of the callee */
     char **sp_args;     /* every argument spelled, all of them or (when one is unspellable) none at all */
     int   sp_nargs;
+    int   sp_test;      /* the callee's JS_STRING_TEST_*, ConcolicCallPred's `test` */
     char *sp_subj;      /* …and the identity of the receiver, which its domain row is filed under */
     /* The conjuncts this value's truth is the conjunction of: a set sorted by identity with each member once,
        so `p ∧ q` and `q ∧ p` compose one key. Recorded as a fact and never parsed back out of `ident`, which
@@ -394,6 +395,7 @@ void concolic_pred_copy(ConcolicPred *dst, const ConcolicPred *src) {
     CHECK(dst->method, "concolic: OOM copying the method a flow's own gate called");
     dst->nargs = src->nargs;
     dst->holds = src->holds;
+    dst->test = src->test;
     dst->args = NULL;
     if (!src->nargs) return;
     dst->args = reclaim_malloc((size_t)src->nargs * sizeof(char *));
@@ -1989,15 +1991,17 @@ int concolic_bound_read(const char *ident, ConcolicBound *out) {
     return 1;
 }
 
-int concolic_pred_same(const ConcolicPred *p, const char *method, const char *const *args, int nargs,
+int concolic_pred_same(const ConcolicPred *p, const char *method, int test, const char *const *args, int nargs,
                        int holds) {
     int i;
-    if (p->holds != (signed char)(holds ? 1 : 0) || p->nargs != nargs || strcmp(p->method, method)) return 0;
+    if (p->holds != (signed char)(holds ? 1 : 0) || p->test != test || p->nargs != nargs ||
+        strcmp(p->method, method))
+        return 0;
     for (i = 0; i < nargs; i++) if (strcmp(p->args[i], args[i])) return 0;
     return 1;
 }
 
-void concolic_strpred_file(const char *ident, const char *method, const char *const *args, int nargs,
+void concolic_strpred_file(const char *ident, const char *method, int test, const char *const *args, int nargs,
                            int holds) {
     Cons *c;
     ConcolicPred *a;
@@ -2019,7 +2023,7 @@ void concolic_strpred_file(const char *ident, const char *method, const char *co
     c = cons_entry(key);
     free(key);
     for (i = 0; i < c->npred; i++)
-        if (concolic_pred_same(&c->pred[i], method, args, nargs, holds)) return;  /* the same gate, again */
+        if (concolic_pred_same(&c->pred[i], method, test, args, nargs, holds)) return;  /* the same gate, again */
     a = realloc(c->pred, (size_t)(c->npred + 1) * sizeof(ConcolicPred));
     CHECK(a, "concolic: OOM recording a predicate this flow's own run proved of its input");
     c->pred = a;
@@ -2030,6 +2034,7 @@ void concolic_strpred_file(const char *ident, const char *method, const char *co
         in.args = (char **)args;
         in.nargs = nargs;
         in.holds = (signed char)(holds ? 1 : 0);
+        in.test = (signed char)test;
         concolic_pred_copy(&c->pred[c->npred], &in);
     }
     c->npred++;
@@ -2404,6 +2409,7 @@ static void pin_cons(PinBytes *o, const Cons *e) {
         pin_str(o, e->pred[i].method); PIN_PUT(o, e->pred[i].nargs);
         for (int k = 0; k < e->pred[i].nargs; k++) pin_str(o, e->pred[i].args[k]);
         PIN_PUT(o, e->pred[i].holds);
+        PIN_PUT(o, e->pred[i].test);
     }
     PIN_PUT(o, e->nleq);
     for (int i = 0; i < e->nleq; i++) { pin_str(o, e->leq[i].tok); PIN_PUT(o, e->leq[i].kind); }
@@ -2491,7 +2497,7 @@ static void pin_gcons(PinIn *in, Cons *e) {
         e->bnd = pin_zalloc(in, sizeof *e->bnd);
         pin_gside(in, &e->bnd->lo); pin_gside(in, &e->bnd->hi);
     }
-    e->npred = pin_count(in, 9); e->pred = pin_zalloc(in, (size_t)e->npred * sizeof *e->pred);
+    e->npred = pin_count(in, 10); e->pred = pin_zalloc(in, (size_t)e->npred * sizeof *e->pred);
     for (int i = 0; i < e->npred && !in->bad; i++) {
         if (!(e->pred[i].method = pin_gstr(in))) in->bad = 1;
         e->pred[i].nargs = pin_count(in, 4);
@@ -2499,6 +2505,7 @@ static void pin_gcons(PinIn *in, Cons *e) {
         for (int k = 0; k < e->pred[i].nargs && !in->bad; k++)
             if (!(e->pred[i].args[k] = pin_gstr(in))) in->bad = 1;
         PIN_GET(in, e->pred[i].holds);
+        PIN_GET(in, e->pred[i].test);
     }
     e->nleq = pin_count(in, 5); e->leq = pin_zalloc(in, (size_t)e->nleq * sizeof *e->leq);
     for (int i = 0; i < e->nleq && !in->bad; i++) {
@@ -7181,7 +7188,8 @@ static void pred_set_bound(JSValueConst pred, RelOp rel, const char *tok, double
 /* The call predicate's observation, stamped on the result concolic_call_hook has just minted; a second call for
    pred_set_bound's reason. The facts are written here together. `args` is consumed (the array and every
    string), because the caller has just built the only copy. */
-static void pred_set_strpred(JSValueConst v, const char *method, char **args, int nargs, const char *subj) {
+static void pred_set_strpred(JSValueConst v, const char *method, char **args, int nargs, const char *subj,
+                             int test) {
     Concolic *c = JS_GetOpaque(v, g_concolic_class);
 
     DCHECK(c != NULL, "a call predicate was stamped on something that is not a concolic value");
@@ -7199,6 +7207,7 @@ static void pred_set_strpred(JSValueConst v, const char *method, char **args, in
     CHECK(c->sp_meth, "concolic: OOM recording the method a gate called on an unknown");
     c->sp_args = args;   /* consume */
     c->sp_nargs = nargs;
+    c->sp_test = test;
     c->sp_subj = reclaim_strdup(subj);
     CHECK(c->sp_subj, "concolic: OOM recording the value a call predicate is a fact about");
 }
@@ -7313,6 +7322,7 @@ static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
         CHECK(d->sp_subj, "concolic: OOM carrying a call predicate's subject through a negation");
     }
     d->sp_nargs = s->sp_nargs;
+    d->sp_test = s->sp_test;
     if (s->sp_nargs) {
         DCHECK(s->sp_args != NULL,
                "a call predicate carries an argument COUNT with no list — the mint writes both or neither, so "
@@ -7610,7 +7620,7 @@ int concolic_strpred(JSValueConst v, ConcolicCallPred *out) {
 
     DCHECK(out != NULL, "a call predicate was asked for with nowhere to put it — a predicate returned only as "
                         "a yes/no is a constraint the caller cannot state");
-    out->method = NULL; out->args = NULL; out->nargs = 0; out->subject = NULL;
+    out->method = NULL; out->args = NULL; out->nargs = 0; out->subject = NULL; out->test = JS_STRING_TEST_NONE;
     if (!c || !c->sp_meth) return 0;
     DCHECK(c->sp_subj != NULL,
            "a call result carries a method with no subject — the two are one observation, written together at "
@@ -7623,6 +7633,7 @@ int concolic_strpred(JSValueConst v, ConcolicCallPred *out) {
     out->args = (const char *const *)c->sp_args;
     out->nargs = c->sp_nargs;
     out->subject = c->sp_subj;
+    out->test = c->sp_test;
     return 1;
 }
 
@@ -8033,10 +8044,10 @@ static int piece_arg(JSContext *ctx, JSValueConst v, double *d, int *absent)
     return ok;
 }
 
-/* The range of `this`'s example (`len` units) that §22.1.3.22 String.prototype.slice ( start, end ) steps 4-8 or
-   §22.1.3.25 String.prototype.substring ( start, end ) steps 4-10 read, from arguments a flow holds numbers for;
-   0 where one is not. */
-static int piece_call_range(JSContext *ctx, const char *member, uint32_t len, int argc, JSValueConst *argv,
+/* The range of `this`'s example (`len` units) that §22.1.3.22 String.prototype.slice ( start, end ) steps 4-8
+   (`kind` JS_PIECE_RANGE_SLICE) or §22.1.3.25 String.prototype.substring ( start, end ) steps 4-10
+   (JS_PIECE_RANGE_SUBSTRING) read, from arguments a flow holds numbers for; 0 where one is not. */
+static int piece_call_range(JSContext *ctx, int kind, uint32_t len, int argc, JSValueConst *argv,
                             uint32_t *from, uint32_t *to)
 {
     double a = 0, b = len, L = len;
@@ -8045,9 +8056,11 @@ static int piece_call_range(JSContext *ctx, const char *member, uint32_t len, in
     if (!piece_arg(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, &a, &na) ||
         !piece_arg(ctx, argc > 1 ? argv[1] : JS_UNDEFINED, &b, &nb))
         return 0;
+    DCHECK(kind == JS_PIECE_RANGE_SLICE || kind == JS_PIECE_RANGE_SUBSTRING,
+           "a piece range was asked of a callee whose definition states none");
     a = na || isnan(a) ? 0 : trunc(a);
     b = nb ? L : isnan(b) ? 0 : trunc(b);
-    if (!strcmp(member, "slice")) {
+    if (kind == JS_PIECE_RANGE_SLICE) {
         a = a < 0 ? fmax(L + a, 0) : fmin(a, L);
         b = b < 0 ? fmax(L + b, 0) : fmin(b, L);
     } else {
@@ -8112,18 +8125,28 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
             return JS_ThrowTypeError(ctx, "%s is not a function", c->member);
         }
     }
-    /* A slice or substring of a string an unknown was concatenated into, over a range inside one piece, is that
-       piece's own derivation: the bytes are its owner's whatever the other pieces hold. */
-    int crossing = 0;
+    /* What the callee computes, where it is a builtin in every world this call admits: §7.3.3 GetV reads the
+       member off %String.prototype% only where the receiver is a String in every world, and the callee's
+       example is then the callee itself. Its definition states what it computes (piece_range, string_test,
+       string_split), never the name the page read it under. */
+    int crossing = 0, piece = JS_PIECE_RANGE_NONE, test = JS_STRING_TEST_NONE, builtin_split = 0;
     uint32_t cross_from = 0, cross_to = 0, split_sep = 0;
     int split_rec = 0;
 
-    if (c->member && (!strcmp(c->member, "slice") || !strcmp(c->member, "substring")) && concolic_is(this_val) &&
-        concolic_example_present(this_val)) {
+    if (concolic_is(this_val) && cty_of_operand(this_val) == CTY_STRING) {
+        JSValue fex = concolic_example(ctx, func_obj);
+
+        piece = JS_FunctionPieceRange(fex);
+        test = JS_FunctionStringTest(fex);
+        builtin_split = JS_FunctionIsStringSplit(fex);
+        JS_FreeValue(ctx, fex);
+    }
+    /* A slice or substring of a string an unknown was concatenated into, over a range inside one piece, is that
+       piece's own derivation: the bytes are its owner's whatever the other pieces hold. */
+    if (piece && concolic_example_present(this_val)) {
         JSValue tex = concolic_example(ctx, this_val);
         uint32_t from, to;
-        int ranged = JS_IsString(tex) &&
-                     piece_call_range(ctx, c->member, example_units(ctx, tex), argc, argv, &from, &to);
+        int ranged = JS_IsString(tex) && piece_call_range(ctx, piece, example_units(ctx, tex), argc, argv, &from, &to);
 
         JS_FreeValue(ctx, tex);
         if (ranged) {
@@ -8139,19 +8162,14 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
             }
         }
     }
-    /* A split by a separator String, with no limit, of a string with pieces: its elements are ranges of it. The
-       callee is the builtin only where the receiver is a String in every world (§7.3.3 GetV reads the method off
-       %String.prototype%) and the callee's example is the builtin itself. */
-    if (concolic_is(this_val) && cty_of_operand(this_val) == CTY_STRING && argc >= 1 && JS_IsString(argv[0]) &&
-        (argc < 2 || JS_IsUndefined(argv[1]))) {
+    /* A split by a separator String, with no limit, of a string with pieces: its elements are ranges of it. */
+    if (builtin_split && argc >= 1 && JS_IsString(argv[0]) && (argc < 2 || JS_IsUndefined(argv[1]))) {
         const Concolic *tc = JS_GetOpaque(this_val, g_concolic_class);
-        JSValue fex = concolic_example(ctx, func_obj);
 
-        if (tc && tc->piece_known && JS_FunctionIsStringSplit(fex)) {
+        if (tc && tc->piece_known) {
             split_sep = example_units(ctx, argv[0]);
             split_rec = 1;
         }
-        JS_FreeValue(ctx, fex);
     }
     /* The arguments are part of the call's identity and therefore of its shape. `x.startsWith("/api")` and
        `x.startsWith("javascript:")` are two gates over one source, and a shape is also the field path an @S
@@ -8279,7 +8297,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
                     if (!spelled[i]) { ok = 0; break; }
                 }
             }
-            if (ok) pred_set_strpred(r, c->member, spelled, argc, subj);   /* consumes `spelled` */
+            if (ok) pred_set_strpred(r, c->member, spelled, argc, subj, test);   /* consumes `spelled` */
             else ident_list_free(spelled, argc);
             free(subj);
         }
@@ -9514,7 +9532,7 @@ static JSValue concolic_predicate_hook(JSContext *ctx, JSValueConst subject, con
             CHECK(spelled[i], "concolic: OOM spelling an argument of a builtin's predicate");
         }
     }
-    pred_set_strpred(r, op, spelled, n, subj);   /* consumes `spelled` */
+    pred_set_strpred(r, op, spelled, n, subj, JS_STRING_TEST_NONE);   /* consumes `spelled` */
     free(subj);
     return r;
 }

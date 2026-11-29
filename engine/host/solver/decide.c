@@ -2492,7 +2492,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
                    "a call predicate was about to be recorded for an arm that is neither taken nor "
                    "not-taken — the arm IS the fact here, so an undecided one would file `startsWith` held "
                    "under a path that may have proved it did not");
-            concolic_strpred_file(sp.subject, sp.method, sp.args, sp.nargs, arm);
+            concolic_strpred_file(sp.subject, sp.method, sp.test, sp.args, sp.nargs, arm);
         }
     }
     /* A comparison over an occurrence index narrows that index's set, whatever operator spelled it. */

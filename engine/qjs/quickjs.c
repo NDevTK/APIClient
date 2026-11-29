@@ -81503,13 +81503,16 @@ static const char *const js_str_endswith_steps[];
 static const char *const js_str_startswith_steps[];
 static const JSTrampStepDef js_str_includes_def   =
     { sizeof(JSStrIncludes), js_string_includes_step, js_string_includes_fini, 0, .visit = js_string_includes_visit,
-      .algorithm = "22.1.3.8 String.prototype.includes", .steps = js_str_includes_steps, .result_types = JS_LANG_TYPE_BOOLEAN };
+      .algorithm = "22.1.3.8 String.prototype.includes", .steps = js_str_includes_steps, .result_types = JS_LANG_TYPE_BOOLEAN,
+      .string_test = JS_STRING_TEST_CONTAINS };
 static const JSTrampStepDef js_str_endswith_def   =
     { sizeof(JSStrIncludes), js_string_includes_step, js_string_includes_fini, 2, .visit = js_string_includes_visit,
-      .algorithm = "22.1.3.7 String.prototype.endsWith", .steps = js_str_endswith_steps, .result_types = JS_LANG_TYPE_BOOLEAN };
+      .algorithm = "22.1.3.7 String.prototype.endsWith", .steps = js_str_endswith_steps, .result_types = JS_LANG_TYPE_BOOLEAN,
+      .string_test = JS_STRING_TEST_SUFFIX };
 static const JSTrampStepDef js_str_startswith_def =
     { sizeof(JSStrIncludes), js_string_includes_step, js_string_includes_fini, 1, .visit = js_string_includes_visit,
-      .algorithm = "22.1.3.24 String.prototype.startsWith", .steps = js_str_startswith_steps, .result_types = JS_LANG_TYPE_BOOLEAN };
+      .algorithm = "22.1.3.24 String.prototype.startsWith", .steps = js_str_startswith_steps, .result_types = JS_LANG_TYPE_BOOLEAN,
+      .string_test = JS_STRING_TEST_PREFIX };
 static int js_string_wellformed_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_string_wellformed_fini(JSContext *ctx, void *st, bool take_result);
 static void js_string_wellformed_visit(JSContext *ctx, void *st, JSStepVisit *v);
@@ -81842,6 +81845,7 @@ static const JSTrampStepDef js_str_codePointAt_def= { sizeof(JSStrRecv), js_str_
                                                     .steps = js_str_codePointAt_steps, .result_types = JS_LANG_TYPE_NUMBER | JS_LANG_TYPE_UNDEFINED };
 static const JSTrampStepDef js_str_substring_def  = { sizeof(JSStrRecv), js_str_recv_step, js_str_recv_fini, STRRECV_SUBSTRING, .visit = js_str_recv_visit, .result_types = JS_LANG_TYPE_STRING,
                                                     .algorithm = "22.1.3.25 String.prototype.substring",
+                                                    .piece_range = JS_PIECE_RANGE_SUBSTRING,
                                                     .steps = js_str_substring_steps };
 static const JSTrampStepDef js_str_indexOf_def    = { sizeof(JSStrRecv), js_str_recv_step, js_str_recv_fini, STRRECV_INDEXOF, .visit = js_str_recv_visit,
                                                     .algorithm = "22.1.3.9 String.prototype.indexOf",
@@ -81865,6 +81869,7 @@ static const JSTrampStepDef js_str_charCodeAt_def = { sizeof(JSStrRecv), js_str_
 static JSValue js_str_slice_over_unknown(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 static const JSTrampStepDef js_str_slice_def      = { sizeof(JSStrRecv), js_str_recv_step, js_str_recv_fini, STRRECV_SLICE, .visit = js_str_recv_visit, .result_types = JS_LANG_TYPE_STRING, .over_unknown_receiver = js_str_slice_over_unknown,
                                                     .algorithm = "22.1.3.22 String.prototype.slice",
+                                                    .piece_range = JS_PIECE_RANGE_SLICE,
                                                     .steps = js_str_slice_steps };
 static const JSTrampStepDef js_str_substr_def     = { sizeof(JSStrRecv), js_str_recv_step, js_str_recv_fini, STRRECV_SUBSTR, .visit = js_str_recv_visit, .result_types = JS_LANG_TYPE_STRING,
                                                     .algorithm = "B.2.2.1 String.prototype.substr",
@@ -85483,6 +85488,33 @@ int JS_FunctionSearchResult(JSValueConst f)
         (fp->u.cfunc.cproto != JS_CFUNC_step && fp->u.cfunc.cproto != JS_CFUNC_step_ctor))
         return JS_SEARCH_RESULT_NONE;
     return tramp_step_def_of(f)->search_result;
+}
+
+/* The definition of the built-in step function object `f`, or NULL for any other value. */
+static const JSTrampStepDef *step_def_of_builtin(JSValueConst f)
+{
+    JSObject *fp;
+
+    if (JS_VALUE_GET_TAG(f) != JS_TAG_OBJECT) return NULL;
+    fp = JS_VALUE_GET_OBJ(f);
+    if (fp->class_id != JS_CLASS_C_FUNCTION ||
+        (fp->u.cfunc.cproto != JS_CFUNC_step && fp->u.cfunc.cproto != JS_CFUNC_step_ctor))
+        return NULL;
+    return tramp_step_def_of(f);
+}
+
+int JS_FunctionPieceRange(JSValueConst f)
+{
+    const JSTrampStepDef *def = step_def_of_builtin(f);
+
+    return def ? def->piece_range : JS_PIECE_RANGE_NONE;
+}
+
+int JS_FunctionStringTest(JSValueConst f)
+{
+    const JSTrampStepDef *def = step_def_of_builtin(f);
+
+    return def ? def->string_test : JS_STRING_TEST_NONE;
 }
 
 bool JS_FunctionIsStringSplit(JSValueConst f)

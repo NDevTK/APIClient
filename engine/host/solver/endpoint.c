@@ -1040,7 +1040,7 @@ static int param_leq_same(const ConcolicLooseEq *a, const ConcolicLooseEq *b) {
    sightings), so it is asked of one speller, concolic_pred_same. Two spellings could disagree, and an intersection
    that thought two identical predicates different would drop a claim every observed path obeyed. */
 static int param_pred_same(const ConcolicPred *a, const ConcolicPred *b) {
-    return concolic_pred_same(a, b->method, (const char *const *)b->args, b->nargs, b->holds);
+    return concolic_pred_same(a, b->method, b->test, (const char *const *)b->args, b->nargs, b->holds);
 }
 
 /* `holed` is whether the value names an unknown; `ident` is the identity of the one unknown the value is
