@@ -67,7 +67,7 @@ static void qs_finalizer(JSRuntime *rt, JSValue val)
 
 static JSValue js_qs_hwm(JSContext *ctx, JSValueConst this_val, int magic)
 {
-    QueuingStrategyData *q = JS_GetOpaque(this_val, g_qs_class);
+    const QueuingStrategyData *q = JS_GetOpaque(this_val, g_qs_class);
     (void)magic;
     if (!q) return JS_ThrowTypeError(ctx, "not a queuing strategy");
     return JS_NewFloat64(ctx, q->hwm);
@@ -75,7 +75,7 @@ static JSValue js_qs_hwm(JSContext *ctx, JSValueConst this_val, int magic)
 
 static JSValue js_qs_size(JSContext *ctx, JSValueConst this_val, int magic)
 {
-    QueuingStrategyData *q = JS_GetOpaque(this_val, g_qs_class);
+    const QueuingStrategyData *q = JS_GetOpaque(this_val, g_qs_class);
     (void)magic;
     if (!q) return JS_ThrowTypeError(ctx, "not a queuing strategy");
     DCHECK(q->kind == QS_COUNT || q->kind == QS_BYTE_LENGTH, "a queuing strategy carries no kind");

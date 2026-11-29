@@ -3774,7 +3774,7 @@ static int js_from_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
 {
     JSFromState *s = st;
     int op = s->hdr.arg;
-    FromData *f;
+    const FromData *f;
     JSValue out;
     JSAtom atom;
     int r;
@@ -4220,7 +4220,7 @@ static void drain_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_fun
  * object, the second is a question about the buffer under it. So the brand is asked as §9.1.2 states it, and
  * the detach is asked with the predicate Web IDL §3.2.26 Buffer source types' step 7 is stated over — every
  * question this site needs answered it asks itself, for the reason the DCHECK below gives. */
-static int drain_append(JSContext *ctx, DrainData *dr, JSValueConst chunk)
+static int drain_append(JSContext *ctx, const DrainData *dr, JSValueConst chunk)
 {
     size_t off = 0, n = 0, whole = 0;
     JSValue buf;
@@ -4271,7 +4271,7 @@ static int drain_append(JSContext *ctx, DrainData *dr, JSValueConst chunk)
 }
 
 /* The bytes the drain collected, joined: one allocation the caller frees. */
-static uint8_t *drain_bytes(JSContext *ctx, DrainData *dr, size_t *plen)
+static uint8_t *drain_bytes(JSContext *ctx, const DrainData *dr, size_t *plen)
 {
     int64_t n = 0, i;
     size_t total = 0, off = 0;
@@ -4344,7 +4344,7 @@ static int drain_react(JSContext *ctx, JSValueConst promise, JSValueConst drain)
 static int js_drain_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSDrainState *s = st;
-    DrainData *dr;
+    const DrainData *dr;
     JSValue out;
     int r;
 

@@ -45,6 +45,8 @@
 #include "core/streams/transform_stream.h"
 #include "core/streams/writable_stream.h"
 #include "core/streams/stream_work.h"
+#include "solver/c_alloc.h"
+#include "solver/cow.h"
 
 /* ---- the record ---------------------------------------------------------------------------------------- */
 
@@ -156,7 +158,25 @@ typedef struct {
 static JSClassID g_pipe_class;
 static JSRuntime *g_pipe_rt;
 
-static PipeData *pipe_of(JSValueConst v) { return JS_GetOpaque(v, g_pipe_class); }
+/* What the record owns, the list the finalizer frees and the gc_mark walks. The record outlives the entry that
+   minted it and a fork between two of its reactions leaves both arms holding it, so it is shared baseline state
+   for each, and pipe_of captures it into the running flow's delta before answering it, as the stream records'
+   accessors do: every write here is a write through pipe_of's answer within one entry. */
+#define PIPE_OFF(f) (uint16_t)offsetof(PipeData, f)
+static const uint16_t PIPE_VALS[] = {
+    PIPE_OFF(source), PIPE_OFF(dest), PIPE_OFF(reader), PIPE_OFF(writer), PIPE_OFF(signal), PIPE_OFF(algo),
+    PIPE_OFF(promise), PIPE_OFF(funcs[0]), PIPE_OFF(funcs[1]), PIPE_OFF(error), PIPE_OFF(deferred_err),
+    PIPE_OFF(acts_error),
+};
+#undef PIPE_OFF
+static const CowRecord PIPE_REC = { sizeof(PipeData), PIPE_VALS, (int)(sizeof PIPE_VALS / sizeof PIPE_VALS[0]) };
+
+static PipeData *pipe_of(JSValueConst v)
+{
+    PipeData *p = JS_GetOpaque(v, g_pipe_class);
+    if (p) cow_capture_host_record(v, p, &PIPE_REC);
+    return p;
+}
 
 /* THE FINALIZER AND gc_mark GO THROUGH JS_GetAnyOpaque AND pipe_of DOES NOT, and the difference is not taste:
    core/agent_state.h's closing paragraph says the collection that finalizes a page's object graph runs AFTER
@@ -178,7 +198,7 @@ static void pipe_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, p->promise);  JS_FreeValueRT(rt, p->error);
     JS_FreeValueRT(rt, p->acts_error);   JS_FreeValueRT(rt, p->deferred_err);
     for (k = 0; k < 2; k++) JS_FreeValueRT(rt, p->funcs[k]);
-    js_free_rt(rt, p);
+    c_free_record(p);
 }
 
 static void pipe_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark)
@@ -204,8 +224,7 @@ static JSValue pipe_new(JSContext *ctx)
     int k;
 
     if (JS_IsException(obj)) return obj;
-    p = js_mallocz(ctx, sizeof *p);
-    if (!p) { JS_FreeValue(ctx, obj); return JS_EXCEPTION; }
+    p = c_alloc_record(sizeof *p);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     p->source = p->dest = p->reader = p->writer = JS_UNDEFINED;
     p->signal = p->algo = p->promise = p->error = JS_UNDEFINED;
     p->acts_error = p->deferred_err = JS_UNDEFINED;

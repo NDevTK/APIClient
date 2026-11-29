@@ -1074,7 +1074,7 @@ static const JSRecordLayout HEADERS_LAYOUT = { sizeof(HeadersObj), HEADERS_VALS,
 
 JSValueConst headers_pairs_of(JSValueConst v)
 {
-    HeadersObj *h = JS_GetOpaque(v, g_headers_class);
+    const HeadersObj *h = JS_GetOpaque(v, g_headers_class);
 
     DCHECK(h != NULL, "the header list of something that is not a Headers was asked for");
     return h->pairs;
@@ -1082,14 +1082,14 @@ JSValueConst headers_pairs_of(JSValueConst v)
 
 HeadersGuard headers_guard_of(JSValueConst v)
 {
-    HeadersObj *h = JS_GetOpaque(v, g_headers_class);
+    const HeadersObj *h = JS_GetOpaque(v, g_headers_class);
     DCHECK(h != NULL, "the guard of something that is not a Headers was asked for");
     return (HeadersGuard)h->guard;
 }
 
-static HeadersObj *headers_of(JSContext *ctx, JSValueConst v)
+static const HeadersObj *headers_of(JSContext *ctx, JSValueConst v)
 {
-    HeadersObj *h = JS_GetOpaque(v, g_headers_class);
+    const HeadersObj *h = JS_GetOpaque(v, g_headers_class);
     if (!h) JS_ThrowTypeError(ctx, "not a Headers");
     return h;
 }
@@ -1203,7 +1203,7 @@ static JSValue headers_read_unknown_name(JSContext *ctx, JSValueConst pairs, JSV
 
 static JSValue js_headers_member(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
-    HeadersObj *h = headers_of(ctx, this_val);
+    const HeadersObj *h = headers_of(ctx, this_val);
     JSValue value = JS_UNDEFINED, r = JS_UNDEFINED;
     const char *name;
     size_t name_len = 0;
@@ -1345,14 +1345,14 @@ static int pairs_sort_combine(JSContext *ctx, JSValueConst pairs, int at, JSValu
    the two operations below. */
 static int headers_pair_count(JSContext *ctx, JSValueConst target)
 {
-    HeadersObj *h = JS_GetOpaque(target, g_headers_class);
+    const HeadersObj *h = JS_GetOpaque(target, g_headers_class);
 
     return h ? pairs_sort_combine(ctx, h->pairs, -1, NULL, NULL) : -1;
 }
 
 static void headers_pair_at(JSContext *ctx, JSValueConst target, int i, JSValue *key, JSValue *value)
 {
-    HeadersObj *h = JS_GetOpaque(target, g_headers_class);
+    const HeadersObj *h = JS_GetOpaque(target, g_headers_class);
 
     DCHECK(h != NULL, "a Headers iterator outlived the Headers it holds a reference to");
     DCHECK(i >= 0, "a Headers pair was asked for at a negative index");
