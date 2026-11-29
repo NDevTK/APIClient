@@ -412,8 +412,12 @@ static JSValue js_dr_tojson(JSContext *ctx, JSValueConst this_val, int argc, JSV
     if (!b) return JS_EXCEPTION;
     out = JS_NewObject(ctx);
     CHECK(!JS_IsException(out), "a DOMRect's toJSON result could not be allocated");
+    /* Step 5.3 is CreateDataPropertyOrThrow, a define: a [[Set]] would reach a setter the page put on
+       %Object.prototype% under the member's name. */
     for (i = 0; i < DR_MEMBER_COUNT; i++)
-        JS_SetPropertyStr(ctx, out, DR_MEMBER_NAMES[i], dr_member(ctx, b, (DomRectMember)i));
+        CHECK(JS_DefinePropertyValueStr(ctx, out, DR_MEMBER_NAMES[i], dr_member(ctx, b, (DomRectMember)i),
+                                        JS_PROP_C_W_E) >= 0,
+              "a DOMRect's toJSON result could not be written");
     return out;
 }
 
