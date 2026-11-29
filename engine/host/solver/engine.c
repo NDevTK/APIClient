@@ -29,6 +29,7 @@
 #include "core/idl_args.h"   /* the one point every Web API member passes through — see idl_slowest_step */
 #include "solver/result.h"
 #include "solver/realm_holders.h"   /* the dev @REALMROOT dump, after a composition between steps */
+#include "solver/heap_sampler.h"   /* the @HEAPSITES line beside @COLD, in dev builds */
 #include "solver/paged.h"   /* the generator-fork stash and the refusal walks' collected ids */
 #include "solver/c_alloc.h"   /* the C heap's running total, RAM pressure's reading */
 #include "solver/ram_limit.h"   /* the limit RAM pressure is a share of */
@@ -15872,7 +15873,9 @@ void engine_floor_js_owners_json(char *buf, size_t cap) { engine_js_owners_json(
 static EngineOwners g_live_owners;
 
 long engine_live_owners_json(char *buf, size_t cap) {
+    heap_sampler_mark_begin();   /* the walk's block measurements mark what the owners claim */
     engine_owners_walk(&g_live_owners);
+    heap_sampler_mark_end();
     engine_owners_json(&g_live_owners, buf, cap);
     return g_live_owners.live / 1024;
 }
@@ -19248,6 +19251,12 @@ int engine_census_emit(ResultCensus *keep)
         printf("@FORKAT ");
         json_buf_write(&l.forks, 0, stdout);
         printf("\n");
+        if (heap_sampler_on()) {
+            /* The unnamed bytes of the @COLD line above by allocation site (solver/heap_sampler.h). */
+            printf("@HEAPSITES {\"censusSeq\":%ld,", seq);
+            heap_sampler_print(stdout, 30);
+            printf("}\n");
+        }
         if (keep) {
             DCHECK(!keep->swap.n && !keep->cold.n && !keep->heap.n && !keep->wfq.n && !keep->fork_at.n,
                    "a census was handed to a holder that still owns a previous one — the host frees each sample's "

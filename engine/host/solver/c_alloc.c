@@ -14,6 +14,7 @@
 
 #include "check.h"
 #include "solver/c_alloc.h"
+#include "solver/heap_sampler.h"   /* the sampled blocks' sites, for the owner census's unnamed bytes */
 #include "quickjs.h"   /* JSRecordAllocator, which c_record_allocator is */
 #include "solver/paged.h"   /* BUCKET_PAGE_BYTES: the block a composition at rest asks for */
 #include "core/json_buf.h"  /* JSON_BUF_PAGE, the rest page's tenant */
@@ -219,6 +220,7 @@ static void c_alloc_add(void *p)
     if (!p) return;
     c = c_alloc_chunk(p);
     __atomic_add_fetch(&g_heap_chunks, c, __ATOMIC_RELAXED);
+    heap_sampler_alloc(p, c);
     if (g_span_open) {
         size_t fp = c_alloc_footprint(), live = c_alloc_live();
         if (fp > g_span_peak) g_span_peak = fp;
@@ -235,6 +237,7 @@ static void c_alloc_sub(void *p)
           "the C heap's running total would fall below zero — a block freed here was handed out by an entry this "
           "file does not replace, so the total no longer describes the heap and RAM pressure reads it");
     __atomic_sub_fetch(&g_heap_chunks, c, __ATOMIC_RELAXED);
+    heap_sampler_free(p);
 }
 
 /* The rest pages (c_alloc.h): the free ones, linked through their first word, and their bytes in c_alloc_live's
@@ -416,6 +419,7 @@ size_t c_alloc_block(const void *p)
 {
     size_t rec = c_alloc_record_size(p);   /* an arena record carries no allocator header */
 
+    if (!rec) heap_sampler_named(p);
     return rec ? rec : p ? c_alloc_chunk(p) : 0;
 }
 
