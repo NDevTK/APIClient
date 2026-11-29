@@ -181,6 +181,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             Event::Unit
         }
         Call::HostDecline { req, reason } => Event::I32(inst.qjs_host_decline(req, &reason)),
+        Call::RequestPark => {
+            inst.qjs_request_park();
+            Event::Unit
+        }
         Call::Teardown => {
             inst.qjs_teardown();
             send(&Event::Unit);

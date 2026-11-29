@@ -47,6 +47,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_set_platform_room", "()"),
     ("qjs_set_spill_store", "()"),
     ("qjs_teardown", "()"),
+    ("qjs_request_park", "()"),
 ];
 
 pub struct ExportTable {
@@ -407,6 +408,11 @@ impl EngineInstance {
     /// main.c's qjs_set_spill_store: the host keeps the instance's disk tier (spill_js.c's store).
     pub fn qjs_set_spill_store(&mut self) {
         self.call("qjs_set_spill_store", &[], &mut []);
+    }
+
+    /// main.c's qjs_request_park: the frontier is written down at the next step boundary, which answers DONE.
+    pub fn qjs_request_park(&mut self) {
+        self.call("qjs_request_park", &[], &mut []);
     }
 
     pub fn qjs_teardown(&mut self) {

@@ -418,6 +418,10 @@ impl EngineProcess {
         self.unit_call(Call::EmitPartial(whole))
     }
 
+    pub fn qjs_request_park(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::RequestPark)
+    }
+
     pub fn qjs_result(&mut self) -> Result<Vec<u8>, EngineFailure> {
         self.bytes_call(Call::Result)
     }

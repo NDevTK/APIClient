@@ -299,10 +299,16 @@ fn run(
     // A real page's frontier rarely drains, so the surface is printed as it grows, on extension/bridge.js's
     // PARTIAL_MS cadence: an output cadence, which orders nothing the scheduler runs.
     let mut last_partial = std::time::Instant::now();
+    let mut parking = false;
     loop {
-        // The person asked the host to stop: the run ends here, and its result is printed as at any end.
-        if apiclient_sandbox::platform::stop_requested() {
-            return Ok(());
+        // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
+        // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
+        // result is printed as at any end. Named residual. Not covered: the zone keeps the result's `_park`
+        // residue nowhere. Next diff builds: its write to the host's frontier store and the next run's
+        // qjs_begin from it. How its absence would show: a stopped seed's next run starting from the seed.
+        if !parking && apiclient_sandbox::platform::stop_requested() {
+            inst.qjs_request_park()?;
+            parking = true;
         }
         let step = inst.qjs_step()?;
         if last_partial.elapsed() >= std::time::Duration::from_millis(750) {
