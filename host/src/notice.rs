@@ -160,6 +160,18 @@ pub enum Effect {
     WorldGone(String),
     /// `world.parked`: a foreign world a park of this instance carried to its residue, by its vector.
     WorldParked(String),
+    /// `remoteop.answer`: a completion one of this instance's timelines produced for the operation the zone
+    /// handed it under `token`, with that timeline's world and marks, the completion relayed unread.
+    RemoteAnswer {
+        token: String,
+        world: String,
+        marks: String,
+        completion: String,
+    },
+    /// `remoteop.exhausted`: no timeline of this instance will answer the operation under `token` again.
+    RemoteExhausted(String),
+    /// `remoteop.retracted`: this instance hands the operation under `token` back unanswered.
+    RemoteRetracted(String),
 }
 
 fn reach_of(w: &str) -> Option<Reach> {
@@ -195,7 +207,7 @@ fn clock_of(w: &str) -> Option<u64> {
 }
 
 /// solver/engine.c's peer_marks_word_ok: `<derived|forced>,<driven|undriven>,<pinned|unpinned>`.
-fn marks_ok(w: &str) -> bool {
+pub fn marks_ok(w: &str) -> bool {
     let m: Vec<&str> = w.split(',').collect();
     m.len() == 3
         && matches!(m[0], "derived" | "forced")
@@ -362,10 +374,38 @@ pub fn judge(
         }
         return Ok(Effect::WorldParked(f[1].to_owned()));
     }
+    if verb == "remoteop.answer" {
+        // `remoteop.answer <token> <world> <marks> <completion>`: the completion is the remainder, since only the
+        // world has a boundary (remote_object.c's grammar may hold a TAB).
+        let p: Vec<&str> = line.splitn(5, '\t').collect();
+        if p.len() != 5 || p[1..].iter().any(|x| x.is_empty()) || !marks_ok(p[3]) {
+            return Err(EngineFailure(format!(
+                "a remoteop.answer notice is not a token, a world, marks and a completion: {line:?}"
+            )));
+        }
+        return Ok(Effect::RemoteAnswer {
+            token: p[1].to_owned(),
+            world: p[2].to_owned(),
+            marks: p[3].to_owned(),
+            completion: p[4].to_owned(),
+        });
+    }
+    if verb == "remoteop.exhausted" || verb == "remoteop.retracted" {
+        if f.len() != 2 || f[1].is_empty() {
+            return Err(EngineFailure(format!(
+                "a {verb} notice does not name one token: {line:?}"
+            )));
+        }
+        return Ok(if verb == "remoteop.exhausted" {
+            Effect::RemoteExhausted(f[1].to_owned())
+        } else {
+            Effect::RemoteRetracted(f[1].to_owned())
+        });
+    }
     if verb != "navigable.navigate" && verb != "navigable.swap" {
         apiclient_check::dfail!(&format!(
             "the engine posted a `{verb}` notice, which this host does not route; build its arm (an auxiliary \
-             navigable's opener record, the performing instance's remoteop answers)"
+             navigable's opener record)"
         ));
         return Ok(Effect::None);
     }

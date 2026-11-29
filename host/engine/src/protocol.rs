@@ -1,4 +1,4 @@
-//! The engine process protocol, version 8: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 9: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 8;
+pub const VERSION: u16 = 9;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -120,6 +120,19 @@ pub enum Call {
     },
     /// qjs_world_gone: a world another instance finished with (world_serialize's grammar).
     WorldGone(Vec<u8>),
+    /// qjs_perform: a cross-agent operation another instance asked of a document of this one, verbatim
+    /// (remote_op.h's record), under the zone's rendezvous token.
+    Perform { token: Vec<u8>, record: Vec<u8> },
+    /// qjs_host_answer_remote: a completion a peer's timeline `world` (with its marks) produced for this
+    /// instance's rendezvous `req`, in remote_object.c's grammar; answered by whether a flow took it.
+    HostAnswerRemote {
+        req: u32,
+        world: Vec<u8>,
+        marks: Vec<u8>,
+        completion: Vec<u8>,
+    },
+    /// qjs_host_answers_exhausted: no peer timeline will answer this instance's rendezvous `req` again.
+    HostAnswersExhausted(u32),
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -139,9 +152,11 @@ impl Call {
     pub fn answer_type(&self) -> Option<AnswerType> {
         Some(match self {
             Call::Module { .. } => AnswerType::Ready,
-            Call::Init { .. } | Call::Load | Call::Step { .. } | Call::HostDecline { .. } => {
-                AnswerType::I32
-            }
+            Call::Init { .. }
+            | Call::Load
+            | Call::Step { .. }
+            | Call::HostDecline { .. }
+            | Call::HostAnswerRemote { .. } => AnswerType::I32,
             Call::Pending
             | Call::HostRequests
             | Call::HostNotices
@@ -163,6 +178,8 @@ impl Call {
             | Call::HostAnswer { .. }
             | Call::Route { .. }
             | Call::WorldGone(_)
+            | Call::Perform { .. }
+            | Call::HostAnswersExhausted(_)
             | Call::RequestPark => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
@@ -240,6 +257,9 @@ const REQUEST_PARK: u8 = 26;
 const PARK_NEXT: u8 = 27;
 const ROUTE: u8 = 28;
 const WORLD_GONE: u8 = 29;
+const PERFORM: u8 = 30;
+const HOST_ANSWER_REMOTE: u8 = 31;
+const HOST_ANSWERS_EXHAUSTED: u8 = 32;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -534,6 +554,30 @@ impl Call {
                 w.bytes(world);
                 w.frame()
             }
+            Call::Perform { token, record } => {
+                let mut w = Writer::new(PERFORM);
+                w.bytes(token);
+                w.bytes(record);
+                w.frame()
+            }
+            Call::HostAnswerRemote {
+                req,
+                world,
+                marks,
+                completion,
+            } => {
+                let mut w = Writer::new(HOST_ANSWER_REMOTE);
+                w.u64(u64::from(*req));
+                w.bytes(world);
+                w.bytes(marks);
+                w.bytes(completion);
+                w.frame()
+            }
+            Call::HostAnswersExhausted(req) => {
+                let mut w = Writer::new(HOST_ANSWERS_EXHAUSTED);
+                w.u64(u64::from(*req));
+                w.frame()
+            }
         }
     }
 
@@ -639,6 +683,17 @@ impl Call {
                 due: r.u64()? as i64,
             },
             WORLD_GONE => Call::WorldGone(r.bytes()?),
+            PERFORM => Call::Perform {
+                token: r.bytes()?,
+                record: r.bytes()?,
+            },
+            HOST_ANSWER_REMOTE => Call::HostAnswerRemote {
+                req: r.req()?,
+                world: r.bytes()?,
+                marks: r.bytes()?,
+                completion: r.bytes()?,
+            },
+            HOST_ANSWERS_EXHAUSTED => Call::HostAnswersExhausted(r.req()?),
             k => return Err(Malformed(format!("a call of kind {k:#x}"))),
         };
         r.end()?;
@@ -831,6 +886,17 @@ mod tests {
                 due: -5,
             },
             Call::WorldGone(b"d1:3".to_vec()),
+            Call::Perform {
+                token: b"2#7".to_vec(),
+                record: b"windowproxy.get\td2\td1:3\tforced=0\t-\tlength".to_vec(),
+            },
+            Call::HostAnswerRemote {
+                req: 7,
+                world: b"d2:1".to_vec(),
+                marks: b"undriven,unpinned".to_vec(),
+                completion: b"N\tn1".to_vec(),
+            },
+            Call::HostAnswersExhausted(7),
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

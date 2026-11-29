@@ -194,6 +194,20 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_world_gone(&world);
             Event::Unit
         }
+        Call::Perform { token, record } => {
+            inst.qjs_perform(&token, &record);
+            Event::Unit
+        }
+        Call::HostAnswerRemote {
+            req,
+            world,
+            marks,
+            completion,
+        } => Event::I32(inst.qjs_host_answer_remote(req, &world, &marks, &completion)),
+        Call::HostAnswersExhausted(req) => {
+            inst.qjs_host_answers_exhausted(req);
+            Event::Unit
+        }
         Call::RequestPark => {
             inst.qjs_request_park();
             Event::Unit

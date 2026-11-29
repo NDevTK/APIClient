@@ -509,6 +509,39 @@ impl EngineProcess {
         self.unit_call(Call::WorldGone(world.to_vec()))
     }
 
+    /// qjs_perform: the cross-agent operation `record` another instance asked of this one, under `token`.
+    pub fn qjs_perform(&mut self, token: &[u8], record: &[u8]) -> Result<(), EngineFailure> {
+        self.unit_call(Call::Perform {
+            token: token.to_vec(),
+            record: record.to_vec(),
+        })
+    }
+
+    /// qjs_host_answer_remote: whether a flow took the peer timeline `world`'s completion for `req`; an answer
+    /// other than 0 or 1 is the engine failing.
+    pub fn qjs_host_answer_remote(
+        &mut self,
+        req: u32,
+        world: &[u8],
+        marks: &[u8],
+        completion: &[u8],
+    ) -> Result<bool, EngineFailure> {
+        match self.i32_call(Call::HostAnswerRemote {
+            req,
+            world: world.to_vec(),
+            marks: marks.to_vec(),
+            completion: completion.to_vec(),
+        })? {
+            0 => Ok(false),
+            1 => Ok(true),
+            v => Err(EngineFailure(format!("qjs_host_answer_remote answered {v}"))),
+        }
+    }
+
+    pub fn qjs_host_answers_exhausted(&mut self, req: u32) -> Result<(), EngineFailure> {
+        self.unit_call(Call::HostAnswersExhausted(req))
+    }
+
     pub fn qjs_emit_partial(&mut self, whole: bool) -> Result<(), EngineFailure> {
         self.unit_call(Call::EmitPartial(whole))
     }

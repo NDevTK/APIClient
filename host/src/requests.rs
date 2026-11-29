@@ -1,11 +1,9 @@
 //! Answering what the engine asks the zone by rendezvous (qjs_host_requests): each `id<TAB>asker<TAB>op` line is
 //! read as untrusted input, judged against the zone's record of its asking document in the asking instance, and
 //! answered with qjs_host_reply or refused with qjs_host_decline in the zone's own words. The line is answered in
-//! the step it was listed in, so the next listing does not name it again.
-//!
-//! Named residual. Not covered: the `windowproxy.*` and `object.*` operations another instance performs. Next
-//! diff routes them to the instance the registry holds for their target. Its absence shows as this file's
-//! dfail! site in a run's record, naming the operation.
+//! the step it was listed in, so the next listing does not name it again. A cross-agent operation
+//! (`windowproxy.*`, `object.*`) is routed by the session to the instance holding its target (session.rs's
+//! ask_operation) and never reaches this file.
 
 use std::collections::BTreeMap;
 
@@ -193,8 +191,7 @@ pub fn answer(
     }
     let Some(args) = op.strip_prefix("document.fetch\t") else {
         apiclient_check::dfail!(&format!(
-            "the engine asked the zone `{verb}` by rendezvous, which this host does not answer; build the \
-             cross-instance operations through the registry's instance for their target"
+            "the engine asked the zone `{verb}` by rendezvous, which this host does not answer; build its arm"
         ));
         let token = format!("`{verb}` is an operation this zone does not carry");
         say(req, verb, "", "declined", &token);

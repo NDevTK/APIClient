@@ -43,6 +43,9 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_host_answer", "(i32,i64,i32,i64,i32)"),
     ("qjs_route", "(i64,i64,i64)"),
     ("qjs_world_gone", "(i64)"),
+    ("qjs_perform", "(i64,i64)"),
+    ("qjs_host_answer_remote", "i32(i32,i64,i64,i64)"),
+    ("qjs_host_answers_exhausted", "(i32)"),
     ("qjs_result", "i64()"),
     ("qjs_emit_partial", "(i32)"),
     ("qjs_result_next", "i64()"),
@@ -398,6 +401,38 @@ impl EngineInstance {
         let a = [self.str_arg(world)];
         self.call("qjs_world_gone", &a, &mut []);
         self.release_args(&a);
+    }
+
+    /// qjs_perform: the cross-agent operation `record` asked of this instance under the zone's `token`.
+    pub fn qjs_perform(&mut self, token: &[u8], record: &[u8]) {
+        let a = [self.str_arg(token), self.str_arg(record)];
+        self.call("qjs_perform", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    /// qjs_host_answer_remote: a peer timeline's completion for rendezvous `req`; whether a flow took it.
+    pub fn qjs_host_answer_remote(
+        &mut self,
+        req: u32,
+        world: &[u8],
+        marks: &[u8],
+        completion: &[u8],
+    ) -> i32 {
+        let a = [
+            Val::I32(req as i32),
+            self.str_arg(world),
+            self.str_arg(marks),
+            self.str_arg(completion),
+        ];
+        let mut r = [Val::I32(0)];
+        self.call("qjs_host_answer_remote", &a, &mut r);
+        self.release_args(&a[1..]);
+        i32_of(&r[0])
+    }
+
+    /// qjs_host_answers_exhausted: no peer timeline will answer rendezvous `req` again.
+    pub fn qjs_host_answers_exhausted(&mut self, req: u32) {
+        self.call("qjs_host_answers_exhausted", &[Val::I32(req as i32)], &mut []);
     }
 
     pub fn qjs_host_requests(&mut self) -> Vec<u8> {

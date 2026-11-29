@@ -32,7 +32,8 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use crate::fetch::{
     DocumentRecord, FetchRequest, Outcome, ZoneFetch, header_block, origin_of_url, site_of_url,
 };
-use crate::notice::{self, Create, Effect, declined, sandbox_word};
+use crate::notice::{self, Create, Effect, declined, marks_ok, sandbox_word};
+use crate::operations::{self, Handed};
 use crate::registry::{InstanceId, Registry, Seated, requests_oac, serialized_origin};
 use crate::requests::{self, Held};
 use crate::{pay, secure_context};
@@ -71,6 +72,17 @@ enum Delivery {
         due: i64,
     },
     WorldGone(String),
+    /// A cross-agent operation the zone hands this instance to perform (qjs_perform).
+    Perform { token: String, record: String },
+    /// A peer timeline's completion for this instance's rendezvous `req` (qjs_host_answer_remote).
+    Answer {
+        req: u32,
+        world: String,
+        marks: String,
+        completion: String,
+    },
+    /// No peer timeline will answer this instance's rendezvous `req` again (qjs_host_answers_exhausted).
+    Exhausted(u32),
 }
 
 struct Instance {
@@ -102,11 +114,32 @@ pub struct Session {
     /// The foreign world vectors each instance's park carried to its residue (engine.c's
     /// engine_notify_worlds_parked).
     parked_worlds: Vec<(InstanceId, String)>,
+    /// The cross-agent operations handed to a performing instance, by the token the zone minted.
+    operations: operations::Table,
 }
 
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
 pub fn refuse_unless(ok: bool, why: String) -> Result<(), EngineFailure> {
     if ok { Ok(()) } else { Err(EngineFailure(why)) }
+}
+
+/// A qjs_host_requests line split as `id<TAB>asker<TAB>op` when its op is a cross-agent operation, or None.
+fn operation_line(line: &str) -> Result<Option<(u32, &str, &str)>, EngineFailure> {
+    let mut f = line.splitn(3, '\t');
+    let (Some(id), Some(asker), Some(op)) = (f.next(), f.next(), f.next()) else {
+        return Err(EngineFailure(format!(
+            "a host request line is not `id<TAB>asker<TAB>op`: {line:?}"
+        )));
+    };
+    if !operations::is_operation(op) {
+        return Ok(None);
+    }
+    let req: u32 = id
+        .parse()
+        .ok()
+        .filter(|&r| r != 0)
+        .ok_or_else(|| EngineFailure(format!("a host request names the id `{id}`")))?;
+    Ok(Some((req, asker, op)))
 }
 
 /// The test_forced.c abi_main order (init, load to completion, the peer reference and arrival, begin), with the
@@ -205,6 +238,7 @@ impl Session {
             instances: Vec::new(),
             unmade: BTreeMap::new(),
             parked_worlds: Vec::new(),
+            operations: operations::Table::default(),
         }
     }
 
@@ -325,6 +359,27 @@ impl Session {
                         .qjs_route(record.as_bytes(), stamp.as_bytes(), due)?
                 }
                 Delivery::WorldGone(world) => me.process.qjs_world_gone(world.as_bytes())?,
+                Delivery::Perform { token, record } => {
+                    me.process.qjs_perform(token.as_bytes(), record.as_bytes())?
+                }
+                Delivery::Answer {
+                    req,
+                    world,
+                    marks,
+                    completion,
+                } => {
+                    let taken = me.process.qjs_host_answer_remote(
+                        req,
+                        world.as_bytes(),
+                        marks.as_bytes(),
+                        completion.as_bytes(),
+                    )?;
+                    eprintln!(
+                        "[host] @REMOTEANSWER {}",
+                        serde_json::json!({"to": me.id.0, "req": req, "world": world, "taken": taken})
+                    );
+                }
+                Delivery::Exhausted(req) => me.process.qjs_host_answers_exhausted(req)?,
             }
         }
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
@@ -365,12 +420,15 @@ impl Session {
             step == ENGINE_STEP_YIELD || step == ENGINE_STEP_STALLED,
             format!("qjs_step answered {step}"),
         )?;
-        let me = &mut self.instances[i];
-        let asked = String::from_utf8(me.process.qjs_host_requests()?)
+        let asked = String::from_utf8(self.instances[i].process.qjs_host_requests()?)
             .map_err(|_| EngineFailure("the engine's host requests are not UTF-8".to_owned()))?;
         for line in asked.split('\n').filter(|l| !l.is_empty()) {
+            if let Some((req, asker, op)) = operation_line(line)? {
+                self.ask_operation(i, req, asker, op)?;
+                continue;
+            }
             requests::answer(
-                &mut me.process,
+                &mut self.instances[i].process,
                 &mut self.net,
                 &mut self.zone,
                 &self.reg,
@@ -379,6 +437,7 @@ impl Session {
                 line,
             )?;
         }
+        let me = &mut self.instances[i];
         let pending = me.process.qjs_pending()?;
         if pending.is_empty() && asked.is_empty() {
             if step == ENGINE_STEP_STALLED {
@@ -430,6 +489,61 @@ impl Session {
                     }
                 }
                 Ok(())
+            }
+            Effect::RemoteAnswer {
+                token,
+                world,
+                marks,
+                completion,
+            } => {
+                let from = self.instances[i].id;
+                let Some(h) = self.operations.of(&token, from) else {
+                    return Err(EngineFailure(format!(
+                        "a remoteop.answer names the token {token}, which this zone did not hand this instance"
+                    )));
+                };
+                // One timeline answers one question once: the answering flow spends the token as it answers.
+                refuse_unless(
+                    !h.by.contains(&world),
+                    format!("the timeline {world} answered the operation {token} twice"),
+                )?;
+                h.by.push(world.clone());
+                let (asker, req) = (h.asker, h.req);
+                self.deliver(
+                    asker,
+                    Delivery::Answer {
+                        req,
+                        world,
+                        marks,
+                        completion,
+                    },
+                );
+                Ok(())
+            }
+            Effect::RemoteExhausted(token) => {
+                let from = self.instances[i].id;
+                refuse_unless(
+                    self.operations.of(&token, from).is_some(),
+                    format!("a remoteop.exhausted names the token {token}, which this zone did not hand this instance"),
+                )?;
+                let h = self.operations.take(&token).expect("the token was just found");
+                self.deliver(h.asker, Delivery::Exhausted(h.req));
+                Ok(())
+            }
+            Effect::RemoteRetracted(token) => {
+                // The performing instance parked holding the operation: it is asked again, of the instance that
+                // holds its document now.
+                let from = self.instances[i].id;
+                refuse_unless(
+                    self.operations.of(&token, from).is_some(),
+                    format!("a remoteop.retracted names the token {token}, which this zone did not hand this instance"),
+                )?;
+                let h = self.operations.take(&token).expect("the token was just found");
+                let a = self.index_of(h.asker);
+                if self.instances[a].state == State::Done {
+                    return Ok(());
+                }
+                self.ask_operation(a, h.req, &h.asker_doc, &h.record)
             }
             Effect::WorldParked(vector) => {
                 // Written at one site, inside the park the zone asked for (qjs_request_park).
@@ -526,6 +640,117 @@ impl Session {
         eprintln!(
             "[host] @ROUTED {}",
             serde_json::json!({"from": from.0, "to": to.0, "target": target, "senderOrigin": stamp, "due": due})
+        );
+        Ok(())
+    }
+
+    /// `d` written into instance `to` before its next step, which a stalled instance is woken for.
+    fn deliver(&mut self, to: InstanceId, d: Delivery) {
+        let t = self.index_of(to);
+        let x = &mut self.instances[t];
+        if x.state == State::Done {
+            return;
+        }
+        x.inbox.push(d);
+        if x.state == State::Stalled {
+            x.state = State::Running;
+        }
+    }
+
+    /// A cross-agent operation instance `i`'s document `asker` asked by rendezvous `req`, read as input and
+    /// routed to the instance holding its target, judged by the one firing rule as a post is. A refusal is a
+    /// decline, which the asking flow forks into a waiting arm and a failure arm. Synchronous reads suspend the
+    /// asking flow only: the performing instance answers by running a program on its own frontier, and every
+    /// completion arrives through its notices.
+    fn ask_operation(
+        &mut self,
+        i: usize,
+        req: u32,
+        asker: &str,
+        op: &str,
+    ) -> Result<(), EngineFailure> {
+        let from = self.instances[i].id;
+        let verb = op.split('\t').next().unwrap_or(op);
+        let what = format!("{verb} rendezvous {req}");
+        let refuse = |s: &mut Session, why: &str| -> Result<(), EngineFailure> {
+            declined(&what, why);
+            s.instances[i]
+                .process
+                .qjs_host_decline(req, why.as_bytes())
+                .map(|_| ())
+        };
+        let o = match operations::parse(op) {
+            Ok(o) => o,
+            Err(why) => return refuse(self, &why),
+        };
+        if !marks_ok(o.marks) {
+            return Err(EngineFailure(format!(
+                "an operation's marks are not the word engine_record_head writes: {op:?}"
+            )));
+        }
+        let Some(asked) = self.reg.asker(from, asker).map(|s| s.record.record) else {
+            return refuse(self, "blocked-asker:asker-unprovisioned");
+        };
+        if let Some(why) = self.unmade.get(o.target).cloned() {
+            return refuse(self, &why);
+        }
+        let Some(to) = self.reg.holder(o.target).filter(|&t| t != from) else {
+            return refuse(self, "blocked-asker:target-unprovisioned");
+        };
+        if self.instances[self.index_of(to)].state == State::Done {
+            return refuse(self, "the target's instance has finished its frontier");
+        }
+        let target_origin = serialized_origin(
+            self.reg
+                .origin(to)
+                .expect("the registry holds the target's instance"),
+        );
+        match self
+            .zone
+            .policy
+            .decide_cross_document(&target_origin, o.marks, asked)
+        {
+            Err(e) => {
+                return refuse(
+                    self,
+                    &format!("the zone's URL parser refuses {target_origin}: {e}"),
+                );
+            }
+            Ok(d) => {
+                if let Admission::Refused(s) = d.admitted {
+                    return refuse(
+                        self,
+                        &format!(
+                            "blocked-signal:{}={}",
+                            signal_name(s),
+                            signal_value_name(s, d.vector[s as usize])
+                        ),
+                    );
+                }
+            }
+        }
+        let token = operations::Table::token(from, req);
+        self.operations.hand(
+            token.clone(),
+            Handed {
+                asker: from,
+                req,
+                asker_doc: asker.to_owned(),
+                record: op.to_owned(),
+                performer: to,
+                by: Vec::new(),
+            },
+        );
+        eprintln!(
+            "[host] @PERFORM {}",
+            serde_json::json!({"from": from.0, "to": to.0, "token": token, "verb": o.verb, "target": o.target})
+        );
+        self.deliver(
+            to,
+            Delivery::Perform {
+                token,
+                record: op.to_owned(),
+            },
         );
         Ok(())
     }

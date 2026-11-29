@@ -16,6 +16,7 @@
 
 mod fetch;
 mod notice;
+mod operations;
 mod pay;
 mod registry;
 mod requests;
