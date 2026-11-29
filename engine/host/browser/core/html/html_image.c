@@ -37,7 +37,8 @@
 #include "core/html/referrer_policy_attribute.h" /* HTML §2.5.5: the element's referrer policy */
 #include "core/html/cors_settings_attribute.h" /* §4.8.4.3.5 creates a POTENTIAL-CORS request, whose
                                                     credentials mode is HTML §2.5.1's over this attribute */
-#include "core/image/image_decoder.h"     /* css-images-3 §4.1's natural dimensions and the pixels, of the reply */
+#include "core/image/bitmap_image.h"      /* the reply's image data and its decoded frame */
+#include "core/image/image_decoder.h"     /* css-images-3 §4.1's natural dimensions of the reply */
 
 /* §4.8.4.3 "Processing model": "An image request's state is one of the following" — and the two composite
    answers the spec gives names to are derived from it rather than stored, because a stored copy of a derived
@@ -196,7 +197,7 @@ static void st_set_str(JSContext *ctx, JSValueConst st, const char *name, const 
    if any." Its fetch is discarded by the caller's `currentReq`/`pendingReq` write. */
 static void img_forget_data(JSContext *ctx, JSValueConst st)
 {
-    JS_SetPropertyStr(ctx, st, "bytes", JS_UNDEFINED);
+    JS_SetPropertyStr(ctx, st, "bitmap", JS_UNDEFINED);
     JS_SetPropertyStr(ctx, st, "naturalWidth", JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, st, "naturalHeight", JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, st, "pixelDensity", JS_NewFloat64(ctx, 1.0));
@@ -386,45 +387,29 @@ bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double
     return have;
 }
 
-/* See html_image.h: the current request's image data, decoded. The bytes are a server's: every way a decode
-   fails leaves by `return NULL`, laying no mark, and nothing about them is asserted. The format is asked of the
-   bytes (core/image/image_decoder.h), never of the reply's type. */
-uint8_t *html_image_decoded_rgba(JSContext *ctx, lxb_dom_element_t *el, uint32_t *w, uint32_t *h)
+/* See html_image.h: the current request's image data. The state is asked before the data because
+   §4.8.4.3.5 leaves the record's data in place when it writes `broken` (the write and the delivery are two arms of
+   one function), and `completely available` is what says the data is the current request's. */
+JSValue html_image_bitmap(JSContext *ctx, lxb_dom_element_t *el)
 {
-    JSValue wrapper, st = JS_UNDEFINED, buf = JS_UNDEFINED;
-    uint8_t *out = NULL;
-    const uint8_t *bytes;
-    size_t blen = 0;
+    JSValue wrapper, st = JS_UNDEFINED, img = JS_UNDEFINED;
 
-    DCHECK(g_ready, "an img element's pixels were read before §4.8.3 was declared");
-    DCHECK(el != NULL && w != NULL && h != NULL,
-           "an img element's pixels were asked for with no element, or with nowhere to report one of the two "
-           "extents — they are a PAIR and a caller holding one has a bitmap it cannot walk");
-    DCHECK(img_is_node(lxb_dom_interface_node(el)),
-           "pixels were asked of an element that is not an HTML `img` — every other replaced element states "
+    DCHECK(g_ready, "an img element's image data was read before §4.8.3 was declared");
+    DCHECK(el != NULL && img_is_node(lxb_dom_interface_node(el)),
+           "image data was asked of an element that is not an HTML `img` — every other replaced element states "
            "its own content, and core/layout/replaced_element.c is where each of those lives");
-    *w = *h = 0;
     wrapper = element_wrap(ctx, el);
-    if (JS_IsNull(wrapper)) return NULL;
-    /* An element no flow has reached carries no record, so it has no image data — the same complete answer
-       the absent record gives the state and dimension readers above. */
-    if (JS_GetOwnSlot(ctx, &st, wrapper, g_atom_state) <= 0) { JS_FreeValue(ctx, wrapper); return NULL; }
-    /* THE STATE IS ASKED BEFORE THE BYTES, so a request that has been aborted or re-issued cannot paint the
-       body of the one it replaced: §4.8.4.3.5 leaves the record's `bytes` in place when it writes `broken`,
-       because the write and the delivery are two arms of one function, and `completely available` is what
-       says the data on this record is the data of the request the element is currently making. */
-    if (st_int(ctx, st, "state") != HTML_IMAGE_COMPLETELY_AVAILABLE) goto done;
-    buf = JS_GetPropertyStr(ctx, st, "bytes");
-    bytes = JS_GetArrayBuffer(ctx, &blen, buf);
-    if (bytes == NULL || blen == 0) goto done;
-
-    out = image_decoder_first_frame(bytes, blen, w, h);
-
-done:
-    JS_FreeValue(ctx, buf);
+    if (JS_IsNull(wrapper)) return JS_UNDEFINED;
+    /* An element no flow has reached carries no record, so it has no image data. */
+    if (JS_GetOwnSlot(ctx, &st, wrapper, g_atom_state) > 0 &&
+        st_int(ctx, st, "state") == HTML_IMAGE_COMPLETELY_AVAILABLE) {
+        img = JS_GetPropertyStr(ctx, st, "bitmap");
+        DCHECK(JS_IsObject(img), "a completely available image request holds no image data; the delivery that "
+                                 "writes the state writes the data first");
+    }
     JS_FreeValue(ctx, st);
     JS_FreeValue(ctx, wrapper);
-    return out;
+    return img;
 }
 
 /* §4.8.4.3 "Processing model": "An img element is said to use srcset or picture if it has a srcset attribute
@@ -679,26 +664,11 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     body = fetch_reply_body(ctx, argv[0]);
     bytes = fetch_body_bytes(ctx, body, &blen);
     have_dims = image_decoder_natural_size(bytes, blen, &nat_w, &nat_h);
-    /* THE IMAGE DATA ITSELF, KEPT — AND KEPT HERE BECAUSE `bytes` DIES WITH `body` ON THE NEXT LINE.
-       "image request's image data" is a thing §4.8.4.3 gives every request that has one, and until now this
-       file read the dimensions out of the body and dropped the rest, so the only thing an available request
-       could answer was how big it was. A PAINTER needs the pixels: CSS 2.1 §E.2 "Painting order"'s step 7.2.1
-       asks for "the replaced content, atomically" and core/paint/box_paint.c reaches them through
-       `html_image_decoded_rgba` below.
-       THE PLACEMENT IS THE CONTRACT AND NOT A TIDINESS: core/fetch/fetch.h states that `fetch_body_bytes`
-       answers a pointer INTO THE BODY VALUE'S OWN BUFFER, valid exactly as long as the caller holds that
-       value — read that header's own paragraph for the sentence — so a copy taken after the free below would
-       be a read of released memory. It is guarded by the
-       same `have_dims` the arm below tests rather than written unconditionally, because a reply this engine
-       could not even measure is one §4.8.4.3.5 sends to `broken` — an element in that state has no image data
-       and a buffer hanging off it would be bytes no reader may use.
-       IT IS AN ArrayBuffer ON THE REQUEST'S OWN RECORD AND NOT A MALLOC'd C BUFFER, which is CLAUDE.md's rule
-       that platform data a flow holds is a JS value: this is a property write, so the per-flow COW delta
-       captures it like any other and the bytes fork per flow, park to the cold tier and resume with the flow
-       that learned them. A C allocation hung off the element would be captured by nothing.
-       THE ENCODED BYTES AND NOT THE DECODED ONES, for the reason `html_image_decoded_rgba` states. */
+    /* "image request's image data", kept before `body` is freed (fetch_body_bytes answers a pointer into it), as
+       core/image/bitmap_image.h's record: a JS value, so the bytes and their decode fork and park with the flow. A
+       reply this engine could not measure goes to `broken` below, which holds no image data. */
     if (have_dims)
-        JS_SetPropertyStr(ctx, st, "bytes", JS_NewArrayBufferCopy(ctx, bytes, blen));
+        JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, nat_w, nat_h));
     JS_FreeValue(ctx, body);
 
     if (have_dims) {

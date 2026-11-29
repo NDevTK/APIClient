@@ -25,9 +25,9 @@ typedef enum {
    CSS pixels; otherwise they are untouched. `ctx` is the element's node document's realm. */
 ImageInputImage image_input_image(JSContext *ctx, lxb_dom_element_t *el, double *w, double *h);
 
-/* The available image's pixels, non-premultiplied RGBA8, in a buffer the caller frees; NULL when there are
-   none to composite (not available, or bytes no decoder here reads). */
-uint8_t *image_input_decoded_rgba(JSContext *ctx, lxb_dom_element_t *el, uint32_t *w, uint32_t *h);
+/* The available image's data, core/image/bitmap_image.h's record (owned); JS_UNDEFINED when the image is not
+   available. */
+JSValue image_input_bitmap(JSContext *ctx, lxb_dom_element_t *el);
 
 /* §4.10.5.1.19's three trigger events that a content attribute write is: `type` entering the Image Button
    state, and `src` set or changed while in it. One of DOM §4.9's attribute change steps; it asks for itself

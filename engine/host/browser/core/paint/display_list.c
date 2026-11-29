@@ -314,6 +314,43 @@ uint32_t display_list_add_bitmap(DisplayList *dl, const uint8_t *rgba, uint32_t 
     return (uint32_t)dl->img_n++;
 }
 
+uint32_t display_list_reserve_bitmap(DisplayList *dl, uint32_t w, uint32_t h)
+{
+    DisplayBitmap bm;
+
+    DCHECK(dl != NULL && w > 0 && h > 0, "an image slot was reserved in no display list, or with a zero extent");
+    if (dl->img_n == dl->img_cap) {
+        size_t cap = dl->img_cap ? dl->img_cap * 2 : 4;
+        DisplayBitmap *v = lexbor_realloc(dl->img, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing a display list's bitmap array");
+        dl->img = v;
+        dl->img_cap = cap;
+    }
+    bm.rgba = NULL;
+    bm.w = w;
+    bm.h = h;
+    bm.n = 0;
+    dl->img[dl->img_n] = bm;
+    return (uint32_t)dl->img_n++;
+}
+
+void display_list_fill_bitmap(DisplayList *dl, uint32_t index, const uint8_t *rgba, size_t n)
+{
+    DisplayBitmap *bm;
+
+    DCHECK(dl != NULL && rgba != NULL && (size_t)index < dl->img_n, "an image slot was filled out of range or "
+                                                                    "with no pixels");
+    bm = &dl->img[index];
+    DCHECKF(bm->rgba == NULL && (size_t)bm->w * bm->h * 4 == n, "a %ux%u image slot was filled twice or with %zu "
+            "bytes; display_list_reserve_bitmap's extents and the decoded frame's are one header's",
+            bm->w, bm->h, n);
+    bm->rgba = lexbor_malloc(n);
+    CHECK(bm->rgba != NULL, "paint: OOM copying an image into a display list");
+    memcpy(bm->rgba, rgba, n);
+    bm->n = n;
+}
+
 const DisplayBitmap *display_list_bitmap(const DisplayList *dl, uint32_t index)
 {
     DCHECK(dl != NULL, "an image mark's pixels were asked of no display list");

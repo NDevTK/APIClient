@@ -446,6 +446,12 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark);
    mark at all, which is the positive statement that this element contributed no ink. */
 uint32_t display_list_add_bitmap(DisplayList *dl, const uint8_t *rgba, uint32_t w, uint32_t h, size_t n);
 
+/* A slot for `w` by `h` pixels not yet decoded, answering the index a mark names it by, and its filling with a copy
+   of `n` bytes, once. A slot never filled holds no pixels (`rgba` NULL, `n` 0): an image whose decoder produced
+   no frame, which composites nothing. */
+uint32_t display_list_reserve_bitmap(DisplayList *dl, uint32_t w, uint32_t h);
+void display_list_fill_bitmap(DisplayList *dl, uint32_t index, const uint8_t *rgba, size_t n);
+
 /* THE PIXELS A `DISPLAY_MARK_IMAGE` NAMES. The index is asserted IN RANGE, which is the invariant that makes
    an index sound where a pointer was refused: a mark naming a bitmap this list does not hold is this engine's
    two halves of one append having come apart, and it is caught at the read rather than by a surface walking

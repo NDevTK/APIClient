@@ -25,6 +25,7 @@
 #include "core/frame/policy_container.h"
 #include "core/html/html_form.h"
 #include "core/html/image_input_type.h"
+#include "core/image/bitmap_image.h"
 #include "core/image/image_decoder.h"
 
 /* The private key the record hangs off. The record is an ordinary property of the element's wrapper, so every
@@ -64,7 +65,7 @@ static JSValue ii_record(JSContext *ctx, JSValueConst wrap)
     JS_SetPropertyStr(ctx, st, "gen", JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, st, "naturalWidth", JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, st, "naturalHeight", JS_NewFloat64(ctx, 0.0));
-    JS_SetPropertyStr(ctx, st, "bytes", JS_UNDEFINED);
+    JS_SetPropertyStr(ctx, st, "bitmap", JS_UNDEFINED);
     JS_DefinePropertyValue(ctx, (JSValue)wrap, g_atom, JS_DupValue(ctx, st),
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return st;
@@ -98,7 +99,7 @@ static void ii_set_image(JSContext *ctx, JSValueConst st, ImageInputImage image)
     JS_SetPropertyStr(ctx, st, "image", JS_NewInt32(ctx, image));
     JS_SetPropertyStr(ctx, st, "naturalWidth", JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, st, "naturalHeight", JS_NewFloat64(ctx, 0.0));
-    JS_SetPropertyStr(ctx, st, "bytes", JS_UNDEFINED);
+    JS_SetPropertyStr(ctx, st, "bitmap", JS_UNDEFINED);
 }
 
 /* The src attribute's value as a JS string, or JS_NULL when absent. Owned. */
@@ -149,7 +150,7 @@ static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint
         if (have_dims) {
             JS_SetPropertyStr(ctx, st, "naturalWidth", JS_NewFloat64(ctx, nat_w));
             JS_SetPropertyStr(ctx, st, "naturalHeight", JS_NewFloat64(ctx, nat_h));
-            JS_SetPropertyStr(ctx, st, "bytes", JS_NewArrayBufferCopy(ctx, bytes, blen));
+            JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, nat_w, nat_h));
         }
     }
     JS_FreeValue(ctx, st);
@@ -401,27 +402,19 @@ ImageInputImage image_input_image(JSContext *ctx, lxb_dom_element_t *el, double 
     return image;
 }
 
-/* The bytes are a server's, so a refusal by the decoder is an answer (NULL), never an assert. */
-uint8_t *image_input_decoded_rgba(JSContext *ctx, lxb_dom_element_t *el, uint32_t *w, uint32_t *h)
+JSValue image_input_bitmap(JSContext *ctx, lxb_dom_element_t *el)
 {
-    JSValue wrap, st, buf = JS_UNDEFINED;
-    const uint8_t *bytes;
-    uint8_t *out = NULL;
-    size_t blen = 0;
+    JSValue wrap, st, img = JS_UNDEFINED;
 
-    *w = *h = 0;
     wrap = element_wrap(ctx, el);
     st = ii_record_get(ctx, wrap);
-    if (!JS_IsObject(st) || ii_int(ctx, st, "image") != IMAGE_INPUT_AVAILABLE) goto done;
-    buf = JS_GetPropertyStr(ctx, st, "bytes");
-    bytes = JS_GetArrayBuffer(ctx, &blen, buf);
-    if (bytes == NULL || blen == 0) goto done;
-    out = image_decoder_first_frame(bytes, blen, w, h);
-done:
-    JS_FreeValue(ctx, buf);
+    if (JS_IsObject(st) && ii_int(ctx, st, "image") == IMAGE_INPUT_AVAILABLE) {
+        img = JS_GetPropertyStr(ctx, st, "bitmap");
+        DCHECK(JS_IsObject(img), "an Image Button's available image holds no image data; ii_settle writes both");
+    }
     JS_FreeValue(ctx, st);
     JS_FreeValue(ctx, wrap);
-    return out;
+    return img;
 }
 
 void image_input_declare(JSContext *ctx)

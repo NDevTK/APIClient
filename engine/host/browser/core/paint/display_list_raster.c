@@ -688,6 +688,8 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
     paint.spans = 0;
     paint.pixels = 0;
     if (!(paint.dw > 0.0) || !(paint.dh > 0.0)) return;
+    /* A slot whose image's decoder produced no frame (display_list_reserve_bitmap) composites nothing. */
+    if (paint.bm->rgba == NULL) return;
 
     raster_path_init(&p);
     raster_path_rect(&p, paint.dx, paint.dy, paint.dw, paint.dh);

@@ -228,8 +228,10 @@ bool box_paint_end(BoxPaintWalk *w);
 /* Whether the offer `step` paints next has its asks answered, under a resting drive this opens on the entered
    job: CSSOM View §6's client rectangles of its element and, for CSS 2.1 §E.2's step 7.2, what `bp_line_boxes`
    reads (the inline formatting context condition, the anonymous block boxes and each run's line boxes). The
-   offer is held, so `step` paints the one asked. False ("not yet") when the activation must rest; true when the
-   sequence is complete. Asked before each `step`, with no drive open; asserted as `step` is. */
+   offer is held, so `step` paints the one asked. Once no offer is left, one rest unit of the decode an image mark
+   laid before its image was decoded waits on (core/image/bitmap_image.h), filling the mark's pixels when it ends,
+   as Blink's raster decodes what its paint recorded. False ("not yet") when the activation must rest; true when the
+   sequence is complete and every image decoded. Asked before each `step`, with no drive open; asserted as `step` is. */
 bool box_paint_ready(BoxPaintWalk *w);
 
 #endif

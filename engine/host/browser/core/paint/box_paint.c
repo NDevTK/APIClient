@@ -23,9 +23,10 @@
 #include "core/frame/viewport.h"
 #include "core/html/html_canvas_element.h" /* canvas_bitmap_get — HTML §15.4.1's "the contents of such
                                               elements are the element's bitmap, if any" */
-#include "core/html/html_image.h"    /* html_image_decoded_rgba — CSS 2.1 §E.2's "the replaced content", for
+#include "core/html/html_image.h"    /* html_image_bitmap — CSS 2.1 §E.2's "the replaced content", for
                                         an `img` */
-#include "core/html/image_input_type.h"   /* image_input_decoded_rgba — an Image Button's image */
+#include "core/html/image_input_type.h"   /* image_input_bitmap — an Image Button's image */
+#include "core/image/bitmap_image.h"      /* an image's decoded frame, and the decode a paint steps */
 #include "core/layout/block_flow.h"  /* CSS 2.2 §9.2.1.1's TWO shapes of one inline formatting context */
 #include "core/layout/box_tree.h"   /* css-display-3 §2.5's spliced child sequence — the range this walk steps */
 #include "core/layout/containment.h"
@@ -38,14 +39,24 @@
 #include "core/paint/display_list.h"
 #include "core/paint/paint_order.h"
 #include "core/layout/layout_job.h"   /* the resting drive the next offer's asks are made under */
+#include "solver/metrics.h"
 #include "solver/rest_unit.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 #include "quickjs.h"
+
+/* An image mark laid before its image's frame was decoded: the bitmap slot it names, filled once the element's
+   image decodes (box_paint_ready), as Blink's paint records an image that raster decodes. */
+typedef struct {
+    uint32_t           bitmap;
+    lxb_dom_element_t *el;
+} BpPendingImage;
 
 typedef struct {
     JSContext      *ctx;
     DisplayList    *out;
     BoxPaintCensus *census;
+    BpPendingImage *pending;    /* owned, `npending` of `pending_cap`, in the order the marks were laid */
+    size_t          npending, pending_cap;
     /* WHY THE OFFER BEING SERVED RIGHT NOW LAID NOTHING — a bitmask over core/paint/box_paint.h's
        `BoxPaintDecline`, cleared by `bp_visit` at each offer and read by `bp_offer_done` at that same offer's
        tail. IT IS A MASK AND NOT A SINGLE VALUE because one offer is one of CSS 2.1 §E.2 "Painting order"'s
@@ -435,7 +446,7 @@ static void bp_content_box_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
  * declaration is exactly what makes the two differ.
  *
  * THE PIXELS ARE BORROWED AND THE LIST TAKES A COPY, which is what lets the two producers hand over memory
- * they own differently: `html_image_decoded_rgba` answers a buffer its caller must `free`, and
+ * they own differently: `bitmap_image_frame` answers a pointer into the image record's buffer, and
  * `canvas_bitmap_get` answers a pointer INTO the canvas's own typed array that nothing here may release. One
  * `const uint8_t *` covers both because `display_list_add_bitmap` copies before it returns — see
  * display_list.h's `DisplayImage` for why the list owns its pixels rather than borrowing them.
@@ -463,8 +474,7 @@ static void bp_content_box_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
  * the content box for a bitmap whose ratio is not that box's.
  * RETIREMENT: this record goes when the rectangle below is §4.3's concrete object size rather than the
  * content box. */
-static void bp_composite_content_box(BpState *st, lxb_dom_element_t *el,
-                                     const uint8_t *rgba, uint32_t w, uint32_t h)
+static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap)
 {
     DisplayMark m;
     CssPx x, y;
@@ -480,49 +490,67 @@ static void bp_composite_content_box(BpState *st, lxb_dom_element_t *el,
        forces and the only one that works: `display_list_add_bitmap` ANSWERS the index, so a mark built first
        would carry a promise about a bitmap that had not arrived, and `display_list_append` asserts against
        exactly that. */
-    m.image.bitmap = display_list_add_bitmap(st->out, rgba, w, h, (size_t)w * (size_t)h * 4);
+    m.image.bitmap = bitmap;
     display_list_append(st->out, &m);
 }
 
-/* HTML §15.4.2 "Images"' FIRST RULE — "If the element represents an image, the user agent is expected to treat
- * the element as a replaced element and render the image according to the rules for doing so defined in CSS."
- *
- * A REFUSAL LAYS NO MARK AND IS NOT AN ERROR. `html_image_decoded_rgba` answers NULL for an element that has
- * issued no request, one whose reply has not arrived, one the network refused, one whose state is `broken`
- * and one whose bytes are in a format this engine has no decoder for — and every one of those is a document's
- * or a server's doing rather than this engine's, so the answer is ink that is absent and never an abort. That
- * is the same shape `dlr_glyph` gives an empty outline one kind over: the mark count beside the surface is
- * what a reader tells the two apart by.
- * THE BRAND TEST IS THE CALLER'S AND IS NOT WRITTEN HERE. `html_image_decoded_rgba` opens with a DCHECK that
- * its element is an HTML `img`, which is a contract between two of this engine's own components and is sound
- * — what was wrong was the CALL, and `bp_replaced_content`'s dispatch is what makes that contract hold. */
-static bool bp_replaced_image(BpState *st, lxb_dom_element_t *el)
+static void bp_composite_content_box(BpState *st, lxb_dom_element_t *el,
+                                     const uint8_t *rgba, uint32_t w, uint32_t h)
 {
-    uint8_t *rgba;
-    uint32_t w = 0, h = 0;
-
-    rgba = html_image_decoded_rgba(st->ctx, el, &w, &h);
-    if (rgba == NULL) { bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT); return true; }
-    bp_composite_content_box(st, el, rgba, w, h);
-    free(rgba);
-    return true;
+    bp_image_mark(st, el, display_list_add_bitmap(st->out, rgba, w, h, (size_t)w * (size_t)h * 4));
 }
 
-/* HTML §15.4.2 "Images"' first rule for an `input` in HTML §4.10.5.1.19 "Image Button state (type=image)":
- * the image's pixels, when it has them. Rule 2's box holds the text the element represents, which for an
- * element with no alt attribute is none, and an image still being fetched has nothing yet; both lay no mark.
- * Named residual: rule 5's button content, the alt text, is not painted. Next: the text_run measure over a
- * supplied string that rule 5's size needs, then a glyph run here. Absence shows as an Image Button with an
- * alt attribute and no image laying no ink inside its box. */
-static bool bp_replaced_image_button(BpState *st, lxb_dom_element_t *el)
+/* The image data of `el`, an `img` or an Image Button: core/image/bitmap_image.h's record (owned), or JS_UNDEFINED
+   when it has none to composite. */
+static JSValue bp_image_record(JSContext *ctx, lxb_dom_element_t *el)
 {
-    uint8_t *rgba;
+    return lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_IMG) ? html_image_bitmap(ctx, el)
+                                                                          : image_input_bitmap(ctx, el);
+}
+
+/* An image's ink: its decoded frame, or, before its first decode in this flow, a slot of its natural size that
+   box_paint_ready fills once the decode has run at the rest unit. A decode that produced no frame lays no mark. */
+static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
+{
+    JSValue img = bp_image_record(st->ctx, el);
+    const uint8_t *rgba = NULL;
     uint32_t w = 0, h = 0;
 
-    rgba = image_input_decoded_rgba(st->ctx, el, &w, &h);
-    if (rgba == NULL) { bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT); return true; }
-    bp_composite_content_box(st, el, rgba, w, h);
-    free(rgba);
+    if (JS_IsUndefined(img)) {
+        bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
+        return;
+    }
+    if (bitmap_image_frame(st->ctx, img, &rgba, &w, &h)) {
+        if (rgba != NULL) bp_composite_content_box(st, el, rgba, w, h);
+        else bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
+    } else {
+        bitmap_image_size(st->ctx, img, &w, &h);
+        if (st->npending == st->pending_cap) {
+            size_t cap = st->pending_cap ? st->pending_cap * 2 : 4;
+            BpPendingImage *v = lexbor_realloc(st->pending, cap * sizeof *v);
+
+            CHECK(v != NULL, "paint: OOM growing the images a walk waits to decode");
+            st->pending = v;
+            st->pending_cap = cap;
+        }
+        st->pending[st->npending].bitmap = display_list_reserve_bitmap(st->out, w, h);
+        st->pending[st->npending].el = el;
+        bp_image_mark(st, el, st->pending[st->npending++].bitmap);
+    }
+    JS_FreeValue(st->ctx, img);
+}
+
+/* HTML §15.4.2 "Images"' first rule — "If the element represents an image, the user agent is expected to treat
+ * the element as a replaced element and render the image according to the rules for doing so defined in CSS" —
+ * for an `img`, and for an `input` in HTML §4.10.5.1.19 "Image Button state (type=image)".
+ * An element with no image data (no request, no reply, `broken`) lays no mark, which is a document's or a server's
+ * doing and never an abort. The brand test is `bp_replaced_content`'s dispatch.
+ * Named residual. Not covered: an Image Button's rule 5 button content, the alt text. Next diff builds: the
+ * text_run measure over a supplied string that rule 5's size needs, then a glyph run here. Absence shows as: an
+ * Image Button with an alt attribute and no image laying no ink inside its box. */
+static bool bp_replaced_image(BpState *st, lxb_dom_element_t *el)
+{
+    bp_composite_image(st, el);
     return true;
 }
 
@@ -591,11 +619,11 @@ static bool bp_replaced_canvas(BpState *st, lxb_dom_element_t *el)
  * content" is a different thing for each replaced element and HTML states each one separately — §15.4.2
  * "Images"' first rule for an `img`, §15.4.1 "Embedded content"'s canvas sentence for a `canvas` — so a
  * producer that asked ONE of them for every box would be reading the wrong resource. WHAT USED TO BE HERE DID
- * EXACTLY THAT: it called `html_image_decoded_rgba` for every box `replaced_element_of(el).replaced` answered
+ * EXACTLY THAT: it called `html_image_bitmap` for every box `replaced_element_of(el).replaced` answered
  * true for, and that entry's FIRST act is a DCHECK that its element is an HTML `img` — so an inline-level
  * `<canvas>`, `<iframe>`, `<video>` or `<embed>` on a line ABORTED THE PAINT, in a dev build, on markup the
  * DOCUMENT chose. That is CLAUDE.md's line between what may be asserted and what must be dispatched, arriving
- * at a caller rather than at the assert: the contract inside `html_image_decoded_rgba` is sound and it was
+ * at a caller rather than at the assert: the contract inside `html_image_bitmap` is sound and it was
  * the CALL that had no right to be made.
  *
  * THE TAIL IS A GUARD AND NOT A GAP. The set of elements that reach here is core/layout/replaced_element.c's
@@ -637,7 +665,7 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
            "component having come apart");
     if (lxb_html_tree_node_is(n, LXB_TAG_IMG)) return bp_replaced_image(st, el);
     if (lxb_html_tree_node_is(n, LXB_TAG_CANVAS)) return bp_replaced_canvas(st, el);
-    if (lxb_html_tree_node_is(n, LXB_TAG_INPUT)) return bp_replaced_image_button(st, el);
+    if (lxb_html_tree_node_is(n, LXB_TAG_INPUT)) return bp_replaced_image(st, el);
     /* THE THREE THAT REPRESENT NOTHING THIS AGENT CAN COMPOSITE — see the residual above for which sentence
        makes each of them empty. They are spelled out rather than folded into the tail so that the tail stays
        a statement about `replaced_element_of` growing a row. */
@@ -1427,6 +1455,8 @@ struct BoxPaintWalk {
     bool              held;     /* `step` and `el` are the next offer, taken from `order` and not yet painted */
     PaintStep         step;
     lxb_dom_element_t *el;
+    size_t            decoded;   /* how many of `st.pending` have been decoded and filled, in order */
+    BitmapImageDecoder *decoder; /* the decode of `st.pending[decoded]`, a re-derivable cache (bitmap_image.h) */
 };
 
 BoxPaintWalk *box_paint_begin(JSContext *ctx, lxb_dom_element_t *context_el, DisplayList *out,
@@ -1482,6 +1512,35 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     return ready;
 }
 
+/* One rest unit of the decode the next pending image mark waits on, filling its slot once the decode has ended
+   with the frame, or leaving it empty when the decoder produced none. True when no image is left to decode. The
+   elements and their records are unchanged since the walk laid the marks, by layout_job.h's memo validity. */
+static bool bp_decode_pending(BoxPaintWalk *w)
+{
+    BpPendingImage *p;
+    JSValue img;
+    const uint8_t *rgba = NULL;
+    uint32_t iw = 0, ih = 0;
+    bool ended;
+
+    if (w->decoded == w->st.npending) return true;
+    p = &w->st.pending[w->decoded];
+    img = bp_image_record(w->st.ctx, p->el);
+    DCHECK(JS_IsObject(img), "an image mark's element lost its image data while the walk that laid it rested");
+    rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
+    ended = bitmap_image_decode_step(w->st.ctx, img, &w->decoder);
+    rest_unit_end();
+    if (ended) {
+        CHECK(bitmap_image_frame(w->st.ctx, img, &rgba, &iw, &ih), "bitmap image: an ended decode holds no frame");
+        if (rgba != NULL) display_list_fill_bitmap(w->st.out, p->bitmap, rgba, (size_t)iw * ih * 4);
+        w->decoded++;
+    }
+    JS_FreeValue(w->st.ctx, img);
+    if (w->decoded == w->st.npending) return true;
+    METRIC_ADD(paint_decode_rests, 1);
+    return false;
+}
+
 bool box_paint_ready(BoxPaintWalk *w)
 {
     LayoutJobDrive d;
@@ -1491,7 +1550,7 @@ bool box_paint_ready(BoxPaintWalk *w)
     DCHECK(css_cascade_record_is_held(),
            "CSS 2.1 §E.2's next offer was asked with no cascade record held — its caller asks inside the layout "
            "job the walk paints on");
-    if (!bp_hold_next(w)) return true;
+    if (!bp_hold_next(w)) return bp_decode_pending(w);
     rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
     layout_job_drive_begin_resting(&d);
     ready = element_view_client_rects_ask(w->el, &d) && (w->step != PAINT_STEP_LINE_BOXES || bp_line_boxes_ask(w->el));
@@ -1508,7 +1567,12 @@ bool box_paint_step(BoxPaintWalk *w)
     DCHECK(css_cascade_record_is_held(),
            "CSS 2.1 §E.2's painter was stepped with no cascade record held — its caller paints inside a layout job "
            "or a computed style hold that spans the walk");
-    if (!bp_hold_next(w)) return false;
+    if (!bp_hold_next(w)) {
+        DCHECKF(w->decoded == w->st.npending, "a walk reached its end with %zu of its %zu image marks undecoded; "
+                "box_paint_ready decodes them before it answers that the sequence is complete",
+                w->st.npending - w->decoded, w->st.npending);
+        return false;
+    }
     w->held = false;
     w->ok = bp_visit(w->step, w->el, &w->st);
     return w->ok;
@@ -1568,6 +1632,8 @@ bool box_paint_end(BoxPaintWalk *w)
                 w->st.census->offers, i, w->st.census->decline[i]);
     ok = w->ok;
     paint_order_free(w->order);
+    bitmap_image_decoder_free(w->decoder);
+    free(w->st.pending);
     free(w);
     return ok;
 }

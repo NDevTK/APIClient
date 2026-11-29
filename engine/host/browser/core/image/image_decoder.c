@@ -240,6 +240,12 @@ const char *image_decoder_refusal(const ImageDecoder *d)
     return d->phase == PHASE_ENDED && d->ended == IMAGE_DECODE_CORRUPT ? d->refusal : NULL;
 }
 
+size_t image_decoder_revealed(const ImageDecoder *d)
+{
+    DCHECK(d != NULL, "an image decode's coordinate was asked of nothing");
+    return d->src.meta.wi;
+}
+
 void image_decoder_free(ImageDecoder *d)
 {
     if (d == NULL) return;
@@ -256,22 +262,4 @@ bool image_decoder_natural_size(const uint8_t *bytes, size_t n, uint32_t *w, uin
 
     image_decoder_free(d);
     return have;
-}
-
-uint8_t *image_decoder_first_frame(const uint8_t *bytes, size_t n, uint32_t *w, uint32_t *h)
-{
-    ImageDecoder *d = image_decoder_new(bytes, n, IMAGE_DECODE_FIRST_FRAME);
-    uint8_t *out;
-    size_t len = 0;
-
-    DCHECK(w != NULL && h != NULL, "an image's first frame was asked with nowhere to put its size");
-    *w = *h = 0;
-    (void)image_decoder_run(d);
-    out = image_decoder_take_rgba(d, &len);
-    if (out != NULL) {
-        CHECK(image_decoder_size(d, w, h), "image decoder: a frame was begun with no size read");
-        DCHECKF((size_t)*w * *h * 4 == len, "the decoder's %ux%u frame holds %zu bytes", *w, *h, len);
-    }
-    image_decoder_free(d);
-    return out;
 }

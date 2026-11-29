@@ -2708,6 +2708,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inlineflex.h"
 #include "fixture/clientextent.h"
 #include "fixture/paintrest.h"
+#include "fixture/paintdecode.h"
 #include "fixture/deepnest.h"
 #include "fixture/contain.h"
 #include "fixture/cqunits.h"
@@ -3702,6 +3703,7 @@ TF_DOCS[] = {
     { "inlineflex", HTML_INLINEFLEX },
     { "clientextent", HTML_CLIENTEXTENT },
     { "paintrest", HTML_PAINTREST },
+    { "paintdecode", HTML_PAINTDECODE },
     { "deepnest", HTML_DEEPNEST },
     { "contain", HTML_CONTAIN },
     { "cqunits", HTML_CQUNITS },
@@ -7676,7 +7678,14 @@ TF_UNIT void display_image_mark_selftest(void)
         { 4, 0, 0 }, { 4, 1, 0 }, { 4, 2, 1 }, { 4, 3, 1 }
     };
 
-    rgba = image_decoder_first_frame(PNG_2x2, sizeof PNG_2x2, &w, &h);
+    {
+        ImageDecoder *d = image_decoder_new(PNG_2x2, sizeof PNG_2x2, IMAGE_DECODE_FIRST_FRAME);
+
+        (void)image_decoder_run(d);
+        rgba = image_decoder_take_rgba(d, &n);
+        if (!image_decoder_size(d, &w, &h)) w = h = 0;
+        image_decoder_free(d);
+    }
     CHECK(rgba != NULL && w == 2 && h == 2,
           "@IMGMARK's committed 2x2 PNG did not decode to the 2x2 its own IHDR states — this row's fixture is "
           "bytes this tree holds, so a refusal is core/image/image_decoder.c disagreeing with it");
@@ -23840,6 +23849,26 @@ TF_UNIT void probes_paintrest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `paintdecode` document (fixture/paintdecode.h): the image loaded at its natural width, its paint
+   rested between every two of the decode's 43 rest units (691,254 bytes over 16 KiB units), and the decode spans
+   counted every byte once beside the load's header pass of one unit. */
+TF_UNIT void probes_paintdecode(const char *js, Probe *tab, int *n) {
+    const long rests = tf_json_long(js, "\"_layoutPaintDecodeRests\":");
+    const long spans = tf_json_long(js, "\"twImageDecodeSpans\":");
+    const long bytes = tf_json_long(js, "\"twImageDecodeBytes\":");
+    const char *why = NULL;
+    int tt = 1;
+
+    fold_row(&tt, &why, param_value_is(js, "/api/paintdecode", "w", "480"),
+             "NOT REACHED: there is no /api/paintdecode record naming the image's natural width 480");
+    fold_row(&tt, &why, rests >= 42,
+             "update the rendering step 22 decoded the image without resting between its rest units");
+    fold_row(&tt, &why, spans >= 44 && bytes >= 16384 + 691254,
+             "the decode spans did not count each of the image's bytes and each rest unit as the decode ran");
+    const Probe rows[] = { { "paint-decode-rests", tt, "/api/paintdecode", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, 1);
+}
+
 /* The rows of the `contchain` document (fixture/contchain.h). */
 TF_UNIT void probes_contchain(const char *js, Probe *tab, int *n) {
     /* The waiting arm parks inside a 100000-link continuation chain and is released with the frontier; the
@@ -38941,6 +38970,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_rxsearch);
     PROBES_DOC(probes_clientextent);
     PROBES_DOC(probes_paintrest);
+    PROBES_DOC(probes_paintdecode);
     PROBES_DOC(probes_deepnest);
     PROBES_DOC(probes_contain);
     PROBES_DOC(probes_cqunits);

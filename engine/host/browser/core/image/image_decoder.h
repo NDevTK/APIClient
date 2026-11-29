@@ -52,16 +52,9 @@ uint8_t *image_decoder_take_rgba(ImageDecoder *d, size_t *n);
 /* The decoder's own message for a CORRUPT answer ("#png: bad checksum"), or this file's for a size Chromium's
    decoder fails; static; NULL for any other answer. */
 const char *image_decoder_refusal(const ImageDecoder *d);
+/* How many of the bytes the decode has revealed to the decoder: its coordinate, a rest unit more per step. */
+size_t image_decoder_revealed(const ImageDecoder *d);
 void image_decoder_free(ImageDecoder *d);
-
-/* The first frame's bitmap of `bytes[0 .. n)`, decoded with no rest between steps, and its size in `*w`, `*h`;
-   NULL with both 0 when the decode produced none. The caller frees it.
-   Named residual. Not covered: its caller, update the rendering's paint (core/paint/box_paint.c), decodes the
-   whole image inside one offer, and again at every paint. Next diff builds: the decoder held on the image
-   request's record, stepped from box_paint_ready until it ends, its bitmap kept as a per-flow value beside the
-   bytes. Absence shows as: a flow's slice overrun inside update the rendering step 22 with twImageDecodeBytes
-   moving by a whole image within one offer. */
-uint8_t *image_decoder_first_frame(const uint8_t *bytes, size_t n, uint32_t *w, uint32_t *h);
 
 /* css-images-3 §4.1 "Object-Sizing Terminology"'s natural width and height of an encoded image, read by
    decoding its header: false when §6.1 matches no decodable format or the header does not decode. */
