@@ -5,8 +5,8 @@
  * Every `flex-direction` is placed: §5.1 "Flex Flow Direction: the flex-direction property" and §5.2's
  * cross-start are mapped to physical sides by core/layout/flex_item.h's `flex_container_start_margin`.
  * A multi-line container's items are placed per line, the lines by `align-content` over flex_cross_size.h's
- * per-line cross sizes. Refused at the entry, by name: `wrap-reverse`, a vertical writing mode, and a collapsed
- * item's strut. */
+ * per-line cross sizes, `wrap-reverse` stacking them from the cross-start side it swaps. Refused at the entry, by
+ * name: a vertical writing mode, and a collapsed item's strut. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_FLEX_POSITION_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_FLEX_POSITION_H
 

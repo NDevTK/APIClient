@@ -24,12 +24,31 @@
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* The container's two axes as physical sides, derived once per entry: whether the main axis is the vertical one,
-   and the margin longhand on its main-start and cross-start sides (core/layout/flex_item.h). */
+   and the margin longhand on its main-start and cross-start sides (core/layout/flex_item.h) and on its own start
+   side in the cross axis, css-align-3 §4.1's `start` (its block-start in `row`, its inline-start in `column`). */
 typedef struct {
     bool        main_vertical;
     const char *main_start;   /* the margin on the main-start side */
     const char *cross_start;  /* the margin on the cross-start side */
+    const char *start;        /* the margin on the container's start side in the cross axis */
 } FpAxes;
+
+/* css-flexbox-1 §5.2 "Flex Line Wrapping: the flex-wrap property": "When flex-wrap is wrap-reverse, the
+   cross-start and cross-end directions are swapped", so the container's start side is its cross-start side
+   under every other value and its cross-end side under that one. */
+static bool fp_start_is_cross_start(FpAxes a)
+{
+    return strcmp(a.start, a.cross_start) == 0;
+}
+
+/* The container's start side in the cross axis, for `FpAxes.start`. */
+static const char *fp_start_side(lxb_dom_element_t *container, bool main_vertical)
+{
+    const char *side = css_logical_partner_of(container, main_vertical ? "margin-inline-start" : "margin-block-start");
+
+    DCHECK(side != NULL, "css-writing-modes-4 §6.4 mapped a flow-relative margin to no physical one");
+    return side;
+}
 
 /* One item's main-axis terms: its border-box extent, and its two margins with `auto` ones zero and flagged. */
 typedef struct {
@@ -238,7 +257,8 @@ static bool fp_cross_margins(lxb_dom_element_t *item, FpAxes a, CssPx line, CssP
     /* "If its outer cross size (treating those auto margins as zero) is less than the cross size of its flex
        line, distribute the difference in those sizes equally to the auto margins. Otherwise, if the
        block-start or inline-start margin (whichever is in the cross axis) is auto, set it to zero. Set the
-       opposite margin so that the outer cross size of the item equals the cross size of its flex line." */
+       opposite margin so that the outer cross size of the item equals the cross size of its flex line." That
+       margin is on the container's start side, the cross-end one under `wrap-reverse`. */
     if (diff.px > 0.0) {
         CssPx each = css_px_scale(diff, auto_top && auto_bottom ? 0.5 : 1.0);
 
@@ -246,14 +266,15 @@ static bool fp_cross_margins(lxb_dom_element_t *item, FpAxes a, CssPx line, CssP
         if (auto_bottom) *mb = each;
         return true;
     }
-    *mb = css_px_add(*mb, diff);
+    if (fp_start_is_cross_start(a)) *mb = css_px_add(*mb, diff);
+    else *mt = css_px_add(*mt, diff);
     return true;
 }
 
 /* css-align-3 §6.2's `align-self` position `align` (resolved, not `baseline`) as the share of the line's free
-   cross space before `item`'s margin box: 0 at cross-start, 1 at cross-end. The line's cross-start is the
-   container's block-start (`row`) or inline-start (`column`) side: fp_require_built admits no `wrap-reverse`, so
-   `start` and `flex-start` name one edge. */
+   cross space before `item`'s margin box: 0 at cross-start, 1 at cross-end. `flex-start` is the line's
+   cross-start edge and `start` the container's start side (css-align-3 §4.1), which differ under
+   `wrap-reverse`. */
 static double fp_cross_share(lxb_dom_element_t *item, CssAlign align, FpAxes a)
 {
     char nbuf[160];
@@ -265,11 +286,12 @@ static double fp_cross_share(lxb_dom_element_t *item, CssAlign align, FpAxes a)
     case CSS_KEYWORD_NORMAL:
     case CSS_KEYWORD_STRETCH:
     case CSS_KEYWORD_FLEX_START:
-    case CSS_KEYWORD_START:
         return 0.0;
     case CSS_KEYWORD_FLEX_END:
-    case CSS_KEYWORD_END:
         return 1.0;
+    case CSS_KEYWORD_START:
+    case CSS_KEYWORD_END:
+        return fp_start_is_cross_start(a) == (align.value == CSS_KEYWORD_START) ? 0.0 : 1.0;
     case CSS_KEYWORD_CENTER:
         return 0.5;
     /* css-align-3 §4.1: "the edge of the alignment container corresponding to the alignment subject's start
@@ -324,15 +346,13 @@ static FpAxes fp_axes(lxb_dom_element_t *container)
     FpAxes a;
     char nbuf[160];
 
-    if (!css_computed_keyword_is(container, "writing-mode", CSS_KEYWORD_HORIZONTAL_TB) ||
-        css_computed_keyword_is(container, "flex-wrap", CSS_KEYWORD_WRAP_REVERSE))
-        DFAILF("%s: css-flexbox-1 §9.5 and §9.6 are built for `nowrap` and `wrap` in `horizontal-tb`. Build "
-               "the placement this container needs: §5.2's `wrap-reverse`, which swaps cross-start and "
-               "cross-end and stacks the lines from the other edge, or the item axes of a vertical writing mode",
-               box_subject(container, nbuf, sizeof nbuf));
+    if (!css_computed_keyword_is(container, "writing-mode", CSS_KEYWORD_HORIZONTAL_TB))
+        DFAILF("%s: css-flexbox-1 §9.5 and §9.6 are built in `horizontal-tb`. Build the item axes of a vertical "
+               "writing mode", box_subject(container, nbuf, sizeof nbuf));
     a.main_vertical = flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN);
     a.main_start = flex_container_start_margin(container, FLEX_AXIS_MAIN);
     a.cross_start = flex_container_start_margin(container, FLEX_AXIS_CROSS);
+    a.start = fp_start_side(container, a.main_vertical);
     return a;
 }
 
@@ -378,12 +398,13 @@ double flex_position_static_share(lxb_dom_element_t *container, lxb_dom_element_
     }
     /* A sole item shares no baseline. css-align-3 §4.2 gives first baseline the fallback "safe self-start (for
        self-alignment)" and last baseline "safe self-end"; Chrome for Testing 155.0.8059.84 aligns the static
-       position at `flex-start` and `flex-end` instead (an `ltr` child of an `rtl` column container sits at its
-       right and left content edges, as WPT css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-004.html
-       asserts), so this follows Chrome. */
+       position at the container's `start` and `end` instead (an `ltr` child of an `rtl` column container sits at
+       its right and left content edges, and a child of a `row wrap-reverse` one at its top and bottom, as WPT
+       css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-004.html and -002.html assert), so this
+       follows Chrome. */
     align = flex_cross_size_resolved_align(container, child);
     if (align.value == CSS_KEYWORD_BASELINE)
-        align.value = align.baseline == CSS_KEYWORD_LAST ? CSS_KEYWORD_FLEX_END : CSS_KEYWORD_FLEX_START;
+        align.value = align.baseline == CSS_KEYWORD_LAST ? CSS_KEYWORD_END : CSS_KEYWORD_START;
     share = fp_cross_share(child, align, a);
     return flex_margin_is_low(a.cross_start) ? share : 1.0 - share;
 }
@@ -394,14 +415,17 @@ double flex_position_static_share(lxb_dom_element_t *container, lxb_dom_element_
    `align-content` (§5.1.3: the flex lines are the alignment subjects in the container's content box, and
    `normal` "behaves as stretch", which §9.4's step 9 has already applied). A distribution with nothing to
    distribute takes css-align-3 §4.3's default fallback ("safe flow-start" for space-between, "safe center" for
-   the other two), and §4.4's `safe` aligns an overflowing subject as if `start`. A single-line container's one
-   line is its inner cross size (§6 "Flex Lines"). */
+   the other two). §4.4's `safe` aligns an overflowing subject "as if the alignment mode were flow-start", the
+   cross-start side; Chrome for Testing 155.0.8059.84 aligns it at the container's `start` side, and applies
+   space-between's fallback unsafe (fixture/wrapreverse.h's `wrap-reverse` rows tell the sides apart), so this
+   follows Chrome. A single-line container's one line is its inner cross size (§6 "Flex Lines"). */
 static size_t fp_lines_place(lxb_dom_element_t *container, FpAxes a, CssPx **cross, CssPx **at)
 {
     CssPx *sizes = NULL, inner = used_value_content_px(container, !a.main_vertical), free_space, gap = css_px(0.0);
-    CssPx lead = css_px(0.0), pos;
+    CssPx lead = css_px(0.0), pos, at_start, at_end;
     size_t lines, i;
     CssAlign ac;
+    bool overflowing;
     char nbuf[160];
 
     if (!flex_container_is_multi_line(container)) {
@@ -416,18 +440,27 @@ static size_t fp_lines_place(lxb_dom_element_t *container, FpAxes a, CssPx **cro
     free_space = inner;
     for (i = 0; i < lines; i++) free_space = css_px_sub(free_space, sizes[i]);
     ac = css_computed_align(container, "align-content");
+    /* The lead that puts the lines flush with the container's start or end side, measured from cross-start. */
+    at_start = fp_start_is_cross_start(a) ? css_px(0.0) : free_space;
+    at_end = fp_start_is_cross_start(a) ? free_space : css_px(0.0);
+    overflowing = ac.overflow == CSS_KEYWORD_SAFE && free_space.px < 0.0;
     switch (ac.value) {
     case CSS_KEYWORD_NORMAL:
     case CSS_KEYWORD_STRETCH:
     case CSS_KEYWORD_FLEX_START:
+        if (overflowing) lead = at_start;
+        break;
     case CSS_KEYWORD_START:
+        lead = at_start;
         break;
     case CSS_KEYWORD_FLEX_END:
+        lead = overflowing ? at_start : free_space;
+        break;
     case CSS_KEYWORD_END:
-        if (ac.overflow != CSS_KEYWORD_SAFE || free_space.px >= 0.0) lead = free_space;
+        lead = overflowing ? at_start : at_end;
         break;
     case CSS_KEYWORD_CENTER:
-        if (ac.overflow != CSS_KEYWORD_SAFE || free_space.px >= 0.0) lead = css_px_scale(free_space, 0.5);
+        lead = overflowing ? at_start : css_px_scale(free_space, 0.5);
         break;
     case CSS_KEYWORD_SPACE_BETWEEN:
         if (free_space.px > 0.0 && lines > 1) gap = css_px_scale(free_space, 1.0 / (double)(lines - 1));
@@ -436,12 +469,16 @@ static size_t fp_lines_place(lxb_dom_element_t *container, FpAxes a, CssPx **cro
         if (free_space.px > 0.0) {
             gap = css_px_scale(free_space, 1.0 / (double)lines);
             lead = css_px_scale(gap, 0.5);
+        } else {
+            lead = at_start;
         }
         break;
     case CSS_KEYWORD_SPACE_EVENLY:
         if (free_space.px > 0.0) {
             gap = css_px_scale(free_space, 1.0 / (double)(lines + 1));
             lead = gap;
+        } else {
+            lead = at_start;
         }
         break;
     default:
@@ -654,7 +691,7 @@ bool flex_position_operands_ask(lxb_dom_element_t *container)
    cross-start, 1 at its cross-end. The values an anonymous item can take, since its own `align-self` is the
    initial `auto` (css-flexbox-1 §4: "align-items sets the default alignment for all of the flex container's
    items, including anonymous flex items"); `self-start`, `self-end` and `baseline` are refused by name. */
-static double fp_anonymous_cross_share(lxb_dom_element_t *container, CssAlign align)
+static double fp_anonymous_cross_share(lxb_dom_element_t *container, CssAlign align, FpAxes a)
 {
     char nbuf[160];
 
@@ -662,11 +699,12 @@ static double fp_anonymous_cross_share(lxb_dom_element_t *container, CssAlign al
     case CSS_KEYWORD_NORMAL:
     case CSS_KEYWORD_STRETCH:
     case CSS_KEYWORD_FLEX_START:
-    case CSS_KEYWORD_START:
         return 0.0;
     case CSS_KEYWORD_FLEX_END:
-    case CSS_KEYWORD_END:
         return 1.0;
+    case CSS_KEYWORD_START:
+    case CSS_KEYWORD_END:
+        return fp_start_is_cross_start(a) == (align.value == CSS_KEYWORD_START) ? 0.0 : 1.0;
     case CSS_KEYWORD_CENTER:
         return 0.5;
     default:
@@ -696,15 +734,14 @@ void flex_position_anonymous_box(lxb_dom_element_t *container, const lxb_dom_nod
             "%s: an anonymous flex item's box was asked of a node that is not a text node of a flex container",
             box_subject_node((lxb_dom_node_t *)first, nbuf, sizeof nbuf));
     if (!css_computed_keyword_is(container, "writing-mode", CSS_KEYWORD_HORIZONTAL_TB) ||
-        css_computed_keyword_is(container, "flex-wrap", CSS_KEYWORD_WRAP_REVERSE) ||
         flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN))
-        DFAILF("%s: an anonymous flex item is placed for `row` and `row-reverse` with `nowrap` or `wrap` in "
-               "`horizontal-tb`, the axis core/layout/flex_line.c's main size for it is built for. Build the "
-               "column main size (its line boxes' height at the container's inner width) and §5.2's `wrap-reverse`",
-               box_subject(container, nbuf, sizeof nbuf));
+        DFAILF("%s: an anonymous flex item is placed for `row` and `row-reverse` in `horizontal-tb`, the axis "
+               "core/layout/flex_line.c's main size for it is built for. Build the column main size (its line "
+               "boxes' height at the container's inner width)", box_subject(container, nbuf, sizeof nbuf));
     a.main_vertical = false;
     a.main_start = flex_container_start_margin(container, FLEX_AXIS_MAIN);
     a.cross_start = flex_container_start_margin(container, FLEX_AXIS_CROSS);
+    a.start = fp_start_side(container, false);
     served = flex_line_members_ask(container, &m, &n);
     DCHECK(served, "an anonymous flex item's box was read with its container's members unasked; every reader asks "
                    "flex_position_operands_ask first");
@@ -728,7 +765,7 @@ void flex_position_anonymous_box(lxb_dom_element_t *container, const lxb_dom_nod
         share = 0.0;
     } else {
         cross = flex_cross_size_anonymous_lines(container, me, &fb, &lb);
-        share = fp_anonymous_cross_share(container, align);
+        share = fp_anonymous_cross_share(container, align, a);
     }
     diff = css_px_sub(line, cross);
     /* css-align-3 §4.4's `safe`: an overflowing subject is aligned "as if the alignment mode were flow-start",

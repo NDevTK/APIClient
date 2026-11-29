@@ -136,11 +136,22 @@ static FlexBaselineExtent fb_member_extent(lxb_dom_element_t *container, const F
     DCHECK(flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS),
            "a member whose inline axis is parallel to the main axis was measured across a horizontal cross axis");
     want_last = fb_align(container, m).baseline == CSS_KEYWORD_LAST;
-    if (!m->anonymous) return fb_element_extent(lxb_dom_interface_element(m->first), want_last);
-    /* §4's anonymous item is an anonymous block container holding only line boxes, with no edges. */
-    inner = flex_cross_size_anonymous_lines(container, m, &first, &last);
-    e.before = want_last ? last : first;
-    e.after = css_px_sub(inner, e.before);
+    if (!m->anonymous) {
+        e = fb_element_extent(lxb_dom_interface_element(m->first), want_last);
+    } else {
+        /* §4's anonymous item is an anonymous block container holding only line boxes, with no edges. */
+        inner = flex_cross_size_anonymous_lines(container, m, &first, &last);
+        e.before = want_last ? last : first;
+        e.after = css_px_sub(inner, e.before);
+    }
+    /* Both are measured from the margin box's top; §8.3's distance is from the cross-start margin edge, which
+       css-flexbox-1 §5.2's `wrap-reverse` puts at the bottom. */
+    if (!flex_margin_is_low(flex_container_start_margin(container, FLEX_AXIS_CROSS))) {
+        CssPx t = e.before;
+
+        e.before = e.after;
+        e.after = t;
+    }
     return e;
 }
 
