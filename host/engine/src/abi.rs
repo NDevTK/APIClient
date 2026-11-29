@@ -42,6 +42,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_emit_partial", "(i32)"),
     ("qjs_result_next", "i64()"),
     ("qjs_set_platform_room", "()"),
+    ("qjs_set_spill_store", "()"),
     ("qjs_teardown", "()"),
 ];
 
@@ -333,6 +334,11 @@ impl EngineInstance {
     /// main.c's qjs_set_platform_room: the host measures the platform's room (rl_platform_room_js).
     pub fn qjs_set_platform_room(&mut self) {
         self.call("qjs_set_platform_room", &[], &mut []);
+    }
+
+    /// main.c's qjs_set_spill_store: the host keeps the instance's disk tier (spill_js.c's store).
+    pub fn qjs_set_spill_store(&mut self) {
+        self.call("qjs_set_spill_store", &[], &mut []);
     }
 
     pub fn qjs_teardown(&mut self) {

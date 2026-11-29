@@ -168,6 +168,126 @@ fn random_get(mut caller: Caller<'_, Host>, buf: i64, n: i64) -> i32 {
     0
 }
 
+/// The `n` (pointer, length) pairs at `at`, each two little-endian u64 words (spill_js.c's EngineSpillPart and
+/// its read's buffer and length arrays read alike, as `stride`-byte entries of one word each when split).
+fn words(data: &[u8], at: u64, n: u64, what: &str) -> Vec<u64> {
+    let bytes = guest_range(
+        data,
+        at,
+        n.checked_mul(8)
+            .expect("a word count's byte length overflows"),
+        what,
+    );
+    bytes
+        .chunks_exact(8)
+        .map(|w| u64::from_le_bytes(w.try_into().expect("eight bytes")))
+        .collect()
+}
+
+/// spill_js.c's spill_js_write as renderer.html's Module.spillStore.write answers it: the parts copied into
+/// one blob, handed to the zone, and the key it names it by written at `key`; -1 where the zone refused.
+fn spill_write(mut caller: Caller<'_, Host>, parts: i64, n: i32, key: i64) -> i32 {
+    let n = u64::try_from(n).expect("spill_js_write takes a part count of 0 or more");
+    let mem = memory(&mut caller);
+    let blob = {
+        let data = mem.data(&caller);
+        let w = words(
+            data,
+            addr(parts, "spill parts"),
+            2 * n,
+            "spill_js_write's parts",
+        );
+        let mut blob = Vec::new();
+        for p in w.chunks_exact(2) {
+            blob.extend_from_slice(guest_range(data, p[0], p[1], "a spill part"));
+        }
+        blob
+    };
+    let ask = caller.data().storage;
+    let Some(super::protocol::Call::SpillWritten(k)) =
+        ask(super::protocol::Event::SpillWrite(blob))
+    else {
+        unreachable!("engine_process's storage answers a write with SpillWritten");
+    };
+    if k == 0 {
+        return -1;
+    }
+    guest_range_mut(
+        mem.data_mut(&mut caller),
+        addr(key, "spill key address"),
+        8,
+        "the spill key",
+    )
+    .copy_from_slice(&k.to_le_bytes());
+    0
+}
+
+/// spill_js.c's spill_js_read: `total` bytes at `off` of blob `key` from the zone, scattered into the `n`
+/// buffers; -1 where the zone refused.
+fn spill_read(
+    mut caller: Caller<'_, Host>,
+    key: i64,
+    off: i64,
+    bufs: i64,
+    lens: i64,
+    n: i32,
+) -> i32 {
+    let n = u64::try_from(n).expect("spill_js_read takes a buffer count of 0 or more");
+    let mem = memory(&mut caller);
+    let (ptrs, sizes) = {
+        let data = mem.data(&caller);
+        (
+            words(
+                data,
+                addr(bufs, "spill buffers"),
+                n,
+                "spill_js_read's buffers",
+            ),
+            words(
+                data,
+                addr(lens, "spill lengths"),
+                n,
+                "spill_js_read's lengths",
+            ),
+        )
+    };
+    let total = sizes
+        .iter()
+        .try_fold(0u64, |a, &b| a.checked_add(b))
+        .expect("a read's total overflows");
+    let ask = caller.data().storage;
+    let read = super::protocol::Event::SpillRead {
+        key: addr(key, "spill key"),
+        off: addr(off, "spill offset"),
+        len: total,
+    };
+    let Some(super::protocol::Call::SpillBytes(bytes)) = ask(read) else {
+        unreachable!("engine_process's storage answers a read with SpillBytes");
+    };
+    let Some(bytes) = bytes.filter(|b| b.len() as u64 == total) else {
+        return -1;
+    };
+    let data = mem.data_mut(&mut caller);
+    let mut at = 0usize;
+    for (&p, &len) in ptrs.iter().zip(&sizes) {
+        let len = len as usize;
+        guest_range_mut(data, p, len as u64, "a spill read buffer")
+            .copy_from_slice(&bytes[at..at + len]);
+        at += len;
+    }
+    0
+}
+
+/// spill_js.c's spill_js_drop_import: the zone forgets blob `key` of `len` bytes.
+fn spill_drop(caller: Caller<'_, Host>, key: i64, len: i64) {
+    let ask = caller.data().storage;
+    let none = ask(super::protocol::Event::SpillDrop {
+        key: addr(key, "spill key"),
+        len: addr(len, "spill length"),
+    });
+    assert!(none.is_none(), "a drop is unanswered");
+}
+
 /// renderer.html's Module.platformRoom, as ram_limit.c's rl_platform_room_js calls it: the bytes the platform
 /// would still commit beside everything this instance holds, at most `cap`. The zone grants the room
 /// (process.rs) and the heap's growth since the grant has taken its part; a negative answer, a room above
@@ -279,8 +399,6 @@ fn unbuilt<T>(msg: &'static str) -> Result<T> {
 
 const HOST_TURN_WAIT: &str = "qjs_host_turn_wait is unbuilt: build the host's in-step turn (the native host's own \
                               event loop turn) and state it through qjs_host_turn_stated";
-const SPILL: &str =
-    "the spill tier's imports are unbuilt: build the host's disk store for the spill tier";
 const LOCALTIME: &str = "_localtime_js was asked: a C caller read the operating system's local time, which the \
                          engine answers from INTL_SYSTEM_TIME_ZONE and never from the host (ICU's default zone is \
                          adopted in intl_host_init before any service opens)";
@@ -308,8 +426,8 @@ pub fn define(l: &mut Linker<Host>) {
         "emscripten_get_heap_max",
     );
     // The host-service probes (ram_limit.c's rl_platform_room_stated, spill_js.c's spill_js_stated, main.c's
-    // qjs_host_turn_stated): whether the host states the service. This host states the platform's room, and
-    // not the disk tier or the host's turn yet.
+    // qjs_host_turn_stated): whether the host states the service. This host states the platform's room and
+    // the disk tier, and not the host's turn yet.
     define_or_die(
         l.func_wrap(ENV, "rl_platform_room_stated", || 1i32),
         ENV,
@@ -321,32 +439,22 @@ pub fn define(l: &mut Linker<Host>) {
         "rl_platform_room_js",
     );
     define_or_die(
-        l.func_wrap(ENV, "spill_js_stated", || 0i32),
+        l.func_wrap(ENV, "spill_js_stated", || 1i32),
         ENV,
         "spill_js_stated",
     );
     define_or_die(
-        l.func_wrap(
-            ENV,
-            "__asyncjs__spill_js_write",
-            |_: i64, _: i32, _: i64| unbuilt::<i32>(SPILL),
-        ),
+        l.func_wrap(ENV, "__asyncjs__spill_js_write", spill_write),
         ENV,
         "__asyncjs__spill_js_write",
     );
     define_or_die(
-        l.func_wrap(
-            ENV,
-            "__asyncjs__spill_js_read",
-            |_: i64, _: i64, _: i64, _: i64, _: i32| unbuilt::<i32>(SPILL),
-        ),
+        l.func_wrap(ENV, "__asyncjs__spill_js_read", spill_read),
         ENV,
         "__asyncjs__spill_js_read",
     );
     define_or_die(
-        l.func_wrap(ENV, "spill_js_drop_import", |_: i64, _: i64| {
-            unbuilt::<()>(SPILL)
-        }),
+        l.func_wrap(ENV, "spill_js_drop_import", spill_drop),
         ENV,
         "spill_js_drop_import",
     );

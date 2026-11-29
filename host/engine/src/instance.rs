@@ -9,6 +9,7 @@ use wasmtime::{
 
 use super::abi::{EXPORTS, ExportTable};
 use super::imports;
+use super::protocol::{Call, Event};
 
 /// A function type spelled `<results>(<params>)` over i32, i64, f32, f64: `i32(i64,i32)`, `(i64)`. An import's
 /// declared type and a host entry's, and an export's and the host's call of it, are compared in this spelling.
@@ -32,6 +33,9 @@ pub fn spell(ty: &FuncType) -> String {
 /// and stderr (2) go.
 pub struct Host {
     pub output: fn(u8, &[u8]),
+    /// Asks the zone for the instance's storage (a disk tier write, read or drop) and answers the zone's
+    /// reply, None for a drop, which has none.
+    pub storage: fn(Event) -> Option<Call>,
     /// The zone's last grant of the platform's room and the heap size it was made at (`grant_room`).
     room: Option<RoomGrant>,
 }
@@ -46,8 +50,12 @@ pub(crate) struct RoomGrant {
 }
 
 impl Host {
-    pub fn new(output: fn(u8, &[u8])) -> Host {
-        Host { output, room: None }
+    pub fn new(output: fn(u8, &[u8]), storage: fn(Event) -> Option<Call>) -> Host {
+        Host {
+            output,
+            storage,
+            room: None,
+        }
     }
 
     /// The room left of the last grant with the heap now `heap` (what the heap grew since the grant took),

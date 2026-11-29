@@ -26,7 +26,7 @@ use apiclient_check::dfail;
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::engine_process;
 use apiclient_engine::module_cache;
-use apiclient_engine::process::{EngineFailure, EngineProcess};
+use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
@@ -413,7 +413,7 @@ fn refused(r: &Refused) -> ! {
 
 fn host_main() -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> --store <object store> [--room-cap <bytes>] (--seed <url> | < document-record) | --sandbox-selftest";
+    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> --store <object store> [--room-cap <bytes>] [--spill-share <bytes>] (--seed <url> | < document-record) | --sandbox-selftest";
     let arg = |name: &str| {
         args.windows(2)
             .find(|w| w[0] == name)
@@ -430,20 +430,29 @@ fn host_main() -> Result<(), EngineFailure> {
         Path::new(&arg("--ca-bundle")),
     )
     .unwrap_or_else(|r| refused(&r));
-    // A test input, stated in the run's output: a ceiling on the instance's memory below the room the zone
-    // computes, so RAM pressure can be observed on a machine with more.
-    let ceiling = args.windows(2).find(|w| w[0] == "--room-cap").map(|w| {
-        w[1].parse::<u64>()
-            .unwrap_or_else(|e| panic!("--room-cap takes a byte count: {e}"))
-    });
-    if let Some(cap) = ceiling {
+    // Test inputs, stated in the run's output: a ceiling on the instance's memory and a share of disk for its
+    // spill tier below what the zone computes, so pressure can be observed on a machine with more.
+    let number = |name: &str| {
+        args.windows(2).find(|w| w[0] == name).map(|w| {
+            w[1].parse::<u64>()
+                .unwrap_or_else(|e| panic!("{name} takes a byte count: {e}"))
+        })
+    };
+    let limits = Limits {
+        ram_ceiling: number("--room-cap"),
+        spill_share: number("--spill-share"),
+    };
+    if let Some(cap) = limits.ram_ceiling {
         apiclient_check::emit(&format!("@ROOMCAP {{\"bytes\":{cap}}}\n"));
+    }
+    if let Some(share) = limits.spill_share {
+        apiclient_check::emit(&format!("@SPILLSHARE {{\"bytes\":{share}}}\n"));
     }
     // One engine process for the one agent cluster this member seats.
     let mut inst = EngineProcess::spawn(
         &pump,
         &module_cache::compiled(&wasm, Path::new(&arg("--store"))),
-        ceiling,
+        limits,
     )
     .unwrap_or_else(|r| refused(&r));
     // The zone's statement of which module the instance runs: SHA-256 of its bytes, lower-case hex.

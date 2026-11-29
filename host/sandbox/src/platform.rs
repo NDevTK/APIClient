@@ -43,3 +43,8 @@ pub fn stop_requested() -> bool {
 
 /// Set by the backend's handler, which may run on a signal or a console thread.
 pub(crate) static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The bytes the file system holding `path` could still take from this process.
+pub fn disk_room(path: &std::path::Path) -> u64 {
+    backend::platform::disk_room(path)
+}

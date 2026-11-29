@@ -70,6 +70,45 @@ fn stand_in(mode: &str) -> ! {
             put(&Event::Unit.encode());
             std::process::exit(0);
         }
+        "spill-own" => {
+            assert!(matches!(call(), Call::Module { .. }));
+            put(&Event::Ready.encode());
+            assert!(matches!(call(), Call::Step { .. }));
+            put(&Event::SpillWrite(b"blob".to_vec()).encode());
+            let Call::SpillWritten(key) = call() else {
+                panic!("the zone answered a write with no key");
+            };
+            put(&Event::I32(i32::try_from(key).expect("a small key")).encode());
+            assert!(matches!(call(), Call::Step { .. }));
+            put(&Event::SpillRead {
+                key,
+                off: 0,
+                len: 4,
+            }
+            .encode());
+            let read = call();
+            put(&Event::I32(i32::from(read == Call::SpillBytes(Some(b"blob".to_vec())))).encode());
+            assert_eq!(call(), Call::Teardown);
+            put(&Event::Unit.encode());
+            std::process::exit(0);
+        }
+        m if m.starts_with("spill-other:") => {
+            let key: u64 = m["spill-other:".len()..].parse().expect("a key");
+            assert!(matches!(call(), Call::Module { .. }));
+            put(&Event::Ready.encode());
+            assert!(matches!(call(), Call::Step { .. }));
+            put(&Event::SpillRead {
+                key,
+                off: 0,
+                len: 4,
+            }
+            .encode());
+            let read = call();
+            put(&Event::I32(i32::from(read == Call::SpillBytes(None))).encode());
+            assert_eq!(call(), Call::Teardown);
+            put(&Event::Unit.encode());
+            std::process::exit(0);
+        }
         m => panic!("no stand-in mode {m}"),
     }
     std::thread::sleep(Duration::from_secs(3600));
@@ -197,11 +236,31 @@ fn main() {
         control.is_empty(),
         "an unrouted DFAIL reached the zone: {control:?}"
     );
+    // Linux's allowlist kills the unrouted panic's write to stderr; on Windows the stand-in has no stderr,
+    // and its panic ends it as a test target's unwinding panic does, with Rust's exit status 101.
     let unrouted = if cfg!(target_os = "linux") {
         apiclient_sandbox::policy_kill()
     } else {
-        apiclient_sandbox::abort_exit()
+        Exit::Code(101)
     };
     assert_eq!(control_end, unrouted, "{control}");
+    // An instance names only its own disk tier: it reads back the blob it wrote (the control), and another
+    // instance asking for that key is refused.
+    let mut own = spawn(&pump, "spill-own");
+    let key = own.qjs_step().expect("the spilling stand-in's write step");
+    assert!(key > 0, "the zone refused a stand-in's first blob");
+    assert_eq!(
+        own.qjs_step(),
+        Ok(1),
+        "an instance could not read its own blob"
+    );
+    let mut other = spawn(&pump, &format!("spill-other:{key}"));
+    assert_eq!(
+        other.qjs_step(),
+        Ok(1),
+        "an instance read another instance's blob"
+    );
+    assert_eq!(other.qjs_teardown(), Ok(()));
+    assert_eq!(own.qjs_teardown(), Ok(()));
     println!("engine_process_ends: every row holds");
 }

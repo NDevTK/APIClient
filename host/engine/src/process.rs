@@ -18,6 +18,17 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::SWITCH;
 use super::protocol::{AnswerType, Call, Event, IDENTITY, frames_from_engine};
+use super::spill_store::SpillStore;
+
+/// Test inputs bounding one instance below what the zone computes, so pressure can be observed on a machine
+/// with more; the default, none, in the product.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Limits {
+    /// The most the instance's linear memory may hold.
+    pub ram_ceiling: Option<u64>,
+    /// The most the instance's disk tier may hold.
+    pub spill_share: Option<u64>,
+}
 
 /// Why an engine process can answer nothing more: it broke the protocol or ended. The process is gone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,9 +37,11 @@ pub struct EngineFailure(pub String);
 pub struct EngineProcess {
     /// The zone's pump, which counts the live instances the platform's room is shared among.
     pump: Pump,
-    /// A test input: the most the instance's linear memory may hold (`spawn`'s `ceiling`), u64::MAX in the
+    /// A test input: the most the instance's linear memory may hold (Limits::ram_ceiling), u64::MAX in the
     /// product.
     ceiling: u64,
+    /// The instance's disk tier.
+    spill: SpillStore,
     peer: Option<Peer>,
     frames: FrameBuffer,
     /// The answer the process owes for the call that is out.
@@ -39,14 +52,8 @@ pub struct EngineProcess {
 impl EngineProcess {
     /// Starts an engine process of this binary in `pump` and sends it `compiled` (module_cache::compiled's
     /// answer). It returns at once; the first call takes the process's `Ready` before its own answer, so
-    /// several processes load their modules together. `ceiling`, a test input and None in the product, is
-    /// the most the instance's linear memory may hold, so RAM pressure can be observed below the machine's
-    /// room.
-    pub fn spawn(
-        pump: &Pump,
-        compiled: &[u8],
-        ceiling: Option<u64>,
-    ) -> Result<EngineProcess, Refused> {
+    /// several processes load their modules together. `limits` are test inputs, the default in the product.
+    pub fn spawn(pump: &Pump, compiled: &[u8], limits: Limits) -> Result<EngineProcess, Refused> {
         let me = std::env::current_exe().unwrap_or_else(|e| {
             panic!("this binary's path, which an engine process runs, is unknown: {e}")
         });
@@ -55,7 +62,7 @@ impl EngineProcess {
             &me,
             &[OsStr::new("apiclient-engine"), OsStr::new(SWITCH)],
             compiled,
-            ceiling.unwrap_or(u64::MAX),
+            limits,
         )
     }
 
@@ -66,7 +73,7 @@ impl EngineProcess {
         args: &[&OsStr],
         compiled: &[u8],
     ) -> Result<EngineProcess, Refused> {
-        EngineProcess::start(pump, program, args, compiled, u64::MAX)
+        EngineProcess::start(pump, program, args, compiled, Limits::default())
     }
 
     fn start(
@@ -74,8 +81,9 @@ impl EngineProcess {
         program: &Path,
         args: &[&OsStr],
         compiled: &[u8],
-        ceiling: u64,
+        limits: Limits,
     ) -> Result<EngineProcess, Refused> {
+        let ceiling = limits.ram_ceiling.unwrap_or(u64::MAX);
         let (chan, child_end) = apiclient_sandbox::channel();
         let child = Sandboxed::spawn(Spec {
             role: Role::Engine,
@@ -90,12 +98,16 @@ impl EngineProcess {
             room: room_share(pump),
             ceiling,
         };
+        let spill_dir = std::env::temp_dir()
+            .join(format!("apiclient-spill-{}", std::process::id()))
+            .join(peer.id().to_string());
         let p = EngineProcess {
             pump: pump.clone(),
             ceiling,
+            spill: SpillStore::new(spill_dir, limits.spill_share),
             peer: Some(peer),
             frames: frames_from_engine(),
-            owed: Some(module.answer_type()),
+            owed: module.answer_type(),
             broken: None,
         };
         p.peer
@@ -120,6 +132,7 @@ impl EngineProcess {
             .expect("a process that has not failed has its peer")
             .end_and_reap(grace);
         let f = EngineFailure(format!("{why} (the engine process ended: {exit:?})"));
+        self.spill.clear();
         self.broken = Some(f.clone());
         f
     }
@@ -153,6 +166,7 @@ impl EngineProcess {
                                     "{why} (the engine process ended: {exit:?})"
                                 ));
                                 drop(self.peer.take());
+                                self.spill.clear();
                                 self.broken = Some(f.clone());
                                 return Err(f);
                             }
@@ -171,6 +185,23 @@ impl EngineProcess {
             match event {
                 Err(why) => return Err(self.fail(why, Duration::ZERO)),
                 Ok(Event::Output { stream, bytes }) => relay(stream, &bytes),
+                // The instance's disk tier: answered here, a suspend point for this instance alone.
+                Ok(Event::SpillWrite(blob)) => {
+                    let key = self.spill.write(&blob, self.pump.live(Role::Engine));
+                    self.send(Call::SpillWritten(key));
+                }
+                Ok(Event::SpillRead { key, off, len }) => {
+                    let bytes = self.spill.read(key, off, len);
+                    self.send(Call::SpillBytes(bytes));
+                }
+                Ok(Event::SpillDrop { key, len }) => {
+                    if !self.spill.drop_blob(key, len) {
+                        return Err(self.fail(
+                            format!("the engine process dropped a blob it holds no {len}-byte key {key} for"),
+                            Duration::ZERO,
+                        ));
+                    }
+                }
                 Ok(e) if e.answer_type() == Some(want) => {
                     self.owed = None;
                     if want == AnswerType::Ready {
@@ -193,6 +224,13 @@ impl EngineProcess {
         }
     }
 
+    fn send(&self, call: Call) {
+        self.peer
+            .as_ref()
+            .expect("a process that has not failed has its peer")
+            .send(call.encode());
+    }
+
     /// One call: the answer still owed (the module's `Ready`) first, then the call's frame out and its answer.
     fn call(&mut self, call: Call) -> Result<Event, EngineFailure> {
         if let Some(f) = &self.broken {
@@ -201,11 +239,11 @@ impl EngineProcess {
         if self.owed.is_some() {
             self.answer()?;
         }
-        self.owed = Some(call.answer_type());
-        self.peer
-            .as_ref()
-            .expect("a process that has not failed has its peer")
-            .send(call.encode());
+        self.owed = Some(
+            call.answer_type()
+                .expect("the zone calls the process with calls that have answers"),
+        );
+        self.send(call);
         self.answer()
     }
 

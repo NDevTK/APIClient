@@ -1,18 +1,20 @@
-//! The engine process protocol, version 3: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 4: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
 //!
 //! The zone sends one call at a time and the process answers it with exactly one answer of the call's type,
-//! after any number of `Output` events. The process sends nothing else and never asks the zone anything, so
-//! a read another instance must answer is a notice the engine posts at the end of a step (qjs_host_notices)
-//! and suspends on, never a blocking request on this channel. The process asserts on the zone's frames, which
-//! this codebase computed; the zone refuses the process's frames as input, since the process runs page code.
+//! after any number of `Output` events and storage requests. The process asks the zone for storage only, and
+//! only its own: its disk tier (spill_js.c's write, read and drop), each write or read answered by the zone
+//! before the process goes on, a suspend point for that instance alone. Anything another instance must
+//! answer is a notice the engine posts at the end of a step (qjs_host_notices) and suspends on, never a
+//! request on this channel. The process asserts on the zone's frames, which this codebase computed; the zone
+//! refuses the process's frames as input, since the process runs page code.
 
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -77,6 +79,10 @@ pub enum Call {
         reason: Vec<u8>,
     },
     EmitPartial(bool),
+    /// The answer to the process's `SpillWrite`: the blob's key, 0 for a write the zone refused.
+    SpillWritten(u64),
+    /// The answer to the process's `SpillRead`: the bytes asked for, None for a read the zone refused.
+    SpillBytes(Option<Vec<u8>>),
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -92,8 +98,9 @@ pub enum AnswerType {
 }
 
 impl Call {
-    pub fn answer_type(&self) -> AnswerType {
-        match self {
+    /// What the call is answered with, None for a storage answer, which is itself an answer.
+    pub fn answer_type(&self) -> Option<AnswerType> {
+        Some(match self {
             Call::Module { .. } => AnswerType::Ready,
             Call::Init { .. } | Call::Load | Call::Step { .. } => AnswerType::I32,
             Call::Pending
@@ -112,7 +119,8 @@ impl Call {
             | Call::Provide { .. }
             | Call::Decline { .. }
             | Call::EmitPartial(_) => AnswerType::Unit,
-        }
+            Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
+        })
     }
 }
 
@@ -128,6 +136,19 @@ pub enum Event {
         stream: u8,
         bytes: Vec<u8>,
     },
+    /// The disk tier's write: one blob, answered by `Call::SpillWritten`.
+    SpillWrite(Vec<u8>),
+    /// The disk tier's read of `len` bytes at `off` of the blob `key`, answered by `Call::SpillBytes`.
+    SpillRead {
+        key: u64,
+        off: u64,
+        len: u64,
+    },
+    /// The disk tier's drop of the blob `key` of `len` bytes; unanswered.
+    SpillDrop {
+        key: u64,
+        len: u64,
+    },
 }
 
 impl Event {
@@ -137,7 +158,10 @@ impl Event {
             Event::I32(_) => Some(AnswerType::I32),
             Event::Bytes(_) => Some(AnswerType::Bytes),
             Event::Unit => Some(AnswerType::Unit),
-            Event::Output { .. } => None,
+            Event::Output { .. }
+            | Event::SpillWrite(_)
+            | Event::SpillRead { .. }
+            | Event::SpillDrop { .. } => None,
         }
     }
 }
@@ -162,11 +186,16 @@ const REQUEST: u8 = 17;
 const PROVIDE: u8 = 18;
 const DECLINE: u8 = 19;
 const EMIT_PARTIAL: u8 = 20;
+const SPILL_WRITTEN: u8 = 21;
+const SPILL_BYTES: u8 = 22;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
 const ANSWER_UNIT: u8 = 0x84;
 const OUTPUT: u8 = 0x85;
+const SPILL_WRITE: u8 = 0x86;
+const SPILL_READ: u8 = 0x87;
+const SPILL_DROP: u8 = 0x88;
 
 struct Writer(Vec<u8>);
 
@@ -368,6 +397,22 @@ impl Call {
                 w.u8(u8::from(*whole));
                 w.frame()
             }
+            Call::SpillWritten(key) => {
+                let mut w = Writer::new(SPILL_WRITTEN);
+                w.u64(*key);
+                w.frame()
+            }
+            Call::SpillBytes(b) => {
+                let mut w = Writer::new(SPILL_BYTES);
+                match b {
+                    None => w.u8(0),
+                    Some(b) => {
+                        w.u8(1);
+                        w.bytes(b);
+                    }
+                }
+                w.frame()
+            }
         }
     }
 
@@ -431,6 +476,12 @@ impl Call {
                 1 => Call::EmitPartial(true),
                 b => return Err(Malformed(format!("a whole flag of {b}"))),
             },
+            SPILL_WRITTEN => Call::SpillWritten(r.u64()?),
+            SPILL_BYTES => match r.u8()? {
+                0 => Call::SpillBytes(None),
+                1 => Call::SpillBytes(Some(r.bytes()?)),
+                b => return Err(Malformed(format!("a read answer's flag of {b}"))),
+            },
             k => return Err(Malformed(format!("a call of kind {k:#x}"))),
         };
         r.end()?;
@@ -459,6 +510,24 @@ impl Event {
                 w.bytes(bytes);
                 w.frame()
             }
+            Event::SpillWrite(b) => {
+                let mut w = Writer::new(SPILL_WRITE);
+                w.bytes(b);
+                w.frame()
+            }
+            Event::SpillRead { key, off, len } => {
+                let mut w = Writer::new(SPILL_READ);
+                w.u64(*key);
+                w.u64(*off);
+                w.u64(*len);
+                w.frame()
+            }
+            Event::SpillDrop { key, len } => {
+                let mut w = Writer::new(SPILL_DROP);
+                w.u64(*key);
+                w.u64(*len);
+                w.frame()
+            }
         }
     }
 
@@ -481,6 +550,16 @@ impl Event {
                     bytes: r.bytes()?,
                 }
             }
+            SPILL_WRITE => Event::SpillWrite(r.bytes()?),
+            SPILL_READ => Event::SpillRead {
+                key: r.u64()?,
+                off: r.u64()?,
+                len: r.u64()?,
+            },
+            SPILL_DROP => Event::SpillDrop {
+                key: r.u64()?,
+                len: r.u64()?,
+            },
             k => return Err(Malformed(format!("an event of kind {k:#x}"))),
         };
         r.end()?;
@@ -560,6 +639,9 @@ mod tests {
                 reason: b"blocked-signal:provenance=forced".to_vec(),
             },
             Call::EmitPartial(false),
+            Call::SpillWritten(9),
+            Call::SpillBytes(None),
+            Call::SpillBytes(Some(b"blob".to_vec())),
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));
@@ -573,6 +655,13 @@ mod tests {
                 stream: 2,
                 bytes: b"@GAP".to_vec(),
             },
+            Event::SpillWrite(b"cold".to_vec()),
+            Event::SpillRead {
+                key: 3,
+                off: 1,
+                len: 2,
+            },
+            Event::SpillDrop { key: 3, len: 4 },
         ];
         for e in events {
             assert_eq!(Event::decode(&payload(&e.encode())), Ok(e));

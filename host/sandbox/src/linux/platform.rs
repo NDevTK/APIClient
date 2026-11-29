@@ -188,3 +188,20 @@ pub(crate) fn arm_stop_request() {
         );
     }
 }
+
+/// statvfs(3): the blocks available to an unprivileged process, in bytes.
+pub(crate) fn disk_room(path: &std::path::Path) -> u64 {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("a path holds no NUL");
+    // SAFETY: an all-zero statvfs is a valid value of the C struct, and statvfs writes only it.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a NUL-terminated path and a writable statvfs.
+    let rc = unsafe { libc::statvfs(c.as_ptr(), &mut st) };
+    assert!(
+        rc == 0,
+        "statvfs of {} failed: {}",
+        path.display(),
+        std::io::Error::last_os_error()
+    );
+    (st.f_bavail as u64).saturating_mul(st.f_frsize as u64)
+}

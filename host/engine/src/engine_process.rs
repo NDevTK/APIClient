@@ -26,18 +26,14 @@ pub const SELFTEST: &str = "--selftest";
 
 /// The self-test's engine process (SELFTEST).
 fn selftest(locked: Locked) {
-    let chan = CHANNEL
-        .get()
-        .expect("the channel is set before the first call");
-    let mut calls = FrameReader::new(chan, LEN_BYTES, u64::MAX);
     assert!(
-        matches!(next_call(&mut calls), Some(Call::Module { .. })),
+        matches!(next_call(&mut calls()), Some(Call::Module { .. })),
         "the zone's first message to an engine process is not its module"
     );
     let _sealed = locked.seal();
     send(&Event::Ready);
     assert!(
-        matches!(next_call(&mut calls), Some(Call::Teardown)),
+        matches!(next_call(&mut calls()), Some(Call::Teardown)),
         "the self-test's engine process is sent its teardown alone"
     );
     send(&Event::Unit);
@@ -83,6 +79,9 @@ fn identity(id: &[Vec<u8>; IDENTITY]) -> RequestIdentity<'_> {
 fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
     Some(match call {
         Call::Module { .. } => panic!("the zone sent a second module"),
+        Call::SpillWritten(_) | Call::SpillBytes(_) => {
+            panic!("the zone answered a storage request the process did not make")
+        }
         Call::Init { html, facts } => {
             let f = |i: usize| facts[i].as_slice();
             Event::I32(inst.qjs_init(
@@ -172,6 +171,39 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
 
 type Calls = FrameReader<&'static Channel>;
 
+/// The zone's frames, read by the serving loop and by a storage request awaiting its answer, both on the
+/// instance's thread.
+static CALLS: OnceLock<std::sync::Mutex<Calls>> = OnceLock::new();
+
+fn calls() -> std::sync::MutexGuard<'static, Calls> {
+    CALLS
+        .get_or_init(|| {
+            let chan = CHANNEL
+                .get()
+                .expect("the channel is set before the first call");
+            std::sync::Mutex::new(FrameReader::new(chan, LEN_BYTES, u64::MAX))
+        })
+        .lock()
+        .expect("the zone's frames are read by one thread")
+}
+
+/// The instance's storage request: sent, and its answer from the zone, which sends nothing else meanwhile.
+fn storage(e: Event) -> Option<Call> {
+    let answered = !matches!(e, Event::SpillDrop { .. });
+    send(&e);
+    if !answered {
+        return None;
+    }
+    let reply = next_call(&mut calls()).expect("the zone answers a storage request before it ends");
+    let fits = matches!(
+        (&e, &reply),
+        (Event::SpillWrite(_), Call::SpillWritten(_))
+            | (Event::SpillRead { .. }, Call::SpillBytes(_))
+    );
+    assert!(fits, "the zone answered {e:?} with {reply:?}");
+    Some(reply)
+}
+
 /// The zone's frames, which this codebase computed: a frame that does not decode is a broken contract.
 fn next_call(calls: &mut Calls) -> Option<Call> {
     let payload = calls
@@ -185,27 +217,28 @@ fn next_call(calls: &mut Calls) -> Option<Call> {
 }
 
 fn serve(locked: Locked) {
-    let chan = CHANNEL
-        .get()
-        .expect("the channel is set before the first call");
-    let mut calls = FrameReader::new(chan, LEN_BYTES, u64::MAX);
     let Some(Call::Module {
         compiled,
         room,
         ceiling,
-    }) = next_call(&mut calls)
+    }) = next_call(&mut calls())
     else {
         panic!("the zone's first message to an engine process is not its module");
     };
-    let mut inst = EngineInstance::new(&locked, &compiled, Host::new(output));
+    let mut inst = EngineInstance::new(&locked, &compiled, Host::new(output, storage));
     drop(compiled);
     // main.c's qjs_set_platform_room, stated once before Init: RAM pressure's limit is then the heap size the
     // zone's grant allows (ram_limit.c's platform room).
     inst.grant_room(room, ceiling);
     inst.qjs_set_platform_room();
+    // main.c's qjs_set_spill_store, also before Init: the zone keeps the instance's disk tier.
+    inst.qjs_set_spill_store();
     let _sealed = locked.seal();
     send(&Event::Ready);
-    while let Some(call) = next_call(&mut calls) {
+    loop {
+        let Some(call) = next_call(&mut calls()) else {
+            break;
+        };
         match answer(&mut inst, call) {
             Some(e) => send(&e),
             None => break,

@@ -78,3 +78,25 @@ pub(crate) fn arm_stop_request() {
         std::io::Error::last_os_error()
     );
 }
+
+/// GetDiskFreeSpaceExW: the bytes available to this process's user on the volume holding `path`.
+pub(crate) fn disk_room(path: &std::path::Path) -> u64 {
+    let w = super::wide(path.as_os_str());
+    let mut avail = 0u64;
+    // SAFETY: a NUL-terminated path and a writable count; the other outputs are not asked for.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            w.as_ptr(),
+            &mut avail,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert!(
+        ok != 0,
+        "GetDiskFreeSpaceExW of {} failed: {}",
+        path.display(),
+        std::io::Error::last_os_error()
+    );
+    avail
+}
