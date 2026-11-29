@@ -579,7 +579,7 @@ typedef struct {
  * coverage into the SAMPLE's own alpha rather than deciding either of them.
  *
  * SOURCE-OVER ON STRAIGHT ALPHA, which is the operator core/graphics/raster_surface.c states and which
- * core/image/png_decode.h's output is already in — "non-premultiplied RGBA8" in its own words — so there is no
+ * core/image/image_decoder.h's output is already in — "non-premultiplied RGBA8" in its own words — so there is no
  * un-premultiply here and there must not be one: a divide by a zero alpha is how a fully transparent source
  * pixel becomes a NaN colour.
  *

@@ -27,6 +27,7 @@ import { childCpuSeconds, childCpuDelta, cpuText } from "./gate_cpu.mjs";
 import { nativeHostLibs } from "./native_libs.mjs";
 import { ICU_NATIVE } from "./icu.mjs";
 import { icuLinked } from "./icu_binding.mjs";
+import { wuffs } from "./wuffs.mjs";
 
 function walk(dir) {
   const out = [];
@@ -2450,12 +2451,13 @@ const bin = join(mkdtempSync(join(tmpdir(), "wpt-")), "wpt.exe");
 const LEXBOR_SRC = join(ENGINE, "lexbor");
 const LEXBOR_LIB = lexborNativeArchive(ENGINE, "wpt");
 const ICU = await icuLinked(objStore(ENGINE), ICU_NATIVE);   // the pinned ICU4C the Intl host links
+const WUFFS = wuffs(objStore(ENGINE), ICU_NATIVE);   // the pinned Wuffs the image decoder links
 
 const cc = spawnSync("clang", ["-O1", "-Wno-unknown-warning-option", "-Wno-unused", "-Wno-sign-compare", "-Wno-parentheses", "-Wno-format-truncation", "-Wno-format-overflow", "-Wno-array-bounds", "-Wno-stringop-overflow", "-Wno-maybe-uninitialized", "-Wno-misleading-indentation", "-Wno-dangling-pointer", "-Wno-char-subscripts", "-Wno-implicit-fallthrough", "-Werror=implicit-function-declaration", "-DNDEBUG", "-D_GNU_SOURCE", '-DCONFIG_VERSION="wpt"',
   "-DAPICLIENT_DEV=1", "-DENABLE_DUMPS",
   "-I" + join(ENGINE, "qjs"), "-I" + join(ENGINE, "host"), "-I" + join(ENGINE, "host", "browser"),
-  "-I" + join(LEXBOR_SRC, "source"), "-isystem", ICU.include,
-  ...SRCS, LEXBOR_LIB, "-o", bin, ...nativeHostLibs(ICU)], { encoding: "utf8" });
+  "-I" + join(LEXBOR_SRC, "source"), "-isystem", ICU.include, "-isystem", WUFFS.include,
+  ...SRCS, LEXBOR_LIB, "-o", bin, ...nativeHostLibs(ICU, WUFFS)], { encoding: "utf8" });
 if (cc.status !== 0) { console.error("[wpt] runner build FAILED\n" + (cc.stderr || "")); process.exit(1); }
 
 

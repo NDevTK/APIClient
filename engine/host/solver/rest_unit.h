@@ -134,7 +134,11 @@ typedef enum {
        retires no work, and the svg walk of HTML §13.2.7 step 11's task (core/svg/svg_load_event.h). Cost: a
        wrapper peek and its listener entries or its element test, the svg walk's charged as
        core/timing/thread_work.h's DOM walk by the same input. */
-    REST_UNIT_DOM_NODES
+    REST_UNIT_DOM_NODES,
+    /* One byte of an encoded image revealed to its decoder (core/image/image_decoder.h), which resumes until it
+       has read them and suspends. Cost: the decoder's work over those bytes, charged as core/timing/thread_work.h's
+       image decode by the same input. */
+    REST_UNIT_IMAGE_DECODE_BYTES
 } RestUnitKind;
 
 /* How many items of `kind` one rest point covers; at least 1 (asserted). It takes only the kind, which is

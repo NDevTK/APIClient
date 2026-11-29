@@ -9,13 +9,18 @@
  * longer than Chromium's zlib output for the same input, though every decoder reads it as the same bytes.
  * Next diff builds: zlib's level-6 match search and block choice, so a compressed body is the bytes Chromium
  * sends. Absence shows as: a compressed request body whose length differs from Chromium's capture of the same
- * upload. The state is plain data, so a caller's record holding it is captured per flow as bytes. */
+ * upload. The checksums are Wuffs' hashers (engine/wuffs.mjs). The state holds no pointer but the hasher's
+ * code pointers into this binary, so a caller's record holding it is captured per flow as bytes. */
 #ifndef ENGINE_HOST_BROWSER_CORE_COMPRESSION_DEFLATE_H
 #define ENGINE_HOST_BROWSER_CORE_COMPRESSION_DEFLATE_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+/* Room for one Wuffs hasher (deflate.c asserts its sizeof__ fits): Wuffs defines its structs only for the unit
+   that compiles it, so a consumer holds one as opaque storage of the size Wuffs reports. */
+#define DEFLATE_HASHER_BYTES 64
 
 typedef enum {
     DEFLATE_RAW = 0,   /* RFC 1951 §3.2 "Compressed block format" and nothing around it */
@@ -33,7 +38,9 @@ typedef struct {
     DeflateWrapping wrapping;
     bool     header_written;   /* the framing's header is in some earlier output */
     bool     finished;         /* deflate_finish ran; nothing more may be written */
-    uint32_t check;            /* RFC 1950 §2.2's ADLER32 or RFC 1952 §2.3.1's CRC32 over the input so far */
+    /* RFC 1950 §2.2's ADLER32 or RFC 1952 §2.3.1's CRC32 over the input so far, as Wuffs' hasher for the
+       framing (none for DEFLATE_RAW). */
+    _Alignas(16) uint8_t check[DEFLATE_HASHER_BYTES];
     uint32_t isize;            /* RFC 1952 §2.3.1's ISIZE: the input's length modulo 2^32 */
 } Deflate;
 

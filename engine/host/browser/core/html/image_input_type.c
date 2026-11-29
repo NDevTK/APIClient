@@ -25,8 +25,7 @@
 #include "core/frame/policy_container.h"
 #include "core/html/html_form.h"
 #include "core/html/image_input_type.h"
-#include "core/image/image_header.h"
-#include "core/image/png_decode.h"
+#include "core/image/image_decoder.h"
 
 /* The private key the record hangs off. The record is an ordinary property of the element's wrapper, so every
    write below is captured by the running flow's COW delta. */
@@ -139,21 +138,22 @@ static char *ii_url(const lxb_dom_document_t *doc, const char *src, size_t n)
    trigger superseded still fires; only the latest one writes the element's image. */
 static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint8_t *bytes, size_t blen)
 {
-    ImageHeader hdr = image_header_read(bytes, blen);
+    uint32_t nat_w = 0, nat_h = 0;
+    bool have_dims = image_decoder_natural_size(bytes, blen, &nat_w, &nat_h);
     JSValue st = ii_record_get(ctx, wrap);
 
     DCHECK(JS_IsObject(st), "an Image Button's fetch settled on an element with no record — the trigger that "
                             "issued it created one");
     if (ii_int(ctx, st, "gen") == gen) {
-        ii_set_image(ctx, st, hdr.have_dims ? IMAGE_INPUT_AVAILABLE : IMAGE_INPUT_UNAVAILABLE);
-        if (hdr.have_dims) {
-            JS_SetPropertyStr(ctx, st, "naturalWidth", JS_NewFloat64(ctx, hdr.width));
-            JS_SetPropertyStr(ctx, st, "naturalHeight", JS_NewFloat64(ctx, hdr.height));
+        ii_set_image(ctx, st, have_dims ? IMAGE_INPUT_AVAILABLE : IMAGE_INPUT_UNAVAILABLE);
+        if (have_dims) {
+            JS_SetPropertyStr(ctx, st, "naturalWidth", JS_NewFloat64(ctx, nat_w));
+            JS_SetPropertyStr(ctx, st, "naturalHeight", JS_NewFloat64(ctx, nat_h));
             JS_SetPropertyStr(ctx, st, "bytes", JS_NewArrayBufferCopy(ctx, bytes, blen));
         }
     }
     JS_FreeValue(ctx, st);
-    event_target_fire(ctx, wrap, event_new(ctx, hdr.have_dims ? "load" : "error", false, false), JS_UNDEFINED,
+    event_target_fire(ctx, wrap, event_new(ctx, have_dims ? "load" : "error", false, false), JS_UNDEFINED,
                       TASK_SOURCE_USER_INTERACTION);
 }
 
@@ -407,9 +407,7 @@ uint8_t *image_input_decoded_rgba(JSContext *ctx, lxb_dom_element_t *el, uint32_
     JSValue wrap, st, buf = JS_UNDEFINED;
     const uint8_t *bytes;
     uint8_t *out = NULL;
-    size_t blen = 0, n = 0;
-    PngDecode d;
-    PngHeader hdr;
+    size_t blen = 0;
 
     *w = *h = 0;
     wrap = element_wrap(ctx, el);
@@ -418,16 +416,7 @@ uint8_t *image_input_decoded_rgba(JSContext *ctx, lxb_dom_element_t *el, uint32_
     buf = JS_GetPropertyStr(ctx, st, "bytes");
     bytes = JS_GetArrayBuffer(ctx, &blen, buf);
     if (bytes == NULL || blen == 0) goto done;
-    png_decode_init(&d, bytes, blen, 0);
-    if (png_decode_run(&d) == PNG_DONE && png_decode_header(&d, &hdr) && png_decode_rgba(&d, &n) != NULL) {
-        DCHECKF((size_t)hdr.width * (size_t)hdr.height * 4 == n,
-                "the PNG decoder answered PNG_DONE for a %ux%u image and handed over %zu bytes", hdr.width,
-                hdr.height, n);
-        out = png_decode_take_rgba(&d, &n);
-        *w = hdr.width;
-        *h = hdr.height;
-    }
-    png_decode_free(&d);
+    out = image_decoder_first_frame(bytes, blen, w, h);
 done:
     JS_FreeValue(ctx, buf);
     JS_FreeValue(ctx, st);

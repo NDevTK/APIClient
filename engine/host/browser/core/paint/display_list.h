@@ -319,8 +319,8 @@ typedef struct {
 } DisplayGlyph;
 
 /* ONE IMAGE'S PIXELS, OWNED BY THE LIST. `rgba` is non-premultiplied 8-bit RGBA in row-major order with no
-   padding between rows, which is what core/image/png_decode.h's `png_decode_rgba` produces and the one
-   spelling this component accepts — a second layout would make every consumer ask which one it had.
+   padding between rows, which is what core/image/image_decoder.h's `image_decoder_take_rgba` produces and the
+   one spelling this component accepts — a second layout would make every consumer ask which one it had.
    `w * h * 4` IS `n` AND IS ASSERTED, so a consumer's loop bound and the allocation it walks are one number
    rather than two that are free to disagree. */
 typedef struct {

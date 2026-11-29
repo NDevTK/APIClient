@@ -63,9 +63,8 @@ static bool dl_colors_are_srgb(const DisplayMark *m)
             if (m->side[i].color.space != CSS_COLOR_SPACE_SRGB) return false;
         return true;
     /* A `DISPLAY_MARK_IMAGE` USES NO COLOUR AT ALL and this arm is the statement of that, not an exemption
-       granted to it. Its ink is the BITMAP's own samples — core/image/png_decode.h produces them already in
-       sRGB, which PNG §11.3.3.5 "sRGB Standard RGB colour space" makes the format's own answer — so a `color`
-       asked of this kind would be a field no builder of it ever writes, which is the reading-unset-memory
+       granted to it. Its ink is the BITMAP's own samples, as core/image/image_decoder.h produces them — so a
+       `color` asked of this kind would be a field no builder of it ever writes, which is the reading-unset-memory
        defect the header's own paragraph on `rect` refuses one field over. */
     case DISPLAY_MARK_IMAGE:
         return true;
@@ -276,9 +275,9 @@ uint32_t display_list_add_bitmap(DisplayList *dl, const uint8_t *rgba, uint32_t 
                          "statement");
     /* THE EXTENTS AND THE BYTE COUNT ARE ONE FACT AND ARE ASSERTED TO AGREE. A consumer turns `w` and `h`
        into a loop bound and walks `rgba` with it, so two numbers free to disagree is a read past the end of
-       an allocation — and both are THIS ENGINE's: core/image/png_decode.h answers them together out of one
-       IHDR it has already validated, so a disagreement is this engine's own two halves rather than anything a
-       document stated. A stranger's malformed PNG is REFUSED by that decoder and never reaches here, which is
+       an allocation — and both are THIS ENGINE's: core/image/image_decoder.h answers them together out of one
+       header it has already decoded, so a disagreement is this engine's own two halves rather than anything a
+       document stated. A stranger's malformed image is REFUSED by that decoder and never reaches here, which is
        CLAUDE.md's line between what may be asserted and what must be refused. */
     DCHECK(w > 0 && h > 0,
            "a display list was handed an image with a zero extent. css-images-3 §4.1 \"Object-Sizing Terminology\"'s "
@@ -289,8 +288,8 @@ uint32_t display_list_add_bitmap(DisplayList *dl, const uint8_t *rgba, uint32_t 
     DCHECKF((size_t)w * (size_t)h * 4 == n,
             "a %ux%u image was handed over as %zu bytes where its own extents make it %zu — the two are one "
             "fact and a consumer turns the extents into a loop bound over the bytes, so a disagreement is a "
-            "read past the end of the allocation. Both numbers are core/image/png_decode.h's, answered out of "
-            "ONE validated IHDR, so this is this engine's two halves having come apart and never a claim "
+            "read past the end of the allocation. Both numbers are core/image/image_decoder.h's, answered out "
+            "of ONE decoded header, so this is this engine's two halves having come apart and never a claim "
             "about a document's bytes",
             w, h, n, (size_t)w * (size_t)h * 4);
     if (dl->img_n == dl->img_cap) {

@@ -350,8 +350,8 @@ static JSValue js_canvas_get_context(JSContext *ctx, JSValueConst this_val, int 
            NAMED RESIDUAL — `"bitmaprenderer"` in context mode NONE. WHAT IS NOT COVERED: §4.12.5.2.2's
            ImageBitmapRenderingContext creation algorithm is not run, so this returns null where a conformant
            agent returns a context. WHAT THE NEXT DIFF BUILDS: §4.12.5.2.2's interface and its `transferFromImageBitmap`,
-           which needs an `ImageBitmap` and therefore a decoded pixel source — core/image/image_header.c's own
-           header says why it is not a decoder — so it is blocked behind the same component `drawImage` is.
+           which needs an `ImageBitmap` over core/image/image_decoder.h's pixels, so it is blocked behind the
+           same component `drawImage` is.
            HOW ITS ABSENCE WOULD SHOW: a document that composites decoded bitmaps without a 2D context reads a
            null where it expects an object, and its next member access ends the flow. */
         return JS_NULL;

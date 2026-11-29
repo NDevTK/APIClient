@@ -71,8 +71,8 @@ typedef struct {
    therefore always a parsed record and the caller always frees it. */
 /* §6.1 "Matching an image type pattern" ON ITS OWN — the image MIME type a byte sequence matches, or NULL for
    one that matches no image pattern. §7 uses it internally at steps 3-4 and 9; it is declared here because it
-   is also the question core/image/image_header.h has to answer before it can read an image's natural
-   dimensions out of the format's own header fields, and a second copy of the standard's table living in that
+   is also the question core/image/image_decoder.h has to answer before it can pick an image's decoder, and a
+   second copy of the standard's table living in that
    component would be two tables free to disagree about what a PNG is.
    `h`/`n` ARE §5.2's RESOURCE HEADER OR A WHOLE BODY, and unlike §7 this algorithm does not care which: every
    row's pattern is matched at a fixed offset from the start, so a longer buffer cannot change the answer —

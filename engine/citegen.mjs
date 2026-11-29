@@ -2714,7 +2714,7 @@ const OTHER_SPECS = [
      AND IT TAKES NO RESOLUTION AWAY, which is the price a refusal here is always owed: two whole-corpus runs
      in ONE frozen tree at 45af864f, back to back, differing only in this line, gave 952 finding(s) and 44237
      resolved citations on BOTH sides, the unindexed census moving by exactly one standard.
-     `image_header.c` is silent today only because no indexed standard dominates its vote — which is luck
+     core/image's own files are silent today only because no indexed standard dominates its vote — which is luck
      and not protection, and is the state this row ends.
      IT IS A FOREIGN ROW AND NOT AN INDEX, and that is the honest state rather than a gap left open: the PNG
      specification is fetchable, indexing it is a real repair, and it is a DIFFERENT diff that this row does

@@ -113,6 +113,11 @@
    listener entries add one unit each, and a node's cost does not depend on the document. */
 #define REST_UNIT_DOM_NODES_N   4096u
 
+/* Encoded image bytes revealed to a decoder per rest point, 16 KiB, the decode's unit for the same reply bytes.
+   The floor is the cost of asking, a return out of the decoder's coroutine and a resume. The ceiling is bound (2):
+   at core/timing/thread_work.h's image decode rate 16 KiB charges 1472 of the quantum's 54000. */
+#define REST_UNIT_IMAGE_DECODE_BYTES_N   16384u
+
 size_t rest_unit_items(RestUnitKind kind)
 {
     size_t n = 0;
@@ -135,6 +140,7 @@ size_t rest_unit_items(RestUnitKind kind)
     case REST_UNIT_DECODE_BYTES: n = REST_UNIT_DECODE_BYTES_N; break;
     case REST_UNIT_ORPHAN_ENTRIES: n = REST_UNIT_ORPHAN_ENTRIES_N; break;
     case REST_UNIT_DOM_NODES: n = REST_UNIT_DOM_NODES_N; break;
+    case REST_UNIT_IMAGE_DECODE_BYTES: n = REST_UNIT_IMAGE_DECODE_BYTES_N; break;
     }
     /* No `default:` arm, so clang's -Wswitch (on by default) warns about a kind with no case here; such a
        kind, or an integer cast into the enum, leaves `n` at zero and fails the check below. */

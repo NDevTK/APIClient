@@ -165,8 +165,8 @@ static const SniffRow IMAGE_TABLE[] = {
 };
 
 /* §6.1's algorithm is exactly its table, so this is the table's walk under the algorithm's name.
-   IT IS EXPORTED because §6.1 has a consumer outside §7: core/image/image_header.h reads an image's natural
-   dimensions out of its own header and must first know WHICH format's header it is holding. That consumer
+   IT IS EXPORTED because §6.1 has a consumer outside §7: core/image/image_decoder.h decodes an image and must
+   first know WHICH format it is holding. That consumer
    could have carried its own signature table and must not — this file's own opening paragraph is that
    core/mime owns "which record a resource actually has", and a second copy of the standard's table would be
    two tables free to drift into disagreeing about what a PNG is. */

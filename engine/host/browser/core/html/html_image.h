@@ -28,9 +28,9 @@
  * and that this is the honest answer for a user agent that supports no image format; every clause of that was
  * true EXCEPT its premise: this agent is not a user agent that supports no image format,
  * because §4.8.4.3.5's supported-format arm is conditioned on ONE capability — "the user agent is able to
- * determine image request's image's width and height" — and NOT on decoding a pixel. A PNG, a GIF and a JPEG
- * each STATE their dimensions as integer fields at defined offsets in their own headers, so determining them
- * is a header read. core/image/image_header.h is that read.
+ * determine image request's image's width and height" — and NOT on decoding a pixel. Every format states its
+ * dimensions in its own header, so determining them is a header decode. core/image/image_decoder.h is that
+ * decode.
  *   WHAT IT COST WHILE IT STOOD is the reason this is written out. Every reply of every image took the third
  * arm, so the current request went `broken` and an `error` event fired — which made `onerror` reachable and
  * `load` UNREACHABLE, for every image, in every document. CLAUDE.md §@S names both halves of that sentence in
@@ -156,10 +156,9 @@ bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double
  *
  * A REFUSAL IS A STATE AND NEVER AN ASSERT, which is CLAUDE.md's rule about whose bytes state a value read at
  * the one seam in this file where a stranger's bytes become pixels. The body came off a network and the page
- * chose the address, so a truncated PNG, a CRC that does not match, a colour type this engine does not build
- * and a decompressed length that disagrees with the header are all INPUT — core/image/png_decode.h refuses
- * each of them by name — and the answer to every one of them is this entry returning NULL, which its caller
- * reports by laying NO MARK. An assert here would hand any server an abort switch for the painter.
+ * chose the address, so every way it fails to decode is INPUT — core/image/image_decoder.h refuses each by
+ * name — and the answer is this entry returning NULL, which its caller reports by laying NO MARK, or the rows
+ * decoded before the data ended or broke, which is what Chrome paints. An assert here would hand any server an abort switch for the painter.
  *
  * IT DECODES ON EVERY CALL AND DOES NOT CACHE, which is a decision rather than an omission. The bytes are kept
  * on the image request's own record so they fork per flow and park with it — CLAUDE.md's rule that platform

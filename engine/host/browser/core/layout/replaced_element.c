@@ -135,8 +135,8 @@ static ReplacedElement rep_img(JSContext *ctx, lxb_dom_element_t *el)
 
     /* Rule 1: "If the element represents an image — the user agent is expected to treat the element as a
        replaced element and render the image according to the rules for doing so defined in CSS."
-       The natural dimensions are read from the image header, not decoded: §4.8.4.3.5's supported-format arm
-       needs only to "determine image request's image's width and height" (core/image/image_header.h). They are
+       The natural dimensions are read from the image header, not its pixels: §4.8.4.3.5's supported-format arm
+       needs only to "determine image request's image's width and height" (core/image/image_decoder.h). They are
        asked of core/html/html_image.h, which applies §4.8.4.3's pixel-density correction; not re-derived here. */
     if (represents == IMG_REPRESENTS_IMAGE) {
         double w = 0.0, h = 0.0;

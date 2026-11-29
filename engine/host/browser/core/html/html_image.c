@@ -37,8 +37,7 @@
 #include "core/html/referrer_policy_attribute.h" /* HTML §2.5.5: the element's referrer policy */
 #include "core/html/cors_settings_attribute.h" /* §4.8.4.3.5 creates a POTENTIAL-CORS request, whose
                                                     credentials mode is HTML §2.5.1's over this attribute */
-#include "core/image/image_header.h"
-#include "core/image/png_decode.h"        /* css-images-3 §4.1's natural dimensions, out of the reply's own header */
+#include "core/image/image_decoder.h"     /* css-images-3 §4.1's natural dimensions and the pixels, of the reply */
 
 /* §4.8.4.3 "Processing model": "An image request's state is one of the following" — and the two composite
    answers the spec gives names to are derived from it rather than stored, because a stored copy of a derived
@@ -387,37 +386,15 @@ bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double
     return have;
 }
 
-/* See html_image.h: the current request's image data, DECODED. NULL is the ordinary answer for every element
-   that has no pixels, and the header states the four ways that happens.
- *
- * EVERY REFUSAL LEAVES BY THE SAME `return NULL`, and that is the point rather than a simplification. The
- * bytes are a stranger's: the page chose the address and a server chose the body, so a decode that fails is
- * INPUT and never an invariant — CLAUDE.md's line between what may be asserted and what must be refused. The
- * caller reports it by laying no mark, which is the same answer it gives for an element that never fetched.
- * WHAT IS ASSERTED IS WHAT THIS ENGINE COMPUTED: that a decoder answering `PNG_OK` produced a bitmap whose
- * byte count is its own header's two extents, which is core/image/png_decode.h's contract with itself and
- * not a claim about the reply.
- *
- * THE FORMAT IS ASKED OF THE BYTES AND NOT OF THE REPLY'S TYPE. core/image/png_decode.h refuses anything whose
- * first eight bytes are not PNG §5.2 "PNG signature"'s, so a body that is a JPEG or a GIF leaves by the same
- * refusal as a truncated PNG — which is correct today and is narrower than the engine already is one component
- * over: core/image/image_header.c reads the dimensions of all three, so a GIF's `naturalWidth` answers while
- * its pixels do not.
- * NAMED RESIDUAL — THE OTHER TWO FORMATS `image_header.c` ALREADY MEASURES. WHAT IS NOT COVERED: a GIF and a
- * JPEG reach `completely available`, answer their natural dimensions and fire `load`, and then have no pixels
- * here — so this entry is narrower than the state its own file publishes. WHAT THE NEXT DIFF BUILDS: a JPEG
- * decoder beside core/image/png_decode.h, which is the larger of the two and the one a real bundle serves.
- * HOW ITS ABSENCE WOULD SHOW: a document whose images are JPEGs paints their boxes and no pixels, while the
- * same document served as PNG paints both — with `naturalWidth` identical in each case, which is what makes
- * it invisible from the DOM side. */
+/* See html_image.h: the current request's image data, decoded. The bytes are a server's: every way a decode
+   fails leaves by `return NULL`, laying no mark, and nothing about them is asserted. The format is asked of the
+   bytes (core/image/image_decoder.h), never of the reply's type. */
 uint8_t *html_image_decoded_rgba(JSContext *ctx, lxb_dom_element_t *el, uint32_t *w, uint32_t *h)
 {
     JSValue wrapper, st = JS_UNDEFINED, buf = JS_UNDEFINED;
     uint8_t *out = NULL;
     const uint8_t *bytes;
-    size_t blen = 0, n = 0;
-    PngDecode d;
-    PngHeader hdr;
+    size_t blen = 0;
 
     DCHECK(g_ready, "an img element's pixels were read before §4.8.3 was declared");
     DCHECK(el != NULL && w != NULL && h != NULL,
@@ -441,26 +418,7 @@ uint8_t *html_image_decoded_rgba(JSContext *ctx, lxb_dom_element_t *el, uint32_t
     bytes = JS_GetArrayBuffer(ctx, &blen, buf);
     if (bytes == NULL || blen == 0) goto done;
 
-    png_decode_init(&d, bytes, blen, 0);
-    if (png_decode_run(&d) == PNG_DONE && png_decode_header(&d, &hdr)) {
-        const uint8_t *rgba = png_decode_rgba(&d, &n);
-
-        if (rgba != NULL) {
-            DCHECKF((size_t)hdr.width * (size_t)hdr.height * 4 == n,
-                    "core/image/png_decode.h answered PNG_DONE for a %ux%u image and handed over %zu bytes "
-                    "where those extents make it %zu — both numbers are that decoder's own, read out of ONE "
-                    "IHDR it has already validated, so a disagreement is this engine's two halves rather "
-                    "than a claim about the reply's bytes",
-                    hdr.width, hdr.height, n, (size_t)hdr.width * (size_t)hdr.height * 4);
-            /* THE BUFFER IS TAKEN RATHER THAN COPIED, which is the one entry png_decode.h offers for exactly
-               this hand-off: the decoder is freed on the next line and a borrowed pointer would die with it,
-               and a copy here would be a third copy of one image on the road to the display list's own. */
-            out = png_decode_take_rgba(&d, &n);
-            *w = hdr.width;
-            *h = hdr.height;
-        }
-    }
-    png_decode_free(&d);
+    out = image_decoder_first_frame(bytes, blen, w, h);
 
 done:
     JS_FreeValue(ctx, buf);
@@ -635,17 +593,9 @@ static void img_queue_fire(JSContext *ctx, JSValueConst el, const char *name)
  * fetch's processResponse for the response response", and those remaining steps are a three-way jump: a
  * `multipart/x-mixed-replace` resource, a resource whose "type and data corresponds to a supported image
  * format", and "Otherwise". TWO OF THE THREE ARE REACHED HERE — the supported-format one whenever
- * core/image/image_header.h can read the reply's natural dimensions, and the "Otherwise" one when it cannot.
- *
- * THIS PARAGRAPH SAID THE OPPOSITE UNTIL NOW AND IS REWRITTEN RATHER THAN DELETED, because the sentence it
- * carried is the one a reader re-derives from the shape of the function. It read: `THIS USER AGENT SUPPORTS
- * NO IMAGE FORMAT — it has no decoder — so every reply, including a byte-perfect PNG, lands in the third arm`
- * and `What is missing is the DECODER, and the two arms it would unlock are unreachable until one exists`.
- * Every clause was true when written and each went false at a different moment: the supported-format arm
- * became reachable when this file gained `image_header_read`, and the DECODER arrived with
- * core/image/png_decode.h. It is the UNDER-CLAIM shape CLAUDE.md rates worst — a claim that a capability is
- * ABSENT is read by exactly one population, the people deciding whether to BUILD it, so a stale one argues
- * for building what is already here and nothing about acting on it reveals the error.
+ * core/image/image_decoder.h can decode the reply's header to its natural dimensions, and the "Otherwise" one
+ * when it cannot. Like Blink, the arm is decided by the header alone: an image whose pixel data is cut short or
+ * broken after a sound header still fires `load` in Chrome 155 (measured), and paints what was decoded.
  * THE THIRD ARM IS STILL THE ONE A REPLY THIS ENGINE CANNOT MEASURE TAKES, and its steps are stated in full:
  * "the user agent must set image request's state to broken, abort the image request for the current request
  * and the pending request, upgrade the pending request to the current request if image request is the pending
@@ -655,10 +605,7 @@ static void img_queue_fire(JSContext *ctx, JSValueConst el, const char *name)
  * answer a real browser gives for a corrupt image. THE FIRST ARM IS STILL UNREACHABLE and is named at the
  * jump below rather than here — a `multipart/x-mixed-replace` resource is a body part STREAM and this seam is
  * handed one whole body.
- * WHAT THE DIMENSIONS AND THE PIXELS ARE IS TWO QUESTIONS, and only the first decides this switch. A GIF and
- * a JPEG take the supported-format arm because image_header.c measures all three formats, while
- * `html_image_decoded_rgba` has pixels for a PNG alone — so an element can be `completely available` with a
- * natural width and no ink, which that entry carries as its own named residual.
+ * WHAT THE DIMENSIONS AND THE PIXELS ARE IS TWO QUESTIONS, and only the first decides this switch.
  *
  * IT RUNS NONE OF THE PAGE'S CODE, which is why it is a data closure and not a step machine: it writes this
  * element's own image request and ENQUEUES the task above. The page's `onerror` runs when the scheduler
@@ -675,7 +622,8 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     const char *u;
     const unsigned char *bytes;
     size_t blen = 0;
-    ImageHeader hdr;
+    uint32_t nat_w = 0, nat_h = 0;
+    bool have_dims;
 
     (void)this_val; (void)magic;
     DCHECK(argc >= 1, "an image reply was delivered with no response — the host calls this with the reply "
@@ -683,7 +631,7 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     /* THE ENGINE↔HOST CONTRACT, ASSERTED AT THE EDGE IT CROSSES. This assert was written when NOTHING here
        read the record — every arm reached the same broken state — and its stated reason was that the shape had
        to be checked at the edge rather than discovered three frames later by whoever did read it. That reader
-       is now this function: the body is taken below and handed to core/image/image_header.h. So the assert has
+       is now this function: the body is taken below and handed to core/image/image_decoder.h. So the assert has
        stopped being a guard on a value nobody touches and become the precondition of the read two steps down,
        which is a stronger reason to keep it and not a reason to move it — solver/reply_decode.c still learns
        from this same reply at engine_provide, so the edge has two readers rather than one.
@@ -712,9 +660,9 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
            "fetching, so a reply carrying it is a closure built somewhere other than the issue site");
     JS_FreeCString(ctx, u);
 
-    /* THE THREE-WAY JUMP, ASKED OF THE BYTES. core/image/image_header.h answers MIME Sniffing §6.1's "which
-       image type is this" and then reads css-images-3 §4.1's natural width and height out of that format's own
-       header fields. A network error is the JSON `null`, which carries no record and whose body
+    /* THE THREE-WAY JUMP, ASKED OF THE BYTES. core/image/image_decoder.h answers MIME Sniffing §6.1's "which
+       image type is this" and then decodes css-images-3 §4.1's natural width and height out of that format's
+       own header. A network error is the JSON `null`, which carries no record and whose body
        `fetch_reply_body` answers as the EMPTY byte sequence — so it matches no §6.1 pattern and leaves through
        the same arm as an undecodable resource, which is what "no data could be obtained" means.
        THE FIRST OF THE THREE ARMS IS STILL UNREACHABLE AND IS NAMED HERE RATHER THAN FORGOTTEN: a
@@ -730,7 +678,7 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JS_SetPropertyStr(ctx, st, "currentReq", JS_NewInt32(ctx, 0));
     body = fetch_reply_body(ctx, argv[0]);
     bytes = fetch_body_bytes(ctx, body, &blen);
-    hdr = image_header_read(bytes, blen);
+    have_dims = image_decoder_natural_size(bytes, blen, &nat_w, &nat_h);
     /* THE IMAGE DATA ITSELF, KEPT — AND KEPT HERE BECAUSE `bytes` DIES WITH `body` ON THE NEXT LINE.
        "image request's image data" is a thing §4.8.4.3 gives every request that has one, and until now this
        file read the dimensions out of the body and dropped the rest, so the only thing an available request
@@ -749,11 +697,11 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
        captures it like any other and the bytes fork per flow, park to the cold tier and resume with the flow
        that learned them. A C allocation hung off the element would be captured by nothing.
        THE ENCODED BYTES AND NOT THE DECODED ONES, for the reason `html_image_decoded_rgba` states. */
-    if (hdr.have_dims)
+    if (have_dims)
         JS_SetPropertyStr(ctx, st, "bytes", JS_NewArrayBufferCopy(ctx, bytes, blen));
     JS_FreeValue(ctx, body);
 
-    if (hdr.have_dims) {
+    if (have_dims) {
         /* "If the resource type and data corresponds to a supported image format": THE NEXT TASK'S SECOND ARM
            — "Otherwise, if the user agent is able to determine image request's image's width and height, and
            image request is the CURRENT request, prepare image request for presentation given the img element
@@ -767,8 +715,8 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
            both tasks are this one and both run, in the standard's order. That is a property of a
            non-streaming fetch and not a shortcut: there is exactly one networking task, so it is both the next
            and the last. */
-        st_set_num(ctx, st, "naturalWidth", hdr.width);
-        st_set_num(ctx, st, "naturalHeight", hdr.height);
+        st_set_num(ctx, st, "naturalWidth", nat_w);
+        st_set_num(ctx, st, "naturalHeight", nat_h);
         /* "Set image request to the COMPLETELY AVAILABLE state."
            PARTIALLY AVAILABLE IS PASSED THROUGH AND NOT WRITTEN, and that is a claim about observability
            rather than a step dropped. The two steps are separated by nothing that runs page code: this
@@ -810,7 +758,7 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
        image request is the pending request, and then … fire an event named error".
        THIS FILE DOES NOT ASK WHICH OF THE TWO A REPLY TOOK, and that is a decision rather than an omission:
        the two arms differ in no step this build can perform, so a flag distinguishing them would be written
-       here and read nowhere — see core/image/image_header.h, which carried exactly that flag and dropped it.
+       here and read nowhere.
        Both are written as `broken` because the state this file leaves an element in must be the one §4.8.3's
        `complete` and §15.4.2's rules read, and an element whose fetch settled is not `unavailable` — HTML
        §4.8.4.3 glosses `broken` as "the user agent … cannot even decode the image enough to get the image
@@ -1254,7 +1202,7 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
        THE SELECTED PIXEL DENSITY IS STILL NOT CARRIED, AND THE REASON IS NOW THE STANDARD'S RATHER THAN THIS
        BUILD'S. It used to be that the density "is only ever read back by the density-corrected natural
        dimensions — a decoded image's, which this agent has none of"; those dimensions exist now
-       (core/image/image_header.h), so that argument is retired. What replaces it is a fact about §4.8.4.3.5
+       (core/image/image_decoder.h), so that argument is retired. What replaces it is a fact about §4.8.4.3.5
        itself: the algorithm states "Set the current request's CURRENT PIXEL DENSITY to selected pixel
        density" in exactly ONE place, the branch taken when §4.8.4.3.3's list of available images HITS, and
        the fetch branch below states no such assignment at all. So an image this agent fetches keeps the
@@ -1498,7 +1446,7 @@ static JSValue js_img_natural(JSContext *ctx, JSValueConst this_val, int magic)
     /* Step 2, WHICH IS NOW A READ. The crash that stood here said the density-corrected natural dimensions
        "are a decoded image's, and this agent has no image decoder, so no image request of it can be
        available" — the second clause was true of this build and the FIRST was not, which is the whole of what
-       core/image/image_header.h changes: §4.8.4.3.5's supported-format arm is conditioned on determining an
+       core/image/image_decoder.h changes: §4.8.4.3.5's supported-format arm is conditioned on determining an
        image's WIDTH AND HEIGHT and never on decoding it, and those two numbers are stated in the header of
        every format that arm now accepts.
        "IN CSS PIXELS" is what the division by the current pixel density produces, and it is done once for all

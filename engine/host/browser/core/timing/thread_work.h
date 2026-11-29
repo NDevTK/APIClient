@@ -89,6 +89,14 @@
 /* A style ask the cascade record serves from a held match (core/css/css_cascade_pass.c): its input is the one ask,
    priced at the per-call floor of one unit, which the rate states. */
 #define THREAD_WORK_UNITS_PER_KI_STYLE_ASKS 1024
+/* An image decode, per KiB of the encoded bytes revealed to its decoder (core/image/image_decoder.c). A placeholder,
+   not a value: five synthetic images (an 800x600 plasma as JPEG, PNG, lossless WebP and GIF, and a 300x200 PNG)
+   took 41,375 us of thread CPU over 2,032 KiB natively at load ~12 (Wuffs at -O2), 20.4 us a KiB, over 0.222 us an
+   opcode. Named residual. Not covered: the decoder's work follows the pixels it writes as well as the bytes it
+   reads, so a small datastream naming a large image is undercharged. Next diff builds: a second term charged per
+   row written, fitted with this one on real sites' images. Absence shows as: a step whose `stepUs` is large
+   against its `stepWork` while twImageDecodeBytes moved by little. */
+#define THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE 92
 
 #include <stddef.h>
 #include <stdbool.h>
@@ -111,6 +119,7 @@ typedef enum {
                                    act walk's (core/events/listener_act.c) runs in an analysis span */
     THREAD_WORK_CSSOM_BUILD,    /* rule text a style sheet's CSSOM build made objects of (core/css/css_rule.c) */
     THREAD_WORK_STYLE_ASK,      /* a match the cascade record served (core/css/css_cascade_pass.c) */
+    THREAD_WORK_IMAGE_DECODE,   /* encoded image bytes revealed to a decoder (core/image/image_decoder.c) */
     THREAD_WORK_N
 } ThreadWorkKind;
 
