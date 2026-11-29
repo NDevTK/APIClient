@@ -1760,13 +1760,13 @@ uint32_t flow_continued_handles(const Flow *f, const uint32_t **out)
 
 void flow_running_cascade_written(void)
 {
-    if (g_running != NULL) g_running->cascade_writes++;
+    if (g_running != NULL) g_running->pc.cascade_inputs++;
 }
 
 const Flow *flow_running_cascade_writes(uint64_t *gen)
 {
     DCHECK(gen != NULL, "the running flow's cascade input generation was asked with nowhere to put it");
-    *gen = g_running != NULL ? g_running->cascade_writes : 0;
+    *gen = g_running != NULL ? g_running->pc.cascade_inputs : 0;
     return g_running;
 }
 

@@ -179,10 +179,9 @@ enum { FLOW_REPORTING_LOAD = 2, FLOW_REPORTING_ERROR = 3 };
    (engine.c's NEXT_MODULE_LOAD), NONE otherwise. */
 enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RETURNED = 2 };
 
-/* The counters a path carries, each a function of the path: inherited whole at a fork and at an arrival on a
-   snapshot, and written whole by the cold tier (cold.c's 'k' record). `X(type, name)` per counter.
-   path_work: the work retired on the path since the baseline, charged with every step (flow_age_running); an arm
-     takes its parent's at the branch, so a replay of the path reaches the same number at the same point.
+/* The counters a path carries, each a function of the path, so a replay reaches each value where its recording
+   did: inherited whole at a fork and at an arrival on a snapshot, and written whole by cold.c's 'k' record.
+   path_work: the work retired on the path since the baseline, charged with every step (flow_age_running).
    framed_work: the part of it retired under a page frame (the service the path has given, wherever it stood).
    stand_next: the `framed_work` of the next re-read of the code it executes, every ENGINE_QUANTUM_WORK (engine_stand_rest).
    stand_digest, stand_moves, work_digest: the stand series, folded at every move to a different code site over
@@ -190,13 +189,15 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
      same moves over `path_work` and `birth_share`, which frameless work or a birth on the move's other side moves.
    reply_skip: the work an idle flow's reply clock moved to reach its next due point or an event loop deadline
      (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
-   birth_share: the path's births' share of the collector work not yet a whole unit, in 1024ths (quickjs.h's
-     JS_FlowBirthShareRead); the interpreter holds it while the flow is switched in.
+   birth_share: the births' share of collector work not yet a whole unit, in 1024ths (JS_FlowBirthShareRead).
    replies_taken: the replies taken (flow_deliver_one_reply); one more names the next arrival's unknown, which a
-     timer's deadline is raced against (event_loop_deadline_first). */
+     timer's deadline is raced against (event_loop_deadline_first).
+   cascade_inputs: the cascade inputs written (core/css/css_cascade_pass.h), a layout record's stamp and the
+     generation a Document's style change event is current at (document_animations_style_stale). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
-    X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, birth_share) X(uint32_t, replies_taken)
+    X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, birth_share) X(uint32_t, replies_taken) \
+    X(uint64_t, cascade_inputs)
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #undef FLOW_PATH_COUNTER_FIELD
@@ -1091,10 +1092,6 @@ typedef struct Flow {
     unsigned char obs_in;
     /* …and, while it stands on it, its nodes in its site's two observed heaps by fitness (flow.c's FlowSite). */
     FlowIxNode ix_ox, ix_on;
-    /* How many cascade inputs this flow has written: a generation raised at each write chokepoint
-       core/css/css_cascade_pass.h lists, which a layout job's held record stamps and checks. Zero at birth,
-       never inherited: a fork's arm gets a fresh job, so no record spans the fork. */
-    uint64_t cascade_writes;
     /* The parses another flow may have run that this flow's path paid for (flow_running_paid): a fact about the
        executed prefix that a fork's arm inherits, so the arm names its parent's list until either writes
        (flow.c's FlowPaidList). NULL while the path has paid for none. */
@@ -2270,8 +2267,8 @@ bool         flow_continues(const Flow *f, FlowCreation c);
 uint32_t     flow_creation_handle(FlowCreation c);
 FlowCreation flow_creation_at(uint32_t handle);
 uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
-/* The running flow's cascade input generation (`cascade_writes`): raised by a write to one, read with the flow
-   it belongs to. With no flow running (host time: a parse before the first flow, a paint) the write raises
+/* The running flow's cascade input generation (its path counter `cascade_inputs`): raised by a write to one,
+   read with the flow it belongs to. With no flow running (host time: a parse before the first flow, a paint) the write raises
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
