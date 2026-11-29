@@ -5227,6 +5227,16 @@ bool used_value_px_ask(lxb_dom_element_t *el, const char *name, CssPx *out)
     vertical = strcmp(name, "height") == 0 || (n > 4 && strcmp(name + n - 4, "-top") == 0) ||
                (n > 7 && strcmp(name + n - 7, "-bottom") == 0);
     if (!uv_operands_ask(el, vertical)) return false;
+    /* A flex item's `auto` margin is a term of its container's §9.5 and §9.6 placement
+       (flex_position_item_margin), whose operands are every member's on both axes. */
+    if (strncmp(name, "margin-", 7) == 0 && css_computed_length_is(el, name, CSS_KEYWORD_AUTO)) {
+        UvBox box = uv_box_kind(el);
+        lxb_dom_element_t *flex;
+
+        if (box == UV_BOX_TABLE && uv_table_item_container(el) != NULL) box = UV_BOX_ITEM;
+        flex = uv_flex_item_container(el, box);
+        if (flex != NULL && !flex_position_operands_ask(flex)) return false;
+    }
     *out = used_value_px(el, name);
     return true;
 }
