@@ -32495,13 +32495,19 @@ TF_UNIT void probes_splitarr(const char *js, Probe *tab, int *n) {
    world; a field the served record lacks still forks; a member the page deleted reads as deleted in its unit. */
 TF_UNIT void probes_recordmiss(const char *js, Probe *tab, int *n) {
     const char *j_why = NULL; int j_tt = 1;
-    fold_row(&j_tt, &j_why, param_value_only_undriven(js, "/api/rm-json", "o", "string") &&
-                            param_value_only_undriven(js, "/api/rm-json", "s", "string"),
-             "the observed world's JSON.stringify of a published record did not answer a String: step 2.b took "
-             "the absent `toJSON` as callable in the world where its example is undefined");
-    fold_row(&j_tt, &j_why, param_value_only_undriven(js, "/api/rm-parse", "o", "1") &&
-                            param_value_only_undriven(js, "/api/rm-parse", "s", "2"),
-             "the observed world's JSON round trip of a published record did not carry the served members");
+    fold_row(&j_tt, &j_why, emitted_record_graded_has(js, "/api/rm-json", "derived", "\"door\":\"fetch\"") &&
+                            emitted_record_graded_has(js, "/api/rm-parse", "derived", "\"door\":\"fetch\""),
+             "NOT REACHED: no derived /api/rm-json or /api/rm-parse, so the observed world did not finish the script");
+    fold_row(&j_tt, &j_why, !emitted_record_graded_has(js, "/api/rm-json", "derived", "toJSON") &&
+                            !emitted_record_graded_has(js, "/api/rm-parse", "derived", "toJSON"),
+             "the observed world's records derive from a call of `toJSON`: step 2.b answered IsCallable over the "
+             "absent member's unknown, whose example is undefined, as true");
+    fold_row(&j_tt, &j_why, emitted_record_graded_has(js, "/api/rm-json", "forced", "IsCallable"),
+             "no forced /api/rm-json stands on step 2.b's callable arm: the absent `toJSON` of a published record "
+             "is unknown, and a world where the server wrote one was not explored");
+    fold_row(&j_tt, &j_why, !emitted_record_graded_has(js, "/api/rm-nostr", "derived", "\"door\":\"fetch\""),
+             "a derived /api/rm-nostr: JSON.stringify of a concrete record answered other than a String in a world "
+             "that did not call `toJSON`")
     const char *c_why = NULL; int c_tt = 1;
     fold_row(&c_tt, &c_why, emitted_record_graded_has(js, "/api/rm-cfg-admin", "forced", "\"door\":\"fetch\"") &&
                             emitted_record_graded_has(js, "/api/rm-cfg-user", "derived", "\"door\":\"fetch\""),
