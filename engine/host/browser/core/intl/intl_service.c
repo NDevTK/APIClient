@@ -375,6 +375,56 @@ static JSValue default_of(JSContext *ctx, const IntlOption *o)
     return JS_NewString(ctx, o->dflt);
 }
 
+/* "If value is undefined", the question ECMA-402 §9.2.11 GetOption step 2, §9.2.12
+   GetBooleanOrStringNumberFormatOption step 2 and §9.2.13 DefaultNumberOption step 1 ask of the value a Get
+   answered. A concrete value answers it. An unknown whose types admit undefined and something else (a record
+   member the observed world lacks) forks, 0 being the defined arm and the example's answer the observed one, as
+   Web IDL §3.2.17 step 4.1.4's presence question does in core/idl_args.c. 0 with *pundef set, or a step code. */
+static int value_is_undefined(JSContext *ctx, IntlState *s, JSValueConst v, const char *prop, const char *step,
+                              bool *pundef)
+{
+    int arm = 0, real = JS_OUTCOME_REAL_UNSTATED, r;
+    unsigned t;
+
+    if (!concolic_is(v)) { *pundef = JS_IsUndefined(v); return 0; }
+    t = concolic_operand_types(v);
+    if (!(t & CONCOLIC_TYF_UNDEFINED) || t == CONCOLIC_TYF_UNDEFINED) {
+        *pundef = t == CONCOLIC_TYF_UNDEFINED;
+        return 0;
+    }
+    {
+        ConcolicExState st = concolic_example_state(v);
+
+        if (st == CONCOLIC_EX_HELD || st == CONCOLIC_EX_DETERMINED) {
+            JSValue ex = concolic_example(ctx, v);
+
+            real = JS_IsUndefined(ex) ? 1 : 0;
+            JS_FreeValue(ctx, ex);
+        }
+    }
+    snprintf(s->ask, sizeof s->ask, "ECMA-402 %s (is the value of option `%s` undefined)", step, prop);
+    r = step_fork_run(ctx, &s->hdr, v, s->ask, 2, real, &arm);
+    if (r) return r;
+    DCHECK(arm == 0 || arm == 1, "an option's undefined question came back on a third arm");
+    *pundef = arm == 1;
+    return 0;
+}
+
+/* The held value of an option read, after "If value is undefined" has been asked of it: JS_UNDEFINED on the
+   undefined arm. 0, or a step code to return having released `in`. */
+static int settle_undefined(JSContext *ctx, IntlState *s, const char *prop, const char *step, JSValue in)
+{
+    bool undef;
+    int r = value_is_undefined(ctx, s, s->held, prop, step, &undef);
+
+    if (r) { JS_FreeValue(ctx, in); return r; }
+    if (undef && !JS_IsUndefined(s->held)) {
+        JS_FreeValue(ctx, s->held);
+        s->held = JS_UNDEFINED;
+    }
+    return 0;
+}
+
 /* GetOption's conversion over unknown input. A list of values is the spec's partition, RangeError included, so it
    forks; a boolean forks through ToBoolean; a string with no list computes with the example. */
 static int convert_unknown(JSContext *ctx, IntlState *s, const IntlOption *o, JSValue in, JSValue *pout,
@@ -437,6 +487,8 @@ int intl_get_option(JSContext *ctx, IntlState *s, const IntlOption *o, JSValue i
         in = JS_UNDEFINED;
         s->phase = OPT_CONVERT;
     }
+    r = settle_undefined(ctx, s, o->prop, "§9.2.11 GetOption step 2", in);
+    if (r) return r;
     if (JS_IsUndefined(s->held)) {                                               /* step 2 */
         JS_FreeValue(ctx, in);
         v = default_of(ctx, o);
@@ -480,6 +532,8 @@ int intl_get_number_option(JSContext *ctx, IntlState *s, const char *prop, doubl
         in = JS_UNDEFINED;
         s->phase = OPT_CONVERT;
     }
+    r = settle_undefined(ctx, s, prop, "§9.2.13 DefaultNumberOption step 1", in);
+    if (r) return r;
     if (JS_IsUndefined(s->held)) {                                               /* §9.2.13 step 1 */
         JS_FreeValue(ctx, in);
         d = fallback;
@@ -601,8 +655,14 @@ int intl_default_number_option(JSContext *ctx, IntlState *s, const char *prop, d
 {
     JSValue v = JS_IsUndefined(s->raw) ? JS_UNDEFINED : JS_GetPropertyStr(ctx, s->raw, prop);
     double d;
-    int r = 0;
+    bool undef;
+    int r = value_is_undefined(ctx, s, v, prop, "§9.2.13 DefaultNumberOption step 1", &undef);
 
+    if (r) { JS_FreeValue(ctx, v); JS_FreeValue(ctx, in); return r; }
+    if (undef) {                                                                 /* step 1 */
+        JS_FreeValue(ctx, v);
+        v = JS_UNDEFINED;
+    }
     if (JS_IsUndefined(v)) {                                                     /* step 1 */
         JS_FreeValue(ctx, in);
         d = fallback;
@@ -650,6 +710,8 @@ int intl_get_bool_or_string_option(JSContext *ctx, IntlState *s, const char *pro
         in = JS_UNDEFINED;
         s->phase = OPT_CONVERT;
     }
+    r = settle_undefined(ctx, s, prop, "§9.2.12 GetBooleanOrStringNumberFormatOption step 2", in);
+    if (r) return r;
     if (JS_IsUndefined(s->held)) {                                               /* step 2 */
         JS_FreeValue(ctx, in);
         v = JS_DupValue(ctx, fallback);

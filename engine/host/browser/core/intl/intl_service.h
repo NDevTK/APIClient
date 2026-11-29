@@ -42,6 +42,9 @@ typedef struct {
     int64_t k, len;       /* §9.2.1's index and length */
     uint8_t phase;        /* which half of the sub-sequence in flight (read, then convert) */
     uint8_t started;
+    /* The name of the fork an option read asks over an unknown value (step_fork_run's `op`, which the driver
+       reads after the machine returns). Scratch, composed on every entry, so a byte-copied clone reads none. */
+    char    ask[128];
 } IntlState;
 
 /* The cursors a stage holding an Intl sub-sequence hands STEP_GOTO. */
