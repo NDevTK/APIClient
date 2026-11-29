@@ -10,8 +10,9 @@ JSValue idl_dict_to_js(JSContext *ctx, const IdlDictDecl *d, JSValue *vals)
     int i;
 
     DCHECK(d != NULL && vals != NULL, "a dictionary was converted to JavaScript with no declaration or no values");
-    /* Interns the names once per declaration and seals §3.2.17's order over the member list. */
-    atoms = idl_dict_declare(ctx, d);
+    /* The component's init declared `d`, which interned its names and sealed §3.2.17's order. */
+    atoms = idl_dict_declared(d);
+    CHECK(atoms != NULL, "a dictionary was converted to JavaScript that its component's init never declared");
     /* Step 1: OrdinaryObjectCreate(%Object.prototype%). */
     o = JS_NewObject(ctx);
     CHECK(!JS_IsException(o), "OOM creating the object a dictionary converts to");

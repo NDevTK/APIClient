@@ -5358,6 +5358,7 @@ void css_rule_init(JSContext *ctx)
     JSClassDef d = { "CSSRule", .exotic = &g_rule_exotic, .record = &RULE_REC };
 
     if (g_rule_class) return;   /* one AGENT, one class and one set of pool entries */
+    idl_dict_declare(ctx, &CONTAINER_CONDITION);   /* the dictionary CSSContainerRule.conditions returns, converted by idl_dict_to_js */
     JS_NewClassID(JS_GetRuntime(ctx), &g_rule_class);
     JS_NewClass(JS_GetRuntime(ctx), g_rule_class, &d);
     cow_record_cross_declare(&RULE_REC);

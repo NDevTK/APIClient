@@ -1119,6 +1119,7 @@ void cookie_store_init(JSContext *ctx)
     JSClassDef d = { "CookieStore" };
 
     DCHECK(g_obj_slot == JS_INVALID_CLASS_ID, "cookie_store_init ran twice — the class and the slot are declared once per AGENT");
+    idl_dict_declare(ctx, &COOKIE_LIST_ITEM);   /* the dictionary get() and getAll() returns, converted by idl_dict_to_js */
     JS_NewClassID(JS_GetRuntime(ctx), &g_cs_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_cs_class, &d) == 0,
           "CookieStore: the per-realm prototype slot could not be declared");

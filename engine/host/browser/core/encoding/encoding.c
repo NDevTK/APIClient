@@ -2060,6 +2060,7 @@ void encoding_init(JSContext *ctx)
            "to the first, and one WASM instance is one document");
     if (g_enc_rt == rt)
         return;
+    idl_dict_declare(ctx, &ENCODE_INTO_RESULT);   /* the dictionary encodeInto returns, converted by idl_dict_to_js */
     DCHECK(encoding_registry_consistent(),
            "the Encoding registry's §4.2 Name column and its label table disagree — a name does not "
            "ASCII-lowercase to one of its own encoding's labels, or the index §7.1's `encoding` getter reads "

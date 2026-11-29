@@ -797,6 +797,9 @@ typedef struct {
    over the declaration, which is why an algorithm's dictionary goes through this rather than JS_NewAtom.
    Idempotent. Call it from the component's per-agent init. */
 const JSAtom *idl_dict_declare(JSContext *ctx, const IdlDictDecl *d);
+/* The names idl_dict_declare interned for `d`, for a reader on a flow, which may not write the intern table.
+   Asserts `d` was declared. */
+const JSAtom *idl_dict_declared(const IdlDictDecl *d);
 
 /* Begin §3.2.17's ES-to-IDL conversion over `src`. The caller has already performed step 1 (a value that is
  * not an Object, undefined or null is a TypeError there), and this asserts it. undefined and null run the same

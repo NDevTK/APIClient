@@ -994,6 +994,11 @@ const JSAtom *idl_dict_declare(JSContext *ctx, const IdlDictDecl *d)
     return idl_dict_atoms(d);
 }
 
+const JSAtom *idl_dict_declared(const IdlDictDecl *d)
+{
+    return idl_dict_atoms(d);
+}
+
 /* HOW DEEP THE DECLARED TYPE TREE GOES — how many levels of §3.2.17 can be in flight at once for this member
    list. Each member whose type PUSHES a level (idl_type_pushes_level, which is also what the member loop asks
    before pushing) is one frame plus whatever the dictionary it names needs, and the answer is the deepest of

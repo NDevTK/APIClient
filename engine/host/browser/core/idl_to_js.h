@@ -11,10 +11,10 @@
    ! CreateDataPropertyOrThrow(O, key, value). A define never consults %Object.prototype%, so a setter or a
    non-writable member a page put there neither runs nor refuses the member.
    `vals` holds one value per member of `d`, in `d`'s order, already converted to JavaScript; JS_UNINITIALIZED
-   is a member that does not exist in V. The order is §3.2.17's (inherited dictionaries first, each one's members
-   lexicographic), which idl_dict_declare seals, so it is the enumeration order a page observes. Takes every
-   value in `vals`. Asserts a member with a default exists, as the spec's note says it always does. Never fails:
-   the spec's `!` leaves only allocation, which is a CHECK. */
+   is a member that does not exist in V. `d` is declared by idl_dict_declare at its component's init, which
+   seals §3.2.17's order (inherited dictionaries first, each one's members lexicographic), the enumeration order
+   a page observes. Takes every value in `vals`. Asserts a member with a default exists, as the spec's note says
+   it always does. Never fails: the spec's `!` leaves only allocation, which is a CHECK. */
 JSValue idl_dict_to_js(JSContext *ctx, const IdlDictDecl *d, JSValue *vals);
 
 #endif

@@ -628,6 +628,7 @@ void indexed_db_init(JSContext *ctx)
     static const IdlArgType DELETE_ARGS[1] = { IDL_DOMSTRING };
 
     DCHECK(g_obj_slot == JS_INVALID_CLASS_ID, "indexed_db_init ran twice — the class and the slot are declared once per AGENT");
+    idl_dict_declare(ctx, &IDB_DATABASE_INFO);   /* the dictionary databases() returns, converted by idl_dict_to_js */
     JS_NewClassID(JS_GetRuntime(ctx), &g_factory_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_factory_class, &d) == 0,
           "IDBFactory: the per-realm prototype slot could not be declared");

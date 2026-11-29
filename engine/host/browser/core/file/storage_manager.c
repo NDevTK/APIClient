@@ -565,6 +565,7 @@ void storage_manager_init(JSContext *ctx)
     int m;
 
     DCHECK(g_obj_slot == JS_INVALID_CLASS_ID, "storage_manager_init ran twice — the class and the slot are declared once per AGENT");
+    idl_dict_declare(ctx, &STORAGE_ESTIMATE);   /* the dictionary estimate() returns, converted by idl_dict_to_js */
     JS_NewClassID(JS_GetRuntime(ctx), &g_sm_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_sm_class, &d) == 0,
           "StorageManager: the per-realm prototype slot could not be declared");
