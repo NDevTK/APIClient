@@ -256,19 +256,17 @@ static bool fp_cross_margins(lxb_dom_element_t *item, FpAxes a, CssPx line, CssP
     outer = css_px_add(item_edges_border_box(item, !a.main_vertical), css_px_add(*mt, *mb));
     diff = css_px_sub(line, outer);
     /* "If its outer cross size (treating those auto margins as zero) is less than the cross size of its flex
-       line, distribute the difference in those sizes equally to the auto margins. Otherwise, if the
-       block-start or inline-start margin (whichever is in the cross axis) is auto, set it to zero. Set the
-       opposite margin so that the outer cross size of the item equals the cross size of its flex line." That
-       margin is on the container's start side, the cross-end one under `wrap-reverse`. */
+       line, distribute the difference in those sizes equally to the auto margins." Its "Otherwise" sets the
+       opposite margin to make the outer size the line's; Chrome for Testing 155.0.8059.84 leaves every margin
+       as it was, the `auto` ones at zero (flex_layout_algorithm.cc clamps the space at zero), and reports
+       that through getComputedStyle (fixture/flexautomargin.h). The item stands at the same place either way:
+       only a single-line container's line can be shorter than an item, and its start margin is zero in both. */
     if (diff.px > 0.0) {
         CssPx each = css_px_scale(diff, auto_top && auto_bottom ? 0.5 : 1.0);
 
         if (auto_top) *mt = each;
         if (auto_bottom) *mb = each;
-        return true;
     }
-    if (fp_start_is_cross_start(a)) *mb = css_px_add(*mb, diff);
-    else *mt = css_px_add(*mt, diff);
     return true;
 }
 
@@ -526,10 +524,12 @@ CssPx flex_position_item_margin(lxb_dom_element_t *container, lxb_dom_element_t 
     FpAxes a = fp_require_built(container, item);
     CssPx border = css_px(0.0), ms = css_px(0.0), me = css_px(0.0), mt, mb, start, out;
     FlexLineMember *m = NULL;
+    size_t n;
+
+    DCHECK(name != NULL, "a flex item's used margin was asked for with no property name");
     /* The one drive: a used margin is a synchronous used value (`used_value_px`), and its asks
        (`uv_operands_ask`'s width and cross-line arms) leave the lines memoized for a reader under a resting job. */
-    size_t n = flex_line_members(container, &m);
-
+    n = flex_line_members(container, &m);
     if (strcmp(name, a.main_start) == 0 || strcmp(name, flex_margin_opposite(a.main_start)) == 0) {
         (void)fp_main_offset(container, m, n, lxb_dom_interface_node(item), a, &border, &ms, &me);
         out = strcmp(name, a.main_start) == 0 ? ms : me;

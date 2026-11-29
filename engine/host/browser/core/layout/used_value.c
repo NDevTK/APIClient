@@ -2943,16 +2943,14 @@ static CssPx uv_block_auto_margin(lxb_dom_element_t *el, const char *name, const
    margin where that one is not `auto`; the item's size reads its `auto` margins as zero, so the border box is
    asked without this. "During calculations of grid track sizes, auto margins are treated as 0": the area's
    height is no basis while its rows are sized (`used_value_containing_block_height`), and that is when a row's
-   contribution reads the margin. `name` and `opposite` are the horizontal pair, NULL on the vertical axis. */
+   contribution reads the margin. `name` and `opposite` are this margin's pair on `vertical`'s axis. */
 static CssPx uv_grid_item_auto_margin(lxb_dom_element_t *el, bool vertical, CssLength other, const char *name,
                                       const char *opposite)
 {
     bool both = uv_len_is_auto(other);
     CssPx area, free_space;
 
-    DCHECK(vertical == (name == NULL) && (name == NULL) == (opposite == NULL),
-           "a grid item's auto margin was resolved with a horizontal pair on the vertical axis or none on the "
-           "horizontal one");
+    DCHECK(name != NULL && opposite != NULL, "a grid item's auto margin was resolved without its pair's names");
     if (vertical) {
         if (!used_value_containing_block_height(el, &area)) {
             DCHECK(layout_job_grid_rows_sizing(uv_grid_item_container(el)),
@@ -2969,35 +2967,23 @@ static CssPx uv_grid_item_auto_margin(lxb_dom_element_t *el, bool vertical, CssL
     return both ? css_px_scale(free_space, 0.5) : free_space;
 }
 
-/* `opposite` is the OTHER horizontal margin's property name — `margin-right` when this is `margin-left` and
-   the reverse — or NULL when this is a vertical margin, which is also how this function knows which pair it
-   is in; `name` is this margin's own and is NULL on the same axis. §10.3.3's over-constraint is a statement
-   about the three horizontal values TOGETHER, so the one that is not this margin and is not `width` has to be
-   read — and the pair of names is what lets `uv_block_auto_margin` above resolve it inside the same pass.
-   `size_len` IS THE `width` §10.3.3's RULES ARE BEING RUN WITH, which on the horizontal axis is §10.4's
-   substituted value whenever the clamp bound. Every branch below that asks "is `width` auto" asks it of THIS
-   length and never of the property, because after §10.4 substitutes they are different answers and the rules
-   are stated over the substituted one. IT IS NULL WHERE NO SECTION READS IT, and that is a POSITIVE statement
-   rather than a hole css_length.h would warn about: §10.6.3 gives a vertical `auto` margin the used value 0
-   outright, with no reference to the height at all, so there is no size for this axis to be run with and
-   passing a plausible one — the margin's own length, the raw computed height — would make an unread parameter
-   look like a read one and would cost §10.6.3's whole subtree walk to produce it.
-   THE HORIZONTAL AXIS SAYS THE SAME OF THREE BOX TYPES and used not to, which is the defect this parameter's
-   own contract was hiding. §10.3.1, §10.3.5 and §10.3.9 state a horizontal `auto` margin as 0 outright and
-   have no equation for a non-`auto` one to be over-constrained by, so they read no width either — and
-   §10.3.1's box HAS none, because its first sentence is "The 'width' property does not apply." Resolving one
-   anyway to fill this parameter ran §10.3.3's constraint equation on exactly that box. `uv_margin_reads_width`
-   is the one place that question is answered; this parameter is present exactly when it says yes. */
+/* The used value of margin `name` computed as `len`, whose opposite on the same axis is `opposite`; the name
+   decides the axis. The opposite is read because §10.3.3's over-constraint and §10.3.3's and css-flexbox-1
+   §9.6 step 13's `auto` rules are statements about the pair together. `size_len` is the `width` §10.3.3's
+   rules run with, §10.4's substituted value where the clamp bound, so every "is `width` auto" below asks it
+   and never the property. It is NULL where no section reads a width (`uv_margin_reads_width`): the vertical
+   axis, whose §10.6.3 `auto` is 0 outright, and §10.3.1's, §10.3.5's and §10.3.9's boxes, which state a
+   horizontal `auto` as 0 and have no equation to be over-constrained by. */
 static CssPx uv_margin(lxb_dom_element_t *el, const char *name, const char *opposite, CssLength len, UvBox box,
                        const CssLength *size_len)
 {
-    bool vertical = opposite == NULL;
+    bool vertical;
 
-    DCHECK((name == NULL) == (opposite == NULL),
-           "a margin was resolved with half a horizontal PAIR. The two property names go together — both NULL "
-           "is the vertical axis, both present is the horizontal one — because §10.3.3's over-constrained case "
-           "is a statement about those two values TOGETHER, so a caller that filled in one of them has an axis "
-           "it has not decided");
+    DCHECKF(name != NULL && opposite != NULL && strcmp(flex_margin_opposite(name), opposite) == 0,
+            "a margin was resolved as `%s` with `%s` as its opposite; both are named on either axis, and "
+            "css-flexbox-1 §9.6 step 13 and CSS 2.1 §10.3.3 both tell the two apart",
+            name ? name : "(null)", opposite ? opposite : "(null)");
+    vertical = strcmp(name, "margin-top") == 0 || strcmp(name, "margin-bottom") == 0;
     /* AND THE WIDTH IS PRESENT EXACTLY WHERE A SECTION READS IT, which is the half of this contract that used
        to be stated as "all three go together" and was therefore satisfied by a caller resolving a used width
        for a box that has none. Two-sided on purpose: a NULL where a section reads it is a dereference this
@@ -3097,26 +3083,15 @@ static CssPx uv_margin(lxb_dom_element_t *el, const char *name, const char *oppo
     if (vertical) {
         /* §10.6.3: "If 'margin-top', or 'margin-bottom' are 'auto', their used value is 0." */
         if (box == UV_BOX_BLOCK_FLOW) return css_px(0.0);
-        /* A `row` container's item: css-flexbox-1 §9.6 step 13 (core/layout/flex_position.h). */
+        /* A flex item: css-flexbox-1 §9.6 step 13 or §9.5 step 12 (core/layout/flex_position.h). */
         if (box == UV_BOX_ITEM && uv_flex_item_container(el, box) != NULL)
             return flex_position_item_margin(uv_flex_item_container(el, box), el, name);
         if (box == UV_BOX_ITEM && uv_grid_item_container(el) != NULL)
-            return uv_grid_item_auto_margin(el, true,
-                                            css_computed_length_is(el, "margin-top", CSS_KEYWORD_AUTO)
-                                                ? css_computed_length(el, "margin-bottom")
-                                                : css_computed_length(el, "margin-top"),
-                                            NULL, NULL);
-        DFAIL("a VERTICAL margin computes to `auto` on a box CSS 2.1 §10.6.3 does not cover. §10.6.3 is the "
-              "block-level-in-normal-flow section and it is the only one that gives `margin-top: auto` a used "
-              "value of 0 outright; §10.6.1 says nothing at all about an INLINE box's vertical margins, and "
-              "css-flexbox-1 §9.6 \"Cross-Axis Alignment\" gives a flex item's `auto` cross-axis margins the "
-              "free space. BUILD the section this box's type names — uv_box_kind above says which it is. "
-              "§10.6.4's ABSOLUTELY POSITIONED BOX IS NOT ON THAT LIST ANY MORE AND THIS SENTENCE USED TO NAME "
-              "IT FIRST: its two vertical margins are terms of the same constraint equation as its `height` "
-              "and its `top`/`bottom` pair, so `used_value_px` routes all five to `uv_abs_solve` before this "
-              "function is reached. A reader who follows the retired clause will build §10.6.4 a second "
-              "time — and would build it HERE, where the axis carries no property name and the equation "
-              "therefore cannot tell `margin-top` from `margin-bottom`");
+            return uv_grid_item_auto_margin(el, true, css_computed_length(el, opposite), name, opposite);
+        DFAIL("a vertical margin computes to `auto` on a box none of CSS 2.1 §10.6.3, css-flexbox-1 §9.5 and §9.6 "
+              "and css-grid-1 §10.2 covers; §10.6.1 says nothing of an inline box's vertical margins, and an "
+              "absolutely positioned box's are §10.6.4's, which `used_value_px` routes to `uv_abs_solve`. BUILD "
+              "the section this box's type names (uv_box_kind)");
         return css_px(0.0);
     }
     /* THREE SECTIONS STATE THE MARGIN OUTRIGHT and the rest solve an equation instead, which is why the box
@@ -3214,37 +3189,10 @@ static CssPx uv_margin(lxb_dom_element_t *el, const char *name, const char *oppo
                                         uv_pass_size(el, *size_len, box, false));
         }
     }
-    /* A FLEX ITEM'S `auto` MARGIN IS TWO SECTIONS AND WHICH ONE IS AN AXIS QUESTION, asked through the one
-       predicate that already decides it everywhere else in this file. The sentence here used to name
-       css-flexbox-1 §9.5 "Main-Axis Alignment" for EVERY flex item whose horizontal margin computes to
-       `auto`, and that is right for a `row` container and wrong for a `column` one: §9.5's step is stated
-       over a MAIN-AXIS margin and §9.6 "Cross-Axis Alignment"' first step over a CROSS-AXIS one, so a
-       `column` container's `margin-left: auto` was being sent to the section that does not own it — the
-       same defect core/layout/flex_cross_size.c carried one axis over and the reason both are repaired in
-       one diff. The VERTICAL arm above already named both sections, which is why only this one moved.
-       THE TWO STEPS ARE NOT INTERCHANGEABLE AND THAT IS WHY THE REMEDY HAD TO SPLIT: §9.5's operand is the
-       LINE's remaining free space after §9.7 "Resolving Flexible Lengths" has flexed every item, and §9.6's
-       is the difference between ONE item's outer cross size and the cross size of its line. A reader sent to
-       the wrong one builds a number from the wrong axis. */
-    if (box == UV_BOX_ITEM && uv_flex_item_cross_axis(el, box, false))
-        DFAIL("a CROSS-AXIS `auto` margin on a FLEX ITEM, which css-flexbox-1 §9.6 \"Cross-Axis "
-              "Alignment\"' first step answers before alignment does: \"If its outer cross size (treating "
-              "those auto margins as zero) is less than the cross size of its flex line, distribute the "
-              "difference in those sizes equally to the auto margins.\" The step's own condition is \"If a "
-              "flex item has auto cross-axis margins\", which is the box in front of you. "
-              "The horizontal axis is the CROSS axis here because this box's flex container is a "
-              "`column` one (css-flexbox-1 §5.1 \"Flex Flow Direction: the flex-direction property\"), "
-              "which `uv_flex_item_cross_axis` asked rather than assumed. "
-              "IT IS THE LINE'S CROSS SIZE AND NOT §10.3.3's SLACK, and the difference is the whole reason "
-              "this is not the arm below: the line's cross size is css-flexbox-1 §9.4 \"Cross Size "
-              "Determination\"' step 8, which is a MAXIMUM over the items on the line and therefore a number "
-              "no equation over this one box can produce. core/layout/flex_cross_size.h holds that step and "
-              "states in its own words that an `auto` cross margin is what it cannot answer at step 8, "
-              "because the line's cross size is an operand of the very distribution this margin needs. BUILD "
-              "§9.6's first step there, over the line that component already resolves");
+    /* A flex item's `auto` margin is css-flexbox-1 §9.5 step 12's share of its line's free space on the main
+       axis and §9.6 step 13's on the cross axis; core/layout/flex_position.h answers both by the margin's
+       name, so a `column` container's `margin-left` takes §9.6's. */
     if (box == UV_BOX_ITEM) {
-        /* A `row` container's item: css-flexbox-1 §9.5 step 1's share of the line's free space, which
-           core/layout/flex_position.h computes with the placement that uses it. */
         lxb_dom_element_t *container = uv_flex_item_container(el, box);
 
         if (container != NULL) return flex_position_item_margin(container, el, name);
@@ -3253,16 +3201,10 @@ static CssPx uv_margin(lxb_dom_element_t *el, const char *name, const char *oppo
                "uv_box_kind classifies an item by one of the two");
         return uv_grid_item_auto_margin(el, false, css_computed_length(el, opposite), name, opposite);
     }
-    DFAIL("a HORIZONTAL `auto` margin reached the END of §10.3's per-box-type dispatch. The box types this "
-          "function answers for have each returned above, and the ONE that is left — an ABSOLUTELY POSITIONED "
-          "box — does not arrive here at all: CSS 2.1 §10.3.7 solves its two margins from the SAME constraint "
-          "equation as its `width` and its two offsets, so all five come out of one `uv_abs_solve` and "
-          "`used_value_px` routes the pair before this function is called. It is routed there rather than "
-          "here because §10.6.4 does the same thing on the VERTICAL axis and this function cannot express it: "
-          "its `vertical` IS `opposite == NULL`, so a vertical call carries no property name and could not "
-          "say whether `margin-top` or `margin-bottom` was asked for — which §10.6.3 never needed and "
-          "§10.6.4's equation does. So this is `uv_box_kind`'s list and `used_value_px`'s routing having come "
-          "apart, and the value below is a margin from no section at all");
+    DFAIL("a horizontal `auto` margin reached the end of §10.3's per-box-type dispatch. Every box type returns "
+          "above but an absolutely positioned one, whose margins `used_value_px` routes to CSS 2.1 §10.3.7's "
+          "solve (`uv_abs_margins`) before this function is called, so `uv_box_kind`'s list and that routing "
+          "have come apart");
     return css_px(0.0);
 }
 
@@ -5127,31 +5069,21 @@ static CssPx uv_px_ask(lxb_dom_element_t *el, const char *name)
        call sites reached it that way — CSSOM VIEW §6's fragment rects and §9.4.2's line-extent test, both
        asking an inline box for the margins §10.3.1 answers with 0. */
     if (group == 0) {
-        /* The two property names are the AXIS and are present together on the horizontal one whatever the box
-           type is — §10.3.1's box still HAS a `margin-left` and a `margin-right`, and its section still has a
-           rule for them. What varies is only whether that rule reads a width. */
-        const char *self = vertical ? NULL : MARGINS[side];
-        const char *opposite = vertical ? NULL : MARGINS[(side + 2) % 4];
+        /* The margin and its opposite, named on both axes: css-flexbox-1 §9.6 step 13 gives a cross-axis pair's
+           two `auto` margins different values, as §10.3.3 does a horizontal pair's. */
+        const char *self = MARGINS[side];
+        const char *opposite = MARGINS[(side + 2) % 4];
 
         /* A table item's margins are its wrapper's (css-tables-3 §3.6.1 "Overrides applying in all modes"), and
            the wrapper is the flex or grid item (css-flexbox-1 §4 "Flex Items"), so its container resolves them
            and no table-width equation does. */
         if (box == UV_BOX_TABLE && uv_table_item_container(el) != NULL) box = UV_BOX_ITEM;
 
-        /* CSS 2.1 §10.3.7's and §10.6.4's FIVE VALUES ARE ONE ANSWER, so an absolutely positioned box's
-           margins are routed HERE and not through the dispatch below. Two reasons, and the second is the one
-           that decides the placement: (1) the margin, the size and the two offsets are solved together by one
-           rule chain, so reading any of them through a second road is that chain run twice and free to take a
-           different branch — AND `uv_abs_margins` IS NOT THAT SECOND ROAD, it is the one road with the cases
-           the chain does not solve a margin in split off ahead of the size, which is what stops a margin
-           query re-entering the content-based height it is not an input to; (2) `uv_margin`'s axis IS
-           `opposite == NULL`, so a VERTICAL call carries no property name at all — which is exactly
-           right for §10.6.3, whose sentence gives both `auto` margins
-           0 without distinguishing them, and cannot express §10.6.4, whose equation solves for one of them.
-           THE SIZE HANDED OVER, where one still is, IS THE PASS'S, on both axes, for the reason the
-           horizontal arm below gives: §10.4 and §10.7 re-run "the rules above" with a limit substituted, and
-           the margins §10.3.7 and §10.6.4 SOLVE are the ones that final pass produced. That is what
-           centres a `margin: auto` box against its `max-width` rather than against its declared `width`. */
+        /* CSS 2.1 §10.3.7's and §10.6.4's five values are one answer, so an absolutely positioned box's
+           margins come from the one rule chain that solves them with its size and offsets (`uv_abs_margins`),
+           never from the dispatch below, which would run that chain a second time and could take another
+           branch. The size handed over is the pass's on both axes: §10.4 and §10.7 re-run "the rules above"
+           with a limit substituted, so a `margin: auto` box centres against its `max-width`. */
         if (uv_abs_positioned(el, box)) {
             CssPx m_before, m_after;
 

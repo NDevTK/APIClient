@@ -1,5 +1,5 @@
 /* The flex auto margin document (`flexautomargin`): getComputedStyle's margins of flex items with `auto`
-   margins, css-flexbox-1 §9.5 "Main-Axis Alignment" step 1 and §9.6 "Cross-Axis Alignment" step 13, on the
+   margins, css-flexbox-1 §9.5 "Main-Axis Alignment" step 12 and §9.6 "Cross-Axis Alignment" step 13, on the
    vertical axis of a `row` and a `column` container and the horizontal axis of a `column` one, including items
    that overflow their line. One of test_forced.c's exploring documents (its TF_DOCS table). Each row reports
    margin-top/margin-bottom/margin-left/margin-right; Chrome for Testing 155.0.8059.84 gives every value
