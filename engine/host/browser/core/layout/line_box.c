@@ -2298,6 +2298,32 @@ static LineBoxGlyph *lb_glyphs_room(LineBoxGlyph *v, size_t n, size_t *cap)
     return grown;
 }
 
+/* The visual extent of items `[lo, hi)` of `line` once it is reordered (text_run.h's TextRunVisualLine): the
+   leftmost and rightmost edges of their extents, distances from the line box's start edge. An empty range is
+   a position, the edge item `lo` begins at in its own direction: its left edge, or its right edge where it is
+   laid right to left (the line's end where `lo` is `line.to`).
+   Named residual. Not covered: CSSOM View §6's one rectangle per box fragment where reordering leaves a box's
+   items apart on the line (Blink's InlineLayoutStateStack::UpdateBoxDataFragmentRange), and a culled inline's
+   one rectangle per item. Next diff builds: the visual runs of a box's items as its fragments. Absence shows as:
+   getClientRects() answering one rectangle where Chrome answers several. */
+static void lb_visual_extent(const TextRunMeasure *m, TextRunLine line, size_t lo, size_t hi, CssPx *left,
+                             CssPx *right)
+{
+    TextRunVisualLine vis;
+    size_t j;
+
+    DCHECK(line.from <= lo && lo <= hi && hi <= line.to, "a visual extent was asked of items off its line");
+    text_run_visual_line_begin(&vis, m, line);
+    *left = lo == hi && lo < line.to && text_run_visual_line_rtl(&vis, lo) ? text_run_visual_line_right(&vis, lo)
+                                                                          : text_run_visual_line_left(&vis, lo);
+    *right = lo == hi ? *left : text_run_visual_line_right(&vis, hi - 1);
+    for (j = lo; vis.reordered && j < hi; j++) {
+        if (text_run_visual_line_left(&vis, j).px < left->px) *left = text_run_visual_line_left(&vis, j);
+        if (text_run_visual_line_right(&vis, j).px > right->px) *right = text_run_visual_line_right(&vis, j);
+    }
+    text_run_visual_line_release(&vis);
+}
+
 bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run)
 {
     LineBoxAvailableWidth avail = line_box_available_width_derived();
@@ -2337,12 +2363,15 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxGlyph 
         /* The line's baseline, `e.above` (its maximum `A'`) below its top edge: the coordinate
            `line_box_inline_fragments` and `lb_reduce` use, read at a third point of the same stack. */
         CssPx baseline = css_px_add(facts[i].top, facts[i].e.above);
+        TextRunVisualLine vis;
 
+        text_run_visual_line_begin(&vis, &f->m, f->lines[i]);
         for (j = f->lines[i].from; j < f->lines[i].to; j++) {
             CssPx align, at;
             const HarfBuzzGlyph *hb;
             size_t k, nh;
             double pen = 0.0;
+            bool rtl;
 
             /* The other three kinds are refused by `text_run_measure_item_cp`, whose message says what a forced
                break's U+000A and an atomic's U+FFFC are for; this is the test every line walk makes. */
@@ -2355,27 +2384,33 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxGlyph 
             nh = text_run_measure_item_glyphs(&f->m, j, &hb);
             if (nh == 0) continue;   /* a character inside a cluster: its cluster's first character draws it */
             align = lb_fill_align(f, style, i);
-            /* The cluster's offset is `text_run_measure_line_offset` at this item, the walk `TextRunLine.size` is
-               taken by, so a cluster's position and its line's width describe one text. */
-            at = css_px_add(align, text_run_measure_line_offset(&f->m, f->lines[i], j));
+            /* The cluster's visual left edge on the reordered line (text_run.h's TextRunVisualLine), whose
+               pieces are placed at the widths `TextRunLine.size` sums, so a cluster's position and its line's
+               width describe one text. A right-to-left cluster's glyphs, held in logical order, are drawn from
+               the last. */
+            at = css_px_add(align, text_run_visual_line_left(&vis, j));
+            rtl = text_run_visual_line_rtl(&vis, j);
             if (text_run_measure_item_style(&f->m, j) != shift_of) {
                 shift_of = text_run_measure_item_style(&f->m, j);
                 shift = lb_inline_boxes_shift(shift_of);
             }
             for (k = 0; k < nh; k++) {
+                const HarfBuzzGlyph *g = &hb[rtl ? nh - 1 - k : k];
+
                 v = lb_glyphs_room(v, ng, &cap);
-                v[ng].glyph = hb[k].glyph;
+                v[ng].glyph = g->glyph;
                 v[ng].style = shift_of;
                 v[ng].face = text_run_measure_item_face(&f->m, j);
-                v[ng].origin_x = pen + hb[k].x_offset == 0.0 ? at
-                                     : css_px_add(at, css_px((pen + hb[k].x_offset) / 65536.0));
+                v[ng].origin_x = pen + g->x_offset == 0.0 ? at
+                                     : css_px_add(at, css_px((pen + g->x_offset) / 65536.0));
                 v[ng].baseline_y = css_px_sub(baseline, shift);
-                if (hb[k].y_offset != 0)
-                    v[ng].baseline_y = css_px_sub(v[ng].baseline_y, css_px(hb[k].y_offset / 65536.0));
-                pen += hb[k].x_advance;
+                if (g->y_offset != 0)
+                    v[ng].baseline_y = css_px_sub(v[ng].baseline_y, css_px(g->y_offset / 65536.0));
+                pen += g->x_advance;
                 ng++;
             }
         }
+        text_run_visual_line_release(&vis);
     }
     layout_job_drive_end(&d);
     *out = v;
@@ -3034,10 +3069,12 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
                    inline-start content edge inside the container: zero by §9.2.1.1's initial values under
                    §10.3.3, added for the reason `LbContext` gives, and read per box because a split element's
                    fragments are on several boxes. */
-                CssPx start = css_px_add(ctx.box[b].origin_x,
-                                         css_px_add(align, text_run_measure_line_offset(&f->m, lines[i], lo)));
-                CssPx end = css_px_add(ctx.box[b].origin_x,
-                                       css_px_add(align, text_run_measure_line_offset(&f->m, lines[i], hi)));
+                CssPx left, right;
+                CssPx start, end;
+
+                lb_visual_extent(&f->m, lines[i], lo, hi, &left, &right);
+                start = css_px_add(ctx.box[b].origin_x, css_px_add(align, left));
+                end = css_px_add(ctx.box[b].origin_x, css_px_add(align, right));
                 /* The line's baseline, its maximum `A'` (`e.above`) below its top, from which every box on it
                    hangs its content area. */
                 CssPx baseline = css_px_add(top, e.above);
@@ -3136,10 +3173,11 @@ static LineBoxFragment lb_text_fragment(LbFill *f, lxb_dom_element_t *style, con
                                 lb_inline_boxes_shift(box));
     LineBoxFragment out;
 
-    out.inline_start = css_px_add(ctx->box[b].origin_x,
-                                  css_px_add(align, text_run_measure_line_offset(&f->m, f->lines[i], lo)));
-    out.inline_end = css_px_add(ctx->box[b].origin_x,
-                                css_px_add(align, text_run_measure_line_offset(&f->m, f->lines[i], hi)));
+    CssPx left, right;
+
+    lb_visual_extent(&f->m, f->lines[i], lo, hi, &left, &right);
+    out.inline_start = css_px_add(ctx->box[b].origin_x, css_px_add(align, left));
+    out.inline_end = css_px_add(ctx->box[b].origin_x, css_px_add(align, right));
     out.block_start = css_px_sub(baseline, css_font_ascent_px(box));
     out.block_end = css_px_add(baseline, css_font_descent_px(box));
     return out;
@@ -3199,8 +3237,12 @@ bool line_box_static_position_ask(lxb_dom_element_t *el, lxb_dom_element_t **est
             ;
         DCHECK(i < f->n, "a placeholder item lies on none of the fill's lines, which partition every item");
         *y = css_px_add(ctx.box[b].origin_y, facts[i].top);
-        *x = css_px_add(ctx.box[b].origin_x, css_px_add(lb_fill_align(f, style, i),
-                                                        text_run_measure_line_offset(&f->m, f->lines[i], k)));
+        {
+            CssPx left, right;
+
+            lb_visual_extent(&f->m, f->lines[i], k, k, &left, &right);
+            *x = css_px_add(ctx.box[b].origin_x, css_px_add(lb_fill_align(f, style, i), left));
+        }
         found++;
     }
     free(ctx.box);

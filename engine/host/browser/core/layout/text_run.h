@@ -169,6 +169,9 @@ typedef struct {
        whether its shape run may be cut before it without reshaping. Written by the shape phases. */
     uint32_t seg, shape, glyph_lo, glyph_n;
     bool safe_before;
+    /* A code-point-bearing item's UAX #9 resolved embedding level (ubidi's), written by the runs phase; the other
+       kinds have none and take one only where a line is reordered (`text_run_visual_line_begin`). */
+    uint8_t level;
     /* css-text-3 §3's `nowrap` "suppresses line breaks (text wrapping) within the source" while leaving white
        space collapsible, so whether an opportunity exists is a second per-element fact (§5.5). */
     bool wraps;
@@ -273,6 +276,7 @@ typedef struct {
     RunSegmenter segmenter;
     UScriptCode *scripts;
     uint8_t *levels;
+    uint8_t para_level;   /* UAX #9's paragraph embedding level, written by the bidi phase */
     TextRunShapeRun *shapes;
     size_t nshapes, shapes_cap, shaped;
     uint32_t nsegs;
@@ -434,6 +438,36 @@ bool text_run_measure_splits(const TextRunMeasure *m);
  * `i == line.to` is admitted and answers the line's size, so a fragment's two edges are this entry at its two
  * bounds. It shares one walk with `TextRunLine.size`, so offsets reach exactly the line's end. */
 CssPx text_run_measure_line_offset(const TextRunMeasure *m, TextRunLine line, size_t i);
+
+/* UAX #9 §3.4 "Reordering Resolved Levels" over one line box, for display: where each item of the line lies
+   once the line is in visual order. As Blink's LogicalLineBuilder::BidiReorder does, the line's items are
+   grouped into pieces (the characters of one item run, or one other item), L1's fourth clause resets the
+   line's trailing white space to the paragraph level, an item with no code point (an inline box's opening edge,
+   a float, a placeholder) takes the level of the next piece that has one (the paragraph level at the line's
+   end) and a closing edge the level of the piece before it, as Blink's close tag ends its box, and
+   L2 reverses the pieces by ICU's ubidi_reorderVisual; a piece at an odd level lays its clusters right to left.
+   The pieces are then placed left to right from the line box's start at their logical widths, so the line's
+   size is `TextRunLine.size` whichever order it is in.
+   Named residual. Not covered: an inline box's edges are placed where its edge items reorder to, where Blink
+   puts them at the box fragment's start and end in the box's own direction. Next diff builds: Blink's
+   BoxData edges over the fragments a reordered box splits into. Absence shows as: a box with a nonzero
+   margin, border or padding on a mixed-direction line whose content sits one edge away from Chrome's. */
+typedef struct {
+    TextRunLine line;
+    CssPx *left, *right;   /* per item of the line: its extent's visual left and right edges; owned */
+    bool *rtl;             /* per item: laid right to left (an odd level); owned */
+    bool reordered;        /* some piece moved or is right to left; when false each item lies at its logical
+                              offsets, `text_run_measure_line_offset`'s values themselves */
+} TextRunVisualLine;
+
+/* `begin` places line `line` of an answered run (one of the fill's), which must outlive it; `release` frees
+   the placement. The accessors take an item of the line, and answer distances from the line box's start edge
+   as `text_run_measure_line_offset` does. */
+void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, TextRunLine line);
+CssPx text_run_visual_line_left(const TextRunVisualLine *v, size_t i);
+CssPx text_run_visual_line_right(const TextRunVisualLine *v, size_t i);
+bool text_run_visual_line_rtl(const TextRunVisualLine *v, size_t i);
+void text_run_visual_line_release(TextRunVisualLine *v);
 
 /* The element whose computed properties item `i` has: a character's inline box, or an edge's box. Every kind
    carries it (css-values-4 §6.1.1's advance is over "the element on which it is used"). The raw item is not

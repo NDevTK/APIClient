@@ -160,6 +160,7 @@ void text_run_measure_init(TextRunMeasure *m)
     m->finished = false;
     m->scripts = NULL;
     m->levels = NULL;
+    m->para_level = 0;
     m->shapes = NULL;
     m->nshapes = m->shapes_cap = m->shaped = 0;
     m->glyphs = NULL;
@@ -198,6 +199,7 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
     it->face = INSTALLED_FONT_COUNT;
     it->advance = css_px(0.0);
     it->seg = TEXT_RUN_NO_SEG;
+    it->level = 0;
     it->shape = TEXT_RUN_NO_SHAPE;
     it->glyph_lo = 0;
     it->glyph_n = 0;
@@ -980,26 +982,46 @@ static CssPx tr_line_sum_hung_size(const TextRunMeasure *m, const TextRunLineSum
    kept, so it has a position past the line's size. A position inside a shaping run that continues on the line
    is unsnapped, with its advances read as the line cuts them. `upto == hi` is where the line's last kept item ends
    (a fragment's far edge), which is the line's size unless spaces hang there. */
+/* One past the line `[lo, hi)`'s last kept item, or `lo`: where §4.1.2's trailing removal begins. */
+static size_t tr_line_keep_hi(const TextRunMeasure *m, size_t lo, size_t hi)
+{
+    size_t i;
+
+    for (i = hi; i > lo; i--)
+        if (tr_item_is_kept(&m->items[i - 1])) return i;
+    return lo;
+}
+
+/* The prefix `s`, summed over `[lo, s->at)` of the line `[lo, hi)`, as an offset: an item run still open at
+   `s->at` is unsnapped, one that ends there snapped. `*raw` is the same prefix with its open run unsnapped
+   wherever it ends. */
+static CssPx tr_line_prefix_of(const TextRunMeasure *m, const TextRunLineSum *s, size_t keep_hi, size_t hi,
+                               CssPx *raw)
+{
+    size_t upto = s->at;
+    bool continues;
+
+    if (upto > keep_hi) return *raw = tr_end_size(m, &s->hung, hi);
+    *raw = tr_end_offset(m, &s->sum, hi);
+    continues = upto < keep_hi && m->items[upto].kind == TEXT_RUN_ITEM_CHAR &&
+                m->items[upto].seg == s->sum.run_seg;
+    return continues ? *raw : tr_end_size(m, &s->sum, hi);
+}
+
 static CssPx tr_line_prefix(const TextRunMeasure *m, size_t lo, size_t hi, size_t upto,
                             TextRunSizeBasis basis)
 {
     TextRunLineSum s;
-    size_t i, keep_hi = lo;
-    bool continues;
+    CssPx raw;
 
     DCHECK(lo <= hi && hi <= m->count, "a line was measured over a range that is not inside the collected run");
     DCHECK(lo <= upto && upto <= hi,
            "css-text-3 §4.1.2's per-line sum was asked for a prefix that ends outside the line it is a prefix "
            "of. The trim range is the line's, so a bound past `hi` would sum items §4.1.2 never looked at and "
            "a bound before `lo` would sum a negative span");
-    for (i = hi; i > lo; i--)
-        if (tr_item_is_kept(&m->items[i - 1])) { keep_hi = i; break; }
     tr_line_sum_open(&s, lo);
     tr_line_sum_to(m, &s, upto, basis);
-    if (upto > keep_hi) return tr_end_size(m, &s.hung, hi);
-    continues = upto < keep_hi && m->items[upto].kind == TEXT_RUN_ITEM_CHAR &&
-                m->items[upto].seg == s.sum.run_seg;
-    return continues ? tr_end_offset(m, &s.sum, hi) : tr_end_size(m, &s.sum, hi);
+    return tr_line_prefix_of(m, &s, tr_line_keep_hi(m, lo, hi), hi, &raw);
 }
 
 /* One line's inline size, summed from its start: what CSS 2.2 §9.4.2's distribution compares against an
@@ -1226,10 +1248,9 @@ bool text_run_measure_finish_done(const TextRunMeasure *m)
 
 /* The bidi paragraph level of the run: UAX #9's paragraph level from the computed `direction` of the block
    container establishing the context, as Blink's BidiParagraph takes the block's base direction.
-   Named residual. Not covered: css-writing-modes-4's `unicode-bidi` embeddings and isolates of inline boxes,
-   and UAX #9's L2 reordering of a line's runs into visual order (glyphs are placed in logical order). Next
-   diff builds: the inline boxes' controls in the ubidi text, and reordering in core/layout/line_box.c's glyph
-   placement. Absence shows as: an RTL or mixed-direction line painted in logical order where Chrome reorders it. */
+   Named residual. Not covered: css-writing-modes-4's `unicode-bidi` embeddings and isolates of inline boxes.
+   Next diff builds: the inline boxes' controls in the ubidi text. Absence shows as: an inline box with
+   `unicode-bidi` and `direction` whose content is ordered as its parent's direction orders it, unlike Chrome. */
 static UBiDiLevel tr_paragraph_level(const TextRunMeasure *m)
 {
     lxb_dom_element_t *el = m->items[m->item_of_cp[0]].style;
@@ -1257,8 +1278,9 @@ static void tr_bidi_levels(TextRunMeasure *m)
         at[k] = len;
         U16_APPEND_UNSAFE(u, len, m->cps[k]);
     }
+    m->para_level = tr_paragraph_level(m);
     bidi = ubidi_openSized(len, 0, &err);
-    ubidi_setPara(bidi, u, len, tr_paragraph_level(m), NULL, &err);
+    ubidi_setPara(bidi, u, len, m->para_level, NULL, &err);
     CHECKF(U_SUCCESS(err), "ICU's ubidi failed over a text run of %d code units (%s)", len, u_errorName(err));
     for (k = 0; k < m->ncps; k++) m->levels[k] = ubidi_getLevelAt(bidi, at[k]);
     ubidi_close(bidi);
@@ -1416,6 +1438,7 @@ static void tr_prep_step(TextRunMeasure *m)
         size_t i = m->cursor++;
 
         if (tr_kind_has_code_point(m->items[i].kind)) {
+            m->items[i].level = m->levels[m->copied];
             if (m->items[i].kind == TEXT_RUN_ITEM_CHAR) tr_form_runs_at(m, i, m->copied);
             m->copied++;
         }
@@ -1983,4 +2006,173 @@ CssPx text_run_measure_line_offset(const TextRunMeasure *m, TextRunLine line, si
            "— and the answer would be a real distance measured along the wrong line. `line.to` itself IS "
            "admitted: it is where the line's last item ENDS, which is a fragment's far edge");
     return tr_line_prefix(m, line.from, line.to, i, TEXT_RUN_SIZE_MAX_CONTENT);
+}
+
+/* Whether item `i` begins a new piece of a line being reordered: a piece is the characters of one item run, or
+   one item of another kind, and the line's trailing white space (from `trail`) is a piece of its own. */
+static bool tr_piece_starts(const TextRunMeasure *m, size_t lo, size_t i, size_t trail)
+{
+    const TextRunItem *it = &m->items[i], *p;
+
+    if (i == lo || i == trail) return true;
+    p = &m->items[i - 1];
+    return it->kind != TEXT_RUN_ITEM_CHAR || p->kind != TEXT_RUN_ITEM_CHAR || it->seg != p->seg;
+}
+
+/* UAX #9 L1's fourth clause over the line `[lo, hi)`, as Blink's LineBreaker::SplitTrailingBidiPreservedSpace
+   takes it: the first of the white space characters that end the line, walking back over items with no code
+   point and forced breaks and stopping at anything else; `hi` when none ends it. */
+static size_t tr_line_trailing_space(const TextRunMeasure *m, size_t lo, size_t hi)
+{
+    size_t i, trail = hi;
+
+    for (i = hi; i > lo; i--) {
+        const TextRunItem *it = &m->items[i - 1];
+
+        if (it->kind == TEXT_RUN_ITEM_CHAR) {
+            if (it->space == TEXT_RUN_SPACE_NONE) break;
+            trail = i - 1;
+        } else if (it->kind == TEXT_RUN_ITEM_ATOMIC) {
+            break;
+        }
+    }
+    return trail;
+}
+
+/* Whether edge `i` closes its box: the item after it is outside the box (or there is none). An opening edge is
+   followed by the box's content or its own closing edge, both inside it. */
+static bool tr_edge_closes(const TextRunMeasure *m, size_t i)
+{
+    lxb_dom_element_t *box = m->items[i].style, *el;
+
+    if (i + 1 == m->count) return true;
+    for (el = m->items[i + 1].style; el != NULL && el != box; el = css_parent_element(el)) {}
+    return el == NULL;
+}
+
+void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, TextRunLine line)
+{
+    size_t n = line.to - line.from, np = 0, k, i, trail, keep_hi;
+    CssPx *off, *raw, x = css_px(0.0);
+    size_t *plo;
+    UBiDiLevel *lv, next;
+    int32_t *map;
+    TextRunLineSum s;
+    bool reordered = false;
+
+    tr_require_answers(m);
+    tr_require_used_sizes(m);
+    DCHECK(v != NULL && line.from <= line.to && line.to <= m->count,
+           "a line was reordered with nowhere to hold it, or is not one of the fill's lines");
+    v->line = line;
+    v->left = lexbor_malloc((n + 1) * sizeof *v->left);
+    v->right = lexbor_malloc((n + 1) * sizeof *v->right);
+    v->rtl = lexbor_malloc((n + 1) * sizeof *v->rtl);
+    off = lexbor_malloc((n + 1) * sizeof *off);
+    raw = lexbor_malloc((n + 1) * sizeof *raw);
+    plo = lexbor_malloc((n + 1) * sizeof *plo);
+    lv = lexbor_malloc((n + 1) * sizeof *lv);
+    map = lexbor_malloc((n + 1) * sizeof *map);
+    CHECK(v->left != NULL && v->right != NULL && v->rtl != NULL && off != NULL && raw != NULL && plo != NULL &&
+              lv != NULL && map != NULL,
+          "out of memory reordering one line box, which holds one entry per item on the line");
+    CHECKF(n <= INT32_MAX, "a line of %zu items is past what ICU's ubidi_reorderVisual indexes", n);
+    /* Every logical offset of the line in one forward walk, each exactly `text_run_measure_line_offset`'s. */
+    keep_hi = tr_line_keep_hi(m, line.from, line.to);
+    tr_line_sum_open(&s, line.from);
+    for (k = 0; k <= n; k++) {
+        tr_line_sum_to(m, &s, line.from + k, TEXT_RUN_SIZE_MAX_CONTENT);
+        off[k] = tr_line_prefix_of(m, &s, keep_hi, line.to, &raw[k]);
+    }
+    trail = tr_line_trailing_space(m, line.from, line.to);
+    for (i = line.from; i < line.to; i++) {
+        const TextRunItem *it = &m->items[i];
+
+        if (tr_piece_starts(m, line.from, i, trail)) {
+            plo[np] = i;
+            /* A piece with no code point takes the level of the piece after it (0xFF), except a closing edge,
+               which ends its box as Blink's close tag does, adding no line item: it takes the level of the
+               piece before it (0xFE) where the line has one. */
+            lv[np] = i >= trail && it->kind == TEXT_RUN_ITEM_CHAR                        ? m->para_level
+                     : tr_kind_has_code_point(it->kind)                                 ? it->level
+                     : it->kind == TEXT_RUN_ITEM_EDGE && tr_edge_closes(m, i) && np > 0 ? 0xFE
+                                                                                         : 0xFF;
+            np++;
+        }
+    }
+    plo[np] = line.to;
+    for (k = 0; k < np; k++)
+        if (lv[k] == 0xFE) lv[k] = lv[k - 1] < 0xFE ? lv[k - 1] : 0xFF;
+    for (next = m->para_level, k = np; k-- > 0;) {
+        if (lv[k] == 0xFF) lv[k] = next;
+        next = lv[k];
+    }
+    if (np > 0) ubidi_reorderVisual(lv, (int32_t)np, map);
+    for (k = 0; k < np; k++) reordered = reordered || map[k] != (int32_t)k || (lv[k] & 1) != 0;
+    for (k = 0; k < np && !reordered; k++)
+        for (i = plo[k]; i < plo[k + 1]; i++) {
+            v->left[i - line.from] = off[i - line.from];
+            v->right[i - line.from] = off[i - line.from + 1];
+            v->rtl[i - line.from] = false;
+        }
+    /* Each piece at its logical width, from the left: an even level's items keep their order inside it, an odd
+       level's clusters are laid from its right end, each at the advances logically after it. */
+    for (k = 0; k < np && reordered; k++) {
+        size_t p = (size_t)map[k], a = plo[p] - line.from, b = plo[p + 1] - line.from;
+        bool rtl = (lv[p] & 1) != 0;
+        CssPx w = css_px_sub(off[b], off[a]);
+
+        for (i = a; i < b; i++) {
+            v->rtl[i] = rtl;
+            if (!rtl) {
+                v->left[i] = css_px_add(x, css_px_sub(off[i], off[a]));
+                v->right[i] = i + 1 == b ? css_px_add(x, w) : css_px_add(x, css_px_sub(off[i + 1], off[a]));
+            } else {
+                v->left[i] = css_px_add(x, css_px_sub(raw[b], raw[i + 1]));
+                v->right[i] = i == a ? css_px_add(x, w) : css_px_add(x, css_px_sub(raw[b], raw[i]));
+            }
+        }
+        x = css_px_add(x, w);
+    }
+    v->left[n] = v->right[n] = reordered ? x : off[n];
+    v->reordered = reordered;
+    v->rtl[n] = false;
+    free(off);
+    free(raw);
+    free(plo);
+    free(lv);
+    free(map);
+}
+
+static size_t tr_visual_index(const TextRunVisualLine *v, size_t i)
+{
+    DCHECK(v != NULL && v->left != NULL, "a reordered line was read after its release, or never placed");
+    DCHECKF(v->line.from <= i && i <= v->line.to, "item %zu was read from a reordered line [%zu, %zu)", i,
+            v->line.from, v->line.to);
+    return i - v->line.from;
+}
+
+CssPx text_run_visual_line_left(const TextRunVisualLine *v, size_t i)
+{
+    return v->left[tr_visual_index(v, i)];
+}
+
+CssPx text_run_visual_line_right(const TextRunVisualLine *v, size_t i)
+{
+    return v->right[tr_visual_index(v, i)];
+}
+
+bool text_run_visual_line_rtl(const TextRunVisualLine *v, size_t i)
+{
+    return v->rtl[tr_visual_index(v, i)];
+}
+
+void text_run_visual_line_release(TextRunVisualLine *v)
+{
+    DCHECK(v != NULL && v->left != NULL, "a reordered line was released twice, or never placed");
+    free(v->left);
+    free(v->right);
+    free(v->rtl);
+    v->left = v->right = NULL;
+    v->rtl = NULL;
 }
