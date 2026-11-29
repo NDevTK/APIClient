@@ -7976,10 +7976,11 @@ static Flow *flow_pick(const Flow *seed, const Flow *exclude, FlowScan why) {
         flow_count_plateau(seed, &a, &g_ix_entries);
     }
 #if APICLIENT_DEV
-    /* The index's answer against a walk of every member, written stubs included, at a sampled cadence: every ask
-       while the frontier is small and one in 64 past that, so a dev run of a large frontier stays near the index's
-       cost. Uncounted, like flow_ix_check: no scan row moves. */
-    if (g_flows_n <= 256 || (g_ix_asks & 63) == 0) {
+    /* The index's answer against a walk of every member, written stubs included, at a sampled cadence: one ask in
+       1 + n/16 for a frontier of n members, so the walk costs at most about sixteen comparisons per ask amortized
+       and a dev run stays near the index's cost at every size; a frontier of up to sixteen is checked at every
+       ask. Uncounted, like flow_ix_check: no scan row moves. */
+    if (g_ix_asks % (1 + g_flows_n / 16) == 0) {
         long stubs = 0;
         const Flow *want = flow_pick_oracle(seed, exclude, &stubs);
         DCHECKF(a.best == want,
