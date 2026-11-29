@@ -17,12 +17,12 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{
     CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, DuplicateTokenEx, EqualSid,
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, LUID_AND_ATTRIBUTES, PSID,
-    RevertToSelf, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SecurityImpersonation,
-    SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL, TOKEN_PRIVILEGES, TOKEN_QUERY,
-    TOKEN_USER, TokenGroups, TokenImpersonation, TokenImpersonationLevel, TokenIntegrityLevel,
-    TokenPrivileges, TokenUser, WELL_KNOWN_SID_TYPE, WinBuiltinUsersSid, WinInteractiveSid,
-    WinLowLabelSid, WinNullSid, WinRestrictedCodeSid, WinWorldSid,
+    RevertToSelf, SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+    SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ALL_ACCESS,
+    TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL, TOKEN_PRIVILEGES,
+    TOKEN_QUERY, TOKEN_USER, TokenGroups, TokenImpersonation, TokenImpersonationLevel,
+    TokenIntegrityLevel, TokenPrivileges, TokenUser, WELL_KNOWN_SID_TYPE, WinBuiltinUsersSid,
+    WinInteractiveSid, WinLowLabelSid, WinNullSid, WinRestrictedCodeSid, WinWorldSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
@@ -40,8 +40,9 @@ use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-    OpenProcessToken, OpenThreadToken, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROCESS_INFORMATION, ResumeThread,
+    OpenProcessToken, OpenThreadToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, SetThreadToken, UpdateProcThreadAttribute,
     WaitForSingleObject,
 };
@@ -467,8 +468,8 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     let chan = spec.channel.0;
     // broker_services.cc's CreateSandboxProcess: the program's primary token is its final level, and while it
     // starts (the loader, its DLLs' initialization, user32's connection to its desktop) its main thread
-    // impersonates the initial token, which lockdown reverts. sandbox_policy_base.cc's MakeTokens makes both
-    // AppContainer tokens for a role that has one.
+    // impersonates the initial token, which lockdown reverts. For a role in an AppContainer the kernel makes the
+    // primary token from the creation attributes, and the initial token is made one (MakeTokens).
     let container = super::appcontainer::of(spec.role, spec.program);
     let token = restricted_token(final_level(spec.role));
     let initial = restricted_token(initial_level(spec.role));
@@ -477,7 +478,7 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
             // The loader maps the program's image under the AppContainer token, so its package reads and
             // executes it, as sandbox_win.cc's AddAppContainerProfileToConfig checks Chromium's can.
             c.grant(spec.program, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
-            (c.primary_token(&token), c.impersonation_token(&initial))
+            (token, c.impersonation_token(&initial))
         }
         None => {
             let mut imp: HANDLE = std::ptr::null_mut();
@@ -530,18 +531,20 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     if let Some(e) = &stderr {
         handles.push(raw(e));
     }
+    let contained = container.as_ref().map(|c| c.creation_attributes());
+    let count = if contained.is_some() { 4 } else { 2 };
     let mut size = 0usize;
     // SAFETY: a size query.
-    unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut size) };
+    unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), count, 0, &mut size) };
     let mut attrs = vec![0u64; size.div_ceil(8)];
     let list: LPPROC_THREAD_ATTRIBUTE_LIST = attrs.as_mut_ptr().cast();
     // SAFETY: `attrs` is writable for `size` bytes and outlives the list's use.
     check(
-        unsafe { InitializeProcThreadAttributeList(list, 2, 0, &mut size) },
+        unsafe { InitializeProcThreadAttributeList(list, count, 0, &mut size) },
         "InitializeProcThreadAttributeList",
     );
     let mitigations = mitigations(spec.role);
-    // SAFETY: `handles` and `mitigations` outlive CreateProcessAsUserW, which reads them.
+    // SAFETY: `handles`, `mitigations` and `contained` outlive CreateProcessAsUserW, which reads them.
     unsafe {
         check(
             UpdateProcThreadAttribute(
@@ -567,6 +570,32 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
             ),
             "the mitigation policies",
         );
+        if let Some(a) = &contained {
+            check(
+                UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+                    (&a.capabilities as *const SECURITY_CAPABILITIES).cast(),
+                    size_of::<SECURITY_CAPABILITIES>(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                ),
+                "the AppContainer's security capabilities",
+            );
+            check(
+                UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY as usize,
+                    (&a.all_application_packages as *const u32).cast(),
+                    size_of::<u32>(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                ),
+                "the AppContainer's low-privilege policy",
+            );
+        }
     }
     let mut si = STARTUPINFOEXW::default();
     si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;

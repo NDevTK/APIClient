@@ -568,6 +568,7 @@ mod probe {
 mod probe {
     use std::ffi::OsStr;
     use std::io::{Read, Write};
+    use std::os::windows::ffi::OsStrExt;
 
     use super::common::{self, row};
     use apiclient_sandbox::{END_GRACE, Role, Sandboxed, Spec, channel, lockdown};
@@ -615,20 +616,105 @@ mod probe {
         }
     }
 
-    /// A network-role child that reports whether its token is an AppContainer token, and opening a file its
-    /// package was granted and one it was not.
-    fn app_container_child(granted: &str, ungranted: &str) -> ! {
+    /// A network-role child that reports opening a file every app package may read (`packages`) under its
+    /// initial token, an ordinary AppContainer token, and after lockdown; then whether its token is an
+    /// AppContainer token, and opening a file its package was granted and one it was not.
+    fn app_container_child(packages: &str, granted: &str, ungranted: &str) -> ! {
+        let before = open_code(packages);
         let mut locked = lockdown(Role::Network, &[]);
         let mut chan = locked.channel();
         write!(
             chan,
-            "ac={} granted={} ungranted={}",
+            "ac={} granted={} ungranted={} packages_before={before} packages_after={}",
             is_app_container(),
             open_code(granted),
-            open_code(ungranted)
+            open_code(ungranted),
+            open_code(packages)
         )
         .expect("the report");
         std::process::exit(0);
+    }
+
+    /// Makes `path`'s DACL exactly two entries, no inheritance: this process's user, all access, and every app
+    /// package (S-1-15-2-1), read. An ordinary AppContainer token reads it, a low-privilege one does not.
+    fn grant_only_user_and_packages(path: &std::path::Path) {
+        use windows_sys::Win32::Security::Authorization::{
+            EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SetEntriesInAclW,
+            SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+        };
+        use windows_sys::Win32::Security::{
+            CreateWellKnownSid, DACL_SECURITY_INFORMATION, GetTokenInformation,
+            PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_USER, TokenUser, WinBuiltinAnyPackageSid,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ALL_ACCESS, FILE_GENERIC_READ};
+        let mut user = [0u64; 64];
+        let mut n = 0u32;
+        let mut packages = [0u8; 68];
+        let mut pn = packages.len() as u32;
+        let trustee = |sid: *mut core::ffi::c_void| TRUSTEE_W {
+            pMultipleTrustee: std::ptr::null_mut(),
+            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_UNKNOWN,
+            ptstrName: sid.cast(),
+        };
+        let name: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: GetCurrentProcessToken's pseudo-handle (-4) and buffers writable for the sizes passed; the
+        // entries name SIDs live in `user` and `packages` for SetEntriesInAclW, whose ACL is set and leaked.
+        unsafe {
+            assert!(
+                GetTokenInformation(
+                    -4isize as windows_sys::Win32::Foundation::HANDLE,
+                    TokenUser,
+                    user.as_mut_ptr().cast(),
+                    size_of_val(&user) as u32,
+                    &mut n,
+                ) != 0,
+                "TokenUser: {}",
+                std::io::Error::last_os_error()
+            );
+            assert!(
+                CreateWellKnownSid(
+                    WinBuiltinAnyPackageSid,
+                    std::ptr::null_mut(),
+                    packages.as_mut_ptr().cast(),
+                    &mut pn,
+                ) != 0,
+                "CreateWellKnownSid: {}",
+                std::io::Error::last_os_error()
+            );
+            let entries = [
+                EXPLICIT_ACCESS_W {
+                    grfAccessPermissions: FILE_ALL_ACCESS,
+                    grfAccessMode: GRANT_ACCESS,
+                    grfInheritance: 0,
+                    Trustee: trustee((*(user.as_ptr() as *const TOKEN_USER)).User.Sid),
+                },
+                EXPLICIT_ACCESS_W {
+                    grfAccessPermissions: FILE_GENERIC_READ,
+                    grfAccessMode: GRANT_ACCESS,
+                    grfInheritance: 0,
+                    Trustee: trustee(packages.as_mut_ptr().cast()),
+                },
+            ];
+            let mut acl = std::ptr::null_mut();
+            let r = SetEntriesInAclW(2, entries.as_ptr(), std::ptr::null(), &mut acl);
+            assert!(r == 0, "SetEntriesInAclW: {r}");
+            let r = SetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                acl,
+                std::ptr::null(),
+            );
+            assert!(r == 0, "SetNamedSecurityInfoW: {r}");
+        }
     }
 
     /// LoadLibraryW of user32.dll, whose initialization makes win32k system calls: 0 where it loads, else
@@ -748,8 +834,8 @@ mod probe {
         if args.len() == 2 && args[1] == "--desktop" {
             desktop_child();
         }
-        if args.len() == 4 && args[1] == "--app-container" {
-            app_container_child(&args[2], &args[3]);
+        if args.len() == 5 && args[1] == "--app-container" {
+            app_container_child(&args[2], &args[3], &args[4]);
         }
         let me = std::env::current_exe().expect("this binary's path");
         let mut rows = common::rows(&me);
@@ -858,8 +944,10 @@ mod probe {
             before.starts_with("sbox_alternate_desktop_") && after == before && control != before,
         ));
         // The network role's AppContainer: a file granted to its package is read and one not granted is
-        // refused (ERROR_ACCESS_DENIED, 5), though both grant the user, whose token the role holds. The control
-        // is the probe itself, no AppContainer, reading both.
+        // refused (ERROR_ACCESS_DENIED, 5), though both grant the user, whose token the role holds; and it is
+        // low-privilege: a file granted to every app package is refused after lockdown, while the same
+        // process read it before, under its initial token, an ordinary AppContainer token. The control is the
+        // probe itself, no AppContainer, reading the three.
         let temp = |which: &str| {
             let f = std::env::temp_dir().join(format!(
                 "apiclient-probe-{which}-{}.txt",
@@ -868,12 +956,14 @@ mod probe {
             std::fs::write(&f, b"probe").expect("the probe's file");
             f
         };
-        let (granted, ungranted) = (temp("granted"), temp("ungranted"));
+        let (packages, granted, ungranted) = (temp("packages"), temp("granted"), temp("ungranted"));
+        grant_only_user_and_packages(&packages);
         apiclient_sandbox::windows::appcontainer::network(&me).grant(
             &granted,
             windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ,
         );
-        let (g, u) = (
+        let (p, g, u) = (
+            packages.to_string_lossy().into_owned(),
             granted.to_string_lossy().into_owned(),
             ungranted.to_string_lossy().into_owned(),
         );
@@ -883,24 +973,40 @@ mod probe {
             &[
                 OsStr::new("sandbox_probe"),
                 OsStr::new("--app-container"),
+                OsStr::new(&p),
                 OsStr::new(&g),
                 OsStr::new(&u),
             ],
         );
         let control = format!(
-            "ac={} granted={} ungranted={}",
+            "ac={} granted={} ungranted={} packages={}",
             is_app_container(),
             open_code(&g),
-            open_code(&u)
+            open_code(&u),
+            open_code(&p)
         );
-        for f in [&granted, &ungranted] {
+        for f in [&packages, &granted, &ungranted] {
             std::fs::remove_file(f).expect("removing the probe's file");
         }
+        let has = |s: &str, k: &str| s.split(' ').any(|f| f == k);
         rows.push(row(
             "AppContainer: a file granted to the network role's package",
             (&armed, armed_exit),
             &control,
-            armed == "ac=1 granted=0 ungranted=5" && control == "ac=0 granted=0 ungranted=0",
+            has(&armed, "ac=1")
+                && has(&armed, "granted=0")
+                && has(&armed, "ungranted=5")
+                && has(&control, "ac=0")
+                && has(&control, "granted=0")
+                && has(&control, "ungranted=0"),
+        ));
+        rows.push(row(
+            "low-privilege AppContainer: a file granted to every app package",
+            (&armed, armed_exit),
+            &control,
+            has(&armed, "packages_before=0")
+                && has(&armed, "packages_after=5")
+                && has(&control, "packages=0"),
         ));
         common::report(&rows);
     }

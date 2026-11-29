@@ -1,17 +1,16 @@
-//! The network role's AppContainer, as Chromium's sandbox/win/src/app_container_base.cc builds one: a package
-//! SID derived from a name (AppContainerBase::Open), the primary token made an AppContainer token over the
-//! role's own (BuildPrimaryToken), and the initial token made one with the same package and capabilities, its
-//! DACL copied (BuildImpersonationToken). An AppContainer token reaches an object only where its DACL grants
-//! the package SID, a capability the token holds, or every app package, besides the token's user and groups,
-//! so a file the zone grants the package (`grant`) is what the role reaches beyond the system's own files.
+//! The network role's AppContainer, a low-privilege one (LPAC), as Chromium's sandbox/win/src builds one: a
+//! profile named for the program (app_container_base.cc's CreateProfile); the program created with its
+//! package and capabilities (PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES) and opted out of every app
+//! package's grants (startup_information_helper.cc's PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY),
+//! so the kernel makes its primary token; and its main thread's initial token an AppContainer token with the
+//! same package and capabilities, its DACL copied (BuildImpersonationToken). Its token reaches an object only
+//! where the DACL grants its user or groups and also its package SID, a capability it holds or every restricted
+//! app package (S-1-15-2-2), never every app package (S-1-15-2-1), so the files the zone grants the package
+//! (`grant`) are the user files the role reads.
 //!
-//! Over a lockdown token the user-and-groups half of that check grants no object, so the network role holds
-//! this process's own token in its AppContainer, as utility_sandbox_delegate_win.cc's NetworkInitializeConfig
-//! sets Chromium's network service ("LPAC sandbox is enabled, so do not use a restricted token").
-//!
-//! The package is named per program: `apiclient.net.` and 16 bytes of the SHA-256 of the program's path, as
-//! sandbox_win.cc's GetAppContainerProfileName names one by its program's hash, so a grant written to a file
-//! holds for every later run of the same program.
+//! The role holds this process's own token in the container, as utility_sandbox_delegate_win.cc's
+//! NetworkInitializeConfig sets Chromium's network service ("LPAC sandbox is enabled, so do not use a
+//! restricted token"): over a lockdown token the user-and-groups half of that check grants no object.
 
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -33,7 +32,6 @@ use windows_sys::Win32::System::SystemServices::{
     SE_GROUP_ENABLED, SECURITY_CAPABILITY_BASE_RID, SECURITY_CAPABILITY_INTERNET_CLIENT,
     SECURITY_CAPABILITY_PRIVATE_NETWORK_CLIENT_SERVER,
 };
-
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 use super::spawn::trustee;
@@ -79,7 +77,13 @@ fn capability(rid: i32) -> Vec<u8> {
     sid
 }
 
-/// The package SID of `program`'s AppContainer, from userenv's DeriveAppContainerSidFromAppContainerName.
+/// HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), CreateAppContainerProfile's answer for a registered profile.
+const PROFILE_EXISTS: i32 = 0x8007_00B7_u32 as i32;
+
+/// The package SID of `program`'s profile, `apiclient.net.` and 16 bytes of the SHA-256 of its path, as
+/// sandbox_win.cc's GetAppContainerProfileName names one by its program's hash so that a grant on a file holds
+/// for later runs. CreateProfile registers it once (userenv's
+/// CreateAppContainerProfile) and later runs derive from its name (DeriveAppContainerSidFromAppContainerName).
 fn package_sid(program: &Path) -> Vec<u8> {
     let path: Vec<u8> = program
         .as_os_str()
@@ -89,16 +93,45 @@ fn package_sid(program: &Path) -> Vec<u8> {
     let digest = Sha256::digest(&path);
     let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
     let name = wide(std::ffi::OsStr::new(&format!("apiclient.net.{hex}")));
+    let display = wide(std::ffi::OsStr::new("APIClient network process"));
     let userenv = SystemModule::load("userenv.dll");
-    // SAFETY: userenv.h's signature of the export.
-    let derive: unsafe extern "system" fn(*const u16, *mut PSID) -> i32 =
-        unsafe { userenv.export(b"DeriveAppContainerSidFromAppContainerName\0") };
+    type Create = unsafe extern "system" fn(
+        *const u16,
+        *const u16,
+        *const u16,
+        *const SID_AND_ATTRIBUTES,
+        u32,
+        *mut PSID,
+    ) -> i32;
+    // SAFETY: userenv.h's signatures of the two exports.
+    let (create, derive): (
+        Create,
+        unsafe extern "system" fn(*const u16, *mut PSID) -> i32,
+    ) = unsafe {
+        (
+            userenv.export(b"CreateAppContainerProfile\0"),
+            userenv.export(b"DeriveAppContainerSidFromAppContainerName\0"),
+        )
+    };
     let mut sid: PSID = std::ptr::null_mut();
-    // SAFETY: a NUL-terminated name and a writable SID slot.
-    let hr = unsafe { derive(name.as_ptr(), &mut sid) };
+    // SAFETY: NUL-terminated names, no capabilities, and a writable SID slot.
+    let mut hr = unsafe {
+        create(
+            name.as_ptr(),
+            display.as_ptr(),
+            display.as_ptr(),
+            std::ptr::null(),
+            0,
+            &mut sid,
+        )
+    };
+    if hr == PROFILE_EXISTS {
+        // SAFETY: a NUL-terminated name and a writable SID slot.
+        hr = unsafe { derive(name.as_ptr(), &mut sid) };
+    }
     assert!(
         hr >= 0 && !sid.is_null(),
-        "DeriveAppContainerSidFromAppContainerName failed: {hr:#x}"
+        "the network role's AppContainer profile: {hr:#x}"
     );
     // SAFETY: a valid SID the call allocated, copied out and then freed once.
     unsafe {
@@ -112,6 +145,19 @@ fn package_sid(program: &Path) -> Vec<u8> {
         FreeSid(sid);
         out
     }
+}
+
+/// winbase.h's PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT.
+const ALL_APPLICATION_PACKAGES_OPT_OUT: u32 = 1;
+
+/// The two process creation attributes that put a program in its container: its SECURITY_CAPABILITIES and the
+/// opt-out of every app package's grants. The SIDs they point at live here, behind the box's stable address.
+pub(super) struct CreationAttributes {
+    pub(super) capabilities: SECURITY_CAPABILITIES,
+    pub(super) all_application_packages: u32,
+    _package: Vec<u8>,
+    _sids: Vec<Vec<u8>>,
+    _attrs: Vec<SID_AND_ATTRIBUTES>,
 }
 
 fn owned(h: HANDLE, what: &str) -> OwnedHandle {
@@ -171,14 +217,38 @@ impl AppContainer {
         owned(all, "DuplicateHandle")
     }
 
-    /// BuildPrimaryToken: the program's primary token, an AppContainer token over `token`.
-    pub(super) fn primary_token(&self, token: &OwnedHandle) -> OwnedHandle {
-        self.create_token(token)
+    /// SecurityCapabilities, as StartupInformationHelper sets it for a profile with low privilege enabled.
+    pub(super) fn creation_attributes(&self) -> Box<CreationAttributes> {
+        let mut package = self.package.clone();
+        let mut sids = self.capabilities.clone();
+        let mut attrs: Vec<SID_AND_ATTRIBUTES> = sids
+            .iter_mut()
+            .map(|c| SID_AND_ATTRIBUTES {
+                Sid: c.as_mut_ptr().cast(),
+                Attributes: SE_GROUP_ENABLED as u32,
+            })
+            .collect();
+        let capabilities = SECURITY_CAPABILITIES {
+            AppContainerSid: package.as_mut_ptr().cast(),
+            Capabilities: attrs.as_mut_ptr(),
+            CapabilityCount: attrs.len() as u32,
+            Reserved: 0,
+        };
+        // The vectors' heap buffers do not move with the vectors.
+        Box::new(CreationAttributes {
+            capabilities,
+            all_application_packages: ALL_APPLICATION_PACKAGES_OPT_OUT,
+            _package: package,
+            _sids: sids,
+            _attrs: attrs,
+        })
     }
 
     /// BuildImpersonationToken: the initial token for the program's main thread, an AppContainer token over
     /// `token` duplicated for impersonation, with the DACL the kernel gave the AppContainer token, which a
-    /// duplicate made here would otherwise take from this process's default DACL.
+    /// duplicate made here would otherwise take from this process's default DACL. It is an ordinary
+    /// AppContainer token, as Chromium's is, since no call marks a token low-privilege: until lockdown the
+    /// program also reads what every app package may.
     pub(super) fn impersonation_token(&self, token: &OwnedHandle) -> OwnedHandle {
         let lowbox = self.create_token(token);
         let mut dacl: *mut ACL = std::ptr::null_mut();

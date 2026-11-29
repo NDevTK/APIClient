@@ -1,11 +1,12 @@
 //! The Windows backend, on Chromium's sandbox/win model. A sandboxed program runs under a restricted token at
 //! low integrity (USER_LOCKDOWN for the engine, USER_LIMITED for the chrome; their main thread impersonates
-//! USER_RESTRICTED_SAME_ACCESS only until lockdown) or, for the network role, under this process's token in an
-//! AppContainer (appcontainer.rs), in a job object that kills it when the zone's handle closes, forbids breakaway
-//! and a second process, and withholds the desktop, clipboard, global atoms and other processes' USER handles,
-//! with the creation-time process mitigation policies, win32k lockdown among them for every role but the
-//! chrome, on an alternate window station and desktop (desktop.rs); it seals by prohibiting dynamic code. Its
-//! channel is one end of an overlapped named pipe, which it holds as its standard input and nothing else.
+//! USER_RESTRICTED_SAME_ACCESS only until lockdown) or, for the network role, under this process's token in a
+//! low-privilege AppContainer (appcontainer.rs), in a job object that kills it when the zone's handle closes,
+//! forbids breakaway and a second process, and withholds the desktop, clipboard, global atoms and other
+//! processes' USER handles, with the creation-time process mitigation policies, win32k lockdown among them for
+//! every role but the chrome, on an alternate window station and desktop (desktop.rs); it seals by prohibiting
+//! dynamic code. Its channel is one end of an overlapped named pipe, which it holds as its standard input and
+//! nothing else.
 //!
 //! Named residual. Not covered: the network role's file grants (its CA bundle and resolver files are not
 //! granted to its AppContainer's package, so they are refused to it as every user file is). Next diff: the
