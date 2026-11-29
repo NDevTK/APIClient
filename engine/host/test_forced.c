@@ -3032,6 +3032,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/arrivalexit.h"
 #include "fixture/tokenset.h"
 #include "fixture/envlength.h"
+#include "fixture/stepdomain.h"
+#include "fixture/splicevalue.h"
 #include "fixture/arrlenrec.h"
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
@@ -4061,6 +4063,8 @@ TF_DOCS[] = {
     { "arrivalexit", HTML_ARRIVALEXIT },
     { "tokenset", HTML_TOKENSET },
     { "envlength", HTML_ENVLENGTH },
+    { "stepdomain", HTML_STEPDOMAIN },
+    { "splicevalue", HTML_SPLICEVALUE },
     { "arrlenrec", HTML_ARRLENREC },
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
@@ -33006,6 +33010,36 @@ TF_UNIT void probes_envlength(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `stepdomain` document (fixture/stepdomain.h): each control steps the unknown by its own
+   allowed value step, so the second comparison is not decided by the first's answer. */
+TF_UNIT void probes_stepdomain(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/stepdq", "derived", "\"name\":\"v\""),
+             "NOT REACHED: no derived /api/stepdq record, so the document aborted first (a stepUp() derivation's "
+             "identity that omits the control's step domain names two results alike)");
+    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/stepdq", "derived", "\"validValues\":[\"ST\"]"),
+             "the observed run did not answer `ST`: step 2 takes `1` to `2` and step 3 takes it to `3`");
+    const Probe rows[] = {
+        { "stepdomain", tt, "/api/stepdq", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The row of the `splicevalue` document (fixture/splicevalue.h): each splice holds the value it was made into,
+   so the second comparison is not decided by the first's answer. */
+TF_UNIT void probes_splicevalue(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/splcq", "derived", "\"name\":\"v\""),
+             "NOT REACHED: no derived /api/splcq record, so the document aborted first (a setRangeText() "
+             "derivation's identity that omits the relevant value names two splices alike)");
+    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/splcq", "derived", "\"validValues\":[\"AB\"]"),
+             "the observed run did not answer `AB`: `1` spliced over `abc` and over `xyz` is `1bc` and `1yz`");
+    const Probe rows[] = {
+        { "splicevalue", tt, "/api/splcq", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `intlcfg` document (fixture/intlcfg.h): on the observed run each DateTimeFormat's parts are
    its own, so the second list's length question is not decided by the first's answer. The observed run's record
    is the one at provenance `derived`; the forced arm of `!a && b` sends ok=0 at `forced`. */
@@ -39668,6 +39702,8 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_arrivalexit);
     PROBES_DOC(probes_tokenset);
     PROBES_DOC(probes_envlength);
+    PROBES_DOC(probes_stepdomain);
+    PROBES_DOC(probes_splicevalue);
     PROBES_DOC(probes_arrlenrec);
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
