@@ -191,8 +191,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
      (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
    birth_share: the births' share of collector work not yet a whole unit, in 1024ths (JS_FlowBirthShareRead).
    replies_taken: the replies taken (flow_deliver_one_reply), which name the arrival slots a replay takes them at.
-   entries_pushed: the reply register entries pushed (flow_entry_next); an entry's ordinal names its answer's
-     arrival, which a deadline is raced against (event_loop_deadline_first).
+   entries_pushed: register entries pushed (flow_entry_next); an ordinal names the arrival a deadline races.
    cascade_inputs: the cascade inputs written (core/css/css_cascade_pass.h), a layout record's stamp and the
      generation a Document's style change event is current at (document_animations_style_stale). */
 #define FLOW_PATH_COUNTERS(X) \
