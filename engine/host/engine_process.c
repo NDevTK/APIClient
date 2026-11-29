@@ -1,4 +1,4 @@
-/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 9):
+/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 10):
  * each zone call read from the channel at descriptor 3 is answered by the main.c entry it names, one call at a
  * time, and the instance's disk tier is the zone's, asked for through the protocol's storage requests.
  *
@@ -24,7 +24,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 9
+#define ACEP_VERSION 10
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -41,9 +41,9 @@ enum {
     K_HOST_NOTICES, K_RESULT, K_RESULT_NEXT, K_TEARDOWN, K_SET_ATTACKER_SITE, K_SET_BINARY_DIGEST,
     K_RECEIVE_COOKIES, K_REQUEST, K_PROVIDE, K_DECLINE, K_EMIT_PARTIAL, K_SPILL_WRITTEN, K_SPILL_BYTES,
     K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER, K_REQUEST_PARK, K_PARK_NEXT, K_ROUTE, K_WORLD_GONE,
-    K_PERFORM, K_HOST_ANSWER_REMOTE, K_HOST_ANSWERS_EXHAUSTED, K_JOIN,
+    K_PERFORM, K_HOST_ANSWER_REMOTE, K_HOST_ANSWERS_EXHAUSTED, K_JOIN, K_PAINT, K_REQUEST_PAINT_EVERY_WORLD,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
-    K_SPILL_DROP,
+    K_SPILL_DROP, K_PICTURE,
 };
 
 static void put_u64(uint8_t *p, uint64_t v)
@@ -221,6 +221,47 @@ static void answer_string(const char *s, const char *entry)
     n = strlen(s);
     put_u64(f, n);
     answer(K_ANSWER_BYTES, f, sizeof f, s, n);
+}
+
+/* `qjs_paint` and its registers as protocol.rs's `Picture`: the world, its grade, the framed and complete flags,
+   the two sides and the run. The shape rules `Picture::check` refuses by are asserted here before the send, so a
+   picture the zone would refuse is this engine's defect at its origin. */
+static void answer_picture(void)
+{
+    const uint8_t *px = qjs_paint();
+    unsigned n = qjs_paint_bytes(), w = qjs_paint_width(), h = qjs_paint_height();
+    int framed = qjs_paint_framed(), complete = qjs_paint_complete();
+    const char *world = qjs_paint_world(), *forced = qjs_paint_forced();
+    uint8_t head[FRAME_HEAD], wl[8], mid[3 + 16 + 8];
+    size_t world_n = strlen(world);
+    uint64_t area = (uint64_t)w * h;
+    int grade = !strcmp(forced, "baseline") ? 0 : !strcmp(forced, "unforced") ? 1 : 2;
+    struct iovec v[4];
+
+    DCHECKF(area * 4 == n && (px != NULL || n == 0), "qjs_paint answered %u bytes for a %ux%u surface", n, w, h);
+    DCHECKF(framed || area == 0, "a %ux%u picture of a world no frame was painted in", w, h);
+    DCHECK(!complete || area != 0, "qjs_paint reported a complete walk over no rendered region");
+    DCHECKF(world_n > 0 && (grade == 0) == !strcmp(world, "baseline") && (grade != 2 || !strcmp(forced, "forced")),
+            "a picture of world `%s` graded `%s`", world, forced);
+    put_u64(wl, world_n);
+    mid[0] = (uint8_t)grade;
+    mid[1] = (uint8_t)framed;
+    mid[2] = (uint8_t)complete;
+    put_u64(mid + 3, w);
+    put_u64(mid + 11, h);
+    put_u64(mid + 19, n);
+    CHECK(fflush(stdout) == 0 && fflush(stderr) == 0, "the engine process could not flush its streams");
+    put_head(head, ACEP_HEAD + 8 + world_n + sizeof mid + n, K_PICTURE);
+    v[0] = (struct iovec){ head, sizeof head };
+    v[1] = (struct iovec){ wl, sizeof wl };
+    v[2] = (struct iovec){ (void *)world, world_n };
+    v[3] = (struct iovec){ mid, sizeof mid };
+    write_all(v, 4);
+    if (n > 0) {
+        struct iovec run = { (void *)px, n };
+
+        write_all(&run, 1);
+    }
 }
 
 /* One call's payload and the operands copied out of it, freed together once the entry has run. */
@@ -458,6 +499,8 @@ int engine_process_main(void)
             break;
         }
         case K_REQUEST_PARK: qjs_request_park(); answer_unit(); break;
+        case K_PAINT: answer_picture(); break;
+        case K_REQUEST_PAINT_EVERY_WORLD: qjs_request_paint_every_world(); answer_unit(); break;
         case K_ROUTE: {
             char *record = take_str(&c, "routed record"), *sender = take_str(&c, "sender origin");
             char due[24];

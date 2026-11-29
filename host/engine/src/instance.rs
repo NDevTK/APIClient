@@ -338,6 +338,14 @@ impl EngineInstance {
     }
 }
 
+impl EngineInstance {
+    /// A copy of the `n` bytes at guest address `p`, refused where they do not lie inside the instance's
+    /// memory: the address and the length are the untrusted instance's answers.
+    pub fn bytes_at(&self, p: u64, n: u64) -> Vec<u8> {
+        guest_range(self.memory.data(&self.store), p, n, "the bytes an export answered").to_vec()
+    }
+}
+
 pub fn to_guest_i64(v: u64) -> i64 {
     i64::try_from(v).expect("a guest address or length is below 2^63, the Memory64 index range")
 }

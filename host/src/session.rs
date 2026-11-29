@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 use fetch_metadata::{Mode, Origin};
 use url::Url;
 
+use apiclient_engine::protocol::{Grade, Picture};
 use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_net::{Header, NetProcess};
@@ -374,7 +375,16 @@ struct Instance {
     reporter: Reporter,
 }
 
+/// Where the person's world is shown: the window's sink for its pictures, and the instance holding the
+/// person's top-level document once one is seated.
+struct PageView {
+    show: Box<dyn FnMut(Picture)>,
+    root: Option<InstanceId>,
+}
+
 pub struct Session {
+    /// The window showing the person's world; None for a headless run.
+    view: Option<PageView>,
     pump: Pump,
     engine: EngineBinary,
     limits: Limits,
@@ -597,6 +607,7 @@ impl Session {
         store: RecordStore,
     ) -> Session {
         Session {
+            view: None,
             pump,
             engine,
             limits,
@@ -633,6 +644,16 @@ impl Session {
         );
     }
 
+    /// Shows the person's world in a window: each picture of the person's top-level document is handed to
+    /// `show`. Asked before the first document is seated.
+    pub fn show_pages(&mut self, show: Box<dyn FnMut(Picture)>) {
+        assert!(
+            self.instances.is_empty(),
+            "the window is attached before the person's document is seated"
+        );
+        self.view = Some(PageView { show, root: None });
+    }
+
     /// A new engine process of the session's engine; the system refusing to sandbox it ends the host.
     pub fn spawn(&self) -> EngineProcess {
         match &self.engine {
@@ -648,13 +669,21 @@ impl Session {
     /// The person's top-level traversable's document, seated in `process`: the registry's first agent cluster.
     pub fn add_root(
         &mut self,
-        process: EngineProcess,
+        mut process: EngineProcess,
         seated: Seated,
         oac: bool,
     ) -> Result<(), EngineFailure> {
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("the engine process ended while it was seated".to_owned())
         })?);
+        // The window shows the first root, the person's own top-level traversable; each world it mints then
+        // yields at its closing edge with that world standing, so its last frame is read before it goes.
+        if let Some(v) = &mut self.view
+            && v.root.is_none()
+        {
+            v.root = Some(id);
+            process.qjs_request_paint_every_world()?;
+        }
         let url = Url::parse(&seated.record.url)
             .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
         // HTML §7.3.1.2's create a fresh top-level traversable: a null opener, so a new browsing context group.
@@ -934,6 +963,21 @@ impl Session {
     /// delivery wakes it.
     fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
+        if let Some(v) = &mut self.view
+            && v.root == Some(at)
+        {
+            // The frame the standing world last painted, shown when it is a whole picture of a world no
+            // forced arm reached. Named residual. Not covered: the person's world is served by the solving
+            // instance, so a frame reaches the window when the scheduler next stands that world, and the
+            // world shown is whichever unforced member stands, not one named. Next diff builds the observed
+            // world named by the engine (the oldest observed-class member) and painted by name. How its
+            // absence would show: a page whose own run animates updating in the window only as often as the
+            // solving schedule happens to stand its flow.
+            let p = self.instances[i].process.qjs_paint()?;
+            if p.framed && p.complete && p.grade != Grade::Forced {
+                (v.show)(p);
+            }
+        }
         let me = &mut self.instances[i];
         // A real page's frontier rarely drains, so the surface is printed as it grows, every 750 ms: an output
         // cadence, which orders nothing the scheduler runs.

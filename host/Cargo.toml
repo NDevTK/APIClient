@@ -4,7 +4,7 @@
 # oracle driver (testing/native) links that component alone, and this package is the browser process that links
 # them all. Built `--locked` by engine/native_host.mjs.
 [workspace]
-members = ["check", "engine", "view", "zone", "net", "net_process", "sandbox", "modules/*"]
+members = ["check", "compositor", "engine", "view", "zone", "net", "net_process", "sandbox", "window", "modules/*"]
 resolver = "3"
 
 [workspace.package]
@@ -19,6 +19,8 @@ apiclient-zone = { path = "zone" }
 apiclient-view = { path = "view" }
 apiclient-net = { path = "net" }
 apiclient-sandbox = { path = "sandbox" }
+apiclient-compositor = { path = "compositor" }
+apiclient-window = { path = "window" }
 # Only the features the engine module needs: the Cranelift compiler, and gc with its default collector because
 # the exception-handling proposal (the engine's setjmp lowering) is gated on it. No WASI: an engine instance
 # reaches nothing but the host ABI the engine crate defines.
@@ -50,7 +52,9 @@ path = "src/main.rs"
 
 [dependencies]
 apiclient-check.workspace = true
+apiclient-compositor.workspace = true
 apiclient-engine.workspace = true
+apiclient-window.workspace = true
 apiclient-sandbox.workspace = true
 apiclient-net.workspace = true
 apiclient-zone.workspace = true

@@ -245,6 +245,18 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_request_park();
             Event::Unit
         }
+        Call::RequestPaintEveryWorld => {
+            inst.qjs_request_paint_every_world();
+            Event::Unit
+        }
+        // The engine's answer is held to the shape the zone refuses others by, as main.c's DCHECKs hold it.
+        Call::Paint => {
+            let p = inst.qjs_paint();
+            if let Err(m) = p.check() {
+                panic!("qjs_paint answered a picture the zone refuses: {}", m.0);
+            }
+            Event::Picture(p)
+        }
         Call::Teardown => {
             inst.qjs_teardown();
             send(&Event::Unit);

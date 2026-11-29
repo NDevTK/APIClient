@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use wasmtime::{Func, Instance, Store, Val};
 
 use super::instance::{EngineInstance, guest_address, spell, to_guest_i64};
+use super::protocol::{Grade, Picture};
 
 /// Every export the host calls, with its type.
 pub const EXPORTS: &[(&str, &str)] = &[
@@ -58,6 +59,15 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_set_spill_store", "()"),
     ("qjs_teardown", "()"),
     ("qjs_request_park", "()"),
+    ("qjs_paint", "i64()"),
+    ("qjs_paint_bytes", "i32()"),
+    ("qjs_paint_framed", "i32()"),
+    ("qjs_paint_complete", "i32()"),
+    ("qjs_paint_width", "i32()"),
+    ("qjs_paint_height", "i32()"),
+    ("qjs_paint_world", "i64()"),
+    ("qjs_paint_forced", "i64()"),
+    ("qjs_request_paint_every_world", "()"),
 ];
 
 pub struct ExportTable {
@@ -523,5 +533,58 @@ impl EngineInstance {
 
     pub fn qjs_teardown(&mut self) {
         self.call("qjs_teardown", &[], &mut []);
+    }
+
+    pub fn qjs_request_paint_every_world(&mut self) {
+        self.call("qjs_request_paint_every_world", &[], &mut []);
+    }
+
+    /// qjs_paint, then the registers it wrote, in main.c's order: the image is rendered first and each entry
+    /// beside it states a fact about that render. The run is copied out before any further call, which would
+    /// free it. The answer is the instance's, so its shape is refused by `Picture::check` in the zone.
+    pub fn qjs_paint(&mut self) -> Picture {
+        let mut r = [Val::I64(0)];
+        self.call("qjs_paint", &[], &mut r);
+        let px = guest_address(&r[0]);
+        let n = u64::from(self.u32_entry("qjs_paint_bytes"));
+        let framed = self.u32_entry("qjs_paint_framed") == 1;
+        let complete = self.u32_entry("qjs_paint_complete") == 1;
+        let width = self.u32_entry("qjs_paint_width");
+        let height = self.u32_entry("qjs_paint_height");
+        let rgba = if px == 0 {
+            assert!(n == 0, "qjs_paint answered no image and {n} bytes of one");
+            Vec::new()
+        } else {
+            self.bytes_at(px, n)
+        };
+        let world = self.string_entry("qjs_paint_world");
+        let grade = match self.string_entry("qjs_paint_forced").as_slice() {
+            b"baseline" => Grade::Baseline,
+            b"unforced" => Grade::Unforced,
+            b"forced" => Grade::Forced,
+            g => panic!(
+                "qjs_paint_forced answered {:?}, outside main.c's three words",
+                String::from_utf8_lossy(g)
+            ),
+        };
+        Picture {
+            world,
+            grade,
+            framed,
+            complete,
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    /// An entry answering an `int` or `unsigned` (an i32 on the wire), as the u32 its bits are.
+    fn u32_entry(&mut self, name: &str) -> u32 {
+        let mut r = [Val::I32(0)];
+        self.call(name, &[], &mut r);
+        match r[0] {
+            Val::I32(v) => v as u32,
+            ref other => panic!("`{name}` answered {other:?} where its checked type is i32"),
+        }
     }
 }

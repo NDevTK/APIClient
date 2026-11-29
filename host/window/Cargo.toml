@@ -1,0 +1,15 @@
+# The platform layer's windowing: one native window whose pixels the zone's compositor writes, and the
+# person's input to it. winit's backends (X11, Wayland, Win32, AppKit) and softbuffer's CPU presentation keep
+# every OS windowing call inside these two established crates, behind this crate's portable API.
+[package]
+name = "apiclient-window"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+winit = { version = "=0.30.12", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+
+[lints]
+workspace = true

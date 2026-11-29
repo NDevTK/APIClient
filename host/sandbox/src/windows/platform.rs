@@ -123,7 +123,7 @@ pub(crate) fn arm_stop_request() {
 }
 
 /// A console control event as the console delivers one: the handler, run on a thread of its own.
-pub(crate) fn raise_stop_for_test() {
+pub(crate) fn raise_stop() {
     std::thread::spawn(|| {
         // SAFETY: the handler of the documented signature, called as the console calls it.
         unsafe { on_stop(windows_sys::Win32::System::Console::CTRL_C_EVENT) };

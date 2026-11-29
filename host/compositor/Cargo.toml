@@ -1,0 +1,10 @@
+# The zone's compositor: it places checked RGBA frames that sandboxed processes painted into the window's
+# pixels. It decodes no format and lays nothing out; it is platform-free, so it carries no OS call.
+[package]
+name = "apiclient-compositor"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

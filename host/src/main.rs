@@ -21,6 +21,7 @@ mod pay;
 mod registry;
 mod requests;
 mod session;
+mod ui;
 
 use std::io::BufRead;
 use std::path::Path;
@@ -251,18 +252,65 @@ fn main() {
         sandbox_selftest();
     }
     apiclient_sandbox::platform::arm_stop_request();
-    if let Err(f) = host_main() {
-        // The engine failed and the zone did not: the failure is reported, and the run has no result.
-        apiclient_check::emit(&apiclient_check::record(
-            "@E",
-            "engine",
-            "EngineFailure",
-            file!(),
-            line!(),
-            &f.0,
-        ));
-        std::process::exit(1);
+    if std::env::args().any(|a| a == "--window") {
+        window_main();
     }
+    if let Err(f) = host_main(None) {
+        engine_failed(&f);
+    }
+}
+
+/// The engine failed and the zone did not: the failure is reported, and the run has no result.
+fn engine_failed(f: &EngineFailure) -> ! {
+    apiclient_check::emit(&apiclient_check::record(
+        "@E",
+        "engine",
+        "EngineFailure",
+        file!(),
+        line!(),
+        &f.0,
+    ));
+    std::process::exit(1);
+}
+
+/// `--window`: the session shown in the host's window. The window's event loop keeps this thread, as macOS
+/// requires of its first thread; the session runs on the zone's thread, handing each frame of the person's
+/// world to the UI (ui.rs). The host ends when the person has closed the window and the session has
+/// printed its result.
+fn window_main() -> ! {
+    let (to_ui, pages) = std::sync::mpsc::channel();
+    let mut zone = None;
+    apiclient_window::run(
+        apiclient_window::Spec {
+            title: "APIClient".to_owned(),
+            width: ui::PAGE_WIDTH,
+            height: ui::PAGE_HEIGHT,
+        },
+        |waker| {
+            let show = move |p: apiclient_engine::protocol::Picture| {
+                let f = apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
+                    .expect("a picture the protocol admitted is a frame");
+                if to_ui.send(f).is_ok() {
+                    waker.wake();
+                }
+            };
+            zone = Some(
+                std::thread::Builder::new()
+                    .name("zone".to_owned())
+                    .spawn(move || host_main(Some(Box::new(show))))
+                    .expect("the OS refused the zone's thread"),
+            );
+            ui::Ui::new(pages)
+        },
+    );
+    let ended = zone
+        .expect("the window's loop made the zone's thread")
+        .join()
+        .expect("a panic in the zone's thread is fatal before it unwinds");
+    if let Err(f) = ended {
+        engine_failed(&f);
+    }
+    std::process::exit(0);
 }
 
 /// `apiclient-host --sandbox-selftest`: this binary's own engine role started, sealed and ended under its
@@ -307,9 +355,9 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-fn host_main() -> Result<(), EngineFailure> {
+fn host_main(show: Option<Box<dyn FnMut(apiclient_engine::protocol::Picture)>>) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--spill-share <bytes>] (--seed <url> | < document-record) | --sandbox-selftest";
+    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--spill-share <bytes>] [--window] (--seed <url> | < document-record) | --sandbox-selftest";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
@@ -359,6 +407,9 @@ fn host_main() -> Result<(), EngineFailure> {
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
     let store = apiclient_zone::record_store::RecordStore::new();
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
+    if let Some(show) = show {
+        session.show_pages(show);
+    }
     match seeded {
         Some(url) => session.navigate_seed(&url),
         None => {

@@ -108,7 +108,7 @@ pub(crate) fn arm_stop_request() {
 }
 
 /// SIGTERM to this process, as a person's `kill` sends it.
-pub(crate) fn raise_stop_for_test() {
+pub(crate) fn raise_stop() {
     // SAFETY: integer arguments only.
     let rc = unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
     assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());

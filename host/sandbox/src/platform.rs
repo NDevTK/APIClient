@@ -44,9 +44,10 @@ pub fn arm_stop_request() {
 }
 
 /// Delivers the person's stop request to this process as the OS does (SIGTERM on Linux and macOS, a console
-/// control event on its own thread on Windows), for a probe of what `arm_stop_request` arms.
-pub fn raise_stop_for_test() {
-    backend::platform::raise_stop_for_test();
+/// control event on its own thread on Windows): the host window's close is one, and so is a probe of what
+/// `arm_stop_request` arms.
+pub fn raise_stop() {
+    backend::platform::raise_stop();
 }
 
 /// Whether the person asked the host to stop since `arm_stop_request`.

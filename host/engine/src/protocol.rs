@@ -1,4 +1,4 @@
-//! The engine process protocol, version 9: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 10: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -143,6 +143,12 @@ pub enum Call {
         facts: Vec<Vec<u8>>,
         arrival: Vec<u8>,
     },
+    /// qjs_paint and the registers beside it: the frame the standing world last painted, answered by
+    /// `Picture`.
+    Paint,
+    /// qjs_request_paint_every_world: from the next step on, the engine yields at each world's closing edge
+    /// with that world standing.
+    RequestPaintEveryWorld,
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -155,6 +161,7 @@ pub enum AnswerType {
     I32,
     Bytes,
     Unit,
+    Picture,
 }
 
 impl Call {
@@ -168,6 +175,7 @@ impl Call {
             | Call::HostDecline { .. }
             | Call::HostAnswerRemote { .. }
             | Call::Join { .. } => AnswerType::I32,
+            Call::Paint => AnswerType::Picture,
             Call::Pending
             | Call::HostRequests
             | Call::HostNotices
@@ -191,6 +199,7 @@ impl Call {
             | Call::WorldGone(_)
             | Call::Perform { .. }
             | Call::HostAnswersExhausted(_)
+            | Call::RequestPaintEveryWorld
             | Call::RequestPark => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
@@ -222,6 +231,67 @@ pub enum Event {
         key: u64,
         len: u64,
     },
+    /// The answer to `Call::Paint`.
+    Picture(Picture),
+}
+
+/// What the path that laid a picture's ink stands on (main.c's qjs_paint_forced): the document as no flow
+/// wrote it, a path whose arms agreed with their examples, or one that took an arm its example contradicts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grade {
+    Baseline,
+    Unforced,
+    Forced,
+}
+
+/// An image of an engine instance's document (main.c's qjs_paint and its registers): core/graphics's
+/// non-premultiplied RGBA8, row-major. `decode` refuses one whose shape is not a picture's, so a held
+/// `Picture` satisfies `Picture::check`: `rgba` is `4 * width * height` bytes, a world no rendering
+/// opportunity painted (`framed` false) is zero by zero, and a `complete` walk laid a non-empty region.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    /// The timeline the ink is of: solver/world.h's `doc:session:serial`, or `baseline`.
+    pub world: Vec<u8>,
+    pub grade: Grade,
+    pub framed: bool,
+    /// False for a painter that stopped: a partial picture, never presented as the page.
+    pub complete: bool,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Picture {
+    /// The shape rules `decode` holds every picture to, which the C side asserts before it sends.
+    pub fn check(&self) -> Result<(), Malformed> {
+        let area = u64::from(self.width) * u64::from(self.height);
+        let bad = |why: String| Err(Malformed(why));
+        if area.checked_mul(4) != Some(self.rgba.len() as u64) {
+            return bad(format!(
+                "a {}x{} picture carrying {} bytes",
+                self.width,
+                self.height,
+                self.rgba.len()
+            ));
+        }
+        if !self.framed && area != 0 {
+            return bad(format!(
+                "a {}x{} picture of a world no frame was painted in",
+                self.width, self.height
+            ));
+        }
+        if self.complete && area == 0 {
+            return bad("a complete walk that laid no region".to_owned());
+        }
+        if self.world.is_empty() || (self.grade == Grade::Baseline) != (self.world == b"baseline") {
+            return bad(format!(
+                "a picture of world {:?} graded {:?}",
+                String::from_utf8_lossy(&self.world),
+                self.grade
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Event {
@@ -235,6 +305,7 @@ impl Event {
             | Event::SpillWrite(_)
             | Event::SpillRead { .. }
             | Event::SpillDrop { .. } => None,
+            Event::Picture(_) => Some(AnswerType::Picture),
         }
     }
 }
@@ -272,6 +343,8 @@ const PERFORM: u8 = 30;
 const HOST_ANSWER_REMOTE: u8 = 31;
 const HOST_ANSWERS_EXHAUSTED: u8 = 32;
 const JOIN: u8 = 33;
+const PAINT: u8 = 34;
+const REQUEST_PAINT_EVERY_WORLD: u8 = 35;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -280,6 +353,7 @@ const OUTPUT: u8 = 0x85;
 const SPILL_WRITE: u8 = 0x86;
 const SPILL_READ: u8 = 0x87;
 const SPILL_DROP: u8 = 0x88;
+const PICTURE: u8 = 0x89;
 
 struct Writer(Vec<u8>);
 
@@ -489,6 +563,8 @@ impl Call {
             Call::ParkNext => bare(PARK_NEXT),
             Call::Teardown => bare(TEARDOWN),
             Call::RequestPark => bare(REQUEST_PARK),
+            Call::Paint => bare(PAINT),
+            Call::RequestPaintEveryWorld => bare(REQUEST_PAINT_EVERY_WORLD),
             Call::SetAttackerSite(b) => one(SET_ATTACKER_SITE, b),
             Call::SetBinaryDigest(b) => one(SET_BINARY_DIGEST, b),
             Call::ReceiveCookies(b) => one(RECEIVE_COOKIES, b),
@@ -694,6 +770,8 @@ impl Call {
             PARK_NEXT => Call::ParkNext,
             TEARDOWN => Call::Teardown,
             REQUEST_PARK => Call::RequestPark,
+            PAINT => Call::Paint,
+            REQUEST_PAINT_EVERY_WORLD => Call::RequestPaintEveryWorld,
             SET_ATTACKER_SITE => Call::SetAttackerSite(r.bytes()?),
             SET_BINARY_DIGEST => Call::SetBinaryDigest(r.bytes()?),
             RECEIVE_COOKIES => Call::ReceiveCookies(r.bytes()?),
@@ -826,6 +904,21 @@ impl Event {
                 w.u64(*len);
                 w.frame()
             }
+            Event::Picture(p) => {
+                let mut w = Writer::new(PICTURE);
+                w.bytes(&p.world);
+                w.u8(match p.grade {
+                    Grade::Baseline => 0,
+                    Grade::Unforced => 1,
+                    Grade::Forced => 2,
+                });
+                w.u8(u8::from(p.framed));
+                w.u8(u8::from(p.complete));
+                w.u64(u64::from(p.width));
+                w.u64(u64::from(p.height));
+                w.bytes(&p.rgba);
+                w.frame()
+            }
         }
     }
 
@@ -858,6 +951,39 @@ impl Event {
                 key: r.u64()?,
                 len: r.u64()?,
             },
+            PICTURE => {
+                let world = r.bytes()?;
+                let grade = match r.u8()? {
+                    0 => Grade::Baseline,
+                    1 => Grade::Unforced,
+                    2 => Grade::Forced,
+                    g => return Err(Malformed(format!("a picture graded {g}"))),
+                };
+                let flag = |r: &mut Reader<'_>, what: &str| match r.u8()? {
+                    0 => Ok(false),
+                    1 => Ok(true),
+                    b => Err(Malformed(format!("a picture's {what} flag of {b}"))),
+                };
+                let framed = flag(&mut r, "framed")?;
+                let complete = flag(&mut r, "complete")?;
+                let side = |r: &mut Reader<'_>| {
+                    let v = r.u64()?;
+                    u32::try_from(v).map_err(|_| Malformed(format!("a picture side of {v}")))
+                };
+                let width = side(&mut r)?;
+                let height = side(&mut r)?;
+                let p = Picture {
+                    world,
+                    grade,
+                    framed,
+                    complete,
+                    width,
+                    height,
+                    rgba: r.bytes()?,
+                };
+                p.check()?;
+                Event::Picture(p)
+            }
             k => return Err(Malformed(format!("an event of kind {k:#x}"))),
         };
         r.end()?;
@@ -988,6 +1114,8 @@ mod tests {
                 facts: (0..INIT_FACTS).map(|i| vec![b'j'; i]).collect(),
                 arrival: b"derived,undriven,unpinned".to_vec(),
             },
+            Call::Paint,
+            Call::RequestPaintEveryWorld,
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));
@@ -1008,10 +1136,84 @@ mod tests {
                 len: 2,
             },
             Event::SpillDrop { key: 3, len: 4 },
+            Event::Picture(picture()),
+            Event::Picture(Picture {
+                world: b"baseline".to_vec(),
+                grade: Grade::Baseline,
+                framed: false,
+                complete: false,
+                width: 0,
+                height: 0,
+                rgba: vec![],
+            }),
         ];
         for e in events {
             assert_eq!(Event::decode(&payload(&e.encode())), Ok(e));
         }
+    }
+
+    /// A 2x1 picture of a forked world.
+    fn picture() -> Picture {
+        Picture {
+            world: b"d1:1:2".to_vec(),
+            grade: Grade::Forced,
+            framed: true,
+            complete: true,
+            width: 2,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 0, 0, 255, 128],
+        }
+    }
+
+    /// Each shape rule `Picture::check` states refuses the picture that breaks it, on the wire.
+    #[test]
+    fn misshapen_pictures_are_refused() {
+        let refused = |p: Picture| {
+            let frame = Event::Picture(p).encode();
+            assert!(Event::decode(&payload(&frame)).is_err());
+        };
+        refused(Picture {
+            rgba: vec![0; 7],
+            ..picture()
+        });
+        refused(Picture {
+            width: 3,
+            ..picture()
+        });
+        refused(Picture {
+            framed: false,
+            complete: false,
+            ..picture()
+        });
+        refused(Picture {
+            width: 0,
+            height: 0,
+            rgba: vec![],
+            ..picture()
+        });
+        refused(Picture {
+            world: b"baseline".to_vec(),
+            ..picture()
+        });
+        refused(Picture {
+            grade: Grade::Baseline,
+            ..picture()
+        });
+        refused(Picture {
+            world: vec![],
+            ..picture()
+        });
+        // A side past u32 and a grade or flag outside its closed set, which no `Picture` can hold.
+        let good = payload(&Event::Picture(picture()).encode());
+        let at = 7 + 8 + 6;
+        for (i, b) in [(at, 3u8), (at + 1, 2), (at + 2, 2)] {
+            let mut bad = good.clone();
+            bad[i] = b;
+            assert!(Event::decode(&bad).is_err(), "byte {i} = {b} decoded");
+        }
+        let mut wide = good.clone();
+        wide[at + 3 + 4] = 1;
+        assert!(Event::decode(&wide).is_err());
     }
 
     /// A streamed disk tier write is the event's own encoding, and a streamed read's head states what

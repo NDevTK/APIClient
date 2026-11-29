@@ -17,7 +17,7 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::SWITCH;
-use super::protocol::{AnswerType, Call, Event, IDENTITY, frames_from_engine};
+use super::protocol::{AnswerType, Call, Event, IDENTITY, Picture, frames_from_engine};
 use super::spill_store::SpillStore;
 
 /// Test inputs bounding one instance below what the zone computes, so pressure can be observed on a machine
@@ -583,6 +583,18 @@ impl EngineProcess {
 
     pub fn qjs_emit_partial(&mut self, whole: bool) -> Result<(), EngineFailure> {
         self.unit_call(Call::EmitPartial(whole))
+    }
+
+    pub fn qjs_request_paint_every_world(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::RequestPaintEveryWorld)
+    }
+
+    /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.
+    pub fn qjs_paint(&mut self) -> Result<Picture, EngineFailure> {
+        match self.call(Call::Paint)? {
+            Event::Picture(p) => Ok(p),
+            e => unreachable!("call checked the answer's type, and {e:?} is not Picture"),
+        }
     }
 
     pub fn qjs_request_park(&mut self) -> Result<(), EngineFailure> {
