@@ -474,7 +474,7 @@ static void bp_content_box_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
  * the content box for a bitmap whose ratio is not that box's.
  * RETIREMENT: this record goes when the rectangle below is §4.3's concrete object size rather than the
  * content box. */
-static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap)
+static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, ImageOrientation orientation)
 {
     DisplayMark m;
     CssPx x, y;
@@ -491,13 +491,14 @@ static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap)
        would carry a promise about a bitmap that had not arrived, and `display_list_append` asserts against
        exactly that. */
     m.image.bitmap = bitmap;
+    m.image.orientation = orientation;
     display_list_append(st->out, &m);
 }
 
-static void bp_composite_content_box(BpState *st, lxb_dom_element_t *el,
-                                     const uint8_t *rgba, uint32_t w, uint32_t h)
+static void bp_composite_content_box(BpState *st, lxb_dom_element_t *el, const uint8_t *rgba, uint32_t w,
+                                     uint32_t h, ImageOrientation orientation)
 {
-    bp_image_mark(st, el, display_list_add_bitmap(st->out, rgba, w, h, (size_t)w * (size_t)h * 4));
+    bp_image_mark(st, el, display_list_add_bitmap(st->out, rgba, w, h, (size_t)w * (size_t)h * 4), orientation);
 }
 
 /* The image data of `el`, an `img` or an Image Button: core/image/bitmap_image.h's record (owned), or JS_UNDEFINED
@@ -521,7 +522,7 @@ static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
         return;
     }
     if (bitmap_image_frame(st->ctx, img, &rgba, &w, &h)) {
-        if (rgba != NULL) bp_composite_content_box(st, el, rgba, w, h);
+        if (rgba != NULL) bp_composite_content_box(st, el, rgba, w, h, bitmap_image_orientation(st->ctx, img));
         else bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
     } else {
         bitmap_image_size(st->ctx, img, &w, &h);
@@ -535,7 +536,7 @@ static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
         }
         st->pending[st->npending].bitmap = display_list_reserve_bitmap(st->out, w, h);
         st->pending[st->npending].el = el;
-        bp_image_mark(st, el, st->pending[st->npending++].bitmap);
+        bp_image_mark(st, el, st->pending[st->npending++].bitmap, bitmap_image_orientation(st->ctx, img));
     }
     JS_FreeValue(st->ctx, img);
 }
@@ -587,7 +588,7 @@ static bool bp_replaced_canvas(BpState *st, lxb_dom_element_t *el)
        reason and is reserved for the three tags this agent cannot composite at all. */
     if (JS_IsNull(wrapper)) { bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT); return true; }
     if (canvas_bitmap_get(st->ctx, wrapper, &bm) && bm.rgba != NULL)
-        bp_composite_content_box(st, el, bm.rgba, bm.width, bm.height);
+        bp_composite_content_box(st, el, bm.rgba, bm.width, bm.height, IMAGE_ORIENTATION_TOP_LEFT);
     else
         bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
     JS_FreeValue(st->ctx, wrapper);

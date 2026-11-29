@@ -1,9 +1,11 @@
 /* An image request's image data and its decoded first frame, Blink's BitmapImage over core/image/image_decoder.h.
  * The record is a JS object the request's own record holds, so its bytes, its decode's progress and its frame fork
  * and park with the flow, and a frame is decoded once per flow and read by every later paint. Its members:
- * `bytes` (the encoded ArrayBuffer), `width` and `height` (the natural size its header gave), `revealed` (the
+ * `bytes` (the encoded ArrayBuffer), `width` and `height` (the encoded size its header gave, which the frame has),
+ * `orientation` (the EXIF orientation the frame is drawn with, core/image/image_orientation.h), `revealed` (the
  * bytes the decode has revealed, the decode's path coordinate) and, once the decode has ended, `pixels` (the
- * frame as non-premultiplied RGBA8, top row first, or null when the decoder produced none).
+ * frame as non-premultiplied RGBA8 in its encoded orientation, top row first, or null when the decoder produced
+ * none).
  * The decoder is a re-derivable cache over `bytes` and `revealed` (image_decoder_at), held by whoever steps it
  * and never copied: one whose coordinate is not the record's (after a fork, a park or a shed) is rebuilt by
  * revealing the paid bytes again in a residency span, so the decode charges each byte once on the flow's path. */
@@ -17,12 +19,15 @@
 #include "core/image/image_decoder.h"
 #include "quickjs.h"
 
-/* A new record over a copy of `bytes[0 .. n)`, whose header decoded to `w` by `h` (both nonzero, asserted), with
+/* A new record over a copy of `bytes[0 .. n)`, whose header decoded to `hdr` (a nonzero size, asserted), with
    nothing revealed. Owned. */
-JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, uint32_t w, uint32_t h);
+JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, const ImageHeader *hdr);
 
-/* The natural size the record was made with. */
+/* The encoded size the record was made with, which its frame has. */
 void bitmap_image_size(JSContext *ctx, JSValueConst img, uint32_t *w, uint32_t *h);
+
+/* The orientation the record's frame is drawn with. */
+ImageOrientation bitmap_image_orientation(JSContext *ctx, JSValueConst img);
 
 /* One rest unit of `img`'s decode on the caller's cache `*cache` (NULL, or one an earlier call left), which this
    makes or rebuilds when it is not at the record's coordinate. Writes the new coordinate, and at the decode's

@@ -470,6 +470,9 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "index a mark must carry, so a mark built with one this list has not issued was not built from "
             "that answer",
             mark->image.bitmap, dl->img_n);
+    DCHECKF(mark->kind != DISPLAY_MARK_IMAGE || image_orientation_is_valid((int)mark->image.orientation),
+            "an image mark carries orientation %d; box_paint.c copies the image record's, one of EXIF's eight",
+            (int)mark->image.orientation);
     if (dl->n == dl->cap) {
         size_t cap = dl->cap ? dl->cap * 2 : 8;
         DisplayMark *v = lexbor_realloc(dl->v, cap * sizeof *v);

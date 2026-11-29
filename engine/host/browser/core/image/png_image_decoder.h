@@ -7,7 +7,8 @@
  * since the last, so a row is written as its data arrives; a malformed datastream is libpng's error, which ends
  * the decode as CORRUPT with the rows written so far. */
 /* The colour chunks (cICP, iCCP, sRGB, gAMA, cHRM) are read as Chromium's png crate keeps them and give the
- * image's colour profile as Skia's PNG codec builds it (core/image/color_profile.h). */
+ * image's colour profile as Skia's PNG codec builds it (core/image/color_profile.h); its eXIf gives the EXIF
+ * metadata Skia reads the orientation from. */
 /* Named residual. Not covered: an APNG's frames after the first (acTL, fcTL, fdAT), which libpng 1.6 skips as
  * unknown chunks, and a 16-bit image whose profile has no exact SkColorSpace, which Skia converts from its 16-bit
  * samples where this reader strips them to 8 first. Next diff builds: an APNG reader over the same chunks, then
@@ -21,6 +22,7 @@
 #include <stdint.h>
 
 #include "core/image/color_profile.h"
+#include "core/image/exif_metadata.h"
 #include "core/image/image_decoder.h"
 
 typedef struct PngImageReader PngImageReader;
@@ -34,6 +36,8 @@ ImageDecodeStatus png_image_reader_decode(PngImageReader *r, size_t revealed);
 /* The image's colour profile once its first IDAT was reached, handed to the caller; NULL before, when it has none
    Skia would take, or once taken. */
 ColorProfile *png_image_reader_take_profile(PngImageReader *r);
+/* The first eXIf chunk's EXIF metadata once the first IDAT was reached, owned by the reader; NULL before. */
+const ExifMetadata *png_image_reader_exif(const PngImageReader *r);
 /* The image's size once its IHDR was read and taken; false before. */
 bool png_image_reader_size(const PngImageReader *r, uint32_t *w, uint32_t *h);
 /* The frame once the decode has ended and its frame was begun, width*height*4 bytes in `*n`, handed to the caller:

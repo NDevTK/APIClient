@@ -24,16 +24,19 @@ static void bi_free_pixels(JSRuntime *rt, void *opaque, void *ptr)
     free(ptr);
 }
 
-JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, uint32_t w, uint32_t h)
+JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, const ImageHeader *hdr)
 {
     JSValue img = idl_slots_new(ctx);
 
-    DCHECK(bytes != NULL && n > 0 && w > 0 && h > 0, "a bitmap image was made without the bytes and size its header "
-                                                     "decoded to");
+    DCHECK(bytes != NULL && n > 0 && hdr != NULL && hdr->width > 0 && hdr->height > 0,
+           "a bitmap image was made without the bytes and size its header decoded to");
+    DCHECKF(image_orientation_is_valid((int)hdr->orientation), "a bitmap image's header holds orientation %d, which "
+            "the decoder answers only from EXIF's eight", (int)hdr->orientation);
     CHECK(!JS_IsException(img), "bitmap image: OOM making its record");
     CHECK(idl_slots_put(ctx, img, "bytes", JS_NewArrayBufferCopy(ctx, bytes, n)) >= 0 &&
-              idl_slots_put(ctx, img, "width", JS_NewFloat64(ctx, w)) >= 0 &&
-              idl_slots_put(ctx, img, "height", JS_NewFloat64(ctx, h)) >= 0 &&
+              idl_slots_put(ctx, img, "width", JS_NewFloat64(ctx, hdr->width)) >= 0 &&
+              idl_slots_put(ctx, img, "height", JS_NewFloat64(ctx, hdr->height)) >= 0 &&
+              idl_slots_put(ctx, img, "orientation", JS_NewFloat64(ctx, (double)hdr->orientation)) >= 0 &&
               idl_slots_put(ctx, img, "revealed", JS_NewFloat64(ctx, 0.0)) >= 0,
           "bitmap image: OOM filling its record");
     return img;
@@ -44,6 +47,17 @@ void bitmap_image_size(JSContext *ctx, JSValueConst img, uint32_t *w, uint32_t *
     DCHECK(JS_IsObject(img) && w != NULL && h != NULL, "a bitmap image's size was asked of no record");
     *w = (uint32_t)bi_num(ctx, img, "width");
     *h = (uint32_t)bi_num(ctx, img, "height");
+}
+
+ImageOrientation bitmap_image_orientation(JSContext *ctx, JSValueConst img)
+{
+    int o;
+
+    DCHECK(JS_IsObject(img), "a bitmap image's orientation was asked of no record");
+    o = (int)bi_num(ctx, img, "orientation");
+    DCHECKF(image_orientation_is_valid(o), "a bitmap image record holds orientation %d; bitmap_image_new writes the "
+            "header's", o);
+    return (ImageOrientation)o;
 }
 
 bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img, ImageDecoder **cache)
@@ -78,8 +92,12 @@ bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img, ImageDecoder **c
     if (rgba != NULL) {
         bitmap_image_size(ctx, img, &w, &h);
         CHECK(image_decoder_size(d, &fw, &fh), "image decoder: a frame was begun with no size read");
-        DCHECKF(fw == w && fh == h && len == (size_t)w * h * 4, "an image's header decoded to %ux%u and its frame "
-                "to %ux%u in %zu bytes; both are one decoder's answer over the same bytes", w, h, fw, fh, len);
+        DCHECKF(fw == w && fh == h && len == (size_t)w * h * 4, "an image's header decoded to the encoded size "
+                "%ux%u and its frame to %ux%u in %zu bytes; both are one decoder's answer over the same bytes", w, h,
+                fw, fh, len);
+        DCHECKF(image_decoder_orientation(d) == bitmap_image_orientation(ctx, img), "an image's header decoded to "
+                "orientation %d and its frame decode to %d over the same bytes", (int)bitmap_image_orientation(ctx, img),
+                (int)image_decoder_orientation(d));
         px = JS_NewArrayBuffer(ctx, rgba, len, bi_free_pixels, NULL, false);
         CHECK(!JS_IsException(px), "bitmap image: OOM holding a decoded frame");
     } else {

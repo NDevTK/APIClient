@@ -10,6 +10,7 @@
 
 #include "check.h"
 #include "core/image/color_profile.h"
+#include "core/image/exif_metadata.h"
 
 /* JPEGImageReader's jstate, with the buffered-image loop's three resumable library calls named apart so a repeat
    after an early suspension re-enters the call that suspended. */
@@ -49,6 +50,7 @@ struct JpegImageReader {
     size_t rgba_len;
     bool frame_begun;
     ColorProfile *profile;      /* owned until taken, read with the header */
+    ExifMetadata exif;          /* read with the header; no field set when the image has no Exif segment */
     char message[JMSG_LENGTH_MAX + 8];
 };
 
@@ -319,8 +321,23 @@ static ColorProfile *jr_profile(JpegImageReader *r)
     return NULL;
 }
 
+/* SkJpegMetadataDecoderImpl::getExifMetadata: the first saved APP1 whose data begins "Exif\0" and holds more than
+   that signature and its one padding byte, past those six bytes. Skia parses nothing when there is none. */
+static void jr_exif(JpegImageReader *r)
+{
+    static const uint8_t sig[] = { 'E', 'x', 'i', 'f', '\0' };
+
+    for (jpeg_saved_marker_ptr m = r->info.marker_list; m != NULL; m = m->next) {
+        if (m->marker != JPEG_APP0 + 1 || m->data_length <= sizeof sig + 1 ||
+            memcmp(m->data, sig, sizeof sig) != 0)
+            continue;
+        exif_metadata_parse(m->data + sizeof sig + 1, m->data_length - sizeof sig - 1, &r->exif);
+        return;
+    }
+}
+
 /* jpeg_read_header's continuation in JPEGImageReader::Decode: the output colour space, Blink's SetSize, the
-   unscaled output size, the colour profile and buffered-image mode. */
+   unscaled output size, the EXIF metadata ApplyExifMetadata reads, the colour profile and buffered-image mode. */
 static ImageDecodeStatus jr_header_read(JpegImageReader *r)
 {
     struct jpeg_decompress_struct *info = &r->info;
@@ -349,6 +366,7 @@ static ImageDecodeStatus jr_header_read(JpegImageReader *r)
             "an unscaled JPEG decode outputs %ux%u for its %ux%u image", info->output_width, info->output_height,
             info->image_width, info->image_height);
     r->have_size = true;
+    jr_exif(r);
     r->profile = jr_profile(r);
     /* A sequential image needs no coefficient buffer; a multi-scan one shows its scans as they arrive. */
     info->buffered_image = jpeg_has_multiple_scans(info);
@@ -474,6 +492,12 @@ bool jpeg_image_reader_size(const JpegImageReader *r, uint32_t *w, uint32_t *h)
     *w = r->info.image_width;
     *h = r->info.image_height;
     return true;
+}
+
+const ExifMetadata *jpeg_image_reader_exif(const JpegImageReader *r)
+{
+    DCHECK(r != NULL, "a JPEG's EXIF was asked of nothing");
+    return r->have_size ? &r->exif : NULL;
 }
 
 ColorProfile *jpeg_image_reader_take_profile(JpegImageReader *r)

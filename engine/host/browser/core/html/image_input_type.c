@@ -135,24 +135,29 @@ static char *ii_url(const lxb_dom_document_t *doc, const char *src, size_t n)
     return abs;
 }
 
-/* processResponseEndOfBody's two arms, for the fetch `gen` names, once the reply's header has decoded to the
-   natural size `nat_w` by `nat_h` (`have_dims`) or not: "If the download was successful and the image is
+/* processResponseEndOfBody's two arms, for the fetch `gen` names, once the reply's header has decoded to `hdr`
+   (NULL when it did not): "If the download was successful and the image is
    available, queue an element task on the user interaction task source given the input element to fire an
    event named load"; otherwise the same with `error`. Every fetch's steps run, so a fetch a later trigger
    superseded still fires; only the latest one writes the element's image. */
 static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint8_t *bytes, size_t blen,
-                      bool have_dims, uint32_t nat_w, uint32_t nat_h)
+                      const ImageHeader *hdr)
 {
     JSValue st = ii_record_get(ctx, wrap);
+    bool have_dims = hdr != NULL;
+    uint32_t nat_w, nat_h;
 
     DCHECK(JS_IsObject(st), "an Image Button's fetch settled on an element with no record — the trigger that "
                             "issued it created one");
     if (ii_int(ctx, st, "gen") == gen) {
         ii_set_image(ctx, st, have_dims ? IMAGE_INPUT_AVAILABLE : IMAGE_INPUT_UNAVAILABLE);
         if (have_dims) {
+            /* The density-corrected size, drawn in the EXIF orientation, as Blink's LayoutImage sizes the image
+               (ImageResourceContent::IntrinsicSize). */
+            image_header_size_with_config(hdr, true, true, &nat_w, &nat_h);
             JS_SetPropertyStr(ctx, st, "naturalWidth", JS_NewFloat64(ctx, nat_w));
             JS_SetPropertyStr(ctx, st, "naturalHeight", JS_NewFloat64(ctx, nat_h));
-            JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, nat_w, nat_h));
+            JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, hdr));
         }
     }
     JS_FreeValue(ctx, st);
@@ -200,7 +205,7 @@ static int ii_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     const uint8_t *bytes;
     size_t blen = 0;
     int32_t gen = 0;
-    uint32_t nat_w = 0, nat_h = 0;
+    ImageHeader hdr;
     ImageHeaderAnswer answer;
 
     (void)cb_result; (void)out_cb; (void)out_argc;
@@ -216,10 +221,10 @@ static int ii_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
         s->body = fetch_reply_body(ctx, reply);
     }
     bytes = fetch_body_bytes(ctx, s->body, &blen);
-    answer = image_decoder_header_step(&s->decoder, bytes, blen, &s->revealed, &nat_w, &nat_h);
+    answer = image_decoder_header_step(&s->decoder, bytes, blen, &s->revealed, &hdr);
     if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
     JS_ToInt32(ctx, &gen, JS_StepClosureData(&s->hdr, 1));
-    ii_settle(ctx, JS_StepClosureData(&s->hdr, 0), gen, bytes, blen, answer == IMAGE_HEADER_SIZED, nat_w, nat_h);
+    ii_settle(ctx, JS_StepClosureData(&s->hdr, 0), gen, bytes, blen, answer == IMAGE_HEADER_SIZED ? &hdr : NULL);
     return JS_STEP_DONE;
 }
 
@@ -264,7 +269,7 @@ static JSValue ii_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValue
         int32_t gen = 0;
 
         JS_ToInt32(ctx, &gen, func_data[2]);
-        ii_settle(ctx, func_data[0], gen, NULL, 0, false, 0, 0);   /* a network error: "fails without a response" */
+        ii_settle(ctx, func_data[0], gen, NULL, 0, NULL);   /* a network error: "fails without a response" */
     } else {
         JSValueConst data[2] = { func_data[0], func_data[2] };
         JSValue deliver;

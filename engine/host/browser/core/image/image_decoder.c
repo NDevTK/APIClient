@@ -1,6 +1,9 @@
 /* The image decoder over Wuffs, libwebp, libjpeg-turbo and libpng. See image_decoder.h. */
 #include "core/image/image_decoder.h"
 
+#include <float.h>
+#include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,6 +13,7 @@
 
 #include "check.h"
 #include "core/image/color_profile.h"
+#include "core/image/exif_metadata.h"
 #include "core/image/jpeg_image_decoder.h"
 #include "core/image/png_image_decoder.h"
 #include "core/mime/mime_sniff.h"      /* mime_sniff_image_pattern: MIME Sniffing §6.1 */
@@ -53,6 +57,9 @@ struct ImageDecoder {
     size_t converted;            /* bytes of `rgba` PHASE_COLOR has converted */
     ImageDecodeStatus ended;     /* the answer that ended the decode; meaningful in PHASE_ENDED */
     bool have_size;
+    ImageOrientation orientation;   /* ApplyExifMetadata's, once the size is known */
+    bool has_density;            /* `density_w` by `density_h` are the preferred density-corrected dimensions */
+    uint32_t density_w, density_h;
     bool frame_begun;            /* `rgba` was allocated and handed to the decoder */
     wuffs_base__image_config config;
     wuffs_base__pixel_buffer pixels;
@@ -136,7 +143,64 @@ ImageDecoder *image_decoder_new(const uint8_t *bytes, size_t n, ImageDecodeGoal 
     d->src = wuffs_base__ptr_u8__reader((uint8_t *)(uintptr_t)bytes, n, false);
     d->src.meta.wi = 0;
     d->phase = PHASE_CONFIG;
+    d->orientation = IMAGE_ORIENTATION_TOP_LEFT;
     return d;
+}
+
+/* gfx::SizeF's clamp: a side at or below 8 float epsilons is 0. */
+static float idec_sizef_side(float f)
+{
+    return f > 8.0f * FLT_EPSILON ? f : 0.0f;
+}
+
+/* gfx::ToRoundedInt, base::ClampRound<int>: half away from zero, saturated. */
+static int64_t idec_clamp_round(float f)
+{
+    float r = roundf(f);
+
+    if (!(r == r)) return 0;
+    if (r >= 2147483648.0f) return INT_MAX;
+    if (r <= -2147483648.0f) return INT_MIN;
+    return (int64_t)r;
+}
+
+/* Blink's ExtractDensityCorrectedSize over the encoded `pw` by `ph`: an inch ResolutionUnit, both resolutions and
+   both pixel dimensions present and nonzero as gfx's sizes keep them, and the size the resolutions give at 72 dpi
+   rounding to the pixel dimensions. Where HTML §4.8.4.3.6 asks that size to equal them exactly, Chrome 155
+   rounds (measured: 24x16 at 139.35 dpi with dimensions 12x8 loads at 12x8, image_decoder.c's own vectors). */
+static bool idec_density_corrected(const ExifMetadata *m, uint32_t pw, uint32_t ph, uint32_t *w, uint32_t *h)
+{
+    float rx = idec_sizef_side(m->has_x_resolution ? m->x_resolution : 0.0f);
+    float ry = idec_sizef_side(m->has_y_resolution ? m->y_resolution : 0.0f);
+    /* gfx::Size takes the dimensions as int, and a negative side is 0. */
+    int32_t dx = (int32_t)(m->has_pixel_x_dimension ? m->pixel_x_dimension : 0);
+    int32_t dy = (int32_t)(m->has_pixel_y_dimension ? m->pixel_y_dimension : 0);
+
+    if (!m->has_resolution_unit || m->resolution_unit != 2 || rx == 0.0f || ry == 0.0f || dx <= 0 || dy <= 0)
+        return false;
+    /* The width is an int times the unsigned 72, so the product is unsigned before it meets the float. */
+    if (idec_clamp_round(idec_sizef_side((float)(pw * 72u) / rx)) != dx ||
+        idec_clamp_round(idec_sizef_side((float)(ph * 72u) / ry)) != dy)
+        return false;
+    *w = (uint32_t)dx;
+    *h = (uint32_t)dy;
+    return true;
+}
+
+/* ImageDecoder::ApplyExifMetadata once the size is known: the orientation SkExif parsed, or the default, and the
+   density-corrected size. Skia's PNG codec takes only the orientation from an eXIf. */
+static void idec_apply_exif(ImageDecoder *d, const ExifMetadata *m, bool density)
+{
+    uint32_t w = wuffs_base__pixel_config__width(&d->config.pixcfg);
+    uint32_t h = wuffs_base__pixel_config__height(&d->config.pixcfg);
+
+    DCHECK(m != NULL && d->have_size, "EXIF was applied to an image whose reader has not read its header");
+    if (m->has_origin) {
+        DCHECKF(image_orientation_is_valid((int)m->origin), "the EXIF parser kept an orientation of %u, which it "
+                "keeps only from 1 to 8", m->origin);
+        d->orientation = (ImageOrientation)m->origin;
+    }
+    if (density) d->has_density = idec_density_corrected(m, w, h, &d->density_w, &d->density_h);
 }
 
 static ImageDecodeStatus idec_end(ImageDecoder *d, ImageDecodeStatus st)
@@ -354,6 +418,7 @@ static ImageDecodeStatus idec_resume_jpeg(ImageDecoder *d)
         wuffs_base__pixel_config__set(&d->config.pixcfg, WUFFS_BASE__PIXEL_FORMAT__RGBA_NONPREMUL,
                                       WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, w, h);
         d->have_size = true;
+        idec_apply_exif(d, jpeg_image_reader_exif(d->jpeg), true);
     }
     if (st == IMAGE_DECODE_MORE) return st;
     d->refusal = jpeg_image_reader_refusal(d->jpeg);
@@ -373,6 +438,7 @@ static ImageDecodeStatus idec_resume_png(ImageDecoder *d)
         wuffs_base__pixel_config__set(&d->config.pixcfg, WUFFS_BASE__PIXEL_FORMAT__RGBA_NONPREMUL,
                                       WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, w, h);
         d->have_size = true;
+        idec_apply_exif(d, png_image_reader_exif(d->png), false);
     }
     if (st == IMAGE_DECODE_MORE) return st;
     d->refusal = png_image_reader_refusal(d->png);
@@ -422,6 +488,40 @@ bool image_decoder_size(const ImageDecoder *d, uint32_t *w, uint32_t *h)
     *w = wuffs_base__pixel_config__width(&d->config.pixcfg);
     *h = wuffs_base__pixel_config__height(&d->config.pixcfg);
     return true;
+}
+
+ImageOrientation image_decoder_orientation(const ImageDecoder *d)
+{
+    DCHECK(d != NULL, "an image's orientation was asked of nothing");
+    return d->orientation;
+}
+
+bool image_decoder_density_corrected_size(const ImageDecoder *d, uint32_t *w, uint32_t *h)
+{
+    DCHECK(d != NULL && w != NULL && h != NULL, "an image's density-corrected size was asked with nowhere to put it");
+    if (!d->has_density) return false;
+    *w = d->density_w;
+    *h = d->density_h;
+    return true;
+}
+
+void image_header_size_with_config(const ImageHeader *hdr, bool apply_density, bool apply_orientation, uint32_t *w,
+                                   uint32_t *h)
+{
+    uint32_t sw, sh;
+
+    DCHECK(hdr != NULL && w != NULL && h != NULL, "an image header's size was asked with nowhere to put it");
+    sw = hdr->width;
+    sh = hdr->height;
+    if (apply_density && hdr->has_preferred) {
+        sw = hdr->preferred_width;
+        sh = hdr->preferred_height;
+    }
+    if (apply_orientation) image_orientation_drawn_size(hdr->orientation, sw, sh, w, h);
+    else {
+        *w = sw;
+        *h = sh;
+    }
 }
 
 uint8_t *image_decoder_take_rgba(ImageDecoder *d, size_t *n)
@@ -497,7 +597,7 @@ ImageDecoder *image_decoder_at(ImageDecoder **cache, const uint8_t *bytes, size_
 }
 
 ImageHeaderAnswer image_decoder_header_step(ImageDecoder **cache, const uint8_t *bytes, size_t n, size_t *revealed,
-                                            uint32_t *w, uint32_t *h)
+                                            ImageHeader *hdr)
 {
     ImageDecoder *d = image_decoder_at(cache, bytes, n, IMAGE_DECODE_HEADER, *revealed);
     ImageDecodeStatus st;
@@ -508,7 +608,11 @@ ImageHeaderAnswer image_decoder_header_step(ImageDecoder **cache, const uint8_t 
     rest_unit_end();
     *revealed = idec_coordinate(d);
     if (st == IMAGE_DECODE_MORE) return IMAGE_HEADER_RESTS;
-    sized = st == IMAGE_DECODE_DONE && image_decoder_size(d, w, h);
+    sized = st == IMAGE_DECODE_DONE && image_decoder_size(d, &hdr->width, &hdr->height);
+    if (sized) {
+        hdr->orientation = d->orientation;
+        hdr->has_preferred = image_decoder_density_corrected_size(d, &hdr->preferred_width, &hdr->preferred_height);
+    }
     image_decoder_free(d);
     *cache = NULL;
     return sized ? IMAGE_HEADER_SIZED : IMAGE_HEADER_NONE;

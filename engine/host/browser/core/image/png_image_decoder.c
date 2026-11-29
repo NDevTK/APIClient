@@ -11,6 +11,7 @@
 
 #include "check.h"
 #include "core/image/color_profile.h"
+#include "core/image/exif_metadata.h"
 
 struct PngImageReader {
     png_structp png;            /* the progressive pointer is this reader */
@@ -28,7 +29,7 @@ struct PngImageReader {
     uint8_t *rgba;              /* owned until taken, w*h*4; libpng's rows are written straight into it */
     size_t rgba_len;
     bool frame_begun;
-    /* The colour chunks pr_colour_chunks kept. */
+    /* The chunks pr_info_chunks kept. */
     bool have_gama, have_chrm, srgb, have_cicp;
     uint32_t gama;
     uint32_t chrm[8];
@@ -36,6 +37,7 @@ struct PngImageReader {
     uint8_t *iccp;              /* owned, the inflated profile, `iccp_len` bytes */
     size_t iccp_len;
     ColorProfile *profile;      /* owned until taken, read at the first IDAT */
+    ExifMetadata exif;          /* the first eXIf's, read at the first IDAT; no field set when there is none */
     char message[256];
 };
 
@@ -110,14 +112,16 @@ static void pr_iccp(PngImageReader *r, const uint8_t *d, size_t n)
     }
 }
 
-/* The colour chunks before the first IDAT, read from the bytes libpng was handed, as the png crate keeps them
-   (decoder/stream.rs): an ancillary chunk whose CRC fails is skipped, and a chunk of the wrong length, a repeat
-   of one already kept, a gAMA of 0, an sRGB intent past 3, and a cICP after PLTE, with a matrix other than 0 or
-   a full-range flag past 1, are dropped; the first iCCP is the only one read even when it yields no profile.
-   libpng has read every chunk before this IDAT, so each lies whole within the bytes fed. */
-static void pr_colour_chunks(PngImageReader *r)
+/* The colour chunks and the eXIf before the first IDAT, read from the bytes libpng was handed, as the png crate
+   keeps them (decoder/stream.rs): an ancillary chunk whose CRC fails is skipped, and a chunk of the wrong length,
+   a repeat of one already kept, a gAMA of 0, an sRGB intent past 3, and a cICP after PLTE, with a matrix other
+   than 0 or a full-range flag past 1, are dropped; the first iCCP is the only one read even when it yields no
+   profile, and a second eXIf is the crate's DuplicateChunk, which it ignores as a bad ancillary chunk. Skia's
+   GetEncodedOrigin parses the eXIf kept. libpng has read every chunk before this IDAT, so each lies whole within
+   the bytes fed. */
+static void pr_info_chunks(PngImageReader *r)
 {
-    bool plte = false, iccp_seen = false;
+    bool plte = false, iccp_seen = false, exif_seen = false;
 
     for (size_t at = 8; at + 12 <= r->fed;) {
         uint32_t len = pr_be32(r->in + at);
@@ -148,6 +152,9 @@ static void pr_colour_chunks(PngImageReader *r)
         } else if (memcmp(type, "iCCP", 4) == 0 && !iccp_seen) {
             iccp_seen = true;
             pr_iccp(r, d, len);
+        } else if (memcmp(type, "eXIf", 4) == 0 && !exif_seen) {
+            exif_seen = true;
+            exif_metadata_parse(d, len, &r->exif);
         }
     }
 }
@@ -200,7 +207,7 @@ static void pr_info(png_structp png, png_infop info)
     r->w = w;
     r->h = h;
     r->have_size = true;
-    pr_colour_chunks(r);
+    pr_info_chunks(r);
     r->profile = pr_profile(r, color_type);
     if (r->goal == IMAGE_DECODE_HEADER) {
         r->goal_met = true;
@@ -290,13 +297,19 @@ ImageDecodeStatus png_image_reader_decode(PngImageReader *r, size_t revealed)
     if (revealed > r->fed) {
         size_t from = r->fed;
 
-        /* `fed` covers the bytes handed before libpng's callbacks read them (pr_colour_chunks). libpng reads but
+        /* `fed` covers the bytes handed before libpng's callbacks read them (pr_info_chunks). libpng reads but
            never writes the buffer it is handed. */
         r->fed = revealed;
         png_process_data(r->png, r->info, (png_bytep)(uintptr_t)(r->in + from), revealed - from);
     }
     if (r->goal_met) return pr_end_with(r, IMAGE_DECODE_DONE);
     return r->fed < r->n ? IMAGE_DECODE_MORE : pr_end_with(r, IMAGE_DECODE_INCOMPLETE);
+}
+
+const ExifMetadata *png_image_reader_exif(const PngImageReader *r)
+{
+    DCHECK(r != NULL, "a PNG's EXIF was asked of nothing");
+    return r->have_size ? &r->exif : NULL;
 }
 
 ColorProfile *png_image_reader_take_profile(PngImageReader *r)

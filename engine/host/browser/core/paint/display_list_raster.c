@@ -560,6 +560,8 @@ static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface,
    transform in the road, which is display_list_raster.h's rule and is why nothing below multiplies again. */
 typedef struct {
     const DisplayBitmap *bm;
+    ImageOrientation     orientation;   /* the mark's: the bitmap is encoded, the rectangle drawn */
+    uint32_t             ow, oh;        /* the bitmap's drawn size under `orientation` */
     RasterSurface       *surface;
     double               dx, dy, dw, dh;
     size_t               spans;
@@ -628,6 +630,7 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
         const uint8_t *src;
         double as, keep, ad, ao;
         long sx, sy;
+        uint32_t ex, ey;
 
         /* THE SAMPLE IS TAKEN AT THE PIXEL'S CENTRE — the `+ 0.5` — which is what makes this sampler pick the
            source pixel the destination pixel's MIDDLE lands in rather than the one its LEFT EDGE lands in.
@@ -640,17 +643,19 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
            source pixel loses a third of its area to the first. That is a half-destination-pixel shift of the
            whole image toward the top-left, and it is a real defect rather than a rounding taste — it is also
            exactly why a probe that only composites at 1:1 and at 20x cannot see it. */
-        sx = (long)(((double)x + (double)i + 0.5 - p->dx) * (double)bm->w / p->dw);
-        sy = (long)(((double)y + 0.5 - p->dy) * (double)bm->h / p->dh);
+        sx = (long)(((double)x + (double)i + 0.5 - p->dx) * (double)p->ow / p->dw);
+        sy = (long)(((double)y + 0.5 - p->dy) * (double)p->oh / p->dh);
         /* A SAMPLE OFF THE EDGE IS CLAMPED AND NOT SKIPPED. The rasterizer hands this sink only pixels the
            destination rectangle covers, so a coordinate outside the source can only be the last pixel of a
            row rounding outward by one — clamping keeps the run's colour and skipping would leave a
            transparent seam along two edges of every scaled image. */
         if (sx < 0) sx = 0;
-        if (sx >= (long)bm->w) sx = (long)bm->w - 1;
+        if (sx >= (long)p->ow) sx = (long)p->ow - 1;
         if (sy < 0) sy = 0;
-        if (sy >= (long)bm->h) sy = (long)bm->h - 1;
-        src = bm->rgba + ((size_t)sy * (size_t)bm->w + (size_t)sx) * 4;
+        if (sy >= (long)p->oh) sy = (long)p->oh - 1;
+        /* The sample is taken in the drawn image and read from the encoded pixel drawn there. */
+        image_orientation_source_pixel(p->orientation, bm->w, bm->h, (uint32_t)sx, (uint32_t)sy, &ex, &ey);
+        src = bm->rgba + ((size_t)ey * (size_t)bm->w + (size_t)ex) * 4;
 
         as = ((double)src[3] / 255.0) * coverage;
         if (as <= 0.0) continue;    /* a fully transparent source pixel changes no byte, whatever the coverage */
@@ -680,6 +685,8 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
     size_t nspans;
 
     paint.bm = display_list_bitmap(dl, m->image.bitmap);
+    paint.orientation = m->image.orientation;
+    image_orientation_drawn_size(paint.orientation, paint.bm->w, paint.bm->h, &paint.ow, &paint.oh);
     paint.surface = surface;
     paint.dx = m->rect[0].px * s;
     paint.dy = m->rect[1].px * s;

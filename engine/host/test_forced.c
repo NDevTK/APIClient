@@ -6351,26 +6351,29 @@ static lxb_dom_node_t *scripting_find_noscript(lxb_dom_node_t *n)
 }
 
 /* @IMGDEC — core/image/image_decoder.h over fixture/image_decode_vectors.h, images this tree did not encode,
- * each held to what Chrome 155 answered for it: whether its header decodes (`load` or `error`), its natural size,
- * and the digest of its pixels as a canvas reads them back. The header is decoded through
+ * each held to what Chrome 155 answered for it: whether its header decodes (`load` or `error`), its natural size
+ * (density-corrected and drawn in its EXIF orientation, as `naturalWidth` reads it), and the digest of its
+ * pixels as a canvas reads them back, which draws the frame in that orientation. The header is decoded through
  * image_decoder_header_step, as a reply's delivery decodes it, and the frame through image_decoder_step. */
 static void imgdec_row(const ImageDecodeVector *v)
 {
-    uint32_t w = 0, h = 0, fw = 0, fh = 0;
+    uint32_t w = 0, h = 0, fw = 0, fh = 0, x, y, sx, sy;
     ImageDecoder *d = NULL;
     size_t revealed = 0;
+    ImageHeader hdr;
     ImageHeaderAnswer answer;
     bool have;
     ImageDecodeStatus st;
-    uint8_t *rgba, digest[32];
+    uint8_t *rgba, *drawn, digest[32];
     size_t n = 0, i;
     char hex[65];
     SecureHash sh;
 
-    do answer = image_decoder_header_step(&d, v->bytes, v->n, &revealed, &w, &h);
+    do answer = image_decoder_header_step(&d, v->bytes, v->n, &revealed, &hdr);
     while (answer == IMAGE_HEADER_RESTS);
     CHECKF(d == NULL, "@IMGDEC %s: an ended header decode left its cache behind", v->name);
     have = answer == IMAGE_HEADER_SIZED;
+    if (have) image_header_size_with_config(&hdr, true, true, &w, &h);
     CHECKF(have == v->load && (!have || (w == v->width && h == v->height)),
            "@IMGDEC %s: the header decoded to %s %ux%u where Chrome 155 answered %s %ux%u", v->name,
            have ? "load" : "error", w, h, v->load ? "load" : "error", v->width, v->height);
@@ -6378,10 +6381,24 @@ static void imgdec_row(const ImageDecodeVector *v)
     d = image_decoder_new(v->bytes, v->n, IMAGE_DECODE_FIRST_FRAME);
     do st = image_decoder_step(d); while (st == IMAGE_DECODE_MORE);
     rgba = image_decoder_take_rgba(d, &n);
-    CHECKF(rgba != NULL && image_decoder_size(d, &fw, &fh) && fw == w && fh == h && n == (size_t)w * h * 4,
+    CHECKF(rgba != NULL && image_decoder_size(d, &fw, &fh) && fw == hdr.width && fh == hdr.height &&
+               n == (size_t)fw * fh * 4 && image_decoder_orientation(d) == hdr.orientation,
            "@IMGDEC %s: the frame decode (status %d) handed over %zu bytes for a %ux%u header", v->name, (int)st,
-           n, w, h);
+           n, hdr.width, hdr.height);
     image_decoder_free(d);
+    /* The canvas draws at the natural size; a row whose density-corrected size differs from the frame's holds no
+       digest, so the frame drawn in its orientation is that size here. */
+    CHECKF(!hdr.has_preferred || (hdr.preferred_width == fw && hdr.preferred_height == fh),
+           "@IMGDEC %s: a row whose density-corrected size is not its frame's holds a pixel digest", v->name);
+    drawn = malloc(n);
+    CHECK(drawn != NULL, "@IMGDEC: OOM orienting a frame");
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            image_orientation_source_pixel(hdr.orientation, fw, fh, x, y, &sx, &sy);
+            memcpy(drawn + ((size_t)y * w + x) * 4, rgba + ((size_t)sy * fw + sx) * 4, 4);
+        }
+    free(rgba);
+    rgba = drawn;
     /* A premultiplied canvas reads a transparent pixel back as transparent black. */
     for (i = 0; i < n; i += 4)
         if (rgba[i + 3] == 0) rgba[i] = rgba[i + 1] = rgba[i + 2] = 0;
@@ -7868,6 +7885,7 @@ TF_UNIT void display_image_mark_selftest(void)
               "@IMGMARK's per-width list did not issue index 0");
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;
+        m.image.orientation = IMAGE_ORIENTATION_TOP_LEFT;
         m.rect[2].px = SAMPLE[i].dw;
         /* THE DESTINATION IS TWO ROWS TALL AND NOT ONE, which is not a detail: a 1-row destination makes the
            vertical sample `(0 + 0.5) * 2 / 1`, which is 1 and reads the source's SECOND row — so a fixture
@@ -7898,6 +7916,41 @@ TF_UNIT void display_image_mark_selftest(void)
               "that freeing the list frees EVERYTHING the list is, and the pixels are part of that");
     }
 
+    /* Each EXIF orientation draws the 2x2 red, green / blue, white bitmap as Blink's TransformFromDefault does:
+       the four drawn pixels, top row first, name these source colours. */
+    {
+        static const uint8_t COLOUR[4][3] = { { 0xff, 0, 0 }, { 0, 0xff, 0 }, { 0, 0, 0xff }, { 0xff, 0xff, 0xff } };
+        static const int DRAWN[8][4] = { { 0, 1, 2, 3 }, { 1, 0, 3, 2 }, { 3, 2, 1, 0 }, { 2, 3, 0, 1 },
+                                         { 0, 2, 1, 3 }, { 2, 0, 3, 1 }, { 3, 1, 2, 0 }, { 1, 3, 0, 2 } };
+
+        for (i = 0; i < 8; i++) {
+            DisplayList one;
+
+            display_list_init(&one);
+            CHECK(display_list_add_bitmap(&one, display_list_bitmap(&dl, 0)->rgba, 2, 2, 16) == 0,
+                  "@IMGMARK's orientation list did not issue index 0");
+            memset(&m, 0, sizeof m);
+            m.kind = DISPLAY_MARK_IMAGE;
+            m.image.orientation = (ImageOrientation)(i + 1);
+            m.rect[2].px = 2;
+            m.rect[3].px = 2;
+            display_list_append(&one, &m);
+            raster_surface_init(&surf, 2, 2);
+            cnt.marks = 0; cnt.spans = 0; cnt.pixels = 0;
+            display_list_raster(&one, 1.0, &surf, &cnt);
+            for (int k = 0; k < 4; k++) {
+                const uint8_t *want = COLOUR[DRAWN[i][k]];
+
+                raster_surface_get(&surf, k % 2, k / 2, q);
+                CHECKF(q[0] == want[0] && q[1] == want[1] && q[2] == want[2] && q[3] == 0xff,
+                       "@IMGMARK: orientation %d drew %02x%02x%02x at %d,%d where TransformFromDefault puts "
+                       "%02x%02x%02x", i + 1, q[0], q[1], q[2], k % 2, k / 2, want[0], want[1], want[2]);
+            }
+            raster_surface_free(&surf);
+            display_list_free(&one);
+        }
+    }
+
     /* A MARK OUTSIDE ITS RECTANGLE WRITES NOTHING, which is the fill's clipping and not this sampler's — the
        row is here because an image sink that ignored coverage would pass every colour test above. */
     {
@@ -7908,6 +7961,7 @@ TF_UNIT void display_image_mark_selftest(void)
               "@IMGMARK's clipping list did not issue index 0");
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;
+        m.image.orientation = IMAGE_ORIENTATION_TOP_LEFT;
         m.rect[0].px = 2; m.rect[1].px = 2; m.rect[2].px = 2; m.rect[3].px = 2;
         display_list_append(&off, &m);
         raster_surface_init(&surf, 6, 6);

@@ -223,6 +223,7 @@
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
 #include "core/fonts/installed_font.h"
+#include "core/image/image_orientation.h"
 
 /* A length as a mark holds it: its example and the set of facts it is a function of, which is everything a list's
    consumers read (the rasterizer the example, display_list_env the set). A CssPx also borrows its realm and its
@@ -329,8 +330,8 @@ typedef struct {
     size_t   n;
 } DisplayBitmap;
 
-/* WHAT A `DISPLAY_MARK_IMAGE` SAYS BESIDE ITS RECTANGLE — an INDEX into the list's own bitmap array, and
-   nothing else.
+/* What a `DISPLAY_MARK_IMAGE` says beside its rectangle: an INDEX into the list's own bitmap array, and the
+   orientation the bitmap, which is in its encoded orientation, is drawn into the rectangle with.
  *
  * WHY AN INDEX, WHICH IS THE ONE FIELD A READER ARRIVING FROM THE OWNERSHIP PARAGRAPH ABOVE WILL CHALLENGE.
  * That paragraph says there is no pointer on a mark and nothing here holds a borrowed one, and a bitmap is
@@ -367,6 +368,7 @@ typedef struct {
  * RETIREMENT: this record goes when two marks naming one resource share one bitmap entry. */
 typedef struct {
     uint32_t bitmap;             /* an index into the list's own bitmap array — see the paragraph above */
+    ImageOrientation orientation;   /* core/image/image_orientation.h's TransformFromDefault into `rect` */
 } DisplayImage;
 
 /* ONE MARK. `rect` is x, y, width and height in CSSOM VIEW §6 "Extensions to the Element Interface"'s CLIENT
