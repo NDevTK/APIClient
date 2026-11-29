@@ -38,6 +38,9 @@ typedef struct {
     int n;
     bool holds, last;
     uint32_t lo, hi;      /* hi UINT32_MAX for no upper bound */
+    /* The search's start: the least index an occurrence may begin at to be read, or for a `last` token the
+       greatest (UINT32_MAX for none); an occurrence outside it is not the token's. */
+    uint32_t start;
     uint32_t sat;         /* the position past which no threshold is distinguished */
 } LREDomTok;
 
@@ -162,15 +165,16 @@ int lre_domain_add_program(LREDomain *d, const uint8_t *bc_buf, int bc_len, bool
     return 1;
 }
 
-int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds, bool last, uint32_t lo,
-                         uint32_t hi)
+int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds, bool last, uint32_t start,
+                         uint32_t lo, uint32_t hi)
 {
     LREDomTok *t;
-    uint32_t top;
+    uint32_t top, wtop;
 
     DCHECK(d->found < 0 && d->nnode == 0, "a member was added to a string domain whose search had begun");
     DCHECK(n > 0 && lo <= hi, "a token member was given no units or an empty index range");
-    DCHECK(!(last && !holds), "a token member asks for the last occurrence of a token it says does not occur");
+    DCHECK(!holds || (last ? hi <= start : lo >= start),
+           "a token member's occurrence range lies outside the indices its search reads");
     t = realloc(d->tok, (size_t)(d->ntok + 1) * sizeof *t);
     if (!t) return LRE_RET_MEMORY_ERROR;
     d->tok = t;
@@ -190,7 +194,11 @@ int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds,
     t->last = last;
     t->lo = lo;
     t->hi = hi;
+    /* A start past every String's length reads no occurrence for a first token and every one for a last. */
+    t->start = start < LRE_DOM_UNITS_MAX ? start : last ? UINT32_MAX : LRE_DOM_UNITS_MAX;
     top = hi != UINT32_MAX ? hi + 1 : lo;
+    wtop = last ? (start != UINT32_MAX ? start + 1 : 0) : start;
+    if (wtop > top) top = wtop;
     t->sat = (lo > top ? lo : top) + (uint32_t)n + 1;
     d->ntok++;
     return 1;
@@ -551,8 +559,12 @@ static bool lre_dom_advance(LREDomain *d, const uint32_t *in, uint32_t c, LREDom
         while (k > 0 && (k == (uint32_t)t->n || t->u[k] != c)) k = (uint32_t)t->fail[k - 1];
         if (t->u[k] == c) k++;
         if (pos < t->sat) pos++;
-        if (k == (uint32_t)t->n) {
-            /* A saturated position starts the occurrence past `lo` and, where there is one, past `hi`. */
+        /* A saturated position starts the occurrence past `lo`, past the search's start and, where there is one,
+           past `hi`. An occurrence the search does not read (before its start, or after it for a `last` token)
+           changes nothing. */
+        if (k == (uint32_t)t->n &&
+            (t->last ? t->start == UINT32_MAX || (pos < t->sat && pos - (uint32_t)t->n <= t->start)
+                     : pos >= t->sat || pos - (uint32_t)t->n >= t->start)) {
             uint32_t start = pos - (uint32_t)t->n;
             bool in_range = pos < t->sat ? start >= t->lo && start <= t->hi : t->hi == UINT32_MAX;
 
@@ -905,6 +917,7 @@ int lre_domain_write(const LREDomain *d, uint8_t **buf, size_t *len)
         lre_dom_put32(&o, (uint32_t)t->n);
         lre_dom_put32s(&o, t->u, (size_t)t->n);
         lre_dom_put32(&o, t->holds | (uint32_t)t->last << 1);
+        lre_dom_put32(&o, t->start);
         lre_dom_put32(&o, t->lo);
         lre_dom_put32(&o, t->hi);
     }
@@ -996,16 +1009,17 @@ LREDomain *lre_domain_read(const uint8_t **p, const uint8_t *end, int *err)
     }
     n = lre_dom_get32(&in);
     for (uint32_t i = 0; i < n && !in.bad && !*err; i++) {
-        uint32_t tn = lre_dom_get32(&in), *u = tn ? lre_dom_get32s(&in, tn) : NULL, tf, lo, hi;
+        uint32_t tn = lre_dom_get32(&in), *u = tn ? lre_dom_get32s(&in, tn) : NULL, tf, start, lo, hi;
 
         if (!tn) in.bad = true;
         if (in.bad) { free(u); break; }
         if (!u) { *err = LRE_RET_MEMORY_ERROR; break; }
         tf = lre_dom_get32(&in);
+        start = lre_dom_get32(&in);
         lo = lre_dom_get32(&in);
         hi = lre_dom_get32(&in);
-        if (!in.bad && (lo > hi || ((tf & 2) && !(tf & 1)))) in.bad = true;
-        if (!in.bad && lre_domain_add_token(d, u, (int)tn, (tf & 1) != 0, (tf & 2) != 0, lo, hi) != 1)
+        if (!in.bad && (lo > hi || ((tf & 1) && ((tf & 2) ? hi > start : lo < start)))) in.bad = true;
+        if (!in.bad && lre_domain_add_token(d, u, (int)tn, (tf & 1) != 0, (tf & 2) != 0, start, lo, hi) != 1)
             *err = LRE_RET_MEMORY_ERROR;
         free(u);
     }

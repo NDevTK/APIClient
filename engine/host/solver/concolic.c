@@ -251,10 +251,12 @@ typedef struct {
     uint32_t split_n;
     uint8_t split_rec;
     /* The search an occurrence index answers (JS_FunctionSearchResult): `search_recv` is the receiver's identity,
-       `search_tok` its String argument 0, `search_last` whether the last occurrence is asked. Written on the
-       call result and copied onto a comparison of it with a Number (search_carry). Owned. */
+       `search_tok` its String argument 0, `search_last` whether the last occurrence is asked, `search_start`
+       the index the search starts from (search_start_of). Written on the call result and copied onto a
+       comparison of it with a Number (search_carry). Owned. */
     char *search_recv, *search_tok;
     uint8_t search_last;
+    double search_start;
     /* The match a RegExp program's result answers (concolic_match_program_hook): `match_recv` is the subject's
        identity and `match_prog` the compiled program (`match_prog_len` bytes), which matches the subject from
        some index where the result is truthy, and from no index where it is falsy unless `match_from_index`
@@ -1118,12 +1120,14 @@ typedef struct { BoundSide lo, hi; } Bound;
 /* srange: the set an occurrence index (a search result) is narrowed to on this path, keyed by its identity: the
    integers [lo, hi] less `ex`, inside the result's output domain {-1} ∪ [0, ∞). Each branch over the result
    narrows it by its own numeric fact (concolic_search_facet). sub: what those sets prove about the searched
-   receiver, keyed by the receiver's identity: `tok` occurs (holds 1) with its first, or `last`, occurrence at
-   [lo, hi], or does not occur (holds 0). A tuple facet (concolic_tuple_facet) is one too: `tok` the tuple's
+   receiver, keyed by the receiver's identity and the search's `start`: `tok` occurs (holds 1) with its first
+   occurrence at or after `start`, or `last` one at or before it, at [lo, hi], or no occurrence lies there
+   (holds 0). `start` is 0 for a first occurrence and INFINITY for a last one that search the whole String. A
+   tuple facet (concolic_tuple_facet) is one too: `tok` the tuple's
    name, `holds` its presence, and `vid` the identity of the value get(name) answered on the present arm, whose
    own facets are the value's domain; NULL for a substring facet and for a tuple no get read. */
 typedef struct { double lo, hi; double *ex; int nex; } SearchRange;
-typedef struct { char *tok; signed char holds, last; double lo, hi; char *vid; } SubFacet;
+typedef struct { char *tok; signed char holds, last; double lo, hi, start; char *vid; } SubFacet;
 /* rx: the compiled RegExp programs a branch over a match of the receiver decided, keyed with `sub` by the
    receiver's identity: `prog` (`len` bytes, header included) matches the receiver from some index (holds 1)
    or from none (holds 0). The string domain composes a value from them (domain_compose). */
@@ -2059,9 +2063,9 @@ static const SubFacet *sub_read(const char *recv, int *n)
     return *n ? c->sub : NULL;
 }
 
-/* File one facet on `recv`, replacing the earlier one about the same token and occurrence: a range only
+/* File one facet on `recv`, replacing the earlier one about the same token, occurrence and start: a range only
    narrows on one path, so the newer facet implies the older. */
-static void sub_file(const char *recv, const char *tok, int holds, int last, double lo, double hi)
+static void sub_file(const char *recv, const char *tok, int holds, int last, double start, double lo, double hi)
 {
     char *key = DOMAIN_KEY("substr", recv);
     Cons *c;
@@ -2071,7 +2075,7 @@ static void sub_file(const char *recv, const char *tok, int holds, int last, dou
     c = cons_entry(key);
     free(key);
     for (i = 0; i < c->nsub; i++)
-        if (!strcmp(c->sub[i].tok, tok) && c->sub[i].last == last) break;
+        if (!strcmp(c->sub[i].tok, tok) && c->sub[i].last == last && c->sub[i].start == start) break;
     if (i == c->nsub) {
         a = realloc(c->sub, (size_t)(c->nsub + 1) * sizeof *a);
         CHECK(a, "concolic: OOM recording a substring facet");
@@ -2089,6 +2093,7 @@ static void sub_file(const char *recv, const char *tok, int holds, int last, dou
     c->sub[i].last = (signed char)last;
     c->sub[i].lo = lo;
     c->sub[i].hi = hi;
+    c->sub[i].start = start;
 }
 
 
@@ -2421,7 +2426,7 @@ static void pin_cons(PinBytes *o, const Cons *e) {
     PIN_PUT(o, e->nsub);
     for (int i = 0; i < e->nsub; i++) {
         pin_str(o, e->sub[i].tok); PIN_PUT(o, e->sub[i].holds); PIN_PUT(o, e->sub[i].last);
-        PIN_PUT(o, e->sub[i].lo); PIN_PUT(o, e->sub[i].hi); pin_str(o, e->sub[i].vid);
+        PIN_PUT(o, e->sub[i].lo); PIN_PUT(o, e->sub[i].hi); PIN_PUT(o, e->sub[i].start); pin_str(o, e->sub[i].vid);
     }
     PIN_PUT(o, e->nrx);
     for (int i = 0; i < e->nrx; i++) {
@@ -2524,7 +2529,8 @@ static void pin_gcons(PinIn *in, Cons *e) {
     for (int i = 0; i < e->nsub && !in->bad; i++) {
         if (!(e->sub[i].tok = pin_gstr(in))) in->bad = 1;
         PIN_GET(in, e->sub[i].holds); PIN_GET(in, e->sub[i].last);
-        PIN_GET(in, e->sub[i].lo); PIN_GET(in, e->sub[i].hi); e->sub[i].vid = pin_gstr(in);
+        PIN_GET(in, e->sub[i].lo); PIN_GET(in, e->sub[i].hi); PIN_GET(in, e->sub[i].start);
+        e->sub[i].vid = pin_gstr(in);
     }
     e->nrx = pin_count(in, 5); e->rx = pin_zalloc(in, (size_t)e->nrx * sizeof *e->rx);
     for (int i = 0; i < e->nrx && !in->bad; i++) {
@@ -2891,10 +2897,17 @@ void concolic_search_facet(JSValueConst cond, int arm)
         }
     }
     /* The facet the set proves, by the search's own result: no -1 means the token occurs, at an index in the
-       set; only -1 means it does not. An empty set is an arm no world takes, and files nothing. */
+       set, which lies at or after the search's start (at or before it for the last occurrence); only -1 means
+       no occurrence lies there. An empty set is an arm no world takes, and files nothing. */
     if (r->lo > r->hi) return;
-    if (r->lo >= 0) sub_file(c->search_recv, c->search_tok, 1, c->search_last, r->lo, r->hi);
-    else if (r->hi <= -1) sub_file(c->search_recv, c->search_tok, 0, c->search_last, -1, -1);
+    if (r->lo >= 0) {
+        double lo = c->search_last ? r->lo : fmax(r->lo, c->search_start);
+        double hi = c->search_last ? fmin(r->hi, c->search_start) : r->hi;
+
+        if (lo <= hi) sub_file(c->search_recv, c->search_tok, 1, c->search_last, c->search_start, lo, hi);
+    } else if (r->hi <= -1) {
+        sub_file(c->search_recv, c->search_tok, 0, c->search_last, c->search_start, -1, -1);
+    }
 }
 
 /* File the program `prog` (`len` bytes) on `recv` as matching it (holds 1) or not (holds 0), once. One program
@@ -4711,7 +4724,8 @@ static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, cons
             u[k] = *t;
         }
         if (*t || !k) { lre_domain_free(d); return NULL; }
-        CHECK(lre_domain_add_token(d, u, (int)k, fs[i].holds, fs[i].holds && fs[i].last,
+        CHECK(lre_domain_add_token(d, u, (int)k, fs[i].holds, fs[i].last,
+                                   fs[i].start >= UINT32_MAX ? UINT32_MAX : (uint32_t)fs[i].start,
                                    fs[i].holds ? (uint32_t)fmax(0, fs[i].lo) : 0,
                                    !fs[i].holds || !isfinite(fs[i].hi) ? UINT32_MAX : (uint32_t)fs[i].hi) >= 0,
               "concolic: OOM adding a token to a string domain");
@@ -7244,6 +7258,7 @@ static void search_carry_fields(Concolic *d, const Concolic *s) {
     d->search_tok = reclaim_strdup(s->search_tok);
     CHECK(d->search_recv && d->search_tok, "concolic: OOM carrying a search's receiver onto its comparison");
     d->search_last = s->search_last;
+    d->search_start = s->search_start;
 }
 
 /* The match facts of `s` onto `d`, its negation. */
@@ -8082,6 +8097,30 @@ static int piece_call_range(JSContext *ctx, const char *member, uint32_t len, in
     return 1;
 }
 
+/* The index a search starts from, by its position argument (`argv[1]` of `argc`) into `*start`: §22.1.3.9
+   String.prototype.indexOf clamps ToIntegerOrInfinity(position) below at 0, an undefined position reading 0;
+   §22.1.3.11 String.prototype.lastIndexOf reads a NaN ToNumber(position), an undefined one among them, as the
+   whole String (INFINITY) and clamps the rest below at 0. The clamp above, at the String's length, moves no
+   occurrence. 0 where the position is not spelled.
+   Named residual. Not covered: a position that is an unknown or not a Number, as in a loop scanning with
+   `s.indexOf(t, i + 1)` from an earlier search's result. Next diff builds: the position's own facts as a member
+   relating the two searches' occurrences. Absence shows as: such a search filing no substring facet, so a
+   delivery composed for it holds only the other searches' tokens. */
+static int search_start_of(JSContext *ctx, int argc, JSValueConst *argv, int last, double *start)
+{
+    double p;
+
+    if (argc < 2 || JS_IsUndefined(argv[1])) {
+        *start = last ? INFINITY : 0;
+        return 1;
+    }
+    if (concolic_is(argv[1]) || !JS_IsNumber(argv[1])) return 0;
+    CHECK(JS_ToFloat64(ctx, &p, argv[1]) == 0, "concolic: a Number's ToNumber threw");
+    if (isnan(p)) *start = last ? INFINITY : 0;
+    else *start = fmax(trunc(p), 0);
+    return 1;
+}
+
 static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValueConst this_val,
                                   int argc, JSValueConst *argv, JSValue example)
 {
@@ -8189,7 +8228,9 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
     if (concolic_is(r) && concolic_is(this_val) && argc >= 1 && JS_IsString(argv[0])) {
         JSValue fex = concolic_example(ctx, func_obj);
         int sr = JS_FunctionSearchResult(fex);
-        char *recv = sr ? domain_subject(this_val) : NULL;
+        double start = 0;
+        char *recv = sr && search_start_of(ctx, argc, argv, sr == JS_SEARCH_RESULT_LAST, &start)
+                         ? domain_subject(this_val) : NULL;
 
         JS_FreeValue(ctx, fex);
         if (recv) {
@@ -8202,6 +8243,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
             JS_FreeCString(ctx, t);
             CHECK(rc->search_tok, "concolic: OOM recording a search's argument");
             rc->search_last = sr == JS_SEARCH_RESULT_LAST;
+            rc->search_start = start;
         }
     }
     if (split_rec && concolic_is(r) && concolic_example_present(r)) split_record(ctx, r, this_val, split_sep);
@@ -9308,7 +9350,7 @@ void concolic_tuple_facet(JSValueConst list, const char *name, int holds, JSValu
         a = realloc(c->sub, (size_t)(c->nsub + 1) * sizeof *a);
         CHECK(a, "concolic: OOM recording a tuple facet");
         c->sub = a;
-        c->sub[i] = (SubFacet){ reclaim_strdup(name), (signed char)holds, 0, 0, 0, NULL };
+        c->sub[i] = (SubFacet){ reclaim_strdup(name), (signed char)holds, 0, 0, 0, 0, NULL };
         CHECK(c->sub[i].tok, "concolic: OOM recording a tuple facet's name");
         c->nsub++;
     }

@@ -86,7 +86,8 @@ int lre_get_flags(const uint8_t *bc_buf);
 int lre_char_class(const uint8_t *bc_buf, uint32_t *pairs, int cap);
 /* ---- The string domain (libregexp-domain.inc.h). -------------------------------------------------------
    A product of members, each a compiled program the String must match or must not match from some index, or a
-   token whose first (or `last`) occurrence must begin in [lo, hi] or must not occur. lre_domain_step searches
+   token whose first occurrence at or after `start` (or `last` one at or before it) must begin in [lo, hi] or
+   must not exist. lre_domain_step searches
    for a shortest String over the alphabet every member admits, beginning with `lead` (LRE_DOMAIN_NO_LEAD for
    none) and then, as a whole value, holding at least one unit more; with `open_tail` the String is a head an
    unknown continuation follows, so every member that must hold holds on it whatever follows. It proposes: the
@@ -100,8 +101,8 @@ int lre_char_class(const uint8_t *bc_buf, uint32_t *pairs, int cap);
 typedef struct LREDomain LREDomain;
 LREDomain *lre_domain_new(uint32_t lead, bool open_tail);
 int lre_domain_add_program(LREDomain *d, const uint8_t *bc_buf, int bc_len, bool match);
-int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds, bool last, uint32_t lo,
-                         uint32_t hi);
+int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds, bool last, uint32_t start,
+                         uint32_t lo, uint32_t hi);
 /* The candidate units in preference order; set once, after every member. */
 int lre_domain_set_alphabet(LREDomain *d, const uint32_t *units, int n);
 int lre_domain_step(LREDomain *d);
