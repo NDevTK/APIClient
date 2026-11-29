@@ -1928,13 +1928,13 @@ JSValue pending_unshare(JSValueConst reg, int i)
 }
 
 /* ---- the census row ----------------------------------------------------------------------------------------
-   WHAT THIS REGISTER COSTS A PAGER, in quickjs's bytes rather than the host allocator's: a string's code-unit
+   What this register costs a pager, in quickjs's bytes rather than the host allocator's: a string's code-unit
    storage, read off the value, since a census converting it would allocate a block as long as the string. A
-   string is counted by the LENGTH the register names, because the same string is very often
+   string is counted by the length the register names, because the same string is very often
    one the page already holds and one every sibling of this flow shares.
-   IT IS DELIBERATELY THE PER-FLOW FIGURE, records included, and that now OVERSTATES what the frontier holds:
+   It is deliberately the per-flow figure, records included, and that now OVERSTATES what the frontier holds:
    since pending_fork shares records, N arms naming one record are counted N times here. That is what a pager
-   which cannot yet NAME the sharing would actually write, so it is the right number for this row until the
+   which cannot yet name the sharing would actually write, so it is the right number for this row until the
    cold tier grows a shared-record row the way cow.c's frozen chain already has one. The real live figure is
    the allocator's (`cLiveKiB` on the @HEAP line) and it is where the sharing shows up. */
 
