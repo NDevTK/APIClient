@@ -506,6 +506,14 @@ int timer_due_before(JSContext *ctx, JSValueConst moment)
     return r;
 }
 
+/* Element `i` of an Array this file owns (a timer entry, a realm's timer queue), written by [[DefineOwnProperty]]
+   (ECMA-262 §7.3.6 CreateDataPropertyOrThrow): each is an Array of the page's realm, and a [[Set]] consults
+   %Array.prototype% for an index the Array lacks, where a page may put a setter. Takes `v`. */
+static void timer_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "timer: OOM writing a timer list");
+}
+
 /* See timer.h. The walk is over every global of the agent, as timer_earliest's is, and compares numbers only: an
    unknown expiry or clock ends it before anything further is stamped, so it asks no question a fork would decide.
    Every entry whose expiry the clock has reached and that carries no arrival yet is given one. */
@@ -532,7 +540,7 @@ void timer_stamp_due(JSContext *ctx)
             if (JS_IsObject(e) && !JS_IsUndefined(when) && !(unknown = !JS_IsNumber(when))) {
                 JS_ToFloat64(docctx, &w, when);
                 if (w <= t && timer_entry_num(docctx, e, TE_DUE) == 0)
-                    JS_SetPropertyUint32(docctx, e, TE_DUE, JS_NewFloat64(docctx, (double)flow_work_seq_next()));
+                    timer_list_put(docctx, e, TE_DUE, JS_NewFloat64(docctx, (double)flow_work_seq_next()));
             }
             JS_FreeValue(docctx, when);
             JS_FreeValue(docctx, e);
@@ -726,7 +734,7 @@ static int timer_set(JSContext *ctx, JSValueConst timeout, int repeat, int nest,
     entry = JS_NewArray(ctx);
     CHECK(!JS_IsException(entry), "timer: OOM recording a timer — a dropped one is work the page asked for "
                                   "and never gets");
-    JS_SetPropertyUint32(ctx, entry, TE_HANDLE, JS_NewUint32(ctx, handle));
+    timer_list_put(ctx, entry, TE_HANDLE, JS_NewUint32(ctx, handle));
     {
         /* §8.7 step 2 "Let startTime be the current high resolution time given global", step 3 "Set global's
            map of active timers[timerKey] to startTime plus milliseconds" — the sum run by the ENGINE, over a
@@ -734,22 +742,22 @@ static int timer_set(JSContext *ctx, JSValueConst timeout, int repeat, int nest,
            has fired. */
         JSValue start = event_loop_now(ctx);
 
-        JS_SetPropertyUint32(ctx, entry, TE_WHEN, event_loop_moment_plus(ctx, start, timeout));
+        timer_list_put(ctx, entry, TE_WHEN, event_loop_moment_plus(ctx, start, timeout));
         JS_FreeValue(ctx, start);
     }
-    JS_SetPropertyUint32(ctx, entry, TE_REPEAT, JS_NewBool(ctx, repeat != 0));
-    JS_SetPropertyUint32(ctx, entry, TE_TIMEOUT, JS_DupValue(ctx, timeout));
-    JS_SetPropertyUint32(ctx, entry, TE_THIS, JS_DupValue(ctx, this_arg));
+    timer_list_put(ctx, entry, TE_REPEAT, JS_NewBool(ctx, repeat != 0));
+    timer_list_put(ctx, entry, TE_TIMEOUT, JS_DupValue(ctx, timeout));
+    timer_list_put(ctx, entry, TE_THIS, JS_DupValue(ctx, this_arg));
     DCHECK(nest >= 0,
            "§8.7 Timers's step 11 was handed a NEGATIVE timer nesting level to set on the task this entry "
            "queues — step 10 increments from a level that is 0 at worst, so every value it can produce is "
            "1 or above and every other caller of this passes step 3's own 0");
-    JS_SetPropertyUint32(ctx, entry, TE_NEST, JS_NewInt32(ctx, nest));
-    JS_SetPropertyUint32(ctx, entry, TE_SEQ, JS_NewFloat64(ctx, event_loop_task_seq(ctx)));
-    JS_SetPropertyUint32(ctx, entry, TE_DUE, JS_NewFloat64(ctx, 0));
-    JS_SetPropertyUint32(ctx, entry, TE_HANDLER, JS_DupValue(ctx, handler));
+    timer_list_put(ctx, entry, TE_NEST, JS_NewInt32(ctx, nest));
+    timer_list_put(ctx, entry, TE_SEQ, JS_NewFloat64(ctx, event_loop_task_seq(ctx)));
+    timer_list_put(ctx, entry, TE_DUE, JS_NewFloat64(ctx, 0));
+    timer_list_put(ctx, entry, TE_HANDLER, JS_DupValue(ctx, handler));
     for (i = 0; i < (uint32_t)argc; i++)
-        JS_SetPropertyUint32(ctx, entry, TE_ARG0 + i, JS_DupValue(ctx, argv[i]));
+        timer_list_put(ctx, entry, TE_ARG0 + i, JS_DupValue(ctx, argv[i]));
 
     q = timer_map(ctx);
     if (prev_id) {
@@ -771,7 +779,7 @@ static int timer_set(JSContext *ctx, JSValueConst timeout, int repeat, int nest,
             if (free_slot) break;
         }
     }
-    JS_SetPropertyUint32(ctx, q, slot, entry);
+    timer_list_put(ctx, q, slot, entry);
     JS_FreeValue(ctx, q);
     return (int)handle;
 }
@@ -786,7 +794,7 @@ static void timer_clear(JSContext *ctx, uint32_t want)
     if (at < 0)
         return;
     q = timer_map(ctx);
-    JS_SetPropertyUint32(ctx, q, (uint32_t)at, JS_UNDEFINED);
+    timer_list_put(ctx, q, (uint32_t)at, JS_UNDEFINED);
     JS_FreeValue(ctx, q);
 }
 
@@ -806,7 +814,7 @@ void timer_clear_map(JSContext *ctx)
        a length truncation deletes the elements underneath it with nothing captured for them, so unapplying
        this flow would restore the length and not the entries a sibling still holds. */
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, q, i, JS_UNDEFINED);
+        timer_list_put(ctx, q, i, JS_UNDEFINED);
     JS_FreeValue(ctx, q);
 }
 
@@ -1291,7 +1299,7 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
             /* SUBSTEP 9.12 — "Otherwise, remove global's map of setTimeout and setInterval IDs[id]." */
             JSValue q = timer_map(ctx);
 
-            JS_SetPropertyUint32(ctx, q, (uint32_t)at, JS_UNDEFINED);
+            timer_list_put(ctx, q, (uint32_t)at, JS_UNDEFINED);
             JS_FreeValue(ctx, q);
         }
         /* §8.1.7.3 Processing model step 2.7: "Set the event loop's currently running task back to null." */
@@ -1594,7 +1602,7 @@ int timer_run_due(JSContext *ctx)
         {
             JSValue ent = JS_GetPropertyUint32(docctx, m, (uint32_t)at);
 
-            JS_SetPropertyUint32(docctx, ent, TE_WHEN, JS_UNDEFINED);
+            timer_list_put(docctx, ent, TE_WHEN, JS_UNDEFINED);
             JS_FreeValue(docctx, ent);
         }
         JS_FreeValue(docctx, m);
