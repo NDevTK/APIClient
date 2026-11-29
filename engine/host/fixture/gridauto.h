@@ -1,4 +1,4 @@
-/* THE IMPLICIT TRACK SIZING DOCUMENT: css-grid-1 §7.6 "Implicit Track Sizing: the grid-auto-rows and
+/* The implicit track sizing document (`gridauto`): css-grid-1 §7.6 "Implicit Track Sizing: the grid-auto-rows and
    grid-auto-columns properties" sizing the tracks a track list does not, its `<track-size>+` repeated forwards
    from the first track after the last explicitly-sized one, with a fixed size, a list of two, a `calc()` over a
    percentage, a flexible `minmax(0px, 1fr)` in either axis (whose fixed minimum gives an item no §6.6 automatic

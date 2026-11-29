@@ -1,4 +1,4 @@
-/* THE ABSOLUTELY POSITIONED FLEX AND GRID CHILD DOCUMENT: css-position-3 §3.5.3 "Calculating the Static
+/* The absolutely positioned flex and grid child document (`absstatic`): css-position-3 §3.5.3 "Calculating the Static
    Position and the “Static-Position Rectangle”" for a box with `auto` insets whose static-position containing
    block is a flex container (css-flexbox-1 §4.1 "Absolutely-Positioned Flex Children": the sole item's
    `justify-content` place on the main axis, its `align-self` in the content edges on the cross axis) or a grid
