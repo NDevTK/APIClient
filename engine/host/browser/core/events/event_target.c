@@ -780,6 +780,15 @@ static bool default_passive_value(JSContext *ctx, const char *type, JSValueConst
     return false;
 }
 
+/* Element `i` of an Array this file builds (an event listener list, its filtered copies, a carrier, a retargeted
+   touch target list), written by [[DefineOwnProperty]] (ECMA-262 §7.3.6 CreateDataPropertyOrThrow): each is an
+   Array of the page's realm, and a [[Set]] at or past its end consults %Array.prototype%, where a page may put a
+   setter. Takes `v`. */
+static void et_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "events: OOM writing a list");
+}
+
 /* The listener-list work, once `type` is a real string. Split from the coercion so the part that CAN reach the
    page's code is a request and the part that cannot is ordinary C.
    `passive` is a TRISTATE, because §2.7's flatten more options makes it one: -1 means the page did not say, and
@@ -808,7 +817,7 @@ static JSValue add_listener_with_type(JSContext *ctx, JSValueConst this_val, JSV
         JS_FreeValue(ctx, e);
         if (same) { JS_FreeValue(ctx, arr); return JS_UNDEFINED; }
     }
-    JS_SetPropertyUint32(ctx, arr, len, listener_record(ctx, cb, capture, once, passive != 0));
+    et_list_put(ctx, arr, len, listener_record(ctx, cb, capture, once, passive != 0));
     JS_FreeValue(ctx, arr);
     /* §2.7 step 6: "If listener's signal is non-null, then add the following abort steps to it: remove an event
        listener with eventTarget and listener." An ABORT ALGORITHM, which is what §3.2 calls a piece of engine
@@ -838,7 +847,7 @@ static JSValue remove_listener_with_type(JSContext *ctx, JSValueConst this_val, 
         JSValue e = JS_GetPropertyUint32(ctx, arr, i);
         bool same = JS_IsObject(e) && rec_matches(ctx, e, cb, capture);
         if (same) { listener_mark_removed(ctx, e); JS_FreeValue(ctx, e); }
-        else JS_SetPropertyUint32(ctx, kept, k++, e);
+        else et_list_put(ctx, kept, k++, e);
     }
     JS_SetPropertyStr(ctx, map, type, kept);
     JS_FreeValue(ctx, arr);
@@ -2410,7 +2419,7 @@ static int handler_compile_run(JSContext *ctx, EhCompile *c, uint8_t *cphase, JS
                    "§8.1.8.1 step 3.1's `document` is not an object for a target its own is_element answered "
                    "yes for — every element has a node document, and a scope layer over a non-object is a "
                    "TypeError at the `with` head rather than the environment the step names");
-            JS_SetPropertyUint32(ctx, carrier, 0, doc);
+            et_list_put(ctx, carrier, 0, doc);
             layers |= EH_SCOPE_DOCUMENT;
 
             /* SUBSTEP 4 — "If form owner is not null, then set scope to NewObjectEnvironment(form owner, true,
@@ -2425,7 +2434,7 @@ static int handler_compile_run(JSContext *ctx, EhCompile *c, uint8_t *cphase, JS
                 DCHECK(JS_IsObject(form),
                        "§8.1.8.1 step 3.5's form owner is neither null nor an object — the term answers a form "
                        "element's wrapper or JS_NULL, and substep 4 layers whatever it answered");
-                JS_SetPropertyUint32(ctx, carrier, 1, form);
+                et_list_put(ctx, carrier, 1, form);
                 layers |= EH_SCOPE_FORM;
             }
 
@@ -2433,7 +2442,7 @@ static int handler_compile_run(JSContext *ctx, EhCompile *c, uint8_t *cphase, JS
                scope)". On this arm step 3.1 set element to eventTarget, so the condition holds and the layer
                is the target itself. INNERMOST, which is what makes `<button onclick="value = 'x'">` write the
                button's own IDL attribute instead of a global. */
-            JS_SetPropertyUint32(ctx, carrier, 2, JS_DupValue(ctx, target));
+            et_list_put(ctx, carrier, 2, JS_DupValue(ctx, target));
             layers |= EH_SCOPE_ELEMENT;
         }
 
@@ -3187,7 +3196,7 @@ static JSValue listener_snapshot(JSContext *ctx, JSValueConst target, const char
        belong to the walk: §2.9's "inner invoke" is where the spec does them, and the walk visits one list
        TWICE (once per direction) with a different answer each time. */
     for (i = 0; i < len; i++)
-        JS_SetPropertyUint32(ctx, copy, k++, JS_GetPropertyUint32(ctx, arr, i));
+        et_list_put(ctx, copy, k++, JS_GetPropertyUint32(ctx, arr, i));
     JS_FreeValue(ctx, arr);
     return copy;
 }
@@ -3209,7 +3218,7 @@ static void listener_remove_record(JSContext *ctx, JSValueConst target, const ch
     for (i = 0; i < len; i++) {
         JSValue e = JS_GetPropertyUint32(ctx, arr, i);
         if (JS_VALUE_GET_PTR(e) == JS_VALUE_GET_PTR(rec)) { listener_mark_removed(ctx, e); JS_FreeValue(ctx, e); }
-        else JS_SetPropertyUint32(ctx, kept, k++, e);
+        else et_list_put(ctx, kept, k++, e);
     }
     JS_SetPropertyStr(ctx, map, type, kept);
     JS_FreeValue(ctx, arr);
@@ -3755,7 +3764,7 @@ static JSValue dispatch_retarget_touch_targets(JSContext *ctx, JSValueConst ev, 
     for (i = 0; i < n; i++) {
         JSValue t = JS_GetPropertyUint32(ctx, list, i);
 
-        JS_SetPropertyUint32(ctx, out, i, event_target_retarget(ctx, t, against));
+        et_list_put(ctx, out, i, event_target_retarget(ctx, t, against));
         JS_FreeValue(ctx, t);
     }
     JS_FreeValue(ctx, list);
