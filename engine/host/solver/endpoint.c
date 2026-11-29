@@ -2247,9 +2247,9 @@ static int verify_piece_rooted(const Witness *w, const char *addr_root, const En
 /* A witness verification's own observation, made at its request (endpoint_record's suppressed arm). The run
    assumed nothing of its own: no assumed decision, and no pin on an arm no example confirmed (an arm the
    observed state holds is no assumption; the delivery itself marks the path pinned, so the path bit is not the
-   question). A witness it then reaches is raised to verified: a pin witness's when the run reached its method
-   and path, a marked piece's when that piece of the run's request is rooted in the delivered root. The key is
-   kept for one filed later. */
+   question). A witness it then reaches is raised to verified when the run reached its method and path, and, for
+   a marked piece, when that piece of this request is rooted in the delivered root: another request of the run
+   rooted in the same delivery is not the witnessed one. The key is kept for one filed later. */
 static void endpoint_verify_observe(JSContext *ctx, const char *key, const char *method, JSValueConst url,
                                     const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body) {
     char *vm, *vp, *vc, *path;
@@ -2271,8 +2271,8 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
             Witness *w = &g_eps[i].wit[j];
 
             if (!w->vcanon || strcmp(w->vcanon, vc)) continue;
-            if (w->vpiece == WIT_VPIECE_PATH ? strcmp(path, vp) != 0
-                                             : !verify_piece_rooted(w, concolic_root_c(url), hdrs, nhdrs, body))
+            if (strcmp(path, vp) ||
+                (w->vpiece != WIT_VPIECE_PATH && !verify_piece_rooted(w, concolic_root_c(url), hdrs, nhdrs, body)))
                 continue;
             w->verify = WIT_VERIFY_VERIFIED;
             raised = 1;

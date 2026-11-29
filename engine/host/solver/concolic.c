@@ -2894,8 +2894,9 @@ void concolic_search_facet(JSValueConst cond, int arm)
     else if (r->hi <= -1) sub_file(c->search_recv, c->search_tok, 0, c->search_last, -1, -1);
 }
 
-/* File the program `prog` (`len` bytes) on `recv` as matching it (holds 1) or not (holds 0). One program
-   decided twice on one path is one question, which decide_key answers alike, so a repeat must agree. */
+/* File the program `prog` (`len` bytes) on `recv` as matching it (holds 1) or not (holds 0), once. One program
+   asked through two methods (exec and test) is two decisions, so a path may hold it both ways, and the domain
+   then admits no value. */
 static void rx_file(const char *recv, const uint8_t *prog, uint32_t len, int holds)
 {
     char *key = DOMAIN_KEY("substr", recv);
@@ -2904,10 +2905,7 @@ static void rx_file(const char *recv, const uint8_t *prog, uint32_t len, int hol
 
     free(key);
     for (int i = 0; i < c->nrx; i++)
-        if (c->rx[i].len == len && !memcmp(c->rx[i].prog, prog, len)) {
-            DCHECK(c->rx[i].holds == holds, "one program was decided to match a receiver and not to on one path");
-            return;
-        }
+        if (c->rx[i].holds == holds && c->rx[i].len == len && !memcmp(c->rx[i].prog, prog, len)) return;
     a = realloc(c->rx, (size_t)(c->nrx + 1) * sizeof *a);
     CHECK(a, "concolic: OOM recording a program facet");
     c->rx = a;
