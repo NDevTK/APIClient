@@ -83,6 +83,16 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     }))
 }
 
+/// A development vehicle's process, outside any sandbox, holding its channel where a sandboxed one does.
+pub(crate) fn spawn_unconfined(spec: crate::Spec<'_>) -> Process {
+    Process::spawn_unconfined(
+        spec.program,
+        spec.args,
+        spec.channel.0.as_raw_fd(),
+        CHANNEL_FD,
+    )
+}
+
 pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
     let mut all: Vec<&Path> = read.to_vec();
     all.extend(policy::files(role).iter().map(Path::new));

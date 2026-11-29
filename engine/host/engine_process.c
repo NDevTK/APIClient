@@ -1,0 +1,471 @@
+/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 5):
+ * each zone call read from the channel at descriptor 3 is answered by the main.c entry it names, one call at a
+ * time, and the instance's disk tier is the zone's, asked for through the protocol's storage requests.
+ *
+ * It is a development vehicle (`apiclient-host --engine-native`): the zone starts this program unsandboxed, so it
+ * keeps the zone's stdout and stderr and writes its records there itself, flushing both before each answer so
+ * every byte a call wrote precedes the answer, as the WASM engine process's Output events do. The shipped engine
+ * process is host/engine's, around the WASM build. The zone's frames are this codebase's computation, so a frame
+ * that does not decode is a CHECK. */
+#if !defined(__EMSCRIPTEN__)
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+#include <unistd.h>
+
+#include "check.h"
+#include "engine_process.h"
+#include "qjs_abi.h"
+#include "solver/engine.h"
+
+/* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
+#define CHANNEL_FD 3
+#define ACEP_VERSION 5
+/* A payload's leading fields: the magic, the version and the kind byte. */
+#define ACEP_HEAD 7
+/* A frame's length prefix and its payload's leading fields. */
+#define FRAME_HEAD (8 + ACEP_HEAD)
+/* qjs_init's operands after the document (protocol.rs's INIT_FACTS) and a request's identity (IDENTITY). */
+#define INIT_FACTS 18
+#define IDENTITY 8
+/* The most parts one disk tier write carries: engine.c writes a stub's graph, head, track and held arrays. */
+#define SPILL_PARTS_MAX 64
+
+/* protocol.rs's kinds, which that file states. */
+enum {
+    K_MODULE = 1, K_INIT, K_LOAD, K_SET_REFERENCED, K_SET_ARRIVAL, K_BEGIN, K_STEP, K_PENDING, K_HOST_REQUESTS,
+    K_HOST_NOTICES, K_RESULT, K_RESULT_NEXT, K_TEARDOWN, K_SET_ATTACKER_SITE, K_SET_BINARY_DIGEST,
+    K_RECEIVE_COOKIES, K_REQUEST, K_PROVIDE, K_DECLINE, K_EMIT_PARTIAL, K_SPILL_WRITTEN, K_SPILL_BYTES,
+    K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER,
+    K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
+    K_SPILL_DROP,
+};
+
+static void put_u64(uint8_t *p, uint64_t v)
+{
+    for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static uint64_t get_u64(const uint8_t *p)
+{
+    uint64_t v = 0;
+
+    for (int i = 0; i < 8; i++) v |= (uint64_t)p[i] << (8 * i);
+    return v;
+}
+
+static void put_head(uint8_t h[FRAME_HEAD], uint64_t payload, uint8_t kind)
+{
+    put_u64(h, payload);
+    memcpy(h + 8, "ACEP", 4);
+    h[12] = ACEP_VERSION & 0xff;
+    h[13] = ACEP_VERSION >> 8;
+    h[14] = kind;
+}
+
+/* Reads exactly `n` bytes, answering 0 where the stream ends before the first of them, which only a frame
+   boundary (`boundary`) may meet. */
+static int read_exact(uint8_t *b, size_t n, int boundary)
+{
+    size_t got = 0;
+
+    while (got < n) {
+        ssize_t r = read(CHANNEL_FD, b + got, n - got);
+
+        if (r < 0 && errno == EINTR) continue;
+        CHECKF(r >= 0, "the zone's channel is unreadable (errno %d)", errno);
+        if (r == 0) {
+            CHECK(boundary && got == 0, "the zone's channel ended inside a frame");
+            return 0;
+        }
+        got += (size_t)r;
+    }
+    return 1;
+}
+
+/* Writes `n` iovecs whole. A failed write means the zone is gone, and the process ends, as host/engine's does. */
+static void write_all(struct iovec *v, int n)
+{
+    while (n > 0) {
+        struct msghdr m = { .msg_iov = v, .msg_iovlen = (size_t)n };
+        ssize_t w = sendmsg(CHANNEL_FD, &m, MSG_NOSIGNAL);
+
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) _exit(1);
+        while (n > 0 && (size_t)w >= v->iov_len) {
+            w -= (ssize_t)v->iov_len;
+            v++;
+            n--;
+        }
+        if (n > 0) {
+            v->iov_base = (uint8_t *)v->iov_base + w;
+            v->iov_len -= (size_t)w;
+        }
+    }
+}
+
+/* The frame head of a storage answer of `kind`, read into `h`, answering its payload's length. */
+static uint64_t storage_head(uint8_t h[FRAME_HEAD], uint8_t kind)
+{
+    read_exact(h, FRAME_HEAD, 0);
+    CHECK(!memcmp(h + 8, "ACEP", 4) && h[12] == (ACEP_VERSION & 0xff) && h[13] == ACEP_VERSION >> 8,
+          "the zone answered a storage request with a frame of another protocol or version");
+    CHECKF(h[14] == kind, "the zone answered a storage request with a call of kind %#x, not %#x", h[14], kind);
+    return get_u64(h);
+}
+
+/* The disk tier (solver/engine.h's EngineSpillStore) the zone keeps for this instance, as host/engine's
+   SpillStore keeps the WASM instance's. A write and a read run at the allocator's floor, so they allocate
+   nothing: the parts are sent from where they lie and a read's bytes land in the caller's buffers. */
+static int acep_spill_write(const EngineSpillPart *parts, int n, uint64_t *key)
+{
+    uint8_t h[FRAME_HEAD + 8], a[FRAME_HEAD + 8];
+    struct iovec v[1 + SPILL_PARTS_MAX];
+    uint64_t total = 0, k;
+
+    CHECKF(n >= 0 && n <= SPILL_PARTS_MAX, "a disk tier write of %d parts, past the %d one frame carries",
+           n, SPILL_PARTS_MAX);
+    for (int i = 0; i < n; i++) {
+        total += parts[i].n;
+        v[1 + i] = (struct iovec){ (void *)parts[i].b, parts[i].n };
+    }
+    put_head(h, ACEP_HEAD + 8 + total, K_SPILL_WRITE);
+    put_u64(h + FRAME_HEAD, total);
+    v[0] = (struct iovec){ h, sizeof h };
+    write_all(v, 1 + n);
+    CHECK(storage_head(a, K_SPILL_WRITTEN) == ACEP_HEAD + 8, "the zone's SpillWritten carries other than a key");
+    read_exact(a + FRAME_HEAD, 8, 0);
+    k = get_u64(a + FRAME_HEAD);
+    if (k == 0) return -1;
+    *key = k;
+    return 0;
+}
+
+static int acep_spill_read(uint64_t key, size_t off, uint8_t *const *bufs, const size_t *lens, int n)
+{
+    uint8_t q[FRAME_HEAD + 24], h[FRAME_HEAD], flag, l[8];
+    uint64_t total = 0, len;
+    struct iovec v;
+
+    for (int i = 0; i < n; i++) total += lens[i];
+    put_head(q, ACEP_HEAD + 24, K_SPILL_READ);
+    put_u64(q + FRAME_HEAD, key);
+    put_u64(q + FRAME_HEAD + 8, off);
+    put_u64(q + FRAME_HEAD + 16, total);
+    v = (struct iovec){ q, sizeof q };
+    write_all(&v, 1);
+    len = storage_head(h, K_SPILL_BYTES);
+    read_exact(&flag, 1, 0);
+    if (flag == 0) {
+        CHECK(len == ACEP_HEAD + 1, "the zone refused a disk tier read and sent bytes beside the refusal");
+        return -1;
+    }
+    CHECKF(flag == 1 && len == ACEP_HEAD + 1 + 8 + total, "the zone answered a %llu-byte disk tier read with a "
+           "%llu-byte payload flagged %u", (unsigned long long)total, (unsigned long long)len, flag);
+    read_exact(l, 8, 0);
+    CHECK(get_u64(l) == total, "the zone's disk tier bytes are not the length the read asked for");
+    for (int i = 0; i < n; i++) read_exact(bufs[i], lens[i], 0);
+    return 0;
+}
+
+static void acep_spill_drop(uint64_t key, size_t len)
+{
+    uint8_t q[FRAME_HEAD + 16];
+    struct iovec v = { q, sizeof q };
+
+    put_head(q, ACEP_HEAD + 16, K_SPILL_DROP);
+    put_u64(q + FRAME_HEAD, key);
+    put_u64(q + FRAME_HEAD + 8, len);
+    write_all(&v, 1);
+}
+
+static const EngineSpillStore ACEP_SPILL = { acep_spill_write, acep_spill_read, acep_spill_drop };
+
+/* One answer: the kind's fixed fields, then `bn` bytes, after every byte this process wrote to its streams. */
+static void answer(uint8_t kind, const uint8_t *fields, size_t fn, const char *bytes, size_t bn)
+{
+    uint8_t h[FRAME_HEAD];
+    struct iovec v[3];
+
+    CHECK(fflush(stdout) == 0 && fflush(stderr) == 0, "the engine process could not flush its streams");
+    put_head(h, ACEP_HEAD + fn + bn, kind);
+    v[0] = (struct iovec){ h, sizeof h };
+    v[1] = (struct iovec){ (void *)fields, fn };
+    v[2] = (struct iovec){ (void *)bytes, bn };
+    write_all(v, 3);
+}
+
+static void answer_unit(void) { answer(K_ANSWER_UNIT, NULL, 0, NULL, 0); }
+
+static void answer_i32(int r)
+{
+    uint8_t f[4];
+    uint32_t u = (uint32_t)r;
+
+    for (int i = 0; i < 4; i++) f[i] = (uint8_t)(u >> (8 * i));
+    answer(K_ANSWER_I32, f, sizeof f, NULL, 0);
+}
+
+/* An entry's string, copied out before the next call, which may reuse it. */
+static void answer_string(const char *s, const char *entry)
+{
+    uint8_t f[8];
+    size_t n;
+
+    CHECKF(s != NULL, "%s answered no string", entry);
+    n = strlen(s);
+    put_u64(f, n);
+    answer(K_ANSWER_BYTES, f, sizeof f, s, n);
+}
+
+/* One call's payload and the operands copied out of it, freed together once the entry has run. */
+typedef struct {
+    uint8_t *payload;
+    const uint8_t *at, *end;
+    char *owned[32];
+    int n_owned;
+} Call;
+
+/* The zone's next call; 0 at the channel's end between frames, which is the zone closing it. */
+static int call_read(Call *c, uint8_t *kind)
+{
+    uint8_t len[8];
+    uint64_t n;
+
+    if (!read_exact(len, 8, 1)) return 0;
+    n = get_u64(len);
+    CHECKF(n >= ACEP_HEAD && n < SIZE_MAX, "the zone sent a frame of %llu bytes", (unsigned long long)n);
+    c->payload = malloc((size_t)n);
+    CHECK(c->payload != NULL, "OOM reading the zone's call");
+    read_exact(c->payload, (size_t)n, 0);
+    CHECK(!memcmp(c->payload, "ACEP", 4), "the zone's frame carries no ACEP magic");
+    CHECKF(c->payload[4] == (ACEP_VERSION & 0xff) && c->payload[5] == ACEP_VERSION >> 8,
+           "the zone speaks protocol version %u, where this process speaks %u",
+           (unsigned)(c->payload[4] | c->payload[5] << 8), ACEP_VERSION);
+    *kind = c->payload[6];
+    c->at = c->payload + ACEP_HEAD;
+    c->end = c->payload + n;
+    c->n_owned = 0;
+    return 1;
+}
+
+static const uint8_t *take(Call *c, size_t n, const char *what)
+{
+    const uint8_t *p = c->at;
+
+    CHECKF((size_t)(c->end - c->at) >= n, "the zone's call ends short of its %s", what);
+    c->at += n;
+    return p;
+}
+
+static uint8_t take_u8(Call *c, const char *what) { return *take(c, 1, what); }
+
+static uint64_t take_u64(Call *c, const char *what) { return get_u64(take(c, 8, what)); }
+
+static int take_flag(Call *c, const char *what)
+{
+    uint8_t b = take_u8(c, what);
+
+    CHECKF(b <= 1, "the zone's %s is %u, neither 0 nor 1", what, b);
+    return b;
+}
+
+static unsigned take_req(Call *c)
+{
+    uint64_t v = take_u64(c, "rendezvous id");
+
+    CHECKF(v <= UINT32_MAX, "the zone named the rendezvous %llu, which the engine mints as a u32",
+           (unsigned long long)v);
+    return (unsigned)v;
+}
+
+/* A byte string, copied with a NUL after it; the call owns the copy. */
+static char *take_bytes(Call *c, size_t *n, const char *what)
+{
+    uint64_t len = take_u64(c, what);
+    const uint8_t *p = take(c, (size_t)len, what);
+    char *s = malloc((size_t)len + 1);
+
+    CHECK(s != NULL, "OOM copying the zone's operand");
+    CHECKF(c->n_owned < (int)(sizeof c->owned / sizeof c->owned[0]), "the zone's call carries more operands "
+           "than the %zu this process holds per call", sizeof c->owned / sizeof c->owned[0]);
+    memcpy(s, p, (size_t)len);
+    s[len] = '\0';
+    c->owned[c->n_owned++] = s;
+    *n = (size_t)len;
+    return s;
+}
+
+/* A C string operand: a NUL inside it would end it early, which host/engine's str_arg refuses too. */
+static char *take_str(Call *c, const char *what)
+{
+    size_t n;
+    char *s = take_bytes(c, &n, what);
+
+    CHECKF(strlen(s) == n, "the zone's %s holds a NUL, which would end it early", what);
+    return s;
+}
+
+/* A body beside its length: NULL for none (a network error, or an answer carrying no bytes). */
+static char *take_body(Call *c, unsigned *len, const char *what)
+{
+    size_t n;
+    char *b;
+
+    if (!take_flag(c, what)) {
+        *len = 0;
+        return NULL;
+    }
+    b = take_bytes(c, &n, what);
+    CHECKF(n <= UINT32_MAX, "the zone's %s is longer than the entry's length parameter names", what);
+    *len = (unsigned)n;
+    return b;
+}
+
+static void take_identity(Call *c, char *id[IDENTITY])
+{
+    for (int i = 0; i < IDENTITY; i++) id[i] = take_str(c, "request identity field");
+}
+
+static void call_end(Call *c)
+{
+    CHECKF(c->at == c->end, "%td bytes follow the zone's call", c->end - c->at);
+    for (int i = 0; i < c->n_owned; i++) free(c->owned[i]);
+    free(c->payload);
+}
+
+/* A grant of the platform's room has no reader in the native build: its limit is read from the process's own
+   address-space limit and memory cgroups (solver/ram_limit.h), so only the product's ceiling is accepted. */
+static void take_room(Call *c)
+{
+    (void)take_u64(c, "room");
+    CHECK(take_u64(c, "ceiling") == UINT64_MAX, "the zone stated a memory ceiling for the native engine, whose "
+                                                "limit is its own RLIMIT_AS and memory cgroups (ram_limit.h)");
+}
+
+int engine_process_main(void)
+{
+    Call c;
+    uint8_t kind;
+    size_t n;
+    char *html = NULL;   /* qjs_init's document, which the instance holds until its teardown */
+
+    CHECK(call_read(&c, &kind) && kind == K_MODULE, "the zone's first message to an engine process is not its "
+                                                   "module");
+    take_bytes(&c, &n, "compiled module");
+    CHECK(n == 0, "the zone sent a compiled module to the native engine, which runs none");
+    take_room(&c);
+    call_end(&c);
+    engine_set_spill_store(&ACEP_SPILL);
+    answer(K_READY, NULL, 0, NULL, 0);
+    while (call_read(&c, &kind)) {
+        switch (kind) {
+        case K_INIT: {
+            char *f[INIT_FACTS], *doc = take_bytes(&c, &n, "document");
+
+            CHECK(html == NULL, "the zone initialised the engine process's instance twice");
+            CHECKF(n <= UINT32_MAX, "the document is %zu bytes, longer than qjs_init's length names", n);
+            for (int i = 0; i < INIT_FACTS; i++) f[i] = take_str(&c, "document fact");
+            /* The document leaves the call's ownership, its first operand: the instance keeps it. */
+            DCHECK(c.owned[0] == doc, "qjs_init's document is not its call's first operand");
+            html = doc;
+            c.owned[0] = NULL;
+            answer_i32(qjs_init(html, (unsigned)n, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9],
+                                f[10], f[11], f[12], f[13], f[14], f[15], f[16], f[17]));
+            break;
+        }
+        case K_LOAD: answer_i32(qjs_load()); break;
+        case K_SET_REFERENCED: qjs_set_referenced(take_flag(&c, "peer reference")); answer_unit(); break;
+        case K_SET_ARRIVAL: qjs_set_arrival(take_str(&c, "arrival")); answer_unit(); break;
+        case K_BEGIN: {
+            char *recipes = take_str(&c, "recipes"), *writer = take_str(&c, "writer");
+
+            qjs_begin(recipes, writer);
+            answer_unit();
+            break;
+        }
+        case K_STEP: take_room(&c); answer_i32(qjs_step()); break;
+        case K_PENDING: answer_string(qjs_pending(), "qjs_pending"); break;
+        case K_HOST_REQUESTS: answer_string(qjs_host_requests(), "qjs_host_requests"); break;
+        case K_HOST_NOTICES: answer_string(qjs_host_notices(), "qjs_host_notices"); break;
+        case K_RESULT: answer_string(qjs_result(), "qjs_result"); break;
+        case K_RESULT_NEXT: answer_string(qjs_result_next(), "qjs_result_next"); break;
+        case K_SET_ATTACKER_SITE: qjs_set_attacker_site(take_str(&c, "attacker site")); answer_unit(); break;
+        case K_SET_BINARY_DIGEST: qjs_set_binary_digest(take_str(&c, "binary digest")); answer_unit(); break;
+        case K_RECEIVE_COOKIES: qjs_receive_cookies(take_str(&c, "cookie pairs")); answer_unit(); break;
+        case K_REQUEST: {
+            char *id[IDENTITY];
+
+            take_identity(&c, id);
+            answer_string(qjs_request(id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7]), "qjs_request");
+            break;
+        }
+        case K_PROVIDE: {
+            char *id[IDENTITY], *how, *reach, *reply, *body;
+            unsigned len;
+
+            take_identity(&c, id);
+            how = take_str(&c, "how");
+            reach = take_str(&c, "reach");
+            reply = take_str(&c, "reply record");
+            body = take_body(&c, &len, "reply body");
+            qjs_provide(id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7], how, reach, reply, body, len);
+            answer_unit();
+            break;
+        }
+        case K_DECLINE: {
+            char *line = take_str(&c, "pending line"), *reason = take_str(&c, "reason");
+
+            qjs_decline(line, reason);
+            answer_unit();
+            break;
+        }
+        case K_EMIT_PARTIAL: qjs_emit_partial(take_flag(&c, "whole flag")); answer_unit(); break;
+        case K_HOST_REPLY: {
+            unsigned req = take_req(&c), len;
+            char *how = take_str(&c, "how"), *reach = take_str(&c, "reach"), *reply = take_str(&c, "reply record");
+            char *body = take_body(&c, &len, "reply body");
+
+            qjs_host_reply(req, how, reach, reply, body, len);
+            answer_unit();
+            break;
+        }
+        case K_HOST_ANSWER: {
+            unsigned req = take_req(&c), len;
+            char *json = take_str(&c, "answer");
+            uint64_t completion = take_u64(&c, "completion type");
+            char *body;
+
+            CHECKF(completion <= 1, "the zone's completion type is %llu, neither normal (0) nor throw (1)",
+                   (unsigned long long)completion);
+            body = take_body(&c, &len, "answer body");
+            qjs_host_answer(req, json, (unsigned)completion, body, len);
+            answer_unit();
+            break;
+        }
+        case K_HOST_DECLINE: {
+            unsigned req = take_req(&c);
+
+            answer_i32(qjs_host_decline(req, take_str(&c, "reason")));
+            break;
+        }
+        case K_TEARDOWN:
+            call_end(&c);
+            qjs_teardown();
+            free(html);
+            answer_unit();
+            return 0;
+        default:
+            CHECK_FAILF("the zone sent a call of kind %#x, which is no call or one only a storage request awaits",
+                        kind);
+        }
+        call_end(&c);
+    }
+    free(html);
+    return 0;
+}
+#endif

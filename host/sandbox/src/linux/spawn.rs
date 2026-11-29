@@ -39,6 +39,11 @@ pub struct Process {
     pid: libc::pid_t,
     pidfd: OwnedFd,
     reaped: bool,
+    /// Whether `pid` is a sandbox's init, whose status reports the program's; false for a development vehicle
+    /// started outside any sandbox (`spawn_unconfined`), whose own status is the program's.
+    confined: bool,
+    /// Whether this process sent the SIGKILL that ended an unconfined program.
+    killed: std::cell::Cell<bool>,
 }
 
 fn c(s: &OsStr) -> CString {
@@ -353,11 +358,61 @@ impl Process {
             // SAFETY: CLONE_PIDFD gave this process the new descriptor.
             pidfd: unsafe { OwnedFd::from_raw_fd(pidfd) },
             reaped: false,
+            confined: true,
+            killed: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Starts `program` outside any sandbox, a development vehicle: `chan` at descriptor `at`, this process's
+    /// stdout, stderr and environment, stdin at /dev/null, and a SIGKILL when this process ends.
+    pub fn spawn_unconfined(program: &Path, args: &[&OsStr], chan: RawFd, at: RawFd) -> Process {
+        use std::os::unix::process::CommandExt;
+        assert!(!args.is_empty(), "argv holds the program's name");
+        let mut cmd = std::process::Command::new(program);
+        cmd.arg0(args[0])
+            .args(&args[1..])
+            .stdin(std::process::Stdio::null());
+        // SAFETY: the closure runs between fork and exec and makes async-signal-safe calls only.
+        unsafe {
+            cmd.pre_exec(move || {
+                let r = if chan == at {
+                    libc::fcntl(at, libc::F_SETFD, 0)
+                } else {
+                    libc::dup2(chan, at)
+                };
+                if r < 0 || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let child = cmd
+            .spawn()
+            .unwrap_or_else(|e| panic!("{} could not be started: {e}", program.display()));
+        let pid = child.id() as libc::pid_t;
+        // Dropping std's handle neither waits nor kills; this Process reaps the pid, which stays this
+        // process's unreaped child, so pidfd_open names it.
+        drop(child);
+        // SAFETY: integer arguments only.
+        let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        assert!(
+            pidfd >= 0,
+            "pidfd_open of a started program failed: {}",
+            std::io::Error::last_os_error()
+        );
+        Process {
+            pid,
+            // SAFETY: pidfd_open gave this process the new descriptor.
+            pidfd: unsafe { OwnedFd::from_raw_fd(pidfd as RawFd) },
+            reaped: false,
+            confined: false,
+            killed: std::cell::Cell::new(false),
         }
     }
 
     /// Ends the sandbox: SIGKILL to its init ends every process in its PID namespace.
     pub fn kill(&self) {
+        self.killed.set(true);
         // SAFETY: a pidfd signal names exactly this child, reaped or not.
         let rc = unsafe {
             libc::syscall(
@@ -414,7 +469,11 @@ impl Process {
             std::io::Error::last_os_error()
         );
         self.reaped = true;
-        Some(exit_of(status))
+        Some(if self.confined {
+            exit_of(status)
+        } else {
+            unconfined_exit_of(status, self.killed.get())
+        })
     }
 
     /// Whether the init ends within `within` (None: however long that takes), by poll(2) on its pidfd.
@@ -465,6 +524,22 @@ impl Process {
 pub(crate) fn remaining_ms(t: Instant) -> c_int {
     let left = t.saturating_duration_since(Instant::now());
     c_int::try_from(left.as_micros().div_ceil(1000)).unwrap_or(c_int::MAX)
+}
+
+/// How an unconfined program ended, from its own wait status; `killed` when this process sent its SIGKILL.
+fn unconfined_exit_of(status: c_int, killed: bool) -> crate::Exit {
+    if libc::WIFSIGNALED(status) {
+        let sig = libc::WTERMSIG(status);
+        if killed && sig == libc::SIGKILL {
+            return crate::Exit::Killed;
+        }
+        return crate::Exit::Terminated(sig);
+    }
+    assert!(
+        libc::WIFEXITED(status),
+        "a reaped program either exited or was signaled"
+    );
+    crate::Exit::Code(libc::WEXITSTATUS(status))
 }
 
 /// How the program ended, from its init's wait status.

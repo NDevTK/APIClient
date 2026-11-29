@@ -66,6 +66,27 @@ impl EngineProcess {
         )
     }
 
+    /// A development vehicle: the native engine program `program` (engine/build.mjs's qjs-native-*, whose
+    /// engine_process.c speaks this protocol) as this instance's engine process, started unsandboxed so a
+    /// debugger can attach to it. It runs no module, so its `Module` carries none, and it reads its memory limit
+    /// itself (solver/ram_limit.h), so `limits` states no RAM ceiling. The shipped engine process is `spawn`'s.
+    #[cfg(target_os = "linux")]
+    pub fn spawn_native_for_dev(pump: &Pump, program: &Path, limits: Limits) -> EngineProcess {
+        assert!(
+            limits.ram_ceiling.is_none(),
+            "a RAM ceiling bounds a WASM instance's linear memory, and the native engine reads its own limit"
+        );
+        let (chan, child_end) = apiclient_sandbox::channel();
+        let child = Sandboxed::spawn_unconfined_for_dev(Spec {
+            role: Role::Engine,
+            program,
+            args: &[program.as_os_str(), OsStr::new(SWITCH)],
+            env: &[],
+            channel: child_end,
+        });
+        EngineProcess::serve(pump, child, chan, &[], limits)
+    }
+
     /// Test only: an engine process of `program`, a stand-in that speaks (or breaks) the protocol.
     pub fn spawn_program_for_test(
         pump: &Pump,
@@ -83,7 +104,6 @@ impl EngineProcess {
         compiled: &[u8],
         limits: Limits,
     ) -> Result<EngineProcess, Refused> {
-        let ceiling = limits.ram_ceiling.unwrap_or(u64::MAX);
         let (chan, child_end) = apiclient_sandbox::channel();
         let child = Sandboxed::spawn(Spec {
             role: Role::Engine,
@@ -92,6 +112,18 @@ impl EngineProcess {
             env: &[],
             channel: child_end,
         })?;
+        Ok(EngineProcess::serve(pump, child, chan, compiled, limits))
+    }
+
+    /// `child` and the zone's end of its channel taken into `pump`, and sent its module.
+    fn serve(
+        pump: &Pump,
+        child: Sandboxed,
+        chan: apiclient_sandbox::Channel,
+        compiled: &[u8],
+        limits: Limits,
+    ) -> EngineProcess {
+        let ceiling = limits.ram_ceiling.unwrap_or(u64::MAX);
         let peer = pump.add(child, chan);
         let module = Call::Module {
             compiled: compiled.to_vec(),
@@ -114,7 +146,7 @@ impl EngineProcess {
             .as_ref()
             .expect("a new process has its peer")
             .send(module.encode());
-        Ok(p)
+        p
     }
 
     /// The zone's peer id for this process (Pump's `Peer::id`), which names the instance to the zone; None once

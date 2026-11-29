@@ -5,6 +5,7 @@
 #include "quickjs-step.h"   /* JS_WellKnownSymbolAtom — the @@toStringTag the §10.2.1.1 arm reads */
 #include "check.h"
 #include "qjs_abi.h"   /* the production `qjs_*` entries — this file's `--abi` arm is a host of them */
+#include "engine_process.h"   /* the native engine program as the native host's engine process */
 #include "solver/bookkeeping.h"   /* the @BOOKKEEP line beside @HEVENTS */
 #include "solver/c_alloc.h"   /* the C heap's live bytes, which `salebig`'s act reads across its sales */
 #include "solver/ram_limit.h"   /* the host ceiling tf_floor_place states and tf_floor_lift gives back */
@@ -54475,6 +54476,10 @@ int main(int argc, char **argv) {
        it is the state SECURITY.md's one-instance-per-cluster rule exists to prevent, with the frontier's own
        registry initialised twice. So this is a return, not a branch. */
     if (arg_has(argc, argv, "--abi")) return abi_main(argc, argv);
+#if !defined(__EMSCRIPTEN__)
+    /* The native host's engine process (engine_process.c), a return for the `--abi` arm's reason. */
+    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH)) return engine_process_main();
+#endif
     {
         const char *act = arg_val(argc, argv, "--pressure-act");
 

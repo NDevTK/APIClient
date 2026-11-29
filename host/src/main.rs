@@ -3,8 +3,12 @@
 //! the zone, its result document printed as `@RESULT <json>`. The same binary is the engine process when started
 //! with `--type=engine`.
 //!
-//!   apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem>
-//!                  --store <object store> (--seed <url> | < one `document` record)
+//!   apiclient-host --engine <qjs.wasm> --store <object store> --net-process <apiclient-net-process>
+//!                  --ca-bundle <pem> (--seed <url> | < one `document` record)
+//!
+//! In a host-dev build, `--engine-native <qjs-native program>` in place of `--engine` and `--store` runs the
+//! native engine build as the engine process, unsandboxed, so a debugger can attach to it: a development
+//! vehicle whose run states it in its `@DEVENGINE` record. The shipped path is the WASM engine.
 //!
 //! With `--seed`, the zone navigates to the address a person named, as a browser loads a typed address, and seats
 //! the document its reply is. Otherwise the record is test_forced.c's `--abi` document record
@@ -281,6 +285,35 @@ fn seed(
     })
 }
 
+/// SHA-256 of the engine file at `path`, lower-case hex: the module, or the native program, the instance runs.
+fn file_digest(path: &str) -> String {
+    let bytes = std::fs::read(path)
+        .unwrap_or_else(|e| panic!("the engine file {path} could not be read: {e}"));
+    Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// `--engine-native`: the development vehicle (EngineProcess::spawn_native_for_dev), refused in a release
+/// build. Its record precedes everything the run writes, so no reading of the run is taken for the shipped
+/// engine's.
+fn native_engine(pump: &Pump, program: &str, limits: Limits) -> (EngineProcess, String) {
+    if !cfg!(debug_assertions) {
+        panic!("--engine-native is a development vehicle, and this host is a release build");
+    }
+    let digest = file_digest(program);
+    apiclient_check::emit(&format!(
+        "@DEVENGINE {{\"program\":{},\"digest\":\"{digest}\",\"sandboxed\":false}}\n",
+        serde_json::Value::String(program.to_owned())
+    ));
+    #[cfg(target_os = "linux")]
+    let inst = EngineProcess::spawn_native_for_dev(pump, Path::new(program), limits);
+    #[cfg(not(target_os = "linux"))]
+    let inst = panic!("the native engine vehicle is built on Linux only ({pump:p}, {limits:?})");
+    (inst, digest)
+}
+
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
 fn refuse_unless(ok: bool, why: String) -> Result<(), EngineFailure> {
     if ok { Ok(()) } else { Err(EngineFailure(why)) }
@@ -415,14 +448,9 @@ fn refused(r: &Refused) -> ! {
 
 fn host_main() -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host --engine <qjs.wasm> --net-process <apiclient-net-process> --ca-bundle <pem> --store <object store> [--room-cap <bytes>] [--spill-share <bytes>] (--seed <url> | < document-record) | --sandbox-selftest";
-    let arg = |name: &str| {
-        args.windows(2)
-            .find(|w| w[0] == name)
-            .map(|w| w[1].clone())
-            .expect(USAGE)
-    };
-    let wasm = arg("--engine");
+    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--spill-share <bytes>] (--seed <url> | < document-record) | --sandbox-selftest";
+    let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
+    let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
     apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
     // The zone's one event loop over its sandboxed processes.
@@ -452,21 +480,21 @@ fn host_main() -> Result<(), EngineFailure> {
     if let Some(share) = limits.spill_share {
         apiclient_check::emit(&format!("@SPILLSHARE {{\"bytes\":{share}}}\n"));
     }
-    // One engine process for the one agent cluster this member seats.
-    let mut inst = EngineProcess::spawn(
-        &pump,
-        &module_cache::compiled(&wasm, Path::new(&arg("--store"))),
-        limits,
-    )
-    .unwrap_or_else(|r| refused(&r));
-    // The zone's statement of which module the instance runs: SHA-256 of its bytes, lower-case hex.
-    let bytes = std::fs::read(&wasm)
-        .unwrap_or_else(|e| panic!("the engine module {wasm} could not be read: {e}"));
-    let digest: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    drop(bytes);
+    // One engine process for the one agent cluster this member seats, and the zone's statement of which
+    // engine it runs.
+    let (mut inst, digest) = match (opt("--engine"), opt("--engine-native")) {
+        (Some(wasm), None) => {
+            let inst = EngineProcess::spawn(
+                &pump,
+                &module_cache::compiled(&wasm, Path::new(&arg("--store"))),
+                limits,
+            )
+            .unwrap_or_else(|r| refused(&r));
+            (inst, file_digest(&wasm))
+        }
+        (None, Some(program)) => native_engine(&pump, &program, limits),
+        _ => panic!("{USAGE}"),
+    };
     let mut zone = fetch::ZoneFetch::new();
     let seeded = args
         .windows(2)

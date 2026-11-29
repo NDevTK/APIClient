@@ -6469,6 +6469,8 @@ const SOLVER = (f) => join(HOST, "solver", f);     // the Time-Travel Solver (th
    It is `extension/render-process-host.js`. There are two programs and both are the renderer's. */
 const ENTRY_SMOKE = join(HOST, "test_forced.c");
 const ENTRY_ABI   = join(HOST, "main.c");
+/* The native program's engine process for the native host (`--type=engine`); it compiles to nothing in WASM. */
+const ENTRY_ENGINE_PROCESS = join(HOST, "engine_process.c");
 
 /* THE HEADER ROOTS THE COMPILER IS GIVEN, DECLARED ONCE. CFLAGS below is BUILT from these rather than spelling
    them again, and `--list-include-roots` reports them, so the compiler, the build and any checker are reading
@@ -6513,7 +6515,7 @@ const STAMP_CONE = ["engine/host", "engine/qjs", "engine/lexbor"];
    analysed twice. The `new Set` earned itself when core/mime/mime_type.c was in two programs and one
    file; it stays because the property it guarantees is about this list and not about how many programs
    happen to exist. */
-const sources = [...new Set(SHARED_SOURCES.concat([ENTRY_SMOKE, ENTRY_ABI]))];
+const sources = [...new Set(SHARED_SOURCES.concat([ENTRY_SMOKE, ENTRY_ABI, ENTRY_ENGINE_PROCESS]))];
 
 /* WHAT THE PROGRAM IS, asked rather than copied: a consumer that kept its own copy of this list would drift
    from what compiles, and a checker that covers a fraction of the program is believed when it reads zero. */
@@ -6888,7 +6890,7 @@ function recordedDeps(tc, src) {
 }
 
 /* Both entries are compiled every time, because both are LINKED every time. */
-const TO_COMPILE = SHARED_SOURCES.concat([ENTRY_SMOKE, ENTRY_ABI]);
+const TO_COMPILE = SHARED_SOURCES.concat([ENTRY_SMOKE, ENTRY_ABI, ENTRY_ENGINE_PROCESS]);
 /* The reach program (`node engine/build.mjs native reach`): SanitizerCoverage's per-function entry flag with
    its PC table, whose runtime is the recorder. `func` places a flag at each function that survives inlining;
    engine/reach_table.mjs credits an inlined function to the functions DWARF says it was inlined into. */

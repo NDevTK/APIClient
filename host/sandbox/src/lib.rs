@@ -173,6 +173,22 @@ impl Sandboxed {
         backend::spawn(spec).map(|process| Sandboxed { process, role })
     }
 
+    /// A development vehicle started outside any sandbox, in `spec.role`'s place: the program holds its channel
+    /// where a sandboxed one does, and this process's stdout, stderr and environment (`spec.env` is empty). Only
+    /// the zone's `--engine-native` option starts one, and its run record states that it did.
+    #[cfg(target_os = "linux")]
+    pub fn spawn_unconfined_for_dev(spec: Spec<'_>) -> Sandboxed {
+        assert!(
+            spec.env.is_empty(),
+            "an unconfined program keeps this process's environment"
+        );
+        let role = spec.role;
+        Sandboxed {
+            process: backend::spawn_unconfined(spec),
+            role,
+        }
+    }
+
     /// Lets the program end itself for at most `grace`, then kills the sandbox and every process in it, and
     /// answers how it ended. This thread waits; a zone serving other peers ends one through its `Pump`.
     pub fn end(self, grace: Duration) -> Exit {
