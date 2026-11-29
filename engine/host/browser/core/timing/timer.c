@@ -915,23 +915,28 @@ typedef struct {
     uint8_t   threw;
     JSValue   exc;
     ScriptCompile sc;   /* substep 9.8.7's classic script, compiled across the rests its parse takes */
-    /* [this, handler] AND NOTHING MORE, which is timer_init's declaration read at the far end: §8.7's
-       `any... arguments` tail is not declared, so no entry of the map carries extra arguments and
-       timer_run_due asserts that where it would have to copy them. Substep 9.8.8's call needs exactly the same
-       two slots — [global, the compiled classic script] — and takes these, per `cphase` above. */
-    JSValue   cb[2];
-    /* [this, door, handler, timeout, previousId] — substep 9.11's own call, in its own buffer because the two
-       requests are alive at different stages and one buffer would let the second collect the first's answer. */
-    JSValue   rcb[5];
+    /* Substep 9.7's call, [this, handler, arguments...]: `ncb` is 2 plus the arguments the task was queued with
+       (its own arguments past TT_ARG_N). Substep 9.8.8's call, [global, the compiled classic script], takes its
+       first two slots, per `cphase` above. js_malloc'd at the task's first step; NULL before it. */
+    JSValue  *cb;
+    int       ncb;
+    /* [this, door, handler, timeout, previousId, arguments...] — substep 9.11's own call, in its own buffer
+       because the two requests are alive at different stages and one buffer would let the second collect the
+       first's answer. Allocated beside `cb`. */
+    JSValue  *rcb;
+    int       nrcb;
 } TimerTask;
+
+static void tt_val_elem(JSContext *ctx, void *elem, JSStepVisit *v) { v->val(ctx, (JSValue *)elem); }
 
 static void tt_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
     TimerTask *s = stp;
     int k;
 
-    STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
-    STEP_CB_FOREACH(s->rcb, k) v->val(ctx, &s->rcb[k]);
+    (void)k;
+    v->array(ctx, (void **)&s->cb, sizeof(JSValue), s->ncb, s->ncb, tt_val_elem);
+    v->array(ctx, (void **)&s->rcb, sizeof(JSValue), s->nrcb, s->nrcb, tt_val_elem);
     v->val(ctx, &s->exc);
     script_compile_visit(ctx, &s->sc, v);
 }
@@ -958,13 +963,17 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
             s->threw = 0;
             s->exc = JS_UNDEFINED;
             script_compile_init(&s->sc);
-            STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
-            STEP_CB_FOREACH(s->rcb, k) s->rcb[k] = JS_UNDEFINED;
-            DCHECK(s->hdr.argc == TT_ARG_N,
-                   "§8.7 Timers's step 9 task was queued with an argument count timer_run_due does not "
-                   "produce — the handler, step 1's `thisArg`, its task's timer nesting level, and the `id`, "
-                   "`repeat` and `timeout` substep 9.11 hands back are placed together at the one site that "
-                   "queues it, so a different count means a second queuer exists");
+            DCHECK(s->hdr.argc >= TT_ARG_N,
+                   "§8.7 Timers's step 9 task was queued with fewer arguments than timer_run_due produces — the "
+                   "handler, step 1's `thisArg`, its task's timer nesting level, and the `id`, `repeat` and "
+                   "`timeout` substep 9.11 hands back come first, then the handler's arguments");
+            s->ncb = 2 + (s->hdr.argc - TT_ARG_N);
+            s->nrcb = 5 + (s->hdr.argc - TT_ARG_N);
+            s->cb = js_malloc(ctx, sizeof(JSValue) * (size_t)s->ncb);
+            s->rcb = js_malloc(ctx, sizeof(JSValue) * (size_t)s->nrcb);
+            CHECK(s->cb != NULL && s->rcb != NULL, "timer: OOM building a timer task's call buffers");
+            for (k = 0; k < s->ncb; k++) s->cb[k] = JS_UNDEFINED;
+            for (k = 0; k < s->nrcb; k++) s->rcb[k] = JS_UNDEFINED;
             /* §8.1.7.3 Processing model step 2.5: "Set the event loop's currently running task to
                oldestTask." The level rode the map entry to here (see TE_NEST) precisely so this write can be
                made from what the SET decided rather than from what is firing.
@@ -1020,7 +1029,7 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
             STEP_GOTO(s->hdr.stage, TT_SCRIPT, &s->cphase, NULL);
             return JS_STEP_YIELD;
         }
-        /* §8.7 step 9.7's invocation. `argc` is 0 for the reason the buffer is two slots — see TimerTask.
+        /* §8.7 step 9.7's invocation, "given arguments": the task's own arguments past TT_ARG_N.
            THE RECEIVER IS STEP 1's `thisArg`, WHICH IS NOT THE GLOBAL — "otherwise let thisArg be the
            WindowProxy that corresponds to global" — and the difference is one a page reads. A sloppy handler
            is non-strict, so ECMAScript §10.2.1.2 OrdinaryCallBindThis would have replaced an `undefined`
@@ -1029,8 +1038,8 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
            where a browser answers the WindowProxy. It rode the entry from step 1 rather than being derived
            here, because which value it is depends on the ALGORITHM that queued this task and not on the realm
            the task is running in — see TE_THIS. */
-        r = step_call_run(ctx, &s->cphase, STEP_CB(s->cb), handler, step_arg(&s->hdr, TT_ARG_THIS), 0, NULL,
-                          cb_result, &out, out_cb, out_argc);
+        r = step_call_run(ctx, &s->cphase, s->cb, s->ncb, handler, step_arg(&s->hdr, TT_ARG_THIS),
+                          s->hdr.argc - TT_ARG_N, s->hdr.argv + TT_ARG_N, cb_result, &out, out_cb, out_argc);
         if (r > 0)
             return r;   /* PARKED ON THE PAGE'S CODE: the level stays published, which is the whole point */
         if ((r < 0) || JS_IsException(out)) {
@@ -1086,7 +1095,7 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
         if (s->cphase != 0) {
             /* THE RESUME LEG OF SUBSTEP 9.8.8's CALL — the request's second leg collects, and it must reach
                THIS site rather than a re-derived one, which is what STEP_GOTO's cursor list is about. */
-            r = step_call_run(ctx, &s->cphase, STEP_CB(s->cb), JS_UNDEFINED, JS_UNDEFINED, 0, NULL,
+            r = step_call_run(ctx, &s->cphase, s->cb, s->ncb, JS_UNDEFINED, JS_UNDEFINED, 0, NULL,
                               cb_result, &out, out_cb, out_argc);
         } else {
             const char *src, *base;
@@ -1183,7 +1192,7 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                 /* The receiver is ECMAScript §9.1.1.4.9 GetThisBinding ( ), the realm's [[GlobalThisValue]]. */
                 JSValue global = JS_GetGlobalThisValue(ctx);
 
-                r = step_call_run(ctx, &s->cphase, STEP_CB(s->cb), prog, global, 0, NULL,
+                r = step_call_run(ctx, &s->cphase, s->cb, s->ncb, prog, global, 0, NULL,
                                   cb_result, &out, out_cb, out_argc);
                 JS_FreeValue(ctx, global);
                 JS_FreeValue(ctx, prog);
@@ -1243,8 +1252,10 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                re-performance (0 is not less than 0; 4 is not less than 4), so the two readings agree on every
                number — but the value is what the entry carries, so there is nothing to re-derive. */
             if (s->rphase == 0) {
-                JSValueConst rargv[3];
+                JSValueConst *rargv = js_malloc(ctx, sizeof(JSValue) * (size_t)(s->nrcb - 2));
                 JSValue door;
+
+                CHECK(rargv != NULL, "timer: OOM composing substep 9.11's arguments");
 
                 DCHECK(g_id_rearm >= 0,
                        "§8.7 Timers's substep 9.11 was reached before timer_init declared the re-performance "
@@ -1256,6 +1267,7 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                 rargv[0] = handler;
                 rargv[1] = step_arg(&s->hdr, TT_ARG_TIMEOUT);
                 rargv[2] = step_arg(&s->hdr, TT_ARG_ID);
+                for (int a = 0; a < s->hdr.argc - TT_ARG_N; a++) rargv[3 + a] = s->hdr.argv[TT_ARG_N + a];
                 /* SUBSTEP 9.11's FIRST ARGUMENT IS `global`, AND IT TRAVELS AS THE RECEIVER. "perform the
                    timer initialization steps again, given GLOBAL, handler, timeout, arguments, true, and id"
                    — the same global the task is running for, which is step 1's `thisArg` this task already
@@ -1272,12 +1284,13 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                        "initialization steps and 9.11 has no `global` to hand back");
                 /* step_call_run DUPS the callee into the request buffer, which is what holds it across the
                    suspension — so this realm's door is released here and the parked call still owns one. */
-                r = step_call_run(ctx, &s->rphase, STEP_CB(s->rcb), door, step_arg(&s->hdr, TT_ARG_THIS),
-                                  3, rargv, cb_result, &out, out_cb, out_argc);
+                r = step_call_run(ctx, &s->rphase, s->rcb, s->nrcb, door, step_arg(&s->hdr, TT_ARG_THIS),
+                                  s->nrcb - 2, rargv, cb_result, &out, out_cb, out_argc);
+                js_free(ctx, rargv);
                 JS_FreeValue(ctx, door);
             } else {
-                r = step_call_run(ctx, &s->rphase, STEP_CB(s->rcb), JS_UNDEFINED, JS_UNDEFINED, 0, NULL,
-                                  cb_result, &out, out_cb, out_argc);
+                r = step_call_run(ctx, &s->rphase, s->rcb, s->nrcb, JS_UNDEFINED, JS_UNDEFINED, s->nrcb - 2,
+                                  NULL, cb_result, &out, out_cb, out_argc);
             }
             if (r > 0)
                 return r;   /* the re-performance forked or parked; the level stays published for its step 3 */
@@ -1386,7 +1399,7 @@ int timer_run_due(JSContext *ctx)
     double seq = 0, due = 0;
     int idx = -1, nest = 0, repeat = 0;
     JSContext *docctx = timer_earliest(ctx, &idx, &whenv, &seq);
-    JSValue q, e, handler, timeout, this_arg;
+    JSValue q, e, handler, timeout, this_arg, *args = NULL;
     EventLoopDeadlineName name;
     uint32_t n, handle;
 
@@ -1493,17 +1506,13 @@ int timer_run_due(JSContext *ctx)
            "expiry, repeat, timeout, thisArg, timer nesting level, insertion order and handler are all "
            "written at the set, and the extra arguments HTML passes the callback are what follows them");
     n -= TE_ARG0;
-    /* THE EXTRA ARGUMENTS ARE NOT THERE TO TAKE, and that is the declaration's statement rather than this
-       one's: timer_init does not declare §8.7's `any... arguments` tail, so a non-variadic member's argument
-       count is min(passed, declared) and no writer of this map has ever placed one. The task machine below
-       invokes the handler with none and its call buffer is sized for none, so this fires on the same day
-       js_set_timer's `argc == 2` does — and names the buffer that has to grow with the declaration. */
-    DCHECK(n == 0,
-           "an entry of §8.7 Timers's map of active timers carries the EXTRA ARGUMENTS its task must invoke "
-           "the handler with, and §8.7 Timers's task machine here has no room for them — its call buffer is "
-           "[this, handler] because timer_init declares no `any... arguments` tail. Declaring the tail (see "
-           "timer_init, which names what it costs) means this entry's tail travels as the task's own "
-           "arguments and TimerTask::cb grows with it");
+    /* HTML §8.7 step 9.7 invokes the handler "given arguments": the entry's tail is that list, taken into the
+       task's own arguments after its fixed ones (TT_ARG_N), since the entry may be gone by substep 9.11. */
+    if (n) {
+        args = js_malloc(docctx, sizeof(JSValue) * n);
+        CHECK(args != NULL, "timer: OOM taking a timer's arguments into its task");
+        for (uint32_t k = 0; k < n; k++) args[k] = JS_GetPropertyUint32(docctx, e, TE_ARG0 + k);
+    }
     /* §8.7 Timers's STEP 11, READ BACK — "Set task's timer nesting level to nestingLevel". The level was
        computed at the SET, out of the task that was running THEN, and it rode the entry to here for the reason
        TE_NEST names; the task publishes it around its own steps, which is what makes step 3 answerable both
@@ -1549,8 +1558,10 @@ int timer_run_due(JSContext *ctx)
        driver happens to be stepping. Minting the callee in `docctx` is the same statement one level down —
        a C function answers out of the realm that DEFINED it. */
     {
-        JSValueConst targ[TT_ARG_N];
+        JSValueConst *targ = js_malloc(docctx, sizeof(JSValue) * (TT_ARG_N + n));
         JSValue task, lvl, idv, repv;
+
+        CHECK(targ != NULL, "timer: OOM queuing a timer's task");
 
         DCHECK(g_task_stepid >= 0,
                "§8.7 Timers's step 9 task was queued before timer_init registered its machine — the machine "
@@ -1564,18 +1575,22 @@ int timer_run_due(JSContext *ctx)
         targ[TT_ARG_ID] = idv;
         targ[TT_ARG_REPEAT] = repv;
         targ[TT_ARG_TIMEOUT] = timeout;
+        for (uint32_t k = 0; k < n; k++) targ[TT_ARG_N + k] = args[k];
         task = JS_NewCFunction2(docctx, NULL, "timerTask", TT_ARG_N, JS_CFUNC_step, g_task_stepid);
         CHECK(!JS_IsException(task),
               "timer: §8.7 Timers's step 9 task could not be allocated — a dropped task is a callback the "
               "page asked for and never gets, which is invisible from outside");
         if (due != 0) engine_task_arrival((uint64_t)due);
-        JS_EnqueueCallTask(docctx, task, TT_ARG_N, targ, TASK_SOURCE_TIMER);   /* §8.7 step 9 */
+        JS_EnqueueCallTask(docctx, task, (int)(TT_ARG_N + n), targ, TASK_SOURCE_TIMER);   /* §8.7 step 9 */
         engine_task_arrival(0);
+        js_free(docctx, targ);
         JS_FreeValue(docctx, task);
         JS_FreeValue(docctx, lvl);
         JS_FreeValue(docctx, idv);
         JS_FreeValue(docctx, repv);
     }
+    for (uint32_t k = 0; k < n; k++) JS_FreeValue(docctx, args[k]);
+    js_free(docctx, args);
     JS_FreeValue(docctx, timeout);
     JS_FreeValue(docctx, this_arg);
     JS_FreeValue(docctx, handler);
@@ -1763,12 +1778,12 @@ static int js_set_timer(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
        this body is entered — the `if (argc < 1) JS_ThrowTypeError` that stood here was a consumer restating
        its producer's contract. `idl_arg_default(1, IDL_DEFAULT_ZERO)` then guarantees position 1, so an
        `argc >= 2` test here was a hole that could never be taken.
-       IT IS AN EQUALITY AND NOT A `>=`, so the day §8.7's `any... arguments` tail is declared (see timer_init,
-       which names why it is not) this fires and names the two positions below that assume the count. */
-    DCHECK(argc == (magic == TI_MAGIC_REARM ? 3 : 2),
-           "§8.7's timer initialization steps reached their body with an argument count no declaration of them "
-           "produces — the two page-facing members have position 0 required and position 1 carrying the IDL's "
-           "`= 0`, and substep 9.11's door declares those two plus step 2's `previousId`");
+       The `any... arguments` tail follows: from position 2 for the two members, from 3 for substep 9.11's door,
+       whose third position is step 2's `previousId`. */
+    DCHECK(argc >= (magic == TI_MAGIC_REARM ? 3 : 2),
+           "§8.7's timer initialization steps reached their body with fewer arguments than any declaration of "
+           "them produces — the two page-facing members have position 0 required and position 1 carrying the "
+           "IDL's `= 0`, and substep 9.11's door declares those two plus step 2's `previousId`");
     if (magic == TI_MAGIC_REARM) {
         double d = 0;
 
@@ -2076,8 +2091,7 @@ static int js_set_timer(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
        it. */
     /* BORROWED, NOT HANDED OVER: timer_set reads `timeout` through event_loop_moment_plus, which builds the expiry
        as a NEW value on both of its paths, so the state keeps owning this one and the teardown releases it.
-       §8.7's `any... arguments` tail is not declared, so there are no extra arguments to pass — see timer_init,
-       which names what declaring it costs.
+       The `arguments` list is the declaration's variadic tail, from position 2 (3 for substep 9.11's door).
        §8.7 STEP 10, "Increment nestingLevel by one", IS THE `+ 1` — and step 11 is what timer_set does with
        it. The increment is HERE and not inside timer_set because it is this algorithm's step: `timer_after`'s
        task is not one this algorithm created, so it passes step 3's own 0 through unincremented.
@@ -2086,8 +2100,12 @@ static int js_set_timer(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
        task's own DCHECK reads that from the other end. */
     g_init_steps_run++;
     if (prev_id) g_init_steps_rearm++;
-    *presult = JS_NewInt32(ctx, timer_set(gctx, s->timeout, repeat, s->nest + 1, prev_id, s->this_arg,
-                                          s->handler, 0, NULL));
+    {
+        int first = magic == TI_MAGIC_REARM ? 3 : 2;
+
+        *presult = JS_NewInt32(ctx, timer_set(gctx, s->timeout, repeat, s->nest + 1, prev_id, s->this_arg,
+                                              s->handler, argc - first, argv + first));
+    }
     return JS_STEP_DONE;
     /* nothing is queued: the driver asks when the clock may move */
 }
@@ -2476,15 +2494,8 @@ static JSValue js_queue_microtask(JSContext *ctx, JSValueConst this_val, int arg
      undefined clearInterval(optional long id = 0);
    `handler` is that three-armed union and `timeout` is a long, so BOTH can run the page's code — a toString on
    the non-callable arm, a valueOf on the delay — and neither is a string.
-   THE `any...` TAIL IS NOT DECLARED, AND IT IS THEREFORE DROPPED — this said the opposite (`a position the
-   IDL does not name is passed through as it is`) and that is measurably false: a NON-variadic member's
-   argument count is min(passed, declared) (idl_args.c), so this body can never see a third position and
-   `setTimeout(f, 0, x)` invokes f with no arguments where §8.7 step 9's task invokes it "given arguments".
-   Declaring it is not one call to idl_variadic: a variadic member repeats its LAST declared type for the
-   tail, which here is IDL_LONG and would coerce every extra argument to a number, so the type list grows a
-   third IDL_ANY entry and `idl_variadic()` is set beside `idl_optional_from` — the flag composes with the STEP
-   declaration below, which the `idl_method_id_ext` this paragraph used to name does not (that entry builds a
-   PLAIN-BODY member, and these two are machines). The body's `argc == 2` assert is what fires the day it lands.
+   The `any...` tail is declared as a third IDL_ANY position with idl_variadic(), since a variadic member
+   repeats its last declared type; it reaches the body unconverted and rides the entry (TE_ARG0) to the task.
    DECLARED ONCE PER AGENT, installed per realm: a declaration builds a pool entry and a member has ONE, and
    `idl_optional_from` names the member the LAST declaration made — so it belongs beside it, here.
    ALL FOUR PAGE-FACING MEMBERS ARE STEP MACHINES, and that is what each ALGORITHM asks rather than a policy:
@@ -2526,12 +2537,12 @@ static void timer_host_timeout_job(JSContext *realm, JSValueConst job, double mi
 
 void timer_init(JSContext *ctx)
 {
-    static const IdlArgType SET_TIMER[2] = { IDL_STRING_UNLESS_CALLABLE, IDL_LONG };
-    /* SUBSTEP 9.11's THREE ARGUMENTS. The first two are the members' own; the third is step 2's `previousId`,
-       a `long` because §8.7's identifiers are the `long` the two setters return. All three are REQUIRED —
-       no idl_optional_from below — because this door is never reached from a page and every caller of it is
-       the task machine, which has all three or is not a repeat at all. */
-    static const IdlArgType REARM_TIMER[3] = { IDL_STRING_UNLESS_CALLABLE, IDL_LONG, IDL_LONG };
+    static const IdlArgType SET_TIMER[3] = { IDL_STRING_UNLESS_CALLABLE, IDL_LONG, IDL_ANY };
+    /* SUBSTEP 9.11's ARGUMENTS. The first two are the members' own; the third is step 2's `previousId`, a `long`
+       because §8.7's identifiers are the `long` the two setters return; then the `arguments` tail. The three are
+       REQUIRED — no idl_optional_from below — because this door is never reached from a page and every caller
+       of it is the task machine, which has all three or is not a repeat at all. */
+    static const IdlArgType REARM_TIMER[4] = { IDL_STRING_UNLESS_CALLABLE, IDL_LONG, IDL_LONG, IDL_ANY };
     static const IdlArgType CLEAR_TIMER[1] = { IDL_LONG };
 
     DCHECK(!g_ready, "timer_init ran twice — §8.7 Timers's members are declared once per agent");
@@ -2540,17 +2551,20 @@ void timer_init(JSContext *ctx)
        position with no declared default is ABSENT (15.4.2 / 16.2's "missing") — so all four members reached
        their bodies with an undefined where the IDL
        guarantees a number, and each body would have had to invent the 0 its declaration owes it. */
-    g_id_set_timeout = idl_method_id_step(ctx, SET_TIMER, 2, NULL, 0, &TI_DECL, TI_MAGIC_TIMEOUT);
+    g_id_set_timeout = idl_method_id_step(ctx, SET_TIMER, 3, NULL, 0, &TI_DECL, TI_MAGIC_TIMEOUT);
     idl_optional_from(1);
     idl_arg_default(1, IDL_DEFAULT_ZERO, NULL);
-    g_id_set_interval = idl_method_id_step(ctx, SET_TIMER, 2, NULL, 0, &TI_DECL, TI_MAGIC_INTERVAL);
+    idl_variadic();
+    g_id_set_interval = idl_method_id_step(ctx, SET_TIMER, 3, NULL, 0, &TI_DECL, TI_MAGIC_INTERVAL);
     idl_optional_from(1);
     idl_arg_default(1, IDL_DEFAULT_ZERO, NULL);
+    idl_variadic();
     /* §8.7's SUBSTEP 9.11 DOOR — the same TI_DECL, and NOT installed on any global: it is reached only by
        js_timer_task_step, through idl_step_function, which is how autofocus.c reaches §6.6.7's flush and
        focus.c its own machines. Minting it that way rather than with a hand-written JS_NewCFunction2 is what
        keeps the pool's name on it, so a parked re-arm says which algorithm it is parked in. */
-    g_id_rearm = idl_method_id_step(ctx, REARM_TIMER, 3, NULL, 0, &TI_DECL, TI_MAGIC_REARM);
+    g_id_rearm = idl_method_id_step(ctx, REARM_TIMER, 4, NULL, 0, &TI_DECL, TI_MAGIC_REARM);
+    idl_variadic();
     /* §8.7's TWO CLEARERS, ONE DECLARATION, NO MAGIC. They are two MEMBERS, so each takes its own pool entry
        and its own `= 0` default; they are ONE ALGORITHM, so both entries carry the same body and the same
        stage list, and neither passes a magic because the body has nothing to ask about which member it is. */
@@ -2648,8 +2662,8 @@ void timer_install(JSContext *ctx, JSValueConst global)
        (X, « », « ») and the length is 0.
        Both numbers are already stated by the declarations in timer_init — `idl_optional_from(1)` for the two
        setters and `idl_optional_from(0)` for the two clearers — which is the whole of the defect: the fact was
-       written twice and only one copy was §3.7.7's. The `any...` tail is not yet declared (see timer_init),
-       and that does not move either number: the tail is optional under step 5.9.1 either way. */
+       written twice and only one copy was §3.7.7's. The variadic `any...` tail moves neither number: it is
+       optional under step 5.9.1. */
     idl_install_method(ctx, g, TIMER_SET_TIMEOUT_NAME, g_id_set_timeout);
     idl_install_method(ctx, g, TIMER_SET_INTERVAL_NAME, g_id_set_interval);
     /* …AND THE TIMER TASK SOURCE'S ENTRY TABLE. BOTH names and not one: HTML §8.7 "Timers" gives the two one
