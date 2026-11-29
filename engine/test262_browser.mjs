@@ -105,9 +105,11 @@ function runOne(text) {
   const html = "<!doctype html><meta charset=utf-8><script>\n" + text + "\n</script>\n";
   const rec = documentRecord("https://t262.test/", "t262", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
   return new Promise((resolve) => {
-    const child = spawn("/bin/sh", ["-c", `ulimit -t ${CPU_BUDGET_S}; exec "$0" --abi`, bin],
-                        { stdio: ["pipe", "pipe", "pipe"] });
-    /* Two streams, kept apart: a chunk of one can land inside a line of the other. */
+    /* One stream in write order: console.c writes @LOG to stderr unbuffered and the census lines go to stdout
+       after it, so only a merged pipe says which @RESULT was composed after the end marker. A zone verb is a
+       lowercase word and a tab; any other line that is not an @-record is the engine's own diagnostic text. */
+    const child = spawn("/bin/sh", ["-c", `ulimit -t ${CPU_BUDGET_S}; exec "$0" --abi 2>&1`, bin],
+                        { stdio: ["pipe", "pipe", "ignore"] });
     const lines = [];
     let held = "", err = "", refused = null, ended = false, result = null;
     child.stdout.on("data", (d) => {
@@ -115,16 +117,16 @@ function runOne(text) {
       held = parts.pop();
       for (const l of parts) {
         lines.push(l);
-        const verb = l.split("\t")[0];
+        const verb = /^[a-z]+\t/.test(l) ? l.split("\t")[0] : null;
         if (l.startsWith("@LOG ") && /"(@@T262:END|Test262:Async[A-Za-z]*)/.test(l)) ended = true;
         if (l.startsWith("@RESULT ") && ended && result === null) { result = l; child.kill("SIGTERM"); }
         if (l.startsWith("@")) continue;
-        if (verb === "poll") child.stdin.write("go\n");
+        if (verb === null) err += l + "\n";
+        else if (verb === "poll") child.stdin.write("go\n");
         else if (verb === "stalled") child.stdin.write(`decline\t${END_OF_WORK}\ngo\n`);
         else if (refused === null) { refused = l.slice(0, 200); child.stdin.end(); }
       }
     });
-    child.stderr.on("data", (d) => { err += d; });
     child.stdin.on("error", () => {});
     child.stdin.write(rec + "\n");
     child.on("close", (code, signal) => resolve({ code, signal, lines: held ? [...lines, held] : lines, err, refused,
