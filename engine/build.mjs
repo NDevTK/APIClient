@@ -30,7 +30,7 @@ import { composerFields, defFields } from "./census_rows.mjs";
 import { nativeHostLibs } from "./native_libs.mjs";
 import { icu, icuWasm64, ICU_NATIVE } from "./icu.mjs";
 import { writeReachTable } from "./reach_table.mjs";
-import { buildNativeHost, runNativeHost, runNativeEngine, HOST_FIXTURE } from "./native_host.mjs";
+import { buildNativeHost, runNativeHost, HOST_FIXTURE } from "./native_host.mjs";
 
 /* Source-derived facts. Readers below take contracts from engine/host's own sources (a census's row set from
    its declaration, a tuning constant, a census's reserved key) instead of restating them. Every such fact is
@@ -8642,8 +8642,9 @@ const FINDINGS = [];
 /* `native-host`: the native host (the Rust crate host/) linted and compiled, and run once over the
    fixture document HOST_FIXTURE against the production ABI artifact linked above; it prints the engine's result
    document. A run that exits non-zero or prints no `@RESULT` is a DEFECT of the vehicle's own machinery. The
-   native engine program, in the artifact's regime, then runs the same document through its `--abi` entry, and
-   the vehicle stage compares the two runs' answers and work (engine/vehicle.mjs's compareAbiRuns). */
+   same host then runs the same document with the native engine program, in the artifact's regime, as its engine
+   process (`--engine-native`), and the vehicle stage compares the two runs' answers and work
+   (engine/vehicle.mjs's compareAbiRuns). */
 if (NATIVE_HOST_MODE) {
   const label = "native host (" + WASM_REGIME + ")";
   const out = join(OUT, "apiclient-host");
@@ -8656,7 +8657,7 @@ if (NATIVE_HOST_MODE) {
     let stage;
     if (!linked.ok) stage = { label, verdict: "FAILED — " + linked.why, code: 1, kind: STAGE_KIND.DEFECT };
     else {
-      const r = runNativeHost(out, ABI_WASM, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE);
+      const r = runNativeHost(out, { wasm: ABI_WASM }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE);
       process.stdout.write(r.stdout || "");
       process.stderr.write(r.stderr || "");
       hostRun = abiReading((r.stdout || "") + (r.stderr || ""), r.status, r.signal, label);
@@ -8671,10 +8672,10 @@ if (NATIVE_HOST_MODE) {
   const nat = await nativeProgram("none", WASM_REGIME, "none");
   stages.push(onHost(nat.stage, STAGE_HOST.NATIVE));
   let natRun = null;
-  if (nat.bin !== null) {
-    const r = await runNativeEngine(nat.bin, HOST_FIXTURE.url, HOST_FIXTURE.html);
-    writeFileSync(join(OUT, "native-host-fixture.native.log"), r.stdout + r.stderr);
-    natRun = abiReading(r.stdout + r.stderr, r.status, r.signal, "the native engine's --abi run");
+  if (nat.bin !== null && hostRun !== null) {
+    const r = runNativeHost(out, { native: nat.bin }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE);
+    writeFileSync(join(OUT, "native-host-fixture.native.log"), (r.stdout || "") + (r.stderr || ""));
+    natRun = abiReading((r.stdout || "") + (r.stderr || ""), r.status, r.signal, "the host's --engine-native run");
   }
   const pair = `vehicle (${doc})`;
   if (hostRun === null) stages.push(onHost(skipped(pair, "the native host did not run"), STAGE_HOST.PAIR));

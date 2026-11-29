@@ -6,7 +6,7 @@
 //!   apiclient-host --engine <qjs.wasm> --store <object store> --net-process <apiclient-net-process>
 //!                  --ca-bundle <pem> (--seed <url> | < one `document` record)
 //!
-//! In a host-dev build, `--engine-native <qjs-native program>` in place of `--engine` and `--store` runs the
+//! `--engine-native <qjs-native program>` in place of `--engine` and `--store` runs the
 //! native engine build as the engine process, unsandboxed, so a debugger can attach to it: a development
 //! vehicle whose run states it in its `@DEVENGINE` record. The shipped path is the WASM engine.
 //!
@@ -295,13 +295,10 @@ fn file_digest(path: &str) -> String {
         .collect()
 }
 
-/// `--engine-native`: the development vehicle (EngineProcess::spawn_native_for_dev), refused in a release
-/// build. Its record precedes everything the run writes, so no reading of the run is taken for the shipped
-/// engine's.
+/// `--engine-native`: the development vehicle (EngineProcess::spawn_native_for_dev), a command-line option as
+/// Chromium's `--no-sandbox` is, in either build regime so the vehicle stage compares both. Its record precedes
+/// everything the run writes, so no reading of the run is taken for the shipped engine's.
 fn native_engine(pump: &Pump, program: &str, limits: Limits) -> (EngineProcess, String) {
-    if !cfg!(debug_assertions) {
-        panic!("--engine-native is a development vehicle, and this host is a release build");
-    }
     let digest = file_digest(program);
     apiclient_check::emit(&format!(
         "@DEVENGINE {{\"program\":{},\"digest\":\"{digest}\",\"sandboxed\":false}}\n",

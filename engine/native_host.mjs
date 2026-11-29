@@ -7,7 +7,7 @@
  * lock and toolchain did not move recompiles only the host's own sources. CARGO_TARGET_DIR, where set, names
  * it instead, for a lane that keeps its own. */
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -82,44 +82,17 @@ const netProcessBeside = (bin) => join(dirname(bin), "apiclient-net-process");
 /* The system's CA bundle, which the network process reads after it sandboxes itself. */
 const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
-/* One run of the host over the fixture document `html` at `url`, against the engine module `wasm`, whose compiled
-   form the host keeps in the object store `store`. Answers the run's captured stdout, stderr and termination. */
-export function runNativeHost(bin, wasm, url, html, store) {
+/* One run of the host over the fixture document `html` at `url`. `engine` is `{ wasm }`, the engine module whose
+   compiled form the host keeps in the object store `store`, or `{ native }`, the native engine program the host
+   runs as its engine process (`--engine-native`, the development vehicle). Answers the run's captured stdout,
+   stderr and termination. */
+export function runNativeHost(bin, engine, url, html, store) {
   if (!existsSync(CA_BUNDLE)) throw new Error("[native-host] no CA bundle at " + CA_BUNDLE);
+  if (("wasm" in engine) === ("native" in engine))
+    throw new Error("[native-host] a host run names one engine, a wasm module or a native program");
   const rec = documentRecord(url, "native_host", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
-  return run(bin, ["--engine", wasm, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE,
-                   "--store", store.dir],
-             { input: rec + "\n" });
-}
-
-/* One run of the native engine program's `--abi` entry (engine/host/test_forced.c) over the same document: the
-   trusted zone's side of its channel with no egress and no peer, answering each `poll` and `stalled` round with
-   `go` and paying nothing, so it is the host's counterpart only for a document that owes no request, as
-   HOST_FIXTURE does. Answers the run's captured stdout, stderr, status and signal. */
-export function runNativeEngine(bin, url, html) {
-  const rec = documentRecord(url, "native_host", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
-  return new Promise((done, fail) => {
-    const c = spawn(bin, ["--abi"], { stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "", stderr = "", line = "";
-    c.stdout.setEncoding("utf8");
-    c.stderr.setEncoding("utf8");
-    c.stdout.on("data", (d) => {
-      stdout += d;
-      line += d;
-      for (let i = line.indexOf("\n"); i >= 0; i = line.indexOf("\n")) {
-        const l = line.slice(0, i);
-        line = line.slice(i + 1);
-        if (l.startsWith("poll\t") || l.startsWith("stalled\t")) c.stdin.write("go\n");
-      }
-    });
-    c.stderr.on("data", (d) => { stderr += d; });
-    /* The program exits between asking a round and reading its answer only when it crashes, which its status
-       states; the write that loses that race is not a second failure. */
-    c.stdin.on("error", (e) => { if (e.code !== "EPIPE") fail(e); });
-    c.on("error", fail);
-    c.on("close", (status, signal) => done({ stdout, stderr, status, signal }));
-    c.stdin.write(rec + "\n");
-  });
+  const eng = "wasm" in engine ? ["--engine", engine.wasm, "--store", store.dir] : ["--engine-native", engine.native];
+  return run(bin, [...eng, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE], { input: rec + "\n" });
 }
 
 /* The fixture document the mode runs: inline script only, so no request leaves it and the run needs no egress.
