@@ -5,8 +5,11 @@
    index 6 and not at the start. `indexgatespell` writes the occurring set two more ways, `!(i < 0)` on the query
    and `i !== -1` on the fragment, which narrow to the same set and compose the same heads. `indexgatepos` gates
    the query on `i === 3`, which places the token at index 3, and the fragment on `i !== 3`, whose set keeps -1
-   and so composes nothing: the fragment's candidate is delivered bare.
-   Four of test_forced.c's exploring documents (its TF_DOCS table). Each ends with TF_CANVAS_INK, which
+   and so composes nothing: the fragment's candidate is delivered bare. `indexgatefrom` asks searches from a
+   position: the fragment holds `k=` and none at index 4 or later, so its delivery places the token first and
+   once; the query holds `q=` and, by lastIndexOf from position 3, none at index 3 or before, so its delivery
+   places the token at index 4.
+   Five of test_forced.c's exploring documents (its TF_DOCS table). Each ends with TF_CANVAS_INK, which
    test_forced.c defines before including this. */
 #ifndef ENGINE_HOST_FIXTURE_INDEXGATE_H
 #define ENGINE_HOST_FIXTURE_INDEXGATE_H
@@ -65,6 +68,20 @@ static const char HTML_INDEXGATEPOS[] =
     "var ipH = location.hash;"
     "if (ipH.indexOf('k=') !== 3)"
     "  document.getElementById('igNe3').innerHTML = decodeURIComponent(ipH.slice(1));"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+static const char HTML_INDEXGATEFROM[] =
+    "<!doctype html><html><body>"
+    "<div id='igFromAbs'></div><div id='igLastBefore'></div>"
+    "<script>"
+    "var ifH = location.hash;"
+    "if (ifH.indexOf('k=') >= 0 && ifH.indexOf('k=', 4) < 0)"
+    "  document.getElementById('igFromAbs').innerHTML = decodeURIComponent(ifH.slice(ifH.indexOf('k=') + 2));"
+    "var ifS = location.search;"
+    "if (ifS.lastIndexOf('q=', 3) < 0 && ifS.indexOf('q=') >= 0)"
+    "  document.getElementById('igLastBefore').innerHTML = decodeURIComponent(ifS.slice(ifS.indexOf('q=') + 2));"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

@@ -3900,6 +3900,7 @@ TF_DOCS[] = {
     { "indexgatefar", HTML_INDEXGATEFAR },
     { "indexgatespell", HTML_INDEXGATESPELL },
     { "indexgatepos", HTML_INDEXGATEPOS },
+    { "indexgatefrom", HTML_INDEXGATEFROM },
     { "docnamed", HTML_DOCNAMED },
     { "windowname", HTML_WINDOWNAME },
     { "clobber", HTML_CLOBBER },
@@ -27468,7 +27469,7 @@ static void ig_row(const char *js, const char *root, const char *head, int *tt, 
              "the fired PoC does not begin with the head the gate's facets compose");
 }
 
-/* The rows of the `indexgate` and `indexgatefar` documents (fixture/indexgate.h). */
+/* The rows of the index-gate documents (fixture/indexgate.h). */
 TF_UNIT void probes_indexgate(const char *js, Probe *tab, int *n) {
     const char *q_why = NULL, *f_why = NULL, *r_why = NULL;
     int q_tt = 1, f_tt = 1, r_tt = 1;
@@ -27492,7 +27493,15 @@ TF_UNIT void probes_indexgate(const char *js, Probe *tab, int *n) {
              "NOT REACHED: the ungated fragment's sink fired no PoC, so the control is unscored");
     fold_row(&n3_tt, &n3_why, nhas && !s_poc(js, "innerHTML", nsrc, "x") && !s_poc(js, "innerHTML", nsrc, "k="),
              "a set that keeps -1 composed a head: a facet was filed where the gate proves nothing");
+    /* Searches from a position: each is its own question, beside the search of the whole String. */
+    const char *fa_why = NULL, *lb_why = NULL;
+    int fa_tt = 1, lb_tt = 1;
+
+    ig_row(js, LOCATION_HASH_SRC, "k=", &fa_tt, &fa_why);
+    ig_row(js, LOCATION_SEARCH_SRC, "xxxq=", &lb_tt, &lb_why);
     const Probe rows[] = {
+        { "ig-from-absent-poc", fa_tt, "'igFromAbs'", SESS_EXPLORE, fa_why },
+        { "ig-last-before-poc", lb_tt, "'igLastBefore'", SESS_EXPLORE, lb_why },
         { "ig-not-lt-poc", nl_tt, "'igNotLt'", SESS_EXPLORE, nl_why },
         { "ig-ne-minus-poc", nm_tt, "'igNeMinus'", SESS_EXPLORE, nm_why },
         { "ig-eq3-poc", e3_tt, "'igEq3'", SESS_EXPLORE, e3_why },
