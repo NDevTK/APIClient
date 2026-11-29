@@ -56749,6 +56749,9 @@ typedef struct JSParseState {
        next poll hands the thread back without asking again. */
     REParseState *pd_re;
     bool pd_rest_owed;
+    /* The last answer js_parse_want_yield gave from the policy. A scan that rests on a yes owes `pd_rest_owed`
+       before the drive's next dispatch; the drive's own poll and codegen's honour it where they ask. */
+    bool pd_rest_taken;
     /* A regexp literal's scan (js_parse_regexp_step), held across the rests it takes inside the token: its
        cursor, whether it stands in a class or in the flags, and the body and flags built so far (owned while
        `rx_live`). */
@@ -61411,6 +61414,7 @@ static void js_parse_descent_abandon(JSContext *ctx, JSParseState *s)
         string_buffer_free(&s->pd_cooked.b);
     s->pd_cooked.live = false;
     s->pd_rest_owed = false;
+    s->pd_rest_taken = false;
     pd_release(ctx, s);
     s->pd_suspended = false;
 }
@@ -61577,6 +61581,9 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
        A RESUME MUST CONSUME A DISPATCH BEFORE IT MAY SUSPEND AGAIN: the resume re-enters at this label, so an
        unguarded check would suspend, return, resume, and suspend again having done no work — a livelock, not
        a slow parse. Clearing `resuming` makes each drive call advance by exactly one production step. */
+    DCHECK(!s->pd_rest_taken || s->pd_rest_owed,
+           "a scan inside a token took the rest its compile offered and reached the dispatch with no rest owed — "
+           "the drive's next poll would ask the policy again and the parse would run on past the taken rest");
     if (resuming) {
         resuming = false;
     } else {
@@ -63774,6 +63781,7 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
             JSValue cv;
 
             if (r > 0) {
+                s->pd_rest_owed = true;
                 f->state = PDS_TPL_COOKED;
                 goto dispatch;
             }
@@ -67592,6 +67600,7 @@ static bool js_parse_want_yield(JSParseState *s)
         return false;
     if (s->pd_rest_owed) {
         s->pd_rest_owed = false;
+        s->pd_rest_taken = false;
         return true;
     }
     at = js_compile_progress(s);
@@ -67599,9 +67608,11 @@ static bool js_parse_want_yield(JSParseState *s)
         s->pd_mark = at + period;
         if (g_compile_mark_hook != NULL)
             g_compile_mark_hook(at);
-        return js_compile_offer(true);
+        s->pd_rest_taken = js_compile_offer(true);
+    } else {
+        s->pd_rest_taken = js_compile_offer(false);
     }
-    return js_compile_offer(false);
+    return s->pd_rest_taken;
 }
 
 /* TURN THE CRANK UNTIL THE PARSE IS DONE OR THE SCHEDULER WANTS THE THREAD. Returning with `pd_suspended`
@@ -67626,8 +67637,10 @@ static __exception int js_parse_drive_until(JSParseState *s, int r)
            production, which is what turns "the parse gives the thread back" into a statement with a floor
            under it. It is not a BOUND in the other direction either (§NO BOUNDS): nothing here caps how far a
            stint may go, and a policy that never wants the thread parses the whole program in one. */
-        if (s->pd_suspended && js_parse_want_yield(s))
+        if (s->pd_suspended && js_parse_want_yield(s)) {
+            s->pd_rest_taken = false;   /* honoured: this return is the suspension */
             return 0;
+        }
     }
     return r;
 }
