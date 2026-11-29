@@ -515,23 +515,17 @@ bool event_target_listeners_each(JSContext *ctx, JSValueConst target,
    the relevant global object. See the body for why it replaces the maps rather than deleting the slots. */
 void event_target_erase_all(JSContext *ctx, JSValueConst target);
 
-/* DOM §2.9's ACTIVATION BEHAVIOUR — what makes a click on an `<a href>` FOLLOW the link, on a `<form>`'s submit
-   button submit, on a checkbox toggle it. It is not a listener and a page cannot register one: the dispatch
-   picks an ACTIVATION TARGET while it builds the propagation path — the nearest entry, target first, that HAS
-   one — and runs it AFTER the walk, only if nothing called preventDefault. That "only if" is the whole of what
-   `preventDefault` means on a click, and with no activation behaviour at all it meant nothing: §2.9 ran its
-   three legs and then dropped the event, so `<a href>` clicked navigated nowhere and `e.preventDefault()`
-   suppressed something that was never going to happen.
-   The two halves are declared by whoever owns the element, for the reason the tree walk is: this file does not
-   know what an `<a>` is. `has` answers whether that element has one; `run` PERFORMS it, and it performs it as a
-   STEP: §4.6.3's is a navigation, navigating fetches, and a fetch is a host-owed answer that suspends the
-   asking flow. So `run` has a step's return contract — JS_STEP_YIELD to be re-entered, JS_STEP_DONE when it is
-   finished — and its own two words of state on the dispatch machine, which is already a step machine and can
-   therefore hold the suspension. A `void` hook could only ever reach a SYNCHRONOUS behaviour, which is the same
-   ceiling `window.open` had while it was a plain C body.
-   `h` is the dispatch machine's own header and `ua_phase` its byte for a question over §6.4.1's activation
-   state (user_activation.h), so a behaviour can ask one, which forks, as §7.3.1.7 step 8's popup blocker does.
-   ONE CLAIMANT, AND A NULL PAIR GIVES IT BACK — see event_target_set_tree above for why. */
+/* DOM §2.9's activation behaviour: what makes a click on an `<a href>` follow the link, on a `<form>`'s submit
+   button submit, on a checkbox toggle it. It is not a listener and a page cannot register one: the dispatch picks
+   an activation target while it builds the propagation path (the nearest entry, target first, that has one) and
+   runs it after the walk, only if nothing called preventDefault, which is the whole of what `preventDefault`
+   means on a click.
+   The two halves are declared by whoever owns the element, as the tree walk is: `has` answers whether that
+   element has one; `run` performs it as a step (§4.6.5's is a navigation, and a fetch suspends the asking flow),
+   with a step's return contract (JS_STEP_YIELD to be re-entered, JS_STEP_DONE when finished) and its own state on
+   the dispatch machine, which holds the suspension: `phase` and `req`, and `ua_phase`, its byte for a question
+   over §6.4.1's activation state (user_activation.h), which forks on `h`, the dispatch machine's header, as
+   §7.3.1.7 step 8's popup blocker does. One claimant, and a null pair gives it back (see event_target_set_tree). */
 void event_target_set_activation(bool (*has)(JSContext *ctx, JSValueConst el),
                                  int (*run)(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev,
                                             uint8_t *phase, uint8_t *ua_phase, uint32_t *req));

@@ -4628,7 +4628,7 @@ static bool url_matches_about_blank(JSContext *ctx, const char *url)
  * it reads as authoritative and sends the reader somewhere that does not say this. The steps below are
  * §7.2.2.1's; the choice they delegate is §7.3.1.7's. Only this block is corrected — the rest of this file's
  * §7.4 citations are a separate reading, and a sweep would be a diff nobody can check. */
-/* WHERE THIS MACHINE RESTS. The navigate is the LOAD JOB's to suspend, not this member's; what rests here is
+/* Where this machine rests. The navigate is the load job's to suspend, not this member's; what rests here is
    §7.3.1.7 step 8, whose popup blocker asks §6.4.1's transient activation (a fork) and whose create consumes
    user activation (§6.4.2), each at a stage of its own. Every entry re-derives the arguments, which the IDL
    layer has already converted. */
