@@ -1,11 +1,12 @@
 /* The wrap-reverse document (`wrapreverse`): css-flexbox-1 §5.2 "Flex Line Wrapping: the flex-wrap property"'s
-   `wrap-reverse`, which swaps cross-start and cross-end, so the lines stack from the bottom of a `row` container
-   and the right of a `column` one, `flex-start` and `start` name opposite sides (css-align-3 §4.1), and §8.3's
-   baseline group is placed against the cross-start margin edges. Chrome aligns an overflowing `safe` line pack
-   at the container's start side, and space-between's fallback unsafe. One of test_forced.c's exploring
-   documents (its TF_DOCS table). Each row reports an item's border box and its offset in its container,
-   WxH@X_Y; Chrome for Testing 155.0.8059.84 gives every value expected. It ends with TF_CANVAS_INK, which
-   test_forced.c defines before including it. */
+   `wrap-reverse`, which swaps cross-start and cross-end, so the lines stack from the bottom of a `row` container and
+   the right of a `column` one, `flex-start` and `start` name opposite sides (css-align-3 §4.1), and §8.3's baseline
+   group is placed against the cross-start margin edges; a `column wrap` container's items declaring their widths
+   size its lines (§9.4 "Cross Size Determination" step 7). Chrome aligns an overflowing `safe` line pack at the
+   container's start side, and space-between's fallback unsafe. One of test_forced.c's exploring documents (its
+   TF_DOCS table). Each row reports an item's border box and its offset in its container, WxH@X_Y; Chrome for Testing
+   155.0.8059.84 gives every value expected. It ends with TF_CANVAS_INK, which test_forced.c defines before including
+   it. */
 #ifndef ENGINE_HOST_FIXTURE_WRAPREVERSE_H
 #define ENGINE_HOST_FIXTURE_WRAPREVERSE_H
 #ifndef TF_CANVAS_INK
@@ -90,14 +91,17 @@ static const char HTML_WRAPREVERSE[] =
     "align-content:flex-start\"><div id=C1 style=\"width:30px;height:20px\"></div><div id=C2 style=\"width:20px;"
     "height:20px;margin-left:4px\"></div><div id=C3 style=\"width:50px;height:20px;align-self:flex-start\"></div>"
     "</div>"
+    "<div style=\"display:flex;flex-flow:column wrap;width:100px;height:50px;align-content:flex-start\">"
+    "<div id=D1 style=\"width:20px;height:20px\"></div><div id=D2 style=\"width:30px;height:20px\"></div>"
+    "<div id=D3 style=\"width:50%;height:20px\"></div></div>"
     "<script>"
     "function Z(i){var e=document.getElementById(i),r=e.getBoundingClientRect(),"
     "p=e.parentElement.getBoundingClientRect();return r.width+'x'+r.height+'@'+(r.left-p.left)+'_'+(r.top-p.top);}"
     "var q='',"
-    "k=('a1 a2 a3 b1 b2 b3 c1 c2 c3 d1 d2 d3 e1 e2 e3 f1 f2 f3 g1 g2 g3 h1 h2 h3 i1 i2 i3 j1 j2 j3 k1 k2 k3 n1 n2 n3 '"
-    "+"
-    "'o1 o2 o3 p1 p2 p3 q1 q2 q3 r1 r2 r3 v1 v2 v3 w1 w2 w3 '"
-    "+'x1 x2 x3 y1 y2 y3 z1 z2 z3 A1 A2 A3 B1 B2 B3 C1 C2 C3').split(' '),"
+    "k=('a1 a2 a3 b1 b2 b3 c1 c2 c3 d1 d2 d3 e1 e2 e3 f1 f2 f3 g1 g2 g3 h1 h2 h3 '"
+    "+'i1 i2 i3 j1 j2 j3 k1 k2 k3 n1 n2 n3 o1 '"
+    "+'o2 o3 p1 p2 p3 q1 q2 q3 r1 r2 r3 v1 v2 v3 w1 w2 w3 x1 x2 '"
+    "+'x3 y1 y2 y3 z1 z2 z3 A1 A2 A3 B1 B2 B3 C1 C2 C3 D1 D2 D3').split(' '),"
     "i;"
     "for(i=0;i<k.length;i++)q+=(i?'&':'')+k[i]+'='+Z(k[i]);"
     "fetch('/api/wrapreverse?'+q);"

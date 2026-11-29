@@ -25911,6 +25911,9 @@ TF_UNIT void probes_wrapreverse(const char *js, Probe *tab, int *n) {
         { "C1", "30x20@70_0", "css-flexbox-1 §8.3: column baselines are not flush with the right cross-start" },
         { "C2", "20x20@70_20", "css-flexbox-1 §8.3: column baselines are not flush with the right cross-start" },
         { "C3", "50x20@50_40", "css-flexbox-1 §8.3: column baselines are not flush with the right cross-start" },
+        { "D1", "20x20@0_0", "css-flexbox-1 §9.4: a declared item width does not size a column line" },
+        { "D2", "30x20@0_20", "css-flexbox-1 §9.4: a declared item width does not size a column line" },
+        { "D3", "50x20@30_0", "css-flexbox-1 §9.4: a declared item width does not size a column line" },
     };
     const char *fl_why = NULL; int fl_tt = !!strstr(js, "\"/api/wrapreverse\"");
     unsigned i;

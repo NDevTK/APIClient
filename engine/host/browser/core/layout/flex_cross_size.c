@@ -156,10 +156,12 @@ static CssPx fx_line_cross_size(lxb_dom_element_t *container, bool vertical)
      - Block arm: both intrinsic block sizes are "equivalent to its automatic size", so the formula is that one
        number A, `used_value_block_level_content_px` (CSS 2.1 §10.6 and §10.7 over a §10.3.3 box), which this
        file must not copy. The available space does not enter.
-     - Inline arm: the formula over css-sizing-3 §5.1's pair (core/layout/intrinsic_size.h) and the stretch-fit
-       size (§2.1: "for the inline axis, this is called the 'available width' in CSS2.1§10.3.5 and computed by
-       the rules in CSS2.1§10.3.3"), i.e. the container's inner cross size less the item's cross edges
-       (`avail`). Written in CSS 2.2 §10.3.5's order like used_value.c's `uv_shrink_to_fit_width`.
+     - Inline arm: a `width` other than `auto` is the block-level width, the same entry as the block arm, so a
+       declared length is the hypothetical cross size and a percentage resolves against the container. An
+       `auto` one is the formula over css-sizing-3 §5.1's pair (core/layout/intrinsic_size.h) and the
+       stretch-fit size (§2.1: "for the inline axis, this is called the 'available width' in CSS2.1§10.3.5 and
+       computed by the rules in CSS2.1§10.3.3"), i.e. the container's inner cross size less the item's cross
+       edges (`avail`). Written in CSS 2.2 §10.3.5's order like used_value.c's `uv_shrink_to_fit_width`.
    `avail` uses §10.3.3's auto-as-zero margins; step 11's stretched arm uses `fx_cross_margins`, which refuses
    `auto`, so they share no expression. It is the container's inner cross size (step 11: "rather than the flex
    container’s"), one number with the line's here. A replaced item needs no arm: intrinsic_size.c returns its
@@ -168,8 +170,8 @@ static CssPx fx_hypothetical_cross(lxb_dom_element_t *container, lxb_dom_element
 {
     CssPx inner;
 
-    if (vertical) {
-        inner = used_value_block_level_content_px(item, true);
+    if (vertical || !css_computed_length_is(item, "width", CSS_KEYWORD_AUTO)) {
+        inner = used_value_block_level_content_px(item, vertical);
     } else {
         IntrinsicInlineSizes in = intrinsic_inline_sizes(item);
         CssPx surround = css_px_add(fx_cross_border_padding(item, false),
