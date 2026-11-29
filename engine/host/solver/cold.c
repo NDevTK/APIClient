@@ -1479,15 +1479,45 @@ static uint64_t park_recipe_hash(const Flow *f)
     return h;
 }
 
-/* One paged flow in park_twins_check's table, chained by its cheap half's hash. */
+/* A hash of the decision vector park_path_equal compares, equal for equal vectors however their segments split
+   them: each element is mixed with its position in the vector, base first, and the mixes are summed, so the walk
+   from the top segment down needs no copy. */
+static uint64_t park_path_hash(const Flow *f)
+{
+    const void *top = f->dec_blob ? decide_blob_seg(f->dec_blob) : NULL, *s;
+    uint64_t h = 0;
+    int n = 0, at;
+
+    for (s = top; s; s = decide_seg_base(s)) {
+        const signed char *e;
+        n += decide_seg_arms(s, &e);
+    }
+    for (s = top, at = n; s; s = decide_seg_base(s)) {
+        const signed char *e;
+        const int k = decide_seg_arms(s, &e);
+        const uint32_t *keys = decide_seg_keys(s), *roots = decide_seg_roots(s);
+
+        at -= k;
+        for (int i = 0; i < k; i++) {
+            uint64_t x = ((uint64_t)(uint32_t)(at + i) << 32 | keys[i]) ^ ((uint64_t)roots[i] << 8 | (uint8_t)e[i]) *
+                                                                             0x9e3779b97f4a7c15ull;
+            x ^= x >> 31; x *= 0xbf58476d1ce4e5b9ull; x ^= x >> 29;
+            h += x;
+        }
+    }
+    return h + (uint64_t)n;
+}
+
+/* One paged flow in park_twins_check's table, chained by its cheap half's hash and its path's. */
 typedef struct ParkTwin { const Flow *f; struct ParkTwin *next; } ParkTwin;
 PAGED_DEFINE(ParkTwins, ParkTwin)
 BUCKETS_DEFINE(ParkTwinBuckets, ParkTwin, calloc)
 
 /* A record is a recipe, so two records with equal recipes are one flow written twice: each resumes and re-runs the
    same path, a drive to the same call. Asked once a whole-frontier park has written every member, over the members
-   written (`paged`), chained by a hash of the cheap half of the comparison so only equal runs are compared whole:
-   O(paged) per park, never per record, and every block a page (solver/paged.h). A partial park releases each flow
+   written (`paged`), chained by a hash of the cheap half of the comparison and of the path, so only equal runs are
+   compared whole, since members forked from one point share the cheap half: one walk of each member's path per
+   park, never per record or per pair, and every block a page (solver/paged.h). A partial park releases each flow
    it writes at once, so no written member stands in the registry for it to be compared with.
    An invariant of the solver and not of the store: the document parses and resumes either way, and twins cost
    repeated work, never a wrong record. So it is a DFAIL, and its release arm keeps both records (dropping one on
@@ -1511,7 +1541,7 @@ static void park_twins_check(void)
 
         if (!f->paged || park_kind_of(f) != PARK_KIND_FLOW) continue;
         e = ParkTwins_at(&v, n++);
-        head = ParkTwinBuckets_at(&t, park_recipe_hash(f) & (cap - 1));
+        head = ParkTwinBuckets_at(&t, (park_recipe_hash(f) ^ park_path_hash(f)) & (cap - 1));
         e->f = f;
         e->next = *head;
         *head = e;
