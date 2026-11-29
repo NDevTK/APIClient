@@ -159,13 +159,11 @@ static CssPx fx_line_cross_size(lxb_dom_element_t *container, bool vertical)
      - Inline arm: a `width` other than `auto` is the block-level width, the same entry as the block arm, so a
        declared length is the hypothetical cross size and a percentage resolves against the container. An
        `auto` one is the formula over css-sizing-3 §5.1's pair (core/layout/intrinsic_size.h) and the
-       stretch-fit size (§2.1: "for the inline axis, this is called the 'available width' in CSS2.1§10.3.5 and
-       computed by the rules in CSS2.1§10.3.3"), i.e. the container's inner cross size less the item's cross
-       edges (`avail`). Written in CSS 2.2 §10.3.5's order like used_value.c's `uv_shrink_to_fit_width`.
-   `avail` uses §10.3.3's auto-as-zero margins; step 11's stretched arm uses `fx_cross_margins`, which refuses
-   `auto`, so they share no expression. It is the container's inner cross size (step 11: "rather than the flex
-   container’s"), one number with the line's here. A replaced item needs no arm: intrinsic_size.c returns its
-   §10.3.2 size as both terms; the block arm refuses it in `used_value_block_level_content_px`. */
+       stretch-fit size (§2.1, CSS 2.1 §10.3.3's available width): the container's inner cross size less the
+       item's cross edges (`avail`), in §10.3.5's order like used_value.c's `uv_shrink_to_fit_width`.
+   `avail` is the container's inner cross size (step 11), one number with the line's, less §10.3.3's
+   auto-as-zero margins; step 11's stretched arm uses `fx_cross_margins`, which refuses `auto`. A replaced item needs no arm: intrinsic_size.c returns its §10.3.2
+   size as both terms, and the block arm refuses it in `used_value_block_level_content_px`. */
 static CssPx fx_hypothetical_cross(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical)
 {
     CssPx inner;

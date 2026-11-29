@@ -152,14 +152,12 @@ JSValue idle_deadline_for_period(JSContext *ctx, uint32_t period)
 
     DCHECK(g_ready, "an idle period's deadline was minted before §4.3's interface was declared");
     DCHECK(period > 0, "an idle period's deadline was minted for no period — the Window counts from 1");
-    /* THE DEADLINE IS UNKNOWN. The standard leaves the number to the user agent (§5.1 takes it as
-       `getDeadline`) and this one has no honest answer — see js_idle_deadline_time_remaining. What it CAN state
-       is the moment the period began, a real reading of its own clock, so that is the EXAMPLE: §4.3 steps 3
-       and 4 over it give a remaining time of zero when the period's first callback starts, the standard's own
-       initial state ("The deadline is initially set to return zero") reached by computing.
-       ZERO IS THE RIGHT EXAMPLE: it marks the arm a page takes when its budget is spent as primary, so the
-       flow the example follows terminates, while the forced sibling explores the work body.
-       ONE PER PERIOD, named by the Window's document and the period: every callback of a period reads one
+    /* The deadline is unknown: the standard leaves it to the user agent (§5.1's `getDeadline`), and this one
+       has no honest answer (see js_idle_deadline_time_remaining). The example is the moment the period began,
+       a real clock reading, so §4.3 steps 3 and 4 give zero remaining at the period's first callback, the
+       standard's own initial state ("The deadline is initially set to return zero"). Zero makes the spent-budget
+       arm primary, so the example's flow terminates while the forced sibling explores the work body. There is
+       one deadline per period, named by the Window's document and the period: a period's callbacks read one
        getDeadline, and two periods are two moments. */
     snprintf(src, sizeof src, "IdleDeadline.deadline, document %u, idle period %u",
              (unsigned)window_proxy_doc(document_window_proxy(ctx)), (unsigned)period);

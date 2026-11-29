@@ -528,7 +528,7 @@ int concolic_source_cut_due(const char *const *srcs, int n);
  * `computed` is CONSUMED and becomes the joint value's example. */
 JSValue concolic_source_wrap_joint(JSContext *ctx, const char *const *shapes, const char *const *srcs,
                                    int n, unsigned types, JSValue computed);
-/* …AND THE SAME JOINT PROVENANCE FOR A VALUE DERIVED FROM THE FACTS: a function of them that is not one of them
+/* The same joint provenance for a value derived from the facts: a function of them that is not one of them
  * (a length over the device pixel ratio is not the ratio), so it is minted as a derivation, never read as the
  * set's source, and a pin on a fact is never read back as it. `ident` (consumed) is its identity as the caller
  * composes it from the function it computes, NULL where the caller cannot spell that function. `types` and
