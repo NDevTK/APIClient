@@ -19,6 +19,7 @@
 #include "core/crypto/secure_hash.h"   /* a long identity is the digest of its spelling */
 #include "core/url/url.h"              /* a host name is the domain the URL parser reads it as */
 #include "solver/c_alloc.h"   /* a parked constraint's own blocks, for the RAM floor's census */
+#include "solver/mint_examples.h"   /* a dev build checks each identity names one example per path */
 #include "check.h"
 #include <stdarg.h>
 #include <stdlib.h>
@@ -2195,6 +2196,7 @@ void concolic_clear_pins(void) {
     g_env_read = 0;
     memset(g_env_calls, 0, sizeof g_env_calls);
     g_ex_contra_any = g_pin_any = g_type_facet_any = 0;
+    mint_examples_clear();
 }
 
 void concolic_note_env_read(unsigned api_bit) { g_env_read |= api_bit; }
@@ -2212,6 +2214,7 @@ typedef struct {
     Cons *head; int head_n, head_cap; int *head_hash; int head_hash_cap; long head_bytes;
     int *head_wit; int head_wit_n, head_wit_cap;   /* the head's witness list, with the head */
     int rest;   /* a written stub's: it holds no reach on `seg` (concolic_pins_blob_rest) */
+    MintExamples *mx;   /* the path's mint examples, one reference (NULL for none, and in a release build) */
 } PinBlob;
 size_t concolic_pins_blob_blocks(const void *blob) {
     const PinBlob *b = blob;
@@ -2227,6 +2230,7 @@ void *concolic_pins_suspend(void) {
     b->head = NULL; b->head_n = b->head_cap = b->head_hash_cap = 0; b->head_hash = NULL; b->head_bytes = 0;
     b->head_wit = NULL; b->head_wit_n = b->head_wit_cap = 0;
     b->rest = 0;
+    b->mx = mint_examples_take();
     b->delivered = g_cand_delivered;
     b->mint_ord = g_mint_ord;   /* taken, not moved, for the same reason */
     memcpy(b->env_calls, g_env_calls, sizeof b->env_calls);
@@ -2310,6 +2314,8 @@ void *concolic_pins_park(void) {
     g_pins_hash = NULL; g_pins_hash_cap = 0;
     g_pins_wit = NULL; g_pins_wit_n = g_pins_wit_cap = 0;
     g_pins_base = NULL;
+    b->mx = mint_examples_take();   /* moved: the take and the clear are one move */
+    mint_examples_clear();
     return b;
 }
 void concolic_pins_resume(void *blob) {
@@ -2335,6 +2341,7 @@ void concolic_pins_resume(void *blob) {
     memcpy(g_env_calls, b->env_calls, sizeof g_env_calls);
     g_env_read = b->env_read;
     g_ex_contra_any = b->ex_contra_any; g_pin_any = b->pin_any; g_type_facet_any = b->type_facet_any;
+    mint_examples_install(b->mx);   /* the blob keeps its own reference until it is freed, as it does `seg` */
 }
 /* A constraint that has learned nothing, for a flow that resumes without having run in this session (the cold
    tier's). Such a flow is not fresh (it stands on a recorded decision chain, so it is resumed, not entered)
@@ -2345,6 +2352,7 @@ void *concolic_pins_blob_empty(void) {
     CHECK(b, "concolic: a resumed flow's empty path constraint could not be allocated");
     b->seg = NULL;
     b->rest = 0;
+    b->mx = NULL;   /* the replay mints every value again */
     b->head = NULL; b->head_n = b->head_cap = b->head_hash_cap = 0; b->head_hash = NULL; b->head_bytes = 0;
     b->head_wit = NULL; b->head_wit_n = b->head_wit_cap = 0;
     /* Nothing delivered either: the flow replays from the baseline and the substitution happens again in this
@@ -2366,6 +2374,7 @@ void concolic_pins_blob_free(void *blob) {
     free(b->head); free(b->head_hash); free(b->head_wit);
     if (b->seg && !b->rest) cons_seg_reach_drop(b->seg);
     cons_seg_unref(b->seg);
+    mint_examples_release(b->mx);
     free(b);
 }
 
@@ -11378,6 +11387,37 @@ void concolic_bound_selftest(void)
     free(sa); free(sb); free(ia); free(ib);
 }
 
+/* Whether a pin on this path may have replaced the example of a value with provenance `src` and root `root`:
+   concolic_example answers a held source value with its pin, so a derivation after the pin computes from the
+   pinned bytes while one before it computed from the observed ones, and both are one identity. Uncharged. */
+static int mint_example_pinned(const char *src, const char *root) {
+    const char *p;
+    size_t n;
+    const Cons *e;
+
+    if (!g_pin_any) return 0;
+    if (!root) return 1;   /* no member to ask about, so any pin on the path may be one of its operands' */
+    if (src && (e = cons_find(src)) && e->val) return 1;
+    for (int i = 0; root_member(root, i, &p, &n); i++) {
+        char *one = malloc(n + 1);
+        int pinned;
+
+        CHECK(one, "concolic: OOM naming a root member for the mint-example record");
+        memcpy(one, p, n);
+        one[n] = '\0';
+        pinned = (e = cons_find(one)) && e->val;
+        free(one);
+        if (pinned) return 1;
+    }
+    return 0;
+}
+
+/* mint_examples.h's record, asked at both places a concolic's example is set. */
+static void mint_example_note(JSContext *ctx, const Concolic *c, const char *file, int line) {
+    if (!c->ident || !c->ex_has || mint_example_pinned(CSRC(c), c->root)) return;
+    mint_examples_note(ctx, c->ident, c->example, file, line);
+}
+
 /* `whole`: the shape is a string concatenation's, display(a)++display(b), whose hole spans index its bytes and
    which key_name spells as a property key, so it is kept whole; it grows only as the concatenated string itself
    does. Every other shape is bounded by shape_bounded_led, `lead` being an operand whose shape may lead it
@@ -11448,6 +11488,9 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
     c->proto = JS_UNINITIALIZED;
     c->rel_op = REL_NONE;   /* reclaim_calloc already zeroes it; stated beside cmp_op so the two stay one act */
     JS_SetOpaque(obj, c);
+#if APICLIENT_DEV
+    APICLIENT_UNPRICED_BLOCK { mint_example_note(ctx, c, __FILE__, __LINE__); }
+#endif
     return obj;
 }
 
@@ -11891,6 +11934,9 @@ void concolic_set_example(JSContext *ctx, JSValueConst v, JSValue example) {
     c->example = example;   /* consume */
     c->ex_has = !JS_IsUndefined(example);
     c->ex_tyf = (uint16_t)tyf_of_example(ctx, example);
+#if APICLIENT_DEV
+    APICLIENT_UNPRICED_BLOCK { mint_example_note(ctx, c, __FILE__, __LINE__); }
+#endif
 }
 
 static char *cstr_dup(JSContext *ctx, JSValueConst v) {   /* concrete operand -> its string form (heap copy) */
