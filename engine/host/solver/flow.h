@@ -1122,6 +1122,11 @@ typedef struct Flow {
     int64_t born_work;
     long born_dec;
     uint32_t born_replies;
+    /* A clone's arm: its fork's ask, the parent's path work there and one past the decision's slot (0 for any other
+       member). A replay of the member's path consuming that slot stands at that path work (decide.c's dec_replay
+       asserts it), since the path before it is the one the parent ran. Lowered with `born_dec` (flow_born_cut). */
+    int64_t born_ask;
+    long born_ask_slot;
 } Flow;
 
 /* The selected agent's entry in `f`'s agent list, asserted in range. The entry is the flow's own. */

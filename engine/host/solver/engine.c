@@ -7503,6 +7503,8 @@ static void engine_fork_finalize(JSContext *ctx, JSValue *clone) {
     sib->pc.reask_slot = ask.slot;
     sib->pc.reask_agent = ask.agent;
     sib->born_work = sib->pc.path_work;
+    sib->born_ask = ask.path;
+    sib->born_ask_slot = ask.slot;
 }
 
 /* One arm per distinct answer: the asking side of a peer document with more than one timeline, and why

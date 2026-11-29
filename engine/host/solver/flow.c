@@ -3108,6 +3108,7 @@ void flow_born_cut(int c) {
     DCHECK(f != NULL && c >= 0, "a birth coordinate was cut with no flow running or below slot 0");
     if (f->born_dec <= c) return;
     f->born_dec = c;
+    if (f->born_ask_slot > c) f->born_ask_slot = 0;
     if (f->born_replies > f->pc.replies_taken) f->born_replies = f->pc.replies_taken;
 }
 
