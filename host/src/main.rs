@@ -6,9 +6,8 @@
 //!   apiclient-host --engine <qjs.wasm> --store <object store> --net-process <apiclient-net-process>
 //!                  --ca-bundle <pem> (--seed <url> | < one `document` record)
 //!
-//! `--engine-native <qjs-native program>` in place of `--engine` and `--store` runs the
-//! native engine build as the engine process, unsandboxed, so a debugger can attach to it: a development
-//! vehicle whose run states it in its `@DEVENGINE` record. The shipped path is the WASM engine.
+//! `--engine-native <qjs-native>` in place of both runs the native engine build as the engine process, unsandboxed
+//! for a debugger: a development vehicle its `@DEVENGINE` record states. The shipped path is the WASM engine.
 //!
 //! With `--seed`, the zone navigates to the address a person named, as a browser loads a typed address, and seats
 //! the document its reply is. Otherwise the record is test_forced.c's `--abi` document record
