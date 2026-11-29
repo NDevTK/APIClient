@@ -40,7 +40,7 @@ JSValue request_url(JSContext *ctx, JSValueConst v);
    step 31), and its request's body: what §5.6 Fetch methods' fetch() carries forward from a Request input,
    since it performs the constructor inline. Borrowed; both assert `v` is a Request. */
 JSValueConst request_headers(JSValueConst v);
-BodyState *request_body(JSValueConst v);
+const BodyState *request_body(JSValueConst v);
 
 /* §5.4 step 5's parsed URL of a Request built from an unknown input string: the unknown URL record, or
    JS_UNDEFINED where the URL is stated. `*pgrounded` is the URL a fetch of it sends where the input's example

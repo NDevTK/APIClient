@@ -2622,7 +2622,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         bool init_body = !JS_IsUndefined(bv) && !JS_IsNull(bv);
         /* §5.4 step 34: "Let inputBody be input's request's body if input is a Request object; otherwise
            null." */
-        BodyState *input_body = request_is(s->input) ? request_body(s->input) : NULL;
+        const BodyState *input_body = request_is(s->input) ? request_body(s->input) : NULL;
 
         if (input_body && !input_body->has) input_body = NULL;
         JS_FreeValue(ctx, cb_result);

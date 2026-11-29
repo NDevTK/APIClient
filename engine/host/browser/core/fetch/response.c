@@ -134,7 +134,7 @@ static char *response_body_mime(JSContext *ctx, JSValueConst v)
     return d ? header_pairs_get(ctx, headers_pairs_of(d->headers), "content-type") : NULL;
 }
 
-static BodyState *response_body_of(JSValueConst v)
+static const BodyState *response_body_of(JSValueConst v)
 {
     ResponseData *d = JS_GetOpaque(v, g_response_class);
     return d ? &d->body : NULL;
@@ -378,7 +378,8 @@ static int js_response_clone_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
     DCHECK(d != NULL, "a Response stopped being one between two stages of its own clone");
     c = response_of(s->obj);
     DCHECK(c != NULL, "the clone this machine allocated stopped being a Response");
-    r = body_clone_run(ctx, &s->phase, s->cb, 2, &c->body, &d->body, cb_result, out_cb, out_argc);
+    r = body_clone_run(ctx, &s->phase, s->cb, 2, s->obj, &c->body, hdr->this_val, &d->body, cb_result, out_cb,
+                       out_argc);
     if (r > 0) return r;
     if (r < 0) return -1;
     STEP_GOTO(hdr->stage, CL_DONE, &s->phase, NULL);

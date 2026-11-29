@@ -234,7 +234,7 @@ static char *request_body_mime(JSContext *ctx, JSValueConst v)
     return d ? header_pairs_get(ctx, headers_pairs_of(d->headers), "content-type") : NULL;
 }
 
-static BodyState *request_body_of(JSValueConst v)
+static const BodyState *request_body_of(JSValueConst v)
 {
     RequestData *d = JS_GetOpaque(v, g_request_class);
     return d ? &d->body : NULL;
@@ -249,9 +249,9 @@ JSValueConst request_headers(JSValueConst v)
     return d->headers;
 }
 
-BodyState *request_body(JSValueConst v)
+const BodyState *request_body(JSValueConst v)
 {
-    BodyState *b = request_body_of(v);
+    const BodyState *b = request_body_of(v);
 
     DCHECK(b != NULL, "the body of something that is not a Request was asked for");
     return b;

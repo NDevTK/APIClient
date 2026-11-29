@@ -162,9 +162,11 @@ int  body_state_copy(JSContext *ctx, BodyState *dst, const BodyState *src);
  *
  * A TEE IS A CALL of code the page can reach, so this is a REQUEST: it returns JS_STEP_CALL (which the calling
  * machine returns), 0 once both sides are set, or -1 with a throw live. `cb`/`cb_cap` are the caller's
- * step_call_run buffer, which must hold at least 2 slots. `dst` must be a zeroed BodyState. */
-int  body_clone_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, BodyState *dst, BodyState *src,
-                    JSValue in, JSValue **out_cb, int *out_argc);
+ * step_call_run buffer, which must hold at least 2 slots. `dst` is the zeroed body `dst_obj` holds, a record
+ * its caller minted in the step that enters this; `src` is the body `src_obj` holds. Each is written after the
+ * tee only through the mixin's write doors. */
+int  body_clone_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst dst_obj, BodyState *dst,
+                    JSValueConst src_obj, const BodyState *src, JSValue in, JSValue **out_cb, int *out_argc);
 
 /* Streams §9.5 Piping's "CREATE A PROXY", which is the OTHER thing and must never be read as the clone above:
    the proxy pulls from the source "while stream itself becomes immediately LOCKED AND DISTURBED", so exactly
@@ -173,7 +175,7 @@ int  body_clone_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, Bod
    followed by `r.text()` throws where `r.clone()` would not. `src_obj` is the object holding `src`, because the
    disturbance latch is COW-captured state and the capture is keyed on it. `dst` must be a zeroed BodyState.
    Returns 0, or -1 with an exception live. */
-int  body_create_proxy(JSContext *ctx, JSValueConst src_obj, BodyState *src, BodyState *dst);
+int  body_create_proxy(JSContext *ctx, JSValueConst src_obj, const BodyState *src, BodyState *dst);
 
 /* Fetch §5.6 "Fetch methods"' abort steps' "If response's body is non-null and is readable, then error
    response's body": the stream to error (owned) when `obj`'s body is non-null and readable, and JS_UNDEFINED
@@ -183,7 +185,9 @@ int  body_create_proxy(JSContext *ctx, JSValueConst src_obj, BodyState *src, Bod
 JSValue body_readable_stream(JSContext *ctx, JSValueConst obj);
 
 /* DECLARE that an interface includes Body: the class its instances wear, and how to find the BodyState on one.
-   `of` returns NULL when the value is not an instance, which is the receiver check every member performs.
+   `of` returns NULL when the value is not an instance, which is the receiver check every member performs. It is
+   the read accessor and answers a const view: a published body is shared baseline state, and the mixin writes
+   one only through its write doors (body.c), which capture the member into the running flow's delta first.
    Returns a handle. There is ONE set of reader machines for the whole platform; the handle is what tells them
    which interface the receiver belongs to. */
 /* `mime` is the object's Content-Type as its own header list reports it, or NULL — §5.3's `formData()` reads
@@ -194,7 +198,7 @@ JSValue body_readable_stream(JSContext *ctx, JSValueConst obj);
    Request's body is bytes the PAGE composed. It answers a MALLOC'D name the caller frees, or NULL, which is
    the POSITIVE statement that these bytes are not a server's and never a hole a default fills. An interface
    whose bodies are never a server's declares NULL here and says so at the call. */
-int  body_declare(JSContext *ctx, JSClassID class_id, BodyState *(*of)(JSValueConst v),
+int  body_declare(JSContext *ctx, JSClassID class_id, const BodyState *(*of)(JSValueConst v),
                   char *(*mime)(JSContext *ctx, JSValueConst v),
                   char *(*source)(JSContext *ctx, JSValueConst v), const char *iface);
 /* INSTALL text/json/arrayBuffer/bytes and `bodyUsed` on the interface's prototype. */

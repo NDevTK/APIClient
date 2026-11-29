@@ -40,7 +40,7 @@
 #define BODY_IFACE_MAX 4
 typedef struct {
     JSClassID    class_id;
-    BodyState *(*of)(JSValueConst v);
+    const BodyState *(*of)(JSValueConst v);
     char      *(*mime)(JSContext *ctx, JSValueConst v);
     char      *(*source)(JSContext *ctx, JSValueConst v);
     const char  *iface;
@@ -317,6 +317,33 @@ void body_state_free(JSRuntime *rt, BodyState *b)
     body_spans_free(rt, b);
 }
 
+/* The mixin's write doors. A body an including interface has published is shared baseline state for every world
+   forked after it, and its record is written only here: each door captures the one member it writes into the
+   running flow's delta, then writes it. These two are the members a flow writes after publication, §5.3's
+   consume latch and the on-demand stream; the bytes, the unknown and the spans are set before publication and
+   never after, so the read accessor's const view leaves no other write expressible. */
+static const uint16_t BODY_STREAM_VALS[] = { 0 };
+static const CowRecord BODY_STREAM_REC = { sizeof(JSValue), BODY_STREAM_VALS, 1 };
+
+static void body_latch_used(JSContext *ctx, JSValueConst owner, const BodyState *b)
+{
+    BodyState *w = (BodyState *)b;
+
+    cow_capture_host_state(ctx, owner, &w->used, sizeof w->used);
+    w->used = 1;
+}
+
+/* Set `owner`'s body's stream to `stream`, which this takes. */
+static void body_stream_publish(JSContext *ctx, JSValueConst owner, const BodyState *b, JSValue stream)
+{
+    BodyState *w = (BodyState *)b;
+
+    DCHECK(readable_stream_is(stream), "a body's stream slot was written with something that is not a "
+                                       "ReadableStream");
+    cow_capture_host_record(owner, &w->stream, &BODY_STREAM_REC);
+    cow_record_set(ctx, owner, &w->stream, &BODY_STREAM_REC, &w->stream, stream);
+}
+
 int body_state_set(JSContext *ctx, BodyState *b, const char *bytes, size_t len)
 {
     /* THE STREAM SLOT IS SPELLED, not left zeroed. An including interface allocates its record with js_mallocz,
@@ -518,8 +545,8 @@ int body_state_copy(JSContext *ctx, BodyState *dst, const BodyState *src)
 }
 
 /* §2.2.4 "Bodies"' "clone a body" — the tee, and the reason body.h gives for it being one. */
-int body_clone_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, BodyState *dst, BodyState *src,
-                   JSValue in, JSValue **out_cb, int *out_argc)
+int body_clone_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst dst_obj, BodyState *dst,
+                   JSValueConst src_obj, const BodyState *src, JSValue in, JSValue **out_cb, int *out_argc)
 {
     JSValue out, b0, b1;
     int r;
@@ -538,6 +565,8 @@ int body_clone_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, Body
         if (JS_IsUndefined(src->stream)) {
             const char *cb_bytes = NULL;
             size_t cb_len = 0;
+            JSValue built;
+
             if (body_state_content(src, &cb_bytes, &cb_len) == BODY_SHAPE) {
                 /* An unknown body's stream is one built on demand over `unknown` (body.h), and no stream has
                    been built yet, so the tee's two branches are two such streams over the one value: each
@@ -551,13 +580,24 @@ int body_clone_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, Body
                 dst->source_null = src->source_null;
                 return 0;
             }
-            src->stream = readable_stream_from_bytes(ctx, cb_bytes ? cb_bytes : "", cb_len);
-            if (JS_IsException(src->stream)) {
-                src->stream = JS_UNDEFINED;
+            built = readable_stream_from_bytes(ctx, cb_bytes ? cb_bytes : "", cb_len);
+            if (JS_IsException(built)) {
                 JS_FreeValue(ctx, in);
                 return -1;
             }
+            body_stream_publish(ctx, src_obj, src, built);
         }
+        /* The clone's scalars are written here, in the step its caller minted `dst` in, so the only write left
+           after the tee, which may resume in a later step, is the stream slot through the write door.
+           §2.2.4 Bodies' clone-a-body: "Return a body whose stream is out2 and other members are copied from
+           body" — the source is one of those members, so a clone of a byte-sourced body still has a source
+           though its content is the stream; `new Request(response.clone().body ...)` reads it. The clone gets
+           its own single-use latch. */
+        dst->bytes = NULL;
+        dst->len = 0;
+        dst->used = 0;
+        dst->has = 1;
+        dst->source_null = src->source_null;
     }
     {
         JSValue op = readable_stream_op(ctx, RS_OP_TEE_CLONE);   /* THIS realm's §4.9.1 tee */
@@ -575,25 +615,10 @@ int body_clone_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, Body
     DCHECK(readable_stream_is(b0) && readable_stream_is(b1),
            "a tee answered something other than two ReadableStreams");
 
-    /* BOTH SIDES ARE NOW STREAM-BACKED. The bytes go, because after the tee they are no longer where the body
-       is: the branch is, and a reader that took the bytes would deliver data the branch has not yielded. */
-    js_free(ctx, src->bytes);
-    src->bytes = NULL;
-    src->len = 0;
-    JS_FreeValue(ctx, src->stream);
-    src->stream = b0;
-
-    dst->bytes = NULL;
-    dst->len = 0;
-    dst->used = 0;   /* §2.2.4: the clone gets its OWN single-use latch, which is the whole point of cloning */
-    dst->has = 1;
-    /* §2.2.4 Bodies' clone-a-body: "Return a body whose stream is out2 and OTHER MEMBERS ARE COPIED FROM
-       BODY" — the source is one of those members, so a clone of a byte-sourced body still has a source even
-       though both sides are stream-backed after the tee. Recomputing it from the post-tee shape would say
-       `null` for both and make `new Request(response.clone().body ...)` demand a duplex the spec does not. */
-    dst->source_null = src->source_null;
-    JS_FreeValue(ctx, dst->stream);
-    dst->stream = b1;
+    /* The source keeps out1 and its bytes: out1 yields exactly those bytes, so a consume that reads them
+       answers what reading out1 would, as for a body whose stream body_stream_ensure built over them. */
+    body_stream_publish(ctx, src_obj, src, b0);
+    body_stream_publish(ctx, dst_obj, dst, b1);
     return 0;
 }
 
@@ -607,7 +632,7 @@ int body_clone_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, Body
    with a tee it would resolve.
    In this engine a body is BYTES with a stream built on demand, so the proxy is the bytes plus the source's
    disturbance latch — observably the same object graph, and it needs no identity transform and no park. */
-int body_create_proxy(JSContext *ctx, JSValueConst src_obj, BodyState *src, BodyState *dst)
+int body_create_proxy(JSContext *ctx, JSValueConst src_obj, const BodyState *src, BodyState *dst)
 {
     DCHECK(src->has, "§5.4 step 41 asked for a proxy of a NULL body — step 41 is guarded by \"inputBody is "
                      "non-null\", so a caller reaching here with none skipped that guard");
@@ -626,10 +651,9 @@ int body_create_proxy(JSContext *ctx, JSValueConst src_obj, BodyState *src, Body
        39 asks this question of the proxied body and must not be told a source exists because bytes were
        copied. */
     dst->source_null = src->source_null;
-    /* "stream itself becomes immediately locked and disturbed" — the same latch a read sets, captured into the
-       running flow's delta first, because the source Request is shared baseline state for every sibling arm. */
-    cow_capture_host_state(ctx, src_obj, &src->used, sizeof src->used);
-    src->used = 1;
+    /* "stream itself becomes immediately locked and disturbed" — the same latch a read sets, through the same
+       door, because the source Request is shared baseline state for every sibling arm. */
+    body_latch_used(ctx, src_obj, src);
     return 0;
 }
 
@@ -908,7 +932,7 @@ static int body_take(JSContext *ctx, JSValueConst this_val, const char **pbody, 
                      JSValue *pstream, JSValue *punknown)
 {
     const BodyIface *f = body_iface_of(this_val);
-    BodyState *b;
+    const BodyState *b;
     int unknown;
 
     *pstream = JS_UNDEFINED;
@@ -952,8 +976,7 @@ static int body_take(JSContext *ctx, JSValueConst this_val, const char **pbody, 
             return -1;
         }
     }
-    cow_capture_host_state(ctx, this_val, &b->used, sizeof b->used);
-    b->used = 1;
+    body_latch_used(ctx, this_val, b);
     /* §5.2's FIRST union arm: a body can BE a ReadableStream, and then there are no bytes to hand back — the
        stream is fully read first. The latch is set either way, because it is set by the CONSUME and not by the
        bytes arriving. */
@@ -1082,7 +1105,7 @@ static const ByteReaderIface BODY_READER_IFACE = {
 static JSValue js_body_get_used(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const BodyIface *f = &g_body_iface[magic];
-    BodyState *b = f->of(this_val);
+    const BodyState *b = f->of(this_val);
     if (!b) return JS_ThrowTypeError(ctx, "not a %s", f->iface);
     return JS_NewBool(ctx, b->used != 0 || readable_stream_disturbed(b->stream));
 }
@@ -1092,11 +1115,13 @@ static JSValue js_body_get_used(JSContext *ctx, JSValueConst this_val, int magic
    half: a second would give the page two independent readers over one byte sequence, so `response.body ===
    response.body` and the stream `textStream()` decodes is the stream `bodyUsed` reports the disturbance of.
    ONE PLACE, because there are now two members that need it and the second copy is where they would drift.
-   Returns 0, or -1 with a throw live. The caller has already established the body is non-null. */
-static int body_stream_ensure(JSContext *ctx, BodyState *b)
+   `b` is the body `owner` holds. Returns 0, or -1 with a throw live. The caller has already established the
+   body is non-null. */
+static int body_stream_ensure(JSContext *ctx, JSValueConst owner, const BodyState *b)
 {
     const char *sb = NULL;
     size_t slen = 0;
+    JSValue stream;
 
     DCHECK(b->has, "a null body was asked for its stream — §5.3 answers null for one, and every caller of this "
                    "checks `has` first because that is the distinction the flag exists to keep");
@@ -1109,12 +1134,13 @@ static int body_stream_ensure(JSContext *ctx, BodyState *b)
         JSValue chunk = byte_reader_bytes_unknown(ctx, JS_UNDEFINED, b->unknown);
 
         if (JS_IsException(chunk)) return -1;
-        b->stream = readable_stream_from_chunk(ctx, chunk);
+        stream = readable_stream_from_chunk(ctx, chunk);
         JS_FreeValue(ctx, chunk);
     } else {
-        b->stream = readable_stream_from_bytes(ctx, sb ? sb : "", slen);
+        stream = readable_stream_from_bytes(ctx, sb ? sb : "", slen);
     }
-    if (JS_IsException(b->stream)) { b->stream = JS_UNDEFINED; return -1; }
+    if (JS_IsException(stream)) return -1;
+    body_stream_publish(ctx, owner, b, stream);
     return 0;
 }
 
@@ -1123,7 +1149,7 @@ static int body_stream_ensure(JSContext *ctx, BodyState *b)
 JSValue body_readable_stream(JSContext *ctx, JSValueConst obj)
 {
     const BodyIface *f = body_iface_of(obj);
-    BodyState *b;
+    const BodyState *b;
     ReadableStreamState state;
     bool locked;
 
@@ -1133,7 +1159,7 @@ JSValue body_readable_stream(JSContext *ctx, JSValueConst obj)
     if (!b->has) return JS_UNDEFINED;
     if (JS_IsUndefined(b->stream)) {
         if (b->used) return JS_UNDEFINED;
-        if (body_stream_ensure(ctx, b) < 0) return JS_EXCEPTION;
+        if (body_stream_ensure(ctx, obj, b) < 0) return JS_EXCEPTION;
     }
     if (!readable_stream_query(b->stream, &state, &locked) || state != RS_READABLE) return JS_UNDEFINED;
     return JS_DupValue(ctx, b->stream);
@@ -1142,10 +1168,10 @@ JSValue body_readable_stream(JSContext *ctx, JSValueConst obj)
 static JSValue js_body_get_body(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const BodyIface *f = &g_body_iface[magic];
-    BodyState *b = f->of(this_val);
+    const BodyState *b = f->of(this_val);
     if (!b) return JS_ThrowTypeError(ctx, "not a %s", f->iface);
     if (!b->has) return JS_NULL;
-    if (body_stream_ensure(ctx, b) < 0) return JS_EXCEPTION;
+    if (body_stream_ensure(ctx, this_val, b) < 0) return JS_EXCEPTION;
     return JS_DupValue(ctx, b->stream);
 }
 
@@ -1202,7 +1228,7 @@ static int js_body_text_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     (void)argc; (void)argv;
     if (hdr->stage == BTS_ENTRY) {
         const BodyIface *f;
-        BodyState *b;
+        const BodyState *b;
         bool locked = false;
 
         JS_FreeValue(ctx, cb_result);
@@ -1237,7 +1263,7 @@ static int js_body_text_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         }
 
         /* §5.3 step 3: "Let stream be this's body's stream." */
-        if (body_stream_ensure(ctx, b) < 0) return -1;
+        if (body_stream_ensure(ctx, hdr->this_val, b) < 0) return -1;
         s->stream = JS_DupValue(ctx, b->stream);
         STEP_GOTO(hdr->stage, BTS_DECODE, &s->phase, NULL);
     }
@@ -1277,7 +1303,7 @@ static const IdlStepDecl js_body_text_decl = {
    declaration and there is one algorithm to be right about. */
 static int g_body_text_stepid = -1;
 
-int body_declare(JSContext *ctx, JSClassID class_id, BodyState *(*of)(JSValueConst v),
+int body_declare(JSContext *ctx, JSClassID class_id, const BodyState *(*of)(JSValueConst v),
                  char *(*mime)(JSContext *ctx, JSValueConst v),
                  char *(*source)(JSContext *ctx, JSValueConst v), const char *iface)
 {
