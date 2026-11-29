@@ -22,7 +22,7 @@ rules.
 | `engine/qjs` | QuickJS, grown into the forced-execution engine (C). |
 | `engine/lexbor` | Lexbor, the DOM, HTML and CSS parsers and URL (C). |
 | `engine/host` | The browser components (`browser/`), the scheduler and solver (`solver/`), and the fixture driver `test_forced.c` (C). |
-| `host/` | The native host, a Rust workspace. `engine` embeds the WASM engine through wasmtime. `zone` is the trusted zone's egress, URL and referrer logic. `net` and `net_process` hold the network process, which links libcurl-impersonate. `sandbox` is the OS sandbox. `modules/` holds fetch metadata, the cookie jar and the public suffix list. |
+| `host/` | The native host, a Rust workspace. `src/` is the `apiclient-host` binary: the session, the trusted zone's fetch and the engine-process side of the ABI. `engine` embeds the WASM engine through wasmtime. `zone` is the trusted zone's egress policy, URL and referrer logic. `net` and `net_process` hold the network process, which links libcurl-impersonate. `sandbox` is the OS sandbox and platform layer, with a backend each for Linux, Windows and macOS. `check` is `check.h`'s DCHECK/CHECK/DFAIL in Rust. `modules/` holds the cookie jar, the HTTP cache, fetch metadata, MIME sniffing and the public suffix list. |
 | `engine/*.mjs` | Build, gate and publish tooling (Node). It is not product code. |
 | `testing/` | The standing real-site census and its Chrome oracle (`testing/census`), the native oracle drivers (`testing/native`), the wire capture against real Chrome, and the CI matrix script. |
 
@@ -56,22 +56,28 @@ engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <ob
   --seed https://example.com/
 ```
 
+`--engine-native <qjs-native program>` runs the native engine build in place of `--engine`/`--store` (Linux,
+development only). The host writes the result document to stdout as one `@RESULT` line (and `@PARK` for
+the parked frontier), and its records (`@SEND`, `@E`, DFAIL sites and the rest) to stderr as JSON lines.
+
 `testing/census/census.mjs` builds that pair at a revision and runs the seed list `testing/census/seeds.json`
 (testing/README.md).
 
-## Status of the migration
+## The native host
 
-The product is moving to a native host. It is the browser the person uses, its UI included, so time travel
-covers the whole product.
+The host is the browser the person uses, so time travel covers the whole product.
 
-- The host is Rust, apart from established C libraries that a requirement forces, such as BoringSSL for
-  matching Chrome on the wire.
-- Every process that parses untrusted bytes runs in an OS sandbox: the engine instances (which also have the
-  WASM wall), the network process and the chrome renderer.
-- The shipped host targets Linux and Windows.
+- It is Rust, apart from established C libraries that a requirement forces, such as BoringSSL and
+  curl-impersonate for matching Chrome on the wire, and the project's own layout, paint and rasterizer.
+- Every process that parses untrusted bytes runs in an OS sandbox. The engine instances also have the WASM
+  wall, and the network process is the zone's only route to the network.
+- It targets Linux, Windows and macOS.
+- No JavaScript runs in the product. The Chrome extension and the Node trusted zone are deleted. The zone owns
+  egress, referrer, cookies, the HTTP cache, fetch and provisioning.
 
-No JavaScript runs in the product. The Chrome extension and the Node trusted zone are deleted: the native host
-runs the census's seeds, and its zone owns egress, referrer, cookies, the HTTP cache, fetch and provisioning.
+The host has no window yet: a run is a command line whose output is the result document and the record stream
+above. The browser UI is being built in the host: a native window composited by the zone, a sandboxed chrome
+process, and panels that show the observed world beside what solving computed.
 
 ## CI
 
