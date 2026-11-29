@@ -11276,24 +11276,28 @@ static int hostreq_answer_all(JSContext *ctx)
                 v = fetch_reply_new(ctx, 200, "OK", &none, "x", 1, (const char *const *)&url, 1, "text/plain",
                                     "basic");
                 free(url);
-            } else if (!strncmp(tab + 1, "xhr.send\t", 9) &&
-                       memmem(tab + 1, (size_t)(end - tab - 1), "\"url\":\"https://x.test/data/", 27) != NULL) {
-                /* An asynchronous send to an address TF_SERVED holds: a 200 reply record of its body and type,
-                   as fixture_provide serves the same address to a fetch(). */
+            } else if (!strncmp(tab + 1, "xhr.send\t", 9)) {
+                /* Every other asynchronous send: the reply record fixture_provide serves the same address to a
+                   fetch(), TF_SERVED's row where the table holds one and the JSON every other address is served
+                   otherwise, because the send's answer is a reply record (engine_host_reply). */
                 const char *u0 = memmem(tab + 1, (size_t)(end - tab - 1), "\"url\":\"", 7);
-                const char *u1 = memchr(u0 + 7, '"', (size_t)(end - (u0 + 7)));
+                const char *u1 = u0 ? memchr(u0 + 7, '"', (size_t)(end - (u0 + 7))) : NULL;
+                static const char rbody[] = "{\"region\":\"us-west-2\"}";
                 char *url;
                 const TfServed *sv;
                 HeaderList eh = { 0 };
 
-                DCHECK(u1 != NULL, "an xhr.send record's `url` member is not closed");
+                DCHECK(u0 != NULL && u1 != NULL, "an xhr.send record carried no closed `url` member — "
+                                                 "xhr_request_op writes one on every request");
                 url = strndup(u0 + 7, (size_t)(u1 - (u0 + 7)));
                 CHECK(url != NULL, "the fixture could not copy an XMLHttpRequest's address");
                 sv = tf_served_at(url);
-                CHECK(sv != NULL, "an XMLHttpRequest asked an address under /data/ that TF_SERVED does not hold");
-                header_list_append(&eh, "content-type", sv->type);
-                v = fetch_reply_new(ctx, 200, "OK", &eh, sv->body, tf_served_len(sv), (const char *const *)&url, 1,
-                                    sv->type, "basic");
+                DCHECK(!sv || sv->status == 0 || sv->status == 404, "a served row states a status this host has no "
+                                                                    "reason phrase for");
+                if (sv) header_list_append(&eh, "content-type", sv->type);
+                v = fetch_reply_new(ctx, sv && sv->status ? sv->status : 200, sv && sv->status ? "Not Found" : "OK",
+                                    &eh, sv ? sv->body : rbody, sv ? tf_served_len(sv) : strlen(rbody),
+                                    (const char *const *)&url, 1, sv ? sv->type : "application/json", "basic");
                 header_list_free(&eh);
                 free(url);
             } else {
