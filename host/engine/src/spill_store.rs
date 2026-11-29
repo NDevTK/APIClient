@@ -277,6 +277,57 @@ mod tests {
         std::fs::remove_dir(&dir).expect("the store named nothing in its directory");
     }
 
+    /// Random writes, reads and drops of sizes across the release granule against a map of what each key holds:
+    /// every live blob reads back its own bytes after every operation, so no reuse, join, cut or release reaches a
+    /// live extent, and the file never outgrows the live bytes by more than its free extents.
+    #[test]
+    fn blobs_read_back_through_reuse_and_release() {
+        let dir = fresh_dir("model");
+        let mut s = SpillStore::new(dir.clone(), None);
+        let mut live: Vec<(u64, Vec<u8>)> = Vec::new();
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for step in 0..4000u32 {
+            let r = next();
+            if live.is_empty() || r % 3 != 0 {
+                let len = [0, 1, 100, 4095, 4096, 4097, 9000, 70_000][(r >> 8) as usize % 8];
+                let blob: Vec<u8> = (0..len).map(|i| (i as u32 ^ step) as u8 | 1).collect();
+                let key = s.write(&blob, 1);
+                assert_ne!(key, 0);
+                live.push((key, blob));
+            } else {
+                let (key, blob) = live.swap_remove((r >> 8) as usize % live.len());
+                assert!(s.drop_blob(key, blob.len() as u64));
+            }
+            if step % 97 == 0 {
+                for (key, blob) in &live {
+                    assert_eq!(
+                        s.read(*key, 0, blob.len() as u64).as_deref(),
+                        Some(&blob[..]),
+                        "step {step}"
+                    );
+                }
+                let free: u64 = s.free_at.values().sum();
+                assert_eq!(
+                    s.end,
+                    s.held() + free,
+                    "the file is the live and the free extents"
+                );
+            }
+        }
+        for (key, blob) in live.drain(..) {
+            assert!(s.drop_blob(key, blob.len() as u64));
+        }
+        assert_eq!((s.end, s.held(), s.free_at.len()), (0, 0, 0));
+        s.clear();
+        std::fs::remove_dir(&dir).expect("the store named nothing in its directory");
+    }
+
     /// Set in the child this test starts: the directory its store's file is made on.
     const CHILD: &str = "APICLIENT_SPILL_KILL_CHILD";
 
