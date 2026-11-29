@@ -196,7 +196,9 @@ static JSValue response_url_list_copy(JSContext *ctx, JSValueConst src)
         if (JS_IsException(u)) { JS_FreeValue(ctx, out); return JS_EXCEPTION; }
         DCHECK(JS_IsString(u) || concolic_is(u),
                "a response's URL list held something that is neither a serialized URL nor an unknown URL record");
-        if (JS_SetPropertyUint32(ctx, out, (uint32_t)i, u) < 0) {
+        /* The copy is this function's own list: defined (ECMA-262 §7.3.6 CreateDataPropertyOrThrow), never set
+           through the page's %Array.prototype%. */
+        if (JS_DefinePropertyValueUint32(ctx, out, (uint32_t)i, u, JS_PROP_C_W_E) < 0) {
             JS_FreeValue(ctx, out);
             return JS_EXCEPTION;
         }
