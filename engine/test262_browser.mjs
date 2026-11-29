@@ -1,0 +1,216 @@
+/* test262 in the browser realm: each file runs as a classic script of one document on the native engine.
+ *
+ *   node engine/test262_browser.mjs <qjs-native binary> <corpus subdir> [--jobs N] [--log out.jsonl]
+ *                                   [--test262 <checkout>]
+ *   e.g. node engine/test262_browser.mjs engine/host/out/qjs-native-none intl402
+ *
+ * engine/test262.mjs links run-test262 from engine/qjs alone, so a surface a browser component installs (Intl is
+ * one, engine/host/browser/core/intl) is absent there and its corpus cannot be scored by that gate. This runner
+ * scores it where the product runs it: a document seated through the `--abi` record (engine/one_document.mjs
+ * composes the same record), on the one scheduler, so every run is forced multi-path execution.
+ *
+ * test262 INTERPRETING.md decides each file's executions: a file flagged none of onlyStrict, noStrict, module and
+ * raw runs twice, sloppy and strict; `includes` are prepended after assert.js and sta.js; an async file reports
+ * through $DONE, which this host prints with console.log. A run passes when the end marker was logged and the
+ * first @RESULT census after it stands no page error; the run is stopped there, because what the frontier does
+ * next is orphan driving (functions the test never called, driven with unknown arguments), which is API
+ * learning and no part of the file's oracle. An async file is read at its $DONE line instead. test262.conf's
+ * [features] skips apply, so a skipped file is counted under the feature that skipped it. A page error a forced
+ * arm raised (pageErrorsExplored) is reported beside the verdict, never as it. */
+
+import { spawn } from "node:child_process";
+import { readFileSync, readdirSync, statSync, writeFileSync, appendFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { documentRecord } from "./top_level_facts.mjs";
+
+const args = process.argv.slice(2);
+const bin = args[0], sub = args[1];
+if (!bin || !sub) throw new Error("usage: node engine/test262_browser.mjs <qjs-native binary> <corpus subdir> " +
+                                  "[--jobs N] [--log out.jsonl] [--test262 <checkout>]");
+const opt = (name, dflt) => { const i = args.indexOf(name); return i < 0 ? dflt : args[i + 1]; };
+const jobs = Number(opt("--jobs", "2"));
+const logPath = opt("--log", null);
+const CPU_BUDGET_S = 300;
+const END = "@@T262:END";
+
+const QJS = join(import.meta.dirname, "qjs");
+/* The checkout at the gitlink engine/qjs/test262 records; another checkout of that commit may stand in for it. */
+const T262 = opt("--test262", join(QJS, "test262"));
+const CORPUS = join(T262, "test");
+const HARNESS = join(T262, "harness");
+
+/* test262.conf's [features] decisions, read so a skip here is the gate's own. */
+const skipFeatures = new Set();
+{
+  let section = "";
+  for (let line of readFileSync(join(QJS, "test262.conf"), "utf8").split(/\r?\n/)) {
+    line = line.replace(/#.*$/, "").trim();
+    if (!line) continue;
+    if (line.startsWith("[")) { section = line.slice(1, -1); continue; }
+    const eq = line.indexOf("=");
+    if (section === "features" && eq > 0 && /^(skip|no)$/.test(line.slice(eq + 1).trim()))
+      skipFeatures.add(line.slice(0, eq).trim());
+  }
+}
+
+function walk(dir, out) {
+  for (const name of readdirSync(dir).sort()) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) walk(p, out);
+    else if (name.endsWith(".js") && !name.includes("_FIXTURE")) out.push(p);
+  }
+  return out;
+}
+
+/* The frontmatter's lists, in either YAML spelling (`key: [a, b]` or one `- a` per line). */
+function meta(src) {
+  const m = src.match(/\/\*---([\s\S]*?)---\*\//);
+  if (!m) throw new Error("a test262 file carries no frontmatter");
+  const y = m[1];
+  const list = (key) => {
+    const inl = y.match(new RegExp("^" + key + ":\\s*\\[(.*)\\]", "m"));
+    if (inl) return inl[1].split(",").map((s) => s.trim()).filter(Boolean);
+    const blk = y.match(new RegExp("^" + key + ":\\s*\\n((?:\\s+-\\s*.*\\n?)+)", "m"));
+    return blk ? blk[1].split("\n").map((s) => s.replace(/^\s*-\s*/, "").trim()).filter(Boolean) : [];
+  };
+  const neg = y.match(/^negative:\s*\n\s+phase:\s*(\S+)\s*\n\s+type:\s*(\S+)/m) ||
+              y.match(/^negative:\s*\n\s+type:\s*(\S+)\s*\n\s+phase:\s*(\S+)/m);
+  return { includes: list("includes"), flags: list("flags"), features: list("features"),
+           negative: neg ? { phase: /phase:\s*(\S+)/.exec(neg[0])[1], type: /type:\s*(\S+)/.exec(neg[0])[1] } : null };
+}
+
+const harnessText = new Map();
+const harness = (name) => {
+  if (!harnessText.has(name)) harnessText.set(name, readFileSync(join(HARNESS, name), "utf8"));
+  return harnessText.get(name);
+};
+
+/* The script text of one execution, or a reason it cannot be one classic script of a document. */
+function compose(src, m, strict) {
+  if (m.flags.includes("module")) return { why: "a module test needs a module script, which this runner does not compose" };
+  const parts = [];
+  if (strict) parts.push('"use strict";');
+  if (!m.flags.includes("raw")) {
+    parts.push(harness("assert.js"), harness("sta.js"));
+    if (m.flags.includes("async"))
+      parts.push("function $DONE(e) { console.log(e ? 'Test262:AsyncTestFailure:' + e : 'Test262:AsyncTestComplete'); }");
+    for (const inc of m.includes) parts.push(harness(inc));
+  }
+  parts.push(src, `;console.log(${JSON.stringify(END)});`);
+  const text = parts.join("\n");
+  if (/<\/script/i.test(text)) return { why: "the text holds `</script`, which would end the script element early" };
+  return { text };
+}
+
+/* The document's run, with this runner as its trusted zone. A test document fetches nothing, so the zone owes no
+   answers: a `poll` round is paid with `go`, and a `stalled` frontier is told nothing more is coming, as
+   engine/trusted.mjs's session end tells it. Any other verb is a request this zone does not carry. */
+const END_OF_WORK = Buffer.from("this runner's zone serves one document and fetches nothing, so nothing more " +
+                                "is coming for a stalled frontier").toString("base64");
+function runOne(text) {
+  const html = "<!doctype html><meta charset=utf-8><script>\n" + text + "\n</script>\n";
+  const rec = documentRecord("https://t262.test/", "t262", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
+  return new Promise((resolve) => {
+    const child = spawn("/bin/sh", ["-c", `ulimit -t ${CPU_BUDGET_S}; exec "$0" --abi`, bin],
+                        { stdio: ["pipe", "pipe", "pipe"] });
+    /* Two streams, kept apart: a chunk of one can land inside a line of the other. */
+    const lines = [];
+    let held = "", err = "", refused = null, ended = false, result = null;
+    child.stdout.on("data", (d) => {
+      const parts = (held + d).split("\n");
+      held = parts.pop();
+      for (const l of parts) {
+        lines.push(l);
+        const verb = l.split("\t")[0];
+        if (l.startsWith("@LOG ") && /"(@@T262:END|Test262:Async[A-Za-z]*)/.test(l)) ended = true;
+        if (l.startsWith("@RESULT ") && ended && result === null) { result = l; child.kill("SIGTERM"); }
+        if (l.startsWith("@")) continue;
+        if (verb === "poll") child.stdin.write("go\n");
+        else if (verb === "stalled") child.stdin.write(`decline\t${END_OF_WORK}\ngo\n`);
+        else if (refused === null) { refused = l.slice(0, 200); child.stdin.end(); }
+      }
+    });
+    child.stderr.on("data", (d) => { err += d; });
+    child.stdin.on("error", () => {});
+    child.stdin.write(rec + "\n");
+    child.on("close", (code, signal) => resolve({ code, signal, lines: held ? [...lines, held] : lines, err, refused,
+                                                  result }));
+  });
+}
+
+function verdict(r, m) {
+  const lines = [...r.lines, ...r.err.split("\n")];
+  const resLine = r.result || lines.filter((l) => l.startsWith("@RESULT ")).pop();
+  const abort = lines.find((l) => l.startsWith("@E "));
+  const logged = lines.filter((l) => l.startsWith("@LOG ")).map((l) => JSON.parse(l.slice(5)).args.join(" "));
+  const why = lines.find((l) => l.startsWith("@WHY "));
+  if (r.refused) return { ok: false, why: "the engine asked for what this zone does not carry: " + r.refused };
+  if (abort) return { ok: false, why: "engine abort " + abort.slice(3, 400) };
+  if (why) return { ok: false, why: "engine abort " + why.slice(5, 400) };
+  if (!r.result && (r.signal || r.code !== 0)) return { ok: false, why: `engine exit code=${r.code} signal=${r.signal}` };
+  if (!resLine) return { ok: false, why: "no @RESULT" };
+  const res = JSON.parse(resLine.slice(8));
+  for (const k of ["pageErrors", "pageErrorsExplored", "_switches", "_flows"])
+    if (!(k in res)) throw new Error(`the engine's @RESULT carries no \`${k}\`, which this runner reads`);
+  const errs = res.pageErrors, explored = res.pageErrorsExplored;
+  const engaged = { switches: res._switches, flows: res._flows, explored: explored.length };
+  if (m.negative) {
+    const hit = errs.some((e) => e.startsWith(m.negative.type + ":") || e.startsWith(m.negative.type + " "));
+    return hit ? { ok: true, engaged } : { ok: false, why: `expected ${m.negative.type}, page errors ${JSON.stringify(errs)}`, engaged };
+  }
+  if (errs.length) return { ok: false, why: "page error " + errs.join(" | ").slice(0, 400), engaged };
+  if (m.flags.includes("async") && !logged.includes("Test262:AsyncTestComplete"))
+    return { ok: false, why: "async: " + (logged.find((l) => l.startsWith("Test262:")) || "no $DONE"), engaged };
+  if (!logged.includes(END)) return { ok: false, why: "the end marker was not logged", engaged };
+  return { ok: true, engaged };
+}
+
+const files = walk(join(CORPUS, sub), []);
+const work = [];
+const tally = { files: files.length, runs: 0, pass: 0, fail: 0, skipped: 0, notRun: 0, engagedRuns: 0 };
+const skippedBy = {}, notRunBy = {}, failures = [];
+for (const f of files) {
+  const src = readFileSync(f, "utf8"), m = meta(src);
+  const skip = m.features.find((x) => skipFeatures.has(x));
+  if (skip) { tally.skipped++; skippedBy[skip] = (skippedBy[skip] || 0) + 1; continue; }
+  const modes = m.flags.includes("onlyStrict") ? [true] : m.flags.includes("noStrict") || m.flags.includes("raw")
+              ? [false] : [false, true];
+  for (const strict of modes) work.push({ f, src, m, strict });
+}
+if (logPath) writeFileSync(logPath, "");
+
+let next = 0;
+async function lane() {
+  while (next < work.length) {
+    const w = work[next++];
+    const name = relative(CORPUS, w.f) + (w.strict ? " (strict)" : "");
+    const c = compose(w.src, w.m, w.strict);
+    let v;
+    if (c.why) { tally.notRun++; notRunBy[c.why] = (notRunBy[c.why] || 0) + 1; v = { notRun: c.why }; }
+    else {
+      v = verdict(await runOne(c.text), w.m);
+      tally.runs++;
+      if (v.ok) tally.pass++; else { tally.fail++; failures.push(name + ": " + v.why); }
+      if (v.engaged && v.engaged.switches > 1) tally.engagedRuns++;
+    }
+    if (logPath) appendFileSync(logPath, JSON.stringify({ name, ...v }) + "\n");
+  }
+}
+await Promise.all(Array.from({ length: jobs }, lane));
+
+console.log(`[test262-browser] ${sub}: ${tally.files} files collected, ${work.length} executions owed`);
+console.log(`  ran ${tally.runs}: ${tally.pass} pass, ${tally.fail} fail; ${tally.notRun} not run; ` +
+            `${tally.skipped} files skipped by [features]`);
+console.log(`  engaged: ${tally.engagedRuns}/${tally.runs} runs whose result census counts more than one flow switch`);
+for (const [k, n] of Object.entries(skippedBy).sort()) console.log(`  skipped ${n} for feature ${k}`);
+for (const [k, n] of Object.entries(notRunBy).sort()) console.log(`  not run ${n}: ${k}`);
+/* The failures by reason, an engine abort keyed by its message's head, so one gap reached by many files is one row. */
+const reasons = {};
+for (const l of failures) {
+  const why = l.slice(l.indexOf(": ") + 2);
+  const key = why.startsWith("engine abort ") ? why.slice(0, 160) : why.startsWith("page error ") ? "page error" : why;
+  reasons[key] = (reasons[key] || 0) + 1;
+}
+for (const [k, n] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`  ${n} failed: ${k}`);
+for (const l of failures.sort()) console.log("  FAIL " + l);
+process.exit(tally.fail || tally.notRun ? 1 : 0);
