@@ -355,7 +355,9 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-fn host_main(show: Option<Box<dyn FnMut(apiclient_engine::protocol::Picture)>>) -> Result<(), EngineFailure> {
+fn host_main(
+    show: Option<Box<dyn FnMut(apiclient_engine::protocol::Picture)>>,
+) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
     const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--spill-share <bytes>] [--window] (--seed <url> | < document-record) | --sandbox-selftest";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());

@@ -34,13 +34,22 @@ pub enum Button {
 /// The person's input to the window, in window pixels from its inner area's top left corner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
-    PointerMoved { x: f64, y: f64 },
+    PointerMoved {
+        x: f64,
+        y: f64,
+    },
     PointerLeft,
-    PointerButton { button: Button, pressed: bool },
+    PointerButton {
+        button: Button,
+        pressed: bool,
+    },
     /// Text the person typed, as the platform's input method composed it.
     Text(String),
     /// A key with no text, by its UI Events `KeyboardEvent.key` value (`Enter`, `Backspace`, `ArrowLeft`).
-    Key { key: String, pressed: bool },
+    Key {
+        key: String,
+        pressed: bool,
+    },
 }
 
 /// What the zone's UI does with the window. Every method runs on the event loop's thread.
@@ -114,7 +123,8 @@ impl<S: Shell> ApplicationHandler<()> for App<S> {
             }
             WindowEvent::RedrawRequested => {
                 let size = o.window.inner_size();
-                let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
+                let (Some(w), Some(h)) =
+                    (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
                 else {
                     return;
                 };

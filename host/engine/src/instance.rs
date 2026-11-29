@@ -342,7 +342,13 @@ impl EngineInstance {
     /// A copy of the `n` bytes at guest address `p`, refused where they do not lie inside the instance's
     /// memory: the address and the length are the untrusted instance's answers.
     pub fn bytes_at(&self, p: u64, n: u64) -> Vec<u8> {
-        guest_range(self.memory.data(&self.store), p, n, "the bytes an export answered").to_vec()
+        guest_range(
+            self.memory.data(&self.store),
+            p,
+            n,
+            "the bytes an export answered",
+        )
+        .to_vec()
     }
 }
 

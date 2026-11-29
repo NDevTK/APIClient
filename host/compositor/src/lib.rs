@@ -108,16 +108,14 @@ pub fn compose(target: &mut [u32], width: u32, height: u32, background: u32, lay
     );
     target.fill(background);
     for l in layers {
-        let x_end = l
-            .at
-            .x
-            .saturating_add(l.at.width.min(l.frame.width))
-            .min(width);
-        let y_end = l
-            .at
-            .y
-            .saturating_add(l.at.height.min(l.frame.height))
-            .min(height);
+        let x_end =
+            l.at.x
+                .saturating_add(l.at.width.min(l.frame.width))
+                .min(width);
+        let y_end =
+            l.at.y
+                .saturating_add(l.at.height.min(l.frame.height))
+                .min(height);
         for y in l.at.y..y_end {
             let row = y as usize * width as usize;
             for x in l.at.x..x_end {
