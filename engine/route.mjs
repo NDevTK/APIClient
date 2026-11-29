@@ -73,13 +73,8 @@
        itself (solver/world.h, solver/cold.h's 'g' record). The resumed session therefore mints in a namespace
        disjoint from the one that parked, and `b` materializes new segments instead of answering out of a dead
        flow's. This driver is what makes that decidable — it is the only place both sessions are visible. */
-/* THE INTERFACE AND THE ARTIFACT, FROM THE ONE MODULE THAT ANSWERS FOR BOTH. This driver used to load
-   `check.js`/`mojo.js`/`mojom.js` into its own isolated context and walk `Init`'s parameters here; the OTHER
-   raw-ccall driver (engine/solvergate.mjs) did neither, kept a hand-aligned array of values in declaration
-   order, and went short when HTML §3.1.3's ancestor origins statement was added — forty runs of forty aborting
-   in `navigable_root_ancestor_origins`. Two drivers deriving the same list two ways is one derivation too
-   many, so the load, the walk and the built glue's own declared arity live in engine/renderer_abi.mjs and both
-   drivers read them from there. */
+/* The ABI's parameter walk and the built glue's declared arity, from engine/renderer_abi.mjs, which every raw
+   ccall driver places through. */
 import { GLUE_PATH, abiOperands } from './renderer_abi.mjs';
 import { NAVIGABLE_NOTICE, navigableNoticeField } from './noticegen.mjs';
 
@@ -240,20 +235,12 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
      end the parse at the first one. `bs` is the same helper the reply bodies use, for the same reason. */
   {
     const [hp, hn] = bs(html);
-    /* ONE VALUE PER DECLARED PARAMETER, BY THE MOJOM'S OWN NAME. There is no operand LIST here at all any
-       more: `renderer_abi.mjs` walks `content.mojom.Renderer.Init`'s own parameters, refuses a declared
-       parameter this record has no value for (a driver OLDER than the interface) and a key the interface
-       declares no parameter of (one NEWER than it, or a misspelling), and compares the count it walked off
-       against what the BUILT GLUE declares the entry accepts. That third comparison is the one neither list
-       can make alone, and it is why this driver's failure used to be emscripten's own "native function
-       `qjs_init` called with 15 args but expects 14" — accurate, and naming a number rather than a parameter.
-       WHAT IS STILL STATED HERE IS THE ONE FACT A MOJOM DOES NOT CARRY: which C entry the method is. An
-       interface declares methods, not symbols in a wasm module, so `Init` → `qjs_init` is written at the call
-       exactly as `renderer.html`'s `ABI` table writes it.
-       AND `cs` IS THIS DRIVER'S MINT, into the module it just booted — the `bytes` pair `bs` built above is
-       passed as the pair, because only this side knows what it wrote into linear memory. */
-    const operands = abiOperands('Init', 'qjs_init', {
-      document: [hp, hn], url, docId, headers: headers || '', topLevelUrl,
+    /* One value per declared parameter, by its name in qjs_init's declaration (engine/host/qjs_abi.h):
+       renderer_abi.mjs refuses a parameter with no value, a value with no parameter, and a count the built
+       glue does not declare. `cs` is this driver's mint into the module it booted; the `bytes` pair is the
+       caller's own, since only this side knows what it wrote into linear memory. */
+    const operands = abiOperands('qjs_init', {
+      html: [hp, hn], url, docId, headers: headers || '', topLevelUrl,
       inheritedCsp: inheritedCsp || '', inheritedCspReportOnly, inheritedCspSelfOrigin: inheritedCspSelf || '',
       inheritedCoep, inheritedCoepEndpoint,
       inheritedCoepReportOnly, inheritedCoepReportOnlyEndpoint, inheritedReferrerPolicy,
@@ -262,11 +249,7 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
 
     M.ccall('qjs_init', 'number', operands.map(() => 'number'), operands);
     while (M.ccall('qjs_load', 'number', [], []) === 1) {}   /* the load qjs_init began, a work quantum per call */
-    /* AND THE DOCUMENT'S BLOCK IS NOT FREED, because the declaration says the entry KEEPS it: `mojom.js` marks
-       that one parameter `retained`, and what it is retained FOR is the load that fills the parser's input
-       byte stream, which reads through this pointer rather than copying it. This driver used to free it here —
-       the same use-after-free the extension's own placement is shaped to prevent, written where nobody was
-       checking, because this is the caller that bypasses mojo. It is the frame's lifetime either way: the
+    /* The document's block is not freed: qjs_init keeps `html` for the load (engine/host/qjs_abi.h), and the
        module is torn down whole. */
   }
   /* THE RESIDUE SEEDS THE FRONTIER INSTEAD OF THE BOOT FLOW (solver/cold.h). It is ';'-joined records, which

@@ -77,7 +77,7 @@ mod c {
 }
 
 /// HTML §7.1.5 Sandboxing's flags in core/frame/sandboxing.h's order, as a creation sandboxing flag set names
-/// them (extension/lib/navigable-notice.js's `sandbox`); `none` is the empty set.
+/// them; `none` (SANDBOX_FLAGS_SERIALIZED_NONE) is the empty set.
 pub const SANDBOX_FLAGS: [&str; 16] = [
     "sandboxed navigation browsing context flag",
     "sandboxed auxiliary navigation browsing context flag",
@@ -637,5 +637,121 @@ mod tests {
         assert!(navigable_identity("WZDE=.aHR0cHM6Ly9hLnRlc3Q=").is_err());
         assert!(navigable_identity("d1").is_err());
         assert!(navigable_identity("W!!.aHR0cHM6Ly9hLnRlc3Q=..").is_err());
+    }
+
+    /// The `X(ID, name, ENCODING)` IDs of navigable_notice.h's `#define <list>(X)`, in order.
+    fn header_ids(header: &str, list: &str) -> Vec<String> {
+        let at = header
+            .find(&format!("#define {list}(X)"))
+            .unwrap_or_else(|| panic!("navigable_notice.h declares no {list}(X)"));
+        let mut ids = Vec::new();
+        for line in header[at..].lines() {
+            let code = line.split("/*").next().expect("a line has a first part");
+            for x in code.split("X(").skip(1) {
+                ids.push(
+                    x.split(',')
+                        .next()
+                        .expect("an entry has an ID")
+                        .trim()
+                        .to_owned(),
+                );
+            }
+            if !line.trim_end().ends_with('\\') {
+                break;
+            }
+        }
+        assert!(!ids.is_empty(), "{list} lists no entry");
+        ids
+    }
+
+    /// Each record's split length and every field position this module reads are navigable_notice.h's (index 0
+    /// is the operation name), and SANDBOX_FLAGS is sandboxing.h's list in order, so the zone indexes a notice
+    /// by the table the engine writes it from.
+    #[test]
+    fn tables_are_the_headers() {
+        let h = include_str!("../../engine/host/browser/core/frame/navigable_notice.h");
+        let check = |list: &str, parts: usize, read: &[(&str, usize)]| {
+            let ids = header_ids(h, list);
+            assert_eq!(parts, 1 + ids.len(), "{list}'s split length");
+            for &(id, at) in read {
+                let i = ids.iter().position(|x| x == id);
+                assert_eq!(i.map(|i| 1 + i), Some(at), "{list}'s {id}");
+            }
+        };
+        check(
+            "NAVIGABLE_PROVISION_FIELDS",
+            PROVISION_PARTS,
+            &[
+                ("DOCUMENT", p::DOCUMENT),
+                ("ADDRESS", p::ADDRESS),
+                ("PROVENANCE", p::PROVENANCE),
+                ("DRIVEN", p::DRIVEN),
+                ("PINNED", p::PINNED),
+                ("ISSUER", p::ISSUER),
+                ("OPENER", p::OPENER),
+                ("HELD", p::HELD),
+                ("CLOCK", p::CLOCK),
+                ("METHOD", p::METHOD),
+                ("CONTENT_TYPE", p::CONTENT_TYPE),
+                ("BODY", p::BODY),
+            ],
+        );
+        check(
+            "NAVIGABLE_OPEN_FIELDS",
+            OPEN_PARTS,
+            &[
+                ("CHILD", o::CHILD),
+                ("CREATOR", o::CREATOR),
+                ("OPENER", o::OPENER),
+                ("SANDBOX_FLAGS", o::SANDBOX_FLAGS),
+                ("PROVENANCE", o::PROVENANCE),
+                ("DRIVEN", o::DRIVEN),
+                ("PINNED", o::PINNED),
+            ],
+        );
+        check(
+            "NAVIGABLE_CREATE_FIELDS",
+            CREATE_PARTS,
+            &[
+                ("CHILD", c::CHILD),
+                ("CREATOR", c::CREATOR),
+                ("ADDRESS", c::ADDRESS),
+                ("TOP_LEVEL_URL", c::TOP_LEVEL_URL),
+                ("CSP_SELF_ORIGIN", c::CSP_SELF_ORIGIN),
+                ("COEP", c::COEP),
+                ("COEP_ENDPOINT", c::COEP_ENDPOINT),
+                ("COEP_REPORT_ONLY", c::COEP_REPORT_ONLY),
+                ("COEP_REPORT_ONLY_ENDPOINT", c::COEP_REPORT_ONLY_ENDPOINT),
+                ("REFERRER_POLICY", c::REFERRER_POLICY),
+                ("PARENT", c::PARENT),
+                ("CONTAINER_POLICY", c::CONTAINER_POLICY),
+                ("ANCESTOR_ORIGINS", c::ANCESTOR_ORIGINS),
+                ("FRAME_OWNER", c::FRAME_OWNER),
+                ("SANDBOX_FLAGS", c::SANDBOX_FLAGS),
+                ("PROVENANCE", c::PROVENANCE),
+                ("GROUP", c::GROUP),
+                ("DRIVEN", c::DRIVEN),
+                ("PINNED", c::PINNED),
+                ("OPENER", c::OPENER),
+                ("CLOCK", c::CLOCK),
+                ("METHOD", c::METHOD),
+                ("CONTENT_TYPE", c::CONTENT_TYPE),
+                ("BODY", c::BODY),
+                ("POLICY", c::POLICY),
+                ("POLICY_REPORT_ONLY", c::POLICY_REPORT_ONLY),
+            ],
+        );
+        let s = include_str!("../../engine/host/browser/core/frame/sandboxing.h");
+        let list = &s[s
+            .find("#define SANDBOX_FLAG_LIST(X)")
+            .expect("sandboxing.h declares SANDBOX_FLAG_LIST(X)")..];
+        let list = &list[..list.find("\n\n").expect("the list ends at a blank line")];
+        let texts: Vec<&str> = list
+            .split("X(")
+            .skip(1)
+            .map(|x| x.split('"').nth(1).expect("an entry's text is quoted"))
+            .collect();
+        assert_eq!(texts, SANDBOX_FLAGS, "sandboxing.h's flag list");
+        assert!(s.contains("#define SANDBOX_FLAGS_SERIALIZED_NONE \"none\""));
     }
 }

@@ -379,8 +379,8 @@ async function drive(opts) {
     M.HEAPU8.set(u8, p); M.HEAPU8[p + u8.length] = 0;
     return [p, u8.length];
   };
-  const operands = abiOperands('Init', 'qjs_init', {
-    document: bs(opts.html), url: opts.url, docId: opts.docId, headers: '', topLevelUrl: opts.url,
+  const operands = abiOperands('qjs_init', {
+    html: bs(opts.html), url: opts.url, docId: opts.docId, headers: '', topLevelUrl: opts.url,
     inheritedCsp: '', inheritedCspReportOnly: '', inheritedCspSelfOrigin: '',
     inheritedCoep: 'unsafe-none', inheritedCoepEndpoint: '',
     inheritedCoepReportOnly: 'unsafe-none', inheritedCoepReportOnlyEndpoint: '',

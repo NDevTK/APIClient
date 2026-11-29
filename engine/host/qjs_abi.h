@@ -41,7 +41,8 @@
    The two take the identical parameter list because they answer the identical questions about a document that
    arrives from outside; main.c's bodies say which of them is a fact of the OPERATION and which of the TARGET.
    qjs_join adds one, the joined document's arrival grade, which a rooted instance states through
-   qjs_set_arrival instead because its boot flow does not exist until qjs_begin. */
+   qjs_set_arrival instead because its boot flow does not exist until qjs_begin. Both keep `html` without copying
+   it (the load reads through it across its fills), so the caller frees it only with the instance. */
 QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, const char *doc_id,
                         const char *headers, const char *top_level_url,
                         const char *inherited_csp, const char *inherited_csp_report_only,

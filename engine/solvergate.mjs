@@ -134,7 +134,7 @@ import { claimedCorpus } from "./gate_collect.mjs";
    AND THE PATH IS NOT SPELLED HERE, because this gate and engine/route.mjs are the two drivers that `ccall`
    that entry RAW — no transport, nothing checking them at either end — and both check their operands against
    what THAT artifact declares. One fact, one place: engine/renderer_abi.mjs, which also holds the ONE walk of
-   `content.mojom.Renderer.Init`'s own parameter list that both of them place through. This gate used to keep
+   qjs_init's declared parameter list (engine/host/qjs_abi.h) that both of them place through. This gate used to keep
    a hand-aligned array of fourteen values in declaration order instead, and when HTML §3.1.3's ancestor
    origins statement became the fifteenth it went short: emscripten zero-fills the too-FEW direction in
    silence, so `navigable_root_ancestor_origins` aborted EVERY document under EVERY schedule and the solver's
@@ -685,10 +685,10 @@ async function child(docPath, schedName) {
          that goes wrong silently the moment the entry grows a parameter. It did: HTML §3.1.3's ancestor
          origins statement became the fifteenth, this gate stayed at fourteen, emscripten zero-filled the
          difference without a word, and every document under every schedule aborted. So the record is keyed by
-         `content.mojom.Renderer.Init`'s own parameter NAMES now and engine/renderer_abi.mjs walks it: a
-         parameter this record has no value for refuses BY NAME instead of shifting every later operand one
-         slot, a key the interface declares no parameter of refuses too, and the operand count the walk
-         produces is compared against what the BUILT GLUE declares the entry accepts.
+         qjs_init's own parameter names in engine/host/qjs_abi.h now and engine/renderer_abi.mjs walks it: a
+         parameter this record has no value for refuses by name instead of shifting every later operand one
+         slot, a key the declaration has no parameter of refuses too, and the operand count the walk
+         produces is compared against what the built glue declares the entry accepts.
          AND THE ELEVEN THAT ARE NOT THIS GATE'S OWN COME FROM `engine/top_level_facts.mjs`, WHICH IS THE ONE
          STATEMENT OF THEM. What this gate still states itself is the four per-run facts — the bytes, the
          address, the fixture's name and the (empty) header block; HTML §7.5.1's other eleven are the same
@@ -707,8 +707,8 @@ async function child(docPath, schedName) {
          what this gate can be wrong about rather than a relocation of it: a declared parameter it has no
          value for and a value no parameter declares each throw at the composer, so the record spread below
          cannot go short or long in silence any more than the walk it is spread into can. */
-      const operands = abiOperands("Init", "qjs_init", {
-        document: [hp, u8.length], url, docId: name, headers: "",
+      const operands = abiOperands("qjs_init", {
+        html: [hp, u8.length], url, docId: name, headers: "",
         ...topLevelFacts(url),
       }, e.cs);
 
@@ -718,7 +718,7 @@ async function child(docPath, schedName) {
       e.M.ccall("qjs_init", "number", operands.map(() => "number"), operands);
       while (e.M.ccall("qjs_load", "number", [], []) === 1) {}   /* the load qjs_init began, a quantum per call */
       /* AND THE DOCUMENT'S BLOCK IS NOT FREED, WHICH IS A CHANGE AND NOT AN OVERSIGHT. This line was
-         `e.M._free(hp)`, and `mojom.js` declares `document` as the ONE parameter of this interface the entry
+         `e.M._free(hp)`, and qjs_init keeps `html` (engine/host/qjs_abi.h), the one parameter the entry
          RETAINS: the bytes are not copied, the pointer is handed to the load that fills the parser's input
          byte stream (core/loader/html_document.c holds `html` and an offset and reads through it across the
          fills the load is cut into), so every fixture this gate ran was being tokenized out of freed memory

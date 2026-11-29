@@ -1,32 +1,12 @@
 /* HTML §7.5.1 "Shared document creation infrastructure"'s REMAINING FACTS, FOR A DOCUMENT THAT IS ITS
  * OWN TOP-LEVEL TRAVERSABLE — stated ONCE, for every host this engine is driven through.
  *
- * WHY IT EXISTS. Four of `qjs_init`'s facts are per-run (the bytes, the address, the
- * document's name, the response's header block). The others are the same answers for every document
- * nothing embeds, and they were written out at every site that seats one — the LIST rather than a count of
- * it, because the list is what a reader can act on and the count is what they would quote onward:
- * `engine/trusted.mjs`'s `topLevelFacts`, `engine/one_document.mjs`'s `facts` and `engine/layout_cost.mjs`'s
- * record literal (the native `--abi` channel's ordered record); `engine/pagecensus.mjs`'s and
- * `engine/solvergate.mjs`'s `abiOperands` records (the wasm entry's named one); and `engine/route.mjs`'s
- * parameter DEFAULTS, which is the one this diff leaves and is the residual at the bottom of this banner.
- * `one_document.mjs` carried a landed residual naming this module as its next diff, in its own words: "the
- * twelve facts in one module both this file and `trusted.mjs` read, so there is one statement of them and no
- * copy to drift — which is possible only because they are pure data and need none of the zone's fetching,
- * and is therefore a smaller diff than importing the zone would be."
+ * Four of `qjs_init`'s facts are per-run (the bytes, the address, the document's name, the response's header
+ * block). The others are the same answers for every document nothing embeds, so they are stated here once and
+ * rendered twice, named for the wasm entry (`topLevelFacts`) and ordered for the native `--abi` channel
+ * (`topLevelFactFields`, `documentRecord`), so every host seats the same document from one statement.
  *
- * AND THE COPY IS NOT THE WHOLE OF WHAT IT COSTS, WHICH IS WHY THIS MODULE SPANS BOTH HOSTS RATHER THAN THE
- * TWO NATIVE DRIVERS THE RESIDUAL NAMES. CLAUDE.md's §Testing makes the ONE experiment nobody has run "the
- * same page on the host that CAN preempt", and that comparison is only a comparison if the two hosts seat the
- * SAME DOCUMENT: a §8.1.3.5 secure-context answer, an inherited policy or a §7.1.5 flag set that differs
- * between them is a difference in the SUBJECT, and every census row below it would be a reading of two
- * different pages reported as one host against another. Every site above was a chance for that, and nothing
- * anywhere compared them. So the facts are stated here and RENDERED twice — named for the wasm
- * entry, ordered for the native channel — from one statement, which is what makes the two renderings unable to
- * disagree.
- *
- * WHAT EACH OF THEM IS, AND WHY EVERY ONE IS A POSITIVE STATEMENT RATHER THAN A BLANK. This paragraph is
- * `engine/trusted.mjs`'s, moved rather than copied: it was the fullest statement of the set in the tree and
- * leaving it where ONE of its consumers could read it is the same defect as leaving the values there.
+ * What each of them is, and why every one is a positive statement rather than a blank:
  *   · §8.1.3.1 "Environments"' TOP-LEVEL CREATION URL is this document's own address. §8.1.3.5 reads it to
  *     decide whether the document is a SECURE CONTEXT, and Web IDL §3.3.13's members exist in that realm or do
  *     not by that answer, so a wrong one is a different set of globals.
@@ -58,50 +38,27 @@
  *     empty set, stated rather than left blank because a navigable either carries flags or carries none and
  *     both are facts a host states.
  *
- * THE ORDER IS WALKED OFF THE DECLARATION AND IS NOT WRITTEN DOWN HERE. `content.mojom.Renderer.Init` is the
- * one description of what may cross, and `engine/renderer_abi.mjs` already exists because the operand list
- * went short THREE TIMES between the two drivers that keep one — a parameter added in the middle, and every
- * later value read one slot early in silence. The native channel has exactly that hazard with none of that
- * repair: its record is a TAB-joined array in declaration order, `abi_take` refuses an absent field but
- * nothing refuses a SHORT one written by a driver older than the interface, and a value in the wrong slot
- * parses. So their names come from `Init`'s own parameters from `topLevelUrl` onward, and a parameter
- * inserted among them moves both renderings together or refuses both.
+ * The order is walked off `qjs_init`'s declaration in engine/host/qjs_abi.h (renderer_abi.mjs's ABI_PARAMS),
+ * from `topLevelUrl` onward, and is not written down here: the native channel's record is tab-joined in that
+ * order, and a parameter inserted among them moves both renderings together.
  *
- * IMPORTING `renderer_abi.mjs` COSTS A NATIVE DRIVER NOTHING, WHICH IS THE ONE THING THAT MAKES THIS MODULE
- * REACHABLE FROM BOTH HOSTS. That module reads `extension/{check.js,mojo.js,mojom.js}` into a vm context at
- * import and reads the BUILT GLUE only inside `abiOperands`, so a process that never places a wasm operand
- * never opens the artifact — which is what `one_document.mjs`'s own residual requires of its replacement
- * ("pure data and need none of the zone's fetching").
- *
- * NAMED RESIDUAL — `engine/route.mjs`. NOT COVERED: that driver states the same facts as PARAMETER DEFAULTS
- * on `makeEngine`, because it provisions CHILD documents and must be able to pass a creator's real values, so
- * its copy is a default rather than a constant and converting it changes a signature. WHAT THE NEXT DIFF
- * BUILDS: `makeEngine` takes them as one RECORD rather than as trailing parameters, defaulted
- * from `topLevelFacts(url)` as a whole, so a peer's values and a top-level document's come from one shape.
- * HOW ITS ABSENCE WOULD SHOW: a value changed here and not there seats a document driven through
- * `route.mjs` under a different §7.1.4 embedder policy or §7.1.5 flag set from the same document driven
- * through any other host, and the two runs' findings differ with nothing naming the document as the
- * difference. */
-import { RENDERER } from './renderer_abi.mjs';
+ * Named residual. Not covered: `engine/route.mjs` states the same facts as parameter defaults on `makeEngine`,
+ * because it provisions child documents with a creator's real values. Next diff: `makeEngine` takes them as one
+ * record defaulted from `topLevelFacts(url)`. Its absence shows as a document driven through route.mjs seated
+ * under a different embedder policy or flag set than the same document through any other host. */
+import { ABI_PARAMS } from './renderer_abi.mjs';
 
-/* THE PARAMETER THE FACTS BEGIN AT. Stated as a NAME rather than as an index, because an index is an ordinal
-   over a set that grows and this module exists because that set grew three times. */
+/* The parameter the facts begin at, named rather than indexed, since the set grows. */
 const FIRST = 'topLevelUrl';
-
-const INIT = RENDERER.methods.find((m) => m.name === 'Init');
-if (INIT === undefined)
-  throw new Error('top_level_facts.mjs: `content.mojom.Renderer` declares no `Init` method — the facts ' +
-                  'below are that method\'s trailing parameters and there is nothing to walk them off, so ' +
-                  'every host driven from here would seat a document on values nothing had ordered.');
 
 /* THE NAMES, IN THE DECLARATION'S ORDER. */
 export const TOP_LEVEL_FACT_NAMES = (() => {
-  const i = INIT.params.findIndex((p) => p.name === FIRST);
+  const params = ABI_PARAMS.get('qjs_init');
+  const i = params.findIndex((p) => p.name === FIRST);
   if (i < 0)
-    throw new Error(`top_level_facts.mjs: \`content.mojom.Renderer.Init\` declares no \`${FIRST}\` parameter — ` +
-                    'the facts are the tail of that declaration beginning at it, so a renamed or ' +
-                    'removed parameter is an interface this module can no longer find its own subject in.');
-  return Object.freeze(INIT.params.slice(i).map((p) => p.name));
+    throw new Error(`top_level_facts.mjs: engine/host/qjs_abi.h's \`qjs_init\` declares no \`${FIRST}\` ` +
+                    'parameter; the facts are the tail of that declaration beginning at it.');
+  return Object.freeze(params.slice(i).map((p) => p.name));
 })();
 
 /* THE ONE STATEMENT. Every value is a string and every one is the answer the paragraph above argues for; the
@@ -149,13 +106,13 @@ function checked(url, creationSandboxFlags) {
   for (const name of TOP_LEVEL_FACT_NAMES)
     if (!Object.prototype.hasOwnProperty.call(v, name))
       throw new Error(`top_level_facts.mjs states no value for \`${name}\`, which ` +
-                      '`content.mojom.Renderer.Init` declares — this module is OLDER than the interface, and ' +
+                      '`qjs_init` declares in engine/host/qjs_abi.h — this module is OLDER than the declaration, and ' +
                       'the native channel would join its record one field short: `abi_take` refuses an ABSENT ' +
                       'field and nothing refuses a short record, so every field after the gap would be read ' +
                       'one slot early and arrive looking like a value.');
   for (const name of have)
     if (!TOP_LEVEL_FACT_NAMES.includes(name))
-      throw new Error(`top_level_facts.mjs states \`${name}\`, which \`content.mojom.Renderer.Init\` declares ` +
+      throw new Error(`top_level_facts.mjs states \`${name}\`, which \`qjs_init\` declares ` +
                       'no parameter of among its trailing facts — this module is NEWER than the interface, ' +
                       'or the name is misspelled, and either way the value crosses to a reader that never ' +
                       'looks at it while the parameter it was meant for goes unstated.');
@@ -168,7 +125,7 @@ function checked(url, creationSandboxFlags) {
 }
 
 /* THE WASM ENTRY'S SHAPE — keyed by the declaration's own parameter names, to be spread into an
-   `abiOperands("Init", "qjs_init", …)` record beside the four per-run facts that host states itself. */
+   `abiOperands("qjs_init", …)` record beside the four per-run facts that host states itself. */
 export function topLevelFacts(url) { return checked(url); }
 
 /* THE NATIVE `--abi` CHANNEL'S SHAPE — the same facts, in the declaration's order, with that channel's own

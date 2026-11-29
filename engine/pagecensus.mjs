@@ -267,14 +267,14 @@ const M = await boot({ print: (s) => { console.log(s); if (String(s).startsWith(
 const cs = (s) => { const n = M.lengthBytesUTF8(s) + 1, p = M._malloc(n); M.stringToUTF8(s, p, n); return p; };
 const str = (f, ...a) => String(M.ccall(f, "string", a.map(() => "number"), a.map(cs)) ?? "");
 
-/* THE DOCUMENT'S BYTES ARE RETAINED BY THE ENTRY AND ARE NOT FREED — `extension/mojom.js` declares `document`
-   as the one parameter of this interface whose bytes the engine keeps, and core/loader/html_document.c reads
-   through that block across every fill of the parse. solvergate paid for this once by freeing it. */
+/* The document's bytes are retained by the entry and are not freed: qjs_init keeps `html`
+   (engine/host/qjs_abi.h), and core/loader/html_document.c reads through that block across every fill of the
+   parse. */
 const hp = M._malloc(docBytes.length + 1);
 M.HEAPU8.set(docBytes, hp);
 M.HEAPU8[hp + docBytes.length] = 0;
 
-/* EVERY FACT A DOCUMENT ARRIVAL CARRIES, BY `content.mojom.Renderer.Init`'S OWN PARAMETER NAMES — the four
+/* Every fact a document arrival carries, by qjs_init's own declared parameter names: the four
    this host states itself, and HTML §7.5.1's other ELEVEN from `engine/top_level_facts.mjs`, which is the
    ONE statement of them for every host this engine is driven through.
    THE PARAGRAPH THIS REPLACES SAID "the values are the ones engine/solvergate.mjs states for a document
@@ -289,8 +289,8 @@ M.HEAPU8[hp + docBytes.length] = 0;
    between them would make every census row below it a reading of two different pages reported as two hosts.
    `headers` IS NOT ONE OF THE ELEVEN AND IS STILL STATED HERE, because it is the RESPONSE's and not the
    navigable's — see the sniff residual in the banner for what this driver does and does not carry of it. */
-const operands = abiOperands("Init", "qjs_init", {
-  document: [hp, docBytes.length], url: finalUrl, docId, headers: "",
+const operands = abiOperands("qjs_init", {
+  html: [hp, docBytes.length], url: finalUrl, docId, headers: "",
   ...topLevelFacts(finalUrl),
 }, cs);
 M.ccall("qjs_init", "number", operands.map(() => "number"), operands);

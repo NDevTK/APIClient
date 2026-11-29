@@ -102,8 +102,8 @@ async function drive(gluePath, html, steps) {
     M.HEAPU8.set(u8, p); M.HEAPU8[p + u8.length] = 0;
     return [p, u8.length];
   };
-  const operands = abiOperands('Init', 'qjs_init', {
-    document: bs(html), url: DOC_URL, docId: 'rd', headers: '', topLevelUrl: DOC_URL,
+  const operands = abiOperands('qjs_init', {
+    html: bs(html), url: DOC_URL, docId: 'rd', headers: '', topLevelUrl: DOC_URL,
     inheritedCsp: '', inheritedCspReportOnly: '', inheritedCspSelfOrigin: '',
     inheritedCoep: 'unsafe-none', inheritedCoepEndpoint: '',
     inheritedCoepReportOnly: 'unsafe-none', inheritedCoepReportOnlyEndpoint: '',

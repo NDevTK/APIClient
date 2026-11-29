@@ -1,19 +1,14 @@
-/* The fixture program's disk tier on the WASM host (engine/smoke_pre.js): the trusted zone's own
-   extension/lib/spill-store.js, loaded into a vm context as the offscreen document loads it, over an
-   IndexedDB-shaped store of files (engine/indexeddb_files.mjs) in a directory of its own under TMPDIR, removed
-   when this process exits. `APICLIENT_SPILL_MAX_BYTES`, when set, is the share its live entries may take, the
-   native host's (test_forced.c's TF_SPILL) on the same variable. The one instance is the fixture's document. */
+/* The fixture program's disk tier on the WASM host (engine/smoke_pre.js), `Module.spillStore` in
+   solver/spill_js.h's contract, kept as the native host's is (host/engine/src/spill_store.rs): one file per entry
+   in a directory of its own under TMPDIR, removed when this process exits, each entry named by a key this store
+   mints, so the instance can name only its own. `APICLIENT_SPILL_MAX_BYTES`, when set, is the share its live
+   entries may take, the native fixture's (test_forced.c's TF_SPILL) on the same variable; a write past it, or
+   one the disk refuses, answers null, the disk's floor. A read or drop of a key or range it does not hold is the
+   engine's request, refused (null, or nothing dropped) rather than asserted on. */
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, openSync, readSync, closeSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createContext, runInContext } from 'node:vm';
-import { filesIndexedDB } from './indexeddb_files.mjs';
-import { EXT_DIR } from './zone.mjs';
-
-const SCRIPTS = ['check.js', 'lib/spill-store.js'];
-/* The principal and routing id the zone states for the fixture's one instance. */
-const PRINCIPAL = 'fixture', ROUTING_ID = 1;
 
 function shareOf(env) {
   if (env === undefined) return null;
@@ -22,25 +17,43 @@ function shareOf(env) {
   return n;
 }
 
-/* `Module.spillStore` for the fixture program (solver/spill_js.h's contract). */
 export async function fixtureSpillStore() {
   const max = shareOf(process.env.APICLIENT_SPILL_MAX_BYTES);
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), `apiclient-spill-${process.pid}-`));
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
-  const zone = createContext({ console, Blob, Uint8Array, DOMException, Promise, queueMicrotask });
-  zone.self = zone;
-  for (const f of SCRIPTS) runInContext(readFileSync(join(EXT_DIR, f), 'utf8'), zone, { filename: join(EXT_DIR, f) });
-  await zone.spillStore.configure(filesIndexedDB(dir), (live) => max === null || live <= max);
-  const inst = zone.spillStore.instance(PRINCIPAL, ROUTING_ID);
+  const sizes = new Map();
+  const path = (k) => join(dir, k.toString(16).padStart(16, '0'));
+  let next = 1, live = 0;
   return {
     write: async (parts) => {
-      const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-      let at = 0;
-      for (const p of parts) { all.set(p, at); at += p.length; }
-      const k = await inst.write(all);
-      return k === 0 ? null : k;
+      const n = parts.reduce((s, p) => s + p.length, 0);
+      if (max !== null && live + n > max) return null;
+      const k = next++;
+      try { writeFileSync(path(k), Buffer.concat(parts.map((p) => Buffer.from(p.buffer, p.byteOffset, p.length)))); }
+      catch (e) { if (e.code === 'ENOSPC' || e.code === 'EDQUOT') return null; throw e; }
+      sizes.set(k, n);
+      live += n;
+      return k;
     },
-    read: (key, off, len) => inst.readRange(key, off, len),
-    drop: (key, len) => inst.drop(key, len),
+    read: async (key, off, len) => {
+      const size = sizes.get(key);
+      if (size === undefined || !(Number.isSafeInteger(off) && Number.isSafeInteger(len) && off >= 0 && len >= 0 &&
+                                  off + len <= size)) return null;
+      const out = new Uint8Array(len), fd = openSync(path(key), 'r');
+      try {
+        for (let at = 0; at < len;) {
+          const got = readSync(fd, out, at, len - at, off + at);
+          if (got === 0) throw new Error(`@E the disk tier's entry ${key} is shorter than the ${size} bytes it wrote`);
+          at += got;
+        }
+      } finally { closeSync(fd); }
+      return out;
+    },
+    drop: (key, len) => {
+      if (sizes.get(key) !== len) return;
+      sizes.delete(key);
+      live -= len;
+      unlinkSync(path(key));
+    },
   };
 }

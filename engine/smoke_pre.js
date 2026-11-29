@@ -1,5 +1,5 @@
 /* The fixture program's host realm (the smoke link's --pre-js; node, CommonJS): its disk tier, `Module.spillStore`
-   (engine/host/solver/spill_js.h), is the trusted zone's own store, loaded on the first write
+   (engine/host/solver/spill_js.h), is a directory of entry files, loaded on the first write
    (engine/spill_zone.mjs). This file sits in engine/ and the program in engine/host/out/. */
 Module.spillStore = (function () {
   var store = null;
