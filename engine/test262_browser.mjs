@@ -1,6 +1,6 @@
 /* test262 in the browser realm: each file runs as a classic script of one document on the native engine.
  *   node engine/test262_browser.mjs <qjs-native binary> <corpus subdir> [--jobs N] [--log out.jsonl]
- *                                   [--test262 <checkout>]
+ *                                   [--test262 <checkout>] [--cpu <seconds per execution>]
  * engine/test262.mjs links run-test262 from engine/qjs alone, so a surface a browser component installs (Intl,
  * engine/host/browser/core/intl) is absent there. This runner scores it where the product runs it: a document
  * seated through the `--abi` record, on the one scheduler, under forced multi-path execution.
@@ -23,7 +23,8 @@ if (!bin || !sub) throw new Error("usage: node engine/test262_browser.mjs <qjs-n
 const opt = (name, dflt) => { const i = args.indexOf(name); return i < 0 ? dflt : args[i + 1]; };
 const jobs = Number(opt("--jobs", "2"));
 const logPath = opt("--log", null);
-const CPU_BUDGET_S = 300;
+/* A backstop with its own verdict: a run it ends before the end marker is unscored, never a failure. */
+const CPU_BUDGET_S = Number(opt("--cpu", "300"));
 const END = "@@T262:END";
 
 const QJS = join(import.meta.dirname, "qjs");
@@ -140,6 +141,8 @@ function verdict(r, m) {
   if (r.refused) return { ok: false, why: "the engine asked for what this zone does not carry: " + r.refused };
   if (abort) return { ok: false, why: "engine abort " + abort.slice(3, 400) };
   if (why) return { ok: false, why: "engine abort " + why.slice(5, 400) };
+  if (!r.result && (r.signal === "SIGXCPU" || r.signal === "SIGKILL"))
+    return { unscored: `the ${CPU_BUDGET_S} s CPU backstop ended the run before the end marker's census` };
   if (!r.result && (r.signal || r.code !== 0)) return { ok: false, why: `engine exit code=${r.code} signal=${r.signal}` };
   if (!resLine) return { ok: false, why: "no @RESULT" };
   const res = JSON.parse(resLine.slice(8));
@@ -158,9 +161,9 @@ function verdict(r, m) {
   return { ok: true, engaged };
 }
 
-const files = walk(join(CORPUS, sub), []);
+const files = sub.endsWith(".js") ? [join(CORPUS, sub)] : walk(join(CORPUS, sub), []);
 const work = [];
-const tally = { files: files.length, runs: 0, pass: 0, fail: 0, skipped: 0, notRun: 0, engagedRuns: 0 };
+const tally = { files: files.length, runs: 0, pass: 0, fail: 0, unscored: 0, skipped: 0, notRun: 0, engagedRuns: 0 };
 const skippedBy = {}, notRunBy = {}, failures = [];
 for (const f of files) {
   const src = readFileSync(f, "utf8"), m = meta(src);
@@ -183,7 +186,9 @@ async function lane() {
     else {
       v = verdict(await runOne(c.text), w.m);
       tally.runs++;
-      if (v.ok) tally.pass++; else { tally.fail++; failures.push(name + ": " + v.why); }
+      if (v.unscored) tally.unscored++;
+      else if (v.ok) tally.pass++;
+      else { tally.fail++; failures.push(name + ": " + v.why); }
       if (v.engaged && v.engaged.switches > 1) tally.engagedRuns++;
     }
     if (logPath) appendFileSync(logPath, JSON.stringify({ name, ...v }) + "\n");
@@ -192,7 +197,8 @@ async function lane() {
 await Promise.all(Array.from({ length: jobs }, lane));
 
 console.log(`[test262-browser] ${sub}: ${tally.files} files collected, ${work.length} executions owed`);
-console.log(`  ran ${tally.runs}: ${tally.pass} pass, ${tally.fail} fail; ${tally.notRun} not run; ` +
+console.log(`  ran ${tally.runs}: ${tally.pass} pass, ${tally.fail} fail, ${tally.unscored} unscored at the CPU ` +
+            `backstop; ${tally.notRun} not run; ` +
             `${tally.skipped} files skipped by [features]`);
 console.log(`  engaged: ${tally.engagedRuns}/${tally.runs} runs whose result census counts more than one flow switch`);
 for (const [k, n] of Object.entries(skippedBy).sort()) console.log(`  skipped ${n} for feature ${k}`);
@@ -206,4 +212,4 @@ for (const l of failures) {
 }
 for (const [k, n] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`  ${n} failed: ${k}`);
 for (const l of failures.sort()) console.log("  FAIL " + l);
-process.exit(tally.fail || tally.notRun ? 1 : 0);
+process.exit(tally.fail || tally.notRun || tally.unscored ? 1 : 0);
