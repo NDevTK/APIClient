@@ -133,7 +133,9 @@ static JSContext *g_cow_ctx = NULL;   /* for the shadow's JSValue dup/free (set 
    `digest` is the accumulated fold over that whole union, cached so a switched-in flow reads its frozen
    identity in O(1) instead of re-folding, and CHECKED against the walk that rebuilds it. An ARRAY and not a
    table, which is why a zero name needs no flag here: there is no empty slot to collide with. */
-typedef struct DomSeg { DomUndo *e; int n; struct DomSeg *base; int refcount;
+/* `depth` is the segment's height in its chain, 1 at the bottom, written where the segment is built, so a switch
+   finds the common ancestor in what the two chains diverged by (dom_seg_common), never in their depth. */
+typedef struct DomSeg { DomUndo *e; int n; int depth; struct DomSeg *base; int refcount;
                         uint64_t *newsites; int n_newsites; uint64_t digest; } DomSeg;
 static DomSeg *g_dom_base = NULL;
 
@@ -2786,16 +2788,14 @@ static void dom_apply_entry_body(DomUndo *u) {
    UNAPPLY is head-first, so it is a plain loop. APPLY is deepest-ancestor-first, which the recursion got by
    unwinding; it gets it here by REVERSING the base pointers in place, walking forward, and reversing them back
    — O(depth), no allocation, and nothing to fail on a path where a failed allocation would corrupt the swap. */
-/* How deep a chain is — the number of FORKS behind it, never the number of entries. Both walks below are
-   O(depth) for that reason, and depth is the shape of the frontier rather than the size of the page. */
-static int dom_seg_depth(DomSeg *s) { int d = 0; for (; s; s = s->base) d++; return d; }
+/* How deep a chain is — the number of forks behind it, never the number of entries — read from its top segment. */
+static int dom_seg_depth(const DomSeg *s) { return s ? s->depth : 0; }
 
 /* The deepest segment BOTH chains hold. Pointer identity is the whole test: a segment is frozen once and never
    written again, so two chains that reach the same pointer agree about everything from there down. */
 static DomSeg *dom_seg_common(DomSeg *a, DomSeg *b, BookSpan *span)
 {
     int da = dom_seg_depth(a), db = dom_seg_depth(b);
-    BOOK_UNITS(span, da + db);
     while (da > db) { a = a->base; da--; BOOK_UNITS(span, 1); }
     while (db > da) { b = b->base; db--; BOOK_UNITS(span, 1); }
     while (a != b) { a = a->base; b = b->base; BOOK_UNITS(span, 2); }
@@ -3071,6 +3071,7 @@ void *dom_cow_fork(void) {
     g_dom_undo = dom_buf_fit(g_dom_undo, g_dom_undo_n, &g_dom_undo_cap);
     for (int i = g_dom_undo_n - 1; i >= 0; i--) dom_unapply_entry(&g_dom_undo[i]);
     seg->e = g_dom_undo; seg->n = g_dom_undo_n; seg->base = g_dom_base; seg->refcount = 2;   /* running flow + sibling */
+    seg->depth = dom_seg_depth(seg->base) + 1;
     seg->newsites = newsites; seg->n_newsites = n_newsites; seg->digest = g_dom_flow_digest;
     /* THE CACHE AGAINST ITS OWN DERIVATION, at the one moment both are in one hand. dom_flow_rebuild makes the
        same comparison from the other end — it folds the chain and checks the cache — and this is the write that
@@ -3942,6 +3943,7 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
         CHECK(seg->digest == ((base ? base->digest : 0) ^ dom_sites_fold(seg->newsites, seg->n_newsites)),
               "dom-cow: a frozen DOM segment's digest is not its chain's folded with the names it introduced");
         seg->e = e; seg->n = (int)count; seg->base = base; seg->refcount = 1;
+        seg->depth = dom_seg_depth(base) + 1;
         g_dom_seg_live++; g_dom_seg_entries_live += seg->n;
         *n = seg->n;
         return seg;

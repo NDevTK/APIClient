@@ -369,7 +369,9 @@ static void *cow_delta_calloc(size_t k, size_t n) {
    is non-zero, and reaches every segment below one it reaches. `kid` and `sib_*` link the segments based on it;
    `waiters` are the CowWaits filed at a delta based on it, and `wsub` counts those filed at it and above it. */
 typedef struct { long pod, rec, rec_n; } CowSegSplit;
-typedef struct CowSeg { CowEntries e; int n; struct CowSeg *base; int refcount; uint32_t split; int out;
+/* `depth` is the segment's height in its chain, 1 at the bottom, written at birth (cow_seg_born), so a switch finds
+   the common ancestor in what the two chains diverged by (cow_seg_common), never in their depth. */
+typedef struct CowSeg { CowEntries e; int n; int depth; struct CowSeg *base; int refcount; uint32_t split; int out;
                         uint64_t key0; CowKeys keys;
                         CowSegSplit out_split; int pin; struct CowSeg *kid, *sib_prev, *sib_next;
                         CowWait *waiters; long wsub; } CowSeg;
@@ -449,6 +451,7 @@ static void cow_installed_set(CowSeg *want) {
 static void cow_seg_born(CowSeg *s) {
     DCHECK(s->pin == 0 && s->out == 0 && s->n > 0, "a segment was born pinned, on the disk tier, or empty");
     g_seg_live++; g_seg_entries_live += s->n; g_seg_loose++;
+    s->depth = s->base ? s->base->depth + 1 : 1;
     s->kid = s->sib_prev = NULL; s->waiters = NULL; s->wsub = 0;
     s->sib_next = s->base ? s->base->kid : NULL;
     if (s->sib_next) s->sib_next->sib_prev = s;
@@ -2513,12 +2516,11 @@ static void cow_seg_unref(JSContext *ctx, CowSeg *s) {
     }
 }
 
-static int cow_seg_depth(const CowSeg *s) { int d = 0; for (; s; s = s->base) d++; return d; }
+static int cow_seg_depth(const CowSeg *s) { return s ? s->depth : 0; }
 
 /* The deepest segment BOTH chains hold — pointer identity, since a segment is frozen once and never rewritten. */
 static CowSeg *cow_seg_common(CowSeg *a, CowSeg *b, BookSpan *span) {
     int da = cow_seg_depth(a), db = cow_seg_depth(b);
-    BOOK_UNITS(span, da + db);
     while (da > db) { a = a->base; da--; BOOK_UNITS(span, 1); }
     while (db > da) { b = b->base; db--; BOOK_UNITS(span, 1); }
     while (a != b) { a = a->base; b = b->base; BOOK_UNITS(span, 2); }
