@@ -71,7 +71,10 @@ void event_path_append(JSContext *ctx, JSValueConst path, JSValueConst invocatio
     JS_SetPropertyStr(ctx, item, "touchTargets", JS_DupValue(ctx, touch_targets));
     JS_SetPropertyStr(ctx, item, "rootOfClosedTree", JS_NewBool(ctx, root_of_closed_tree));
     JS_SetPropertyStr(ctx, item, "slotInClosedTree", JS_NewBool(ctx, slot_in_closed_tree));
-    JS_SetPropertyUint32(ctx, (JSValue)path, event_path_length(ctx, path), item);
+    /* The path is the dispatch's own list, an Array of the page's realm, so the item is defined (ECMA-262 §7.3.6
+       CreateDataPropertyOrThrow): a [[Set]] past its end would run a setter the page put on %Array.prototype%. */
+    CHECK(JS_DefinePropertyValueUint32(ctx, path, event_path_length(ctx, path), item, JS_PROP_C_W_E) >= 0,
+          "§2.9's event path could not grow");
 }
 
 JSValue event_path_item(JSContext *ctx, JSValueConst path, uint32_t i)
