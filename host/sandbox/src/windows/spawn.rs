@@ -82,7 +82,7 @@ fn raw(h: &OwnedHandle) -> HANDLE {
     h.as_raw_handle() as HANDLE
 }
 
-fn well_known(kind: WELL_KNOWN_SID_TYPE) -> Vec<u8> {
+pub(super) fn well_known(kind: WELL_KNOWN_SID_TYPE) -> Vec<u8> {
     let mut sid = vec![0u8; SECURITY_MAX_SID_SIZE as usize];
     let mut n = sid.len() as u32;
     // SAFETY: `sid` is writable for `n` bytes.
@@ -390,6 +390,7 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     si.StartupInfo.hStdInput = chan.handle();
     si.StartupInfo.hStdError = stderr.as_ref().map_or(std::ptr::null_mut(), raw);
     si.lpAttributeList = list;
+    si.StartupInfo.lpDesktop = super::desktop::alternate_desktop().as_ptr().cast_mut();
     let app = wide(spec.program.as_os_str());
     let mut cmd = command_line(spec.args);
     let env = environment(spec.env);

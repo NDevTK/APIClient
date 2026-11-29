@@ -12,6 +12,7 @@ libc.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
@@ -21,6 +22,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Performance",
     "Win32_System_SystemInformation",
     "Win32_System_Pipes",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
 ] }

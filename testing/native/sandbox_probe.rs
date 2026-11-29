@@ -597,6 +597,48 @@ mod probe {
         }
     }
 
+    /// A chrome-role child (no win32k lockdown) that reports its thread's desktop's name, through a run-time
+    /// load of user32.dll as desktop.rs makes one.
+    fn desktop_child() -> ! {
+        let mut locked = lockdown(Role::Chrome, &[]);
+        let mut chan = locked.channel();
+        write!(chan, "{}", desktop_name()).expect("the report");
+        std::process::exit(0);
+    }
+
+    /// This thread's desktop's name (GetThreadDesktop, GetUserObjectInformationW's UOI_NAME).
+    fn desktop_name() -> String {
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        let name: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+        // SAFETY: a NUL-terminated name, the two exports' winuser.h signatures, and a writable buffer.
+        unsafe {
+            let m = LoadLibraryW(name.as_ptr());
+            assert!(!m.is_null(), "user32.dll did not load");
+            let thread_desktop: unsafe extern "system" fn(u32) -> *mut core::ffi::c_void =
+                std::mem::transmute(
+                    GetProcAddress(m, c"GetThreadDesktop".as_ptr().cast()).expect("export"),
+                );
+            let info: unsafe extern "system" fn(
+                *mut core::ffi::c_void,
+                i32,
+                *mut core::ffi::c_void,
+                u32,
+                *mut u32,
+            ) -> i32 = std::mem::transmute(
+                GetProcAddress(m, c"GetUserObjectInformationW".as_ptr().cast()).expect("export"),
+            );
+            let d = thread_desktop(windows_sys::Win32::System::Threading::GetCurrentThreadId());
+            let mut buf = [0u16; 256];
+            let mut n = 0u32;
+            assert!(
+                info(d, 2, buf.as_mut_ptr().cast(), 512, &mut n) != 0,
+                "UOI_NAME failed"
+            );
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            String::from_utf16_lossy(&buf[..len])
+        }
+    }
+
     /// A child that loads user32.dll and reports the outcome.
     fn user32_child() -> ! {
         let mut locked = lockdown(Role::Engine, &[]);
@@ -605,11 +647,15 @@ mod probe {
         std::process::exit(0);
     }
 
-    /// Spawns this binary in the engine role with `args` and reads its one report.
-    fn report_of(me: &std::path::Path, args: &[&OsStr]) -> (String, apiclient_sandbox::Exit) {
+    /// Spawns this binary in `role` with `args` and reads its one report.
+    fn report_of(
+        me: &std::path::Path,
+        role: Role,
+        args: &[&OsStr],
+    ) -> (String, apiclient_sandbox::Exit) {
         let (mut zone, child) = channel();
         let s = Sandboxed::spawn(Spec {
-            role: Role::Engine,
+            role,
             program: me,
             args,
             env: &[],
@@ -631,6 +677,9 @@ mod probe {
         }
         if args.len() == 2 && args[1] == "--user32" {
             user32_child();
+        }
+        if args.len() == 2 && args[1] == "--desktop" {
+            desktop_child();
         }
         let me = std::env::current_exe().expect("this binary's path");
         let mut rows = common::rows(&me);
@@ -669,14 +718,30 @@ mod probe {
         ));
         // win32k lockdown: user32.dll's initialization fails in the engine role; the probe itself loading it is
         // the control.
-        let (armed, armed_exit) =
-            report_of(&me, &[OsStr::new("sandbox_probe"), OsStr::new("--user32")]);
+        let (armed, armed_exit) = report_of(
+            &me,
+            Role::Engine,
+            &[OsStr::new("sandbox_probe"), OsStr::new("--user32")],
+        );
         let control = load_user32();
         rows.push(row(
             "win32k lockdown: user32.dll does not load",
             (&armed, armed_exit),
             control,
             armed != "0" && !armed.is_empty() && control == 0,
+        ));
+        // The alternate desktop: a chrome-role child's thread desktop is the sandbox's, not the probe's own.
+        let (armed, armed_exit) = report_of(
+            &me,
+            Role::Chrome,
+            &[OsStr::new("sandbox_probe"), OsStr::new("--desktop")],
+        );
+        let control = desktop_name();
+        rows.push(row(
+            "alternate desktop",
+            (&armed, armed_exit),
+            &control,
+            armed.starts_with("sbox_alternate_desktop_") && control != armed,
         ));
         common::report(&rows);
     }

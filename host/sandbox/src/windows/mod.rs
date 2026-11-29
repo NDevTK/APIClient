@@ -2,15 +2,16 @@
 //! (no privileges, its access checked a second time against restricting SIDs that hold none of the user's own
 //! grants) at low integrity, in a job object that kills it when the zone's handle closes, forbids breakaway and
 //! a second process, and withholds the desktop, clipboard, global atoms and other processes' USER handles, with
-//! the creation-time process mitigation policies, win32k lockdown among them for every role but the chrome; it
-//! seals by prohibiting dynamic code. Its channel is one end
+//! the creation-time process mitigation policies, win32k lockdown among them for every role but the chrome, on
+//! an alternate window station and desktop (desktop.rs); it seals by prohibiting dynamic code. Its channel is one end
 //! of an overlapped named pipe, which it holds as its standard input and nothing else.
 //!
 //! Named residual. Not covered: Chromium's lockdown token (a NULL restricting SID, with the initial token as
-//! an impersonation token lowered at seal), the alternate desktop, AppContainer, and the roles' file grants (a granted read is decided by the token's checks, not by the grant). Next diff: the
-//! lockdown token and the alternate desktop, each with its probe row. Their absence shows as a sandboxed
-//! program reading a file that Everyone or Users may read.
+//! an impersonation token lowered at seal), AppContainer, and the roles' file grants (a granted read is decided
+//! by the token's checks, not by the grant). Next diff: the lockdown token, with its probe row. Its absence
+//! shows as a sandboxed program reading a file that Everyone or Users may read.
 
+mod desktop;
 pub(crate) mod platform;
 mod pump;
 mod spawn;
