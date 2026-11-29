@@ -30,10 +30,10 @@ pub struct HeldResponse {
     pub instance: InstanceId,
     /// The address the load asked for.
     address: String,
-    /// The response URL (the last of its URL list), the address for a network error.
+    /// The response URL, the last of its URL list.
     pub url: String,
-    /// The reply record's JSON (fetch.rs's record_json), `None` for a network error.
-    pub record: Option<String>,
+    /// The reply record's JSON (fetch.rs's record_json).
+    pub record: String,
     pub body: Vec<u8>,
     pub how: &'static str,
 }
@@ -245,16 +245,18 @@ pub fn answer(
             say(req, verb, d.url, "declined", &token);
             return decline(inst, req, &token);
         }
+        // A record with no body is the network error, which the engine delivers as §7.4.5's `null` and which
+        // leaves no response to hold.
         Outcome::NetworkError { how, why } => {
             say(req, verb, d.url, "network-error", &why);
-            HeldResponse {
-                instance: at,
-                address: d.url.to_owned(),
-                url: d.url.to_owned(),
-                record: None,
-                body: Vec::new(),
-                how,
-            }
+            let meta = serde_json::json!({"status": 0, "statusText": "", "headers": [], "urlList": [d.url]});
+            return inst.qjs_host_reply(
+                req,
+                how.as_bytes(),
+                reach,
+                meta.to_string().as_bytes(),
+                None,
+            );
         }
         Outcome::Response(r) => {
             say(
@@ -278,7 +280,7 @@ pub fn answer(
                     .last()
                     .expect("a response's URL list is never empty")
                     .clone(),
-                record: Some(r.record_json()),
+                record: r.record_json(),
                 how: r.how,
                 body: r.body,
             }
@@ -296,7 +298,6 @@ pub fn answer(
     let in_agent = reg.origin(at).is_some_and(|o| *o == dest);
     let how = response.how;
     let (record, body) = (response.record.clone(), response.body.clone());
-    let url = response.url.clone();
     let token = held.hold(response);
     if !in_agent {
         // An answer and not a reply: it is no response, so the engine records nothing under the request.
@@ -307,10 +308,8 @@ pub fn answer(
     // The response record with the bytes beside it, `held` naming the zone's copy. Fetch §4.7 stored the
     // response's Set-Cookie fields in the zone's own store, which the engine's jar does not read yet (fetch.rs's
     // document_view_pairs residual), so the list it is handed is empty.
-    let mut meta: serde_json::Value = match &record {
-        Some(json) => serde_json::from_str(json).expect("record_json writes JSON"),
-        None => serde_json::json!({"status": 0, "statusText": "", "headers": [], "urlList": [url]}),
-    };
+    let mut meta: serde_json::Value =
+        serde_json::from_str(&record).expect("record_json writes JSON");
     meta["setCookies"] = serde_json::json!([]);
     meta["held"] = serde_json::Value::String(token);
     inst.qjs_host_reply(
@@ -318,7 +317,7 @@ pub fn answer(
         how.as_bytes(),
         reach,
         meta.to_string().as_bytes(),
-        record.is_some().then_some(body.as_slice()),
+        Some(&body),
     )
 }
 
@@ -360,7 +359,7 @@ mod tests {
             instance: InstanceId(i),
             address: "https://a.test/".to_owned(),
             url: "https://b.test/".to_owned(),
-            record: None,
+            record: "{}".to_owned(),
             body: Vec::new(),
             how: "unknown",
         };

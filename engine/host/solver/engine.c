@@ -2305,8 +2305,19 @@ int engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
 }
 
 int engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char *reach, JSValueConst value) {
+    JSValue rb;
+    int network_error;
+
     DCHECK(how != NULL && reach != NULL, "a send's answer states no `how` or no `reach`");
-    return host_answer(ctx, req, NULL, NULL, value, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST, how, reach);
+    DCHECK(JS_IsObject(value), "a send's answer is not a reply record");
+    /* A record with no body is Fetch §2.2.6's network error, which host_reply_record stores as JS_NULL, so the
+       asking machine takes the value a replay of this answer delivers: JS_NULL, which §7.4.5's load reads as
+       "return null" and XHR §3.5.6 leaves its response as. */
+    rb = JS_GetPropertyStr(ctx, value, "body");
+    network_error = JS_IsNull(rb) || JS_IsUndefined(rb);
+    JS_FreeValue(ctx, rb);
+    return host_answer(ctx, req, NULL, NULL, network_error ? JS_NULL : value, ENGINE_COMPLETION_NORMAL,
+                       ENGINE_ANSWER_HOST, how, reach);
 }
 
 static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
