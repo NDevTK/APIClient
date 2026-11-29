@@ -49838,8 +49838,9 @@ struct JSFlowGraph {
 
 /* The open refusable write's escape (JSFlowGraphRoots.refusable), NULL outside one; writes do not nest. A refused
    host allocation inside it leaves every pointer as it was (realloc keeps the old block), and fg_write frees the
-   partial writer and graph, each of which holds only what it counted. */
-static jmp_buf *fg_refuse;
+   partial writer and graph, each of which holds only what it counted. Activation-scoped: fg_write sets and clears
+   it, and a write cannot park. */
+JS_STATIC_ACTIVATION static jmp_buf *fg_refuse;
 static void fg_refused(const void *q)
 {
     if (q == NULL && fg_refuse != NULL) longjmp(*fg_refuse, 1);
@@ -50329,13 +50330,17 @@ typedef struct {
     JSObject *rec_owner;   /* the object whose class record fg_record is writing */
     FGBuf rbuf, abuf, bbuf;   /* the value roots, the activation roots and the bodies, joined at the write's end */
     void *scratch;      /* a block one writer step holds across fg_put (fg_chain_calls), freed with the writer */
+    uint32_t sf_noted;  /* the step-field gaps its frame walk has noted (fg_sf_note) */
 } FGWriter;
 /* The promise family's bodies, defined beside its records. */
 static void fg_promise(FGWriter *w, FGBuf *out, JSObject *p);
 static void fg_resolver(FGWriter *w, FGBuf *out, JSObject *p);
-/* A survey's frames, defined beside the base records it reads, and the writer its walk is under (one at a time). */
+/* A survey's frames, defined beside the base records it reads, the writer its walk is under (one at a time) and
+   the buffer a strict write's machine fields go to (fg_mw_val). Both are activation-scoped: the walk sets and
+   restores them, and a refused write's escape clears them. */
 static void fg_frames(FGWriter *w, const JSFlowGraphRoots *r);
-static FGWriter *g_fg_frames;
+JS_STATIC_ACTIVATION static FGWriter *g_fg_frames;
+JS_STATIC_ACTIVATION static FGBuf *g_fg_mout;
 
 /* A survey's record of a case with no writer, and the placeholder that marks the graph unreadable. */
 static void fg_gap_ref(FGWriter *w, FGBuf *out, int what, int id, const void *ref)
@@ -51215,6 +51220,7 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
         if (setjmp(esc)) {
             fg_refuse = NULL;
             g_fg_frames = NULL;
+            g_fg_mout = NULL;
             fg_writer_free(w);
             JS_FlowGraphFree(ctx, g);
             return NULL;
@@ -90446,12 +90452,11 @@ static void fg_mark_nothing(JSRuntime *rt, JSGCObjectHeader *gp) { (void)rt; (vo
 
 /* A step declaration's fields by kind. A value, an array of values, an owned byte buffer, a key snapshot, an
    absent array, a tree its ops write and a re-derivable cache are slots the machine writer has (fg_machine); a
-   held machine is surveyed as one and is a gap of its holder. `g_fg_sf_noted` counts the gaps noted, so
-   fg_frame_machine knows whether the machine it surveys has any. */
+   held machine is surveyed as one and is a gap of its holder. The walk's writer counts the gaps noted
+   (FGWriter.sf_noted), so fg_frame_machine knows whether the machine it surveys has any. */
 static void fg_frame_machine(FGWriter *w, JSStepHdr *h);
 static const JSStepVisit fg_step_fields;
-static uint32_t g_fg_sf_noted;
-static void fg_sf_note(int kind) { g_fg_sf_noted++; fg_frame_gap(g_fg_frames, FG_GAP_STEP_FIELD, kind, NULL); }
+static void fg_sf_note(int kind) { g_fg_frames->sf_noted++; fg_frame_gap(g_fg_frames, FG_GAP_STEP_FIELD, kind, NULL); }
 static void fg_sf_val(JSContext *ctx, JSValue *slot) { (void)ctx; (void)slot; }
 static void fg_sf_strbuf(JSContext *ctx, StringBuffer *slot) { (void)ctx; (void)slot; fg_sf_note(FG_SF_STRBUF); }
 /* A survey surveys a key snapshot's keys as fg_key writes them, so a key with no writer is its own gap. A strict
@@ -90530,12 +90535,13 @@ static void fg_step_requests_taken(const JSStepHdr *h)
    (fg_frame_links) and writes the key with the machine, for the reason fg_sf_props gives. */
 static void fg_frame_machine(FGWriter *w, JSStepHdr *h)
 {
-    const uint32_t noted = g_fg_sf_noted;
+    const uint32_t noted = w->sf_noted;
 
+    DCHECK(g_fg_frames == w, "flow graph: a machine was surveyed outside its writer's frame walk");
     if (!h->def->plain_rest) fg_sf_note(FG_SF_VIEWS);
     if (w->survey && h->get_atom != JS_ATOM_NULL) fg_key(w, &w->fvals, h->get_atom);
     h->def->visit(w->ctx, h, (JSStepVisit *)&fg_step_fields);
-    if (g_fg_sf_noted != noted) fg_frame_gap(w, FG_GAP_STEP, 0, h->def);
+    if (w->sf_noted != noted) fg_frame_gap(w, FG_GAP_STEP, 0, h->def);
 }
 
 /* A declared record's fields all have an operation in the record writer (fg_rec): `other` marks one that has
@@ -90611,7 +90617,6 @@ static const ContRecFieldsVisit fg_recw = { fg_recw_val, fg_recw_val, fg_recw_at
    array of values, its count, its capacity and its live elements, an owned buffer as its declared length and
    bytes, a key snapshot as its keys, a tree as the bytes its ops write, and a cache as nothing. Every other kind
    is a gap fg_frame_machine has refused. */
-static FGBuf *g_fg_mout;
 static const JSStepVisit fg_step_write;
 static void fg_mw_val(JSContext *ctx, JSValue *slot) { (void)ctx; fg_value(g_fg_frames, g_fg_mout, *slot); }
 static void fg_mw_array(JSContext *ctx, void **slot, size_t size, int n, int cap,
