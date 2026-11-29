@@ -4,7 +4,8 @@
 //! address it hands back is checked against its own linear memory before the process reads through it.
 
 use wasmtime::{
-    Config, Engine, Extern, FuncType, Instance, Linker, Memory, Module, Store, Val, ValType,
+    Config, Engine, Extern, FuncType, Instance, Linker, Memory, Module, ResourceLimiter, Store,
+    Val, ValType,
 };
 
 use super::abi::{EXPORTS, ExportTable};
@@ -38,23 +39,26 @@ pub struct Host {
     pub storage: fn(Event) -> Option<Call>,
     /// The zone's last grant of the platform's room and the heap size it was made at (`grant_room`).
     room: Option<RoomGrant>,
+    /// The most the instance's linear memory may hold, as the zone last stated it.
+    ceiling: u64,
 }
 
-/// The bytes of the platform's room the zone granted, the instance's linear memory size then, and the most
-/// that memory may hold.
+/// The bytes of the platform's room the zone granted and the instance's linear memory size then.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RoomGrant {
     pub(crate) bytes: u64,
     pub(crate) heap: u64,
-    pub(crate) ceiling: u64,
 }
 
 impl Host {
-    pub fn new(output: fn(u8, &[u8]), storage: fn(Event) -> Option<Call>) -> Host {
+    /// `ceiling` is the zone's first statement of the most the instance's linear memory may hold, which
+    /// bounds its instantiation as well.
+    pub fn new(output: fn(u8, &[u8]), storage: fn(Event) -> Option<Call>, ceiling: u64) -> Host {
         Host {
             output,
             storage,
             room: None,
+            ceiling,
         }
     }
 
@@ -66,7 +70,31 @@ impl Host {
             .expect("the engine asked for the platform's room before the zone granted any");
         g.bytes
             .saturating_sub(heap.saturating_sub(g.heap))
-            .min(g.ceiling.saturating_sub(heap))
+            .min(self.ceiling.saturating_sub(heap))
+    }
+}
+
+/// The platform refuses the instance's linear memory growth past the zone's ceiling, as a browser's
+/// WebAssembly.Memory grow fails when the OS refuses the commit: memory.grow answers -1, which emscripten's
+/// resize reads as the refusal ram_limit.c's growth-refused edge records. The ceiling is the platform's,
+/// so the engine's own accounting of it is not trusted to keep under it.
+impl ResourceLimiter for Host {
+    fn memory_growing(
+        &mut self,
+        _current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        Ok(desired as u64 <= self.ceiling)
+    }
+
+    fn table_growing(
+        &mut self,
+        _current: usize,
+        _desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -118,6 +146,13 @@ pub(crate) fn compile_bytes(wasm: &[u8]) -> Vec<u8> {
     })
 }
 
+/// The instance's store: `host` as its data and as the limiter of its memory's growth.
+fn store(engine: &Engine, host: Host) -> Store<Host> {
+    let mut store = Store::new(engine, host);
+    store.limiter(|h| h as &mut dyn ResourceLimiter);
+    store
+}
+
 impl EngineInstance {
     /// Deserializes the zone's compiled module, defines every import it declares from `imports.rs` (refusing one
     /// the host has no entry for, or one whose type differs), resolves every export the host calls against its
@@ -134,7 +169,7 @@ impl EngineInstance {
         let module = unsafe { Module::deserialize(&engine, compiled) }.unwrap_or_else(|e| {
             panic!("the zone's compiled engine module did not deserialize: {e:?}")
         });
-        let mut store = Store::new(&engine, host);
+        let mut store = store(&engine, host);
         let mut linker = Linker::new(&engine);
         imports::define(&mut linker);
         for import in module.imports() {
@@ -177,11 +212,9 @@ impl EngineInstance {
     /// `ceiling` its linear memory may not pass.
     pub fn grant_room(&mut self, bytes: u64, ceiling: u64) {
         let heap = self.memory.data_size(&self.store) as u64;
-        self.store.data_mut().room = Some(RoomGrant {
-            bytes,
-            heap,
-            ceiling,
-        });
+        let host = self.store.data_mut();
+        host.room = Some(RoomGrant { bytes, heap });
+        host.ceiling = ceiling;
     }
 
     /// Calls the export `name` with `args` into `results`. A trap is the engine instance failing: its message
@@ -278,4 +311,37 @@ pub fn guest_c_string<'a>(data: &'a [u8], p: u64, what: &str) -> &'a [u8] {
         panic!("the engine instance named {what} at {p} that does not end inside its memory")
     });
     &tail[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `(module (memory 1) (func (export "grow") (param i32) (result i32) local.get 0 memory.grow))`.
+    const GROW: &[u8] = &[
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01,
+        0x7f, 0x03, 0x02, 0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x08, 0x01, 0x04, b'g',
+        b'r', b'o', b'w', 0x00, 0x00, 0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x40, 0x00, 0x0b,
+    ];
+    const PAGE: u64 = 65_536;
+
+    /// An instance's store refuses growth past the zone's ceiling and grants it up to the ceiling.
+    #[test]
+    fn memory_grows_to_the_ceiling_and_no_further() {
+        let engine = engine();
+        let module = Module::new(&engine, GROW).expect("the grow module compiles");
+        let mut store = store(&engine, Host::new(|_, _| {}, |_| None, 3 * PAGE));
+        let instance =
+            Instance::new(&mut store, &module, &[]).expect("the grow module instantiates");
+        let grow = instance
+            .get_typed_func::<i32, i32>(&mut store, "grow")
+            .expect("the grow module exports grow");
+        // From one page to three, the ceiling: granted, answering the old size.
+        assert_eq!(grow.call(&mut store, 2).expect("grow runs"), 1);
+        // One page past the ceiling: refused.
+        assert_eq!(grow.call(&mut store, 1).expect("grow runs"), -1);
+        // A later grant raises the ceiling, and the same growth is granted.
+        store.data_mut().ceiling = 4 * PAGE;
+        assert_eq!(grow.call(&mut store, 1).expect("grow runs"), 3);
+    }
 }

@@ -249,7 +249,7 @@ fn serve(locked: Locked) {
     else {
         panic!("the zone's first message to an engine process is not its module");
     };
-    let mut inst = EngineInstance::new(&locked, &compiled, Host::new(output, storage));
+    let mut inst = EngineInstance::new(&locked, &compiled, Host::new(output, storage, ceiling));
     drop(compiled);
     // main.c's qjs_set_platform_room, stated once before Init: RAM pressure's limit is then the heap size the
     // zone's grant allows (ram_limit.c's platform room).
