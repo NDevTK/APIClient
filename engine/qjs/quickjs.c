@@ -29423,7 +29423,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
    stack slot to stack slot on every edge into it. A computed goto reaches the function's one indirect-goto
    block, the dispatch loop's header, so the loop keeps one entry. Native code has indirect branches and keeps
    the direct branch, which also spares clang tail-duplicating that block into every site. One statement in
-   both forms, for BREAK's reason below. */
+   both forms, for BREAK's reason below. engine/build.mjs's link refuses an artifact whose JS_CallInternal
+   declares more wasm locals than WASM_JCI_LOCALS_MAX, which is how a dispatcher's return shows. */
 #if defined(__wasm__)
 #define JUMP(label)     do { jump_to = &&label; goto *jump_to; } while (0)
 #else

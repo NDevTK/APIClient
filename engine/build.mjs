@@ -8452,6 +8452,51 @@ function wasmImportNames(path) {
   }
   return [];
 }
+/* The locals a wasm binary's function `fname` declares (WebAssembly 3.0 §5.5.13 Code Section), the function found
+   by the name section's function names (Extended Name Section, subsection 1), which --profiling-funcs keeps. */
+function wasmFunctionLocals(path, fname) {
+  const b = readFileSync(path);
+  let i = 8;
+  const leb = () => { let v = 0, m = 1, x; do { x = b[i++]; v += (x & 0x7f) * m; m *= 128; } while (x & 0x80); return v; };
+  const name = () => { const n = leb(); const t = b.toString("utf8", i, i + n); i += n; return t; };
+  const heap = (t) => { if (t === 0x63 || t === 0x64) leb(); };
+  const limits = () => { const f = b[i++]; leb(); if (f & 1) leb(); };
+  let imported = 0, index = null, bodies = null;
+  while (i < b.length) {
+    const id = b[i++], size = leb(), end = i + size;
+    if (id === 2) for (let n = leb(); n > 0; n--) {
+      name(); name();
+      const kind = b[i++];
+      if (kind === 0) { leb(); imported++; }
+      else if (kind === 1) { heap(b[i++]); limits(); }
+      else if (kind === 2) limits();
+      else if (kind === 3) { heap(b[i++]); i++; }
+      else if (kind === 4) { i++; leb(); }
+      else throw new Error("[build] " + path + " has an import of unknown kind " + kind);
+    } else if (id === 10) {
+      bodies = [];
+      for (let n = leb(); n > 0; n--) { const sz = leb(); bodies.push(i); i += sz; }
+    } else if (id === 0 && name() === "name") while (i < end) {
+      const sub = b[i++], subSize = leb(), subEnd = i + subSize;
+      if (sub === 1) for (let n = leb(); n > 0; n--) { const at = leb(); if (name() === fname) index = at; }
+      i = subEnd;
+    }
+    i = end;
+  }
+  if (index === null || bodies === null || index < imported)
+    throw new Error("[build] " + path + " names no defined function " + fname + "; the link keeps its name section");
+  i = bodies[index - imported];
+  let locals = 0;
+  for (let n = leb(); n > 0; n--) { locals += leb(); heap(b[i++]); }
+  return locals;
+}
+/* JS_CallInternal's declared wasm locals with every jump to one of its labels written JUMP (qjs/quickjs.c), the
+   same in both regimes at dff7cbc87. A direct `goto` that closes a cycle with several entries makes LLVM route
+   the region through a dispatcher, which keeps every value live into any entry live across it: one
+   `goto exception` measured 613, while a direct `goto restart` or `goto do_getprop_tramp` left 460, closing no
+   such cycle. The bound is the baseline plus half that one goto's growth. */
+const WASM_JCI_LOCALS = 460;
+const WASM_JCI_LOCALS_MAX = 536;
 /* `entryObjs` is a LIST because one of the two programs takes two of them — see the note above LDFLAGS: the
    smoke program is a host of the `qjs_*` bodies now, and a parameter that could only ever name one would have
    to be worked around at the one call site that needs both. */
@@ -8469,6 +8514,15 @@ function link(what, entryObjs, ldflags, out) {
                   "a Suspending import under JSPI that throws on a stack no promising export holds (WASM_SJLJ)");
     return { label: what + " link", verdict: "DEFECT — imports " + trampolines.length + " invoke_* trampoline(s)",
              code: 1, kind: STAGE_KIND.DEFECT };
+  }
+  const jci = wasmFunctionLocals(out.replace(/\.m?js$/, ".wasm"), "JS_CallInternal");
+  console.log("[build] " + what + " link: JS_CallInternal declares " + jci + " wasm locals (measured "
+              + WASM_JCI_LOCALS + ", bound " + WASM_JCI_LOCALS_MAX + ")");
+  if (jci > WASM_JCI_LOCALS_MAX) {
+    console.error("[build] " + what + " link: JS_CallInternal declares " + jci + " wasm locals, over its bound "
+                  + WASM_JCI_LOCALS_MAX + ": a direct `goto` to one of its labels is the likely cause; write it JUMP");
+    return { label: what + " link", verdict: "DEFECT — JS_CallInternal declares " + jci + " wasm locals, over "
+                                             + WASM_JCI_LOCALS_MAX, code: 1, kind: STAGE_KIND.DEFECT };
   }
   console.log("[build] OK -> " + out);
   return { label: what + " link", verdict: "PASS", code: 0, kind: null };
