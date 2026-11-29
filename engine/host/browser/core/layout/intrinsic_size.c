@@ -18,6 +18,7 @@
 #include "core/layout/grid_track.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/inline_run_walk.h"
+#include "core/layout/item_edges.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/layout_job.h"   /* the intrinsic size record of the job holding the thread */
 #include "core/layout/phrasing_break.h"
@@ -1089,10 +1090,12 @@ CssPx intrinsic_outer_block_contribution(lxb_dom_element_t *el, CssPx inner)
 {
     /* §2.2's outer size over one number: a block size has one intrinsic size (css-sizing-3 §3.2: both keywords
        mean "its automatic size"), so there is no pair for §2.2's floor. The edge arithmetic is the shared table's
-       vertical row. */
+       vertical row. A table's outer box is its wrapper, whose captions stand outside the table box
+       (core/layout/item_edges.h). */
     if (el == NULL) return inner;
-    return css_px_add(inner, css_px_add(is_intrinsic_edge_px(el, INTRINSIC_AXIS_VERTICAL, false),
-                                       is_intrinsic_edge_px(el, INTRINSIC_AXIS_VERTICAL, true)));
+    return css_px_add(css_px_add(inner, item_edges_wrapper_extent(el, true)),
+                      css_px_add(is_intrinsic_edge_px(el, INTRINSIC_AXIS_VERTICAL, false),
+                                 is_intrinsic_edge_px(el, INTRINSIC_AXIS_VERTICAL, true)));
 }
 
 /* One declared sizing value of `ch` on `axis`, as a content-box extent, for css-sizing-3 §5.2 "Intrinsic

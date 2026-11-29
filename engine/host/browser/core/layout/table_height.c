@@ -339,7 +339,7 @@ bool table_heights_ask(lxb_dom_element_t *table, const TableGrid *grid)
     return ready;
 }
 
-void table_heights(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHeights *out)
+static void th_heights(lxb_dom_element_t *table, const TableGrid *grid, bool assigned, TableUsedHeights *out)
 {
     CssBorderSpacing spacing;
     TableBoxRow *rows = NULL;
@@ -513,7 +513,10 @@ void table_heights(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHei
                "are the whole of §17.5's placement of the row groups on this axis");
     }
 #endif
-    has_declared = th_declared_minimum(table, &declared);
+    /* css-tables-3 §3.10.1 "Computing the table height": a height a flex or grid container assigns the table
+       box is its minimum as a declared one is, distributed to the rows. */
+    has_declared = (assigned && used_value_table_item_size(table, true, &declared)) ||
+                   th_declared_minimum(table, &declared);
     /* The `auto` height is the sum and any other value "is treated as a minimum height", so the greater of
        the two. The surplus stands below the last row (table_height.h): every row stays where a reader measuring
        one row predicts; spreading it is equally conforming. */
@@ -549,6 +552,16 @@ void table_heights(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHei
     DCHECK(out->content.px >= 0.0,
            "CSS 2.1 §17.5.3 gave a table a NEGATIVE used height. Every operand is a non-negative row height, a "
            "non-negative spacing counted a non-negative number of times, or a declared length floored at zero");
+}
+
+void table_heights(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHeights *out)
+{
+    th_heights(table, grid, true, out);
+}
+
+void table_heights_unassigned(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHeights *out)
+{
+    th_heights(table, grid, false, out);
 }
 
 /* See table_height.h for the reading the N-1 spacings encode and for why this is a BORDER-box number. */

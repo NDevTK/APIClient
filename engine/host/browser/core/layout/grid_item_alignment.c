@@ -7,6 +7,7 @@
 #include "core/css/css_keyword.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/grid_item_alignment.h"
+#include "core/layout/item_edges.h"
 #include "core/layout/used_value.h"
 
 /* css-align-3 §6.1's `auto`: "It behaves as the computed justify-items value of the parent box (minus any
@@ -101,7 +102,9 @@ bool grid_item_self_alignment_offset_ask(lxb_dom_element_t *container, lxb_dom_e
         *out = css_px(0.0);
         return true;
     }
-    if (!used_value_margin_edge_ask(item, vertical, &margin_box)) return false;
+    if (!used_value_margin_edge_ask(item, vertical, &margin_box) || !item_edges_wrapper_extent_ask(item)) return false;
+    /* A table item's wrapper holds its captions outside the table box (core/layout/item_edges.h). */
+    margin_box = css_px_add(margin_box, item_edges_wrapper_extent(item, vertical));
     free_space = css_px_sub(area, margin_box);
     /* css-align-3 §4.4's `safe`: an overflowing subject is aligned "as if the alignment mode were flow-start",
        which is `start` here. */

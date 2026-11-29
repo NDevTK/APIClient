@@ -514,11 +514,11 @@ static void tw_fixed_layout(lxb_dom_element_t *table, const TableGrid *grid, Css
     table_column_boxes_release(&boxes);
 }
 
-void table_widths(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidths *out)
+static void tw_widths(lxb_dom_element_t *table, const TableGrid *grid, bool assigned, TableUsedWidths *out)
 {
     CssBorderSpacing spacing;
-    CssPx used_spacing, edges, declared = css_px(0.0), check_sum, slack;
-    bool fixed, has_declared, collapsing;
+    CssPx used_spacing, edges, declared = css_px(0.0), width = css_px(0.0), check_sum, slack;
+    bool fixed, has_declared, has_width, collapsing;
     size_t i;
 
     DCHECK(table != NULL && grid != NULL && out != NULL,
@@ -543,11 +543,18 @@ void table_widths(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidt
     edges = tw_table_edges(table, collapsing);
     fixed = css_computed_keyword_is(table, "table-layout", CSS_KEYWORD_FIXED);
     has_declared = tw_declared_content_width(table, edges, &declared);
+    /* A width a flex or grid container assigns the table box stands where the declared one does: css-tables-3
+       §3.1 "Core layout principles" ("If the width assigned to a table is larger than its min-content width,
+       the Available Width Distribution algorithm will adjust column widths"), floored by §3.9.1 "Computing the
+       table width"'s used min-width as a declared width is. */
+    has_width = has_declared;
+    width = declared;
+    if (assigned && used_value_table_item_size(table, false, &width)) has_width = true;
     /* The dispatch is a conjunction: the fixed algorithm is mandatory when selected ("except when the fixed
        layout algorithm is selected"), but §17.5.2.1 hands a `width: auto` table to the automatic one, which
        has no table space for step 3 otherwise. See table_width.h for the declined §10.3.3 arm. */
-    if (fixed && has_declared) tw_fixed_layout(table, grid, used_spacing, declared, out);
-    else tw_auto_layout(table, grid, used_spacing, has_declared, declared, out);
+    if (fixed && has_declared) tw_fixed_layout(table, grid, used_spacing, width, out);
+    else tw_auto_layout(table, grid, used_spacing, has_width, width, out);
     /* The spacing is stored from the one read the layout ran under, past both algorithms (see table_width.h). */
     out->spacing = used_spacing;
     DCHECK(out->ncols == grid->ncols && (out->columns != NULL || out->ncols == 0),
@@ -585,6 +592,16 @@ void table_widths(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidt
            "CSS 2.1 §17.5.2 gave a table a NEGATIVE used width. Every operand of both algorithms' final "
            "comparison is a floored declared length, a containing block width, CAPMIN or a sum of non-negative "
            "column widths");
+}
+
+void table_widths(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidths *out)
+{
+    tw_widths(table, grid, true, out);
+}
+
+void table_widths_unassigned(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidths *out)
+{
+    tw_widths(table, grid, false, out);
 }
 
 /* ---- css-sizing-3 §5.1's pair for a table box ---------------------------------------------------------------

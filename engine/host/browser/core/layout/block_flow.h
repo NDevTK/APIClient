@@ -544,6 +544,16 @@ CssPx block_flow_table_wrapper_height(lxb_dom_element_t *table);
    with `*out` unwritten. */
 bool block_flow_table_wrapper_height_ask(lxb_dom_element_t *table, CssPx *out);
 
+/* The block-axis distances between `table`'s table wrapper box's edges and its table box's border edges: the
+   captions css-tables-3 §3.11 "Positioning of cells, captions and other internal table boxes" stacks above
+   (`*above`) and below (`*below`) the table box, margins included. They do not depend on the table box's
+   height, so a flex or grid container can read them while it sizes that box (css-flexbox-1 §4 "Flex Items").
+   `table` must generate a table wrapper box (asserted). */
+void block_flow_table_caption_extents(lxb_dom_element_t *table, CssPx *above, CssPx *below);
+/* The same extents without a drive of its own: false ("not yet") when a caption's box deferred, with both
+   unwritten. */
+bool block_flow_table_caption_extents_ask(lxb_dom_element_t *table, CssPx *above, CssPx *below);
+
 /* The same enumeration without a drive of its own: false ("not yet") when the walk deferred a contribution,
    with nothing stored; true with the boxes at `*out` (the caller's to free) and their number at `*count`. */
 bool block_flow_anonymous_boxes_ask(lxb_dom_element_t *el, BlockFlowAnonBox **out, size_t *count);

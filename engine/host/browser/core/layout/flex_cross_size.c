@@ -17,6 +17,7 @@
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
 #include "core/layout/intrinsic_size.h"
+#include "core/layout/item_edges.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/line_box.h"
 #include "core/layout/used_value.h"
@@ -44,22 +45,6 @@ static FxCrossProps fx_cross_props(bool vertical)
     p.margin_start = vertical ? "margin-top"    : "margin-left";
     p.margin_end   = vertical ? "margin-bottom" : "margin-right";
     return p;
-}
-
-/* The item's cross-axis border and padding, as used values, on the pair the axis names (css-writing-modes-4
-   §7.2: CSS 2.1 §10.3's rules apply "to the inline size … and to the inline-start and inline-end margins,
-   padding, and border", §10.6's likewise to the block size). `used_value_border_widths_px` writes CSS 2.1
-   §8.5.1's top/right/bottom/left order, so the vertical pair is entries 0 and 2, the horizontal 1 and 3. */
-static CssPx fx_cross_border_padding(lxb_dom_element_t *el, bool vertical)
-{
-    CssPx b[4];
-
-    used_value_border_widths_px(el, b);
-    if (vertical)
-        return css_px_add(css_px_add(b[0], b[2]),
-                          css_px_add(used_value_px(el, "padding-top"), used_value_px(el, "padding-bottom")));
-    return css_px_add(css_px_add(b[1], b[3]),
-                      css_px_add(used_value_px(el, "padding-left"), used_value_px(el, "padding-right")));
 }
 
 /* The item's cross-axis margins. An `auto` one is not answered: css-flexbox-1 §9.6 "Cross-Axis Alignment"'s
@@ -172,7 +157,7 @@ static CssPx fx_hypothetical_cross(lxb_dom_element_t *container, lxb_dom_element
         inner = used_value_block_level_content_px(item, vertical);
     } else {
         IntrinsicInlineSizes in = intrinsic_inline_sizes(item);
-        CssPx surround = css_px_add(fx_cross_border_padding(item, false),
+        CssPx surround = css_px_add(item_edges_border_padding(item, false),
                                     fx_cross_margins_stretch_fit(item, false));
         CssPx avail = css_px_max(css_px_sub(fx_line_cross_size(container, false), surround), css_px(0.0));
 
@@ -206,11 +191,13 @@ static CssPx fx_hypothetical_cross(lxb_dom_element_t *container, lxb_dom_element
 
 /* Step 7 plus css-sizing-3 §2.2 "Intrinsic Size Contributions"' outer step, which step 8.2 maximises: "Among
    all the items not collected by the previous step, find the largest outer hypothetical cross size." Separate
-   because step 11's second arm wants the inner size. */
+   because step 11's second arm wants the inner size. An `auto` cross margin counts as zero: §9.6 "Cross-Axis
+   Alignment"' step 13 resolves it later from the line this step sizes, "treating those auto margins as zero". */
 static CssPx fx_outer_hypothetical_cross(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical)
 {
     return css_px_add(fx_hypothetical_cross(container, item, vertical),
-                      css_px_add(fx_cross_border_padding(item, vertical), fx_cross_margins(item, vertical)));
+                      css_px_add(item_edges_border_padding(item, vertical),
+                                 fx_cross_margins_stretch_fit(item, vertical)));
 }
 
 /* §4 "Flex Items"' anonymous flex item's outer hypothetical cross size: step 7 over the one non-element box.
@@ -491,6 +478,7 @@ static bool fx_content_based_operands_ask(lxb_dom_element_t *container)
         item = lxb_dom_interface_element(m[i].first);
         /* Step 7's block arm lays the item out as a block-level box, whose automatic height is §10.6.3's. */
         if (used_value_height_behaves_as_auto(item)) done = block_flow_auto_height_ask(item, &h);
+        if (done) done = item_edges_wrapper_extent_ask(item);
         if (done && flex_baseline_participates(container, &m[i])) done = flex_baseline_member_ask(container, &m[i]);
     }
     free(m);
@@ -614,7 +602,7 @@ bool flex_cross_size_used_item_cross_ask(lxb_dom_element_t *container, lxb_dom_e
     /* Step 11's first arm reads the line: the container's inner cross size, and a multi-line container's step 8
        measurement of every line with step 9 over it. */
     if (fx_is_stretched(container, item, vertical))
-        return used_value_content_ask(container, vertical, &inner) &&
+        return used_value_content_ask(container, vertical, &inner) && item_edges_wrapper_extent_ask(item) &&
                (!flex_container_is_multi_line(container) || flex_cross_size_lines_ask(container));
     /* Step 7 lays the item out in §9.2's available space, never in the container's cross size, which a
        content-based container computes from this item's own hypothetical size and baseline (step 8). The block
@@ -675,7 +663,7 @@ CssPx flex_cross_size_used_item_cross(lxb_dom_element_t *container, lxb_dom_elem
             /* A multi-line container's line is step 8's `Otherwise` arm plus step 9. */
             line = fx_multi_line_cross_size_of(container, item, vertical);
         }
-        surround = css_px_add(fx_cross_border_padding(item, vertical), fx_cross_margins(item, vertical));
+        surround = css_px_add(item_edges_border_padding(item, vertical), fx_cross_margins(item, vertical));
         return css_px_max(css_px_sub(line, surround), css_px(0.0));
     }
     /* Step 11's second arm: "Otherwise, the used cross size is the item's hypothetical cross size", step 7's

@@ -12,6 +12,7 @@
 #include "core/layout/grid_explicit_tracks.h"
 #include "core/layout/grid_placement.h"
 #include "core/layout/grid_track.h"
+#include "core/layout/item_edges.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/replaced_element.h"
@@ -127,7 +128,10 @@ static bool gt_row_contribution_ask(lxb_dom_element_t *item, CssPx *out)
         if (used_value_height_behaves_as_auto(item) && !block_flow_auto_height_ask(item, &unused)) return false;
         content = used_value_block_level_content_px(item, true);
     }
-    *out = css_px_add(used_value_border_edge_from_content_px(item, content, true),
+    /* A table item's wrapper holds its captions outside the table box (core/layout/item_edges.h). */
+    if (!item_edges_wrapper_extent_ask(item)) return false;
+    *out = css_px_add(css_px_add(used_value_border_edge_from_content_px(item, content, true),
+                                 item_edges_wrapper_extent(item, true)),
                       css_px_add(used_value_px(item, "margin-top"), used_value_px(item, "margin-bottom")));
     return true;
 }

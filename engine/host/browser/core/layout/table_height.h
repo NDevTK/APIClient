@@ -70,6 +70,9 @@ typedef struct {
    no rows is real; its height is its declared `height` or zero. An input §17.5.3 cannot resolve crashes by
    name, since every term is a floor under a row. */
 void table_heights(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHeights *out);
+/* The same algorithm with no height a flex or grid container assigns (core/layout/used_value.h's
+   `used_value_table_item_size`): the table's own answer, which such a container measures it by. */
+void table_heights_unassigned(lxb_dom_element_t *table, const TableGrid *grid, TableUsedHeights *out);
 
 /* The walks `table_heights` reads over the same `table` and `grid`, asked without a drive: each cell's
    content height and the cell baselines a row's MIN measures. False ("not yet") when one was deferred, with

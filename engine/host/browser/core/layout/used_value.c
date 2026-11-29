@@ -30,6 +30,7 @@
 #include "core/layout/flow_placement.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/intrinsic_size.h"
+#include "core/layout/item_edges.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
@@ -892,6 +893,101 @@ static CssPx uv_table_used_height(lxb_dom_element_t *el)
     table_grid_release(&grid);
     if (uv_is_border_box(el)) return css_px_add(content, uv_surround_total(uv_surround(el, true)));
     return content;
+}
+
+static bool uv_grid_item_fits_content(lxb_dom_element_t *el, lxb_dom_element_t *container, bool vertical);
+
+/* The flex or grid container whose item `table`'s wrapper box is, or NULL: an in-flow box whose box parent is
+   one. An absolutely positioned table's wrapper is out of flow (css-flexbox-1 §4.1). */
+static lxb_dom_element_t *uv_table_item_container(lxb_dom_element_t *table)
+{
+    lxb_dom_element_t *parent;
+
+    if (uv_abs_positioned(table, UV_BOX_TABLE)) return NULL;
+    parent = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(table)));
+    if (parent == NULL || !uv_display_is_flex_or_grid(css_computed_display(parent))) return NULL;
+    return parent;
+}
+
+/* css-flexbox-1 §4 "Flex Items": a table item's wrapper is the item and the table box is sized "as if the
+   distance between the table wrapper box's edges and the table box's content edges were all part of the table
+   box's border+padding area", so the container's content-box answer is the table box's content size. A flex
+   container answers its main size always, and its cross size when the cross size property is `auto` (step
+   11). A grid container answers a stretched axis (css-grid-1 §6.2 "Grid Item Sizing"), with the area less the
+   item's margins and those edges. Every other axis is the table's own. */
+bool used_value_table_item_size(lxb_dom_element_t *table, bool vertical, CssPx *content)
+{
+    lxb_dom_element_t *container;
+    bool auto_size;
+
+    DCHECK(table != NULL && table_wrapper_generates(css_computed_display(table)),
+           "a table item's assigned size was asked of an element that generates no table wrapper box");
+    container = uv_table_item_container(table);
+    if (container == NULL) return false;
+    auto_size = vertical ? used_value_height_behaves_as_auto(table)
+                         : css_computed_length_is(table, "width", CSS_KEYWORD_AUTO);
+    if (!flex_item_display_is_flex_container(css_computed_display(container))) {
+        lxb_dom_element_t *grid = container;
+        CssPx area, margins;
+        bool definite = true;
+
+        if (!auto_size || uv_grid_item_fits_content(table, grid, vertical)) return false;
+        if (vertical) definite = used_value_containing_block_height(table, &area);
+        else area = used_value_containing_block_width(table);
+        DCHECK(definite, "a grid area's height came back indefinite; css-grid-1 §11 makes it definite");
+        margins = vertical ? css_px_add(used_value_px(table, "margin-top"), used_value_px(table, "margin-bottom"))
+                           : css_px_add(used_value_px(table, "margin-left"), used_value_px(table, "margin-right"));
+        *content = css_px_max(css_px_sub(css_px_sub(area, margins), item_edges_border_padding(table, vertical)),
+                              css_px(0.0));
+        return true;
+    }
+    if (flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN) == vertical) {
+        *content = flex_line_used_main_size(container, lxb_dom_interface_node(table));
+        return true;
+    }
+    if (!auto_size) return false;
+    *content = flex_cross_size_used_item_cross(container, table);
+    return true;
+}
+
+/* css-tables-3 §3.9.1 "Computing the table width" and §3.10.1 "Computing the table height" run without any
+   size a container assigns: the table's own answer, which a flex or grid container measures it by. A content
+   extent. */
+CssPx used_value_table_unassigned_px(lxb_dom_element_t *el, bool vertical)
+{
+    TableGrid grid;
+    CssPx content;
+
+    table_grid_build(el, &grid);
+    if (vertical) {
+        TableUsedHeights heights;
+
+        table_heights_unassigned(el, &grid, &heights);
+        content = heights.content;
+        table_heights_release(&heights);
+    } else {
+        TableUsedWidths widths;
+
+        table_widths_unassigned(el, &grid, &widths);
+        content = widths.content;
+        table_widths_release(&widths);
+    }
+    table_grid_release(&grid);
+    return content;
+}
+
+bool used_value_table_unassigned_height_ask(lxb_dom_element_t *el, CssPx *out)
+{
+    TableGrid grid;
+    bool ready;
+
+    if (!intrinsic_inline_sizes_ask(el)) return false;
+    table_grid_build(el, &grid);
+    ready = table_heights_ask(el, &grid);
+    table_grid_release(&grid);
+    if (!ready) return false;
+    *out = used_value_table_unassigned_px(el, true);
+    return true;
 }
 
 /* CSS 2.1 §17.5 Visual layout of table contents' USED HEIGHT OF ONE CELL — the block-axis twin of
@@ -5037,6 +5133,11 @@ static CssPx uv_px_ask(lxb_dom_element_t *el, const char *name)
         const char *self = vertical ? NULL : MARGINS[side];
         const char *opposite = vertical ? NULL : MARGINS[(side + 2) % 4];
 
+        /* A table item's margins are its wrapper's (css-tables-3 §3.6.1 "Overrides applying in all modes"), and
+           the wrapper is the flex or grid item (css-flexbox-1 §4 "Flex Items"), so its container resolves them
+           and no table-width equation does. */
+        if (box == UV_BOX_TABLE && uv_table_item_container(el) != NULL) box = UV_BOX_ITEM;
+
         /* CSS 2.1 §10.3.7's and §10.6.4's FIVE VALUES ARE ONE ANSWER, so an absolutely positioned box's
            margins are routed HERE and not through the dispatch below. Two reasons, and the second is the one
            that decides the placement: (1) the margin, the size and the two offsets are solved together by one
@@ -5464,6 +5565,15 @@ CssPx used_value_block_level_content_px(lxb_dom_element_t *el, bool vertical)
     DCHECK(el != NULL, "css-flexbox-1 §9.4 \"Cross Size Determination\"' step 7's layout of a box as an "
                        "in-flow block-level one was asked for with no element");
     box = uv_box_kind(el);
+    /* A table item is laid out as its own module states (css-flexbox-1 §4 "Flex Items": the table box sized
+       as the item), never by §10.6's stack: css-tables-3 §3.10.1 "Computing the table height"'s rows, with a
+       declared height as their minimum, and §3.9.1 "Computing the table width"'s columns. */
+    if (table_wrapper_generates(css_computed_display(el))) {
+        DCHECKF(uv_table_item_container(el) != NULL,
+                "%s: step 7's layout of an item was asked of a table no flex or grid container holds",
+                box_subject(el, nbuf, sizeof nbuf));
+        return used_value_table_unassigned_px(el, vertical);
+    }
     /* THE PRECONDITION IS WHAT MAKES THE RECLASSIFICATION HONEST rather than a way past a crash. This entry
        exists because §9.4's step 7 says to lay a box out as something it is NOT, and the only box that step
        is stated over is a FLEX ITEM — so a box whose real kind is already §10.3.3's has nothing to be read
@@ -5496,23 +5606,6 @@ CssPx used_value_block_level_content_px(lxb_dom_element_t *el, bool vertical)
                "main size\"; BUILD CSS 2.1 §10.6.2 or §10.3.2 over the size its container's algorithm fixes on "
                "the other axis, as `uv_flex_replaced_hypothetical_cross` does for a `row` flex item",
                box_subject(el, nbuf, sizeof nbuf));
-    }
-    {
-        CssDisplay display = css_computed_display(el);
-        bool table = uv_display_is_table(display);
-
-        if (table)
-            DFAILF("%s: this FLEX ITEM generates a TABLE box, whose height CSS 2.1 §17.5.3 Table height algorithms "
-                   "owns and §10.6.3 does not — a table's height is \"the sum of the row heights plus any cell "
-                   "spacing or borders\" and not a stack of block-level children, and `uv_pass_size` routes every "
-                   "other caller of a table's height to core/layout/table_height.h before §10.6 is reached. "
-                   "css-display-3 §2.7 \"Automatic Box Type Transformations\" blockifies an `inline-table` flex "
-                   "item to `table`, so this arm is reached by BOTH spellings and neither is an unusual page. "
-                   "ROUTE css-flexbox-1 §9.4 \"Cross Size Determination\"' step 7 to §17.5.3 for this box: the "
-                   "algorithm is BUILT and what is missing is that this entry hands the box to §10.6's rules "
-                   "instead, which is the reclassification this entry exists to perform and the one box it must "
-                   "not perform it on",
-                   box_subject(el, nbuf, sizeof nbuf));
     }
     used = uv_sized(el, UV_BOX_BLOCK_FLOW, vertical).used;
     /* css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing property"' conversion, spelled here rather than
@@ -5675,7 +5768,11 @@ CssPx used_value_border_edge_from_content_px(lxb_dom_element_t *el, CssPx conten
        rather than through `uv_limits`' assert, which is about the two classifications agreeing and would say
        the wrong thing about a real page. A `table-caption` is a block container too and is NOT one of these:
        `uv_box_kind` classifies it as block-level in normal flow, so it arrives with `box` already answering
-       §10.6.3 and this conversion is the right one for it. */
+       §10.6.3 and this conversion is the right one for it. A table box's content extent is css-tables-3
+       §3.10.1's rows, whose declared height is already folded in as their minimum, so its border box is that
+       extent and its own border and padding, with no §10.7 pass. */
+    if (box == UV_BOX_TABLE && table_wrapper_generates(css_computed_display(el)))
+        return css_px_add(content, uv_surround_total(s));
     if (box == UV_BOX_TABLE)
         DFAIL("a TABLE-INTERNAL box reached §8.1's border edge through §10.6.3's walk, and the content extent "
               "handed in is NOT this box's height. CSS 2.1 §17.5.3 Table height algorithms is BUILT "

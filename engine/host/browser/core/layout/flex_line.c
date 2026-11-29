@@ -16,8 +16,10 @@
 #include "core/layout/flex_line.h"
 #include "core/layout/intrinsic_block_size.h"
 #include "core/layout/intrinsic_size.h"
+#include "core/layout/item_edges.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/table_wrapper.h"
 #include "core/timing/thread_work.h"
 #include "core/layout/used_value.h"
 
@@ -153,24 +155,14 @@ static FlMainSizes fl_measure_run(lxb_dom_element_t *container, BlockFlowRun run
     return out;
 }
 
-/* The item's main-axis border and padding, as used values: a percentage padding resolves against the flex
-   container's content box, determined before §9.3 runs (core/layout/intrinsic_size.c's intrinsic pass
-   resolves it against zero, css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes").
-   The axis picks the pair (css-writing-modes-4 §7.2 "Dimensional Mapping": CSS 2.1 §10.3's rules "apply to the
-   inline size … and to the inline-start and inline-end margins, padding, and border", §10.6's to the block
-   ones). `used_value_border_widths_px` writes CSS 2.1 §8.5.1's top/right/bottom/left order, so the vertical
-   pair is indices 0 and 2 and the horizontal 1 and 3. */
+/* The item's main-axis border and padding (core/layout/item_edges.h, a table's captions included): a
+   percentage padding resolves against the flex container's content box, determined before §9.3 runs
+   (core/layout/intrinsic_size.c's intrinsic pass resolves it against zero, css-sizing-3 §5.2.1 "Intrinsic
+   Contributions of Percentage-Sized Boxes"). §4's anonymous item has none. */
 static CssPx fl_main_border_padding(lxb_dom_element_t *el, bool vertical)
 {
-    CssPx b[4];
-
     if (el == NULL) return css_px(0.0);
-    used_value_border_widths_px(el, b);
-    if (vertical)
-        return css_px_add(css_px_add(b[0], b[2]),
-                          css_px_add(used_value_px(el, "padding-top"), used_value_px(el, "padding-bottom")));
-    return css_px_add(css_px_add(b[1], b[3]),
-                      css_px_add(used_value_px(el, "padding-left"), used_value_px(el, "padding-right")));
+    return item_edges_border_padding(el, vertical);
 }
 
 /* One main-axis margin as §9.7 counts it: "During calculations of flex bases and flexible lengths, auto margins
@@ -407,6 +399,10 @@ static void fl_fill(FlItem *it, CssPx inner_main, FlMainSizes measured, bool ver
        initial `auto`, which css-sizing-3 §3.2 hands to css-flexbox-1 §4.5, so the false arm is that keyword. */
     if (!fl_declared_main_px(it->el, inner_main, prop.min_size, CSS_KEYWORD_AUTO, vertical, &v))
         v = fl_automatic_minimum_main(it->el, inner_main, measured, vertical);
+    /* css-tables-3 §3.9.1 "Computing the table width": "The used min-width of a table is the greater of the
+       resolved min-width, CAPMIN, and GRIDMIN", which is the table's min-content width. */
+    if (!vertical && it->el != NULL && table_wrapper_generates(css_computed_display(it->el)))
+        v = css_px_max(v, measured.min_content);
     it->min_main = v;
     it->hypothetical = fl_clamp_main(it, it->base);
     it->target = it->base;
@@ -573,7 +569,8 @@ static bool fl_measures_ask(lxb_dom_element_t *container, bool vertical)
             break;
         case FLEX_ITEM_CHILD_ELEMENT:
             if (!(vertical ? intrinsic_block_size_ask(lxb_dom_interface_element(c))
-                           : intrinsic_inline_sizes_ask(lxb_dom_interface_element(c))))
+                           : intrinsic_inline_sizes_ask(lxb_dom_interface_element(c))) ||
+                !item_edges_wrapper_extent_ask(lxb_dom_interface_element(c)))
                 return false;
             break;
         }

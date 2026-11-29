@@ -18,6 +18,7 @@
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
+#include "core/layout/item_edges.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 #include "core/timing/thread_work.h"
@@ -83,7 +84,7 @@ static FpMain fp_main_terms(lxb_dom_element_t *container, const FlexLineMember *
         DFAILF("%s: css-flexbox-1 §4.4 \"Collapsed Items\" leaves a collapsed item a strut on its line, which "
                "§9.5 places with zero main size; build the strut here before positioning its siblings",
                box_subject(el, nbuf, sizeof nbuf));
-    t.border = used_value_border_edge_px(el, a.main_vertical);
+    t.border = item_edges_border_box(el, a.main_vertical);
     t.m_start = fp_margin(el, a.main_start, &t.auto_start);
     t.m_end = fp_margin(el, flex_margin_opposite(a.main_start), &t.auto_end);
     return t;
@@ -252,7 +253,7 @@ static bool fp_cross_margins(lxb_dom_element_t *item, FpAxes a, CssPx line, CssP
     *mt = fp_margin(item, a.cross_start, &auto_top);
     *mb = fp_margin(item, flex_margin_opposite(a.cross_start), &auto_bottom);
     if (!auto_top && !auto_bottom) return false;
-    outer = css_px_add(used_value_border_edge_px(item, !a.main_vertical), css_px_add(*mt, *mb));
+    outer = css_px_add(item_edges_border_box(item, !a.main_vertical), css_px_add(*mt, *mb));
     diff = css_px_sub(line, outer);
     /* "If its outer cross size (treating those auto margins as zero) is less than the cross size of its flex
        line, distribute the difference in those sizes equally to the auto margins. Otherwise, if the
@@ -325,7 +326,7 @@ static CssPx fp_cross_offset(lxb_dom_element_t *container, const FlexLineMember 
     double share;
 
     if (fp_cross_margins(item, a, line, &mt, &mb)) return mt;
-    outer = css_px_add(used_value_border_edge_px(item, !a.main_vertical), css_px_add(mt, mb));
+    outer = css_px_add(item_edges_border_box(item, !a.main_vertical), css_px_add(mt, mb));
     diff = css_px_sub(line, outer);
     /* Step 14, over css-align-3 §6.2's `align-self`: the margin box is what is aligned. css-align-3 §9.3 places
        a baseline-aligned item by its baseline-sharing group, fallback alignment included, so the share and the
@@ -591,7 +592,7 @@ static const struct FlexPlaceAnswer *fp_place_all(lxb_dom_element_t *container)
             main = fp_physical(a.main_start, p[i].at, p[i].border, main_box);
             c = fp_physical(a.cross_start,
                             css_px_add(at[m[i].line], fp_cross_offset(container, m, n, item, a, cross[m[i].line])),
-                            used_value_border_edge_px(item, !a.main_vertical), cross_box);
+                            item_edges_border_box(item, !a.main_vertical), cross_box);
             ans->x[i] = a.main_vertical ? c : main;
             ans->y[i] = a.main_vertical ? main : c;
         }
@@ -647,7 +648,8 @@ static bool fp_operands_ask(lxb_dom_element_t *container)
             continue;
         }
         el = lxb_dom_interface_element(m[i].first);
-        done = used_value_offset_operands_ask(el, false) && used_value_offset_operands_ask(el, true);
+        done = used_value_offset_operands_ask(el, false) && used_value_offset_operands_ask(el, true) &&
+               item_edges_wrapper_extent_ask(el);
         if (done) done = flex_baseline_member_ask(container, &m[i]);
     }
     free(m);

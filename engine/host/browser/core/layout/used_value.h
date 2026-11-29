@@ -249,6 +249,19 @@ CssPx used_value_content_width_as_px(lxb_dom_element_t *el, CssLength width);
    §2.7 "Automatic Box Type Transformations"). */
 CssPx used_value_block_level_content_px(lxb_dom_element_t *el, bool vertical);
 
+/* The content-box size on one axis a flex or grid container assigns to table element `table`'s table box
+   (css-flexbox-1 §4 "Flex Items"), stored at `*content` with true; false when `table` is no item or that axis
+   is the table's own (a declared size, or a grid axis that fits its content). `table` must generate a table
+   wrapper box (asserted). css-tables-3 §3.9.1 and §3.10.1 take it as the size assigned to the table. */
+bool used_value_table_item_size(lxb_dom_element_t *table, bool vertical, CssPx *content);
+
+/* The content extent css-tables-3 §3.9.1 "Computing the table width" or §3.10.1 "Computing the table height"
+   gives table element `el` with no size assigned to it: what a container measures its table item by. */
+CssPx used_value_table_unassigned_px(lxb_dom_element_t *el, bool vertical);
+/* The unassigned content height asked under the current job: false ("not yet") when a cell's walk deferred,
+   with `*out` unwritten. CSS 2.1 §10.6.3's content-based height of a table box (core/layout/block_flow.h). */
+bool used_value_table_unassigned_height_ask(lxb_dom_element_t *el, CssPx *out);
+
 /* CSS 2.1 §10.3.2's and §10.6.2's default replaced size: the 300 x 150 rectangle for a replaced element with
    no natural dimensions, capped by the device; `vertical` false is the width. It takes no realm: the cap is
    against the output device (core/frame/screen.h), one answer for the agent, which is what lets

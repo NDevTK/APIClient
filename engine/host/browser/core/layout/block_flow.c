@@ -3049,13 +3049,15 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
     /* css-grid-1 §5.2 "Sizing Grid Containers": "the grid container's auto block size is its max-content
        size", the sum of its row sizes (core/layout/grid_track.h), not §10.6.3's stack of block-level children. */
     if (grid) return grid_container_max_content_block_size_ask(el, out);
+    /* css-tables-3 §3.10.1 "Computing the table height": a table box's content-based height is "the sum of the
+       row heights plus any cell spacing or borders", its own module's and not a stack of children. */
+    if (table_wrapper_generates(d)) return used_value_table_unassigned_height_ask(el, out);
     if (!container) {
         char nbuf[160];
 
         DFAILF("%s: CSS 2.1 §10.6.3's content-based height was asked for a box that is not a block container, "
-               "a flex container or a grid container, so no walk here sizes it. BUILD the content-based block "
-               "size its own module states (CSS 2.1 §17.5.3 \"Table height algorithms\" for a table) as an arm "
-               "of this entry",
+               "a flex, grid or table container, so no walk here sizes it. BUILD the content-based block size "
+               "its own module states as an arm of this entry",
                box_subject(el, nbuf, sizeof nbuf));
     }
     if (!bf_walk(el, BF_BASELINE_NONE, &b)) return false;
@@ -3674,6 +3676,60 @@ CssPx block_flow_table_wrapper_height(lxb_dom_element_t *table)
     while (!block_flow_table_wrapper_height_ask(table, &h)) (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
     return h;
+}
+
+/* One side's captions as the wrapper's stack places them, in document order between the table box's zero
+   margins and the wrapper's edge: each caption's border box and the collapsed margins between neighbours,
+   including the outermost, which stays inside the wrapper because it establishes a block formatting context
+   (css-tables-3 §3.11). Fills `*out` and answers true, or answers
+   false ("not yet") when a caption's box deferred. */
+static bool bf_caption_side_extent(lxb_dom_element_t *const *caps, size_t n, CssPx *out)
+{
+    BfRun run = bf_run_of(css_px(0.0));
+    CssPx pos = css_px(0.0);
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        BfBox b;
+
+        if (!bf_box(caps[i], BF_BASELINE_NONE, &b)) return false;
+        run = bf_run_merge(run, b.top);
+        if (b.collapse_through) {
+            run = bf_run_merge(run, b.bottom);
+            continue;
+        }
+        pos = css_px_add(css_px_add(pos, bf_run_value(run)), b.border_h);
+        run = b.bottom;
+    }
+    *out = css_px_add(pos, bf_run_value(run));
+    return true;
+}
+
+bool block_flow_table_caption_extents_ask(lxb_dom_element_t *table, CssPx *above, CssPx *below)
+{
+    lxb_dom_element_t **v = NULL;
+    size_t n, k;
+    bool done;
+    char nbuf[160];
+
+    DCHECKF(table_wrapper_generates(css_computed_display(table)),
+            "%s: a table wrapper box's caption extents were asked of an element that generates none",
+            box_subject(table, nbuf, sizeof nbuf));
+    n = bf_wrapper_boxes(table, &v);
+    for (k = 0; k < n && v[k] != NULL; k++) {}
+    DCHECK(k < n, "a table wrapper box's child list holds no table box entry");
+    done = bf_caption_side_extent(v, k, above) && bf_caption_side_extent(v + k + 1, n - k - 1, below);
+    free(v);
+    return done;
+}
+
+void block_flow_table_caption_extents(lxb_dom_element_t *table, CssPx *above, CssPx *below)
+{
+    LayoutJobDrive d;
+
+    layout_job_drive_begin(&d);
+    while (!block_flow_table_caption_extents_ask(table, above, below)) (void)block_flow_drive_deferred(&d);
+    layout_job_drive_end(&d);
 }
 
 size_t block_flow_anonymous_boxes(lxb_dom_element_t *el, BlockFlowAnonBox **out)

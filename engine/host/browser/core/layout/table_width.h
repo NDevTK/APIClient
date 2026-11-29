@@ -69,6 +69,9 @@ typedef struct {
    its width is the greater of its declared `width`, CAPMIN and zero. An input §17.5.2 cannot resolve crashes
    by name, since every term is a floor under the table's width. */
 void table_widths(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidths *out);
+/* The same algorithm with no width a flex or grid container assigns (core/layout/used_value.h's
+   `used_value_table_item_size`): the table's own answer, which such a container measures it by. */
+void table_widths_unassigned(lxb_dom_element_t *table, const TableGrid *grid, TableUsedWidths *out);
 
 /* css-sizing-3 §5.1 "Intrinsic Sizes"' pair for a table box over `table` and its own `grid`: a producer of
    `IntrinsicInlineSizes` beside core/layout/intrinsic_size.h and core/layout/flex_intrinsic_size.h. `table`
