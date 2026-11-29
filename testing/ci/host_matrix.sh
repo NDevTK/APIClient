@@ -27,6 +27,14 @@ step() {
     echo '```'
     tail -n 80 "$log"
     echo '```'
+    # Every test binary the step ran and its result line, wherever they sit in the log, so a green step
+    # still says which targets ran and how many tests each held.
+    if grep -q -E '^ +Running |^test result:' "$log"; then
+      echo "ran:"
+      echo '```'
+      grep -E '^ +Running |^test result:' "$log"
+      echo '```'
+    fi
     # A red step's own reasons, wherever they sit in its log: each panic, record, failure list and error
     # with the lines around it, so a failing target's cause survives a long run's tail.
     if [ "$rc" -ne 0 ]; then
