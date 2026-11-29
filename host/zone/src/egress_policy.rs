@@ -126,9 +126,9 @@ struct SignalDecl {
 /// The registry, in the order a surface shows it and a refusal names a row the deciding rule does not; each
 /// declaration states what its values mean, and `signal_vector` computes them.
 const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
-    /// Fetch §2.2.5 Requests' destination in three classes: `program` (CORB's script-like set, asked first since
-    /// §2.2.5's sets overlap), a document's other `subresource`, and every other request, a navigation included,
-    /// as `value`. No default arm reads it: whose act a request is does not depend on what its reply becomes.
+    // Fetch §2.2.5 Requests' destination in three classes: `program` (CORB's script-like set, asked first since
+    // §2.2.5's sets overlap), a document's other `subresource`, and every other request, a navigation included,
+    // as `value`. No default arm reads it: whose act a request is does not depend on what its reply becomes.
     SignalDecl {
         name: "destination",
         gates: true,
@@ -136,8 +136,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &[],
         default_only: &[],
     },
-    /// Whose act the request is: the caller's word, with a page request minted inside a flow this tool drives,
-    /// or made from a document reached by one, reading `drive`.
+    // Whose act the request is: the caller's word, with a page request minted inside a flow this tool drives,
+    // or made from a document reached by one, reading `drive`.
     SignalDecl {
         name: "actor",
         gates: true,
@@ -145,7 +145,7 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &[],
         default_only: &[],
     },
-    /// The request's provenance, which the engine composes at the park from its kind and the flow's forced path.
+    // The request's provenance, which the engine composes at the park from its kind and the flow's forced path.
     SignalDecl {
         name: "provenance",
         gates: true,
@@ -153,8 +153,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &[],
         default_only: &[],
     },
-    /// How the document holding the request was reached, the same three words about a different act, so a
-    /// permission for a page this tool opened does not answer for that page's own requests.
+    // How the document holding the request was reached, the same three words about a different act, so a
+    // permission for a page this tool opened does not answer for that page's own requests.
     SignalDecl {
         name: "doc-reach",
         gates: true,
@@ -162,8 +162,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &[],
         default_only: &[],
     },
-    /// Whether the person's cookie jar pays, and nothing wider: authority in a header, in the address or by
-    /// lineage is its own row.
+    // Whether the person's cookie jar pays, and nothing wider: authority in a header, in the address or by
+    // lineage is its own row.
     SignalDecl {
         name: "cookies",
         gates: true,
@@ -171,8 +171,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &[],
         default_only: &[],
     },
-    /// Whether other authority may ride in a header: `none` where the request carries no caller's list, and
-    /// `unknown` for a bundle's own list, whose owner nothing states.
+    // Whether other authority may ride in a header: `none` where the request carries no caller's list, and
+    // `unknown` for a bundle's own list, whose owner nothing states.
     SignalDecl {
         name: "header-authority",
         gates: true,
@@ -180,8 +180,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &[],
         default_only: &[],
     },
-    /// solver/engine.h's witness mark: whether the flow had determined a source's value on an arm nothing
-    /// observed before building the address; a document reached on a pin makes every request of it `pinned`.
+    // solver/engine.h's witness mark: whether the flow had determined a source's value on an arm nothing
+    // observed before building the address; a document reached on a pin makes every request of it `pinned`.
     SignalDecl {
         name: "witness",
         gates: true,
@@ -190,8 +190,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         default_only: &[],
     },
     // A request with a part that has no bytes is refused before any arm is asked.
-    /// Whether the request is bytes the page computed or holds an unknown's example, over every part. No default
-    /// arm reads it, since a session whose input is the example sends exactly this request.
+    // Whether the request is bytes the page computed or holds an unknown's example, over every part. No default
+    // arm reads it, since a session whose input is the example sends exactly this request.
     SignalDecl {
         name: "bytes",
         gates: true,
@@ -199,7 +199,7 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &["unknown"],
         default_only: &[],
     },
-    /// Authority in the address: `present` is a fact, `unknown` is not the statement that there is none.
+    // Authority in the address: `present` is a fact, `unknown` is not the statement that there is none.
     SignalDecl {
         name: "url-authority",
         gates: true,
@@ -211,8 +211,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
     // `credentialed` bit on the response the engine ingests, carried into the concolic value's source identity
     // and stated beside the provenance word. Its absence shows as every request at an origin reading
     // `lineage=unknown`, including addresses built from a logged-in reply.
-    /// Credential lineage: whether the address's bytes derive from a response fetched credentialed, which the
-    /// request in front of the zone cannot show, so it is shown as `unknown` rather than omitted.
+    // Credential lineage: whether the address's bytes derive from a response fetched credentialed, which the
+    // request in front of the zone cannot show, so it is shown as `unknown` rather than omitted.
     SignalDecl {
         name: "lineage",
         gates: true,
@@ -220,7 +220,7 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &[],
         default_only: &[],
     },
-    /// Whose server the request reaches: the attacker site the person configured as their own, or another party's.
+    // Whose server the request reaches: the attacker site the person configured as their own, or another party's.
     SignalDecl {
         name: "reaches",
         gates: true,
@@ -229,8 +229,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         default_only: &[],
     },
     // Only a default arm admits a non-GET: this tool never sends one of its own (RFC 9110 §9.2.1 Safe Methods).
-    /// The method. `default_only` lists the verbs no grant can name, so the tool never sends a non-GET of its own
-    /// (RFC 9110 §9.2.1 Safe Methods: only a safe method is sent to learn).
+    // The method. `default_only` lists the verbs no grant can name, so the tool never sends a non-GET of its own
+    // (RFC 9110 §9.2.1 Safe Methods: only a safe method is sent to learn).
     SignalDecl {
         name: "method",
         gates: true,
@@ -240,7 +240,7 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &[],
         default_only: &["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "other"],
     },
-    /// Intended invalidity, an intent the engine holds and cannot verify; no caller states one, so it does not gate.
+    // Intended invalidity, an intent the engine holds and cannot verify; no caller states one, so it does not gate.
     SignalDecl {
         name: "invalidity",
         gates: false,
