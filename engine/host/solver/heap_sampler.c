@@ -4,14 +4,14 @@
 #include "check.h"
 
 #if APICLIENT_DEV && !defined(__EMSCRIPTEN__) && defined(__linux__) && defined(__x86_64__)
+#include <execinfo.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/resource.h>
 
-#define HS_FRAMES 12
+#define HS_FRAMES 16
 #define HS_BLOCKS_CAP (1u << 18)   /* sampled live blocks, open addressing; rebuilt when tombstones crowd it */
 #define HS_SITES_CAP (1u << 14)    /* distinct sites; site 0 collects the samples a full table cannot name */
 
@@ -27,11 +27,10 @@ static uint32_t g_blocks_live, g_blocks_tomb;
 static HsSite *g_sites;
 static uint32_t g_sites_n;
 static uint32_t g_mark_serial, g_marking;
-static uintptr_t g_stack_lo, g_stack_hi, g_base;
+static uintptr_t g_base;
 static __thread int t_main, t_in;
 static char g_lock;
 extern char __executable_start;
-extern void *__libc_stack_end;
 
 static void hs_lock(void) { while (__atomic_test_and_set(&g_lock, __ATOMIC_ACQUIRE)) { } }
 static void hs_unlock(void) { __atomic_clear(&g_lock, __ATOMIC_RELEASE); }
@@ -57,8 +56,7 @@ static double hs_draw(void)
 __attribute__((constructor)) static void hs_configure(void)
 {
     const char *e = getenv("APICLIENT_HEAP_SAMPLE");
-    struct rlimit rl;
-    size_t span;
+    void *prime[2];
 
     t_main = 1;
     if (!e || !*e || (g_mean = strtod(e, NULL)) <= 0) { g_mean = 0; return; }
@@ -66,12 +64,11 @@ __attribute__((constructor)) static void hs_configure(void)
     g_sites = hs_map(sizeof *g_sites * HS_SITES_CAP);
     g_sites_n = 1;   /* site 0: the overflow */
     g_base = (uintptr_t)&__executable_start;
-    /* The main thread's stack: from where the kernel started it down by its limit, so a frame pointer outside it
-       (a frame of code built without one) ends the walk rather than being read. */
-    g_stack_hi = (uintptr_t)__libc_stack_end;
-    CHECK(getrlimit(RLIMIT_STACK, &rl) == 0, "heap sampler: the stack limit could not be read");
-    span = rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > (64u << 20) ? (64u << 20) : (size_t)rl.rlim_cur;
-    g_stack_lo = g_stack_hi - span;
+    /* The unwinder is loaded at its first call, which allocates: made here, under the guard, and not inside a
+       sample. */
+    t_in = 1;
+    (void)backtrace(prime, 2);
+    t_in = 0;
     g_until = hs_draw();
 }
 
@@ -109,10 +106,12 @@ static uint32_t hs_site(const uintptr_t *frames, int n)
     uint32_t i, m = HS_SITES_CAP - 1;
 
     for (int k = 0; k < n; k++) { h ^= frames[k]; h *= 1099511628211ULL; }
-    for (i = (uint32_t)(h >> 40) & m; i && g_sites[i].hash; i = (i + 1) & m)
-        if (g_sites[i].hash == h && g_sites[i].n_frames == n && !memcmp(g_sites[i].frames, frames, sizeof *frames * (size_t)n))
+    /* Slot 0 is the overflow's, so the probe never lands on it. */
+    for (i = ((uint32_t)(h >> 40) & m) | 1; g_sites[i].hash; i = (i + 1) & m ? (i + 1) & m : 1)
+        if (g_sites[i].hash == h && g_sites[i].n_frames == n &&
+            !memcmp(g_sites[i].frames, frames, sizeof *frames * (size_t)n))
             return i;
-    if (i == 0 || g_sites_n * 4 >= HS_SITES_CAP * 3) return 0;
+    if (g_sites_n * 4 >= HS_SITES_CAP * 3) return 0;
     g_sites[i].hash = h;
     g_sites[i].n_frames = n;
     memcpy(g_sites[i].frames, frames, sizeof *frames * (size_t)n);
@@ -122,8 +121,9 @@ static uint32_t hs_site(const uintptr_t *frames, int n)
 
 void heap_sampler_alloc(void *p, size_t chunk)
 {
-    uintptr_t frames[HS_FRAMES], *fp;
-    int n = 0;
+    uintptr_t frames[HS_FRAMES];
+    void *raw[HS_FRAMES + 1];
+    int n;
     double prob, w;
     uint32_t j, site;
 
@@ -132,15 +132,11 @@ void heap_sampler_alloc(void *p, size_t chunk)
     if (g_until > 0) return;
     while (g_until <= 0) g_until += hs_draw();
     t_in = 1;
-    for (fp = __builtin_frame_address(0); n < HS_FRAMES; n++) {
-        uintptr_t *next;
-
-        if ((uintptr_t)fp < g_stack_lo || (uintptr_t)fp + 2 * sizeof *fp > g_stack_hi || ((uintptr_t)fp & 7)) break;
-        frames[n] = fp[1] - g_base;
-        next = (uintptr_t *)fp[0];
-        if (next <= fp) { n++; break; }
-        fp = next;
-    }
+    /* The unwinder reads the call frame information, so a frame of code built without frame pointers (Lexbor,
+       ICU) does not end the walk. Frame 0 is this function. */
+    n = backtrace(raw, HS_FRAMES + 1) - 1;
+    if (n < 0) n = 0;
+    for (int k = 0; k < n; k++) frames[k] = (uintptr_t)raw[k + 1] - g_base;
     prob = 1.0 - exp(-(double)chunk / g_mean);
     w = (double)chunk / prob;
     hs_lock();
