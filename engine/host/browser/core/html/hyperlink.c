@@ -576,7 +576,6 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
                                   referrer_policy);
     }
     *phase = LINK_CHOOSE;
-    DCHECK(!JS_IsUndefined(r), "§7.3.1.7's rules answered neither a navigable nor null for a hyperlink");
     /* §4.6.5 STEP 11: "Navigate targetNavigable to urlString using subject's node document, with referrerPolicy
        set to subject's hyperlink referrer policy, userInvolvement set to userInvolvement, and sourceElement set
        to subject." THE NUMBER WAS 9 HERE AND 11 EIGHT LINES ABOVE, IN ONE FUNCTION. Step 9 is "let urlString be

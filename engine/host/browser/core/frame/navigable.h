@@ -452,17 +452,12 @@ typedef enum {
    Answers the chosen navigable's WindowProxy (owned), JS_NULL when step 8's sandboxed auxiliary navigation
    option creates nothing, or JS_UNDEFINED when a noopener destination does not parse. */
 /* `post` is the POST resource a noopener destination's create navigates with (§4.10.22.3's entity body), or
-   NULL; it is read only when `*out_at_destination` is set. */
-JSValue navigable_open(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
-                       lxb_dom_node_t *source_element, WindowType *out_window_type, bool *out_at_destination,
-                       const PostResource *post, const char *referrer_policy);
-/* The same rules in the order a step machine asks them, since step 8's first option (the popup blocker) asks
-   §6.4.1's transient activation, a fork, and its third consumes user activation (§6.4.2), a step machine:
+   NULL; it is read only when `*out_at_destination` is set.
+   The rules are asked in the order a step machine asks them, since step 8's first option (the popup blocker)
+   asks §6.4.1's transient activation, a fork, and its third consumes user activation (§6.4.2), a step machine:
    `navigable_open_choose` answers steps 2-7's navigable (owned), or JS_UNDEFINED where step 8 requests a new
    top-level traversable; `navigable_open_sandboxed` is step 8's second option; and `navigable_open_create` is
-   its third, after the caller found transient activation and consumed it (asserted unsandboxed).
-   `navigable_open` above runs all three for a caller with no machine, and crashes at the question it cannot
-   ask. */
+   its third, after the caller found transient activation and consumed it (asserted unsandboxed). */
 JSValue navigable_open_choose(JSContext *ctx, const char *target, const WindowFeatures *feat,
                               lxb_dom_node_t *source_element, WindowType *out_window_type);
 bool    navigable_open_sandboxed(JSContext *ctx);

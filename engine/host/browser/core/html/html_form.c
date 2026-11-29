@@ -1548,6 +1548,11 @@ static int submit_cell_for(const char *scheme, int method)
                         "with form, submitter and encoding)") \
     X(SUBMIT_REQUEST,   "HTML §4.10.22.3 step 26 (select the row for the action's scheme and the column for " \
                         "the method, and run that row's steps)") \
+    X(SUBMIT_ACTIVATION, "HTML §4.10.22.3 step 22, §7.3.1.7 Navigable target names step 8's first option (does " \
+                        "currentNavigable's active window have transient activation, the popup blocker being " \
+                        "enabled)") \
+    X(SUBMIT_CONSUME,   "HTML §4.10.22.3 step 22, §7.3.1.7 step 8's third option (consume user activation of " \
+                        "currentNavigable's active window, then create a new top-level traversable)") \
     X(SUBMIT_DIALOG,    "HTML §4.10.22.3 step 11.6 (close the dialog subject with result and null) — §4.11.4's " \
                         "own algorithm, which fires `beforetoggle` at the dialog and so rests here")
 enum { SUBMIT_STAGES(JS_STEP_STAGE_ENUM, "") };
@@ -1572,6 +1577,7 @@ enum { SUBMIT_FROM_METHOD = 0, SUBMIT_FROM_REQUEST };
 typedef struct JSSubmitState {
     JSStepHdr hdr;         /* FIRST — the driver writes the def and the operand bounds through it */
     uint8_t   fphase;      /* the submit-event fire request's own phase */
+    uint8_t   ua_phase;    /* user_activation_transient_run's and _consume_run's sub-sequence (step 22) */
     uint8_t   firing_set;  /* THIS run set the form's firing-submission-events, so THIS run must clear it */
     uint32_t  i;           /* the cursor of whichever per-control walk is running (steps 5.3 and 5.4) */
     JSValue   ev;          /* the SubmitEvent, minted once and held across the suspension (owned) */
@@ -1826,24 +1832,28 @@ static char *submit_entity_body(JSContext *ctx, JSSubmitState *s, int enctype, s
 
 /* Steps 18-23 and plan to navigate for an http(s) action, after step 26's cell has written the entries into
    `parsed`. Steps 18-20 are form_element_target, step 21 is §4.6.5's get an element's noopener over the form, and
-   step 22 is §7.3.1.7's rules (navigable_open), which do not read the url; step 23 returns when they choose no
-   navigable. A noopener traversable is created at its destination by step 22 (navigable.h) and owes no navigate.
+   step 22 is §7.3.1.7's rules, which do not read the url: steps 2-7 at SUBMIT_REQUEST, and step 8's popup blocker
+   (a question over §6.4.1's transient activation, which forks) and its create (after §6.4.2's consumption) at
+   SUBMIT_ACTIVATION and SUBMIT_CONSUME; step 23 returns when they choose no navigable. Every entry re-derives the
+   arguments, which no page code can change between the stages. A noopener traversable is created at its
+   destination by step 22 (navigable.h) and owes no navigate. Answers a step code.
    Named residual. Not covered: a destination holding an unknown entry, which has no bytes for §7.4.2.2 to fetch,
    so the run records the request and navigates nothing. Next diff builds: a navigation whose destination is
    concolic, the same landing hyperlink.c's §4.6.5 step 11 residual names. Absence shows as: the document a
    submission of unknown input would load contributing no @H endpoint or sink of its own. */
-static void submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed, int method, int enctype)
+static int submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed, int method, int enctype)
 {
     JSValueConst form = s->hdr.this_val;
     WindowFeatures feat = { false, false, false };
-    WindowType window_type;
+    WindowType window_type = WINDOW_TYPE_EXISTING_OR_NONE;
     bool at_destination = false, unknown = form_data_holds_unknown(s->entry_list);
     size_t tlen = 0;
     const char *tv = form_element_target(ctx, s->submitter, node_of(form), &tlen);   /* steps 18-20 */
     char *target, *url, *body = NULL, *mime = NULL;
     size_t body_n = 0;
     PostResource post;
-    JSValue nav;
+    JSValue nav = JS_UNDEFINED;
+    int rc = 0;
 
     target = lexbor_malloc(tlen + 1);
     CHECK(target != NULL, "form: OOM copying a submission's target");
@@ -1854,21 +1864,43 @@ static void submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *pa
     feat.noopener = hyperlink_element_noopener(ctx, form, target, tlen);            /* step 21 */
     feat.noreferrer = hyperlink_link_types_include(ctx, form, "noreferrer");
     /* Step 26's Submit as entity body, encoded before step 22 chooses the navigable: a noopener one is created
-       at its destination (navigable_open) and navigates there with this resource. The encoding runs no script,
-       so its place is unobservable. */
+       at its destination (navigable_open_create) and navigates there with this resource. The encoding runs no
+       script, so its place is unobservable. */
     if (!unknown && method == FORM_METHOD_POST) {
         body = submit_entity_body(ctx, s, enctype, &body_n, &mime);
         post = (PostResource){ (const uint8_t *)body, body_n, mime };
     }
-    nav = navigable_open(ctx, url, target, &feat, node_of(form), &window_type, &at_destination,
-                         body ? &post : NULL, feat.noreferrer ? "no-referrer" : "");   /* step 22 */
+    if (s->hdr.stage == SUBMIT_REQUEST) {                                              /* step 22 */
+        nav = navigable_open_choose(ctx, target, &feat, node_of(form), &window_type);
+        if (JS_IsUndefined(nav) && navigable_popup_blocker())
+            STEP_GOTO(s->hdr.stage, SUBMIT_ACTIVATION, &s->fphase, &s->ua_phase, NULL);
+        else if (JS_IsUndefined(nav) && navigable_open_sandboxed(ctx))
+            nav = JS_NULL;
+        else if (JS_IsUndefined(nav))
+            STEP_GOTO(s->hdr.stage, SUBMIT_CONSUME, &s->fphase, &s->ua_phase, NULL);
+    }
+    if (s->hdr.stage == SUBMIT_ACTIVATION) {
+        bool activated = false;
+
+        rc = user_activation_transient_run(ctx, &s->hdr, &s->ua_phase, &activated);
+        /* Step 8's first option (no transient activation, popups blocked) and its second (the sandboxed
+           auxiliary navigation browsing context flag) both leave chosen null and consume nothing. */
+        if (!rc && (!activated || navigable_open_sandboxed(ctx))) nav = JS_NULL;
+        else if (!rc) STEP_GOTO(s->hdr.stage, SUBMIT_CONSUME, &s->fphase, &s->ua_phase, NULL);
+    }
+    if (!rc && s->hdr.stage == SUBMIT_CONSUME) {
+        rc = user_activation_consume_run(ctx, &s->hdr, &s->ua_phase);
+        if (!rc)
+            nav = navigable_open_create(ctx, url, target, &feat, &window_type, &at_destination,
+                                        body ? &post : NULL, feat.noreferrer ? "no-referrer" : "");
+    }
     free(target);
-    if (!window_proxy_is(nav)) {                                                       /* step 23 */
+    if (rc || !window_proxy_is(nav)) {                                                 /* step 23 */
         JS_FreeValue(ctx, nav);
         free(url);
         free(body);
         free(mime);
-        return;
+        return rc ? rc : JS_STEP_DONE;
     }
     if (unknown) {
         submit_record_unnavigated(ctx, parsed, method, enctype, NULL, 0);
@@ -1882,21 +1914,22 @@ static void submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *pa
     }
     JS_FreeValue(ctx, nav);
     free(url);
+    return JS_STEP_DONE;
 }
 
-/* §4.10.22.3's PLAN TO NAVIGATE, which every cell ends in, dispatched on the scheme that chose the row. */
-static void submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed, int method,
-                                    int enctype)
+/* §4.10.22.3's PLAN TO NAVIGATE, which every cell ends in, dispatched on the scheme that chose the row. Answers
+   a step code: an http(s) row's step 22 rests at the stages of §7.3.1.7 step 8. */
+static int submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed, int method,
+                                   int enctype)
 {
     const char *scheme = parsed->scheme;
     size_t tlen = 0;
     const char *target;
     char *serialized;
 
-    if (strcmp(scheme, "http") == 0 || strcmp(scheme, "https") == 0) {
-        submit_navigate_http(ctx, s, parsed, method, enctype);
-        return;
-    }
+    if (strcmp(scheme, "http") == 0 || strcmp(scheme, "https") == 0)
+        return submit_navigate_http(ctx, s, parsed, method, enctype);
+    DCHECK(s->hdr.stage == SUBMIT_REQUEST, "a form submission rested at step 22's stages for a non-http(s) row");
     /* `mailto:` and `ftp:` are HANDLED EXTERNALLY, so §7.4.2.3.4's navigate hands the URL off and the navigable
        keeps the document it had. For `mailto:` that is what the two Mail cells exist to build a URL for — the
        platform's mail client is what consumes it. For `ftp:` it is a UA DECISION the standard leaves open
@@ -1908,7 +1941,7 @@ static void submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord 
        that steps 18-21 would decide. */
     if (strcmp(scheme, "mailto") == 0 || strcmp(scheme, "ftp") == 0) {
         form_hand_off_to_external(ctx, parsed);
-        return;
+        return JS_STEP_DONE;
     }
     /* The rows below navigate this document's own navigable: `_self` and the empty string are the target the
        `javascript:` row can act in, and the rest is named as the work it is. */
@@ -1934,16 +1967,17 @@ static void submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord 
                   "API base URL, while navigable_evaluate_javascript_url below runs it in THIS one and takes "
                   "no realm to run it in. What must exist afterward: an evaluation entry that names the "
                   "navigable it runs in, and a §4.10.22.3 steps 21-23 here that hands "
-                  "hyperlink_element_noopener's answer and this target to navigable_open with the SUBMITTER as "
-                  "plan-to-navigate's sourceElement, returning when it answers null. Note that navigable_open "
-                  "cannot yet be handed a `javascript:` address at all: its create folds §7.4 step 14's "
+                  "hyperlink_element_noopener's answer and this target to §7.3.1.7's rules (navigable_open_choose, "
+                  "then step 8's stages as submit_navigate_http asks them) with the SUBMITTER as "
+                  "plan-to-navigate's sourceElement, returning when they answer null. Note that "
+                  "navigable_open_create cannot yet be handed a `javascript:` address at all: it folds §7.4 step 14's "
                   "navigate, whose load job DCHECKs that scheme away because the request would put the program "
                   "text on the wire");
         serialized = url_serialize(parsed, /*exclude_fragment*/ false);
         CHECK(serialized != NULL, "form: OOM serializing a javascript: action URL");
         navigable_evaluate_javascript_url(ctx, serialized);
         free(serialized);
-        return;
+        return JS_STEP_DONE;
     }
     if (strcmp(scheme, "data") == 0)
         /* THIS CRASH'S REMEDY CLAUSE WAS HALF STALE AND THE HALF THAT WAS STALE IS THE HALF A READER ACTS ON.
@@ -1973,6 +2007,7 @@ static void submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord 
           "exist afterward: that per-scheme decision as a COMPONENT the document-load job asks, rather than the "
           "single `about:`-shaped predicate it asks today, so that `about:`, `blob:` and `file:` load and a "
           "registered `web+foo:` hands off — at which point this row calls it and the arm here disappears");
+    return JS_STEP_DONE;
 }
 
 /* Steps 10-26 over an entry list that exists: the method, the dialog branch, the action URL, and the row of
@@ -1986,11 +2021,12 @@ static int submit_request(JSContext *ctx, JSSubmitState *s)
     const char *action;
     size_t alen = 0;
     UrlRecord parsed, baserec;
-    int method, enctype, cell;
+    int method, enctype, cell, r;
     bool have_base, ok;
 
     method = form_method_state(ctx, s->submitter, form);            /* step 10 */
     if (method == FORM_METHOD_DIALOG) {                             /* step 11 */
+        DCHECK(s->hdr.stage == SUBMIT_REQUEST, "a dialog-method submission rested at step 22's stages");
         for (a = n ? n->parent : NULL; a; a = a->parent)
             if (html_dialog_is_dialog(a)) break;
         if (!a) return JS_STEP_DONE;                                /* step 11.1 */
@@ -2018,7 +2054,7 @@ static int submit_request(JSContext *ctx, JSSubmitState *s)
            would replace it: an action assigned from `location.hash` selects the `https` row today and the
            `javascript` row under the breakout. An attribute carrying no taint is not a sink, and the solver
            drops it — the taint is BORROWED, so nothing here frees it. */
-        if (from) {
+        if (from && s->hdr.stage == SUBMIT_REQUEST) {   /* once, at the step's first entry */
             JSValue taint = dom_cow_attr_taint(from, aname);
 
             if (!JS_IsUndefined(taint)) solve_url_sink(ctx, taint);
@@ -2044,9 +2080,9 @@ static int submit_request(JSContext *ctx, JSSubmitState *s)
     enctype = form_enctype_state(ctx, s->submitter, form);          /* step 17 */
     cell = submit_cell_for(parsed.scheme, method);                  /* step 26's row and column */
     submit_run_cell(ctx, s, &parsed, cell, method, enctype);
-    submit_plan_to_navigate(ctx, s, &parsed, method, enctype);
+    r = submit_plan_to_navigate(ctx, s, &parsed, method, enctype);
     url_record_free(&parsed);
-    return JS_STEP_DONE;
+    return r;
 }
 
 static int js_submit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -2206,6 +2242,7 @@ static int js_submit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
         if (!s->encoding) s->encoding = form_pick_encoding(form_elem_of(s->hdr.this_val));
         r = form_entry_list_run(ctx, &s->entries, s->hdr.this_val, s->submitter, s->encoding, cb_result, &list,
                                 out_cb, out_argc);                                        /* step 7 */
+        cb_result = JS_UNDEFINED;   /* the run took it */
         if (r > 0) return r;
         if (r < 0) return JS_STEP_ABRUPT;
         /* Step 8 asserts the list is not null, and it holds here for the reason the spec says: step 2 already
@@ -2217,7 +2254,10 @@ static int js_submit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
         if (form_cannot_navigate(ctx, s->hdr.this_val)) return JS_STEP_DONE;
         STEP_GOTO(s->hdr.stage, SUBMIT_REQUEST, &s->fphase, NULL);
     }
-    if (s->hdr.stage == SUBMIT_REQUEST) return submit_request(ctx, s);
+    if (s->hdr.stage == SUBMIT_REQUEST || s->hdr.stage == SUBMIT_ACTIVATION || s->hdr.stage == SUBMIT_CONSUME) {
+        JS_FreeValue(ctx, cb_result);
+        return submit_request(ctx, s);
+    }
     DCHECK(s->hdr.stage == SUBMIT_DIALOG, "a form submission resumed into a stage §4.10.22.3 does not have");
     /* Step 11.6: "close the dialog subject with result and NULL" — the source is null because a form
        submission is not an element-sourced close the way `requestClose()` is. §4.11.4 fires `beforetoggle` at

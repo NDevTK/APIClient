@@ -4599,25 +4599,6 @@ JSValue navigable_open_create(JSContext *ctx, const char *url, const char *targe
                             referrer_policy);
 }
 
-JSValue navigable_open(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
-                       lxb_dom_node_t *source_element, WindowType *out_window_type, bool *out_at_destination,
-                       const PostResource *post, const char *referrer_policy)
-{
-    JSValue chosen = navigable_open_choose(ctx, target, feat, source_element, out_window_type);
-
-    DCHECK(out_at_destination != NULL, "§7.3.1.7's rules were applied by a caller that cannot learn whether "
-                                       "the traversable they created still owes its navigate");
-    *out_at_destination = false;
-    if (!JS_IsUndefined(chosen)) return chosen;
-    if (navigable_open_sandboxed(ctx)) return JS_NULL;
-    DFAIL("HTML §7.3.1.7 step 8's first option, the popup blocker, asks whether currentNavigable's active window "
-          "has transient activation, and §4.10.22.3's form submission reached it with no step machine to ask in. "
-          "Ask user_activation_transient_run at a stage of the submission's machine and consume user activation "
-          "before navigable_open_create, as window.open's machine and a hyperlink's activation behaviour do");
-    return navigable_open_create(ctx, url, target, feat, out_window_type, out_at_destination, post,
-                                 referrer_policy);
-}
-
 /* URL §4.1's "matches about:blank": scheme `about`, a path of the single string `blank`, empty username and
    password, null host; query and fragment are free. Over the serialization, where that is exactly `about:blank`
    followed by the end, a `?` or a `#`. `url` parses (window open step 4 asked first). */
