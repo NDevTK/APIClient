@@ -297,8 +297,7 @@ static JSValue ca_list_get(JSContext *ctx, JSValueConst wrap)
     JS_FreeAtom(ctx, k);
     if (!JS_IsArray(l)) {
         JS_FreeValue(ctx, l);
-        l = JS_NewArray(ctx);
-        CHECK(!JS_IsException(l), "an element's CSS animations could not be allocated");
+        l = JS_NewArrayInternal(ctx);   /* the engine's own list: no %Array.prototype% under it */
     }
     return l;
 }
@@ -378,8 +377,8 @@ void css_animations_update(lxb_dom_element_t *el)
     sheets = cssom_author_sheets(lxb_dom_interface_node(node->owner_document));
     proto = JS_GetClassProto(ctx, g_class);
     tl = animation_timeline_default(ctx);
-    fresh = JS_NewArray(ctx);
-    CHECK(!JS_IsException(fresh), "an element's new CSS animations could not be allocated");
+    /* Both lists are the engine's own, so their holes and appends never reach the page's %Array.prototype%. */
+    fresh = JS_NewArrayInternal(ctx);
     /* Level 1 §2: "iterating over the new list of animations from last to first, and, for each animation,
        finding the last matching animation in the list of existing animations". */
     for (i = names.n - 1; i >= 0; i--) {
@@ -429,8 +428,7 @@ void css_animations_update(lxb_dom_element_t *el)
     }
     /* The new list without the names that generated nothing, in `animation-name` order; then Level 2 §4.5's
        play state, applied where it is newly running or newly paused. */
-    out = JS_NewArray(ctx);
-    CHECK(!JS_IsException(out), "an element's CSS animations could not be allocated");
+    out = JS_NewArrayInternal(ctx);
     for (i = 0, m = 0; i < names.n; i++) {
         JSValue a = JS_GetPropertyUint32(ctx, fresh, (uint32_t)i), slots, prev;
         const char *state = ca_item(&lists[6], i), *p;

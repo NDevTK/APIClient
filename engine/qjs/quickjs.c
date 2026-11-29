@@ -14082,6 +14082,15 @@ static const JSClassExoticMethods *js_exotic_getproto(JSRuntime *rt, JSObject *p
 }
 
 #include "quickjs-prototype.inc.h"
+
+JSValue JS_NewArrayInternal(JSContext *ctx)
+{
+    JSValue a = JS_NewArray(ctx);
+
+    CHECK(!JS_IsException(a), "an engine-internal Array could not be allocated");
+    CHECK(JS_SetPrototypeInternal(ctx, a, JS_NULL, false) >= 0, "a fresh Array refused a null prototype");
+    return a;
+}
 #include "quickjs-property-autoinit.inc.h"
 #include "quickjs-document-record.inc.h"
 #include "quickjs-record-write.inc.h"

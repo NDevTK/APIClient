@@ -1331,12 +1331,11 @@ static int js_request_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
             s->signals = JS_NewArray(ctx);
             CHECK(!JS_IsException(s->signals), "request: OOM building §5.4 step 29's signal list");
             if (n) {
-                /* THE SET IS CHECKED AND NOT IGNORED, because a DROPPED SOURCE IS A WRONG ANSWER AND NOT A
-                   MISSING ONE: step 30 over an empty list builds a signal that never aborts, so a page that
-                   passed `{signal: c.signal}` would hold a Request `c.abort()` can no longer reach, and
-                   nothing downstream would say so. It is a CHECK for the reason `d->url`'s is one — the only
-                   way a set on a freshly-minted engine-owned array fails is allocation. */
-                int set = JS_SetPropertyUint32(ctx, s->signals, 0, JS_DupValue(ctx, src));
+                /* A define, so the %Array.prototype% a page may have given a setter or a non-writable 0 is
+                   never consulted, and its only failure is allocation. A dropped source would be a wrong
+                   answer: step 30 over an empty list builds a signal that never aborts, so a page that passed
+                   `{signal: c.signal}` would hold a Request `c.abort()` can no longer reach. */
+                int set = JS_DefinePropertyValueUint32(ctx, s->signals, 0, JS_DupValue(ctx, src), JS_PROP_C_W_E);
                 CHECK(set >= 0, "request: OOM placing §5.4 step 29's lone signal on its list");
             }
             JS_FreeValue(ctx, given);

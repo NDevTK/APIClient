@@ -33328,9 +33328,9 @@ TF_UNIT void probes_poisonset(const char *js, Probe *tab, int *n) {
 TF_UNIT void probes_poisonro(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *at, *probes; } R[] = {
         { "poisonro-sync", "/api/poisonro-sync",
-          "json-1.split-1.exec-1.map-1.from-1.entries-1.spread-1.dom-1.rect-1.encode-1.headers-1.push-1." },
+          "json-1.split-1.exec-1.map-1.from-1.entries-1.spread-1.dom-1.rect-1.encode-1.headers-1.push-1.req-1." },
         { "poisonro-async", "/api/poisonro-async",
-          "json-1.split-1.exec-1.map-1.from-1.entries-1.spread-1.dom-1.rect-1.encode-1.headers-1.push-1."
+          "json-1.split-1.exec-1.map-1.from-1.entries-1.spread-1.dom-1.rect-1.encode-1.headers-1.push-1.req-1."
           "timer-1.all-1.body-1.hash-1.est-1.dbs-1." },
     };
     static char why[COUNTOF(R)][768];

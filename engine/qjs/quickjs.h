@@ -1799,6 +1799,10 @@ JS_EXTERN bool JS_IsWeakMap(JSValueConst val);
 JS_EXTERN bool JS_IsDataView(JSValueConst val);
 
 JS_EXTERN JSValue JS_NewArray(JSContext *ctx);
+/* An Array whose [[Prototype]] is null, for a list the engine keeps and never hands to a page: no read of a hole
+   and no write past its end consults the %Array.prototype% a page may have given an accessor or a non-writable
+   index. CHECKs allocation; never an exception. */
+JS_EXTERN JSValue JS_NewArrayInternal(JSContext *ctx);
 // takes ownership of the values
 JS_EXTERN JSValue JS_NewArrayFrom(JSContext *ctx, int count,
                                   const JSValue *values);

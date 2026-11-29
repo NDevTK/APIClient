@@ -26,7 +26,7 @@
     "  function probe(name, f) {" \
     "    try { res.set(name, f() ? '1' : '0'); } catch (e) { res.set(name, 'E'); }" \
     "  }" \
-    "  var order = 'json split exec map from entries spread dom rect encode headers push timer all body hash est dbs';" \
+    "  var order = 'json split exec map from entries spread dom rect encode headers push req timer all body hash est dbs';" \
     "  function line() {" \
     "    var s = '';" \
     "    order.split(' ').forEach(function (k) { if (res.has(k)) s += k + '-' + res.get(k) + '.'; });" \
@@ -47,6 +47,8 @@
     "    var r = new TextEncoder().encodeInto('hi', new Uint8Array(4)); return own(r, 'read', 2) && own(r, 'written', 2); });" \
     "  probe('headers', function () { var h = new Headers([['a', '1']]); return own([...h][0], 0, 'a'); });" \
     "  probe('push', function () { history.pushState({ __proto__: null, type: 's' }, '', '?pz=1'); return own(history.state, 'type', 's'); });" \
+    "  probe('req', function () {" \
+    "    var c = new AbortController(), q = new Request('/x', { __proto__: null, signal: c.signal }); c.abort(); return q.signal.aborted; });" \
     "  fetch('/api/poisonro-sync?probes=' + encodeURIComponent(line()));" \
     "  var async = 0;" \
     "  function settle(name, ok) {" \

@@ -500,8 +500,7 @@ static JSValue js_get_waiter_list(JSContext *ctx, JSArrayBuffer *abuf, uint32_t 
     DCHECK(abuf->shared && JS_IsObject(abuf->waiter_lists), "a WaiterList was asked of a block that has none");
     list = JS_GetPropertyUint32(ctx, abuf->waiter_lists, i);
     if (JS_IsUndefined(list)) {
-        list = JS_NewArray(ctx);
-        CHECK(!JS_IsException(list), "a WaiterList could not be allocated");
+        list = JS_NewArrayInternal(ctx);
         CHECK(JS_SetPropertyUint32(ctx, abuf->waiter_lists, i, js_dup(list)) >= 0,
               "a WaiterList could not be stored on its block");
     }
@@ -656,8 +655,7 @@ static int js_atomics_dowait(JSContext *ctx, JSValueConst *argv, bool sync, JSVa
     /* "Let now be the time value (UTC) identifying the current time": the host's. Only a blocking waiter's is
        kept, since the host wakes it at that time; a waitAsync's is only ever read back as `timeout`. */
     timeout_time = sync ? ctx->rt->host_jobs.now(ctx, ctx->rt->host_jobs.opaque) + timeout : INFINITY;
-    rec = JS_NewArray(ctx);
-    CHECK(!JS_IsException(rec), "a Waiter Record could not be allocated");
+    rec = JS_NewArrayInternal(ctx);
     if (sync) {
         js_waiter_set(ctx, rec, WR_RESOLVE, JS_NULL);   /* blocking */
         js_waiter_set(ctx, rec, WR_PROMISE, JS_UNDEFINED);
@@ -745,8 +743,7 @@ static JSValue js_atomics_notify(JSContext *ctx, JSValueConst this_obj, int argc
     len = js_waiter_list_length(ctx, list);
     n = (uint32_t)count < len ? count : (int32_t)len;
     {
-        JSValue removed = JS_NewArray(ctx);
-        CHECK(!JS_IsException(removed), "the removed Waiter Records could not be held");
+        JSValue removed = JS_NewArrayInternal(ctx);
         for (i = 0; i < n; i++)
             CHECK(JS_SetPropertyUint32(ctx, removed, (uint32_t)i, JS_GetPropertyUint32(ctx, list, (uint32_t)i)) >= 0,
                   "a removed Waiter Record could not be held");
@@ -778,9 +775,8 @@ bool JS_SuspensionWoken(JSContext *ctx, JSValueConst rec)
 
 JSValue JS_NewSuspension(JSContext *ctx, double timeout_time)
 {
-    JSValue rec = JS_NewArray(ctx);
+    JSValue rec = JS_NewArrayInternal(ctx);
 
-    CHECK(!JS_IsException(rec), "a suspension record could not be allocated");
     DCHECK(!isnan(timeout_time), "a suspension's timeout time is NaN");
     js_waiter_set(ctx, rec, WR_TIMEOUT_TIME, js_float64(timeout_time));
     js_waiter_set(ctx, rec, WR_WOKEN, JS_FALSE);
