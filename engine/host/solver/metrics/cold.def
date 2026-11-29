@@ -639,6 +639,10 @@ METRIC(tw_text_shape_spans, "twTextShapeSpans", LIFETIME, "span", PROCESS, "core
 METRIC(tw_text_shape_code_points, "twTextShapeCodePoints", LIFETIME, "codepoint", PROCESS,
        "core/timing/thread_work.c", INT)
 METRIC(tw_text_shape_us, "twTextShapeUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)
+/* …and a string domain's search words a composition charged (solver/concolic.c), with its spans' own CPU. */
+METRIC(tw_string_domain_spans, "twStringDomainSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)
+METRIC(tw_string_domain_words, "twStringDomainWords", LIFETIME, "word", PROCESS, "core/timing/thread_work.c", INT)
+METRIC(tw_string_domain_us, "twStringDomainUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)
 /* …and the rule text a style sheet's CSSOM build made objects of, a rule counting as
    THREAD_WORK_CSSOM_BYTES_PER_RULE bytes, with its spans' own CPU. */
 METRIC(tw_cssom_build_spans, "twCssomBuildSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)

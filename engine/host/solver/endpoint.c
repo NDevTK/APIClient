@@ -475,16 +475,15 @@ static char *witness_payload(const Witness *w, const char **src) {
     return reclaim_strdup(w->e[0].value + 1);
 }
 
-/* The value a marked sighting's verification delivers at its attacker root, behind the URL head the queuing
-   flow's facets compose (concolic_url_head, an @S candidate's head), so it is a member of the root's domain as
-   far as its facets state it. Letters only, so every percent-encode set leaves it as it is. Where a program
-   facet is filed on the root's read, the delivery is instead the whole value the string domain proposes
-   (concolic_url_value), since a program may fix the value's end.
+/* A marked sighting's verification delivers at its attacker root WITNESS_VERIFY_MARKER behind the URL head the
+   queuing flow's facets compose (concolic_compose_head, an @S candidate's head), so it is a member of the root's
+   domain as far as its facets state it; where a program facet is filed on the root's read, it delivers instead
+   the whole value the string domain proposes (concolic_compose_value), since a program may fix the value's end.
+   Both are captured here and composed by the verification flow as its own work (witness_verify.h).
    Named residual. Not covered: an equality, a length bound or an exclusion over the root, which no head states
    (concolic_url_head's own residual covers a facet on a derivation of the base). Next diff builds: those facets
    composed into the delivery beside the substring ones. Absence shows as: a marked record whose witness stays
    `candidate` on a page whose gate over the root is not a substring test. */
-#define WIT_VERIFY_MARKER "apiclientverify"
 
 /* What a marking sighting hands its witness's verification, all borrowed for the call: the marked piece the run
    observes (`vpiece`, `vheader` naming a header) through `vroot`, its root, and the roots of every piece that
@@ -495,7 +494,8 @@ typedef struct { const char *vroot; WitPiece vpiece; const char *vheader; const 
 
 /* A marked sighting's delivery as one verification sets it: `own`, the declared member of the observed piece's
    root the value is substituted at, and `g`, the delivery's every other source as a gate beside it, each value
-   and head owned. `ok` falls to 0 at a source firing cannot set beside the others. */
+   owned (its head is composed by the verification). `ok` falls to 0 at a source firing cannot set beside the
+   others. */
 typedef struct { char *own; WitnessVerifyGate *g; int n; int ok; } MarkedDelivery;
 
 static void marked_delivery_visit(void *ud, const char *p, size_t n) {
@@ -512,19 +512,17 @@ static void marked_delivery_visit(void *ud, const char *p, size_t n) {
         if (!strcmp(d->g[i].src, m)) { free(m); return; }
     if (strcmp(kind, "address")) { d->ok = 0; free(m); return; }
     if (!d->own) { d->own = m; return; }
-    if (!(val = concolic_gate_beside(d->own, m, WIT_VERIFY_MARKER))) { d->ok = 0; free(m); return; }
+    if (!(val = concolic_gate_beside(d->own, m, WITNESS_VERIFY_MARKER))) { d->ok = 0; free(m); return; }
     d->g = realloc(d->g, (size_t)(d->n + 1) * sizeof *d->g);
     CHECK(d->g, "endpoint: OOM collecting a verification's sources");
     d->g[d->n].src = m;
     d->g[d->n].val = val;
-    d->g[d->n].head = concolic_url_head(m);
+    d->g[d->n].head = NULL;
     d->n++;
 }
 
 static void marked_delivery_free(MarkedDelivery *d) {
-    for (int i = 0; i < d->n; i++) {
-        free((char *)d->g[i].src); free((char *)d->g[i].val); free((char *)d->g[i].head);
-    }
+    for (int i = 0; i < d->n; i++) { free((char *)d->g[i].src); free((char *)d->g[i].val); }
     free(d->g);
     free(d->own);
 }
@@ -546,52 +544,55 @@ static int witness_marked_delivery(const WitMarked *m, MarkedDelivery *d) {
 }
 
 /* Queue `w`'s verification, a pin witness's (witness_payload) or else, where `m` names the piece an attacker
-   source marked on this sighting, a delivery of the value at every source the sighting's delivery sets, each
-   behind the head this flow's facets compose for its base; leaves `w` unqueued when firing can check neither.
-   Runs in the sighting's flow, whose facets the heads are read from. */
+   source marked on this sighting, a delivery at every source the sighting's delivery sets, each value composed
+   from this flow's facets for its base by the verification flow (witness_verify_queue_composed); leaves `w`
+   unqueued when firing can check neither. Runs in the sighting's flow, whose facets the compositions capture. The
+   key names what each composition was captured with, which decides what it composes. */
 static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
     static const char *const piece_tag[] = { "path", "address", "header", "body" };
     const char *src = NULL;
-    char *payload = witness_payload(w, &src), *key, *head = NULL;
+    char *payload = witness_payload(w, &src), *key;
     MarkedDelivery d = { 0 };
 
     DCHECK(w->asked && w->canon != NULL && w->vcanon == NULL,
            "a witness was queued for verification before it was spelled, or twice");
     if (payload) {
         w->vcanon = reclaim_strdup(w->canon);
+        CHECK(w->vcanon, "endpoint: OOM spelling a verification's key");
+        key = witness_verify_key(e->method, e->path, w->vcanon);
+        witness_verify_queue(key, src, payload, NULL, NULL, 0);
+        w->verify = verified_key(key) ? WIT_VERIFY_VERIFIED : WIT_VERIFY_CANDIDATE;
+        free(key);
+        free(payload);
     } else if (m->vroot && witness_marked_delivery(m, &d)) {
-        const char **f = reclaim_calloc((size_t)(4 + 3 * d.n), sizeof *f), *whole;
+        const char **f = reclaim_calloc((size_t)(5 + 3 * d.n), sizeof *f);
+        ConcolicCompose *whole = concolic_compose_value(d.own), *head = concolic_compose_head(d.own);
+        ConcolicCompose **gc = reclaim_calloc((size_t)(d.n ? d.n : 1), sizeof *gc);
+        char *wid = concolic_compose_ident(whole), *hid = concolic_compose_ident(head);
+        char **gid = reclaim_calloc((size_t)(d.n ? d.n : 1), sizeof *gid);
 
-        CHECK(f, "endpoint: OOM spelling a verification's key");
+        CHECK(f && gc && gid && wid && hid, "endpoint: OOM spelling a verification's key");
         DCHECK(m->vpiece != WIT_VPIECE_PATH && (m->vpiece == WIT_VPIECE_HEADER) == (m->vheader != NULL),
                "a marked piece was queued without saying which piece the run must observe rooted");
-        src = d.own;
-        whole = payload = concolic_url_value(d.own);
-        if (!payload) {
-            payload = reclaim_strdup(WIT_VERIFY_MARKER);
-            head = concolic_url_head(d.own);
-        }
-        CHECK(payload, "endpoint: OOM spelling a verification value");
         w->vpiece = m->vpiece;
         w->vheader = m->vheader ? reclaim_strdup(m->vheader) : NULL;
         w->vroot = reclaim_strdup(d.own);
         CHECK((!m->vheader || w->vheader) && w->vroot, "endpoint: OOM naming a verification's piece");
-        f[0] = piece_tag[m->vpiece]; f[1] = m->vheader ? m->vheader : ""; f[2] = d.own;
-        f[3] = head ? head : whole ? whole : "";
+        f[0] = piece_tag[m->vpiece]; f[1] = m->vheader ? m->vheader : ""; f[2] = d.own; f[3] = wid; f[4] = hid;
         for (int i = 0; i < d.n; i++) {
-            f[4 + 3 * i] = d.g[i].src; f[5 + 3 * i] = d.g[i].val; f[6 + 3 * i] = d.g[i].head ? d.g[i].head : "";
+            gc[i] = concolic_compose_head(d.g[i].src);
+            gid[i] = concolic_compose_ident(gc[i]);
+            CHECK(gid[i], "endpoint: OOM spelling a verification's key");
+            f[5 + 3 * i] = d.g[i].src; f[6 + 3 * i] = d.g[i].val; f[7 + 3 * i] = gid[i];
         }
-        w->vcanon = concolic_ident_compose("marked", f, 4 + 3 * d.n);
-        free(f);
-    }
-    if (payload) {
+        w->vcanon = concolic_ident_compose("marked", f, 5 + 3 * d.n);
         CHECK(w->vcanon, "endpoint: OOM spelling a verification's key");
         key = witness_verify_key(e->method, e->path, w->vcanon);
-        witness_verify_queue(key, src, payload, head, d.g, d.n);
+        witness_verify_queue_composed(key, d.own, whole, head, d.g, gc, d.n);
         w->verify = verified_key(key) ? WIT_VERIFY_VERIFIED : WIT_VERIFY_CANDIDATE;
         free(key);
-        free(payload);
-        free(head);
+        for (int i = 0; i < d.n; i++) free(gid[i]);
+        free(gid); free(gc); free(wid); free(hid); free(f);
     }
     marked_delivery_free(&d);
 }

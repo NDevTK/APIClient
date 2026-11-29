@@ -577,11 +577,33 @@ void        concolic_set_candidate(const char *src, const char *root, const char
    offset, and refuse a payload carrying an excluded token; absence shows as a parked search with
    `substituted` > 0 and `sinkStrings` 0 behind such a gate. */
 char       *concolic_url_head(const char *root);
+/* A composition of a URL component's value, captured from the running flow's facets and composed later as some
+   flow's own work: the string domain's searches are its state, which rests between any two of their units and
+   is plain bytes. */
+typedef struct ConcolicCompose ConcolicCompose;
+/* concolic_url_head's value, captured; owned. NULL where that answers NULL without a search. */
+ConcolicCompose *concolic_compose_head(const char *root);
 /* The whole value a URL-carried base source of `root` holds so that every facet the running flow filed on its
-   read holds, a program facet among them: the string domain's witness with each held tuple, without the
-   component's prefix; owned. NULL where no program facet is filed on the read, or the facets admit no value
-   over the units the component carries unchanged. A proposal, decided by re-execution. */
-char       *concolic_url_value(const char *root);
+   read holds, a program facet among them, captured: the string domain's witness with each held tuple, without
+   the component's prefix. NULL where no program facet is filed on the read or a member holds a unit the
+   component's alphabet cannot spell. A proposal, decided by re-execution. */
+ConcolicCompose *concolic_compose_value(const char *root);
+/* Runs `c`'s next units as the running flow's work, each charged (THREAD_WORK_STRING_DOMAIN) and followed by a
+   rest offer: 1 composed, 0 when the policy took the thread. Asserts `c` is not composed. */
+int         concolic_compose_step(ConcolicCompose *c);
+int         concolic_compose_done(const ConcolicCompose *c);
+/* A composed `c`'s value, owned: NULL where its facets admit none over the component's units, or where the
+   value is empty (the lead alone). NULL `c` answers NULL. */
+char       *concolic_compose_delivered(const ConcolicCompose *c);
+/* The identity of what `c` was captured with, owned ("" for NULL): asserts `c` has not stepped. */
+char       *concolic_compose_ident(const ConcolicCompose *c);
+/* `c`'s whole state appended to `*buf` (`*len` bytes, grown); asserts `c` is not composed. */
+void        concolic_compose_write(const ConcolicCompose *c, uint8_t **buf, size_t *len);
+/* The composition concolic_compose_write wrote at `*p` (before `end`), advancing `*p`; CHECKs the bytes are
+   one, since they are the host's own record. Its next unit is the one the written one would run. */
+ConcolicCompose *concolic_compose_read(const uint8_t **p, const uint8_t *end);
+size_t      concolic_compose_bytes(const ConcolicCompose *c);
+void        concolic_compose_free(ConcolicCompose *c);
 /* The running flow's path holds the list `list` (an unknown URLSearchParams list, as §6.2's get(name) and
    has(name) ask it through the name chain) to carry a tuple named `name` (URL §5.2-serialized) or not to:
    filed on the base address row its bytes come from, where a keyed row would be (concolic_new_urlencoded_value),

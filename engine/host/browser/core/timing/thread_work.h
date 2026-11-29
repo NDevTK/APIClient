@@ -102,6 +102,12 @@
    it is a fit of twTextShapeUs over twTextShapeCodePoints on real sites' text against each run's CPU per unit of
    its other work. */
 #define THREAD_WORK_UNITS_PER_KI_TEXT_SHAPE 1024
+/* A string domain's search (libregexp.h's lre_domain_step, solver/concolic.c's composition), per 1024 words of its
+   work (lre_domain_work: configurations visited, state words written, hashed and compared). A placeholder, not a
+   value: the `strdomrest` fixture's composition (ad6e1245, dev, load ~10) took 21,497 us of its spans for
+   3,694,100 words, 5.8 ns a word, over 0.222 us an opcode; one fixture's modular programs. What sets it is
+   twStringDomainUs over twStringDomainWords on real sites' compositions. */
+#define THREAD_WORK_UNITS_PER_KI_DOMAIN_WORDS 27
 
 #include <stddef.h>
 #include <stdbool.h>
@@ -126,6 +132,7 @@ typedef enum {
     THREAD_WORK_STYLE_ASK,      /* a match the cascade record served (core/css/css_cascade_pass.c) */
     THREAD_WORK_IMAGE_DECODE,   /* encoded image bytes revealed to a decoder (core/image/image_decoder.c) */
     THREAD_WORK_TEXT_SHAPE,     /* code points segmented and shaped (core/layout/text_run.c's shape phases) */
+    THREAD_WORK_STRING_DOMAIN,  /* a string domain's search words (solver/concolic.c's composition) */
     THREAD_WORK_N
 } ThreadWorkKind;
 

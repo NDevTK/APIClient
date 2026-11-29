@@ -757,17 +757,27 @@ static void park_rec_cand(const Flow *f, long id)
 }
 
 /* A witness verification (solver/witness_verify.h): `v<seg>,<reward>,<hex src>,<hex key>,<hex head>|-,<hex
-   further sources>,<hex payload>`. Its substitution crosses as bytes for park_rec_cand's reason, its key as hex
-   because it is length-prefixed text holding a page's path, its URL head (`-` for none) and its further sources
-   (witness_verify_gates_text) because the facets and the delivery they were composed from belong to the flow
-   that queued it, and the payload stays last for the same reason it does there. It carries no sink and no
-   root: it is no search's, and the delivery root is the source itself. */
+   further sources>,<hex composition>|-,<hex payload>`. Its substitution crosses as bytes for park_rec_cand's
+   reason, its key as hex because it is length-prefixed text holding a page's path, its URL head (`-` for none)
+   and its further sources (witness_verify_gates_text) because the facets and the delivery they were composed from
+   belong to the flow that queued it, and the payload stays last for the same reason it does there. A flow still
+   composing its delivery writes its composition's recipe (witness_verify_compose_recipe) and no head and no
+   payload, its further sources' heads empty: the rebuild composes again from it, below its recorded coordinate
+   uncharged. It carries no sink and no root: it is no search's, and the delivery root is the source itself.
+   Named residual. Not covered: the recipe holds the page's programs compiled, so a build whose program format
+   differs refuses it (lre_check_bytecode). Next diff builds: each program member as the pattern and flags the page
+   compiled, compiled again at the rebuild. Absence shows as: a cold resume across builds aborting at a recorded
+   composition's program check. */
+static void park_hex_bytes(const uint8_t *b, size_t n);
+
 static void park_rec_vfy(const Flow *f, long id)
 {
     char head[96];
 
-    DCHECK(f->cand_src && *f->cand_src && f->cand_payload && *f->cand_payload && f->fire.kind == FIRE_REQUEST,
-           "a witness verification was parked missing its substitution or its key");
+    DCHECK(f->cand_src && *f->cand_src && f->fire.kind == FIRE_REQUEST &&
+               (f->vcompose ? f->cand_payload == NULL : f->cand_payload && *f->cand_payload),
+           "a witness verification was parked missing its substitution or its key, or with neither a payload nor "
+           "a composition of one");
     if (id < 0) snprintf(head, sizeof head, "v-,%.17g,", flow_reward(f));
     else        snprintf(head, sizeof head, "v%ld,%.17g,", id, flow_reward(f));
     park_open_rec();
@@ -777,7 +787,7 @@ static void park_rec_vfy(const Flow *f, long id)
     park_hex(fire_target_key(&f->fire));
     park_str(",");
     {
-        const char *vh = witness_verify_head(fire_target_key(&f->fire));
+        const char *vh = f->vcompose ? NULL : witness_verify_head(fire_target_key(&f->fire));
 
         if (vh) park_hex(vh);
         else park_str("-");
@@ -790,7 +800,18 @@ static void park_rec_vfy(const Flow *f, long id)
         free(gt);
     }
     park_str(",");
-    park_hex(f->cand_payload);
+    if (f->vcompose) {
+        uint8_t *b = NULL;
+        size_t n = 0;
+
+        witness_verify_compose_recipe(f->vcompose, &b, &n);
+        park_hex_bytes(b, n);
+        free(b);
+    } else {
+        park_str("-");
+    }
+    park_str(",");
+    if (f->cand_payload) park_hex(f->cand_payload);
 }
 
 /* A FOREIGN WORLD'S SEGMENT — the one record in this document that names nothing of this frontier. See cold.h
@@ -6457,9 +6478,38 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                                 "residue from a build whose 'v' record carried no such field; drop it and re-seed");
                 gt = park_unhex(gb, q);
                 q = park_comma(q);
-                fl->cand_payload = park_unhex(q, end);
+                {
+                    const char *cb = q;
+
+                    for (; q < end && *q != ','; q++)
+                        ;
+                    DCHECK(q < end, "a parked witness verification has no payload after its composition — a residue "
+                                    "from a build whose 'v' record carried no such field; drop it and re-seed");
+                    if (!(q - cb == 1 && *cb == '-')) {
+                        size_t hn = (size_t)(q - cb);
+                        uint8_t *bytes;
+
+                        CHECK(hn > 0 && (hn & 1) == 0, "a parked verification's composition is not whole bytes");
+                        bytes = reclaim_malloc(hn / 2);
+                        CHECK(bytes, "the cold tier could not rebuild a parked verification's composition");
+                        for (size_t i = 0; i < hn; i += 2) {
+                            int hi = park_hexval(cb[i]), lo = park_hexval(cb[i + 1]);
+
+                            CHECK(hi >= 0 && lo >= 0, "a parked verification's composition is not lower-case hex — "
+                                                      "this file wrote it and nothing else may");
+                            bytes[i / 2] = (uint8_t)((hi << 4) | lo);
+                        }
+                        fl->vcompose = witness_verify_compose_from_recipe(bytes, hn / 2);
+                        free(bytes);
+                    }
+                }
+                q = park_comma(q);
+                /* A composing flow's payload is empty: the composition is what it delivers once composed. */
+                fl->cand_payload = q < end ? park_unhex(q, end) : NULL;
+                CHECK(!fl->cand_payload != !fl->vcompose,
+                      "a parked witness verification carries both a payload and a composition of one, or neither");
                 flow_observed_class_moved(fl);
-                fire_target_request(&fl->fire, witness_verify_resumed(key, vh, gt));
+                fire_target_request(&fl->fire, witness_verify_resumed(key, vh, gt, fl->vcompose != NULL));
                 free(key);
                 free(vh);
                 free(gt);

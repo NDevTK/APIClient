@@ -1993,6 +1993,9 @@ int result_cold_json(JsonBuf *b) {
         METRIC_SET(tw_text_shape_spans, tw.spans[THREAD_WORK_TEXT_SHAPE]);
         METRIC_SET(tw_text_shape_code_points, (long long)tw.bytes[THREAD_WORK_TEXT_SHAPE]);
         METRIC_SET(tw_text_shape_us, tw.cpu_us[THREAD_WORK_TEXT_SHAPE]);
+        METRIC_SET(tw_string_domain_spans, tw.spans[THREAD_WORK_STRING_DOMAIN]);
+        METRIC_SET(tw_string_domain_words, (long long)tw.bytes[THREAD_WORK_STRING_DOMAIN]);
+        METRIC_SET(tw_string_domain_us, tw.cpu_us[THREAD_WORK_STRING_DOMAIN]);
         METRIC_SET(tw_cssom_build_spans, tw.spans[THREAD_WORK_CSSOM_BUILD]);
         METRIC_SET(tw_cssom_build_bytes, (long long)tw.bytes[THREAD_WORK_CSSOM_BUILD]);
         METRIC_SET(tw_cssom_build_us, tw.cpu_us[THREAD_WORK_CSSOM_BUILD]);

@@ -377,7 +377,10 @@ typedef struct Flow {
        see whether it fires at the sink. It is an ordinary flow (same scripts, scheduler and preemption) that
        carries the substitution. NULL for an ordinary flow. */
     char *cand_src;        /* the source identity the payload replaces (owned) */
-    char *cand_payload;    /* the breakout to try (owned) */
+    char *cand_payload;    /* the breakout to try (owned); NULL while `vcompose` composes it */
+    /* A witness verification's delivery while the flow composes it as its first work (witness_verify.h's
+       witness_verify_compose_step), owned; it runs no page code until the delivery is composed. */
+    struct WitnessVerifyCompose *vcompose;
     /* What its fire proves (solver/fire_target.h): an @S sink's marker, or the request an endpoint witness
        names (a verification run records no endpoint and opens no @S search; it reports only whether it reached
        the witnessed request assuming nothing of its own, and crosses the cold tier as a 'v' record). FIRE_NONE
@@ -1441,7 +1444,7 @@ void flow_observed_class_moved(Flow *f);
    frontier's virtual time), `indexed` (the member is in the pick's index), the code site, the family's founding
    birth sequence, the member's own silence, visits and dispatches so far, `forced_by` (FlowForcedBy) and `cls`,
    FLOW_PICK_CLS_* bits. */
-#define FLOW_PICK_CLS_CANDIDATE 1u     /* an @S candidate or witness re-run (`cand_payload`) */
+#define FLOW_PICK_CLS_CANDIDATE 1u     /* an @S candidate or witness re-run (`cand_src`) */
 #define FLOW_PICK_CLS_DRIVE     2u     /* a drive of uncalled code (`orphan`) */
 #define FLOW_PICK_CLS_POST      4u     /* a drive whose chain posts an attacker message to a listener */
 #define FLOW_PICK_CLS_VICTIM    8u     /* a victim act this tool performed stands on the path */

@@ -3849,7 +3849,8 @@ void solve_flow_begin(Flow *f) {
     /* A sink candidate is delivered through its search's root, its search's gates beside it; a witness
        verification is no search's, and its identity is a declared delivery root (endpoint.c's witness_payload,
        witness_marked_delivery), delivered through that root's transforms as a candidate is, with every further
-       source its delivery sets as a gate. */
+       source its delivery sets as a gate. A verification still composing its delivery delivers nothing yet: it
+       runs no page code until witness_verify_compose_step has composed it and installed it here. */
     if (f && f->cand_src && f->fire.kind == FIRE_SINK) {
         rc = search_of(f->cand_src, sink_class_of_name(fire_target_sink(&f->fire)));
 
@@ -3871,12 +3872,12 @@ void solve_flow_begin(Flow *f) {
             gval = rf->gval;
             ngate = rf->r->ngate;
         }
-    } else if (f && f->cand_src && f->fire.kind == FIRE_REQUEST) {
+    } else if (f && f->cand_src && f->fire.kind == FIRE_REQUEST && !f->vcompose) {
         root = f->cand_src;
         head = witness_verify_head(fire_target_key(&f->fire));
         ngate = witness_verify_gates(fire_target_key(&f->fire), &gsrc, &gval, &ghead);
     }
-    concolic_set_candidate(f ? f->cand_src : NULL, root, f ? f->cand_payload : NULL, head, lead);
+    concolic_set_candidate(f && f->cand_payload ? f->cand_src : NULL, root, f ? f->cand_payload : NULL, head, lead);
     concolic_set_deliveries(f ? f->cand_dsrc : NULL, f ? f->cand_dval : NULL, f ? f->cand_dn : 0);
     concolic_set_gates(gsrc, gval, ghead, ngate);
     if (rf) concolic_set_cosources(rf->co, rf->r->ncosrc);

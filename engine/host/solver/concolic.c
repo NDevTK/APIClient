@@ -4727,47 +4727,6 @@ static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, cons
     return d;
 }
 
-/* The domain's shortest witness, UTF-8 and owned, or NULL where none exists over its alphabet.
-   Named residual. Not covered: the search's rest at the work quantum, since a composition runs at a sighting
-   or a seed with no flow to rest; it is uncharged, as the bookkeeping beside it is. Next diff builds: the
-   composition as a step of the verification flow it seeds, parking the search's state. Absence shows as: a
-   host turn at a seed longer than a slice, in @BOOKKEEP's threadCpuNs beside a program facet. */
-static char *domain_witness(LREDomain *d)
-{
-    const uint32_t *u;
-    char *out;
-    int r, n;
-
-    while ((r = lre_domain_step(d)) == LRE_RET_YIELD) {}
-    CHECK(r != LRE_RET_MEMORY_ERROR, "concolic: OOM searching a string domain");
-    if (r == 0) return NULL;
-    n = lre_domain_witness(d, &u);
-    out = reclaim_malloc((size_t)n + 1);
-    CHECK(out, "concolic: OOM spelling a string domain's witness");
-    for (int i = 0; i < n; i++) {
-        DCHECK(u[i] > 0 && u[i] < 0x80, "a string domain over an ASCII alphabet proposed a unit past it");
-        out[i] = (char)u[i];
-    }
-    out[n] = 0;
-    return out;
-}
-
-/* Whether `b` meets every member of `d` as the value `d` was built for. */
-static int domain_holds(LREDomain *d, const char *b)
-{
-    uint32_t *u;
-    size_t n = strlen(b);
-    int r;
-
-    u = reclaim_malloc((n ? n : 1) * sizeof *u);
-    CHECK(u, "concolic: OOM reading a composed value into a string domain");
-    for (size_t i = 0; i < n; i++) u[i] = (unsigned char)b[i];
-    r = lre_domain_accepts(d, u, (int)n);
-    free(u);
-    CHECK(r >= 0, "concolic: OOM running a string domain over a composed value");
-    return r;
-}
-
 /* The units a delivery through base row `row` carries unchanged: a URL component's, as its getter states them
    (frame/location.c), else every printable ASCII unit. Answers the pair count. */
 static int row_units(int row, uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS])
@@ -4780,38 +4739,6 @@ static int row_units(int row, uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS])
 }
 
 static char *(*g_tuple_serialize)(const char *s, size_t n);   /* concolic_set_tuple_serializer's, below */
-/* The value the tuple facet `t` of base row `base` carries, URL §5.2 application/x-www-form-urlencoded
-   serialized (the urlencoded percent-encode set over the value), owned: the String a keyed row of that name
-   is pinned to, else a value meeting the facets the path filed on the value get(name) answered (`t->vid`),
-   else a filler. NULL where those facets admit no value. */
-static char *tuple_value(int base, const SubFacet *t)
-{
-    const Cons *c = NULL;
-    char *v, *out;
-
-    DCHECK(g_tuple_serialize != NULL, "a tuple was composed with no URL §5.2 serializer registered");
-    for (int i = 0; i < g_srcs_n && !c; i++)
-        if (g_srcs[i].key && g_srcs[i].parent && !strcmp(g_srcs[i].parent, g_srcs[base].src) &&
-            !strcmp(g_srcs[i].key, t->tok))
-            c = cons_lookup(g_srcs[i].src);
-    if (c && c->val && c->valkind == (signed char)CONCOLIC_LIT_STRING) {
-        v = reclaim_strdup(c->val);
-        CHECK(v, "concolic: OOM composing a tuple's value");
-    } else {
-        /* The serializer encodes every unit, so the value's own alphabet is every printable one. */
-        const uint32_t any[2] = { 0x20, 0x7E };
-        LREDomain *d = domain_of(t->vid, LRE_DOMAIN_NO_LEAD, 0, any, 1);
-
-        v = d ? domain_witness(d) : NULL;
-        lre_domain_free(d);
-        if (!v) return NULL;
-        if (!*v) { free(v); v = reclaim_strdup("x"); CHECK(v, "concolic: OOM composing a tuple's value"); }
-    }
-    out = g_tuple_serialize(v, strlen(v));
-    CHECK(out, "concolic: OOM serializing a tuple's value");
-    free(v);
-    return out;
-}
 
 /* The row whose reads the page compares for base row `row`: the getter row its component owner derives from it
    (whose answer begins with the component's delimiter), else `row` itself. */
@@ -4832,59 +4759,416 @@ static char *base_read_ident(int row)
     return ident;
 }
 
-/* The value base row `row` holds so that every facet the running flow filed on its read holds, without the
-   component's prefix, owned: the string domain's witness (domain_of), a head an unknown continuation follows
-   where `open_tail`, else the whole value; then each tuple the path holds its list to carry as `name=value&`
-   (tuple_value). With a `root` the payload rides this base, so a tuple the delivery itself carries is left out
-   (tuple_delivered); with none, every held tuple is composed here. NULL where the facets admit no such value;
-   "" where they admit the empty one. */
-static char *base_head(int row, const char *root, int open_tail)
+/* The witness `d`'s search found, UTF-8 and owned. */
+static char *domain_spelled(const LREDomain *d)
+{
+    const uint32_t *u;
+    int n = lre_domain_witness(d, &u);
+    char *out = reclaim_malloc((size_t)n + 1);
+
+    CHECK(out, "concolic: OOM spelling a string domain's witness");
+    for (int i = 0; i < n; i++) {
+        DCHECK(u[i] > 0 && u[i] < 0x80, "a string domain over an ASCII alphabet proposed a unit past it");
+        out[i] = (char)u[i];
+    }
+    out[n] = 0;
+    return out;
+}
+
+/* One tuple a composition carries as `name=value&`: its value URL §5.2 application/x-www-form-urlencoded
+   serialized (the urlencoded percent-encode set over it), or, until that is known, the domain it is searched in.
+   Both owned. */
+typedef struct { char *name; char *val; LREDomain *dom; } ComposeTuple;
+
+/* A value a URL component holds so that every facet a flow filed on its read holds (compose_capture states
+   which), captured from that flow's facets and composed by searching: the base's domain, then each tuple's, then the
+   assembly, whose bytes the base's domain checks again one unit a step. Its state is its members' and its
+   searches', and is plain bytes (concolic_compose_write), so a composition rests between any two of its units
+   and resumes from those bytes. */
+struct ConcolicCompose {
+    char pre;             /* the component's prefix, the base domain's lead; 0 for none */
+    int stage;            /* 0 the base's search, 1 + i tuple i's, 1 + ntup the assembly, 2 + ntup composed */
+    int none;             /* a search found no witness, or the assembly was refused: no value */
+    LREDomain *base;      /* owned until the assembly */
+    char *head;           /* the base's witness once found, owned */
+    ComposeTuple *tup;
+    int ntup;
+    char *asmb;           /* the assembled bytes, prefix included, owned, while the base's domain checks them */
+    char *out;            /* the composed value without the prefix, owned, once composed */
+};
+
+void concolic_compose_free(ConcolicCompose *c)
+{
+    if (!c) return;
+    lre_domain_free(c->base);
+    for (int i = 0; i < c->ntup; i++) { free(c->tup[i].name); free(c->tup[i].val); lre_domain_free(c->tup[i].dom); }
+    free(c->tup);
+    free(c->head);
+    free(c->asmb);
+    free(c->out);
+    free(c);
+}
+
+/* The value base row `row` must hold so that every facet the running flow filed on its read holds, without the
+   component's prefix, captured to be composed (concolic_compose_step): the string domain's witness (domain_of), a
+   head an unknown continuation follows where `open_tail`, else the whole value; then each tuple the path holds
+   its list to carry as `name=value&`, its value the String a keyed row of that name is pinned to, else one meeting
+   the facets the path filed on the value get(name) answered (`vid`), else a filler. With a `root` the payload
+   rides this base, so a tuple the delivery itself carries is left out (tuple_delivered); with none, every held
+   tuple is composed. NULL where a member holds a unit the alphabet cannot spell, which admits no value. */
+static ConcolicCompose *compose_capture(int row, const char *root, int open_tail)
 {
     int nt = 0;
     const SubFacet *ts;
-    char pre = g_srcs[row].prefix, *ident = base_read_ident(row), *w, *out;
+    char pre = g_srcs[row].prefix, *ident = base_read_ident(row);
     uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
     LREDomain *d = domain_of(ident, pre ? (uint32_t)(unsigned char)pre : LRE_DOMAIN_NO_LEAD, open_tail, pairs,
                              row_units(row, pairs));
-    HeadBuf h;
+    ConcolicCompose *c;
 
     free(ident);
-    if (!d || !(w = domain_witness(d))) { lre_domain_free(d); return NULL; }
-    h.len = strlen(w);
-    h.cap = h.len + 64;
-    h.b = reclaim_malloc(h.cap);
-    CHECK(h.b, "concolic: OOM composing a URL component");
-    memcpy(h.b, w, h.len + 1);
-    free(w);
-    if (pre && !h.len) { h.b[h.len++] = pre; h.b[h.len] = 0; }
+    if (!d) return NULL;
+    c = reclaim_calloc(1, sizeof *c);
+    CHECK(c, "concolic: OOM capturing a composition");
+    c->pre = pre;
+    c->base = d;
     ts = tuple_read(g_srcs[row].src, &nt);
     /* URL §5.1's parse yields one tuple per `&`-separated sequence, so a `&` follows the last one and the
        payload is the next. §6.2's get answers the first tuple of a name, so a filler ahead of a delivered tuple
        would shadow the delivered value. */
     for (int i = 0; i < nt; i++) {
-        char *v;
-        size_t tn = strlen(ts[i].tok), vn;
+        const Cons *pin = NULL;
+        ComposeTuple *t;
 
         if (!ts[i].holds || (root && tuple_delivered(root, row, ts[i].tok))) continue;
-        if (!(v = tuple_value(row, &ts[i]))) { free(h.b); lre_domain_free(d); return NULL; }
-        vn = strlen(v);
-        head_reserve(&h, tn + vn + 3);
-        if (h.len > (pre ? 1u : 0u) && h.b[h.len - 1] != '&') h.b[h.len++] = '&';
-        memcpy(h.b + h.len, ts[i].tok, tn);
-        h.len += tn;
-        h.b[h.len++] = '=';
-        memcpy(h.b + h.len, v, vn);
-        h.len += vn;
-        h.b[h.len++] = '&';
-        h.b[h.len] = 0;
-        free(v);
+        c->tup = reclaim_realloc(c->tup, (size_t)(c->ntup + 1) * sizeof *c->tup);
+        CHECK(c->tup, "concolic: OOM capturing a composition's tuples");
+        t = &c->tup[c->ntup++];
+        *t = (ComposeTuple){ reclaim_strdup(ts[i].tok), NULL, NULL };
+        CHECK(t->name, "concolic: OOM capturing a composition's tuple");
+        for (int k = 0; k < g_srcs_n && !pin; k++)
+            if (g_srcs[k].key && g_srcs[k].parent && !strcmp(g_srcs[k].parent, g_srcs[row].src) &&
+                !strcmp(g_srcs[k].key, ts[i].tok))
+                pin = cons_lookup(g_srcs[k].src);
+        if (pin && pin->val && pin->valkind == (signed char)CONCOLIC_LIT_STRING) {
+            DCHECK(g_tuple_serialize != NULL, "a tuple was composed with no URL §5.2 serializer registered");
+            t->val = g_tuple_serialize(pin->val, strlen(pin->val));
+            CHECK(t->val, "concolic: OOM serializing a tuple's value");
+        } else {
+            /* The serializer encodes every unit, so the value's own alphabet is every printable one. */
+            const uint32_t any[2] = { 0x20, 0x7E };
+
+            if (!(t->dom = domain_of(ts[i].vid, LRE_DOMAIN_NO_LEAD, 0, any, 1))) {
+                concolic_compose_free(c);
+                return NULL;
+            }
+        }
     }
-    /* The lead alone is the empty value the domain already admitted; anything after it is asked again. */
-    if (h.len > (pre ? 1u : 0u) && !domain_holds(d, h.b)) { free(h.b); lre_domain_free(d); return NULL; }
-    lre_domain_free(d);
-    out = reclaim_strdup(h.len ? h.b + (pre ? 1 : 0) : "");
-    CHECK(out, "concolic: OOM composing a URL component");
-    free(h.b);
+    return c;
+}
+
+/* The assembly: the base's witness, the lead alone where it is empty, then each tuple. Anything after the lead
+   is checked against the base's domain again (lre_domain_check_begin), since a tuple's bytes follow the head the
+   search proposed; answers whether a check was begun, else the value is composed. */
+static int compose_assemble(ConcolicCompose *c)
+{
+    size_t len = strlen(c->head), cap = len + 2, pl = c->pre ? 1u : 0u;
+    char *b;
+
+    for (int i = 0; i < c->ntup; i++) cap += strlen(c->tup[i].name) + strlen(c->tup[i].val) + 3;
+    b = reclaim_malloc(cap);
+    CHECK(b, "concolic: OOM composing a URL component");
+    memcpy(b, c->head, len + 1);
+    if (c->pre && !len) { b[len++] = c->pre; b[len] = 0; }
+    for (int i = 0; i < c->ntup; i++) {
+        size_t tn = strlen(c->tup[i].name), vn = strlen(c->tup[i].val);
+
+        if (len > pl && b[len - 1] != '&') b[len++] = '&';
+        memcpy(b + len, c->tup[i].name, tn);
+        len += tn;
+        b[len++] = '=';
+        memcpy(b + len, c->tup[i].val, vn);
+        len += vn;
+        b[len++] = '&';
+        b[len] = 0;
+    }
+    c->asmb = b;
+    if (len > pl) {
+        uint32_t *u = reclaim_malloc(len * sizeof *u);
+
+        CHECK(u, "concolic: OOM reading a composed value into a string domain");
+        for (size_t i = 0; i < len; i++) u[i] = (unsigned char)b[i];
+        CHECK(lre_domain_check_begin(c->base, u, (int)len) == 0, "concolic: OOM checking a composed value");
+        free(u);
+        return 1;
+    }
+    return 0;
+}
+
+/* The composed value, once the check (where one was begun) answered `holds`. */
+static void compose_finish(ConcolicCompose *c, int holds)
+{
+    if (holds) {
+        c->out = reclaim_strdup(c->asmb + (c->pre ? 1 : 0));
+        CHECK(c->out, "concolic: OOM composing a URL component");
+    } else {
+        c->none = 1;
+    }
+    free(c->asmb);
+    c->asmb = NULL;
+    lre_domain_free(c->base);
+    c->base = NULL;
+    c->stage = c->ntup + 2;
+}
+
+/* `words` of a composition's search charged to the running flow's clock, counted with the span's own CPU. */
+static void compose_charge(ThreadWorkSpan *tw, uint64_t words)
+{
+    thread_work_end(tw, THREAD_WORK_STRING_DOMAIN, words);
+    thread_work_charge(THREAD_WORK_STRING_DOMAIN, words);
+}
+
+/* Runs `c` one unit at a time until it is composed: a search's unit (lre_domain_step), a found witness taken, or
+   a unit of the assembly. Where `charge`, each unit's work is the running flow's and a rest is offered after it; 1
+   composed, 0 when the policy took the thread. */
+static int compose_run(ConcolicCompose *c, int charge)
+{
+    while (c->stage <= c->ntup + 1 && !c->none) {
+        LREDomain *d = c->stage == 0 ? c->base : c->stage <= c->ntup ? c->tup[c->stage - 1].dom : NULL;
+        ThreadWorkSpan tw;
+        uint64_t w0;
+        int r;
+
+        if (c->stage > 0 && c->stage <= c->ntup && !d) { c->stage++; continue; }   /* a pinned tuple's value */
+        if (charge) thread_work_begin(&tw);
+        if (!d) {
+            /* The assembly's units: the bytes and the check's begin, then one unit of the check a step. */
+            w0 = lre_domain_work(c->base);
+            r = c->asmb ? lre_domain_check_step(c->base) : compose_assemble(c) ? LRE_RET_YIELD : 1;
+            if (charge) compose_charge(&tw, lre_domain_work(c->base) - w0);
+            CHECK(r != LRE_RET_MEMORY_ERROR, "concolic: OOM checking a composed value");
+            if (r != LRE_RET_YIELD) { compose_finish(c, r); break; }
+            if (charge && JS_FlowCompileOffer()) return 0;
+            continue;
+        }
+        w0 = lre_domain_work(d);
+        r = lre_domain_step(d);
+        if (charge) compose_charge(&tw, lre_domain_work(d) - w0);
+        CHECK(r != LRE_RET_MEMORY_ERROR, "concolic: OOM searching a string domain");
+        if (r == LRE_RET_YIELD) {
+            if (charge && JS_FlowCompileOffer()) return 0;
+            continue;
+        }
+        if (r == 0) { c->none = 1; break; }
+        if (c->stage == 0) {
+            c->head = domain_spelled(d);
+        } else {
+            ComposeTuple *t = &c->tup[c->stage - 1];
+            char *v = domain_spelled(d);
+
+            if (!*v) { free(v); v = reclaim_strdup("x"); CHECK(v, "concolic: OOM composing a tuple's value"); }
+            DCHECK(g_tuple_serialize != NULL, "a tuple was composed with no URL §5.2 serializer registered");
+            t->val = g_tuple_serialize(v, strlen(v));
+            CHECK(t->val, "concolic: OOM serializing a tuple's value");
+            free(v);
+            lre_domain_free(t->dom);
+            t->dom = NULL;
+        }
+        c->stage++;
+    }
+    return 1;
+}
+
+int concolic_compose_step(ConcolicCompose *c)
+{
+    DCHECK(c != NULL && c->stage <= c->ntup + 1 && !c->none, "a composition was stepped that is composed");
+    return compose_run(c, 1);
+}
+
+int concolic_compose_done(const ConcolicCompose *c)
+{
+    return c->none || c->stage > c->ntup + 1;
+}
+
+char *concolic_compose_result(const ConcolicCompose *c)
+{
+    char *out;
+
+    DCHECK(concolic_compose_done(c), "a composition's value was asked before it was composed");
+    if (c->none) return NULL;
+    out = reclaim_strdup(c->out);
+    CHECK(out, "concolic: OOM handing out a composed value");
+    return out;
+}
+
+/* A composition at a sighting or a seed, run to its end with nothing charged, owned.
+   Named residual. Not covered: an @S search's compositions (solve.c's search head, concolic_path_heads), which
+   run here at the sink's detection, uncharged and unrested, as the bookkeeping beside them is. Next diff builds:
+   those captured on the search and composed as a step of the candidate flow it seeds, as a witness verification's
+   are (witness_verify.h). Absence shows as: a host turn at a sink's detection longer than a slice, in
+   @BOOKKEEP's threadCpuNs beside a program facet. */
+static char *compose_now(ConcolicCompose *c)
+{
+    char *out;
+
+    if (!c) return NULL;
+    (void)compose_run(c, 0);
+    out = concolic_compose_result(c);
+    concolic_compose_free(c);
+    return out;
+}
+
+/* ---- A composition's state as bytes: the members and searches lre_domain_write spells, the tuples, the stage. */
+
+static void compose_put(uint8_t **b, size_t *n, const void *p, size_t k)
+{
+    uint8_t *g = reclaim_realloc(*b, *n + k + 1);
+
+    CHECK(g, "concolic: OOM writing a composition's state");
+    memcpy(g + *n, p, k);
+    *n += k;
+    *b = g;
+}
+
+static void compose_put32(uint8_t **b, size_t *n, uint32_t v)
+{
+    uint8_t w[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+
+    compose_put(b, n, w, 4);
+}
+
+/* A string, or its absence (UINT32_MAX). */
+static void compose_put_str(uint8_t **b, size_t *n, const char *s)
+{
+    compose_put32(b, n, s ? (uint32_t)strlen(s) : UINT32_MAX);
+    if (s) compose_put(b, n, s, strlen(s));
+}
+
+static void compose_put_dom(uint8_t **b, size_t *n, const LREDomain *d)
+{
+    compose_put32(b, n, d != NULL);
+    if (d) CHECK(lre_domain_write(d, b, n) == 0, "concolic: OOM writing a string domain's state");
+}
+
+void concolic_compose_write(const ConcolicCompose *c, uint8_t **buf, size_t *len)
+{
+    DCHECK(c && !concolic_compose_done(c), "a composed composition was written as a state to resume");
+    compose_put32(buf, len, 0x504D4343u);   /* "CCMP" */
+    compose_put32(buf, len, (uint32_t)(unsigned char)c->pre);
+    compose_put32(buf, len, (uint32_t)c->stage);
+    compose_put_dom(buf, len, c->base);
+    compose_put_str(buf, len, c->head);
+    compose_put_str(buf, len, c->asmb);
+    compose_put32(buf, len, (uint32_t)c->ntup);
+    for (int i = 0; i < c->ntup; i++) {
+        compose_put_str(buf, len, c->tup[i].name);
+        compose_put_str(buf, len, c->tup[i].val);
+        compose_put_dom(buf, len, c->tup[i].dom);
+    }
+}
+
+/* The state is the host's own record of a composition, written by this file: bytes it did not write are a
+   corrupted record, not input. */
+static uint32_t compose_get32(const uint8_t **p, const uint8_t *end)
+{
+    uint32_t v;
+
+    CHECK(end - *p >= 4, "concolic: a composition's state ends inside a field");
+    v = (uint32_t)(*p)[0] | (uint32_t)(*p)[1] << 8 | (uint32_t)(*p)[2] << 16 | (uint32_t)(*p)[3] << 24;
+    *p += 4;
+    return v;
+}
+
+static char *compose_get_str(const uint8_t **p, const uint8_t *end)
+{
+    uint32_t n = compose_get32(p, end);
+    char *s;
+
+    if (n == UINT32_MAX) return NULL;
+    CHECK((size_t)(end - *p) >= n, "concolic: a composition's state ends inside a string");
+    s = reclaim_malloc((size_t)n + 1);
+    CHECK(s, "concolic: OOM reading a composition's state");
+    memcpy(s, *p, n);
+    s[n] = 0;
+    *p += n;
+    return s;
+}
+
+static LREDomain *compose_get_dom(const uint8_t **p, const uint8_t *end)
+{
+    LREDomain *d;
+    int err;
+
+    if (!compose_get32(p, end)) return NULL;
+    d = lre_domain_read(p, end, &err);
+    CHECK(d || err != LRE_RET_MEMORY_ERROR, "concolic: OOM reading a string domain's state");
+    CHECK(d, "concolic: a composition's state holds a string domain lre_domain_write did not write");
+    return d;
+}
+
+ConcolicCompose *concolic_compose_read(const uint8_t **p, const uint8_t *end)
+{
+    ConcolicCompose *c = reclaim_calloc(1, sizeof *c);
+    uint32_t n;
+
+    CHECK(c, "concolic: OOM reading a composition's state");
+    CHECK(compose_get32(p, end) == 0x504D4343u, "concolic: bytes read as a composition's state are not one");
+    c->pre = (char)compose_get32(p, end);
+    c->stage = (int)compose_get32(p, end);
+    c->base = compose_get_dom(p, end);
+    c->head = compose_get_str(p, end);
+    c->asmb = compose_get_str(p, end);
+    n = compose_get32(p, end);
+    CHECK(n <= (uint32_t)(end - *p) / 12, "concolic: a composition's state counts more tuples than it holds");
+    c->ntup = (int)n;
+    c->tup = reclaim_calloc(n ? n : 1, sizeof *c->tup);
+    CHECK(c->tup, "concolic: OOM reading a composition's state");
+    for (uint32_t i = 0; i < n; i++) {
+        c->tup[i].name = compose_get_str(p, end);
+        c->tup[i].val = compose_get_str(p, end);
+        c->tup[i].dom = compose_get_dom(p, end);
+        CHECK(c->tup[i].name && !c->tup[i].val != !c->tup[i].dom,
+              "concolic: a composition's tuple holds no name, or both or neither of a value and a domain");
+    }
+    CHECK(c->stage >= 0 && c->stage <= c->ntup + 1 && !!c->base && (c->stage == 0) == !c->head &&
+              (!c->asmb || c->stage == c->ntup + 1),
+          "concolic: a composition's state stands at no unit it has, or without the base it reads");
+    return c;
+}
+
+size_t concolic_compose_bytes(const ConcolicCompose *c)
+{
+    size_t n = c_alloc_block(c) + c_alloc_block(c->tup) + c_alloc_block(c->head) + c_alloc_block(c->asmb) +
+               c_alloc_block(c->out);
+
+    if (c->base) n += lre_domain_bytes(c->base);
+    for (int i = 0; i < c->ntup; i++) {
+        n += c_alloc_block(c->tup[i].name) + c_alloc_block(c->tup[i].val);
+        if (c->tup[i].dom) n += lre_domain_bytes(c->tup[i].dom);
+    }
+    return n;
+}
+
+char *concolic_compose_ident(const ConcolicCompose *c)
+{
+    static const char hex[] = "0123456789abcdef";
+    uint8_t *b = NULL;
+    size_t n = 0;
+    char *h, *out;
+    const char *f[1];
+
+    if (!c) return reclaim_strdup("");
+    DCHECK(c->stage == 0 && !c->head && lre_domain_work(c->base) == 0,
+           "a composition's identity was asked after it stepped — it names the members it was captured with");
+    concolic_compose_write(c, &b, &n);
+    h = reclaim_malloc(2 * n + 1);
+    CHECK(h, "concolic: OOM naming a composition");
+    for (size_t i = 0; i < n; i++) { h[2 * i] = hex[b[i] >> 4]; h[2 * i + 1] = hex[b[i] & 15]; }
+    h[2 * n] = 0;
+    free(b);
+    f[0] = h;
+    out = concolic_ident_compose("compose", f, 1);
+    free(h);
     return out;
 }
 
@@ -4912,26 +5196,35 @@ static int url_base_row(const char *root)
     return row >= 0 && root_carrier(root) == CARRIER_URL ? row : -1;
 }
 
-char *concolic_url_head(const char *root)
+ConcolicCompose *concolic_compose_head(const char *root)
 {
     int row = url_base_row(root);
-    char *out;
 
-    if (row < 0 || !base_faceted(row, NULL)) return NULL;
-    out = base_head(row, root, 1);
-    if (out && !*out) { free(out); return NULL; }
-    return out;
+    return row >= 0 && base_faceted(row, NULL) ? compose_capture(row, root, 1) : NULL;
 }
 
-char *concolic_url_value(const char *root)
+ConcolicCompose *concolic_compose_value(const char *root)
 {
     int row = url_base_row(root), prog = 0;
-    char *out;
 
-    if (row < 0 || !base_faceted(row, &prog) || !prog) return NULL;
-    out = base_head(row, NULL, 0);
-    if (out && !*out) { free(out); return NULL; }
-    return out;
+    return row >= 0 && base_faceted(row, &prog) && prog ? compose_capture(row, NULL, 0) : NULL;
+}
+
+/* The empty value is no head and no value: the lead alone is what the component holds undelivered. */
+static char *nonempty(char *v)
+{
+    if (v && !*v) { free(v); return NULL; }
+    return v;
+}
+
+char *concolic_compose_delivered(const ConcolicCompose *c)
+{
+    return nonempty(c ? concolic_compose_result(c) : NULL);
+}
+
+char *concolic_url_head(const char *root)
+{
+    return nonempty(compose_now(concolic_compose_head(root)));
 }
 
 void concolic_set_candidate(const char *src, const char *root, const char *payload, const char *head, int lead) {
@@ -4963,7 +5256,8 @@ void concolic_set_candidate(const char *src, const char *root, const char *paylo
     }
     {
         const Flow *f = flow_running();
-        DCHECK(!!src == !!(f && f->cand_src),
+        /* A verification still composing its delivery delivers nothing, and runs no page code until it does. */
+        DCHECK(!!src == !!(f && f->cand_payload) && (!f || !!f->cand_src == (f->cand_payload || f->vcompose)),
                "the installed @S substitution does not match the running flow — an exploring flow would read "
                "the previous candidate's payload in place of its concolic source");
     }
@@ -5095,8 +5389,8 @@ int concolic_path_heads(const char *root,
         if (c && c->val) continue;   /* a whole pin, a gate concolic_path_gates hands out */
         c = cons_lookup(g_srcs[facet_row(i)].src);
         if (c && c->val) continue;   /* …or one on the getter row the page compared */
-        /* A base row's gate is its component's bytes, which base_head answers. */
-        val = base_head(i, NULL, 1);
+        /* A base row's gate is its component's bytes, which its composition answers. */
+        val = compose_now(compose_capture(i, NULL, 1));
         found++;
         if (cb) cb(ud, g_srcs[i].src, val, val != NULL);
         free(val);
@@ -10976,8 +11270,8 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
            pinned, or filed substring or tuple facets on, is a gate already (concolic_path_gates,
            concolic_path_heads) and never reaches here.
            Named residual. Not covered: a co-source whose path filed only a bound (a relational comparison of
-           the String), which is read here as its example. Next diff builds: base_head composing a value inside
-           the bound. Absence shows as: a parked search with co-sources whose candidates' runway stops at a
+           the String), which is read here as its example. Next diff builds: the composition (compose_capture) composing a value
+           inside the bound. Absence shows as: a parked search with co-sources whose candidates' runway stops at a
            relational branch over a co-source. */
         if (co_find(src) >= 0) {
             size_t len;

@@ -12528,6 +12528,7 @@ static RowClass flow_row_class(const Flow *f) {
 typedef enum {
     NEXT_AGENT,                 /* another agent of this flow may be selected */
     NEXT_RETIRE,
+    NEXT_COMPOSE_DELIVERY,      /* a witness verification composes its delivery before any page code */
     NEXT_LEAVE_SOURCE_CUT,
     NEXT_FORK_PEER_ANSWER,
     NEXT_LEAVE_STANDBY,
@@ -12604,6 +12605,11 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     }
     if (!task_done && (f->delivery_contradicted || f->cand_measured || flow_answer_exhausted(f))) {
         nu.arm = NEXT_RETIRE;
+        return nu;
+    }
+    if (f->vcompose) {
+        DCHECK(!task_done, "a verification flow continued a task while its delivery was still to compose");
+        nu.arm = NEXT_COMPOSE_DELIVERY;
         return nu;
     }
     /* NO FORK RUNG WHILE THE SELECTED AGENT STANDS INSIDE AN ATOMIC OPERATION: the flow resumes it, and each such
@@ -12894,6 +12900,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
         /* A rung that begins a task begins a unit (Flow.unit_seq); a resumption or a fork continues the one the
            flow is in. A job mints its own at flow_run_one_job. */
         if (pass == 0 && nu.arm != NEXT_RESUME_PARKED && nu.arm != NEXT_RESUME_PROGRAM && nu.arm != NEXT_RETIRE &&
+            nu.arm != NEXT_COMPOSE_DELIVERY &&
             nu.arm != NEXT_LEAVE_SOURCE_CUT && nu.arm != NEXT_FORK_PEER_ANSWER && nu.arm != NEXT_LEAVE_STANDBY &&
             nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS && nu.arm != NEXT_AWAIT_PARSER_SCRIPT &&
             nu.arm != NEXT_MODULE_LOAD)
@@ -12912,6 +12919,17 @@ static int flow_step(JSContext *ctx, Flow *f) {
                         : f->cand_measured         ? STEP_UNIT_RETIRE_MEASURED_CANDIDATE
                                                    : STEP_UNIT_RETIRE_EXHAUSTED_ASK;
             return FLOW_STEP_RETIRED;
+        }
+        /* The delivery is the flow's input, so its composition is its first work: charged, resting between units,
+           and installed (solve_flow_begin, as a switch-in installs one) before the step after runs page code. */
+        if (nu.arm == NEXT_COMPOSE_DELIVERY) {
+            if (!witness_verify_compose_step(f)) {
+                g_step_unit = STEP_UNIT_COMPOSE_DELIVERY_RESTED;
+                return 0;
+            }
+            solve_flow_begin(f);
+            g_step_unit = STEP_UNIT_COMPOSE_DELIVERY;
+            return 0;
         }
         if (!turn_task_done) g_step_unit = STEP_UNIT_LEAVE_SOURCE_CUT;
         if (nu.arm == NEXT_LEAVE_SOURCE_CUT) { flow_leave_source_cut(ctx, f); return 0; }

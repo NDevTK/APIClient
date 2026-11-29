@@ -20,6 +20,7 @@
 #include "solver/c_alloc.h"   /* a member's own blocks and the largest block the census asks */
 #include "solver/buckets.h"   /* the ledgers' and the identities' paged chained tables */
 #include "solver/paged.h"     /* the registry's pages */
+#include "solver/witness_verify.h" /* a verification's delivery a member composes, its census and teardown */
 #include "core/events/listener_act.h" /* a listener act walk released at teardown */
 #include "check.h"
 #include <stdlib.h>
@@ -2764,8 +2765,10 @@ int flow_path_driven(const Flow *f) {
     DCHECK(f->orphan == 0 || f->orphan == 1,
            "a flow's orphan mark is neither set nor clear — engine.c's orphan seed writes it as a constant and a "
            "fork copies it, so any other value is memory this field does not own");
-    DCHECK(!f->cand_src == (f->fire.kind == FIRE_NONE) && (!f->cand_src || f->cand_payload),
-           "a candidate session is missing its payload, or its fire target disagrees with whether it is one");
+    DCHECK(!f->cand_src == (f->fire.kind == FIRE_NONE) && (!f->cand_src || !f->cand_payload != !f->vcompose) &&
+               (!f->vcompose || f->fire.kind == FIRE_REQUEST),
+           "a candidate session is missing its payload and composes none, holds both, or its fire target disagrees "
+           "with whether it is one");
     DCHECK(f->path_peer_driven == 0 || f->path_peer_driven == 1,
            "a flow's peer drive mark is neither set nor clear — flow_take_peer_marks writes it as a bit");
     return f->orphan || f->user_acts_n > 0 || f->cand_src != NULL || f->path_peer_driven;
@@ -2822,7 +2825,7 @@ static int flow_priced(const Flow *f) { return flow_assumed(f) + flow_against_en
    neither a drive nor an @S candidate, so its path is one the page's own run takes. The one predicate the census,
    the pick ledger and the family's list below ask. */
 static int flow_observed_class(const Flow *f) {
-    return !flow_path_forced(f) && flow_priced(f) == 0 && !f->orphan && f->cand_payload == NULL;
+    return !flow_path_forced(f) && flow_priced(f) == 0 && !f->orphan && f->cand_src == NULL;
 }
 
 /* A family's list of indexed observed-class members. flow_ix_insert links a member of the class and flow_ix_remove
@@ -3985,6 +3988,8 @@ void flow_rebuild_begin(Flow *f) {
     /* And it stands where a from-baseline member stands, at its family's keyless site, so its stand series is
        re-derived from the series' start. */
     flow_site_move(f, flow_site_for(f, 0, 0));
+    /* A delivery being composed is re-derived from its recipe, as the rest of the path is. */
+    if (f->vcompose) witness_verify_compose_restart(f->vcompose);
     flow_resume_arm(f, &reached, false);
     /* Its replay re-creates from the baseline what its earlier execution and its ancestors created, so its history
        begins now. */
@@ -4146,6 +4151,11 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
     /* What a replay re-derives and no collection frees (the bulk release gave back the rest). The references on
        the history's snapshots go so a standby nothing else names can be shed; the delivery log and an open hold
        stay, since a replay delivers by them. A written stub keeps them, since its restore runs no replay. */
+    /* A composition's searches leave residency as the bytes that resume them.
+       Named residual. Not covered: those bytes stay in this process when the stub's own bytes move to the disk
+       tier. Next diff builds: them written into the stub's bytes and spilled with it. Absence shows as: a composing
+       stub's candidate bytes in the frontier census after its other bytes moved to the disk tier. */
+    if (f->vcompose) witness_verify_compose_park(f->vcompose);
     if (!f->sold) {
         source_cut_flow_cold(f);
         flow_rows_release(f);
@@ -4536,7 +4546,8 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
         }
     }
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
-                 flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn) +
+                 witness_verify_compose_bytes(f->vcompose) + flow_strv_blocks(f->cand_dsrc, f->cand_dn) +
+                 flow_strv_blocks(f->cand_dval, f->cand_dn) +
                  flow_strv_blocks(f->cand_gsrc, f->cand_gn) + flow_strv_blocks(f->cand_gval, f->cand_gn) +
                  flow_strv_blocks(f->cand_co, f->cand_con) + flow_strv_blocks(f->cand_parse, 3 * f->cand_parse_n);
     if (f->dyn_n > 0) acc->table_holders++;
@@ -6489,7 +6500,7 @@ void flow_pick_terms(const Flow *f, FlowPickTerms *t) {
     t->site_key = f->at->code->key;
     t->family = f->family->founder;
     t->cls = 0;
-    if (f->cand_payload != NULL) t->cls |= FLOW_PICK_CLS_CANDIDATE;
+    if (f->cand_src != NULL) t->cls |= FLOW_PICK_CLS_CANDIDATE;
     if (f->orphan) t->cls |= FLOW_PICK_CLS_DRIVE;
     for (int i = 0; f->orphan && f->orphan_acts && i < f->orphan_chain_n; i++)
         if (f->orphan_acts[i] && strstr(f->orphan_acts[i], "\"kind\":\"message\"") != NULL)
@@ -8667,7 +8678,7 @@ void flow_wfq_census(WfqCensus *out) {
                                           : flow_agent_running(f)->parked ? FLOW_UNIT_PARKED
                                           : flow_job_microtask(f) ? FLOW_UNIT_CHECKPOINT : FLOW_UNIT_BETWEEN;
             }
-        } else if (!flow_path_forced(f) && flow_assumed(f) == 0 && !f->orphan && f->cand_payload == NULL) {
+        } else if (!flow_path_forced(f) && flow_assumed(f) == 0 && !f->orphan && f->cand_src == NULL) {
             out->observed_env_members++;
         }
         if (f->picks == 0 && ordered) {
@@ -9470,6 +9481,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         /* The candidate it was verifying: the strings and the target's key are this flow's copies, freed nowhere
            else for a removed flow (the teardown walks the flows still there). */
         free(f->cand_src); free(f->cand_payload); fire_target_clear(&f->fire);
+        witness_verify_compose_free(f->vcompose);
         free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
         free(f->env_slots); free(f->env_slot_names);
         flow_paid_unref(f);

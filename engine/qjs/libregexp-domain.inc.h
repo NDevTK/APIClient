@@ -54,6 +54,10 @@ struct LREDomain {
     int nalpha;
     uint32_t *rep;        /* one representative of each class of `alpha` the members cannot tell apart */
     int nrep;
+    bool classed;         /* `rep` is computed, by the search's first step */
+    /* The search's own work, lifetime: configurations visited, state words written, hashed and compared, and
+       program bytes the class partition read. What the caller charges the search by (lre_domain_work). */
+    uint64_t work;
     /* The search: states in `arena`, nodes in BFS order, `head` the next node to expand. */
     uint8_t *arena;
     size_t arena_len, arena_cap;
@@ -65,6 +69,10 @@ struct LREDomain {
     uint32_t found_at;
     uint32_t *wit;
     int nwit;
+    /* A check of a given String (lre_domain_check_begin): its units, how many are read, and the state reached. */
+    uint32_t *chk_u, *chk_w;
+    uint32_t chk_n, chk_at;
+    size_t chk_wn, chk_wcap;
     /* Scratch for one closure: configurations to visit, the visited set and the readers it reached. */
     uint32_t *cbuf, *rbuf;
     size_t cbuf_len, cbuf_cap, rbuf_len, rbuf_cap;
@@ -103,7 +111,7 @@ void lre_domain_free(LREDomain *d)
     for (int i = 0; i < d->nprog; i++) free(d->prog[i].bc);
     for (int i = 0; i < d->ntok; i++) { free(d->tok[i].u); free(d->tok[i].fail); }
     free(d->prog); free(d->tok); free(d->alpha); free(d->rep);
-    free(d->arena); free(d->node); free(d->hash); free(d->wit);
+    free(d->arena); free(d->node); free(d->hash); free(d->wit); free(d->chk_u); free(d->chk_w);
     free(d->cbuf); free(d->rbuf); free(d->vset);
     free(d);
 }
@@ -321,6 +329,7 @@ static bool lre_dom_closure(LREDomain *d, const LREDomProg *p, const uint32_t *k
 
         memcpy(cfg, d->cbuf + visit * (size_t)w, (size_t)w * sizeof *cfg);
         visit++;
+        d->work += (uint64_t)w;
         pc = p->body + cfg[0];
         op = pc[0];
         nxt = (int)cfg[0] + re_ins_len(p->body, (int)cfg[0]);
@@ -431,6 +440,7 @@ static void lre_dom_words_put(LREDomain *d, LREDomWords *s, uint32_t v)
 {
     s->w = lre_dom_grow(d, s->w, &s->cap, s->n + 1, sizeof *s->w);
     if (!d->oom) s->w[s->n++] = v;
+    d->work++;
 }
 
 static int lre_dom_cfg_cmp(const void *a, const void *b, int w)
@@ -607,6 +617,8 @@ static uint32_t lre_dom_node(LREDomain *d, const LREDomWords *s, uint32_t parent
     uint32_t i;
     LREDomNode *nd;
 
+    d->work += s->n;
+
     if (2 * (d->nnode + 1) > d->hash_cap) {
         uint32_t nc = d->hash_cap ? 2 * d->hash_cap : 256, *nh = calloc(nc, sizeof *nh);
 
@@ -614,6 +626,8 @@ static uint32_t lre_dom_node(LREDomain *d, const LREDomWords *s, uint32_t parent
         for (uint32_t j = 0; j < d->nnode; j++) {
             const LREDomNode *o = &d->node[j];
             uint32_t k = (uint32_t)lre_dom_hash((const uint32_t *)(d->arena + o->off), o->len) & (nc - 1);
+
+            d->work += o->len;
 
             while (nh[k]) k = (k + 1) & (nc - 1);
             nh[k] = j + 1;
@@ -625,6 +639,7 @@ static uint32_t lre_dom_node(LREDomain *d, const LREDomWords *s, uint32_t parent
     for (i = (uint32_t)h & (d->hash_cap - 1); d->hash[i]; i = (i + 1) & (d->hash_cap - 1)) {
         const LREDomNode *o = &d->node[d->hash[i] - 1];
 
+        d->work += o->len == s->n ? s->n : 1;
         if (o->len == s->n && !memcmp(d->arena + o->off, s->w, s->n * sizeof *s->w)) return UINT32_MAX;
     }
     {
@@ -648,7 +663,7 @@ static uint32_t lre_dom_node(LREDomain *d, const LREDomWords *s, uint32_t parent
 
 /* The units two candidates are told apart by: each reading opcode of each program, line termination, word
    membership, equality with each token unit and with the lead. */
-static bool lre_dom_same_class(const LREDomain *d, uint32_t a, uint32_t b)
+static bool lre_dom_same_class(LREDomain *d, uint32_t a, uint32_t b)
 {
     if (is_line_terminator(a) != is_line_terminator(b) || lre_dom_is_word(a, true) != lre_dom_is_word(b, true) ||
         (a == d->lead) != (b == d->lead))
@@ -656,14 +671,17 @@ static bool lre_dom_same_class(const LREDomain *d, uint32_t a, uint32_t b)
     for (int i = 0; i < d->nprog; i++) {
         const LREDomProg *p = &d->prog[i];
 
+        d->work += (uint64_t)p->body_len;
         for (int pos = 0; pos < p->body_len; pos += re_ins_len(p->body, pos))
             if (lre_dom_is_reader(p->body[pos]) &&
                 lre_dom_reads(p, p->body + pos, a) != lre_dom_reads(p, p->body + pos, b))
                 return false;
     }
-    for (int i = 0; i < d->ntok; i++)
+    for (int i = 0; i < d->ntok; i++) {
+        d->work += (uint64_t)d->tok[i].n;
         for (int k = 0; k < d->tok[i].n; k++)
             if ((d->tok[i].u[k] == a) != (d->tok[i].u[k] == b)) return false;
+    }
     return true;
 }
 
@@ -674,15 +692,23 @@ int lre_domain_set_alphabet(LREDomain *d, const uint32_t *units, int n)
     d->rep = malloc((size_t)(n ? n : 1) * sizeof *d->rep);
     if (!d->alpha || !d->rep) return LRE_RET_MEMORY_ERROR;
     for (int i = 0; i < n; i++) {
-        int k;
-
         DCHECK(units[i] < 0xD800 || (units[i] > 0xDFFF && units[i] <= 0xFFFF),
                "a string domain's alphabet holds a surrogate or a unit past the BMP, which one unit cannot spell");
         d->alpha[d->nalpha++] = units[i];
-        for (k = 0; k < d->nrep && !lre_dom_same_class(d, d->rep[k], units[i]); k++) {}
-        if (k == d->nrep) d->rep[d->nrep++] = units[i];
     }
     return 0;
+}
+
+/* The class representatives of the alphabet, in its preference order: the search's first work. */
+static void lre_dom_classes(LREDomain *d)
+{
+    for (int i = 0; i < d->nalpha; i++) {
+        int k;
+
+        for (k = 0; k < d->nrep && !lre_dom_same_class(d, d->rep[k], d->alpha[i]); k++) {}
+        if (k == d->nrep) d->rep[d->nrep++] = d->alpha[i];
+    }
+    d->classed = true;
 }
 
 /* Expands the next node: one child per class representative (only the lead first where there is one). */
@@ -714,6 +740,10 @@ static int lre_dom_expand(LREDomain *d)
 int lre_domain_step(LREDomain *d)
 {
     DCHECK(d->alpha != NULL, "a string domain's search began with no alphabet");
+    if (!d->classed) {
+        lre_dom_classes(d);
+        return LRE_RET_YIELD;
+    }
     if (d->found < 0 && d->nnode == 0) {
         LREDomWords root = { 0 };
 
@@ -723,13 +753,14 @@ int lre_domain_step(LREDomain *d)
         if (d->oom) return LRE_RET_MEMORY_ERROR;
         if (lre_dom_accepting(d, (const uint32_t *)d->arena)) { d->found = 1; d->found_at = 0; }
         if (d->oom) return LRE_RET_MEMORY_ERROR;
+        if (d->found < 0) return LRE_RET_YIELD;
     }
-    while (d->found < 0) {
+    if (d->found < 0) {
         int r;
 
-        if (d->head == d->nnode) { d->found = 0; break; }
-        if ((r = lre_dom_expand(d)) < 0) return r;
-        if (d->found < 0 && (d->head & 63) == 0) return LRE_RET_YIELD;
+        if (d->head == d->nnode) d->found = 0;
+        else if ((r = lre_dom_expand(d)) < 0) return r;
+        else if (d->found < 0) return LRE_RET_YIELD;
     }
     if (d->found == 1 && !d->wit) {
         int n = 0;
@@ -750,19 +781,315 @@ int lre_domain_witness(const LREDomain *d, const uint32_t **units)
     return d->nwit;
 }
 
-int lre_domain_accepts(LREDomain *d, const uint32_t *units, int n)
+int lre_domain_check_begin(LREDomain *d, const uint32_t *units, int n)
 {
-    LREDomWords a = { 0 }, b = { 0 }, t;
-    int ok;
+    LREDomWords s = { 0 };
 
-    lre_dom_root(d, &a);
-    ok = !d->oom;
-    for (int i = 0; i < n && ok; i++) {
-        ok = lre_dom_advance(d, a.w, units[i], &b);
-        t = a; a = b; b = t;
-    }
-    ok = ok && lre_dom_accepting(d, a.w);
-    free(a.w);
-    free(b.w);
+    DCHECK(!d->chk_u && n >= 0, "a string domain's check began over another, or over a negative length");
+    d->chk_u = malloc((size_t)(n ? n : 1) * sizeof *d->chk_u);
+    if (!d->chk_u) return LRE_RET_MEMORY_ERROR;
+    memcpy(d->chk_u, units, (size_t)n * sizeof *units);
+    d->chk_n = (uint32_t)n;
+    d->chk_at = 0;
+    lre_dom_root(d, &s);
+    d->chk_w = s.w;
+    d->chk_wn = s.n;
+    d->chk_wcap = s.cap;
+    return d->oom ? LRE_RET_MEMORY_ERROR : 0;
+}
+
+/* The check's end: its answer, and its state given back. */
+static int lre_dom_check_end(LREDomain *d, int ok)
+{
+    free(d->chk_u); free(d->chk_w);
+    d->chk_u = d->chk_w = NULL;
+    d->chk_n = d->chk_at = 0;
+    d->chk_wn = d->chk_wcap = 0;
     return d->oom ? LRE_RET_MEMORY_ERROR : ok;
+}
+
+int lre_domain_check_step(LREDomain *d)
+{
+    LREDomWords in, out = { 0 };
+    bool ok;
+
+    DCHECK(d->chk_u != NULL, "a string domain's check was stepped with none begun");
+    if (d->chk_at == d->chk_n) return lre_dom_check_end(d, lre_dom_accepting(d, d->chk_w));
+    in = (LREDomWords){ d->chk_w, d->chk_wn, d->chk_wcap };
+    ok = lre_dom_advance(d, in.w, d->chk_u[d->chk_at++], &out);
+    free(in.w);
+    d->chk_w = out.w;
+    d->chk_wn = out.n;
+    d->chk_wcap = out.cap;
+    if (!ok || d->oom) return lre_dom_check_end(d, 0);
+    return LRE_RET_YIELD;
+}
+
+uint64_t lre_domain_work(const LREDomain *d)
+{
+    return d->work;
+}
+
+size_t lre_domain_bytes(const LREDomain *d)
+{
+    size_t n = sizeof *d + (size_t)d->nprog * sizeof *d->prog + (size_t)d->ntok * sizeof *d->tok;
+
+    for (int i = 0; i < d->nprog; i++) n += (size_t)RE_HEADER_LEN + (size_t)d->prog[i].body_len;
+    for (int i = 0; i < d->ntok; i++) n += (size_t)d->tok[i].n * (sizeof *d->tok[i].u + sizeof *d->tok[i].fail);
+    n += ((size_t)d->chk_n + d->chk_wcap) * sizeof(uint32_t);
+    return n + (size_t)d->nalpha * 2 * sizeof *d->alpha + d->arena_cap + (size_t)d->node_cap * sizeof *d->node +
+           (size_t)d->hash_cap * sizeof *d->hash + (size_t)d->nwit * sizeof *d->wit +
+           (d->cbuf_cap + d->rbuf_cap) * sizeof *d->cbuf + (size_t)d->vset_cap * sizeof *d->vset;
+}
+
+/* ---- The state as bytes ----------------------------------------------------------------------------------
+   Every field a step reads, little-endian: the members, the alphabet and its classes, the search's arena, nodes,
+   head and hash, its outcome and its work. A closure's scratch is no state: each closure clears it first. */
+
+typedef struct { uint8_t *b; size_t n, cap; bool oom; } LREDomBuf;
+
+static void lre_dom_put(LREDomBuf *o, const void *p, size_t n)
+{
+    if (o->oom) return;
+    if (o->n + n > o->cap) {
+        size_t nc = o->cap ? o->cap : 256;
+        uint8_t *q;
+
+        while (nc < o->n + n) nc *= 2;
+        if (!(q = realloc(o->b, nc))) { o->oom = true; return; }
+        o->b = q;
+        o->cap = nc;
+    }
+    memcpy(o->b + o->n, p, n);
+    o->n += n;
+}
+
+static void lre_dom_put32(LREDomBuf *o, uint32_t v)
+{
+    uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+
+    lre_dom_put(o, b, 4);
+}
+
+static void lre_dom_put64(LREDomBuf *o, uint64_t v)
+{
+    lre_dom_put32(o, (uint32_t)v);
+    lre_dom_put32(o, (uint32_t)(v >> 32));
+}
+
+static void lre_dom_put32s(LREDomBuf *o, const uint32_t *v, size_t n)
+{
+    for (size_t i = 0; i < n; i++) lre_dom_put32(o, v[i]);
+}
+
+int lre_domain_write(const LREDomain *d, uint8_t **buf, size_t *len)
+{
+    LREDomBuf o = { *buf, *len, *len, false };
+
+    DCHECK(!d->oom, "a string domain that ran out of memory was written as a state a resume could continue");
+    lre_dom_put32(&o, 0x4D4F444Cu);   /* "LDOM" */
+    lre_dom_put32(&o, d->lead);
+    lre_dom_put32(&o, d->open_tail | (uint32_t)d->classed << 1);
+    lre_dom_put32(&o, (uint32_t)d->nprog);
+    for (int i = 0; i < d->nprog; i++) {
+        const LREDomProg *p = &d->prog[i];
+
+        lre_dom_put32(&o, (uint32_t)(RE_HEADER_LEN + p->body_len));
+        lre_dom_put(&o, p->bc, (size_t)(RE_HEADER_LEN + p->body_len));
+        lre_dom_put32(&o, p->want);
+    }
+    lre_dom_put32(&o, (uint32_t)d->ntok);
+    for (int i = 0; i < d->ntok; i++) {
+        const LREDomTok *t = &d->tok[i];
+
+        lre_dom_put32(&o, (uint32_t)t->n);
+        lre_dom_put32s(&o, t->u, (size_t)t->n);
+        lre_dom_put32(&o, t->holds | (uint32_t)t->last << 1);
+        lre_dom_put32(&o, t->lo);
+        lre_dom_put32(&o, t->hi);
+    }
+    lre_dom_put32(&o, (uint32_t)d->nalpha);
+    lre_dom_put32s(&o, d->alpha, (size_t)d->nalpha);
+    lre_dom_put32(&o, (uint32_t)d->nrep);
+    lre_dom_put32s(&o, d->rep, (size_t)d->nrep);
+    lre_dom_put32(&o, (uint32_t)(d->arena_len / sizeof(uint32_t)));
+    lre_dom_put32s(&o, (const uint32_t *)d->arena, d->arena_len / sizeof(uint32_t));
+    lre_dom_put32(&o, d->nnode);
+    for (uint32_t i = 0; i < d->nnode; i++) {
+        lre_dom_put32(&o, d->node[i].parent);
+        lre_dom_put32(&o, d->node[i].unit);
+        lre_dom_put32(&o, d->node[i].off);
+        lre_dom_put32(&o, d->node[i].len);
+    }
+    lre_dom_put32(&o, d->head);
+    lre_dom_put32(&o, d->hash_cap);
+    lre_dom_put32s(&o, d->hash, d->hash_cap);
+    lre_dom_put32(&o, (uint32_t)d->found);
+    lre_dom_put32(&o, d->found_at);
+    lre_dom_put32(&o, d->wit ? (uint32_t)d->nwit : UINT32_MAX);
+    if (d->wit) lre_dom_put32s(&o, d->wit, (size_t)d->nwit);
+    lre_dom_put32(&o, d->chk_u ? d->chk_n : UINT32_MAX);
+    if (d->chk_u) {
+        lre_dom_put32s(&o, d->chk_u, d->chk_n);
+        lre_dom_put32(&o, d->chk_at);
+        lre_dom_put32(&o, (uint32_t)d->chk_wn);
+        lre_dom_put32s(&o, d->chk_w, d->chk_wn);
+    }
+    lre_dom_put64(&o, d->work);
+    *buf = o.b;
+    *len = o.n;
+    return o.oom ? LRE_RET_MEMORY_ERROR : 0;
+}
+
+typedef struct { const uint8_t *p, *end; bool bad; } LREDomIn;
+
+static uint32_t lre_dom_get32(LREDomIn *in)
+{
+    uint32_t v;
+
+    if (in->bad || in->end - in->p < 4) { in->bad = true; return 0; }
+    v = (uint32_t)in->p[0] | (uint32_t)in->p[1] << 8 | (uint32_t)in->p[2] << 16 | (uint32_t)in->p[3] << 24;
+    in->p += 4;
+    return v;
+}
+
+/* `n` words into a fresh array (at least one element, so a zero count still owns a block); NULL on a short read
+   or an allocation failure, which the caller tells apart by `in->bad`. */
+static uint32_t *lre_dom_get32s(LREDomIn *in, uint32_t n)
+{
+    uint32_t *v;
+
+    if (in->bad || (size_t)(in->end - in->p) / 4 < n) { in->bad = true; return NULL; }
+    if (!(v = malloc((size_t)(n ? n : 1) * sizeof *v))) return NULL;
+    for (uint32_t i = 0; i < n; i++) v[i] = lre_dom_get32(in);
+    return v;
+}
+
+LREDomain *lre_domain_read(const uint8_t **p, const uint8_t *end, int *err)
+{
+    LREDomIn in = { *p, end, false };
+    LREDomain *d;
+    uint32_t flags, n, nw;
+
+    *err = 0;
+    if (lre_dom_get32(&in) != 0x4D4F444Cu) { *err = -1; return NULL; }
+    if (!(d = lre_domain_new(lre_dom_get32(&in), false))) { *err = LRE_RET_MEMORY_ERROR; return NULL; }
+    flags = lre_dom_get32(&in);
+    d->open_tail = (flags & 1) != 0;
+    d->classed = (flags & 2) != 0;
+    n = lre_dom_get32(&in);
+    for (uint32_t i = 0; i < n && !in.bad && !*err; i++) {
+        uint32_t bl = lre_dom_get32(&in), want;
+        const uint8_t *bc = in.p;
+        int r;
+
+        if (in.bad || (size_t)(in.end - in.p) < bl || bl < RE_HEADER_LEN || lre_check_bytecode(bc, (int)bl) != 0) {
+            in.bad = true;
+            break;
+        }
+        in.p += bl;
+        want = lre_dom_get32(&in);
+        if (in.bad) break;
+        /* A written domain holds only programs it admitted. */
+        if ((r = lre_domain_add_program(d, bc, (int)bl, want != 0)) == 0) in.bad = true;
+        else if (r < 0) *err = LRE_RET_MEMORY_ERROR;
+    }
+    n = lre_dom_get32(&in);
+    for (uint32_t i = 0; i < n && !in.bad && !*err; i++) {
+        uint32_t tn = lre_dom_get32(&in), *u = tn ? lre_dom_get32s(&in, tn) : NULL, tf, lo, hi;
+
+        if (!tn) in.bad = true;
+        if (in.bad) { free(u); break; }
+        if (!u) { *err = LRE_RET_MEMORY_ERROR; break; }
+        tf = lre_dom_get32(&in);
+        lo = lre_dom_get32(&in);
+        hi = lre_dom_get32(&in);
+        if (!in.bad && (lo > hi || ((tf & 2) && !(tf & 1)))) in.bad = true;
+        if (!in.bad && lre_domain_add_token(d, u, (int)tn, (tf & 1) != 0, (tf & 2) != 0, lo, hi) != 1)
+            *err = LRE_RET_MEMORY_ERROR;
+        free(u);
+    }
+    if (!in.bad && !*err) {
+        n = lre_dom_get32(&in);
+        if (!(d->alpha = lre_dom_get32s(&in, n)) && !in.bad) *err = LRE_RET_MEMORY_ERROR;
+        d->nalpha = (int)n;
+        n = lre_dom_get32(&in);
+        if (!in.bad && !*err && n > (uint32_t)d->nalpha) in.bad = true;
+        /* Sized for the alphabet, as lre_domain_set_alphabet sizes it; only the first `nrep` were written. */
+        if (!in.bad && !*err && !(d->rep = malloc((size_t)(d->nalpha ? d->nalpha : 1) * sizeof *d->rep)))
+            *err = LRE_RET_MEMORY_ERROR;
+        if ((size_t)(in.end - in.p) / 4 < n) in.bad = true;
+        for (uint32_t i = 0; !in.bad && !*err && i < n; i++) d->rep[i] = lre_dom_get32(&in);
+        d->nrep = (int)n;
+    }
+    if (!in.bad && !*err) {
+        uint32_t *a;
+
+        nw = lre_dom_get32(&in);
+        if ((a = lre_dom_get32s(&in, nw))) {
+            d->arena = (uint8_t *)a;
+            d->arena_len = d->arena_cap = (size_t)nw * sizeof(uint32_t);
+            if (!nw) d->arena_cap = sizeof(uint32_t);
+        } else if (!in.bad) *err = LRE_RET_MEMORY_ERROR;
+    }
+    if (!in.bad && !*err) {
+        n = lre_dom_get32(&in);
+        if ((size_t)(in.end - in.p) / 16 < n) in.bad = true;
+        else if (!(d->node = malloc((size_t)(n ? n : 1) * sizeof *d->node))) *err = LRE_RET_MEMORY_ERROR;
+        for (uint32_t i = 0; i < n && !in.bad && !*err; i++) {
+            LREDomNode *nd = &d->node[i];
+
+            nd->parent = lre_dom_get32(&in);
+            nd->unit = lre_dom_get32(&in);
+            nd->off = lre_dom_get32(&in);
+            nd->len = lre_dom_get32(&in);
+            if ((size_t)nd->off + (size_t)nd->len * sizeof(uint32_t) > d->arena_len ||
+                (i > 0 && nd->parent >= i) || (i == 0 && nd->parent != UINT32_MAX))
+                in.bad = true;
+        }
+        if (d->node) { d->nnode = n; d->node_cap = n ? n : 1; }
+    }
+    if (!in.bad && !*err) {
+        d->head = lre_dom_get32(&in);
+        d->hash_cap = lre_dom_get32(&in);
+        if (d->head > d->nnode || (d->hash_cap & (d->hash_cap - 1)) || (d->nnode && 2 * d->nnode > d->hash_cap))
+            in.bad = true;
+        else if (!(d->hash = lre_dom_get32s(&in, d->hash_cap)) && !in.bad) *err = LRE_RET_MEMORY_ERROR;
+        for (uint32_t i = 0; d->hash && i < d->hash_cap && !in.bad; i++)
+            if (d->hash[i] > d->nnode) in.bad = true;
+        if (!d->hash_cap) { free(d->hash); d->hash = NULL; }
+    }
+    if (!in.bad && !*err) {
+        d->found = (int)lre_dom_get32(&in);
+        d->found_at = lre_dom_get32(&in);
+        nw = lre_dom_get32(&in);
+        if (d->found < -1 || d->found > 1 || (d->found == 1 && d->found_at >= d->nnode)) in.bad = true;
+        if (!in.bad && nw != UINT32_MAX) {
+            if (!(d->wit = lre_dom_get32s(&in, nw)) && !in.bad) *err = LRE_RET_MEMORY_ERROR;
+            d->nwit = (int)nw;
+        }
+        nw = lre_dom_get32(&in);
+        if (!in.bad && nw != UINT32_MAX) {
+            uint32_t at, wn;
+
+            if (!(d->chk_u = lre_dom_get32s(&in, nw)) && !in.bad) *err = LRE_RET_MEMORY_ERROR;
+            d->chk_n = nw;
+            at = lre_dom_get32(&in);
+            wn = lre_dom_get32(&in);
+            if (!in.bad && at > nw) in.bad = true;
+            d->chk_at = at;
+            if (!in.bad && !*err && !(d->chk_w = lre_dom_get32s(&in, wn)) && !in.bad) *err = LRE_RET_MEMORY_ERROR;
+            d->chk_wcap = wn ? wn : 1;
+            d->chk_wn = wn;
+        }
+        d->work = (uint64_t)lre_dom_get32(&in);
+        d->work |= (uint64_t)lre_dom_get32(&in) << 32;
+    }
+    if (in.bad || *err) {
+        if (!*err) *err = -1;
+        lre_domain_free(d);
+        return NULL;
+    }
+    *p = in.p;
+    return d;
 }

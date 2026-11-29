@@ -91,10 +91,11 @@ int lre_char_class(const uint8_t *bc_buf, uint32_t *pairs, int cap);
    none) and then, as a whole value, holding at least one unit more; with `open_tail` the String is a head an
    unknown continuation follows, so every member that must hold holds on it whatever follows. It proposes: the
    caller's program decides by running on the witness. Answers 1 found, 0 where no String over the alphabet is
-   a witness, LRE_RET_YIELD to be called again, or LRE_RET_MEMORY_ERROR. Its memory is the host's malloc, not a
-   runtime's. lre_domain_add_program answers 0 for a program a regular automaton cannot read (a lookaround, a
-   backreference, a sticky search), which the caller leaves out; lre_domain_accepts runs the product over a
-   given String without searching. Units are UTF-16 code units outside the surrogate range. */
+   a witness, LRE_RET_YIELD to be called again, or LRE_RET_MEMORY_ERROR; each call does one unit of the search
+   (the alphabet's class partition, the root, or one node's expansion), counted in lre_domain_work, which is what
+   the caller charges the search by. Its memory is the host's malloc, not a runtime's. lre_domain_add_program answers 0 for a program a regular automaton cannot read (a lookaround, a
+   backreference, a sticky search), which the caller leaves out; lre_domain_check_begin and _step run the
+   product over a given String without searching, one unit a step. Units are UTF-16 code units outside the surrogate range. */
 #define LRE_DOMAIN_NO_LEAD 0xFFFFFFFFu
 typedef struct LREDomain LREDomain;
 LREDomain *lre_domain_new(uint32_t lead, bool open_tail);
@@ -105,7 +106,22 @@ int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds,
 int lre_domain_set_alphabet(LREDomain *d, const uint32_t *units, int n);
 int lre_domain_step(LREDomain *d);
 int lre_domain_witness(const LREDomain *d, const uint32_t **units);
-int lre_domain_accepts(LREDomain *d, const uint32_t *units, int n);
+/* Begins a check of the String `units` (`n`, copied) against every member, as a whole value; 0 or
+   LRE_RET_MEMORY_ERROR. Each step reads one unit (LRE_RET_YIELD) and the last answers 1 where the String is a
+   witness, 0 where not, the check then over. */
+int lre_domain_check_begin(LREDomain *d, const uint32_t *units, int n);
+int lre_domain_check_step(LREDomain *d);
+/* The domain's work so far, lifetime: configurations visited and state words written, hashed and compared. */
+uint64_t lre_domain_work(const LREDomain *d);
+/* The bytes the domain holds, for a census. */
+size_t lre_domain_bytes(const LREDomain *d);
+/* The domain's whole state, members and search, appended to `*buf` (`*len` bytes, grown with realloc): what
+   lre_domain_read reads back into a domain whose next step is the one this one would take. 0, or
+   LRE_RET_MEMORY_ERROR with `*buf` still the caller's. */
+int lre_domain_write(const LREDomain *d, uint8_t **buf, size_t *len);
+/* A domain from the bytes at `*p` (before `end`) lre_domain_write wrote, advancing `*p` past them; NULL with
+   `*err` -1 for bytes it did not write, or LRE_RET_MEMORY_ERROR. */
+LREDomain *lre_domain_read(const uint8_t **p, const uint8_t *end, int *err);
 void lre_domain_free(LREDomain *d);
 const char *lre_get_groupnames(const uint8_t *bc_buf);
 /* ---- One MATCH, suspendably. ------------------------------------------------------------------------
