@@ -158,10 +158,25 @@ pub(crate) fn compile_bytes(wasm: &[u8]) -> Vec<u8> {
     })
 }
 
-/// The instance's store: `host` as its data and as the limiter of its memory's growth.
+/// The GC heap a store holds from its creation: one of its 64 KiB pages, room for over a thousand of the 40-byte
+/// exception objects a `throw` allocates. The engine throws only to leave a refusable write whose allocation the
+/// platform refused (quickjs.c's fg_refused), so the throw runs where nothing can grow; the collector frees each
+/// caught one when the heap fills, and the heap never needs to grow there.
+const GC_HEAP_BYTES: u64 = 64 << 10;
+
+/// The instance's store: `host` as its data and as the limiter of its memory's growth, with its GC heap
+/// (GC_HEAP_BYTES) taken now, while the platform still grants it.
 fn store(engine: &Engine, host: Host) -> Store<Host> {
     let mut store = Store::new(engine, host);
     store.limiter(|h| h as &mut dyn ResourceLimiter);
+    store.gc_heap_grow(GC_HEAP_BYTES).unwrap_or_else(|e| {
+        panic!("the platform refused the engine instance's {GC_HEAP_BYTES}-byte GC heap: {e:?}")
+    });
+    assert!(
+        store.gc_heap_capacity() as u64 >= GC_HEAP_BYTES,
+        "the GC heap grew to {} bytes, under the {GC_HEAP_BYTES} asked",
+        store.gc_heap_capacity()
+    );
     store
 }
 
@@ -357,6 +372,48 @@ mod tests {
     fn a_second_instance_in_one_process_is_fatal() {
         take_the_process_instance();
         take_the_process_instance();
+    }
+
+    /// `(module (tag $t) (func (export "throw_catch") (result i32) (block $h (try_table (catch $t $h)
+    /// (throw $t))) i32.const 1))`: one exception object allocated and caught per call.
+    const THROW_CATCH: &[u8] = &[
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x60, 0x00, 0x00, 0x60,
+        0x00, 0x01, 0x7f, 0x03, 0x02, 0x01, 0x01, 0x0d, 0x03, 0x01, 0x00, 0x00, 0x07, 0x0f, 0x01,
+        0x0b, b't', b'h', b'r', b'o', b'w', b'_', b'c', b'a', b't', b'c', b'h', 0x00, 0x00, 0x0a,
+        0x12, 0x01, 0x10, 0x00, 0x02, 0x40, 0x1f, 0x40, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x0b,
+        0x0b, 0x41, 0x01, 0x0b,
+    ];
+
+    /// A throw where the platform grants nothing more is served by the GC heap the store took at its creation,
+    /// many times over, since the collector frees the caught objects; a store that took none fails the first.
+    #[test]
+    fn a_throw_at_the_floor_needs_no_growth() {
+        let engine = engine();
+        let module = Module::new(&engine, THROW_CATCH).expect("the throw module compiles");
+        let mut store = store(&engine, Host::new(|_, _| {}, |_| None, PAGE));
+        let instance =
+            Instance::new(&mut store, &module, &[]).expect("the throw module instantiates");
+        let f = instance
+            .get_typed_func::<(), i32>(&mut store, "throw_catch")
+            .expect("the throw module exports throw_catch");
+        store.data_mut().ceiling = 0;
+        for _ in 0..100_000 {
+            assert_eq!(f.call(&mut store, ()).expect("a caught throw returns"), 1);
+        }
+        assert_eq!(store.gc_heap_capacity() as u64, GC_HEAP_BYTES);
+
+        // The control: a store whose GC heap was never taken meets the same floor and the throw fails.
+        let mut bare = Store::new(&engine, Host::new(|_, _| {}, |_| None, 0));
+        bare.limiter(|h| h as &mut dyn ResourceLimiter);
+        let instance =
+            Instance::new(&mut bare, &module, &[]).expect("the throw module instantiates");
+        let f = instance
+            .get_typed_func::<(), i32>(&mut bare, "throw_catch")
+            .expect("the throw module exports throw_catch");
+        let e = f
+            .call(&mut bare, ())
+            .expect_err("a throw with no GC heap to grow fails");
+        assert!(format!("{e:?}").contains("GC heap out of memory"), "{e:?}");
     }
 
     /// An instance's store refuses growth past the zone's ceiling and grants it up to the ceiling.
