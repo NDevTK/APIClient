@@ -1413,6 +1413,8 @@ typedef struct {
     long pressure_collects; /* whole-heap cycle collections RAM pressure owed: the one before a session's first
                                sale. A sale's own collections are @HEAP's `gcScoped` */
     long pressure_slices;   /* slices an open pressure episode took from flow work */
+    long pressure_batch_asks_max;   /* …the most reclaims one batch took */
+    long pressure_batch_free_max;   /* …and the most of one batch's that banked no residency work */
     long rest_compositions; /* compositions between steps (engine_compose_at_rest) */
     long rest_compose_attempts;     /* …the attempts they took, `>= rest_compositions` */
     long rest_compose_attempts_max; /* …and the most one composition took */

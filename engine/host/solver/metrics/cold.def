@@ -422,6 +422,10 @@ METRIC(pressure_sold, "pressureSold", LIFETIME, "member", PROCESS, "solver/engin
 METRIC(pressure_collects, "pressureCollects", LIFETIME, "collection", PROCESS, "solver/engine.c", INT)
 /* …and the slices an open episode took from flow work: while live bytes stand above its target, no flow runs. */
 METRIC(pressure_slices, "pressureSlices", LIFETIME, "slice", PROCESS, "solver/engine.c", INT)
+/* …and the most reclaims one batch took, and the most of one batch's that banked no residency work, which the
+   batch's quantum bound counts in. */
+METRIC(pressure_batch_asks_max, "pressureBatchAsksMax", MAXIMUM, "reclaim", PROCESS, "solver/engine.c", INT)
+METRIC(pressure_batch_free_max, "pressureBatchFreeMax", MAXIMUM, "reclaim", PROCESS, "solver/engine.c", INT)
 /* …and the compositions between steps (the census lines and the result document, engine_compose_at_rest), the
    attempts they took (a refused attempt is funded at rest, then composed again), and the most one took. */
 METRIC(rest_compositions, "restCompositions", LIFETIME, "composition", PROCESS, "solver/engine.c", INT)

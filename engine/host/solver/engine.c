@@ -1600,6 +1600,9 @@ static uint64_t g_pressure_sold_at_collections = UINT64_MAX;
 static long g_pressure_batch, g_pressure_last;
 /* The batches RAM pressure sold a member in (engine.h's engine_gc_sale_batches). Lifetime. */
 static long long g_gc_sale_batches;
+/* The most reclaims one batch took, and the most of one batch's that banked no residency work, the unit its
+   quantum bound reads. */
+static long g_pressure_batch_asks_max, g_pressure_batch_free_max;
 static uint64_t g_pressure_batch_live;
 static uint64_t g_pressure_yield;
 
@@ -17321,7 +17324,7 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
     uint64_t line, ref, fp, live;
     /* `sold` counts members given back, a held snapshot shed or a sale; only the sales are `g_pressure_sold`, read
        off the refusal edge's own sale counter. */
-    long sold = 0, want, sales_before = g_reclaim_sales;
+    long sold = 0, unpaid = 0, want, sales_before = g_reclaim_sales;
     const int64_t residency0 = g_residency_work;
     bool at_floor = false;
     JSGCCycleStats st;
@@ -17371,9 +17374,14 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
     /* What a sale frees outright (its layout jobs, its delta) shows at once, so the batch ends there too. */
     while (sold < want && (uint64_t)c_alloc_live() > g_pressure_target &&
            g_residency_work - residency0 < ENGINE_QUANTUM_WORK) {
+        const int64_t before = g_residency_work;
+
         if (!engine_reclaim_at_rest()) { at_floor = true; break; }
         sold++;
+        if (g_residency_work == before) unpaid++;
     }
+    if (sold > g_pressure_batch_asks_max) g_pressure_batch_asks_max = sold;
+    if (unpaid > g_pressure_batch_free_max) g_pressure_batch_free_max = unpaid;
     /* What the batch's own sales grew the footprint by moves the mark and lowers no target: the holes a release
        leaves do not serve what a sale allocates, so selling for that growth grows it again, with the frontier's
        end the only exit. */
@@ -19192,6 +19200,8 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->pressure_sold      = g_pressure_sold;
     out->pressure_collects  = g_pressure_collects;
     out->pressure_slices    = g_pressure_slices;
+    out->pressure_batch_asks_max = g_pressure_batch_asks_max;
+    out->pressure_batch_free_max = g_pressure_batch_free_max;
     out->rest_compositions  = g_rest_compositions;
     out->rest_compose_attempts = g_rest_compose_attempts;
     out->rest_compose_attempts_max = g_rest_compose_attempts_max;

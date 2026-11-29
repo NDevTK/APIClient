@@ -1850,6 +1850,11 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(pressure_sold, e.pressure_sold);
     METRIC_SET(pressure_collects, e.pressure_collects);
     METRIC_SET(pressure_slices, e.pressure_slices);
+    DCHECKF(e.pressure_batch_free_max <= e.pressure_batch_asks_max,
+            "a pressure batch took %ld unpaid reclaims and the most any batch took is %ld — each unpaid one is one "
+            "of its batch's", e.pressure_batch_free_max, e.pressure_batch_asks_max);
+    METRIC_SET(pressure_batch_asks_max, e.pressure_batch_asks_max);
+    METRIC_SET(pressure_batch_free_max, e.pressure_batch_free_max);
     DCHECK(e.rest_compose_attempts >= e.rest_compositions,
            "the census counted fewer composition attempts than compositions — every composition is one attempt "
            "or more");
