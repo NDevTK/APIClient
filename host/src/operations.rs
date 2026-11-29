@@ -33,6 +33,7 @@ pub fn is_operation(op: &str) -> bool {
 }
 
 /// One operation record's transport fields, borrowed from the record.
+#[derive(Debug)]
 pub struct Operation<'a> {
     pub verb: &'a str,
     /// The document of the performing instance the operation is about.

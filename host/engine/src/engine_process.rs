@@ -108,6 +108,37 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
                 },
             ))
         }
+        Call::Join {
+            html,
+            facts,
+            arrival,
+        } => {
+            let f = |i: usize| facts[i].as_slice();
+            Event::I32(inst.qjs_join(
+                &html,
+                &InitFacts {
+                    url: f(0),
+                    doc_id: f(1),
+                    headers: f(2),
+                    top_level_url: f(3),
+                    inherited_csp: f(4),
+                    inherited_csp_report_only: f(5),
+                    inherited_csp_self_origin: f(6),
+                    inherited_coep: f(7),
+                    inherited_coep_endpoint: f(8),
+                    inherited_coep_report_only: f(9),
+                    inherited_coep_report_only_endpoint: f(10),
+                    inherited_referrer_policy: f(11),
+                    parent_navigable: f(12),
+                    opener_navigable: f(13),
+                    container_policy: f(14),
+                    ancestor_origins: f(15),
+                    frame_owner: f(16),
+                    creation_sandbox_flags: f(17),
+                },
+                &arrival,
+            ))
+        }
         Call::Load => Event::I32(inst.qjs_load()),
         Call::SetReferenced(r) => {
             inst.qjs_set_referenced(r);

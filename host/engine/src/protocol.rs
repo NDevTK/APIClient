@@ -133,6 +133,13 @@ pub enum Call {
     },
     /// qjs_host_answers_exhausted: no peer timeline will answer this instance's rendezvous `req` again.
     HostAnswersExhausted(u32),
+    /// qjs_join: a second document of this instance's agent cluster, its bytes and its INIT_FACTS facts in
+    /// qjs_init's order, and its arrival word; answered with qjs_join's return.
+    Join {
+        html: Vec<u8>,
+        facts: Vec<Vec<u8>>,
+        arrival: Vec<u8>,
+    },
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -156,7 +163,8 @@ impl Call {
             | Call::Load
             | Call::Step { .. }
             | Call::HostDecline { .. }
-            | Call::HostAnswerRemote { .. } => AnswerType::I32,
+            | Call::HostAnswerRemote { .. }
+            | Call::Join { .. } => AnswerType::I32,
             Call::Pending
             | Call::HostRequests
             | Call::HostNotices
@@ -260,6 +268,7 @@ const WORLD_GONE: u8 = 29;
 const PERFORM: u8 = 30;
 const HOST_ANSWER_REMOTE: u8 = 31;
 const HOST_ANSWERS_EXHAUSTED: u8 = 32;
+const JOIN: u8 = 33;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -578,6 +587,24 @@ impl Call {
                 w.u64(u64::from(*req));
                 w.frame()
             }
+            Call::Join {
+                html,
+                facts,
+                arrival,
+            } => {
+                assert!(
+                    facts.len() == INIT_FACTS,
+                    "qjs_join takes {INIT_FACTS} facts after the document, not {}",
+                    facts.len()
+                );
+                let mut w = Writer::new(JOIN);
+                w.bytes(html);
+                for f in facts {
+                    w.bytes(f);
+                }
+                w.bytes(arrival);
+                w.frame()
+            }
         }
     }
 
@@ -694,6 +721,17 @@ impl Call {
                 completion: r.bytes()?,
             },
             HOST_ANSWERS_EXHAUSTED => Call::HostAnswersExhausted(r.req()?),
+            JOIN => {
+                let html = r.bytes()?;
+                let facts = (0..INIT_FACTS)
+                    .map(|_| r.bytes())
+                    .collect::<Result<_, _>>()?;
+                Call::Join {
+                    html,
+                    facts,
+                    arrival: r.bytes()?,
+                }
+            }
             k => return Err(Malformed(format!("a call of kind {k:#x}"))),
         };
         r.end()?;
@@ -897,6 +935,11 @@ mod tests {
                 completion: b"N\tn1".to_vec(),
             },
             Call::HostAnswersExhausted(7),
+            Call::Join {
+                html: b"<p>".to_vec(),
+                facts: (0..INIT_FACTS).map(|i| vec![b'j'; i]).collect(),
+                arrival: b"derived,undriven,unpinned".to_vec(),
+            },
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

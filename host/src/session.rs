@@ -5,10 +5,14 @@
 //! and a `windowproxy.post` is routed as typed text to the instance holding its target, stamped with the sending
 //! instance's origin from the zone's own record.
 //!
-//! Named residual. Not covered: a document of a cluster that already runs in another instance (`qjs_join`), and
-//! the cluster's timeline for records other than posts (`world.gone` is delivered at once). Next diff: the join
-//! through the protocol and trusted.mjs's crossSend due points. Their absence shows as this file's dfail! site
-//! for a create whose cluster another instance holds.
+//! A create whose agent cluster another instance already runs joins its document to that instance (qjs_join),
+//! and a cross-agent operation (`windowproxy.*`, `object.*`) is handed to the instance holding its target and
+//! answered through that instance's notices.
+//!
+//! Named residual. Not covered: the cluster's timeline for records other than posts (`world.gone`, a join and
+//! an operation and its answers are written before the receiver's next step, at no due point). Next diff:
+//! trusted.mjs's crossSend due points for every record. Its absence shows as an operation's answer landing in
+//! the asker before a reply that arrived earlier on the cluster's line.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -83,6 +87,64 @@ enum Delivery {
     },
     /// No peer timeline will answer this instance's rendezvous `req` again (qjs_host_answers_exhausted).
     Exhausted(u32),
+    /// A second document of this instance's agent cluster (qjs_join): its bytes, its qjs_init facts in order
+    /// and its arrival word.
+    Join {
+        html: Vec<u8>,
+        facts: Vec<Vec<u8>>,
+        arrival: String,
+    },
+}
+
+/// `f`'s facts in qjs_init's order, owned.
+fn facts_owned(f: &InitFacts<'_>) -> Vec<Vec<u8>> {
+    [
+        f.url,
+        f.doc_id,
+        f.headers,
+        f.top_level_url,
+        f.inherited_csp,
+        f.inherited_csp_report_only,
+        f.inherited_csp_self_origin,
+        f.inherited_coep,
+        f.inherited_coep_endpoint,
+        f.inherited_coep_report_only,
+        f.inherited_coep_report_only_endpoint,
+        f.inherited_referrer_policy,
+        f.parent_navigable,
+        f.opener_navigable,
+        f.container_policy,
+        f.ancestor_origins,
+        f.frame_owner,
+        f.creation_sandbox_flags,
+    ]
+    .iter()
+    .map(|b| b.to_vec())
+    .collect()
+}
+
+/// facts_owned's vector read back as the facts.
+fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
+    InitFacts {
+        url: &v[0],
+        doc_id: &v[1],
+        headers: &v[2],
+        top_level_url: &v[3],
+        inherited_csp: &v[4],
+        inherited_csp_report_only: &v[5],
+        inherited_csp_self_origin: &v[6],
+        inherited_coep: &v[7],
+        inherited_coep_endpoint: &v[8],
+        inherited_coep_report_only: &v[9],
+        inherited_coep_report_only_endpoint: &v[10],
+        inherited_referrer_policy: &v[11],
+        parent_navigable: &v[12],
+        opener_navigable: &v[13],
+        container_policy: &v[14],
+        ancestor_origins: &v[15],
+        frame_owner: &v[16],
+        creation_sandbox_flags: &v[17],
+    }
 }
 
 struct Instance {
@@ -380,6 +442,16 @@ impl Session {
                     );
                 }
                 Delivery::Exhausted(req) => me.process.qjs_host_answers_exhausted(req)?,
+                Delivery::Join {
+                    html,
+                    facts,
+                    arrival,
+                } => {
+                    let r = me
+                        .process
+                        .qjs_join(&html, &facts_view(&facts), arrival.as_bytes())?;
+                    refuse_unless(r == 0, format!("qjs_join refused the document ({r})"))?;
+                }
             }
         }
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
@@ -879,23 +951,18 @@ impl Session {
                     self.reg.agent_cluster_key(&u, requests_oac(&pairs, secure)),
                 )
             };
-        if let Some(holder) = self.reg.cluster(&cluster) {
-            if holder != at {
-                apiclient_check::dfail!(&format!(
-                    "{what} loaded {url}, whose agent cluster instance {holder:?} already runs; build the join \
-                     (qjs_join through the protocol) that seats it there"
-                ));
-            }
+        let holder = self.reg.cluster(&cluster);
+        if holder == Some(at) {
+            // The server chose this origin, so it is refused rather than asserted: a cross-origin load whose
+            // response was redirected back to the creator's own cluster belongs to the navigable here, which
+            // handed the load to a peer, and that return is not built (core/frame/navigable.c names it).
             self.refuse_create(
                 &c.child,
                 &what,
-                format!(
-                    "its response {url} belongs to an agent cluster that already runs ({holder:?})"
-                ),
+                format!("its response {url} is of the creating instance's own agent cluster"),
             );
             return Ok(());
         }
-        let mut process = self.spawn();
         let block = header_block(&headers);
         let sandbox_flags = sandbox_word(sandbox);
         let coep = &c.coep;
@@ -925,6 +992,38 @@ impl Session {
             let same_site = site_of_url(&u) == creator.top_level_site;
             self.zone.document_view_pairs(&url, same_site)
         });
+        let seated = Seated {
+            record: DocumentRecord {
+                name: c.child.clone(),
+                url: url.clone(),
+                origin: origin.clone(),
+                record,
+            },
+            top_level_site: creator.top_level_site.clone(),
+            sandbox,
+        };
+        // HTML §8.1.2.2 obtain a similar-origin window agent: a cluster that already runs takes the child as a
+        // second document of its agent (A embeds B embeds A), seated under its own record, which its requests
+        // and notices are judged against.
+        if let Some(holder) = holder {
+            let to = self.index_of(holder);
+            self.reg.seat(holder, seated);
+            eprintln!(
+                "[host] @JOINED {}",
+                serde_json::json!({"instance": holder.0, "by": at.0, "document": c.child, "url": url,
+                                   "origin": serialized_origin(&origin)})
+            );
+            self.deliver(
+                self.instances[to].id,
+                Delivery::Join {
+                    html: bytes,
+                    facts: facts_owned(&facts),
+                    arrival: arrival_word(record),
+                },
+            );
+            return Ok(());
+        }
+        let mut process = self.spawn();
         let digest = self.digest.clone();
         seat_document(
             &mut process,
@@ -939,19 +1038,7 @@ impl Session {
             EngineFailure("a provisioned engine process ended while it was seated".to_owned())
         })?);
         self.reg.add_instance(id, cluster, origin.clone());
-        self.reg.seat(
-            id,
-            Seated {
-                record: DocumentRecord {
-                    name: c.child.clone(),
-                    url: url.clone(),
-                    origin: origin.clone(),
-                    record,
-                },
-                top_level_site: creator.top_level_site.clone(),
-                sandbox,
-            },
-        );
+        self.reg.seat(id, seated);
         let path_origin = self.instances[i]
             .path_origin
             .checked_add(c.clock)

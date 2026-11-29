@@ -41,7 +41,7 @@ enum {
     K_HOST_NOTICES, K_RESULT, K_RESULT_NEXT, K_TEARDOWN, K_SET_ATTACKER_SITE, K_SET_BINARY_DIGEST,
     K_RECEIVE_COOKIES, K_REQUEST, K_PROVIDE, K_DECLINE, K_EMIT_PARTIAL, K_SPILL_WRITTEN, K_SPILL_BYTES,
     K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER, K_REQUEST_PARK, K_PARK_NEXT, K_ROUTE, K_WORLD_GONE,
-    K_PERFORM, K_HOST_ANSWER_REMOTE, K_HOST_ANSWERS_EXHAUSTED,
+    K_PERFORM, K_HOST_ANSWER_REMOTE, K_HOST_ANSWERS_EXHAUSTED, K_JOIN,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP,
 };
@@ -354,6 +354,8 @@ int engine_process_main(void)
     uint8_t kind;
     size_t n;
     char *html = NULL;   /* qjs_init's document, which the instance holds until its teardown */
+    char **joined = NULL;   /* every qjs_join's document, held as long */
+    size_t n_joined = 0;
 
     CHECK(call_read(&c, &kind) && kind == K_MODULE, "the zone's first message to an engine process is not its "
                                                    "module");
@@ -481,10 +483,29 @@ int engine_process_main(void)
             break;
         }
         case K_HOST_ANSWERS_EXHAUSTED: qjs_host_answers_exhausted(take_req(&c)); answer_unit(); break;
+        case K_JOIN: {
+            char *f[INIT_FACTS], *arrival, *doc = take_bytes(&c, &n, "joined document");
+
+            CHECK(html != NULL, "the zone joined a document to an engine process it never initialised");
+            CHECKF(n <= UINT32_MAX, "the joined document is %zu bytes, longer than qjs_join's length names", n);
+            for (int i = 0; i < INIT_FACTS; i++) f[i] = take_str(&c, "joined document fact");
+            arrival = take_str(&c, "joined document's arrival");
+            /* The document leaves the call's ownership, as qjs_init's does: the agent keeps it until teardown. */
+            DCHECK(c.owned[0] == doc, "qjs_join's document is not its call's first operand");
+            c.owned[0] = NULL;
+            joined = realloc(joined, (n_joined + 1) * sizeof *joined);
+            CHECK(joined != NULL, "the engine process ran out of memory holding a joined document");
+            joined[n_joined++] = doc;
+            answer_i32(qjs_join(doc, (unsigned)n, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9],
+                                f[10], f[11], f[12], f[13], f[14], f[15], f[16], f[17], arrival));
+            break;
+        }
         case K_TEARDOWN:
             call_end(&c);
             qjs_teardown();
             free(html);
+            for (size_t i = 0; i < n_joined; i++) free(joined[i]);
+            free(joined);
             answer_unit();
             return 0;
         default:
@@ -494,6 +515,8 @@ int engine_process_main(void)
         call_end(&c);
     }
     free(html);
+    for (size_t i = 0; i < n_joined; i++) free(joined[i]);
+    free(joined);
     return 0;
 }
 #endif

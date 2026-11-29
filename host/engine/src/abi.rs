@@ -22,6 +22,10 @@ pub const EXPORTS: &[(&str, &str)] = &[
         "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
     ),
     ("qjs_load", "i32()"),
+    (
+        "qjs_join",
+        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
+    ),
     ("qjs_set_referenced", "(i32)"),
     ("qjs_set_arrival", "(i64)"),
     ("qjs_receive_cookies", "(i64)"),
@@ -207,6 +211,42 @@ impl EngineInstance {
         args.extend_from_slice(&strings);
         let mut r = [Val::I32(0)];
         self.call("qjs_init", &args, &mut r);
+        self.release_args(&strings);
+        i32_of(&r[0])
+    }
+
+    /// qjs_join: a second document of this instance's agent cluster, retained as qjs_init's is, with its
+    /// arrival word.
+    pub fn qjs_join(&mut self, html: &[u8], f: &InitFacts<'_>, arrival: &[u8]) -> i32 {
+        let len = u32::try_from(html.len())
+            .expect("the document is longer than qjs_join's length parameter names");
+        let doc = Val::I64(to_guest_i64(self.place(html)));
+        let operands = [
+            f.url,
+            f.doc_id,
+            f.headers,
+            f.top_level_url,
+            f.inherited_csp,
+            f.inherited_csp_report_only,
+            f.inherited_csp_self_origin,
+            f.inherited_coep,
+            f.inherited_coep_endpoint,
+            f.inherited_coep_report_only,
+            f.inherited_coep_report_only_endpoint,
+            f.inherited_referrer_policy,
+            f.parent_navigable,
+            f.opener_navigable,
+            f.container_policy,
+            f.ancestor_origins,
+            f.frame_owner,
+            f.creation_sandbox_flags,
+        ];
+        let mut strings: Vec<Val> = operands.iter().map(|s| self.str_arg(s)).collect();
+        strings.push(self.str_arg(arrival));
+        let mut args = vec![doc, Val::I32(len as i32)];
+        args.extend_from_slice(&strings);
+        let mut r = [Val::I32(0)];
+        self.call("qjs_join", &args, &mut r);
         self.release_args(&strings);
         i32_of(&r[0])
     }

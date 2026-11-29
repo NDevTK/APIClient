@@ -335,6 +335,40 @@ impl EngineProcess {
         })
     }
 
+    /// qjs_join: a second document of this instance's agent cluster, with its arrival word.
+    pub fn qjs_join(
+        &mut self,
+        html: &[u8],
+        f: &InitFacts<'_>,
+        arrival: &[u8],
+    ) -> Result<i32, EngineFailure> {
+        let facts = [
+            f.url,
+            f.doc_id,
+            f.headers,
+            f.top_level_url,
+            f.inherited_csp,
+            f.inherited_csp_report_only,
+            f.inherited_csp_self_origin,
+            f.inherited_coep,
+            f.inherited_coep_endpoint,
+            f.inherited_coep_report_only,
+            f.inherited_coep_report_only_endpoint,
+            f.inherited_referrer_policy,
+            f.parent_navigable,
+            f.opener_navigable,
+            f.container_policy,
+            f.ancestor_origins,
+            f.frame_owner,
+            f.creation_sandbox_flags,
+        ];
+        self.i32_call(Call::Join {
+            html: html.to_vec(),
+            facts: facts.iter().map(|b| b.to_vec()).collect(),
+            arrival: arrival.to_vec(),
+        })
+    }
+
     pub fn qjs_load(&mut self) -> Result<i32, EngineFailure> {
         self.i32_call(Call::Load)
     }
