@@ -376,11 +376,14 @@ double flex_position_static_share(lxb_dom_element_t *container, lxb_dom_element_
         }
         return flex_margin_is_low(a.main_start) ? share : 1.0 - share;
     }
-    /* css-align-3 §4.2: "The fallback alignment for first baseline is safe self-start (for self-alignment)",
-       and for last baseline "safe self-end"; a sole item shares no baseline. */
+    /* A sole item shares no baseline. css-align-3 §4.2 gives first baseline the fallback "safe self-start (for
+       self-alignment)" and last baseline "safe self-end"; Chrome for Testing 155.0.8059.84 aligns the static
+       position at `flex-start` and `flex-end` instead (an `ltr` child of an `rtl` column container sits at its
+       right and left content edges, as WPT css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-004.html
+       asserts), so this follows Chrome. */
     align = flex_cross_size_resolved_align(container, child);
     if (align.value == CSS_KEYWORD_BASELINE)
-        align.value = align.baseline == CSS_KEYWORD_LAST ? CSS_KEYWORD_SELF_END : CSS_KEYWORD_SELF_START;
+        align.value = align.baseline == CSS_KEYWORD_LAST ? CSS_KEYWORD_FLEX_END : CSS_KEYWORD_FLEX_START;
     share = fp_cross_share(child, align, a);
     return flex_margin_is_low(a.cross_start) ? share : 1.0 - share;
 }

@@ -25615,6 +25615,8 @@ TF_UNIT void probes_absstatic(const char *js, Probe *tab, int *n) {
         { "s16", "50x20@0_80", "css-flexbox-1 §4.1: `column-reverse` does not start at the bottom content edge" },
         { "s17", "400x5@-50_0", "css-position-3 §3.5.1: `safe` was not ignored for an overflowing centred box" },
         { "s18", "50x20@125_40", "css-position-3 §3.5.3: a centred position is not measured from a padded positioned ancestor" },
+        { "s19", "50x20@250_0", "css-align-3 §4.2: `baseline` in an `rtl` column did not take Chrome's flex-start, not self-start" },
+        { "s20", "50x20@0_0", "css-align-3 §4.2: `last baseline` in an `rtl` column did not take Chrome's flex-end" },
         { "t1", "50x20@125_40", "css-grid-1 §9.2: `justify-items`/`align-items: center` do not centre the static position" },
         { "t2", "50x20@250_40", "css-grid-1 §9.2: `justify-self: end` with `align-self: center` is not right and centred" },
         { "t3", "50x20@0_0", "css-grid-1 §9.2: the area was not the content edges whatever `justify-content` moves" },
@@ -25624,6 +25626,8 @@ TF_UNIT void probes_absstatic(const char *js, Probe *tab, int *n) {
         { "t7", "50x20@0_0", "css-position-3 §3.5.1: `stretch` does not take its start fallback in a grid" },
         { "t8", "50x20@125_0", "css-position-3 §3.5.3: a grid that is not the containing block did not ignore `grid-column`" },
         { "t9", "50x20@250_0", "css-grid-1 §9.2: an `rtl` grid's start is not its right content edge" },
+        { "t10", "50x20@250_0", "css-align-3 §4.2: `justify-self: baseline` in an `rtl` grid did not take Chrome's start" },
+        { "t11", "50x20@0_0", "css-align-3 §4.2: `justify-self: last baseline` in an `rtl` grid did not take Chrome's end" },
     };
     const char *as_why = NULL; int as_tt = !!strstr(js, "\"/api/absstatic\"");
     unsigned i;

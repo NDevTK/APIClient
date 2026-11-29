@@ -115,9 +115,11 @@ double grid_item_static_share(lxb_dom_element_t *container, lxb_dom_element_t *c
     CssAlign a = gia_self(container, child, vertical);
     bool ltr = vertical || css_computed_keyword_is(container, "direction", CSS_KEYWORD_LTR);
 
-    /* css-align-3 §4.2: "The fallback alignment for first baseline is safe self-start (for self-alignment)",
-       and for last baseline "safe self-end"; the sole item of a grid area shares no baseline. */
+    /* The sole item of a grid area shares no baseline. css-align-3 §4.2 gives first baseline the fallback "safe
+       self-start (for self-alignment)" and last baseline "safe self-end"; Chrome for Testing 155.0.8059.84
+       aligns the static position at the container's `start` and `end` instead (an `ltr` child of an `rtl` grid
+       sits at its right and left content edges), so this follows Chrome. */
     if (a.value == CSS_KEYWORD_BASELINE)
-        a.value = a.baseline == CSS_KEYWORD_LAST ? CSS_KEYWORD_SELF_END : CSS_KEYWORD_SELF_START;
+        a.value = a.baseline == CSS_KEYWORD_LAST ? CSS_KEYWORD_END : CSS_KEYWORD_START;
     return gia_share(container, child, a, vertical, ltr);
 }
