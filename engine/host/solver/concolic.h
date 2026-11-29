@@ -566,16 +566,22 @@ int         concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
    search_learn_lead). NULL src and payload clear it. */
 void        concolic_set_candidate(const char *src, const char *root, const char *payload, const char *head,
                                    int lead);
-/* The value a URL-carried base source of `root` begins with, so that every substring facet the running flow
-   filed on it holds (concolic_search_facet, concolic_match_facet): each occurring token at the lowest index its
-   set admits, then each tuple the path holds its list to carry (concolic_tuple_facet) as `name=value&`, its
-   value meeting the facets filed on what get(name) answered, the payload to follow. Without the component's prefix; owned. NULL where the base is not URL-carried, nothing is filed,
-   or the facets admit no such head. A candidate, decided by re-execution and the fire.
+/* The value a URL-carried base source of `root` begins with, so that every facet the running flow filed on its
+   read holds whatever follows (concolic_search_facet, concolic_match_facet): the string domain's shortest head,
+   then each tuple the path holds its list to carry (concolic_tuple_facet) as `name=value&`, its value meeting
+   the facets filed on what get(name) answered, the payload to follow. Without the component's prefix; owned.
+   NULL where the base is not URL-carried, nothing is filed, or the facets admit no such head. A candidate,
+   decided by re-execution and the fire.
    Named residual: not covered — facets on a derivation of the base (`location.search.slice(1).indexOf(t)`)
    and a token or a tuple the payload must also keep out; next diff — map a derivation's facets back through its slice
    offset, and refuse a payload carrying an excluded token; absence shows as a parked search with
    `substituted` > 0 and `sinkStrings` 0 behind such a gate. */
 char       *concolic_url_head(const char *root);
+/* The whole value a URL-carried base source of `root` holds so that every facet the running flow filed on its
+   read holds, a program facet among them: the string domain's witness with each held tuple, without the
+   component's prefix; owned. NULL where no program facet is filed on the read, or the facets admit no value
+   over the units the component carries unchanged. A proposal, decided by re-execution. */
+char       *concolic_url_value(const char *root);
 /* The running flow's path holds the list `list` (an unknown URLSearchParams list, as §6.2's get(name) and
    has(name) ask it through the name chain) to carry a tuple named `name` (URL §5.2-serialized) or not to:
    filed on the base address row its bytes come from, where a keyed row would be (concolic_new_urlencoded_value),
@@ -587,8 +593,8 @@ void        concolic_tuple_facet(JSValueConst list, const char *name, int holds,
    on its arm `arm`: narrows the result's set on this path and files what the set proves about the receiver. */
 void        concolic_search_facet(JSValueConst cond, int arm);
 /* The branch over the truthiness of a RegExp match's result (`cond`, or its negation), on its arm `arm`: files
-   the literal the program fixes on the subject, which occurs (at index 0 for an anchored program) on the true
-   arm, and does not occur on the false arm of a program that is the literal alone. */
+   the compiled program on the subject as matching it on the true arm and as not matching it on the false arm
+   (none for a match begun at a lastIndex the page set), the string domain's members (concolic_url_head). */
 void        concolic_match_facet(JSValueConst cond, int arm);
 /* The running flow's further deliveries (flow.h's `cand_dsrc`/`cand_dval`), installed after its candidate at
    every switch-in: each a cross-document message's data or origin source whose read answers the value its JSON

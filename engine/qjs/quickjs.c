@@ -85161,9 +85161,12 @@ static int js_concolic_call_prefix_step(JSContext *ctx, JSConcolicCall *s)
     return 0;
 }
 
-static int js_regexp_match_state(JSContext *ctx, JSValueConst r, JSValueConst subject, const uint8_t *bc);
-/* The literal a match of argument 0's program fixes on the unknown receiver, stated on the call's unknown result
-   where the callee declares match_of_arg0 (js_regexp_match_state). 0, or -1 on an allocation refused. */
+static int js_regexp_match_state(JSContext *ctx, JSValueConst r, JSValueConst subject, JSValueConst rx,
+                                 int from_index);
+/* Argument 0's program over the unknown receiver, stated on the call's unknown result where the callee declares
+   match_of_arg0 (js_regexp_match_state): §22.1.3.13 String.prototype.match searches from index 0, a global
+   program's lastIndex set to 0 first (§22.2.6.8 RegExp.prototype [ %Symbol.match% ] ( string ) step 7). 0, or
+   -1 where it is no RegExp. */
 static int js_concolic_call_match_state(JSContext *ctx, JSConcolicCall *s)
 {
     JSObject *fp = JS_VALUE_GET_TAG(s->cb[1]) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(s->cb[1]) : NULL;
@@ -85173,8 +85176,7 @@ static int js_concolic_call_match_state(JSContext *ctx, JSConcolicCall *s)
         s->hdr.argc < 1 || !g_concolic.is(s->hdr.this_val) || g_concolic.is(s->hdr.argv[0]) ||
         !js_concolic_call_regexp_builtin(ctx, s->hdr.argv[0]))
         return 0;
-    return js_regexp_match_state(ctx, s->result, s->hdr.this_val,
-                                 str8(JS_VALUE_GET_OBJ(s->hdr.argv[0])->u.regexp.bytecode));
+    return js_regexp_match_state(ctx, s->result, s->hdr.this_val, s->hdr.argv[0], 0);
 }
 
 static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)

@@ -477,7 +477,9 @@ static char *witness_payload(const Witness *w, const char **src) {
 
 /* The value a marked sighting's verification delivers at its attacker root, behind the URL head the queuing
    flow's facets compose (concolic_url_head, an @S candidate's head), so it is a member of the root's domain as
-   far as its facets state it. Letters only, so every percent-encode set leaves it as it is.
+   far as its facets state it. Letters only, so every percent-encode set leaves it as it is. Where a program
+   facet is filed on the root's read, the delivery is instead the whole value the string domain proposes
+   (concolic_url_value), since a program may fix the value's end.
    Named residual. Not covered: an equality, a length bound or an exclusion over the root, which no head states
    (concolic_url_head's own residual covers a facet on a derivation of the base). Next diff builds: those facets
    composed into the delivery beside the substring ones. Absence shows as: a marked record whose witness stays
@@ -558,20 +560,24 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
     if (payload) {
         w->vcanon = reclaim_strdup(w->canon);
     } else if (m->vroot && witness_marked_delivery(m, &d)) {
-        const char **f = reclaim_calloc((size_t)(4 + 3 * d.n), sizeof *f);
+        const char **f = reclaim_calloc((size_t)(4 + 3 * d.n), sizeof *f), *whole;
 
         CHECK(f, "endpoint: OOM spelling a verification's key");
         DCHECK(m->vpiece != WIT_VPIECE_PATH && (m->vpiece == WIT_VPIECE_HEADER) == (m->vheader != NULL),
                "a marked piece was queued without saying which piece the run must observe rooted");
         src = d.own;
-        payload = reclaim_strdup(WIT_VERIFY_MARKER);
+        whole = payload = concolic_url_value(d.own);
+        if (!payload) {
+            payload = reclaim_strdup(WIT_VERIFY_MARKER);
+            head = concolic_url_head(d.own);
+        }
         CHECK(payload, "endpoint: OOM spelling a verification value");
         w->vpiece = m->vpiece;
         w->vheader = m->vheader ? reclaim_strdup(m->vheader) : NULL;
         w->vroot = reclaim_strdup(d.own);
         CHECK((!m->vheader || w->vheader) && w->vroot, "endpoint: OOM naming a verification's piece");
-        head = concolic_url_head(d.own);
-        f[0] = piece_tag[m->vpiece]; f[1] = m->vheader ? m->vheader : ""; f[2] = d.own; f[3] = head ? head : "";
+        f[0] = piece_tag[m->vpiece]; f[1] = m->vheader ? m->vheader : ""; f[2] = d.own;
+        f[3] = head ? head : whole ? whole : "";
         for (int i = 0; i < d.n; i++) {
             f[4 + 3 * i] = d.g[i].src; f[5 + 3 * i] = d.g[i].val; f[6 + 3 * i] = d.g[i].head ? d.g[i].head : "";
         }

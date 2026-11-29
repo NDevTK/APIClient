@@ -4295,45 +4295,6 @@ int lre_get_flags(const uint8_t *bc_buf)
     return get_u16(bc_buf + RE_HEADER_FLAGS);
 }
 
-/* A match begins with the run's characters wherever the run reads them: lre_compile_begin's search prefix and
-   the capture saves consume nothing, `line_start` (the non-multiline `^`, ECMAScript §22.2.2.4 Runtime
-   Semantics: CompileAssertion) holds only at index 0, and each `char` or `char32` reads exactly its character
-   (the case-folding `_i` forms and every other opcode end the run). Half a surrogate pair ends it too, since a
-   code point is what the run answers. */
-int lre_match_literal(const uint8_t *bc_buf, uint32_t *cps, int cap, int *at_start, int *whole)
-{
-    const uint8_t *bc = bc_buf + RE_HEADER_LEN;
-    int len = (int)get_u32(bc_buf + RE_HEADER_BYTECODE_LEN), flags = lre_get_flags(bc_buf), n = 0, pos = 0;
-    const int pre = REOP_SZ(REOP_split_goto_first) + REOP_SZ(REOP_any) + REOP_SZ(REOP_goto);
-    uint32_t top = (flags & (LRE_FLAG_UNICODE | LRE_FLAG_UNICODE_SETS)) ? 0x10FFFF : 0xFFFF, c;
-
-    *at_start = 0;
-    *whole = 0;
-    if (!(flags & LRE_FLAG_STICKY)) {
-        if (len < pre || bc[0] != REOP_split_goto_first || bc[REOP_SZ(REOP_split_goto_first)] != REOP_any ||
-            bc[REOP_SZ(REOP_split_goto_first) + REOP_SZ(REOP_any)] != REOP_goto)
-            return 0;
-        pos = pre;
-    }
-    for (; pos < len; pos += re_ins_len(bc, pos)) {
-        int op = bc[pos];
-
-        if (op == REOP_save_start || op == REOP_save_end) continue;
-        if (op == REOP_match) {
-            *whole = n > 0 && !*at_start && !(flags & (LRE_FLAG_GLOBAL | LRE_FLAG_STICKY));
-            break;
-        }
-        if (op == REOP_line_start && n == 0 && !*at_start) { *at_start = 1; continue; }
-        if (op != REOP_char && op != REOP_char32) break;
-        c = op == REOP_char ? get_u16(bc + pos + 1) : get_u32(bc + pos + 1);
-        if (c > top || is_surrogate(c)) break;   /* re_emit_range's empty class is a char32 past `top` */
-        if (n < cap) cps[n] = c;
-        n++;
-    }
-    if (n == 0) *at_start = 0;
-    return n;
-}
-
 /* Whether the program matches exactly one character, drawn from a fixed set, at every position where one of the
    set stands and nowhere else: the unanchored search prefix lre_compile_begin emits for a pattern that is not
    sticky, capture saves, one character opcode, the match. Answers the set's size in pairs, writing the first
@@ -4421,3 +4382,5 @@ const char *lre_get_groupnames(const uint8_t *bc_buf)
    the machine the answer parks a flow, and on a host's own time there is no flow for it to be about — which
    solver/engine.c's preempt_hook now aborts on, naming the entry. Dead code that LOOKS load-bearing is worse
    than none, which is the same sentence the JS_RegExpDelete note carries. */
+
+#include "libregexp-domain.inc.h"

@@ -2,6 +2,7 @@
    the qjs fork carries no value-type delta. */
 #include "solver/concolic.h"
 #include "quickjs-step.h"
+#include "libregexp.h"        /* the string domain a delivery is composed from (domain_of) */
 #include "solver/absent.h"
 #include "solver/flow.h"
 #include "solver/pending.h"   /* the session's context, which a JSON row's quoting runs in (json_row_compose) */
@@ -254,12 +255,15 @@ typedef struct {
        call result and copied onto a comparison of it with a Number (search_carry). Owned. */
     char *search_recv, *search_tok;
     uint8_t search_last;
-    /* The match a RegExp program's result answers (concolic_match_literal_hook): `match_recv` is the subject's
-       identity, `match_lit` the literal every match holds, at index 0 where `match_at_start`, and absent from a
-       subject the program does not match where `match_whole`. Written on the result and carried through a
-       negation. Owned. */
-    char *match_recv, *match_lit;
-    uint8_t match_at_start, match_whole;
+    /* The match a RegExp program's result answers (concolic_match_program_hook): `match_recv` is the subject's
+       identity and `match_prog` the compiled program (`match_prog_len` bytes), which matches the subject from
+       some index where the result is truthy, and from no index where it is falsy unless `match_from_index`
+       (the match began at a lastIndex the page set). Written on the result and carried through a negation.
+       Owned. */
+    char *match_recv;
+    uint8_t *match_prog;
+    uint32_t match_prog_len;
+    uint8_t match_from_index;
     /* A derivation whose operands are kept (concolic_new_derived_kept): `kept_op` its operation and `kept` its
        `kept_n` operands, all owned, `kept_op` NULL on every other value. */
     char *kept_op;
@@ -335,13 +339,13 @@ static uint32_t c_kept_n(const void *r) { return (uint32_t)((const Concolic *)r)
 static void shape_mid_release(JSRuntime *rt, void *mid) { (void)rt; free(mid); }
 static void *shape_mid_rebuild(const void *r);
 static const JSRecordCache SHAPE_MID_CACHE = { shape_mid_release, shape_mid_rebuild };
+static uint32_t c_match_prog_len(const void *r) { return ((const Concolic *)r)->match_prog_len; }
 #define C_CSTR(f) { offsetof(Concolic, f), JS_REC_CSTR, 0, NULL, NULL }
 static const JSRecordField CONCOLIC_FIELDS[] = {
     C_CSTR(shape), C_CSTR(src), C_CSTR(root), C_CSTR(ident), C_CSTR(br_key), C_CSTR(cmp_tok), C_CSTR(cmp_subj),
     C_CSTR(cmp_subj_ident), C_CSTR(typeof_of), C_CSTR(cmp_typeof_of), C_CSTR(rel_tok), C_CSTR(rel_subj),
     C_CSTR(member), C_CSTR(facet_src), C_CSTR(sp_meth), C_CSTR(sp_subj), C_CSTR(key_atom), C_CSTR(str_of),
-    C_CSTR(str_of_shape), C_CSTR(search_recv), C_CSTR(search_tok), C_CSTR(match_recv), C_CSTR(match_lit),
-    C_CSTR(kept_op),
+    C_CSTR(str_of_shape), C_CSTR(search_recv), C_CSTR(search_tok), C_CSTR(match_recv), C_CSTR(kept_op),
     { offsetof(Concolic, sp_args), JS_REC_CSTR_ARRAY, 0, c_sp_nargs, NULL },
     { offsetof(Concolic, conj), JS_REC_CSTR_ARRAY, 0, c_conj_n, NULL },
     { offsetof(Concolic, aff), JS_REC_RECORD, 0, NULL, &AFF_LAYOUT },
@@ -354,6 +358,7 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     { offsetof(Concolic, split_pos), JS_REC_POD_ARRAY, sizeof(uint32_t), c_split_bounds, NULL },
     { offsetof(Concolic, kept), JS_REC_VALUE_ARRAY, 0, c_kept_n, NULL },
     { offsetof(Concolic, shape_mid), JS_REC_CACHE, 0, NULL, NULL, NULL, &SHAPE_MID_CACHE },
+    { offsetof(Concolic, match_prog), JS_REC_POD_ARRAY, 1, c_match_prog_len, NULL },
 };
 #undef C_CSTR
 static const uint16_t CONCOLIC_VALS[] = { offsetof(Concolic, example), offsetof(Concolic, proto) };
@@ -1119,6 +1124,10 @@ typedef struct { BoundSide lo, hi; } Bound;
    own facets are the value's domain; NULL for a substring facet and for a tuple no get read. */
 typedef struct { double lo, hi; double *ex; int nex; } SearchRange;
 typedef struct { char *tok; signed char holds, last; double lo, hi; char *vid; } SubFacet;
+/* rx: the compiled RegExp programs a branch over a match of the receiver decided, keyed with `sub` by the
+   receiver's identity: `prog` (`len` bytes, header included) matches the receiver from some index (holds 1)
+   or from none (holds 0). The string domain composes a value from them (domain_compose). */
+typedef struct { uint8_t *prog; uint32_t len; signed char holds; } RxFacet;
 typedef struct { char *key; char *val; signed char valkind; signed char val_assumed; char **excl; int nexcl;
                  Bound *bnd;
                  ConcolicPred *pred; int npred; ConcolicLooseEq *leq; int nleq;
@@ -1126,7 +1135,7 @@ typedef struct { char *key; char *val; signed char valkind; signed char val_assu
                  signed char truth; signed char truth_seen; signed char ex_contra;
                  char *adec; int adec_arm; signed char adec_what; signed char adec_neg; char *tostr;
                  unsigned short types_out, lang_in, lang_out;
-                 SearchRange *srange; SubFacet *sub; int nsub; } Cons;
+                 SearchRange *srange; SubFacet *sub; int nsub; RxFacet *rx; int nrx; } Cons;
 
 static void bound_side_free(BoundSide *s) { free(s->txt); s->txt = NULL; s->present = 0; }
 /* The one copy of one side, used by the fork's copy-up; a field added to BoundSide must be copied here or a
@@ -1165,6 +1174,8 @@ static void cons_entry_free(Cons *e) {
     if (e->srange) { free(e->srange->ex); free(e->srange); }
     for (i = 0; i < e->nsub; i++) { free(e->sub[i].tok); free(e->sub[i].vid); }
     free(e->sub);
+    for (i = 0; i < e->nrx; i++) free(e->rx[i].prog);
+    free(e->rx);
 }
 /* …and one measurement: the freeze's byte census reads exactly the fields the free above disposes of. */
 static long cons_entry_bytes(const Cons *e) {
@@ -1197,6 +1208,8 @@ static long cons_entry_bytes(const Cons *e) {
     n += (long)e->nsub * (long)sizeof(SubFacet);
     for (i = 0; i < e->nsub; i++)
         n += (long)strlen(e->sub[i].tok) + 1 + (e->sub[i].vid ? (long)strlen(e->sub[i].vid) + 1 : 0);
+    n += (long)e->nrx * (long)sizeof(RxFacet);
+    for (i = 0; i < e->nrx; i++) n += (long)e->rx[i].len;
     return n;
 }
 
@@ -1597,6 +1610,19 @@ static Cons *cons_entry(const char *key) {
                   "concolic: OOM copying an inherited substring facet");
         }
         g_pins[g_pins_n].nsub = below->nsub;
+    }
+    g_pins[g_pins_n].rx = NULL;
+    g_pins[g_pins_n].nrx = 0;
+    if (below && below->nrx) {
+        g_pins[g_pins_n].rx = reclaim_malloc((size_t)below->nrx * sizeof(RxFacet));
+        CHECK(g_pins[g_pins_n].rx, "concolic: OOM copying an inherited program facet set");
+        for (int k = 0; k < below->nrx; k++) {
+            g_pins[g_pins_n].rx[k] = below->rx[k];
+            g_pins[g_pins_n].rx[k].prog = reclaim_malloc(below->rx[k].len);
+            CHECK(g_pins[g_pins_n].rx[k].prog, "concolic: OOM copying an inherited program facet");
+            memcpy(g_pins[g_pins_n].rx[k].prog, below->rx[k].prog, below->rx[k].len);
+        }
+        g_pins[g_pins_n].nrx = below->nrx;
     }
     g_pins_n++;
     if (g_pins[g_pins_n - 1].val || g_pins[g_pins_n - 1].adec) cons_head_wit_insert(g_pins_n - 1);
@@ -2397,6 +2423,10 @@ static void pin_cons(PinBytes *o, const Cons *e) {
         pin_str(o, e->sub[i].tok); PIN_PUT(o, e->sub[i].holds); PIN_PUT(o, e->sub[i].last);
         PIN_PUT(o, e->sub[i].lo); PIN_PUT(o, e->sub[i].hi); pin_str(o, e->sub[i].vid);
     }
+    PIN_PUT(o, e->nrx);
+    for (int i = 0; i < e->nrx; i++) {
+        PIN_PUT(o, e->rx[i].len); pin_put(o, e->rx[i].prog, e->rx[i].len); PIN_PUT(o, e->rx[i].holds);
+    }
 }
 static void pin_entries(PinBytes *o, const Cons *e, int n, const int *hash, int hash_cap) {
     PIN_PUT(o, n);
@@ -2495,6 +2525,14 @@ static void pin_gcons(PinIn *in, Cons *e) {
         if (!(e->sub[i].tok = pin_gstr(in))) in->bad = 1;
         PIN_GET(in, e->sub[i].holds); PIN_GET(in, e->sub[i].last);
         PIN_GET(in, e->sub[i].lo); PIN_GET(in, e->sub[i].hi); e->sub[i].vid = pin_gstr(in);
+    }
+    e->nrx = pin_count(in, 5); e->rx = pin_zalloc(in, (size_t)e->nrx * sizeof *e->rx);
+    for (int i = 0; i < e->nrx && !in->bad; i++) {
+        PIN_GET(in, e->rx[i].len);
+        if (!e->rx[i].len || (size_t)(in->end - in->p) < e->rx[i].len) { in->bad = 1; break; }
+        e->rx[i].prog = pin_zalloc(in, e->rx[i].len);
+        pin_get(in, e->rx[i].prog, e->rx[i].len);
+        PIN_GET(in, e->rx[i].holds);
     }
 }
 /* Entries and their index, as pin_entries wrote them. The index must be a power of two with a free slot and name
@@ -2856,34 +2894,70 @@ void concolic_search_facet(JSValueConst cond, int arm)
     else if (r->hi <= -1) sub_file(c->search_recv, c->search_tok, 0, c->search_last, -1, -1);
 }
 
+/* File the program `prog` (`len` bytes) on `recv` as matching it (holds 1) or not (holds 0). One program
+   decided twice on one path is one question, which decide_key answers alike, so a repeat must agree. */
+static void rx_file(const char *recv, const uint8_t *prog, uint32_t len, int holds)
+{
+    char *key = DOMAIN_KEY("substr", recv);
+    Cons *c = cons_entry(key);
+    RxFacet *a;
+
+    free(key);
+    for (int i = 0; i < c->nrx; i++)
+        if (c->rx[i].len == len && !memcmp(c->rx[i].prog, prog, len)) {
+            DCHECK(c->rx[i].holds == holds, "one program was decided to match a receiver and not to on one path");
+            return;
+        }
+    a = realloc(c->rx, (size_t)(c->nrx + 1) * sizeof *a);
+    CHECK(a, "concolic: OOM recording a program facet");
+    c->rx = a;
+    a[c->nrx].prog = reclaim_malloc(len);
+    CHECK(a[c->nrx].prog, "concolic: OOM recording a program facet's program");
+    memcpy(a[c->nrx].prog, prog, len);
+    a[c->nrx].len = len;
+    a[c->nrx].holds = (signed char)holds;
+    c->nrx++;
+}
+
+/* The program facets this flow filed on the receiver `recv` (rx_file), borrowed; `*n` 0 with NULL where none. */
+static const RxFacet *rx_read(const char *recv, int *n)
+{
+    char *key = DOMAIN_KEY("substr", recv);
+    const Cons *c = cons_lookup(key);
+
+    free(key);
+    *n = c ? c->nrx : 0;
+    return *n ? c->rx : NULL;
+}
+
 void concolic_match_facet(JSValueConst cond, int arm)
 {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;
 
     if (!c || !c->match_recv) return;
     DCHECK(arm == 0 || arm == 1, "a match's facet was filed for an arm that is neither taken nor not-taken");
-    if (arm) sub_file(c->match_recv, c->match_lit, 1, 0, 0, c->match_at_start ? 0 : INFINITY);
-    else if (c->match_whole) sub_file(c->match_recv, c->match_lit, 0, 0, -1, -1);
+    if (arm || !c->match_from_index) rx_file(c->match_recv, c->match_prog, c->match_prog_len, arm);
 }
 
-/* JSConcolicHooks.match_literal (quickjs.h states the contract): the match facts on `r`, filed by a branch over
-   it (concolic_match_facet). A subject with no identity has no row to file under. */
-static void concolic_match_literal_hook(JSContext *ctx, JSValueConst r, JSValueConst subject, const char *lit,
-                                        int at_start, int whole)
+/* JSConcolicHooks.match_program (quickjs.h states the contract): the program on `r`, filed by a branch over it
+   (concolic_match_facet). A subject with no identity has no row to file under. */
+static void concolic_match_program_hook(JSContext *ctx, JSValueConst r, JSValueConst subject, const uint8_t *bc,
+                                        size_t len, int from_index)
 {
     Concolic *c = JS_GetOpaque(r, g_concolic_class);
 
     (void)ctx;
-    DCHECK(c != NULL && concolic_is(subject) && lit && *lit,
-           "a match's literal was stated on a value that is not an unknown, over a subject that is not one, or "
-           "with no literal");
-    DCHECK(c->match_recv == NULL, "a match result was given the literal of a second program");
+    DCHECK(c != NULL && concolic_is(subject) && bc && len > 0 && len <= UINT32_MAX,
+           "a match's program was stated on a value that is not an unknown, over a subject that is not one, or "
+           "with no program");
+    DCHECK(c->match_recv == NULL, "a match result was given a second program");
     c->match_recv = domain_subject(subject);
     if (!c->match_recv) return;
-    c->match_lit = reclaim_strdup(lit);
-    CHECK(c->match_lit, "concolic: OOM recording a match's literal");
-    c->match_at_start = (uint8_t)!!at_start;
-    c->match_whole = (uint8_t)!!whole;
+    c->match_prog = reclaim_malloc(len);
+    CHECK(c->match_prog, "concolic: OOM recording a match's program");
+    memcpy(c->match_prog, bc, len);
+    c->match_prog_len = (uint32_t)len;
+    c->match_from_index = (uint8_t)!!from_index;
 }
 
 /* The whose-mask of an operand: the one in-file read, spelled once because every derivation that threads a root
@@ -4574,16 +4648,6 @@ char *concolic_candidate_poc(const char *root, const char *payload, const char *
     return head_join(head, row, bytes);
 }
 
-/* The first (or `last`) index of `tok` in `s`, or -1. */
-static long occurrence(const char *s, const char *tok, int last)
-{
-    const char *p = strstr(s, tok), *q;
-
-    if (!p) return -1;
-    if (last) while ((q = strstr(p + 1, tok)) != NULL) p = q;
-    return (long)(p - s);
-}
-
 static const SubFacet *tuple_read(const char *base, int *n);
 /* Whether a candidate over `root` delivers the tuple `name` of the base row `base` itself: `root`'s own keyed
    row, or a keyed row of the base the running flow's path pinned. */
@@ -4614,44 +4678,107 @@ static void head_reserve(HeadBuf *h, size_t n)
     CHECK(h->b, "concolic: OOM composing a URL component");
 }
 
-/* Each occurring token of `fs` at the lowest index its set admits, in order of that index, after what `h`
-   holds; a token that must begin the value shares its first byte with `pre`, the prefix `h` begins with (0 for
-   none). Answers 0 where a token's set admits no index past what is placed. */
-static int head_tokens(HeadBuf *h, char pre, const SubFacet *fs, int n)
+/* The string domain over the receiver whose identity is `recv`: its program facets (rx_read) and substring
+   facets (sub_read) as members of one product (libregexp.h's lre_domain_*), over the units `pairs` (`npairs`
+   sorted inclusive pairs) a delivery carries unchanged, beginning with `lead` (LRE_DOMAIN_NO_LEAD for none).
+   Owned; NULL where a token holds a unit the alphabet cannot spell. A program the domain cannot read is left
+   out of the product, to be decided by running it on the proposal.
+   Named residual. Not covered: a program with a lookaround or a backreference, and a token or a pair past
+   ASCII. Next diff builds: lookarounds as alternating members of the product, and an alphabet of the class
+   representatives of every unit the source carries. Absence shows as: a verification of a witness gated by
+   such a program never raised to verified. */
+static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, const uint32_t *pairs, int npairs)
 {
-    for (int placed = 0; placed < n; placed++) {
-        const SubFacet *next = NULL;
-        size_t tn, at;
+    static const char pref[] = "xabcdefghijklmnopqrstuvwyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const SubFacet *fs = NULL;
+    const RxFacet *rx = NULL;
+    LREDomain *d = lre_domain_new(lead, open_tail != 0);
+    uint32_t alpha[128];
+    int n = 0, nr = 0, na = 0;
 
-        for (int i = 0; i < n; i++)
-            if (fs[i].holds && occurrence(h->b, fs[i].tok, 0) < 0 && (!next || fs[i].lo < next->lo))
-                next = &fs[i];
-        if (!next) break;
-        tn = strlen(next->tok);
-        if (next->lo == 0 && pre && h->len == 1 && next->tok[0] == pre) {
-            at = 0;
-        } else {
-            at = h->len > (size_t)next->lo ? h->len : (size_t)next->lo;
-            if ((double)at > next->hi) return 0;
+    CHECK(d, "concolic: OOM beginning a string domain");
+    if (recv) { fs = sub_read(recv, &n); rx = rx_read(recv, &nr); }
+    for (int i = 0; i < nr; i++)
+        CHECK(lre_domain_add_program(d, rx[i].prog, (int)rx[i].len, rx[i].holds) >= 0,
+              "concolic: OOM adding a program to a string domain");
+    for (int i = 0; i < n; i++) {
+        uint32_t u[256], k = 0;
+        const unsigned char *t = (const unsigned char *)fs[i].tok;
+
+        for (; *t && k < 256; t++, k++) {
+            if (*t >= 0x80) { lre_domain_free(d); return NULL; }
+            u[k] = *t;
         }
-        head_reserve(h, at + tn - h->len);
-        while (h->len < at) h->b[h->len++] = 'x';   /* filler: any byte that spells none of the tokens */
-        memcpy(h->b + at, next->tok, tn);
-        h->len = at + tn;
-        h->b[h->len] = 0;
+        if (*t || !k) { lre_domain_free(d); return NULL; }
+        CHECK(lre_domain_add_token(d, u, (int)k, fs[i].holds, fs[i].holds && fs[i].last,
+                                   fs[i].holds ? (uint32_t)fmax(0, fs[i].lo) : 0,
+                                   !fs[i].holds || !isfinite(fs[i].hi) ? UINT32_MAX : (uint32_t)fs[i].hi) >= 0,
+              "concolic: OOM adding a token to a string domain");
     }
-    return 1;
+    /* Preference order: the filler a reader expects, letters, digits, then every other carried unit. */
+    for (int pass = 0; pass < 2; pass++)
+        for (uint32_t u = pass ? 0 : 1; pass ? u < 0x80 : u <= sizeof pref - 1; u++) {
+            uint32_t c = pass ? u : (uint32_t)(unsigned char)pref[u - 1];
+            int carried = 0, seen = 0;
+
+            for (int k = 0; k < npairs; k++) carried |= c >= pairs[2 * k] && c <= pairs[2 * k + 1];
+            for (int k = 0; k < na; k++) seen |= alpha[k] == c;
+            if (carried && !seen && c >= 0x20) alpha[na++] = c;
+        }
+    CHECK(lre_domain_set_alphabet(d, alpha, na) >= 0, "concolic: OOM setting a string domain's alphabet");
+    return d;
 }
 
-/* Whether `b` meets every facet of `fs` on its own, which re-execution then decides with what follows it. */
-static int head_holds(const char *b, const SubFacet *fs, int n)
+/* The domain's shortest witness, UTF-8 and owned, or NULL where none exists over its alphabet.
+   Named residual. Not covered: the search's rest at the work quantum, since a composition runs at a sighting
+   or a seed with no flow to rest; it is uncharged, as the bookkeeping beside it is. Next diff builds: the
+   composition as a step of the verification flow it seeds, parking the search's state. Absence shows as: a
+   host turn at a seed longer than a slice, in @BOOKKEEP's threadCpuNs beside a program facet. */
+static char *domain_witness(LREDomain *d)
 {
-    for (int i = 0; i < n; i++) {
-        long at = occurrence(b, fs[i].tok, fs[i].last);
+    const uint32_t *u;
+    char *out;
+    int r, n;
 
-        if (fs[i].holds ? (at < 0 || at < fs[i].lo || at > fs[i].hi) : at >= 0) return 0;
+    while ((r = lre_domain_step(d)) == LRE_RET_YIELD) {}
+    CHECK(r != LRE_RET_MEMORY_ERROR, "concolic: OOM searching a string domain");
+    if (r == 0) return NULL;
+    n = lre_domain_witness(d, &u);
+    out = reclaim_malloc((size_t)n + 1);
+    CHECK(out, "concolic: OOM spelling a string domain's witness");
+    for (int i = 0; i < n; i++) {
+        DCHECK(u[i] > 0 && u[i] < 0x80, "a string domain over an ASCII alphabet proposed a unit past it");
+        out[i] = (char)u[i];
     }
-    return 1;
+    out[n] = 0;
+    return out;
+}
+
+/* Whether `b` meets every member of `d` as the value `d` was built for. */
+static int domain_holds(LREDomain *d, const char *b)
+{
+    uint32_t *u;
+    size_t n = strlen(b);
+    int r;
+
+    u = reclaim_malloc((n ? n : 1) * sizeof *u);
+    CHECK(u, "concolic: OOM reading a composed value into a string domain");
+    for (size_t i = 0; i < n; i++) u[i] = (unsigned char)b[i];
+    r = lre_domain_accepts(d, u, (int)n);
+    free(u);
+    CHECK(r >= 0, "concolic: OOM running a string domain over a composed value");
+    return r;
+}
+
+/* The units a delivery through base row `row` carries unchanged: a URL component's, as its getter states them
+   (frame/location.c), else every printable ASCII unit. Answers the pair count. */
+static int row_units(int row, uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS])
+{
+    switch (row >= 0 ? g_srcs[row].prefix : 0) {
+    case '#': return url_component_units(URL_SET_FRAGMENT, pairs);
+    case '?': return url_component_units(URL_SET_SPECIAL_QUERY, pairs);
+    default: pairs[0] = 0x20; pairs[1] = 0x7E; return 1;
+    }
 }
 
 static char *(*g_tuple_serialize)(const char *s, size_t n);   /* concolic_set_tuple_serializer's, below */
@@ -4661,41 +4788,35 @@ static char *(*g_tuple_serialize)(const char *s, size_t n);   /* concolic_set_tu
    else a filler. NULL where those facets admit no value. */
 static char *tuple_value(int base, const SubFacet *t)
 {
-    HeadBuf v = { reclaim_malloc(16), 0, 16 };
-    const SubFacet *fs = NULL;
     const Cons *c = NULL;
-    int n = 0;
-    char *out;
+    char *v, *out;
 
-    CHECK(v.b, "concolic: OOM composing a tuple's value");
-    v.b[0] = 0;
     DCHECK(g_tuple_serialize != NULL, "a tuple was composed with no URL §5.2 serializer registered");
     for (int i = 0; i < g_srcs_n && !c; i++)
         if (g_srcs[i].key && g_srcs[i].parent && !strcmp(g_srcs[i].parent, g_srcs[base].src) &&
             !strcmp(g_srcs[i].key, t->tok))
             c = cons_lookup(g_srcs[i].src);
     if (c && c->val && c->valkind == (signed char)CONCOLIC_LIT_STRING) {
-        head_reserve(&v, strlen(c->val));
-        strcpy(v.b, c->val);
-        v.len = strlen(c->val);
+        v = reclaim_strdup(c->val);
+        CHECK(v, "concolic: OOM composing a tuple's value");
     } else {
-        if (t->vid) fs = sub_read(t->vid, &n);
-        if (!head_tokens(&v, 0, fs, n) || !head_holds(v.b, fs, n)) { free(v.b); return NULL; }
-        if (!v.len) { head_reserve(&v, 1); v.b[v.len++] = 'x'; v.b[v.len] = 0; }
+        /* The serializer encodes every unit, so the value's own alphabet is every printable one. */
+        const uint32_t any[2] = { 0x20, 0x7E };
+        LREDomain *d = domain_of(t->vid, LRE_DOMAIN_NO_LEAD, 0, any, 1);
+
+        v = d ? domain_witness(d) : NULL;
+        lre_domain_free(d);
+        if (!v) return NULL;
+        if (!*v) { free(v); v = reclaim_strdup("x"); CHECK(v, "concolic: OOM composing a tuple's value"); }
     }
-    out = g_tuple_serialize(v.b, v.len);
+    out = g_tuple_serialize(v, strlen(v));
     CHECK(out, "concolic: OOM serializing a tuple's value");
-    free(v.b);
+    free(v);
     return out;
 }
 
-/* The value base row `row` begins with so that every facet the running flow filed on it holds, without the
-   component's prefix, owned: each occurring token (head_tokens), then each tuple the path holds its list to
-   carry as `name=value&` (tuple_value). With a `root` the payload rides this base, so a tuple the delivery
-   itself carries is left out (tuple_delivered); with none, nothing else rides it and every held tuple is
-   composed here. NULL where the facets admit no such value; "" where they admit the empty one. */
 /* The row whose reads the page compares for base row `row`: the getter row its component owner derives from it
-   (whose answer begins with the component's delimiter, as `pre` in head_tokens says), else `row` itself. */
+   (whose answer begins with the component's delimiter), else `row` itself. */
 static int facet_row(int row)
 {
     for (int i = 0; i < g_srcs_n; i++)
@@ -4703,24 +4824,42 @@ static int facet_row(int row)
     return row;
 }
 
-static char *base_head(int row, const char *root)
+/* The component's own read of base row `row`, by the identity its mint (concolic_new) composes. Owned. */
+static char *base_read_ident(int row)
 {
-    int n = 0, nt = 0;
-    const SubFacet *fs, *ts;
-    char pre = g_srcs[row].prefix, *ident, *out;
     const char *f[1] = { g_srcs[facet_row(row)].src };
-    HeadBuf h = { reclaim_malloc(64), 0, 64 };
+    char *ident = concolic_ident_compose("s", f, 1);
 
-    CHECK(h.b, "concolic: OOM composing a URL component");
-    /* The component's own read, by the identity its mint (concolic_new) composes. */
-    ident = concolic_ident_compose("s", f, 1);
     CHECK(ident, "concolic: OOM naming a URL component's read");
-    fs = sub_read(ident, &n);
+    return ident;
+}
+
+/* The value base row `row` holds so that every facet the running flow filed on its read holds, without the
+   component's prefix, owned: the string domain's witness (domain_of), a head an unknown continuation follows
+   where `open_tail`, else the whole value; then each tuple the path holds its list to carry as `name=value&`
+   (tuple_value). With a `root` the payload rides this base, so a tuple the delivery itself carries is left out
+   (tuple_delivered); with none, every held tuple is composed here. NULL where the facets admit no such value;
+   "" where they admit the empty one. */
+static char *base_head(int row, const char *root, int open_tail)
+{
+    int nt = 0;
+    const SubFacet *ts;
+    char pre = g_srcs[row].prefix, *ident = base_read_ident(row), *w, *out;
+    uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
+    LREDomain *d = domain_of(ident, pre ? (uint32_t)(unsigned char)pre : LRE_DOMAIN_NO_LEAD, open_tail, pairs,
+                             row_units(row, pairs));
+    HeadBuf h;
+
     free(ident);
+    if (!d || !(w = domain_witness(d))) { lre_domain_free(d); return NULL; }
+    h.len = strlen(w);
+    h.cap = h.len + 64;
+    h.b = reclaim_malloc(h.cap);
+    CHECK(h.b, "concolic: OOM composing a URL component");
+    memcpy(h.b, w, h.len + 1);
+    free(w);
+    if (pre && !h.len) { h.b[h.len++] = pre; h.b[h.len] = 0; }
     ts = tuple_read(g_srcs[row].src, &nt);
-    if (pre) h.b[h.len++] = pre;
-    h.b[h.len] = 0;
-    if (!head_tokens(&h, pre, fs, n)) { free(h.b); return NULL; }
     /* URL §5.1's parse yields one tuple per `&`-separated sequence, so a `&` follows the last one and the
        payload is the next. §6.2's get answers the first tuple of a name, so a filler ahead of a delivered tuple
        would shadow the delivered value. */
@@ -4729,7 +4868,7 @@ static char *base_head(int row, const char *root)
         size_t tn = strlen(ts[i].tok), vn;
 
         if (!ts[i].holds || (root && tuple_delivered(root, row, ts[i].tok))) continue;
-        if (!(v = tuple_value(row, &ts[i]))) { free(h.b); return NULL; }
+        if (!(v = tuple_value(row, &ts[i]))) { free(h.b); lre_domain_free(d); return NULL; }
         vn = strlen(v);
         head_reserve(&h, tn + vn + 3);
         if (h.len > (pre ? 1u : 0u) && h.b[h.len - 1] != '&') h.b[h.len++] = '&';
@@ -4742,35 +4881,57 @@ static char *base_head(int row, const char *root)
         h.b[h.len] = 0;
         free(v);
     }
-    if (!head_holds(h.b, fs, n)) { free(h.b); return NULL; }
-    out = reclaim_strdup(h.b + (pre ? 1 : 0));
+    /* The lead alone is the empty value the domain already admitted; anything after it is asked again. */
+    if (h.len > (pre ? 1u : 0u) && !domain_holds(d, h.b)) { free(h.b); lre_domain_free(d); return NULL; }
+    lre_domain_free(d);
+    out = reclaim_strdup(h.len ? h.b + (pre ? 1 : 0) : "");
     CHECK(out, "concolic: OOM composing a URL component");
     free(h.b);
     return out;
 }
 
-/* Whether the running flow filed any facet on base row `row`'s own read or on its list's tuples. */
-static int base_faceted(int row)
+/* Whether the running flow filed any facet on base row `row`'s own read (`*prog` set where a program is among
+   them) or on its list's tuples. */
+static int base_faceted(int row, int *prog)
 {
-    const char *f[1] = { g_srcs[facet_row(row)].src };
-    char *ident = concolic_ident_compose("s", f, 1);
-    int n = 0, nt = 0;
+    char *ident = base_read_ident(row);
+    int n = 0, nr = 0, nt = 0;
 
-    CHECK(ident, "concolic: OOM naming a URL component's read");
     (void)sub_read(ident, &n);
+    (void)rx_read(ident, &nr);
     free(ident);
     (void)tuple_read(g_srcs[row].src, &nt);
-    return n || nt;
+    if (prog) *prog = nr > 0;
+    return n || nr || nt;
+}
+
+/* The base row a URL-carried `root` is delivered through, or -1. */
+static int url_base_row(const char *root)
+{
+    int row = root ? root_declared_row(root) : -1;
+
+    while (row >= 0 && g_srcs[row].parent) row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
+    return row >= 0 && root_carrier(root) == CARRIER_URL ? row : -1;
 }
 
 char *concolic_url_head(const char *root)
 {
-    int row = root ? root_declared_row(root) : -1;
+    int row = url_base_row(root);
     char *out;
 
-    while (row >= 0 && g_srcs[row].parent) row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
-    if (row < 0 || root_carrier(root) != CARRIER_URL || !base_faceted(row)) return NULL;
-    out = base_head(row, root);
+    if (row < 0 || !base_faceted(row, NULL)) return NULL;
+    out = base_head(row, root, 1);
+    if (out && !*out) { free(out); return NULL; }
+    return out;
+}
+
+char *concolic_url_value(const char *root)
+{
+    int row = url_base_row(root), prog = 0;
+    char *out;
+
+    if (row < 0 || !base_faceted(row, &prog) || !prog) return NULL;
+    out = base_head(row, NULL, 0);
     if (out && !*out) { free(out); return NULL; }
     return out;
 }
@@ -4931,13 +5092,13 @@ int concolic_path_heads(const char *root,
         const Cons *c;
         char *val;
 
-        if (i == own || !cobase_row(i) || !base_faceted(i)) continue;
+        if (i == own || !cobase_row(i) || !base_faceted(i, NULL)) continue;
         c = cons_lookup(g_srcs[i].src);
         if (c && c->val) continue;   /* a whole pin, a gate concolic_path_gates hands out */
         c = cons_lookup(g_srcs[facet_row(i)].src);
         if (c && c->val) continue;   /* …or one on the getter row the page compared */
         /* A base row's gate is its component's bytes, which base_head answers. */
-        val = base_head(i, NULL);
+        val = base_head(i, NULL, 1);
         found++;
         if (cb) cb(ud, g_srcs[i].src, val, val != NULL);
         free(val);
@@ -6729,10 +6890,11 @@ static void match_carry_fields(Concolic *d, const Concolic *s) {
     if (!s->match_recv) return;
     DCHECK(d->match_recv == NULL, "a negation was given the match facts of two operands");
     d->match_recv = reclaim_strdup(s->match_recv);
-    d->match_lit = reclaim_strdup(s->match_lit);
-    CHECK(d->match_recv && d->match_lit, "concolic: OOM carrying a match's subject through a negation");
-    d->match_at_start = s->match_at_start;
-    d->match_whole = s->match_whole;
+    d->match_prog = reclaim_malloc(s->match_prog_len);
+    CHECK(d->match_recv && d->match_prog, "concolic: OOM carrying a match's subject through a negation");
+    memcpy(d->match_prog, s->match_prog, s->match_prog_len);
+    d->match_prog_len = s->match_prog_len;
+    d->match_from_index = s->match_from_index;
 }
 
 /* A comparison `res` of the unknown `opq` with the concrete `other`: a search result compared with a Number
@@ -12293,7 +12455,7 @@ static JSConcolicHooks g_hooks = {
     .key_value = concolic_key_value_hook,
     .builtin = concolic_builtin_hook,
     .predicate = concolic_predicate_hook,
-    .match_literal = concolic_match_literal_hook,
+    .match_program = concolic_match_program_hook,
     .example = concolic_example,
     .call = concolic_call_hook,
     .derived = concolic_new_derived,

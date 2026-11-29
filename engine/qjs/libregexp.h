@@ -84,11 +84,29 @@ int lre_get_flags(const uint8_t *bc_buf);
 /* The one-character set a non-sticky program matches at every position and only there, as sorted inclusive
    pairs (the first `cap` written); its pair count, or -1 where the program is not one such class. */
 int lre_char_class(const uint8_t *bc_buf, uint32_t *pairs, int cap);
-/* The literal every String the program matches holds: the code points of the program's leading run of exact
-   character opcodes (the first `cap` written), its length or 0. `*at_start` where every match begins at index 0
-   (the run follows a non-multiline `^`), `*whole` where the program is that literal alone, unanchored, and reads
-   no lastIndex, so a subject it does not match holds no occurrence of it. */
-int lre_match_literal(const uint8_t *bc_buf, uint32_t *cps, int cap, int *at_start, int *whole);
+/* ---- The string domain (libregexp-domain.inc.h). -------------------------------------------------------
+   A product of members, each a compiled program the String must match or must not match from some index, or a
+   token whose first (or `last`) occurrence must begin in [lo, hi] or must not occur. lre_domain_step searches
+   for a shortest String over the alphabet every member admits, beginning with `lead` (LRE_DOMAIN_NO_LEAD for
+   none) and then, as a whole value, holding at least one unit more; with `open_tail` the String is a head an
+   unknown continuation follows, so every member that must hold holds on it whatever follows. It proposes: the
+   caller's program decides by running on the witness. Answers 1 found, 0 where no String over the alphabet is
+   a witness, LRE_RET_YIELD to be called again, or LRE_RET_MEMORY_ERROR. Its memory is the host's malloc, not a
+   runtime's. lre_domain_add_program answers 0 for a program a regular automaton cannot read (a lookaround, a
+   backreference, a sticky search), which the caller leaves out; lre_domain_accepts runs the product over a
+   given String without searching. Units are UTF-16 code units outside the surrogate range. */
+#define LRE_DOMAIN_NO_LEAD 0xFFFFFFFFu
+typedef struct LREDomain LREDomain;
+LREDomain *lre_domain_new(uint32_t lead, bool open_tail);
+int lre_domain_add_program(LREDomain *d, const uint8_t *bc_buf, int bc_len, bool match);
+int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds, bool last, uint32_t lo,
+                         uint32_t hi);
+/* The candidate units in preference order; set once, after every member. */
+int lre_domain_set_alphabet(LREDomain *d, const uint32_t *units, int n);
+int lre_domain_step(LREDomain *d);
+int lre_domain_witness(const LREDomain *d, const uint32_t **units);
+int lre_domain_accepts(LREDomain *d, const uint32_t *units, int n);
+void lre_domain_free(LREDomain *d);
 const char *lre_get_groupnames(const uint8_t *bc_buf);
 /* ---- One MATCH, suspendably. ------------------------------------------------------------------------
    lre_exec_backtrack's interpreter loop never recursed — it has always been an explicit backtracking stack —

@@ -1358,30 +1358,18 @@ static const char *js_regexp_spelling(JSContext *ctx, JSValueConst rx, char flag
     return JS_ToCString(ctx, JS_MKPTR(JS_TAG_STRING, re->pattern));
 }
 
-/* States on `r` (match_literal) the literal every match of the program `bc` holds, for an `r` that is truthy
-   exactly where that program matches the unknown `subject`. 0, or -1 on an allocation refused. A literal
-   holding U+0000 is cut there, since the host reads a C string; a cut run is no longer the whole program. */
-static int js_regexp_match_state(JSContext *ctx, JSValueConst r, JSValueConst subject, const uint8_t *bc)
+/* States on `r` (match_program) the compiled program of the RegExp `rx`, for an `r` that is truthy exactly
+   where that program matches the unknown `subject`, from index 0 or, where `from_index`, from the lastIndex
+   the page set, which proves only a match from some index. A sticky program's match is anchored where it
+   starts, which no search from every index states, so it states nothing. 0, or -1 where `rx` is no RegExp. */
+static int js_regexp_match_state(JSContext *ctx, JSValueConst r, JSValueConst subject, JSValueConst rx,
+                                 int from_index)
 {
-    uint32_t *cps;
-    uint8_t *lit;
-    size_t at = 0;
-    int at_start, whole, n, i;
+    JSRegExp *re = js_get_regexp(ctx, rx, true);
 
-    if (!g_concolic.is(r)) return 0;
-    n = lre_match_literal(bc, NULL, 0, &at_start, &whole);
-    if (n == 0) return 0;
-    cps = js_malloc(ctx, sizeof *cps * (size_t)n);
-    lit = cps ? js_malloc(ctx, (size_t)n * UTF8_CHAR_LEN_MAX + 1) : NULL;
-    if (!lit) { js_free(ctx, cps); return -1; }
-    i = lre_match_literal(bc, cps, n, &at_start, &whole);
-    DCHECK(i == n, "one program answered two literal lengths");
-    for (i = 0; i < n && cps[i] != 0; i++) at += utf8_encode(lit + at, cps[i]);
-    if (i < n) whole = 0;
-    lit[at] = 0;
-    if (at) g_concolic.match_literal(ctx, r, subject, (const char *)lit, at_start, whole);
-    js_free(ctx, lit);
-    js_free(ctx, cps);
+    if (!re) return -1;
+    if (!g_concolic.is(r) || (lre_get_flags(str8(re->bytecode)) & LRE_FLAG_STICKY)) return 0;
+    g_concolic.match_program(ctx, r, subject, str8(re->bytecode), re->bytecode->len, from_index);
     return 0;
 }
 
@@ -1482,7 +1470,7 @@ static int js_regexp_exec_example_begin(JSContext *ctx, JSRegExpExec *s, int64_t
 }
 
 /* The answer over the unknown subject (`result`), derived from the pattern and, for a stateful regexp, from
-   where its match starts, with `example` (consumed) as its example and the literal its program fixes; a
+   where its match starts, with `example` (consumed) as its example and the program it ran stated on it; a
    stateful regexp's lastIndex (steps 13 and 16) is derived from it with `li_example` as its example. */
 static int js_regexp_exec_answer(JSContext *ctx, JSRegExpExec *s, JSValue example, JSValue li_example)
 {
@@ -1491,7 +1479,6 @@ static int js_regexp_exec_answer(JSContext *ctx, JSRegExpExec *s, JSValue exampl
     JSValue at = !s->derive_at ? JS_UNINITIALIZED
                  : g_concolic.is(s->li_val) ? js_dup(s->li_val) : js_int64(s->last_index);
     JSValueConst ans[1];
-    JSRegExp *re;
 
     if (!args[0]) { JS_FreeValue(ctx, at); JS_FreeValue(ctx, example); JS_FreeValue(ctx, li_example); return -1; }
     s->result = g_concolic.predicate(ctx, step_arg(&s->hdr, 0), "RegExp.exec", args, 2, at, example);
@@ -1499,8 +1486,7 @@ static int js_regexp_exec_answer(JSContext *ctx, JSRegExpExec *s, JSValue exampl
     JS_FreeValue(ctx, at);
     if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; JS_FreeValue(ctx, li_example); return -1; }
     DCHECK(g_concolic.is(s->result), "a predicate over an unknown subject answered a known value");
-    re = js_get_regexp(ctx, s->hdr.this_val, true);
-    if (!re || js_regexp_match_state(ctx, s->result, step_arg(&s->hdr, 0), str8(re->bytecode)) < 0) {
+    if (js_regexp_match_state(ctx, s->result, step_arg(&s->hdr, 0), s->hdr.this_val, s->derive_at) < 0) {
         JS_FreeValue(ctx, li_example);
         return -1;
     }
@@ -2901,8 +2887,8 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         if (r) return r < 0 ? -1 : r;
         if (!search) {   /* test steps 4-5 */
             /* The built-in matcher over an unknown subject decided the pattern's own predicate of the subject:
-               the answer is that predicate, filed under the subject on the arm a branch takes, with the literal
-               its program fixes (js_regexp_match_state).
+               the answer is that predicate, filed under the subject on the arm a branch takes, with the program
+               it ran (js_regexp_match_state).
                Named residual. Not covered: a length bound the program fixes (`^[0-9]{3,}$`). Next diff builds:
                the program's least match length, filed as a bound on the subject's length. Absence shows as: a
                later `length >= 3` over the subject that the test's true arm decides still forking. */
@@ -2926,8 +2912,9 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                                                      ? s->res : JS_UNINITIALIZED, ex);
                 JS_FreeCString(ctx, args[0]);
                 if (JS_IsException(s->result)) return -1;
-                re = js_get_regexp(ctx, s->hdr.this_val, true);
-                if (!re || js_regexp_match_state(ctx, s->result, s->str, str8(re->bytecode)) < 0) return -1;
+                if (js_regexp_match_state(ctx, s->result, s->str, s->hdr.this_val,
+                                          (lre_get_flags(str8(re->bytecode)) & LRE_FLAG_GLOBAL) != 0) < 0)
+                    return -1;
                 if (g_concolic.is(s->result))
                     g_concolic.type_fix(ctx, s->result, JS_LANG_TYPE_BOOLEAN);   /* step 5 answers a Boolean */
                 return 0;
