@@ -479,6 +479,21 @@ static void gate_drop_base(Cand *e, const char *src) {
     e->ngate = k;
 }
 
+/* Whether one of the `n` gates `gsrc` is a whole component of the base `src` is delivered through (a gate whose
+   walk to its base meets no tuple key): its bytes decide that base, as gate_drop_base has a linked address's do,
+   so a head composed from a path's facets there is no second value. */
+static int gates_decide_base(char *const *gsrc, int n, const char *src) {
+    const char *base = concolic_delivery_base(src);
+
+    CHECK(base != NULL, "solve: a composed head names no declared base");
+    for (int i = 0; i < n; i++) {
+        const char *b = concolic_delivery_base(gsrc[i]);
+
+        if (b && !strcmp(b, base) && !concolic_source_delivery_key(gsrc[i])) return 1;
+    }
+    return 0;
+}
+
 /* The compositions of the other bases a path filed facets on (concolic_path_heads), each with its source, owned. */
 typedef struct { ConcolicCompose **c; char **src; int n; } HeadsTaken;
 
@@ -4016,7 +4031,6 @@ static void cand_composed(Flow *f) {
     for (int i = 0; i < delivery_compose_slots(dc); i++) {
         const char *src = delivery_compose_label(dc, i);
         char *v = delivery_compose_take(dc, i, src == NULL);
-        int held = 0;
 
         if (!src) {
             DCHECK(!f->cand_head && vfk < 0, "a candidate composed a head over the one it was seeded with");
@@ -4027,10 +4041,12 @@ static void cand_composed(Flow *f) {
             }
             continue;
         }
+        /* A base the candidate's own gates already decide takes the gate's bytes; whether its facets admit a
+           value says nothing about the world it delivers. */
+        if (gates_decide_base(f->cand_gsrc, f->cand_gn, src)) { free(v); continue; }
         if (!v) { refused = 1; continue; }
-        for (int k = 0; k < f->cand_gn && !held; k++) held = !strcmp(f->cand_gsrc[k], src);
-        if (!held) flow_gate_add(f, src, v);
-        if (route || vfk >= 0) gate_learn(e, src, v, 1);
+        flow_gate_add(f, src, v);
+        if ((route || vfk >= 0) && !gates_decide_base(e->gate_src, e->ngate, src)) gate_learn(e, src, v, 1);
         free(v);
     }
     if (route) {
