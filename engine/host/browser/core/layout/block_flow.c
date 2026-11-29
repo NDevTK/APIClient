@@ -3049,12 +3049,15 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
     /* css-grid-1 §5.2 "Sizing Grid Containers": "the grid container's auto block size is its max-content
        size", the sum of its row sizes (core/layout/grid_track.h), not §10.6.3's stack of block-level children. */
     if (grid) return grid_container_max_content_block_size_ask(el, out);
-    if (!container)
-        DFAIL("CSS 2.1 §10.6.3's content-based height was asked for a box that is not a BLOCK CONTAINER — "
-              "§9.2.1's box that 'either contains only block-level boxes or establishes an inline formatting "
-              "context' — so there is no block formatting context inside it for this walk to run over. The "
-              "caller is core/layout/used_value.c, which classifies the box type before asking, so the two "
-              "lists have come apart");
+    if (!container) {
+        char nbuf[160];
+
+        DFAILF("%s: CSS 2.1 §10.6.3's content-based height was asked for a box that is not a block container, "
+               "a flex container or a grid container, so no walk here sizes it. BUILD the content-based block "
+               "size its own module states (CSS 2.1 §17.5.3 \"Table height algorithms\" for a table) as an arm "
+               "of this entry",
+               box_subject(el, nbuf, sizeof nbuf));
+    }
     if (!bf_walk(el, BF_BASELINE_NONE, &b)) return false;
     *out = b.content_h;
     return true;
