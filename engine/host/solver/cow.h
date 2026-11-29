@@ -651,9 +651,9 @@ void cow_delta_head_stats(const CowDelta *d, long *entries, long *bytes);
 long cow_delta_seg_entries_max(const CowDelta *d);
 size_t cow_delta_block_max(const CowDelta *d);
 
-/* WHAT A SERIALIZED COPY OF ONE PARKED DELTA WOULD HOLD — head and whole chain, entry by kind, the bytes of the
-   host records it saved, and each value its flow-side half holds handed to `val` (a parked head, so `cur`). The
-   unit is entries, not the host struct, because a serialized entry is a name and a value, not a CowEntry. */
+/* What a serialized copy of one parked delta's head would hold: entry by kind, the bytes of the host records it
+   saved, and each value its flow-side half holds handed to `val` (a parked head, so `cur`). The unit is entries,
+   not the host struct, because a serialized entry is a name and a value, not a CowEntry. */
 typedef struct {
     long head, chain, segs, slots, cells, coro, maps, states[16], host_bytes, host_bytes_head;
     /* The distinct layouts of its component records that do not cross (`states`' hostRec row counts them all),
@@ -672,9 +672,24 @@ long cow_host_rec_named_crossed(void);
 /* The first reached capture site whose layout is `rec` (`file`'s basename and its line), for a census row. */
 void cow_host_rec_site_of(const CowRecord *rec, const char **file, int *line);
 uint32_t cow_delta_fork_gen(const CowDelta *d);   /* the generation its last fork stamped (0: never forked) */
-void cow_delta_serial_census(const CowDelta *d, void (*val)(JSValueConst v, void *arg), void *arg,
-                             CowSerialCensus *out);
-/* The same over the head alone, with the chain's entries and segments counted per segment and its entries
+/* The kinds of entry a delta holds over its head and its whole chain, which a park's gap set reads off a member's
+   heap (cold.c's park_member_gaps): `states` has bit k for an entry of state kind k, and `host_recs` lists the
+   distinct component layouts that do not cross, head first and then the chain from the top, up to the array's
+   width, `host_recs_more` saying a further one was met. A frozen segment's answer for itself and its chain is
+   worked out at the first ask of a walk and kept on it for that walk, so a park reads each segment once, not once
+   per member on it. A walk holds the thread and runs no flow between its begin and end; walks nest, an inner one
+   sharing the outer's answers, and the kinds are asked only inside one. */
+typedef struct {
+    bool slots, cells, coro;
+    uint32_t states;
+    const CowRecord *host_recs[16];
+    int host_rec_n;
+    bool host_recs_more;
+} CowDeltaKinds;
+void cow_kinds_walk_begin(void);
+void cow_kinds_walk_end(void);
+void cow_delta_kinds(const CowDelta *d, CowDeltaKinds *out);
+/* The census over the head alone, with the chain's entries and segments counted per segment and its entries
    neither read nor handed to `val`: a frozen segment is immutable and shared by every member standing on it, and
    its values were written before the member's last fork, so none is an object only the member holds. Every row
    but `head`, `chain` and `segs` is the head's. */

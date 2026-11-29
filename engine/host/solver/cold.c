@@ -1804,8 +1804,6 @@ static void park_cross_kind(ParkCrossKinds *k, const char *name)
     CHECK(k->kinds[k->n] != NULL, "cold: OOM naming a parked member's cross-session gap");
     k->n++;
 }
-static void park_cross_val_none(JSValueConst v, void *arg) { (void)v; (void)arg; }
-
 /* The heap's property slots in the cross-session form (cold.h's ColdParkCross): a member's slot entries written so
    a fresh process of the same build rebuilds them against its own seal. Three records carry them:
      b<hex>                    objects born after the seal that members share, each written once per document and
@@ -3134,19 +3132,17 @@ static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
     DCHECK(f->started, "an unstarted member's gap set was surveyed — its record is `i-` and names no part");
     if (flow_cold(f) && f->restore == NULL) park_cross_kind(k, f->sold ? "stub written" : "stub unwritten");
     if (f->delta) {
-        CowSerialCensus c;
-        long states = 0;
+        CowDeltaKinds c;
 
-        cow_delta_serial_census((const CowDelta *)f->delta, park_cross_val_none, NULL, &c);
-        for (int i = 0; i < (int)(sizeof c.states / sizeof c.states[0]); i++) states += c.states[i];
+        cow_delta_kinds((const CowDelta *)f->delta, &c);
         if ((c.slots || c.cells) && !slots) park_cross_kind(k, "heap slot");
         if (c.coro) park_cross_kind(k, "heap coro");
-        for (int i = 0; states && i < cow_state_kind_count(); i++)
-            if (c.states[i] && !cow_state_kind_crosses(i) && !cow_state_kind_is_host_rec(i)) {
+        for (int i = 0; c.states && i < cow_state_kind_count(); i++)
+            if ((c.states >> i & 1) && !cow_state_kind_crosses(i) && !cow_state_kind_is_host_rec(i)) {
                 char sk[48];
                 snprintf(sk, sizeof sk, "heap state %s", cow_state_kind_name(i));
                 park_cross_kind(k, sk);
-            } else if (c.states[i] && !cow_state_kind_crosses(i)) {
+            } else if ((c.states >> i & 1) && !cow_state_kind_crosses(i)) {
                 /* A component record is named by the site that captures its layout, so the next writer is
                    chosen by which component members hold; `unnamed` is a layout that states a cross-session form
                    whose record names a target with no name in another process. */
@@ -3364,6 +3360,7 @@ static long park_restorable_count(void)
     DCHECK(!g_park_dry, "a dry walk of the park's writers began inside another");
     park_names_aside(&saved);
     g_park_dry = true;
+    cow_kinds_walk_begin();
     for (int i = 0; (f = flow_at(i)) != NULL; i++) {
         ParkParts p;
 
@@ -3376,6 +3373,7 @@ static long park_restorable_count(void)
         park_parts_free(&p);
         engine_park_fund_end(funded);
     }
+    cow_kinds_walk_end();
     g_park_dry = false;
     park_names_back(&saved);
     return n;
@@ -3757,6 +3755,9 @@ void cold_park(void)
     ColdParked before, after;
     long deep_written = 0, restorable_would = 0;
     ColdParkCross cross_before = g_cross;
+    /* A host that chose its moment by cold_park_restorable is shown to have been told what the park writes; the
+       shipped hosts never ask, and the count runs every writer once more, so a park for them is not checked. */
+    const bool restorable_asked = APICLIENT_DEV && g_preview_census.asks_restorable > 0;
 
     /* AN EMPTY FRONTIER WRITES NOTHING, AND NOTHING IS A POSITIVE ANSWER — see park_writes_document. This
        REFUSED such a park, on the reasoning that an empty document would store "nothing left to do" over the
@@ -3778,11 +3779,10 @@ void cold_park(void)
        parked (park_dom_member). */
     cow_install_baseline(pending_ctx());
     dom_cow_install_baseline();
+    cow_kinds_walk_begin();
     /* …and the members it writes restorable are the ones the dry walk counts, which is what lets a host choose a
-       moment by cold_park_restorable. Counted in a dev build only, since only the check below reads it. */
-#if APICLIENT_DEV
-    restorable_would = park_restorable_count();
-#endif
+       moment by cold_park_restorable. */
+    if (restorable_asked) restorable_would = park_restorable_count();
     /* ANOTHER INSTANCE'S FLOW STATE LIVES HERE, AND IT CROSSES BY NAME. A foreign world's segment is a peer
        document's timeline materialized in this instance; it belongs to a flow this frontier does not contain,
        so no 'f' or 'c' record below names it and no replay of ours re-derives it. This file REFUSED the park
@@ -3821,9 +3821,10 @@ void cold_park(void)
         cold_park_flow(f);
         engine_park_fund_end(funded);
     }
+    cow_kinds_walk_end();
     park_twins_check();
     cold_parked(&after);
-    DCHECKF(g_cross.restorable - cross_before.restorable == restorable_would,
+    DCHECKF(!restorable_asked || g_cross.restorable - cross_before.restorable == restorable_would,
             "the park wrote %ld restorable member(s) and the dry walk of its own writers over the same frontier "
             "counted %ld — the two run one function over one copy of the names, so a difference is a gap one of "
             "them reads from state the other does not see",

@@ -373,10 +373,21 @@ static void *cow_delta_calloc(size_t k, size_t n) {
 typedef struct { long pod, rec, rec_n; } CowSegSplit;
 /* `depth` is the segment's height in its chain, 1 at the bottom, written at birth (cow_seg_born), so a switch finds
    the common ancestor in what the two chains diverged by (cow_seg_common), never in their depth. */
+/* The kinds of entry a segment and the chain below it hold (cow.h's CowDeltaKinds), worked out at the first ask of
+   a kinds walk and kept for that walk (`gen` its generation, 0 for none): the entries and the base never change,
+   but whether a component record crosses reads state a flow can change. `recs` are the distinct layouts that do
+   not cross, `rec_n` of them up to CowDeltaKinds' width, owned where `recs_own` and otherwise the base's array,
+   worked out earlier in the same walk. */
+typedef struct {
+    uint64_t gen;
+    uint32_t states;
+    uint8_t slots, cells, coro, rec_n, recs_more, recs_own;
+    const CowRecord **recs;
+} CowSegKinds;
 typedef struct CowSeg { CowEntries e; int n; int depth; struct CowSeg *base; int refcount; uint32_t split; int out;
                         uint64_t key0; CowKeys keys;
                         CowSegSplit out_split; int pin; struct CowSeg *kid, *sib_prev, *sib_next;
-                        CowWait *waiters; long wsub; } CowSeg;
+                        CowWait *waiters; long wsub; CowSegKinds kinds; } CowSeg;
 /* head_applied: IS THIS DELTA'S HEAD ON THE LIVE HEAP RIGHT NOW. `g_cow_installed` states that for the frozen
    CHAIN and nothing stated it for the HEAD, so two functions here asked `g_current` instead — and `g_current`
    is a ROUTE ("where do captures go"), not an applied-state. The two are one fact only while the scheduler is
@@ -455,6 +466,7 @@ static void cow_seg_born(CowSeg *s) {
     g_seg_live++; g_seg_entries_live += s->n; g_seg_loose++;
     s->depth = s->base ? s->base->depth + 1 : 1;
     s->kid = s->sib_prev = NULL; s->waiters = NULL; s->wsub = 0;
+    s->kinds = (CowSegKinds){ 0 };
     s->sib_next = s->base ? s->base->kid : NULL;
     if (s->sib_next) s->sib_next->sib_prev = s;
     if (s->base) s->base->kid = s;
@@ -2533,6 +2545,7 @@ static void cow_seg_unref(JSContext *ctx, CowSeg *s) {
         }
         g_seg_live--; g_seg_entries_live -= s->n;
         CowKeys_free(&s->keys);
+        if (s->kinds.recs_own) free(s->kinds.recs);
         free(s);
         s = base;
     }
@@ -2820,27 +2833,112 @@ static void cow_entry_serial(const CowEntry *e, void (*val)(JSValueConst v, void
 
 uint32_t cow_delta_fork_gen(const CowDelta *d) { return d->fork_gen; }
 
-typedef struct { void (*val)(JSValueConst v, void *arg); void *arg; CowSerialCensus *out; } CowSerialWalk;
-static void cow_serial_chunk(CowEntry *e, int n, void *arg) {
-    CowSerialWalk *w = arg;
-    for (int i = 0; i < n; i++) cow_entry_serial(&e[i], w->val, w->arg, w->out);
+/* One entry into a kinds answer: a non-crossing component layout is listed once, in the order met, up to the
+   list's width. */
+static void cow_kinds_add_rec(CowDeltaKinds *out, const CowRecord *rec) {
+    int r = 0;
+
+    while (r < out->host_rec_n && out->host_recs[r] != rec) r++;
+    if (r < out->host_rec_n) return;
+    if (r < (int)(sizeof out->host_recs / sizeof out->host_recs[0])) out->host_recs[out->host_rec_n++] = rec;
+    else out->host_recs_more = true;
+}
+static void cow_kinds_entry(const CowEntry *e, CowDeltaKinds *out) {
+    if (e->is_gendata) { out->coro = true; return; }
+    if (e->is_map) return;
+    _Static_assert(COW_STATE_KIND_N <= 32, "CowDeltaKinds.states has a bit per state kind");
+    if (e->is_state) {
+        out->states |= 1u << e->state_kind;
+        if (e->state_kind == COW_STATE_HOST_REC && !cow_entry_crosses(e)) cow_kinds_add_rec(out, e->rec);
+        return;
+    }
+    if (e->vref) out->cells = true; else out->slots = true;
+}
+static void cow_kinds_chunk(CowEntry *e, int n, void *arg) {
+    for (int i = 0; i < n; i++) cow_kinds_entry(&e[i], arg);
+}
+/* The open kinds walk's generation, and how deep walks are nested in it: an inner walk shares the outer's. */
+static uint64_t g_kinds_gen;
+static int g_kinds_depth;
+void cow_kinds_walk_begin(void) {
+    if (g_kinds_depth++ == 0) g_kinds_gen++;
+}
+void cow_kinds_walk_end(void) {
+    DCHECK(g_kinds_depth > 0, "a kinds walk was ended that was never begun");
+    g_kinds_depth--;
+}
+/* `k`'s answer added to `out`, after what `out` already lists. */
+static void cow_kinds_merge(CowDeltaKinds *out, const CowSegKinds *k) {
+    DCHECK(k->gen == g_kinds_gen, "a segment's kinds were merged before this walk worked them out");
+    out->slots |= k->slots; out->cells |= k->cells; out->coro |= k->coro;
+    out->states |= k->states;
+    for (int r = 0; r < k->rec_n; r++) cow_kinds_add_rec(out, k->recs[r]);
+    if (k->recs_more) out->host_recs_more = true;
+}
+/* Works out the kinds of every segment from `s` down to the first one this walk knows, bottom first, reversing the
+   base pointers on the way down and putting them back on the way up as cow_apply_seg_until does: each segment's
+   own entries, then its base's answer. A list is the first distinct layouts of a segment's own entries and then
+   its base's, so a merge of two first-width lists is the first width of the walk over both. */
+static void cow_seg_kinds_know(CowSeg *s) {
+    CowSeg *stop = s, *prev, *cur, *next;
+
+    while (stop && stop->kinds.gen != g_kinds_gen) stop = stop->base;
+    prev = stop; cur = s;
+    while (cur != stop) { next = cur->base; cur->base = prev; prev = cur; cur = next; }
+    cur = prev; prev = stop;
+    while (cur != stop) {
+        CowDeltaKinds w = { 0 };
+        CowSegKinds *k = &cur->kinds;
+        bool own_recs;
+
+        next = cur->base; cur->base = prev;
+        cow_seg_each(cur, cow_kinds_chunk, &w);
+        own_recs = w.host_rec_n > 0;
+        if (prev) cow_kinds_merge(&w, &prev->kinds);
+        if (k->recs_own) free(k->recs);
+        *k = (CowSegKinds){ .states = w.states, .gen = g_kinds_gen, .slots = w.slots, .cells = w.cells,
+                            .coro = w.coro, .rec_n = (uint8_t)w.host_rec_n, .recs_more = w.host_recs_more };
+        if (!own_recs && prev) {
+            k->recs = prev->kinds.recs;   /* its own entries list none, so its list is its base's */
+        } else if (own_recs) {
+            k->recs = malloc(sizeof *k->recs * (size_t)w.host_rec_n);
+            CHECK(k->recs != NULL, "cow: OOM listing a frozen segment's component layouts");
+            memcpy(k->recs, w.host_recs, sizeof *k->recs * (size_t)w.host_rec_n);
+            k->recs_own = 1;
+        }
+        prev = cur; cur = next;
+    }
 }
 
-void cow_delta_serial_census(const CowDelta *d, void (*val)(JSValueConst v, void *arg), void *arg,
-                             CowSerialCensus *out) {
-    DCHECK(d != NULL && !d->head_applied, "a serial census was asked of a delta whose head is on the heap — its "
-                                          "flow-side values are the live heap's, not the entries'");
+void cow_delta_kinds(const CowDelta *d, CowDeltaKinds *out) {
+#if APICLIENT_DEV
+    static unsigned long asks;
+#endif
+    DCHECK(d != NULL && !d->head_applied, "a delta's kinds were asked while its head is on the heap");
+    DCHECK(g_kinds_depth > 0, "a delta's kinds were asked outside a kinds walk, whose generation its answers keep");
     memset(out, 0, sizeof *out);
-    out->head = d->n;
-    for (int i = 0; i < d->n; i++) cow_entry_serial(COW_E(d, i), val, arg, out);
-    out->host_bytes_head = out->host_bytes;
-    for (const CowSeg *s = d->base; s != NULL; s = s->base) {
-        CowSerialWalk w = { val, arg, out };
-
-        out->segs++;
-        out->chain += s->n;
-        cow_seg_each(s, cow_serial_chunk, &w);
+    for (int i = 0; i < d->n; i++) cow_kinds_entry(COW_E(d, i), out);
+    if (d->base) {
+        cow_seg_kinds_know(d->base);
+        cow_kinds_merge(out, &d->base->kinds);
     }
+#if APICLIENT_DEV
+    /* At each power of two of the asks, the kept answers against a walk of every entry, so the check costs a
+       logarithm of the walks it saves. */
+    asks++;
+    if ((asks & (asks - 1)) == 0) {
+        CowDeltaKinds w = { 0 };
+
+        for (int i = 0; i < d->n; i++) cow_kinds_entry(COW_E(d, i), &w);
+        for (const CowSeg *x = d->base; x != NULL; x = x->base) cow_seg_each(x, cow_kinds_chunk, &w);
+        DCHECKF(w.slots == out->slots && w.cells == out->cells && w.coro == out->coro && w.states == out->states &&
+                w.host_rec_n == out->host_rec_n && w.host_recs_more == out->host_recs_more &&
+                !memcmp(w.host_recs, out->host_recs, sizeof *w.host_recs * (size_t)w.host_rec_n),
+                "a delta's kinds from its segments' kept answers (states %#x, %d layouts) differ from a walk of its "
+                "entries (states %#x, %d layouts): a segment's entries or its base changed after its answer was kept",
+                out->states, out->host_rec_n, w.states, w.host_rec_n);
+    }
+#endif
 }
 
 void cow_delta_head_census(const CowDelta *d, void (*val)(JSValueConst v, void *arg), void *arg,

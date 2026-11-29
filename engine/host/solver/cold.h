@@ -904,8 +904,9 @@ void cold_preview_census(ColdPreviewCensus *out);
 
 /* How many members a park taken now would write restorable (ColdParkCross's `restorable`), so a host can choose a
    moment whose residue a same-build resume restores without replay. It runs cold_park_flow's own writers over a
-   copy of the document's names and writes nothing; cold_park checks its count against what it writes. Requires
-   the heap at the baseline with no flow running (engine_host_baseline), and raises the ask census's two rows. */
+   copy of the document's names and writes nothing; in a document it was asked of, a dev build's cold_park checks
+   its count against what it writes. Requires the heap at the baseline with no flow running (engine_host_baseline),
+   and raises the ask census's two rows. */
 long cold_park_restorable(void);
 
 /* MERGE a parked residue INTO the frontier: the ';'-joined records the host stored, back into flows on the ONE
