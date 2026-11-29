@@ -15,6 +15,7 @@
 #include <unicode/ucol.h>
 #include <unicode/ucurr.h>
 #include <unicode/udat.h>
+#include <unicode/udata.h>
 #include <unicode/udatpg.h>
 #include <unicode/uenum.h>
 #include <unicode/ufieldpositer.h>
@@ -23,6 +24,7 @@
 #include <unicode/ulocdata.h>
 #include <unicode/unumberformatter.h>
 #include <unicode/unumsys.h>
+#include <unicode/ures.h>
 #include <unicode/ustring.h>
 #include <unicode/uversion.h>
 
@@ -238,25 +240,91 @@ static void tags_add(TagList *l, char *t)
     l->tags[l->n++] = t;
 }
 
-/* Each service's available locales as canonical BCP 47 tags: ICU's own list for the service and the locales its
-   data has, and the default locale, which §9.1 requires to be available. ICU's data does not change in a process,
-   so intl_host_init builds the lists once, from core/platform.c's declare column before any flow. */
+/* Each service's available locales as canonical BCP 47 tags, chosen as Chromium's V8 chooses them, and the default
+   locale, which ECMA-402 §9.1 requires to be available. ICU's data does not change in a process, so
+   intl_host_init builds the lists once, from core/platform.c's declare column before any flow. */
 static TagList g_available[SVC_N];
 
+/* V8's ValidateResource (src/objects/intl-objects.cc at the v8_revision the DEPS of Chromium 155.0.8059.84 pins):
+   whether the ICU locale `icu` has its own bundle in the tree `path` (NULL: the main tree) and, given `key`, its own
+   resource of that name; failing that, the same of its language and script, or of its language alone. */
+static bool own_resource(const char *path, const char *icu, const char *key)
+{
+    char lang[ULOC_LANG_CAPACITY], script[ULOC_SCRIPT_CAPACITY], country[ULOC_COUNTRY_CAPACITY], up[64];
+    UErrorCode st = U_ZERO_ERROR;
+    UResourceBundle *b = ures_open(path, icu, &st);
+    bool ok = false;
+
+    if (b && st == U_ZERO_ERROR) {
+        if (!key) ok = true;
+        else {
+            UResourceBundle *k = ures_getByKey(b, key, NULL, &st);
+
+            ok = k && st == U_ZERO_ERROR;
+            ures_close(k);
+        }
+    }
+    ures_close(b);
+    if (ok) return true;
+    st = U_ZERO_ERROR;
+    uloc_getLanguage(icu, lang, (int32_t)sizeof lang, &st);
+    uloc_getScript(icu, script, (int32_t)sizeof script, &st);
+    uloc_getCountry(icu, country, (int32_t)sizeof country, &st);
+    CHECKF(U_SUCCESS(st), "ICU could not split its own locale %s: %s", icu, u_errorName(st));
+    if (country[0] && script[0]) snprintf(up, sizeof up, "%s_%s", lang, script);
+    else if (country[0] || script[0]) snprintf(up, sizeof up, "%s", lang);
+    else return false;
+    return own_resource(path, up, key);
+}
+
+/* V8's BuildLocaleSet over one ICU locale: kept when its bundle holds the service's resource (nb answered by no's),
+   and with a script, its language and region without it as well. */
+static void available_add(TagList *l, const char *icu, const char *path, const char *key)
+{
+    char lang[ULOC_LANG_CAPACITY], script[ULOC_SCRIPT_CAPACITY], country[ULOC_COUNTRY_CAPACITY], bare[64];
+    UErrorCode st = U_ZERO_ERROR;
+    char *tag;
+
+    if (!own_resource(path, icu, key) && (strcmp(icu, "nb") != 0 || !own_resource(path, "no", key))) return;
+    tag = bcp47_of(icu);
+    if (tag) {
+        tags_add(l, canonical_tag(tag));
+        free(tag);
+    }
+    uloc_getLanguage(icu, lang, (int32_t)sizeof lang, &st);
+    uloc_getScript(icu, script, (int32_t)sizeof script, &st);
+    uloc_getCountry(icu, country, (int32_t)sizeof country, &st);
+    CHECKF(U_SUCCESS(st), "ICU could not split its own locale %s: %s", icu, u_errorName(st));
+    if (!script[0]) return;
+    snprintf(bare, sizeof bare, country[0] ? "%s_%s" : "%s", lang, country);
+    if ((tag = bcp47_of(bare)) != NULL) {
+        tags_add(l, canonical_tag(tag));
+        free(tag);
+    }
+}
+
+/* V8's per-service lists: a Collator's are ICU's collator locales with their own bundle in the coll tree; a
+   NumberFormat's and a DateTimeFormat's are ICU's available locales, legacy aliases included, whose own bundle
+   holds NumberElements and calendar. Measured in Chrome for Testing 155.0.8059.84 on Linux:
+   DateTimeFormat.supportedLocalesOf of zz, de, yue, ckb, mi and xh answers de alone, where ICU's DateFormat list
+   holds ckb, mi and xh. */
 static void available_build(TagList *l, Service svc)
 {
-    int32_t i, n;
+    if (svc == SVC_COLLATOR) {
+        int32_t i, n = ucol_countAvailable();
 
-    n = svc == SVC_COLLATOR ? ucol_countAvailable() : svc == SVC_NUMBER ? unum_countAvailable() : udat_countAvailable();
-    for (i = 0; i < n; i++) {
-        const char *id = svc == SVC_COLLATOR ? ucol_getAvailable(i) : svc == SVC_NUMBER ? unum_getAvailable(i)
-                                                                                         : udat_getAvailable(i);
-        char *tag = bcp47_of(id), *canon;
+        for (i = 0; i < n; i++)
+            available_add(l, ucol_getAvailable(i), U_ICUDATA_NAME U_TREE_SEPARATOR_STRING "coll", NULL);
+    } else {
+        UErrorCode st = U_ZERO_ERROR;
+        UEnumeration *e = uloc_openAvailableByType(ULOC_AVAILABLE_WITH_LEGACY_ALIASES, &st);
+        const char *id;
 
-        if (!tag) continue;
-        canon = canonical_tag(tag);
-        free(tag);
-        tags_add(l, canon);
+        CHECKF(U_SUCCESS(st), "ICU could not list its locales: %s", u_errorName(st));
+        while ((id = uenum_next(e, NULL, &st)) != NULL && U_SUCCESS(st))
+            available_add(l, id, NULL, svc == SVC_NUMBER ? "NumberElements" : "calendar");
+        CHECKF(U_SUCCESS(st), "ICU could not list its locales: %s", u_errorName(st));
+        uenum_close(e);
     }
     tags_add(l, reclaim_strdup(INTL_DEFAULT_LOCALE));
 }
