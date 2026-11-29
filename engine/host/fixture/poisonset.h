@@ -4,7 +4,7 @@
    (ECMA-262 §7.3.6). A browser fills its own lists and every record it hands out by [[DefineOwnProperty]], so no
    setter runs; a setter that does is logged by name. Each probe reports 1 (its value is right), 0 (wrong) or E
    (it threw), so an unbuilt API costs its own probe only, in a fixed order so the asynchronous four may settle in
-   any order. The page's own writes go to a string and a Map, which no prototype setter sees, and its descriptors
+   any order, and spelled in URL-unreserved characters so the report's query carries it unencoded. The page's own writes go to a string and a Map, which no prototype setter sees, and its descriptors
    have a null prototype, since §6.2.6.5 ToPropertyDescriptor's HasProperty would find the poisoned `value`. One of
    test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines
    before including it. */
@@ -30,7 +30,7 @@
     "  var order = 'json split exec map from entries spread dom rect encode headers push frame timer all body hash';" \
     "  function line() {" \
     "    var s = '';" \
-    "    order.split(' ').forEach(function (k) { if (res.has(k)) s += k + ':' + res.get(k) + ','; });" \
+    "    order.split(' ').forEach(function (k) { if (res.has(k)) s += k + '-' + res.get(k) + '.'; });" \
     "    return s;" \
     "  }" \
     "  probe('json', function () {" \
