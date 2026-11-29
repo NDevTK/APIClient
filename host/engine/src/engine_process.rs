@@ -5,15 +5,17 @@
 //! closes the channel. Its records and the instance's output reach the zone as `Output` events: the process
 //! has no stderr.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::OnceLock;
 
 use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::{Channel, Locked, Role, lockdown};
 
 use super::abi::{InitFacts, RequestIdentity};
-use super::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance, Host};
-use super::protocol::{Call, Event, IDENTITY, LEN_BYTES};
+use super::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance, Host, Storage};
+use super::protocol::{
+    Call, Event, IDENTITY, LEN_BYTES, SPILL_BYTES_HEAD, spill_bytes_head, spill_write_head,
+};
 
 /// The switch that makes the host binary an engine process (Chromium's `--type=renderer`).
 pub const SWITCH: &str = "--type=engine";
@@ -80,7 +82,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
     Some(match call {
         Call::Module { .. } => panic!("the zone sent a second module"),
         Call::SpillWritten(_) | Call::SpillBytes(_) => {
-            panic!("the zone answered a storage request the process did not make")
+            panic!("the zone answered a disk tier request the process did not make")
         }
         Call::Init { html, facts } => {
             let f = |i: usize| facts[i].as_slice();
@@ -269,21 +271,75 @@ fn calls() -> std::sync::MutexGuard<'static, Calls> {
         .expect("the zone's frames are read by one thread")
 }
 
-/// The instance's storage request: sent, and its answer from the zone, which sends nothing else meanwhile.
-fn storage(e: Event) -> Option<Call> {
-    let answered = !matches!(e, Event::SpillDrop { .. });
-    send(&e);
-    if !answered {
-        return None;
+/// The instance's disk tier (instance.rs's Storage), over the channel. A request is answered by the zone before
+/// it sends anything else, so the zone's answer is the next frame on the channel.
+const STORAGE: Storage = Storage {
+    write: spill_write,
+    read: spill_read,
+    drop: spill_drop,
+};
+
+/// Writes `bytes` to the zone mid-frame. A write that fails means the zone is gone, and the process ends.
+fn send_raw(bytes: &[u8]) {
+    let mut chan = CHANNEL
+        .get()
+        .expect("the channel is set before anything is sent");
+    if chan.write_all(bytes).is_err() {
+        std::process::exit(1);
     }
-    let reply = next_call(&mut calls()).expect("the zone answers a storage request before it ends");
-    let fits = matches!(
-        (&e, &reply),
-        (Event::SpillWrite(_), Call::SpillWritten(_))
-            | (Event::SpillRead { .. }, Call::SpillBytes(_))
-    );
-    assert!(fits, "the zone answered {e:?} with {reply:?}");
-    Some(reply)
+}
+
+/// `Event::SpillWrite` over the concatenation of `parts`, streamed from them, and the zone's key.
+fn spill_write(parts: &[&[u8]]) -> u64 {
+    let len = parts.iter().map(|p| p.len() as u64).sum();
+    send_raw(&spill_write_head(len));
+    for p in parts {
+        send_raw(p);
+    }
+    match next_call(&mut calls()) {
+        Some(Call::SpillWritten(k)) => k,
+        reply => panic!("the zone answered a disk tier write with {reply:?}"),
+    }
+}
+
+/// `Event::SpillRead`, and the answer's blob read from the channel into `sink` a chunk at a time; false for the
+/// zone's refusal or for a blob of another length than `len`, read and handed nowhere.
+fn spill_read(key: u64, off: u64, len: u64, sink: &mut dyn FnMut(&[u8])) -> bool {
+    send(&Event::SpillRead { key, off, len });
+    let mut frames = calls();
+    let chan = frames
+        .drained()
+        .expect("the zone sent a frame before it answered the disk tier's read");
+    let read = |chan: &mut &Channel, b: &mut [u8]| {
+        chan.read_exact(b)
+            .unwrap_or_else(|e| panic!("the zone's channel ended inside its disk tier answer: {e}"))
+    };
+    let mut n = [0u8; LEN_BYTES];
+    read(chan, &mut n);
+    let payload = u64::from_le_bytes(n);
+    let mut head = [0u8; SPILL_BYTES_HEAD];
+    let head = &mut head[..payload.min(SPILL_BYTES_HEAD as u64) as usize];
+    read(chan, head);
+    let Some(mut left) = spill_bytes_head(head, payload)
+        .unwrap_or_else(|m| panic!("the zone sent a malformed disk tier answer: {}", m.0))
+    else {
+        return false;
+    };
+    let fits = left == len;
+    let mut chunk = vec![0u8; 1 << 16];
+    while left > 0 {
+        let k = left.min(chunk.len() as u64) as usize;
+        read(chan, &mut chunk[..k]);
+        if fits {
+            sink(&chunk[..k]);
+        }
+        left -= k as u64;
+    }
+    fits
+}
+
+fn spill_drop(key: u64, len: u64) {
+    send(&Event::SpillDrop { key, len });
 }
 
 /// The zone's frames, which this codebase computed: a frame that does not decode is a broken contract.
@@ -307,7 +363,7 @@ fn serve(locked: Locked) {
     else {
         panic!("the zone's first message to an engine process is not its module");
     };
-    let mut inst = EngineInstance::new(&locked, &compiled, Host::new(output, storage, ceiling));
+    let mut inst = EngineInstance::new(&locked, &compiled, Host::new(output, STORAGE, ceiling));
     drop(compiled);
     // main.c's qjs_set_platform_room, stated once before Init: RAM pressure's limit is then the heap size the
     // zone's grant allows (ram_limit.c's platform room).

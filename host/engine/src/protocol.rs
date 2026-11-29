@@ -302,10 +302,55 @@ impl Writer {
         self.0.extend_from_slice(v);
     }
     /// The frame: the payload behind its length, which `new` reserved.
-    fn frame(mut self) -> Vec<u8> {
-        let n = (self.0.len() - 8) as u64;
+    fn frame(self) -> Vec<u8> {
+        self.head(0)
+    }
+    /// The frame's head when `tail` more payload bytes follow it on the stream.
+    fn head(mut self, tail: u64) -> Vec<u8> {
+        let n = (self.0.len() - 8) as u64 + tail;
         self.0[..8].copy_from_slice(&n.to_le_bytes());
         self.0
+    }
+}
+
+/// The head of `Event::SpillWrite`'s frame over a blob of `len` bytes, which the sender streams after it: the
+/// head and the blob are that event's encoding.
+pub fn spill_write_head(len: u64) -> Vec<u8> {
+    let mut w = Writer::new(SPILL_WRITE);
+    w.u64(len);
+    w.head(len)
+}
+
+/// The payload bytes of `Call::SpillBytes` before its blob: the header and the answer's tag, then the blob's
+/// length where the zone gave one.
+pub const SPILL_BYTES_REFUSED: usize = 8;
+pub const SPILL_BYTES_HEAD: usize = SPILL_BYTES_REFUSED + 8;
+
+/// The blob length a `Call::SpillBytes` payload states in `head`, its first SPILL_BYTES_REFUSED bytes for a
+/// payload of that length and SPILL_BYTES_HEAD bytes for a longer one; None for the zone's refusal. Whatever
+/// else the head holds is malformed, as `Call::decode` refuses it.
+pub fn spill_bytes_head(head: &[u8], payload: u64) -> Result<Option<u64>, Malformed> {
+    let (mut r, kind) = Reader::open(head)?;
+    if kind != SPILL_BYTES {
+        return Err(Malformed(format!(
+            "message kind {kind} where the disk tier's read is answered"
+        )));
+    }
+    match (r.u8()?, payload == SPILL_BYTES_REFUSED as u64) {
+        (0, true) => r.end().map(|()| None),
+        (1, false) => {
+            let n = r.u64()?;
+            r.end()?;
+            if payload - SPILL_BYTES_HEAD as u64 != n {
+                return Err(Malformed(format!(
+                    "a {payload}-byte answer stating a {n}-byte blob"
+                )));
+            }
+            Ok(Some(n))
+        }
+        (t, _) => Err(Malformed(format!(
+            "a disk tier answer tagged {t} in a {payload}-byte payload"
+        ))),
     }
 }
 
@@ -967,6 +1012,28 @@ mod tests {
         for e in events {
             assert_eq!(Event::decode(&payload(&e.encode())), Ok(e));
         }
+    }
+
+    /// A streamed disk tier write is the event's own encoding, and a streamed read's head states what
+    /// `Call::decode` reads from the whole answer.
+    #[test]
+    fn streamed_spill_frames_are_the_messages_encodings() {
+        let mut streamed = spill_write_head(4);
+        streamed.extend_from_slice(b"cold");
+        assert_eq!(streamed, Event::SpillWrite(b"cold".to_vec()).encode());
+        for (answer, stated) in [
+            (Call::SpillBytes(None), None),
+            (Call::SpillBytes(Some(b"blob".to_vec())), Some(4)),
+            (Call::SpillBytes(Some(Vec::new())), Some(0)),
+        ] {
+            let p = payload(&answer.encode());
+            let head = &p[..p.len().min(SPILL_BYTES_HEAD)];
+            assert_eq!(spill_bytes_head(head, p.len() as u64), Ok(stated));
+        }
+        let p = payload(&Call::SpillBytes(Some(b"blob".to_vec())).encode());
+        assert!(spill_bytes_head(&p[..SPILL_BYTES_HEAD], p.len() as u64 + 1).is_err());
+        let w = payload(&Call::SpillWritten(3).encode());
+        assert!(spill_bytes_head(&w[..SPILL_BYTES_REFUSED], SPILL_BYTES_REFUSED as u64).is_err());
     }
 
     /// What a compromised engine process could send is refused with an error, never a panic.

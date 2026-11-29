@@ -114,6 +114,12 @@ impl<R: Read> FrameReader<R> {
             }
         }
     }
+
+    /// The stream itself, for a caller that reads the next frame from it unbuffered; None while bytes of a
+    /// frame are buffered here, which the stream no longer holds.
+    pub fn drained(&mut self) -> Option<&mut R> {
+        (self.frames.start == self.frames.buf.len()).then_some(&mut self.r)
+    }
 }
 
 #[cfg(test)]
@@ -157,6 +163,19 @@ mod tests {
         let mut control = FrameBuffer::new(4, 16);
         control.push(&16u32.to_le_bytes());
         assert_eq!(control.take(), None);
+    }
+
+    /// The stream is handed out only once every byte read from it has been taken as a frame.
+    #[test]
+    fn the_stream_is_handed_out_drained() {
+        let mut bytes = frame(8, b"one");
+        bytes.extend(frame(8, b"two"));
+        let mut r = FrameReader::new(&bytes[..], 8, 16);
+        assert!(r.drained().is_some());
+        assert_eq!(r.read_frame().expect("readable"), Some(Ok(b"one".to_vec())));
+        assert!(r.drained().is_none(), "the second frame is buffered");
+        assert_eq!(r.read_frame().expect("readable"), Some(Ok(b"two".to_vec())));
+        assert!(r.drained().is_some());
     }
 
     #[test]

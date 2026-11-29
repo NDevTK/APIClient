@@ -12,7 +12,7 @@ use wasmtime::{
 
 use super::abi::{EXPORTS, ExportTable};
 use super::imports;
-use super::protocol::{Call, ENGINE_HEAP_MAX, Event};
+use super::protocol::ENGINE_HEAP_MAX;
 
 /// A function type spelled `<results>(<params>)` over i32, i64, f32, f64: `i32(i64,i32)`, `(i64)`. An import's
 /// declared type and a host entry's, and an export's and the host's call of it, are compared in this spelling.
@@ -36,9 +36,7 @@ pub fn spell(ty: &FuncType) -> String {
 /// and stderr (2) go.
 pub struct Host {
     pub output: fn(u8, &[u8]),
-    /// Asks the zone for the instance's storage (a disk tier write, read or drop) and answers the zone's
-    /// reply, None for a drop, which has none.
-    pub storage: fn(Event) -> Option<Call>,
+    pub storage: Storage,
     /// The zone's last grant of the platform's room and the heap size it was made at (`grant_room`).
     room: Option<RoomGrant>,
     /// The most the instance's linear memory may hold, as the zone last stated it.
@@ -53,6 +51,20 @@ pub struct Host {
 /// mappings outside the linear memory, and its rise within a run is what this must cover.
 const HOST_HEADROOM_BYTES: u64 = 128 << 20;
 
+/// The zone's disk tier as the engine process reaches it. A write and a read stream their bytes between the
+/// instance's memory and the channel, so the process allocates nothing beside them however large the blob,
+/// since a write is a sale's at the RAM floor: `write` sends `parts` as one blob and answers its key, 0 where
+/// the zone refused; `read` hands `sink` the `len` bytes at `off` of blob `key` in order and answers false,
+/// having handed none, where the zone refused; `drop` is unanswered.
+#[derive(Clone, Copy)]
+pub struct Storage {
+    pub write: fn(parts: &[&[u8]]) -> u64,
+    pub read: SpillRead,
+    pub drop: fn(key: u64, len: u64),
+}
+
+pub type SpillRead = fn(key: u64, off: u64, len: u64, sink: &mut dyn FnMut(&[u8])) -> bool;
+
 /// The bytes of the platform's room the zone granted and the instance's linear memory size then.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RoomGrant {
@@ -63,7 +75,7 @@ pub(crate) struct RoomGrant {
 impl Host {
     /// `ceiling` is the zone's first statement of the most the instance's linear memory may hold, which
     /// bounds its instantiation as well.
-    pub fn new(output: fn(u8, &[u8]), storage: fn(Event) -> Option<Call>, ceiling: u64) -> Host {
+    pub fn new(output: fn(u8, &[u8]), storage: Storage, ceiling: u64) -> Host {
         Host {
             output,
             storage,
@@ -384,6 +396,12 @@ mod tests {
         b'r', b'o', b'w', 0x00, 0x00, 0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x40, 0x00, 0x0b,
     ];
     const PAGE: u64 = 65_536;
+    /// A disk tier that refuses every write and read, for instances that never reach one.
+    const NO_STORAGE: Storage = Storage {
+        write: |_| 0,
+        read: |_, _, _, _| false,
+        drop: |_, _| {},
+    };
 
     /// The armed control of EngineInstance::new's one-instance check: the second take is refused.
     #[test]
@@ -409,7 +427,7 @@ mod tests {
     fn a_throw_at_the_floor_needs_no_growth() {
         let engine = engine();
         let module = Module::new(&engine, THROW_CATCH).expect("the throw module compiles");
-        let mut store = store(&engine, Host::new(|_, _| {}, |_| None, PAGE));
+        let mut store = store(&engine, Host::new(|_, _| {}, NO_STORAGE, PAGE));
         let instance =
             Instance::new(&mut store, &module, &[]).expect("the throw module instantiates");
         let f = instance
@@ -422,7 +440,7 @@ mod tests {
         assert_eq!(store.gc_heap_capacity() as u64, GC_HEAP_BYTES);
 
         // The control: a store whose GC heap was never taken meets the same floor and the throw fails.
-        let mut bare = Store::new(&engine, Host::new(|_, _| {}, |_| None, 0));
+        let mut bare = Store::new(&engine, Host::new(|_, _| {}, NO_STORAGE, 0));
         bare.limiter(|h| h as &mut dyn ResourceLimiter);
         let instance =
             Instance::new(&mut bare, &module, &[]).expect("the throw module instantiates");
@@ -440,7 +458,7 @@ mod tests {
     fn memory_grows_to_the_ceiling_and_no_further() {
         let engine = engine();
         let module = Module::new(&engine, GROW).expect("the grow module compiles");
-        let mut store = store(&engine, Host::new(|_, _| {}, |_| None, 3 * PAGE));
+        let mut store = store(&engine, Host::new(|_, _| {}, NO_STORAGE, 3 * PAGE));
         let instance =
             Instance::new(&mut store, &module, &[]).expect("the grow module instantiates");
         let grow = instance
@@ -461,7 +479,7 @@ mod tests {
     fn memory_grows_to_the_grant_less_the_headroom_and_no_further() {
         let engine = engine();
         let module = Module::new(&engine, GROW).expect("the grow module compiles");
-        let mut store = store(&engine, Host::new(|_, _| {}, |_| None, u64::MAX));
+        let mut store = store(&engine, Host::new(|_, _| {}, NO_STORAGE, u64::MAX));
         let instance =
             Instance::new(&mut store, &module, &[]).expect("the grow module instantiates");
         let grow = instance

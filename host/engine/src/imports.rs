@@ -185,12 +185,13 @@ fn words(data: &[u8], at: u64, n: u64, what: &str) -> Vec<u64> {
         .collect()
 }
 
-/// spill_js.c's spill_js_write as renderer.html's Module.spillStore.write answers it: the parts copied into
-/// one blob, handed to the zone, and the key it names it by written at `key`; -1 where the zone refused.
+/// spill_js.c's spill_js_write as renderer.html's Module.spillStore.write answers it: the parts streamed to the
+/// zone as one blob, and the key it names it by written at `key`; -1 where the zone refused.
 fn spill_write(mut caller: Caller<'_, Host>, parts: i64, n: i32, key: i64) -> i32 {
     let n = u64::try_from(n).expect("spill_js_write takes a part count of 0 or more");
     let mem = memory(&mut caller);
-    let blob = {
+    let write = caller.data().storage.write;
+    let k = {
         let data = mem.data(&caller);
         let w = words(
             data,
@@ -198,17 +199,11 @@ fn spill_write(mut caller: Caller<'_, Host>, parts: i64, n: i32, key: i64) -> i3
             2 * n,
             "spill_js_write's parts",
         );
-        let mut blob = Vec::new();
-        for p in w.chunks_exact(2) {
-            blob.extend_from_slice(guest_range(data, p[0], p[1], "a spill part"));
-        }
-        blob
-    };
-    let ask = caller.data().storage;
-    let Some(super::protocol::Call::SpillWritten(k)) =
-        ask(super::protocol::Event::SpillWrite(blob))
-    else {
-        unreachable!("engine_process's storage answers a write with SpillWritten");
+        let parts: Vec<&[u8]> = w
+            .chunks_exact(2)
+            .map(|p| guest_range(data, p[0], p[1], "a spill part"))
+            .collect();
+        write(&parts)
     };
     if k == 0 {
         return -1;
@@ -223,8 +218,8 @@ fn spill_write(mut caller: Caller<'_, Host>, parts: i64, n: i32, key: i64) -> i3
     0
 }
 
-/// spill_js.c's spill_js_read: `total` bytes at `off` of blob `key` from the zone, scattered into the `n`
-/// buffers; -1 where the zone refused.
+/// spill_js.c's spill_js_read: `total` bytes at `off` of blob `key` from the zone, streamed into the `n`
+/// buffers in order; -1 where the zone refused.
 fn spill_read(
     mut caller: Caller<'_, Host>,
     key: i64,
@@ -235,58 +230,57 @@ fn spill_read(
 ) -> i32 {
     let n = u64::try_from(n).expect("spill_js_read takes a buffer count of 0 or more");
     let mem = memory(&mut caller);
-    let (ptrs, sizes) = {
-        let data = mem.data(&caller);
-        (
-            words(
-                data,
-                addr(bufs, "spill buffers"),
-                n,
-                "spill_js_read's buffers",
-            ),
-            words(
-                data,
-                addr(lens, "spill lengths"),
-                n,
-                "spill_js_read's lengths",
-            ),
-        )
-    };
+    let read = caller.data().storage.read;
+    let data = mem.data_mut(&mut caller);
+    let ptrs = words(
+        data,
+        addr(bufs, "spill buffers"),
+        n,
+        "spill_js_read's buffers",
+    );
+    let sizes = words(
+        data,
+        addr(lens, "spill lengths"),
+        n,
+        "spill_js_read's lengths",
+    );
     let total = sizes
         .iter()
         .try_fold(0u64, |a, &b| a.checked_add(b))
         .expect("a read's total overflows");
-    let ask = caller.data().storage;
-    let read = super::protocol::Event::SpillRead {
-        key: addr(key, "spill key"),
-        off: addr(off, "spill offset"),
-        len: total,
-    };
-    let Some(super::protocol::Call::SpillBytes(bytes)) = ask(read) else {
-        unreachable!("engine_process's storage answers a read with SpillBytes");
-    };
-    let Some(bytes) = bytes.filter(|b| b.len() as u64 == total) else {
-        return -1;
-    };
-    let data = mem.data_mut(&mut caller);
-    let mut at = 0usize;
     for (&p, &len) in ptrs.iter().zip(&sizes) {
-        let len = len as usize;
-        guest_range_mut(data, p, len as u64, "a spill read buffer")
-            .copy_from_slice(&bytes[at..at + len]);
-        at += len;
+        guest_range(data, p, len, "a spill read buffer");
+    }
+    // The buffer being filled and how far into it.
+    let (mut at, mut into) = (0usize, 0u64);
+    let mut sink = |mut chunk: &[u8]| {
+        while !chunk.is_empty() {
+            let room = sizes[at] - into;
+            if room == 0 {
+                (at, into) = (at + 1, 0);
+                continue;
+            }
+            let k = chunk.len().min(room as usize);
+            guest_range_mut(data, ptrs[at] + into, k as u64, "a spill read buffer")
+                .copy_from_slice(&chunk[..k]);
+            into += k as u64;
+            chunk = &chunk[k..];
+        }
+    };
+    if !read(
+        addr(key, "spill key"),
+        addr(off, "spill offset"),
+        total,
+        &mut sink,
+    ) {
+        return -1;
     }
     0
 }
 
 /// spill_js.c's spill_js_drop_import: the zone forgets blob `key` of `len` bytes.
 fn spill_drop(caller: Caller<'_, Host>, key: i64, len: i64) {
-    let ask = caller.data().storage;
-    let none = ask(super::protocol::Event::SpillDrop {
-        key: addr(key, "spill key"),
-        len: addr(len, "spill length"),
-    });
-    assert!(none.is_none(), "a drop is unanswered");
+    (caller.data().storage.drop)(addr(key, "spill key"), addr(len, "spill length"));
 }
 
 /// renderer.html's Module.platformRoom, as ram_limit.c's rl_platform_room_js calls it: the bytes the platform
