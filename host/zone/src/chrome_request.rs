@@ -1,13 +1,10 @@
 //! The header list the followed Chromium puts on the wire for one request, in its order: the user agent's own
 //! fields (Fetch §4.1 Main fetch's `Accept` and `Accept-Language`, User-Agent Client Hints, `Upgrade-Insecure-
 //! Requests`, RFC 9218 `Priority`) around the fields the zone computed (Fetch Metadata, `Origin`, `Referer`,
-//! `Cookie`) and the page's own. Values and orders are measured from Chrome for Testing 155.0.8059.84 on Linux
-//! over HTTP/2, loading testing/fetch_metadata_site.mjs through testing/wire_capture.mjs --site (lane host6,
-//! 2026-11-28): a typed navigation, an iframe, a stylesheet, parser-inserted and `crossorigin` scripts, images,
-//! a preloaded font, and `fetch()` GETs and POSTs. Names are spelled as Chromium's request holds them, which
-//! is what HTTP/1.1 carries (HTTP/2 lowercases them): its own fields in Title-Case, the client hints and
-//! `priority` in lower case, a page's as the page wrote them (Chrome for Testing 155.0.8059.84 over cleartext
-//! HTTP/1.1, lane host7, 2026-11-28).
+//! `Cookie`) and the page's own, each name spelled as Chromium's request holds it (HTTP/2 lowercases them).
+//! Measured from Chrome for Testing 155.0.8059.84 on Linux: values and orders over HTTP/2 (testing/
+//! fetch_metadata_site.mjs through testing/wire_capture.mjs --site, lane host6, 2026-11-28), and spellings over
+//! cleartext HTTP/1.1 (testing/wire_h1_native.mjs's page, lane host7, 2026-11-28).
 //!
 //! Named residual. Not covered: the position of a page's own fields among the client hints, which Chromium
 //! takes from a hash map's iteration (`content-type` stood before `user-agent` on a POST, `x-a` after it on a
