@@ -934,6 +934,15 @@ OpenerPolicyValue window_proxy_opener_policy(JSValueConst proxy);
    PER FLOW, through the same capture every other read of this record goes through. */
 bool window_proxy_ever_navigated(JSValueConst proxy);
 
+/* HTML §7.4.2.5 Aborting navigation's set the ongoing navigation, for a navigation §7.4.2.2 Beginning navigation
+   begins on a navigable this agent holds: the navigable's ongoing navigation becomes a fresh navigation ID, which
+   is answered. Per flow. */
+uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy);
+
+/* The navigable's ongoing navigation as the running flow sees it: the ID of the navigation last begun on it, or 0
+   for none. Per flow. */
+uint32_t window_proxy_ongoing_navigation(JSValueConst proxy);
+
 /* HTML §8.4.1 "Opening the input stream" step 13's "Set document's is initial about:blank to false" — the ONE
    byte, and never routed through window_proxy_navigate: §8.4.1 replaces a Document's CONTENT while keeping the
    same Document object, so every other row of the binding a navigation moves is unchanged here. PER FLOW, so

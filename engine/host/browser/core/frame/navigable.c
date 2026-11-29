@@ -950,6 +950,8 @@ enum {
                                                   resource as [ArrayBuffer body, content-type], or JS_NULL */
     NAV_LOAD_ARG_REQUEST_REFERRER_POLICY,      /* §7.4.2.2's referrerPolicy: the document state's request one */
     NAV_LOAD_ARG_INITIATOR_DOCUMENT,           /* §7.4.2.2's sourceDocument, by its world document name */
+    NAV_LOAD_ARG_NAVIGATION_ID,                /* §7.4.2.2's navigationId, which the navigable's ongoing
+                                                  navigation (§7.4.2.5) was set to when the load was enqueued */
     NAV_LOAD_ARG_COUNT
 };
 
@@ -1384,6 +1386,21 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     STEP_ARM(NAV_LOAD_FETCH);
     addr = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL));
     if (!addr) return JS_STEP_ABRUPT;
+    /* §7.4.2.2's in-parallel steps and §7.4.5's fetch abort a navigation whose navigable's "ongoing navigation is
+       no longer navigationId": a later navigation of the navigable, begun since this one, replaces it. Asked at
+       both entries, before the request is asked and when its response arrives, so a superseded load neither
+       fetches nor commits. */
+    {
+        uint32_t id = 0;
+
+        CHECK(JS_ToUint32(ctx, &id, nav_load_arg(s, NAV_LOAD_ARG_NAVIGATION_ID)) == 0,
+              "navigable: a document load's navigation ID would not convert");
+        DCHECK(id != 0, "a document load carries no navigation ID — navigable_load_enqueue states one");
+        if (window_proxy_ongoing_navigation(proxy) != id) {
+            JS_FreeCString(ctx, addr);
+            return JS_STEP_DONE;
+        }
+    }
     /* CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE's word for this navigation, RIDING THE JOB — asserted once
        here for both readers of it below (the request the host is asked to perform, and §7.1.3.2's swap record
        when the response's opener policy forces a new browsing context group). It is stated by the OPERATION
@@ -1493,10 +1510,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         JS_FreeCString(ctx, addr);
         return JS_STEP_DONE;
     }
-    /* Named residual. Not covered: §7.4.2.5's ongoing navigation, so a later navigation of this navigable begun
-       while this fetch was in flight does not abandon this one. Next diff builds the navigation id on the
-       navigable's record, compared here. Absence shows as a superseded navigation's document committing and
-       running its scripts before the later navigation's document replaces it. */
     DCHECK(fetches || !nav_load_responded(s), "a document load's response task ran for a destination that fetches "
                                               "nothing, so no request of this job was handed to the zone");
     if (fetches) {
@@ -2292,6 +2305,10 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     JSValue coep, coep_endpoint, coep_ro, coep_ro_endpoint, integ, refpol, reqpol, initdoc, cspro;
 
     DCHECK(g_nav_load_stepid >= 0, "a document load was enqueued before navigable_init registered its job");
+    /* HTML §7.4.2.2 Beginning navigation: "Set the ongoing navigation for navigable to navigationId", which
+       abandons any load of this navigable enqueued before it (js_nav_load_step). Every caller begins a
+       navigation: a navigate, a reload, a create's first navigation and a fresh open. */
+    const uint32_t navigation_id = window_proxy_set_ongoing_navigation(proxy);
     url = JS_NewString(ctx, addr);
     CHECK(!JS_IsException(url), "the document-load job's address could not be allocated");
     /* §7.4.2.2's initiatorOriginSnapshot — "set initiatorOriginSnapshot to sourceDocument's origin" — WHICH IS
@@ -2495,6 +2512,7 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     argv[NAV_LOAD_ARG_DOCUMENT_RESOURCE] = res;
     argv[NAV_LOAD_ARG_REQUEST_REFERRER_POLICY] = reqpol;
     argv[NAV_LOAD_ARG_INITIATOR_DOCUMENT] = initdoc;
+    argv[NAV_LOAD_ARG_NAVIGATION_ID] = JS_NewUint32(ctx, navigation_id);
     fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 0, COUNTOF(argv), argv);
     CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
     JS_EnqueueCallTask(ctx, fn, 0, NULL, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.2 step 24.3's task */
@@ -2600,10 +2618,10 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
      * §7.4.2.3.2's STEPS 1-3 ARE NOT THIS BUILD'S: step 1's assert is over a historyHandling this function does
      * not carry (core/frame/location.c's loc_resolve_history_handling resolves `javascript:` to "replace"
      * before it gets here, which is §7.4.2.1's "the navigation must be a replace"'s first disjunct), and steps
-     * 2-3 read and clear §7.4.2.5's ONGOING NAVIGATION, which this build does not hold — its only two writers
-     * in the standard are §7.4.2.2 step 21 and §7.4.6.1's cross-document apply-the-history-step, and the second
-     * does not exist here, so a field written by one of two writers would answer §8.4.1 step 8 with a fact
-     * about half a mechanism.
+     * 2-3 read and clear §7.4.2.5's ongoing navigation. Named residual. Not covered: a `javascript:` navigation
+     * setting it before the scheme branch, as §7.4.2.2 does, and steps 2-3. Next diff sets it here and hands the
+     * ID to the §7.4.2.3.2 task. Absence shows as a load begun before a `javascript:` navigation of the same
+     * navigable committing after it.
      * STEP 4 IS BUILT AND IS A SECURITY RETURN, not a formality: "if initiatorOrigin is not same
      * ORIGIN-DOMAIN with targetNavigable's active document's origin, then return". The initiator is the
      * document whose script ran, which is `ctx`, and window_proxy_same_origin_domain_of is §7.1.1's other

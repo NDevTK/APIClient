@@ -244,6 +244,11 @@ typedef struct {
        window_proxy_navigate_to_peer). A document handle cannot say it: a load that replaces an unmaterialized
        initial about:blank keeps that Document's handle (navigable.c). Per flow, through proxy_of. */
     uint32_t active_document;
+    /* HTML §7.4.2.5 Aborting navigation's ongoing navigation, 0 for null, and the last navigation ID this navigable
+       was given: an ID names a navigation among this navigable's own, which is the only comparison the standard
+       makes with it. Per flow, through proxy_of, so two arms that each began a navigation keep their own. */
+    uint32_t ongoing_navigation;
+    uint32_t navigation_ids;
     /* HTML §7.3's "is created by web content", a top-level traversable's, one of the two disjuncts of §7.2.2.1's
        script-closable. §7.3's create-a-new-top-level-traversable is reached from `window.open()` (navigable_open),
        so every navigable window_proxy_new mints was created by web content, and the one window_proxy_new_self
@@ -1101,6 +1106,25 @@ bool window_proxy_ever_navigated(JSValueConst proxy)
 
     DCHECK(p != NULL, "something that is not a WindowProxy was asked whether its navigable has been navigated");
     return p->ever_navigated != 0;
+}
+
+uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL, "a navigation was begun on something that is not a WindowProxy");
+    DCHECK(world_doc_hosted(p->doc), "a navigation was begun on a navigable whose active document a peer holds");
+    CHECK(p->navigation_ids < UINT32_MAX, "window proxy: a navigable ran out of navigation IDs");
+    p->ongoing_navigation = ++p->navigation_ids;
+    return p->ongoing_navigation;
+}
+
+uint32_t window_proxy_ongoing_navigation(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "the ongoing navigation of something that is not a WindowProxy was asked for");
+    return p->ongoing_navigation;
 }
 
 /* HTML §8.4.1 "Opening the input stream" step 13's "Set document's is initial about:blank to false": the flag's
