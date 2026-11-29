@@ -24,6 +24,7 @@
 #include "core/realm.h"
 #include "core/structured_clone.h"
 #include "core/url/url.h"
+#include "solver/concolic.h"   /* an entry's URL is an address value, a String or a derivation of unknown input */
 #include "solver/route_seed.h"   /* §7.4.4 step 8 is where an application declares one of its own pages */
 #include "solver/reclaim.h"
 
@@ -321,20 +322,25 @@ static JSValue sh_mint_uuid(JSContext *ctx)
 }
 
 /* §7.4.1.1's "a session history entry is a struct with the following items", built with the seven this engine
-   holds. `doc_state`, `classic`, `classic_sym`, `nav_state` and `nav_sym` are CONSUMED; `url` and `scroll` are copied. The KEY and the ID
+   holds. `url` (an address value, core/dom/document.h's document_url_value), `doc_state`, `classic`, `classic_sym`,
+   `nav_state` and `nav_sym` are CONSUMED; `scroll` is copied. The KEY and the ID
    are minted here and are never arguments: §7.4.4's new entry takes neither from the entry it replaces, and
    §7.4.2.3.1's cross-document finalize — the one algorithm that DOES carry a key across — is not in this build
    (see sh_finalize_same_document_navigation). */
-static JSValue sh_entry_new(JSContext *ctx, const char *url, unsigned url_nav, JSValue doc_state, JSValue classic,
+static JSValue sh_entry_new(JSContext *ctx, JSValue url, unsigned url_nav, JSValue doc_state, JSValue classic,
                             JSValue classic_sym, JSValue nav_state, JSValue nav_sym, const char *scroll)
 {
     JSValue e = JS_NewObjectProto(ctx, JS_NULL);
 
     CHECK(!JS_IsException(e), "session history: a §7.4.1.1 entry could not be allocated");
+    DCHECK(JS_IsString(url) || concolic_is(url),
+           "a §7.4.1.1 entry was built with a URL that is no address value — every caller hands the address the "
+           "Document holds or the one §7.4.4 or §7.4.2.3.3 computed, a String or a derivation of unknown input");
     /* "step, a non-negative integer or 'pending', initially 'pending'" — the string, because a number that
        means "not a number yet" is a sentinel the assertions below could not tell from a real step. */
     JS_SetPropertyStr(ctx, e, SH_E_STEP, JS_NewString(ctx, "pending"));
-    JS_SetPropertyStr(ctx, e, SH_E_URL, JS_NewString(ctx, url));
+    /* The value, so a traversal back to this entry installs the address the page computed with its domain. */
+    JS_SetPropertyStr(ctx, e, SH_E_URL, url);
     /* The URL's provenance per component, which a traversal installs with it: the entry the navigation built
        holds the navigation's components, and one a page write built holds the page's. */
     JS_SetPropertyStr(ctx, e, SH_E_URL_NAV, JS_NewUint32(ctx, url_nav));
@@ -606,14 +612,14 @@ static bool sh_resolve_delta(JSContext *ctx, int32_t delta, uint32_t *ptarget_st
     return true;
 }
 
-/* A session history entry's URL, as the string the entry holds. OWNED — released with JS_FreeCString. */
+/* A session history entry's URL as bytes: the address value's (core/dom/document.c's document_address_example).
+   OWNED — released with JS_FreeCString. */
 static const char *sh_entry_url(JSContext *ctx, JSValueConst e)
 {
     JSValue v = JS_GetPropertyStr(ctx, e, SH_E_URL);
-    const char *s = JS_ToCString(ctx, v);
+    const char *s = document_address_example(ctx, v);
 
     JS_FreeValue(ctx, v);
-    CHECK(s != NULL, "session history: an entry's URL could not be read");
     return s;
 }
 
@@ -855,7 +861,6 @@ static bool sh_restore_persisted_state_begin(JSContext *ctx, SessionHistoryApply
 static void sh_activate_history_entry(JSContext *ctx, JSValueConst entry)
 {
     JSValue rec;
-    const char *url;
 
     {
         JSValue active = sh_active_entry(ctx);
@@ -872,12 +877,9 @@ static void sh_activate_history_entry(JSContext *ctx, JSValueConst entry)
     rec = sh_record(ctx);
     JS_SetPropertyStr(ctx, rec, SH_R_ACTIVE, JS_DupValue(ctx, entry));
     JS_FreeValue(ctx, rec);
-    /* THE ENTRY'S URL IS BYTES, SO THIS SAYS SO — a JS string handed to document_set_url is the positive
-       statement that this address is a concrete fact, which is what §7.4.1.1's stored URL is today. The
-       residual that makes it one for an address the page COMPUTED is named at §7.4.4's own entry build. */
-    url = sh_entry_url(ctx, entry);
-    document_set_url(ctx, JS_NewString(ctx, url), rec_uint(ctx, entry, SH_E_URL_NAV));
-    JS_FreeCString(ctx, url);
+    /* The entry's URL is the address value its builder held, so an address the page computed comes back with
+       its domain. */
+    document_set_url(ctx, JS_GetPropertyStr(ctx, entry, SH_E_URL), rec_uint(ctx, entry, SH_E_URL_NAV));
 }
 
 /* ---- §7.4.6.2's UPDATE DOCUMENT FOR HISTORY STEP APPLICATION -------------------------------------------------
@@ -1060,9 +1062,8 @@ hashchange:
        serialization of entry's URL". QUEUED, unlike the popstate above — which is why this is the other reach
        into §2.9 (event_target_fire) and not a second request. */
     {
-        const char *old_url = JS_ToCString(ctx, a->old_url), *new_url;
+        const char *old_url = document_address_example(ctx, a->old_url), *new_url;
 
-        CHECK(old_url != NULL, "session history: §7.4.6.2's oldURL could not be read");
         new_url = sh_entry_url(ctx, a->target_entry);
         if (!sh_fragment_equal(old_url, new_url)) {
             JSValue win = JS_GetGlobalObject(ctx);
@@ -1496,9 +1497,9 @@ JSValue session_history_active_entry_url(JSContext *ctx)
     JSValue e = sh_active_entry(ctx), url = JS_GetPropertyStr(ctx, e, SH_E_URL);
 
     JS_FreeValue(ctx, e);
-    DCHECK(JS_IsString(url),
-           "§7.4.1.1's session history entry held no URL — sh_entry_new writes one for every entry this "
-           "component makes and the field has no other writer, so an entry without one was not built here");
+    DCHECK(JS_IsString(url) || concolic_is(url),
+           "§7.4.1.1's session history entry held no URL — sh_entry_new writes an address value for every entry "
+           "this component makes and the field has no other writer, so an entry without one was not built here");
     return url;
 }
 
@@ -1689,9 +1690,8 @@ void session_history_url_update_begin(JSContext *ctx, SessionHistoryUrlUpdate *w
     DCHECK(!JS_IsUndefined(new_url) && !JS_IsNull(new_url),
            "§7.4.4 runs with a URL — its step 2 defaults newURL to the document's own address, so the caller "
            "always has one");
-    /* THE ADDRESS'S BYTES, TAKEN ONCE. Two of this algorithm's own steps are byte consumers — step 3's entry
-       and the route declaration folded into step 8 — and this is the point at which a COMPUTED address stops
-       carrying its domain, so it is spent deliberately and in one place rather than at each of them. */
+    /* The address's bytes, for the one byte consumer here: the route declaration folded into step 8. Step 3's
+       entry and step 8's set take the value. */
     new_url_bytes = document_address_example(ctx, new_url);
     DCHECK(JS_IsUndefined(w->new_entry),
            "§7.4.4's _begin ran twice over one work record — the algorithm builds ONE entry and the second "
@@ -1731,19 +1731,10 @@ void session_history_url_update_begin(JSContext *ctx, SessionHistoryUrlUpdate *w
     sh_serialize_primitive(ctx, JS_UNDEFINED, &undef);
     nav_state = sh_state_buffer(ctx, &undef);
     structured_data_free(ctx, &undef);
-    /* THE ENTRY'S URL IS THE ADDRESS'S BYTES, WHICH IS NARROWER THAN THE ADDRESS AND IS NOT WRONG. §7.4.1.1
-       gives a session history entry a URL and every reader of this one wants bytes: the entry is what a
-       traversal RE-INSTALLS, what sh_entry_url serializes for a comparison, and what a cross-document load
-       fetches. WHAT IS NOT COVERED: an entry whose URL the page COMPUTED loses the domain, so a traversal back
-       to it installs a concrete address. WHAT THE NEXT DIFF BUILDS: SH_E_URL holds the address VALUE — the
-       property already is a JSValue, so what has to change with it is sh_entry_url and its five readers, each
-       of which asks for bytes today. HOW ITS ABSENCE SHOWS: a flow that pushes a computed route, calls
-       `history.back()` and then `history.forward()` reads a `location.pathname` that no longer forks, where
-       the same flow without the round trip forks. */
     /* JS_UNDEFINED for the navigation API state's table: §7.4.4 takes §7.4.1.1's INITIAL value for that
        field -- serialized UNDEFINED through the plain entry -- which has no table at all, as the paragraph
        above explains it takes no value from the active entry either. */
-    w->new_entry = sh_entry_new(ctx, new_url_bytes, new_url_nav, doc_state, classic, classic_sym, nav_state,
+    w->new_entry = sh_entry_new(ctx, JS_DupValue(ctx, new_url), new_url_nav, doc_state, classic, classic_sym, nav_state,
                                 JS_UNDEFINED,
                                 scroll);
     JS_FreeCString(ctx, scroll);
@@ -2028,22 +2019,20 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
             JSValue scroll_v = JS_GetPropertyStr(ctx, active, SH_E_SCROLL);
             const char *scroll = JS_ToCString(ctx, scroll_v);
             StructuredData null_state;
-            const char *dest;
 
             DCHECK(JS_IsObject(doc_state), "a session history entry held no §7.4.1.2 document state");
             CHECK(scroll != NULL, "session history: an entry's scroll restoration mode could not be read");
             sh_serialize_primitive(ctx, JS_NULL, &null_state);
-            dest = document_address_example(ctx, w->url);
             /* JS_UNDEFINED, AND IT IS DECIDED RATHER THAN DEFAULTED: these bytes are
                StructuredSerializeForStorage(null) from sh_serialize_primitive, which goes through the PLAIN
                entry and has no `symbols` field for a concolic to ride -- and §2.7.4's first arm cannot reach one
                from a primitive anyway, so there is nothing for this slot to carry. */
             /* THE NAVIGATION API STATE IS THE ACTIVE ENTRY'S HERE, so its table is the active entry's too --
                 one value, both halves from one place, for the reason §7.4.4's inherit branch gives. */
-            w->history_entry = sh_entry_new(ctx, dest, w->url_nav, doc_state, sh_state_buffer(ctx, &null_state),
+            w->history_entry = sh_entry_new(ctx, JS_DupValue(ctx, w->url), w->url_nav, doc_state,
+                                            sh_state_buffer(ctx, &null_state),
                                             JS_UNDEFINED, nav_state,
                                             JS_GetPropertyStr(ctx, active, SH_E_NAV_SYM), scroll);
-            JS_FreeCString(ctx, dest);
             structured_data_free(ctx, &null_state);
             JS_FreeCString(ctx, scroll);
             JS_FreeValue(ctx, scroll_v);
@@ -2232,9 +2221,8 @@ static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             JSValue url = JS_GetPropertyStr(ctx, she, SH_E_URL);
             JSValue state = JS_GetPropertyStr(ctx, she, SH_E_NAV_STATE);
             JSValue nhe = navigation_entry_of(ctx, she);
-            const char *u = JS_ToCString(ctx, url);
+            const char *u = document_address_example(ctx, url);
 
-            CHECK(u != NULL, "a session history entry's URL could not be read for its traverse navigate event");
             navigate_event_fire_work_start(&s->fire);
             navigate_event_fire_traverse_begin(ctx, &s->fire, u, nhe, state, /*is_same_document*/ true);
             JS_FreeCString(ctx, u);
@@ -2405,7 +2393,11 @@ JSValue session_history_entry_nav_id(JSContext *ctx, JSValueConst e)
 
 JSValue session_history_entry_url(JSContext *ctx, JSValueConst e)
 {
-    return sh_entry_string(ctx, e, SH_E_URL);
+    JSValue v = JS_GetPropertyStr(ctx, e, SH_E_URL);
+
+    DCHECK(JS_IsString(v) || concolic_is(v), "a §7.4.1.1 entry's URL is no address value — sh_entry_new writes "
+                                              "one and the field has no other writer");
+    return v;
 }
 
 bool session_history_entry_is_this_document(JSContext *ctx, JSValueConst e)
@@ -2511,7 +2503,7 @@ void session_history_install_document(JSContext *ctx)
     sh_serialize_primitive(ctx, JS_UNDEFINED, &undef);
     /* JS_UNDEFINED for the same reason the other initial entry gives: §7.4.1.1's two initial values are
        serialized PRIMITIVES through the plain entry, so neither has a symbol table. */
-    entry = sh_entry_new(ctx, document_url(ctx), document_url_nav(ctx), sh_document_state_new(ctx),
+    entry = sh_entry_new(ctx, document_url_value(ctx), document_url_nav(ctx), sh_document_state_new(ctx),
                          sh_state_buffer(ctx, &nul),
                          JS_UNDEFINED, sh_state_buffer(ctx, &undef), JS_UNDEFINED, "auto");
     structured_data_free(ctx, &undef);

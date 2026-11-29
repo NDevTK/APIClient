@@ -33,8 +33,7 @@ static char *page_address(JSContext *ctx)
 
     if (!window_proxy_is(proxy) || window_proxy_is_remote(proxy)) return NULL;
     url = session_history_active_entry_url(ctx);
-    s = JS_ToCString(ctx, url);
-    CHECK(s != NULL, "open again: OOM reading the page's address");
+    s = document_address_example(ctx, url);
     if (!strncmp(s, "https:", 6) || !strncmp(s, "http:", 5)) {
         out = strdup(s);
         CHECK(out != NULL, "open again: OOM copying the page's address");

@@ -2763,8 +2763,7 @@ void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w)
        Document's address are two fields with two writers. */
     w->url = session_history_active_entry_url(ctx);
     state = session_history_active_entry_navigation_state(ctx);
-    addr = JS_ToCString(ctx, w->url);
-    CHECK(addr != NULL, "navigable: §7.4.3's destination could not be read out of the active entry");
+    addr = document_address_example(ctx, w->url);
     /* STEP 1.4: "let continue be the result of FIRING A PUSH/REPLACE/RELOAD NAVIGATE EVENT at navigation with
        navigationType set to \"reload\", isSameDocument set to FALSE, userInvolvement set to userInvolvement,
        destinationURL set to navigable's active session history entry's URL, navigationAPIState set to
@@ -2957,7 +2956,7 @@ int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSV
     STEP_DISPATCH(NAV_RELOAD_STAGES, w->stage, NAV_RELOAD_ALGORITHM, JS_STEP_ABRUPT);
 
     STEP_ARM(NAV_RELOAD_EVENT);
-    DCHECK(JS_IsString(w->url),
+    DCHECK(JS_IsString(w->url) || concolic_is(w->url),
            NAV_RELOAD_ALGORITHM " was driven over a record nothing began — navigable_reload_begin is what takes "
            "the destination off the active session history entry, and an algorithm with no destination has "
            "nothing to ask the page about and nothing to populate");
@@ -2970,8 +2969,7 @@ int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSV
        of its own — §7.2.4's `reload()` answers undefined either way — so this is the same 0 a completed
        reload returns. */
     if (!proceed) return 0;
-    addr = JS_ToCString(ctx, w->url);
-    CHECK(addr != NULL, "navigable: §7.4.3's destination could not be read back after its navigate event");
+    addr = document_address_example(ctx, w->url);
     nav_reload_enqueue(ctx, addr);
     JS_FreeCString(ctx, addr);
     return 0;
