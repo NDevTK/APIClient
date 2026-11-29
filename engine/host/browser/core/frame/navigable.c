@@ -1288,8 +1288,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     char *response_self = NULL;
     JSValue bodyv = JS_UNDEFINED, cookiesv = JS_UNDEFINED;
     /* The zone's token for the response it holds for this load, or `-` (a host that holds none, or a load that
-       fetched nothing): every exit that builds the Document elsewhere names it, and the in-agent one releases
-       it (navigable.committed). */
+       fetched nothing): every exit that builds the Document elsewhere names it. The zone keeps the response for
+       the instance's life, because every arm forked after the one send names the same token. */
     JSValue heldv = JS_UNDEFINED;
     const char *held = "-";
     /* §7.1.7's CLONE OF THE INITIATOR'S CONTAINER, carried on the job because whose clone it is belongs to the
@@ -1960,14 +1960,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        origin opaque. */
     if (!swapped && !in_agent)
         nav_load_to_peer(ctx, s, proxy, dest_url, origin, final_flags, held);
-    /* AND THE IN-AGENT ARM RELEASES THE RESPONSE THE ZONE HELD: the Document is built here, from the bytes this
-       answer carried, so nothing will name the token again. */
-    if (!swapped && in_agent && strcmp(held, "-") != 0) {
-        char *op = engine_notice_build("navigable.committed", (const char *const[]){ held }, 1);
-
-        engine_host_notify(ctx, op);
-        free(op);
-    }
     /* THE RESPONSE'S HEADER LIST OUTLIVES THIS POINT NOW, and it has to: HTML §13.2.3.2 "Determining the
        character encoding" reads the `Content-Type` header in a form of its own (Fetch §2.2.2 "Headers"' get,
        joined) and that read belongs INSIDE the component that runs the algorithm, not to this frame. The list

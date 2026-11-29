@@ -5580,8 +5580,6 @@ function noticeRefusal(f) {
              noticeName(f[3], "marks");
     case "world.gone": case "world.parked":
       return parts(2, false) || noticeName(f[1], "world");
-    case "navigable.committed":
-      return parts(2, true) || noticeName(f[1], "held-response token");
     case "remoteop.exhausted": case "remoteop.retracted":
       return parts(2, false) || noticeName(f[1], "rendezvous token");
     default:
@@ -6173,13 +6171,6 @@ async function hostNotice(eng, line) {
      since releasing an unheld world is a no-op, and only this zone knows the other instances. A booting
      instance is skipped because both delivery branches wait for `_readyP`, so it holds no foreign world
      (qjs_world_gone asserts the frontier was seeded). */
-  /* `navigable.committed <held>` — the engine built the Document of the load this zone holds `held` for in its
-     own heap, so the response is released. A token this instance does not hold names nothing to release: it
-     was released already, or held by a session before a park. */
-  if (f[0] === "navigable.committed") {
-    eng.held.delete(f[1]);
-    return;
-  }
   if (f[0] === "world.gone") {
     for (const peer of _pool) {
       if (peer === eng) continue;
@@ -6463,16 +6454,16 @@ async function engineDeliverDocument(eng, id, r, address, reach) {
          "a document load answered bytes without their response record, or the reverse, or no `how` — " +
          "navigationLoad states all three on every arm");
   const _ownCookies = await zoneAnswerSetCookies(eng, r.setCookies);
-  /* Held until the engine builds the Document here (`navigable.committed`) or names the token on a swap or
-     peer record; the held copy keeps its Set-Cookie pairs for a swap's new group. */
+  /* Held for the instance's life: every arm forked after the one send names the token, and each swap or peer
+     record that names it is seated from this copy, which keeps its Set-Cookie pairs for a swap's new group. */
   const held = "h" + (++_nextHeld);
   eng.held.set(held, { address, loaded: r });
   const record = r.reply !== null ? r.reply : { status: 0, statusText: "", headers: [], urlList: [r.url] };
   await engineReply(eng, id, r.how, reach, { ...record, setCookies: _ownCookies, held }, r.bytes);
 }
 /* The response a provision record (`navigable.swap`, `navigable.navigate`) loads its document from: the one
-   this zone holds for the record's token, taken once and only by the instance it was fetched for and at an end
-   of its redirect chain (the address asked for, or the response's URL), or for `-` a load of the address under
+   this zone holds for the record's token, read only by the instance it was fetched for and at an end of its
+   redirect chain (the address asked for, or the response's URL), or for `-` a load of the address under
    the record's own words. Null is a refusal of the instance, by name. */
 async function engineProvisionLoad(eng, line, f, P, docRecord, issuerDoc) {
   /* A top-level traversable's request, with the record's POST resource (noticeRefusal has read its fields). */
@@ -6487,7 +6478,6 @@ async function engineProvisionLoad(eng, line, f, P, docRecord, issuerDoc) {
                        "navigation of this instance to " + f[P.address]);
     return null;
   }
-  eng.held.delete(f[P.held]);
   return h.loaded;
 }
 /* A refusal of a synchronous request (a document load or an XHR fetch), recorded on the rendezvous it names.

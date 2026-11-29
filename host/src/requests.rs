@@ -120,8 +120,13 @@ enum Kind {
     Xhr,
 }
 
-/// A document response the zone fetched for one instance's §7.4.5 load and holds until that instance builds its
-/// Document (`navigable.committed`) or a provisioning record names its token.
+/// A document response the zone fetched for one instance's §7.4.5 load. Every arm forked after the one send
+/// shares its answer and so names its token, and each arm that builds its Document elsewhere (a peer, or
+/// §7.1.3.2's swap) is seated from this one record, as the shared send answers each asker; it is kept until the
+/// instance ends.
+/// Named residual. Not covered: relocating a held response to the host's disk store under RAM pressure, as the
+/// cold tail is. Next diff keeps held responses in that store by content digest. Its absence shows as the host's
+/// resident size growing with the document loads a long-lived instance made.
 pub struct HeldResponse {
     pub instance: InstanceId,
     /// The address the load asked for.
@@ -151,22 +156,17 @@ impl Held {
         token
     }
 
-    /// Takes the response `token` names for instance `at`'s load of `address` (asked for, or the response URL);
-    /// None when the zone holds no such response for that instance.
-    pub fn take(&mut self, at: InstanceId, token: &str, address: &str) -> Option<HeldResponse> {
-        let r = self.responses.get(token)?;
-        if r.instance != at || (r.address != address && r.url != address) {
-            return None;
-        }
-        self.responses.remove(token)
+    /// The response `token` names for instance `at`'s load of `address` (asked for, or the response URL); None
+    /// when the zone holds no such response for that instance.
+    pub fn get(&self, at: InstanceId, token: &str, address: &str) -> Option<&HeldResponse> {
+        self.responses
+            .get(token)
+            .filter(|r| r.instance == at && (r.address == address || r.url == address))
     }
 
-    /// `navigable.committed`: instance `at` built the Document of the load `token` names in its own heap. A token
-    /// it does not hold names nothing to release: one a provisioning record took, or one another instance holds.
-    pub fn release(&mut self, at: InstanceId, token: &str) {
-        if self.responses.get(token).is_some_and(|r| r.instance == at) {
-            self.responses.remove(token);
-        }
+    /// Instance `at` ended, so no arm of it names its responses again.
+    pub fn end(&mut self, at: InstanceId) {
+        self.responses.retain(|_, r| r.instance != at);
     }
 }
 
@@ -586,12 +586,14 @@ mod tests {
             how: "unknown",
         };
         let t = h.hold(r(1));
-        assert!(h.take(InstanceId(2), &t, "https://a.test/").is_none());
-        assert!(h.take(InstanceId(1), &t, "https://c.test/").is_none());
-        assert!(h.take(InstanceId(1), &t, "https://b.test/").is_some());
-        assert!(h.take(InstanceId(1), &t, "https://b.test/").is_none());
-        let t = h.hold(r(1));
-        h.release(InstanceId(2), &t);
-        assert!(h.take(InstanceId(1), &t, "https://a.test/").is_some());
+        assert!(h.get(InstanceId(2), &t, "https://a.test/").is_none());
+        assert!(h.get(InstanceId(1), &t, "https://c.test/").is_none());
+        // Each arm that names the token is answered from the one record.
+        assert!(h.get(InstanceId(1), &t, "https://b.test/").is_some());
+        assert!(h.get(InstanceId(1), &t, "https://a.test/").is_some());
+        let u = h.hold(r(2));
+        h.end(InstanceId(1));
+        assert!(h.get(InstanceId(1), &t, "https://a.test/").is_none());
+        assert!(h.get(InstanceId(2), &u, "https://a.test/").is_some());
     }
 }

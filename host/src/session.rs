@@ -922,11 +922,12 @@ impl Session {
         let notices = String::from_utf8(me.process.qjs_host_notices()?)
             .map_err(|_| EngineFailure("the engine's notices are not UTF-8".to_owned()))?;
         for line in notices.split('\n').filter(|l| !l.is_empty()) {
-            let effect = notice::judge(&self.reg, &mut self.held, at, line)?;
+            let effect = notice::judge(&self.reg, at, line)?;
             self.apply(i, effect)?;
         }
         if step == ENGINE_STEP_DONE {
             self.instances[i].state = State::Done;
+            self.held.end(at);
             // An instance waiting on this one's answer is refused now, which it learns by listing again.
             self.wake_stalled();
             return Ok(());
@@ -1640,8 +1641,9 @@ impl Session {
             return Ok(());
         };
         // A held token names a response the zone fetched for this instance's own §7.4.5 load and judged then
-        // (requests.rs), so that response is the load and no decision is asked again.
-        let Some(r) = self.held.take(at, &token, &p.address) else {
+        // (requests.rs), so that response is the load and no decision is asked again; every arm that shares the
+        // send is seated from it.
+        let Some(r) = self.held.get(at, &token, &p.address) else {
             self.loading.remove(&p.document);
             self.refuse_create(
                 &p.document,
@@ -1651,9 +1653,9 @@ impl Session {
             return Ok(());
         };
         let load = Load::Loaded {
-            url: r.url,
-            headers: r.headers,
-            body: r.body,
+            url: r.url.clone(),
+            headers: r.headers.clone(),
+            body: r.body.clone(),
         };
         self.top_level_loaded(t, load)
     }

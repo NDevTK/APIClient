@@ -13,7 +13,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::registry::{InstanceId, Registry, name_parent};
-use crate::requests::Held;
 
 /// navigable_notice.h's provision record: the split length, and each field's position in it.
 const PROVISION_PARTS: usize = 14;
@@ -441,25 +440,9 @@ pub fn declined(notice: &str, token: &str) {
 
 /// One notice line of instance `at`, judged, and what it asks of the session; an Err is a notice outside the
 /// engine's grammar.
-pub fn judge(
-    reg: &Registry,
-    held: &mut Held,
-    at: InstanceId,
-    line: &str,
-) -> Result<Effect, EngineFailure> {
+pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, EngineFailure> {
     let f: Vec<&str> = line.split('\t').collect();
     let verb = f[0];
-    // `navigable.committed <held>`: the instance built the Document of the load the zone holds `held` for in
-    // its own heap (navigable.c), so nothing names the token again.
-    if verb == "navigable.committed" {
-        if f.len() != 2 || f[1].is_empty() {
-            return Err(EngineFailure(format!(
-                "a navigable.committed notice does not name one token: {line:?}"
-            )));
-        }
-        held.release(at, f[1]);
-        return Ok(Effect::None);
-    }
     if verb == "navigable.create" {
         let create = parse_create(&f, line)?;
         // The creator is a document of this instance and the child's name is minted from it (solver/world.c's

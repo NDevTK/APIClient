@@ -956,7 +956,7 @@ async function main() {
       delivery: { polls: 0, stalls: 0, delivered: 0, streamed: 0, pollWaits: 0, pollWaitMs: 0,
                   skipped: 0 },
       /* The responses this zone fetched for this instance's navigations and holds for a destination instance,
-         by the token its `peer` answer named; taken by the `navigable.navigate` that names it. */
+         by the token its `peer` answer named; read by every provision record that names it. */
       held: new Map(),
       stalled: false, live: true, result: null, results: 0, quantum: null,
       /* How much of this cluster's partition of the product's known identities the child has been handed
@@ -1211,9 +1211,10 @@ async function main() {
      The document this produces is recorded under neither alone but under their join (childDoc), composed by
      the caller at `provision`. */
   /* The response a provision record (`navigable.swap`, `navigable.navigate`) loads its document from: the one
-     this zone holds for the record's token, taken once and only by the instance it was fetched for and at an
-     end of its redirect chain (the address asked for, or the response's URL), or for `-` a load of the address
-     under the record's own words. */
+     this zone holds for the record's token, read only by the instance it was fetched for and at an end of its
+     redirect chain (the address asked for, or the response's URL), or for `-` a load of the address under the
+     record's own words. Every arm forked after the one send names the same token, so the response is kept
+     for the instance's life and each arm is seated from it. */
   async function provisionLoad(e, f, what, fromDoc) {
     const P = NAVIGABLE_NOTICE.provision;
     /* The record's request for `-` (HTML §7.4.5 step 6's POST resource included); `-` for a held one. */
@@ -1228,7 +1229,6 @@ async function main() {
     if (!h || (h.address !== f[P.address] && h.loaded.url !== f[P.address]))
       return { declined: `${what} — it names the held response \`${f[P.held]}\`, which this zone holds for ` +
                          `no navigation of instance [${e.tag}] to ${f[P.address]}` };
-    e.held.delete(f[P.held]);
     return h.loaded;
   }
   async function navigate(url, fromDocUrl, what, provenance, driven, pinned, fromDoc, request) {
@@ -2153,14 +2153,6 @@ async function main() {
                    ZONE.docRecordNavigableIdentity(f[O.opener]) === null ? null : allowedOpener);
       return;
     }
-    /* `navigable.committed <held>` — the engine built the Document of the load this zone holds `held` for in
-       its own heap, so nothing will name the token again and the response is released. A token this instance
-       does not hold names nothing to release: it was released already, or held by a session before a park. */
-    if (f[0] === 'navigable.committed') {
-      if (f.length !== 2 || !f[1]) throw new Error(`a navigable.committed notice did not name one token: ${record}`);
-      e.held.delete(f[1]);
-      return;
-    }
     if (f[0] === 'world.gone') {
       if (f.length < 2 || !f[1]) throw new Error(`a world.gone notice carried no world name: ${record}`);
       for (const i of instances) if (i !== e && i.live) crossSend(e, i, `world-gone\t${f[1]}`);
@@ -2533,8 +2525,8 @@ async function main() {
              the document as bytes beside it, plus `setCookies` and `held`, through the reply seam, which records
              it under the request's identity. A network error is a record with no body: the navigable gets the
              empty Document of a load that did not load. `setCookies` is empty: this host's loads carry no
-             cookie jar (see the header). The response is held under `held` until the engine builds the Document
-             here (`navigable.committed`) or names the token on a swap or peer record. */
+             cookie jar (see the header). The response is held under `held` for the instance's life, since every arm
+             forked after the one send may name the token on a swap or peer record. */
           const held = `h${++heldSerial}`;
           e.held.set(held, { address: args.slice(at), loaded });
           const meta = loaded.reply !== null ? loaded.reply
