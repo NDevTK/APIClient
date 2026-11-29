@@ -2919,6 +2919,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lockgrant.h"
 #include "fixture/protoset.h"
 #include "fixture/poisonset.h"
+#include "fixture/poisonro.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -3927,6 +3928,7 @@ TF_DOCS[] = {
     { "lockgrant", HTML_LOCKGRANT },
     { "protoset", HTML_PROTOSET },
     { "poisonset", HTML_POISONSET },
+    { "poisonro", HTML_POISONRO },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -33320,6 +33322,39 @@ TF_UNIT void probes_poisonset(const char *js, Probe *tab, int *n) {
     }
 }
 
+/* The rows of the `poisonro` document (fixture/poisonro.h), one per report: on the undriven run every probe
+   created its own member over the non-writable ones the page put on %Array.prototype% and %Object.prototype%.
+   The expected strings are Chrome for Testing 155.0.8059.84's report of the same script. */
+TF_UNIT void probes_poisonro(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *at, *probes; } R[] = {
+        { "poisonro-sync", "/api/poisonro-sync",
+          "json-1.split-1.exec-1.map-1.from-1.entries-1.spread-1.dom-1.rect-1.encode-1.headers-1.push-1." },
+        { "poisonro-async", "/api/poisonro-async",
+          "json-1.split-1.exec-1.map-1.from-1.entries-1.spread-1.dom-1.rect-1.encode-1.headers-1.push-1."
+          "timer-1.all-1.body-1.hash-1.est-1.dbs-1." },
+    };
+    static char why[COUNTOF(R)][768];
+    size_t i;
+
+    for (i = 0; i < COUNTOF(R); i++) {
+        char got_p[512];
+        int tt = 1;
+
+        why[i][0] = '\0';
+        param_undriven_values(js, R[i].at, "probes", got_p, sizeof got_p);
+        if (!param_undriven_count(js, R[i].at, "probes", NULL)) {
+            tt = 0;
+            snprintf(why[i], sizeof why[i], "NOT REACHED: no undriven %s record, so the document aborted first", R[i].at);
+        } else if (!param_value_only_undriven(js, R[i].at, "probes", R[i].probes)) {
+            tt = 0;
+            snprintf(why[i], sizeof why[i], "a member a define creates was lost to an inherited non-writable "
+                     "property, or a probe threw: probes=%s", got_p);
+        }
+        const Probe rows[] = { { R[i].row, tt, R[i].at, SESS_EXPLORE, tt ? NULL : why[i] } };
+        probes_append(tab, n, rows, 1);
+    }
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -39891,6 +39926,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_lockgrant);
     PROBES_DOC(probes_protoset);
     PROBES_DOC(probes_poisonset);
+    PROBES_DOC(probes_poisonro);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);
