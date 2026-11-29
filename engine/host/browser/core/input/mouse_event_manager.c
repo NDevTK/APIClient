@@ -1,26 +1,17 @@
-/* A person's click with a mouse's primary button, as the trusted input events Chrome 155 fires for it.
- *
- * Pointer Events (Editor's Draft) "handle native mouse down": maybe send pointerdown, dispatch mousedown, and run
- * the focusing steps (HTML §6.6.4 Processing model) at a click focusable target when the dispatch was not
- * canceled; "handle native mouse up": maybe send pointerup, dispatch mouseup; "handle native mouse click" right
- * after it: "send click event", a PointerEvent named click whose dispatch runs the target's activation behaviour
- * (DOM §2.9 Dispatching events step 12). "Mapping for devices that support hover" decides the compatibility mouse
- * events: a canceled pointerdown sets the PREVENT MOUSE EVENT flag, which suppresses mousedown and mouseup, and
- * pointerup clears it. HTML §6.4.2 Processing model performs the activation notification steps before
- * dispatching each activation triggering input event, which for a mouse are pointerdown and mousedown.
- * The members are what Chrome for Testing 155.0.8059.84 gave for a CDP Input.dispatchMouseEvent click
- * (mouseMoved, mousePressed, mouseReleased, left button, clickCount 1): pointerId 1, pointerType "mouse",
- * width and height 1, isPrimary true except on click (false); button 0; buttons 1 on pointerdown and mousedown
- * and 0 after; detail 0 on pointerdown and pointerup and 1 on mousedown, mouseup and click; every event bubbles,
- * is cancelable and composed. pressure is Pointer Events' own value for hardware without pressure (0.5 in the
- * active buttons state, else 0), since CDP's default force of 0 is the harness's input, not a mouse's.
- * Named residual. Not covered: the press and the release as two tasks with other tasks between them, the
- * pointer's move onto the target before the press (pointerover, pointerenter, mouseover, mouseenter, pointermove,
- * mousemove), a hit test at each event, and coordinates (clientX and the rest are 0, where a click reports the
- * point in the target's box). Next diff builds: the press and the release as two acts at successive task
- * boundaries, the move as the press's first events, and the point from the target's layout box. Absence shows
- * as: a listener reading a click's coordinates, or a hover listener's effect, reaching a value no person's click
- * gives it, or a task queued by a pointerdown listener running after the click it precedes in Chrome. */
+/* A person's primary-button click, as the trusted events Chrome 155 fires: Pointer Events' "handle native mouse
+ * down" (pointerdown, mousedown, then HTML §6.6.4's focusing steps unless canceled), "handle native mouse up"
+ * (pointerup, mouseup) and "send click event" (a PointerEvent click whose DOM §2.9 step 12 runs activation
+ * behaviour). A canceled pointerdown sets PREVENT MOUSE EVENT ("Mapping for devices that support hover"), which
+ * suppresses mousedown and mouseup; HTML §6.4.2 notifies activation before pointerdown and before mousedown.
+ * Members as Chrome for Testing 155.0.8059.84 gave them for a CDP click: pointerId 1, pointerType "mouse", width
+ * and height 1, isPrimary true except on click; button 0; buttons 1 on the presses, else 0; detail 1 on
+ * mousedown, mouseup and click, else 0; all bubble, cancel and compose. pressure is Pointer Events' 0.5 while
+ * a button is down, else 0 (CDP's force of 0 is the harness's, not a mouse's).
+ * Named residual. Not covered: press and release as two tasks, the move onto the target (over/enter/move
+ * events), a hit test per event, and coordinates (all 0). Next diff builds: press and release as acts at
+ * successive task boundaries, the move as the press's first events, and the point from the target's layout box.
+ * Absence shows as: a coordinate or hover listener reaching a value no person's click gives it, or a task a
+ * pointerdown listener queued running after the click it precedes in Chrome. */
 #include <stdbool.h>
 #include <stdint.h>
 

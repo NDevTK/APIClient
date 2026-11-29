@@ -382,8 +382,8 @@ static void ua_notify_ancestors(JSContext *ctx, JSValueConst self)
 
 /* STEP 4 — "Extend windows with the active window of each of document's descendant navigables, filtered to
    include only those navigables whose active document's origin is same origin with document's origin".
-   THE FILTER DOES NOT PRUNE THE SUBTREE, and that is why a cross-origin descendant is a cross-instance gap the
-   walk asserts rather than a case to skip past: a SAME-ORIGIN GRANDCHILD under a cross-origin child is
+   The filter does not prune the subtree, and that is why a cross-origin descendant is a cross-instance gap the
+   walk asserts rather than a case to skip past: a same-origin grandchild under a cross-origin child is
    a descendant navigable whose active document is same origin, so it is in this set, and skipping the child
    would silently drop everything under it. Within one instance the filter is therefore always true — an
    instance is an origin-keyed agent cluster — which is asserted rather than assumed, because a filter that
