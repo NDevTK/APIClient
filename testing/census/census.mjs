@@ -12,7 +12,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,8 +48,12 @@ export function roomMiB(cg = CGROUP) {
 export const fold = (s) => String(s).replace(/0x[0-9a-f]+/gi, '0x#').replace(/[0-9]+/g, '#');
 const fileOf = (at) => String(at).replace(/:\d+(:\d+)?$/, '');
 
-/* One stderr line as {name, body} when it is a record (`@NAME {json}`, the zone's `[host] ` prefix removed). */
+/* One stderr line as {name, body} when it is a record (`@NAME {json}`, the zone's `[host] ` prefix removed).
+   engine/qjs's DCHECK and DFAIL share one plain record, `@WHY <reason> (<file>:<line>)` (quickjs-check.h),
+   which is read with no `cond`, since the line does not say which of the two it was. */
 function recordOf(line) {
+  const q = /^@WHY (.*) \(([^()\s]+:\d+)\)$/.exec(line);
+  if (q) return { name: '@WHY', body: { phase: 'assert', cond: null, at: q[2], reason: q[1] } };
   const m = /^(?:\[host\] )?(@[A-Z][A-Z0-9_]*) (\{.*)$/.exec(line);
   if (!m) return null;
   try { return { name: m[1], body: JSON.parse(m[2]) }; } catch { return { name: m[1], body: null, raw: m[2].slice(0, 2000) }; }
@@ -177,7 +181,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art).head,
     regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, backstopS, capMiB,
     roomAtStartMiB: room, waitedForRoomS: waitedS, load1AtStart: os.loadavg()[0],
-    exit: { code, signal }, terminal,
+    exit: { code, signal }, stop: { askedS: stopAskedS, killedS, byCensus: stoppedByCensus }, terminal,
     seed: (records.find((r) => r.name === '@SEED') || {}).body || null,
     /* Absent (null) when no `@RESULT` was printed, which is a different fact from an empty surface. */
     surface: result && !result.unparsable ? {
@@ -205,7 +209,8 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
    and an engine record names the construct that ended the run. */
 function terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result }) {
   if (killedS !== null) return { kind: 'backstop-killed', at: `asked to stop at ${stopAskedS}s, killed at ${killedS}s` };
-  if (why) return { kind: why.cond === 'unreachable' ? 'DFAIL' : (why.phase === 'assert' ? 'DCHECK' : 'WHY:' + why.phase),
+  if (why) return { kind: why.cond === null ? 'DCHECK/DFAIL' : why.cond === 'unreachable' ? 'DFAIL'
+                         : why.phase === 'assert' ? 'DCHECK' : 'WHY:' + why.phase,
                     file: fileOf(why.at), cond: why.cond, message: String(why.reason || ''), at: why.at };
   if (panic) return { kind: 'panic', file: panic.file, message: panic.message };
   if (err) return { kind: '@E', file: fileOf(err.at), cond: err.cond, message: String(err.reason || ''), at: err.at };
@@ -221,9 +226,36 @@ function crashKey(t) {
   return [t.kind, t.file, fold(t.cond || ''), fold(t.message)].join(' | ');
 }
 
+/* A seed's terminal event re-derived from its kept stderr records, so a reader of the records that improves
+   lands in every table without a re-run. The stop facts are the summary's. */
+function rederive(outDir, s) {
+  const f = join(outDir, s.id + '.records.jsonl.gz');
+  /* A summary written before `stop` was kept states its stop only in its terminal's text. */
+  const asked = /asked to stop at (\d+)s(?:, killed at (\d+)s)?/.exec(s.terminal.at || '');
+  const stop = s.stop || { askedS: asked ? Number(asked[1]) : null, killedS: asked && asked[2] ? Number(asked[2]) : null,
+                           byCensus: s.terminal.kind === 'census-stopped' };
+  if (!existsSync(f) || stop.byCensus) return s;
+  let why = null, err = null, panic = null, panicNext = false;
+  for (const line of gunzipSync(readFileSync(f)).toString('utf8').split('\n').filter(Boolean)) {
+    const o = JSON.parse(line);
+    const r = o.loose !== undefined ? recordOf(o.loose) : o;
+    if (r === null) {
+      const p = /panicked at (.+?):\d+:\d+:?(.*)$/.exec(o.loose);
+      if (p && !panic) { panic = { file: p[1], message: p[2].trim() }; panicNext = !panic.message; }
+      else if (panicNext) { panic.message = o.loose.trim(); panicNext = false; }
+      continue;
+    }
+    if (r.name === '@WHY' && !why) why = r.body;
+    else if (r.name === '@E' && !err) err = r.body;
+  }
+  const result = existsSync(join(outDir, s.id + '.result.json.gz'));
+  return { ...s, terminal: terminalOf({ code: s.exit.code, signal: s.exit.signal, why, err, panic,
+                                        stopAskedS: stop.askedS, killedS: stop.killedS, result }) };
+}
+
 export function table(outDir) {
   const seeds = readdirSync(outDir).filter((f) => f.endsWith('.engine.json')).sort()
-    .map((f) => JSON.parse(readFileSync(join(outDir, f), 'utf8')));
+    .map((f) => rederive(outDir, JSON.parse(readFileSync(join(outDir, f), 'utf8'))));
   const revisions = [...new Set(seeds.map((s) => s.revision))];
   const crashes = new Map(), gaps = new Map(), terminals = {};
   for (const s of seeds) {
