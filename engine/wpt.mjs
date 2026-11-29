@@ -21,28 +21,8 @@ import { existsSync, readdirSync, mkdtempSync, openSync, readFileSync, readSync,
 import { dirname, join, relative, sep } from "node:path";
 import { tmpdir, cpus, loadavg } from "node:os";
 import { gateRevision, revisionLines, revisionMoved } from "./gate_revision.mjs";
-import { lexborNativeArchive } from "./lexbor_source.mjs";
-import { objStore } from "./obj_store.mjs";
 import { childCpuSeconds, childCpuDelta, cpuText } from "./gate_cpu.mjs";
-import { nativeHostLibs } from "./native_libs.mjs";
-import { ICU_NATIVE } from "./icu.mjs";
-import { icuLinked } from "./icu_binding.mjs";
-import { libjpegTurbo } from "./libjpeg_turbo.mjs";
-import { libpng } from "./libpng.mjs";
-import { libwebp } from "./libwebp.mjs";
-import { skcms } from "./skcms.mjs";
-import { wuffs } from "./wuffs.mjs";
-import { harfbuzz } from "./harfbuzz.mjs";
-
-function walk(dir) {
-  const out = [];
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) out.push(...walk(p));
-    else if (e.name.endsWith(".c")) out.push(p);
-  }
-  return out;
-}
+import { CA_BUNDLE } from "./native_host.mjs";
 
 const ENGINE = import.meta.dirname;
 const WORK = join(ENGINE, ".work");
@@ -1997,7 +1977,8 @@ const CORPUS_AT_START = corpusIdentity();
    superproject plus a submodule and this checkout is edited continuously, so the revision is asked for BOTH
    halves and for the dirtiness of exactly the cone linked below, and it is printed BEFORE the build so the
    reader has it even for a run that never reaches a summary. See engine/gate_revision.mjs. */
-const REV_AT_START = gateRevision(["engine/host", "engine/qjs", "engine/wpt.mjs", "engine/gate_revision.mjs"]);
+const REV_AT_START = gateRevision(["engine/host", "engine/qjs", "engine/lexbor", "host", "engine/wpt.mjs",
+                                   "engine/wptserve.py", "engine/wpt_testharnessreport.js", "engine/gate_revision.mjs"]);
 for (const l of revisionLines(REV_AT_START)) console.log(l);
 
 /* WHICH FILES TO RUN — AND THE ANSWER IS THE CORPUS'S OWN, PORTED, not a set of endings this file grew one
@@ -2427,56 +2408,31 @@ const runs = files.flatMap((f) => {
   }
 }
 
-/* THE RUNNER IS BUILT NATIVELY, like run-test262 and for the same reason: the gate is run per change, and an
-   eight-minute wasm link per iteration is a gate nobody runs. The flags mirror the shipped build where they
-   change the engine — ENABLE_DUMPS alters the interpreter's dispatch macros, and building the oracle without it
-   tested a different interpreter once already. */
-/* EVERY BROWSER AND SOLVER SOURCE, not a hand-picked list. The list was picked per component, and each new one
-   arrived by chasing undefined symbols until the link succeeded — which is a list that only ever describes what
-   was needed last time. Streams §5.4's AbortSignal is what made that untenable: it is an EventTarget, which
-   reaches the solver's decision hook, which reaches the scheduler, whose COW covers the DOM. The gate links
-   what the project SHIPS, and a component that cannot be linked is a component that cannot be tested. */
-const SRCS = [
-  "qjs/quickjs.c", "qjs/libregexp.c", "qjs/libunicode.c", "qjs/dtoa.c",
-  ...walk(join(ENGINE, "host", "browser")).map((f) => relative(ENGINE, f)),
-  ...walk(join(ENGINE, "host", "solver")).map((f) => relative(ENGINE, f)),
-  "host/wpt_runner.c",
-].map((f) => join(ENGINE, f));
-
-console.log("[wpt] building the native runner…");
-const bin = join(mkdtempSync(join(tmpdir(), "wpt-")), "wpt.exe");
-/* `-w` SILENCES STYLE, NEVER A MISSING PROTOTYPE. C89's implicit-declaration rule assumes `int (...)`, so a
-   function whose header was not included returns a 32-bit value — and a 64-bit POINTER comes back TRUNCATED.
-   That is not a warning-shaped problem: it segfaulted the whole corpus with no output, and it read as a crash
-   in the engine rather than as a missing #include, which is the most expensive shape a diagnostic can take.
-   -Werror on that one diagnostic makes it a build failure naming the function. */
-/* LEXBOR, BUILT NATIVELY. Streams §5.4 gives every writable controller a real AbortSignal, which is an
-   EventTarget, which reaches the solver's decision hook and through it the scheduler — and the scheduler's COW
-   covers the DOM, so the gate needs the same tree the shipped build has. The .a is committed to nothing and
-   built from the SOURCE tracked at engine/lexbor, which is no longer fetched.
-   AND IT IS ASKED FOR RATHER THAN CACHED HERE. This file used to hold the cmake recipe and the identity check
-   that guards it, and build.mjs's native arm held a `existsSync` over a hardcoded copy of the same path — two
-   consumers of one artifact, one of which could hand its linker an archive compiled from a different source.
-   `engine/lexbor_source.mjs` owns both now and carries the account of what that cost; what belongs in THIS file
-   is only that the gate needs the archive, which is the line below. */
-const LEXBOR_SRC = join(ENGINE, "lexbor");
-const LEXBOR_LIB = lexborNativeArchive(ENGINE, "wpt");
-const ICU = await icuLinked(objStore(ENGINE), ICU_NATIVE);   // the pinned ICU4C the Intl host links
-const WUFFS = wuffs(objStore(ENGINE), ICU_NATIVE);   // the pinned Wuffs the image decoder links
-const WEBP = libwebp(objStore(ENGINE), ICU_NATIVE);  // the pinned libwebp
-const JPEG = libjpegTurbo(objStore(ENGINE), ICU_NATIVE);  // the pinned libjpeg-turbo
-const PNG = libpng(objStore(ENGINE), ICU_NATIVE);  // the pinned libpng over Chromium's zlib
-const SKCMS = skcms(objStore(ENGINE), ICU_NATIVE);  // the pinned skcms the image decoder converts colours with
-const HARFBUZZ = await harfbuzz(objStore(ENGINE), ICU_NATIVE, ICU);   // the pinned HarfBuzz the text shaper links
-
-const cc = spawnSync("clang", ["-O1", "-Wno-unknown-warning-option", "-Wno-unused", "-Wno-sign-compare", "-Wno-parentheses", "-Wno-format-truncation", "-Wno-format-overflow", "-Wno-array-bounds", "-Wno-stringop-overflow", "-Wno-maybe-uninitialized", "-Wno-misleading-indentation", "-Wno-dangling-pointer", "-Wno-char-subscripts", "-Wno-implicit-fallthrough", "-Werror=implicit-function-declaration", "-DNDEBUG", "-D_GNU_SOURCE", '-DCONFIG_VERSION="wpt"',
-  "-DAPICLIENT_DEV=1", "-DENABLE_DUMPS",
-  "-I" + join(ENGINE, "qjs"), "-I" + join(ENGINE, "host"), "-I" + join(ENGINE, "host", "browser"),
-  "-I" + join(LEXBOR_SRC, "source"), "-isystem", ICU.include, "-isystem", WUFFS.include, "-isystem", HARFBUZZ.include,
-  "-isystem", WEBP.include, "-isystem", JPEG.include, "-isystem", PNG.include, "-isystem", PNG.zlibInclude,
-  "-isystem", SKCMS.include,
-  ...SRCS, LEXBOR_LIB, "-o", bin, ...nativeHostLibs(ICU, WUFFS, HARFBUZZ, WEBP, JPEG, PNG, SKCMS)], { encoding: "utf8" });
-if (cc.status !== 0) { console.error("[wpt] runner build FAILED\n" + (cc.stderr || "")); process.exit(1); }
+/* The browser is the native host, run on each test document as a seed: `apiclient-host --run-web-tests` over the
+   native engine program (`--engine-native`, the development vehicle), its zone, network process and egress
+   policy the product's. `node engine/build.mjs native-host` installs all three in engine/host/out, and the
+   engine program's stamp names the revision it was built from, which is quoted beside this run's own. The host
+   prints the observed world's report lines (host/src/web_test.rs) and ends at the harness's verdict. */
+const OUT = join(ENGINE, "host", "out");
+const HOST = join(OUT, "apiclient-host"), NET = join(OUT, "apiclient-net-process");
+const ENGINE_BIN = join(OUT, "qjs-native-none");
+for (const f of [HOST, NET, ENGINE_BIN, ENGINE_BIN + ".build.json", CA_BUNDLE])
+  if (!existsSync(f)) {
+    console.error(`[wpt] ${f} is absent — \`node engine/build.mjs native-host\` installs the host and the native ` +
+                  "engine this gate runs");
+    process.exit(1);
+  }
+{
+  const stamp = JSON.parse(readFileSync(ENGINE_BIN + ".build.json", "utf8"));
+  console.log(`[wpt] host ${HOST}, engine ${ENGINE_BIN} built at ${stamp.head} (${stamp.assertRegime})` +
+              (stamp.dirty.length ? ` from a tree dirty in ${stamp.dirty.join(", ")}` : ""));
+}
+/* Scratch for the server's logs and the substituted META scripts. */
+const SCRATCH = mkdtempSync(join(tmpdir(), "wpt-"));
+/* The host reaches nothing but the corpus server: every name resolves to its loopback listeners (Chromium's
+   host resolver rule), and no proxy stands between them. */
+const HOST_ENV = Object.fromEntries(Object.entries(process.env)
+  .filter(([k]) => !/^(https?|all|no)_proxy$/i.test(k)));
 
 
 /* WHAT AN ABORT *IS*, WHICH THIS COLUMN USED TO REFUSE TO SAY.
@@ -2624,7 +2580,6 @@ function areaFinish(a) {
   areaRow(a);
 }
 
-const HARNESS = join(WPT, "resources", "testharness.js");
 
 /* WPT'S OWN SERVER, started once for the run. Everything the corpus fetches goes through it, so the handlers
    are the real ones and the rewrites are the real ones.
@@ -2645,7 +2600,7 @@ const HARNESS = join(WPT, "resources", "testharness.js");
    it is what named the missing stash — and its path is printed so the next reader can look. */
 /* It lives beside THIS RUN'S binary, not in .work: the log is an artifact of one run, and a fixed path in a
    shared work directory is one two concurrent runs would interleave and then read as one server's story. */
-const SERVER_LOG = join(dirname(bin), "wptserve.log");
+const SERVER_LOG = join(SCRATCH, "wptserve.log");
 writeFileSync(SERVER_LOG, "");
 const serverLogFd = openSync(SERVER_LOG, "a");
 /* WPTSERVE'S OWN ACCESS LOG, AND THIS LINE IS WHAT TURNS IT ON. engine/wptserve.py attaches a handler to the
@@ -2660,7 +2615,7 @@ const serverLogFd = openSync(SERVER_LOG, "a");
    never ISSUED the request, it issued one the server did not answer, or the server answered and the reply
    reached no parked flow. The verdict, the subtest count and the message are identical in all three, so a search
    cannot be directed at any of them. The server is the only party that knows which, and this is it saying so. */
-const ACCESS_LOG = join(dirname(bin), "wptserve.access.log");
+const ACCESS_LOG = join(SCRATCH, "wptserve.access.log");
 writeFileSync(ACCESS_LOG, "");
 const server = spawn("python3", [join(ENGINE, "wptserve.py"), WPT, "0"],
                      { stdio: ["ignore", serverLogFd, serverLogFd],
@@ -3265,7 +3220,7 @@ async function substituted(dep) {
     return null;
   }
   if (!r.ok) { g_unserved.set(path, "HTTP " + r.status); g_subbed.set(dep, null); return null; }
-  const out = join(dirname(bin), relative(WPT, dep).split(sep).join("__"));
+  const out = join(SCRATCH, relative(WPT, dep).split(sep).join("__"));
   writeFileSync(out, await r.text());
   g_subbed.set(dep, out);
   return out;
@@ -3587,19 +3542,20 @@ for (const { file: f, kind, variant } of runs) {
        never issued one — unwritable, because the window would never be empty. */
     corpusTrafficSince();
     const cpu0 = childCpuSeconds();
+    /* The seed is the address WPT serves the run at: a document's own path, or for a `.js` test the wrapper
+       tools/serve generates (`x.any.js` at `x.any.html`, `.window.js` and `.worker.js` likewise), whose markup
+       names the harness, the report and the META scripts. Named residual. Not covered: a `.any.js` file's
+       other globals (`.any.worker.html` and the shared and service worker wrappers), one run per file as
+       before. Next diff: a run per global the META block declares, as tools/manifest/sourcefile.py counts
+       them. Its absence shows as an `.any.js` file's worker arms never running. */
+    const served = kind === "script" ? path.split(sep).join("/").replace(/\.js$/, ".html")
+                                     : path.split(sep).join("/");
     const r = spawnSync("/bin/sh",
-                        ["-c", `ulimit -H -t ${CPU_BUDGET_S + 10} 2>/dev/null; ulimit -S -t ${CPU_BUDGET_S}; exec "$@"`, "sh", bin,
-                         ...(kind === "document" ? ["--test-document"] : []),
-                         ...(variant ? ["--variant", variant] : []), HARNESS, ...deps, f],
-                        { encoding: "utf8", maxBuffer: 1 << 28, timeout: WALL_BACKSTOP_MS,
-                          env: { ...process.env, WPT_SERVER: hosted.addr,
-                                 /* WHERE TO CONNECT AND WHAT THE BYTES ARE SERVED AS — two facts, both the
-                                    server's, neither derivable from the other. The runner asserts they name
-                                    one port (wpt_derive_addresses) and has no literal to fall back to.
-                                    WHICH PAIR is `testIsHttps`'s answer for THIS file, so the two stay one
-                                    server: each listener binds the port its own origin names, which is what
-                                    keeps that assert at full strength across both schemes. */
-                                 WPT_TOP_ORIGIN: hosted.origin } });
+                        ["-c", `ulimit -H -t ${CPU_BUDGET_S + 10} 2>/dev/null; ulimit -S -t ${CPU_BUDGET_S}; exec "$@"`, "sh", HOST,
+                         "--run-web-tests", "--engine-native", ENGINE_BIN, "--net-process", NET,
+                         "--ca-bundle", CA_BUNDLE, "--host-resolver-rules", "MAP * 127.0.0.1",
+                         "--seed", `${hosted.origin}/${served}${variant}`],
+                        { encoding: "utf8", maxBuffer: 1 << 28, timeout: WALL_BACKSTOP_MS, env: HOST_ENV });
     const cpuUsed = childCpuDelta(cpu0, childCpuSeconds());
     /* THE TRAFFIC THIS FILE GENERATED, taken here because `spawnSync` has just reaped the only process that
        could have generated any. See `corpusTrafficSince` for why the window is exact and what its one straggler
@@ -3822,57 +3778,6 @@ for (const { file: f, kind, variant } of runs) {
        imports those handlers and calls their `main`, so nothing has emitted that marker since. A branch whose
        emitter no longer exists is not a safety net, it is a reader's mistake waiting to happen: it says this gate
        cannot run handler tests, and this gate can. */
-    /* A `<script src>` THE SERVER WOULD NOT SERVE. It is the same fact as the two blocks above — this file ran
-       against a corpus it was not written for — so it is the same ABORT, and its partial subtests are dropped
-       for the reason the count exists at all: they are numbers from a test that is not the test.
-       WHAT IT ASKS IS NOW THE NARROWER HALF, AND THE SENTENCE THAT USED TO STAND HERE IS RETIRED. This said a
-       `<script src>` the corpus does not HAVE was "the only one of the two that went uncounted", and that
-       argument died the moment `docScriptFixtures` began resolving every document's declared srcs against the
-       checkout BEFORE the file is run: a src that is absent on disk is now a named collection-time abort
-       carrying the `corpusHas` split, so it never reaches here. What is left for this branch is exactly what a
-       disk check cannot answer — a file that IS in the checkout and did not arrive: a handler that 500s, a
-       wrong content type, a server that stopped. That is the same axis split the META block draws between
-       `unserved` and `missing`, and neither half subsumes the other, which is why both stand. */
-    /* `!abortedHere` — A FILE IS COUNTED ONCE. The block above does not `continue` (deliberately: an abort does
-       not erase what the file already reported), so this fired IN ADDITION to it and a file that both aborted
-       and asked for a script the corpus lacks was counted TWICE, in a column whose whole meaning is one per
-       file. Measured: moveBefore/fullscreen-preserve.html, which is why the area read 332 over 331 runs. Its
-       abort already names the file and its cause; the missing path rides that row rather than opening a second. */
-    const noscript = out.match(/^@WPTERR .*<script src> did not load: (.*)$/m);
-    if (noscript && !abortedHere) {
-      abortRun(area, "corpus", rel, `a <script src> the corpus does not serve: ${noscript[1]}`);
-      continue;
-    }
-    /* AND THE RUN'S OWN FILE, WHICH IS THE SAME FACT ABOUT THE ONE INPUT THAT MATTERS MOST. The runner GETs the
-       test off wptserve — a `.sub.` file is a TEMPLATE, so its bytes on disk are not the test — and a server
-       that answers nothing leaves it with nothing to run. It used to say so with an always-fatal `CHECK`, which
-       is a claim about the ENGINE, and the cost was a whole run's tail: this driver's last whole-corpus run
-       came back with storage, streams, url, wai-aria, webidl, webmessaging and xhr at 100 % aborted — 935 files
-       — after wptserve stopped answering part-way through shadow-dom, and every one of them was reported as an
-       engine crash. Re-running those files against a live server with the SAME binary passes them.
-       READING THE MARKER IS NOT THE FIX AND MUST NOT BE MISTAKEN FOR IT: `@E` now lands in `fatal`, whose own
-       row tells the reader to build an engine invariant that is not missing. The runner names which of the
-       three states this is, at the site that knows; this line is the column it names.
-       IT IS NOT GUARDED BY `!abortedHere` LIKE THE ONE ABOVE, and the difference is a fact about the emitter
-       rather than a preference: the runner reports this and STOPS, so there is no test left to abort and no
-       partial result to preserve — a file carrying both markers is a contract break, not a second diagnosis. */
-    /* AND THE TAIL IS NO LONGER LEFT FOR A READER TO NOTICE. "If a whole tail of this run says the same thing,
-       wptserve stopped answering" was the whole of the old remedy, and it is an instruction to a human to do
-       what this driver can do in one request: ASK THE SERVER. A live server means this is a fact about the FILE
-       and the run carries on; a dead one means this row and every row after it is about the server, and the run
-       stops rather than spending the corpus on it. */
-    const unservedTest = out.match(/^@WPTERR (.*): the corpus server did not serve this run's own file$/m);
-    if (unservedTest) {
-      const gone = await serverGone(rel);
-      abortRun(area, "corpus", rel,
-               `the corpus server did not serve this run's own file: ${unservedTest[1]} — nothing about the ` +
-               "engine was measured. " +
-               (gone ? gone.said + " — THIS RUN IS TRUNCATED HERE"
-                     : `The server ANSWERED this driver's probe straight afterwards, so it is up and this file ` +
-                       `is the fact: the corpus cannot supply it (wptserve's log: ${SERVER_LOG})`));
-      if (gone) break;
-      continue;
-    }
     /* WHAT THE RUNNER STREAMED, AND IT IS TWO POPULATIONS BECAUSE THE DIFFERENCE BETWEEN THEM IS THE DIAGNOSIS.
        `@WPTSTART` is a subtest testharness REGISTERED; `@WPT` is one whose RESULT is known. Registered-minus-
        resolved is exactly "the subtests this run left hanging", which is the sentence the no-@WPTDONE report used

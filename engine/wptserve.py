@@ -206,16 +206,11 @@ with stash.StashServer(_stash_addr, authkey=str(uuid.uuid4())), _cfg as cfg:
     # very number the `sub` pipe substitutes into `{{ports[https][0]}}`, so a document hosted here and a
     # `get-host-info.sub.js` that names HTTPS_ORIGIN agree about the authority instead of straddling two. The
     # HOST is real. The SCHEME the runner is told is the scheme WPT's own rule assigns the file. What is NOT
-    # real is TLS: these bytes are cleartext, because engine/host/wpt_runner.c speaks HTTP over a plain
-    # AF_INET socket and has no TLS client at all.
-    # SO THE RESIDUAL, BY NAME: this gate can measure everything a secure context DECIDES — Web IDL §3.3.7's
-    # exposure, and every member behind it — and nothing the HANDSHAKE does. A test whose subject is a
-    # certificate error, a mixed-content block, or an HSTS upgrade is measured here against a connection that
-    # never negotiated anything, and would pass or fail for a reason that is not the one it is testing. The
-    # next diff is a TLS client in wpt_runner.c's connection pool — bound to a library, never hand-rolled —
-    # after which `use_ssl=True` with `cfg.ssl_config`'s generated key and certificate replaces this listener
-    # and this comment goes with it. Its absence shows as a run in which no test can distinguish this server
-    # from one that upgraded it: nothing here will ever report a TLS failure, because nothing here does TLS.
+    # real is TLS: these bytes are cleartext.
+    # Named residual. Not covered: TLS on this listener, so the native host, whose network process does TLS,
+    # fails to connect to every `https://` address and a `.https.` test reports nothing. Next diff:
+    # `use_ssl=True` with `cfg.ssl_config`'s generated key and certificate, the generated CA handed to the host
+    # as its `--ca-bundle`. Its absence shows as every `.https.` run ending with no @WPTDONE.
     httpd3 = server.WebTestHttpd(host="127.0.0.1", port=cfg.ports["https"][0], doc_root=root, routes=routes,
                                  rewrites=rewrites,
                                  config=cfg, use_ssl=False, key_file=None, certificate=None)
@@ -227,12 +222,8 @@ with stash.StashServer(_stash_addr, authkey=str(uuid.uuid4())), _cfg as cfg:
     # measures the engine against is decided HERE, and it is composed out of `cfg` — the object the `sub` pipe
     # substitutes from — rather than out of the arguments that built it, which is one copy further from the
     # answer and free to disagree with it.
-    # IT IS PRINTED BECAUSE A SECOND AUTHOR OF IT CAN ONLY BE RIGHT BY ACCIDENT. engine/host/wpt_runner.c held
-    # `#define WPT_TOP_ORIGIN "http://web-platform.test"` — a fact that varies per run, stated as a constant —
-    # so every `.sub` test that asserts a RESOLVED URL compared this server's real authority against a
-    # port-less one and reported the ENGINE as wrong: 32 failures in domparsing/innerhtml-mxss.sub.html alone,
-    # in a file whose 30 `innerHTML` subtests pass. The port cannot be a literal anywhere: it is EPHEMERAL,
-    # reserved at the top of this file, and different every run.
+    # It is printed because the port is ephemeral, reserved at the top of this file and different every run, so
+    # no driver may state the origin as a constant.
     if httpd.port != cfg.ports["http"][0]:
         # A SOCKET THAT BOUND SOMETHING OTHER THAN WHAT THE CONFIG SUBSTITUTES IS TWO SERVERS WEARING ONE NAME:
         # every `.sub` document would name one port and every fetch would reach another, and whichever number
@@ -243,9 +234,8 @@ with stash.StashServer(_stash_addr, authkey=str(uuid.uuid4())), _cfg as cfg:
     # scheme for the reason the paragraph above gives, and the two SCHEMES are two pairs because which one a
     # test belongs to is a property of the TEST — WPT's `.https` file-name flag — and not of the run. The
     # ports inside each pair are the same number by construction (each listener binds the port its own origin
-    # names), which is what lets engine/host/wpt_runner.c keep asserting that the address it dials and the
-    # authority it resolves against name one port: that assert catches a stale origin, and it would have had to
-    # be weakened had the https origin been hosted on the http listener's port.
+    # names), so the authority a test resolves against and the listener the host's resolver rule reaches on
+    # that port are one server.
     sys.stdout.write("READY %d http://%s:%d %d https://%s:%d\n"
                      % (httpd.port, cfg.browser_host, cfg.ports["http"][0],
                         httpd3.port, cfg.browser_host, cfg.ports["https"][0]))

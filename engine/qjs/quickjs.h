@@ -2430,7 +2430,7 @@ typedef struct JSFlowControlHooks {
        `work` receives plus JS_FlowPeekRetiredWork's standing count), so the answer is a function of the flow's
        path; the period is how often it is asked and bounds the overshoot at one period. A dispatch cannot be
        evaded by the page's code shape, which is the property the raise needs. A NULL `budget` is a host
-       declining the edge (wpt_runner.c); installed and removed with `preempt` by one owner. */
+       declining the edge; installed and removed with `preempt` by one owner. */
     int      (*budget)(void);
     uint32_t budget_period;
     /* THE WORK THE RUNNING FLOW HAS RETIRED since this hook last saw it, in OPCODES — reported at the yield

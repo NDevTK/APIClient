@@ -397,7 +397,7 @@ for (const [, t] of SRC)
   }
 
 const PLATFORM_C = "engine/host/browser/core/platform.c";
-const HOSTS = ["engine/host/main.c", "engine/host/test_forced.c", "engine/host/wpt_runner.c"];
+const HOSTS = ["engine/host/main.c", "engine/host/test_forced.c"];
 const close = (roots) => {
   const seen = new Set(), q = [...roots];
   while (q.length) {

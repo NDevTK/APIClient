@@ -81,7 +81,7 @@ export function curlEnv(store) {
 const netProcessBeside = (bin) => join(dirname(bin), "apiclient-net-process");
 
 /* The system's CA bundle, which the network process reads after it sandboxes itself. */
-const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
+export const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
 /* One run of the host over the fixture document `html` at `url`. `engine` is `{ wasm }`, the engine module whose
    compiled form the host keeps in the object store `store`, or `{ native }`, the native engine program the host

@@ -171,8 +171,7 @@ function danglingIncludes(rev) {
     if (named.length) return named;
     /* A header is compiled by whichever unit includes it, so it is checked against every set whose roots
        could reach it. So is a source this manifest does not list: `engine/build.mjs` is not the whole build
-       system (`engine/wpt.mjs` compiles `engine/host/wpt_runner.c` with its own flags), so absence from the
-       manifest is not "nobody builds it". */
+       system, so absence from the manifest is not "nobody builds it". */
     const reach = manifest.filter((g) => g.roots.some((r) => owner.startsWith(r + "/")));
     if (reach.length) return { any: reach };
     return null;
