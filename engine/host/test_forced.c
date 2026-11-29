@@ -32104,8 +32104,9 @@ TF_UNIT void probes_bodystream(const char *js, Probe *tab, int *n) {
                               param_value_is(js, "/api/bstext", "s", "true"),
              "text() over an unknown body whose stream was handed out but never read did not answer a string");
     const char *lk_why = NULL; int lk_tt = 1;
-    fold_row(&lk_tt, &lk_why, param_value_is(js, "/api/bslock", "w", "TypeError") &&
-                              !param_value_is(js, "/api/bslock", "w", "bsREAD"),
+    /* The page's own run only: the fulfilment handler it never calls is driven as uncalled code, and its record
+       (`driven`) holds bsREAD with no claim about text(). */
+    fold_row(&lk_tt, &lk_why, param_value_only_undriven(js, "/api/bslock", "w", "TypeError"),
              "text() over an unknown body whose stream is locked to a reader did not reject with a TypeError — "
              "§5.3's consume body refuses an unusable body");
     const Probe rows[] = {
