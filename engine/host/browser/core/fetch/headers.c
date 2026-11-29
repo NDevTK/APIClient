@@ -152,7 +152,7 @@ char *header_list_field_lines(const HeaderList *l)
         /* RFC 9112 forbids CR and LF inside a field value and a `Headers` object enforces it, so a value
            carrying one did not come off a response — and splitting it here would present the parse on the
            other side with headers nobody delivered. Asserted where the name of the offending header is still
-           in hand, which is the same place extension/bridge.js asserts it for the other producer. */
+           in hand. */
         DCHECK(!strchr(l->e[i].value, '\n') && !strchr(l->e[i].value, '\r'),
                "a response header value carries CR or LF — RFC 9112 forbids both inside a field value, so this "
                "value did not come off a response, and serializing it would deliver field lines the server "

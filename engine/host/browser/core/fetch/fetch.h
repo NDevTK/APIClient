@@ -249,7 +249,7 @@ typedef struct {
        wire spelling is `fetch_credentials_token`'s alone and is FATAL on `_UNPLACED` in release too — so the
        token that crosses the seam is one of §2.2.5's three or the program is already dead. On the far side
        it stays a STATEMENT about what the request IS and never a decision about what that zone will DO:
-       `extension/lib/safe-fetch.js` composes it with its own willingness to spend the person's session, and
+       the zone's egress policy (host/zone/src/egress_policy.rs) composes it with its own willingness to spend the person's session, and
        the composition can only ever NARROW, because there is no arm on which a mode stated in this engine
        turns credentials ON. That asymmetry is the whole licence for the field living here at all — an engine
        that could turn them on would be holding the network policy SECURITY.md puts in one zone — and it is
@@ -259,8 +259,7 @@ typedef struct {
        THE PART WORTH KEEPING. CLAUDE.md rates that clause a HYPOTHESIS about this tree written by someone who
        knew what was missing and was guessing at what fills it, and says that where it disagrees with what the
        code needed it is nearly always the clause that yields; this is a worked example in three ways at once.
-       It named the WRONG READER — the field would be "read by `extension/lib/safe-fetch.js`'s caller in
-       `bridge.js`" — and the bridge only RELAYS, because that zone's willingness is ONE BIT while §2.2.5's
+       It named the WRONG READER — a caller that only RELAYS rather than the egress policy — because that zone's willingness is ONE BIT while §2.2.5's
        domain has THREE members, so what was actually owed was a COMPOSITION and a decision about which end
        gives. Collapsing three to one in THIS engine would have made it answer "is this address same-origin
        with the page principal", the SOP question SECURITY.md gives to the trusted zone and to nothing else,
@@ -449,8 +448,9 @@ void fetch_main_report_csp(JSContext *ctx, const char *url, const char *destinat
  * IT IS AN EXPORT BECAUSE THE FIELD HAS THREE CONSUMERS AND ALL THREE ASSERT AGAINST IT, and while it was a
  * `static` in ONE of them the other two either restated the table or trusted a producer. `solver/engine.c`
  * kept its own copy for the pending join and the pending splitter; `core/html/html_link.c` needs it for Fetch
- * §2.2.7 "Miscellaneous"' translate-a-potential-destination assert; and `extension/lib/safe-fetch.js` holds the
- * one on the other side of the ABI, where the answer decides whether a reply may be ingested as CODE. Two
+ * §2.2.7 "Miscellaneous"' translate-a-potential-destination assert; and the trusted zone's `destination_script_like`
+ * (host/zone/src/egress_policy.rs) holds the one on the other side of the ABI, where the answer is the egress
+ * signal that classes a request as a program. Two
  * copies inside one program is what §2.2.5 being a moving enumeration makes expensive — a destination type
  * added to one copy and not the other is a request one half of the engine refuses and the other half fetches. */
 bool fetch_is_destination_type(const char *destination);
@@ -460,8 +460,8 @@ bool fetch_is_destination_type(const char *destination);
  * IT IS AN EXPORT FOR THE REASON THE PREDICATE ABOVE IS, and the paragraph above already made the argument:
  * this is a MOVING ENUMERATION and a second copy of it is a question one half of the program answers `yes` to
  * and the other `no`. The consumers do not ask it for one purpose either, which is what makes a shared reading
- * matter rather than merely tidy — `extension/lib/safe-fetch.js` asks it to decide whether a reply may be
- * ingested as CODE, and CSP §6.7.1.1 "Script directives pre-request check" asks it as the GATE on its whole
+ * matter rather than merely tidy — the trusted zone asks it to class a request as a
+ * program, and CSP §6.7.1.1 "Script directives pre-request check" asks it as the GATE on its whole
  * step 1, so a destination one of them calls script-like and the other does not is a body compiled under a
  * check that was never run over it.
  * `xslt` IS NOT IN THE SET AND THAT IS DELIBERATE, in the standard rather than here: Fetch's own note says
@@ -527,8 +527,8 @@ bool fetch_parse_url(JSContext *ctx, UrlRecord *rec, const char *url, size_t len
    the fetch, and only the host may sniff. A renderer that derives a type from response bytes for itself can
    classify — and then MINE — a cross-origin body a real renderer would have been handed as an opaque, empty
    response, which is why §7 runs in the network service and why this crosses as an answer rather than as
-   evidence. In the extension the host is `extension/lib/safe-fetch.js`, whose `computedType` this is; a C host
-   states what it served. The EMPTY string is §5.1's "the supplied MIME type is undefined" surviving the sniff
+   evidence. The native host states the type its MIME sniff computed (host/modules/mime_sniff); a C host states
+   what it served. The EMPTY string is §5.1's "the supplied MIME type is undefined" surviving the sniff
    — the server named nothing and the bytes named nothing either, a positive answer — and NULL is not allowed:
    a host that has not decided has not finished building the record. THAT REFUSAL IS A `CHECK` AND SO REFUSES IN
    RELEASE TOO, which is a statement about the FAILURE MODE a producer gets rather than a second rule: the
@@ -705,7 +705,7 @@ int fetch_reply_status(JSContext *ctx, JSValueConst reply);
    internalResponse's status is a null body status, set internalResponse's body to null and disregard any
    enqueuing toward it (if any)" — and a CONSUMER of a reply record cannot see that nulling, because the
    record carries a byte sequence and the trusted zone's reader answers the EMPTY one for a stream that was
-   never there (extension/lib/safe-fetch.js: "A RESPONSE WITH NO BODY IS NOT AN EMPTY ONE"). So a reader that
+   never there: a response with no body is not an empty one. So a reader that
    must tell §4.1's null body from a real zero-length one re-derives it from the status, which is the half of
    §4.1's disjunction this predicate answers.
    IT IS A PREDICATE OVER A STATUS AND NOT OVER A RECORD, deliberately: the other half of that disjunction is
@@ -725,8 +725,8 @@ int fetch_status_is_null_body(int status);
    stopped writing the field at all lands on the same two bytes with nothing anywhere to say which happened.
    THE FIELD IS ASSERTED AND NEVER DEFAULTED, for `computedType`'s reason. `fetch_reply_new` defines it on
    every record and the trusted zone's `safeFetch` stamps it on both of its return paths — a real reply carries
-   the server's reason phrase and a REFUSED one carries the refusal's own reason, which extension/lib/
-   safe-fetch.js calls "the only account a page or a person ever gets of a request this zone did not make". So
+   the server's reason phrase and a REFUSED one carries the refusal's own reason, the only account a page or
+   a person ever gets of a request the zone did not make. So
    an absent one is a producer that stopped, and the account it was carrying is what gets deleted.
    ONLY THE TYPE IS ASSERTED, NEVER THE CONTENT. The bytes are a SERVER'S reason phrase, so what they say is
    not an invariant this codebase's logic can violate; that the field is a string is this project's producers'

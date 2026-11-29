@@ -12,7 +12,7 @@
    actually has. They are split because the contracts are different (a record has no bytes and a sniff has no
    realm), for the same reason mime_type_encoding.c is split out of mime_type.c, and they are one component
    because §7 is stated entirely in terms of §4's groups.
-   IT IS NOT THE SNIFFING IN `extension/lib/safe-fetch.js` EITHER, AND IT DOES NOT WEAKEN IT. That one is the
+   it is not the sniffing in `host/modules/mime_sniff` either, and it does not weaken it. That one is the
    TRUSTED ZONE's CORB gate: it decides whether bytes are handed to this sandbox AT ALL, it runs before any
    flow exists, and SECURITY.md assigns it there by name — which is why solver/reply_decode.h refuses to
    re-derive a type for a REPLY and reads the one the host stamped. The warning that file states is about a

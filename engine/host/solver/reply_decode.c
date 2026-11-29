@@ -28,8 +28,7 @@
    legitimate; deciding FROM IT WHAT THE RESOURCE IS is the thing that was already decided, by the zone that
    held the bytes, one hop earlier — so two zones were answering one question about one response with nothing
    to make them agree, and the one that could see the body was not the one being believed. `computedType` is
-   that zone's answer (`extension/lib/safe-fetch.js`, CLAUDE.md §Architecture: "TYPE SNIFFING STAYS IN
-   JAVASCRIPT, in `safeFetch`"), and reading it is what makes the sniff single-sourced rather than absent.
+   that zone's answer (`host/modules/mime_sniff`, where the trusted zone sniffs a type), and reading it is what makes the sniff single-sourced rather than absent.
    The paragraph that stood here ended "The order is: the plumbing, then the reader." The plumbing is
    `fetch_reply_new`'s `computed_type` parameter and safeFetch's stamp; this is the reader.
    NAMED RESIDUAL — THIS PREDICATE ASKS A FIDELITY ANSWER A REPORTING QUESTION, AND THE TWO DIVERGE BY DESIGN.
@@ -45,9 +44,9 @@
      WHAT THE NEXT DIFF BUILDS: ONE LANDING, the trusted zone's own asset verdict stated BESIDE
        `computedType` as a second field and read here in place of this predicate — the two-pool shape this
        codebase has chosen twice rather than a grade on the existing one. The producer alone is a write with
-       no reader and is not a first member; the reader alone has nothing to read. `extension/lib/discovery.js`
-       already holds the speller (`classifyResponseAsset` over `sniffBinaryMagic`), so neither half is new
-       logic — what is missing is the field between them.
+       no reader and is not a first member; the reader alone has nothing to read. The speller is
+       MIME Sniffing's (host/modules/mime_sniff), so neither half is new logic; what is missing is the field
+       between them.
      HOW ITS ABSENCE WOULD SHOW: an address on the @H surface whose reply carried a declared type the bytes
        contradict, reported to a person as an endpoint, with the record's own header list beside it naming the
        type the server sent. */
@@ -116,9 +115,8 @@ static bool status_denies(int status)
  * one.
  *
  * THE OTHER ROW KINDS ARE NOT READ HERE, and that is a statement about ownership rather than about difficulty.
- * A `json` row's SHAPE is schema inference, which `extension/lib/schema.js` does; an `E[` row's message is
- * credential extraction, which `extension/lib/keys.js` does. Reading them here would put two components'
- * work in a third. */
+ * A `json` row's SHAPE is schema inference and an `E[` row's message is credential extraction, two other
+ * components' work, so reading them here would put it in a third. */
 
 /* THE CHUNK'S ADDRESS, RESOLVED — and ONLY when the chunk is root-relative. React's client manifest writes a
    chunk either as an absolute path (`/_next/static/chunks/x.js`) or as a bare path relative to a build-time

@@ -163,7 +163,7 @@ snapshot_is_live() {
 # This is NOT the mtime question the liveness gate above rightly refuses: that one asks "is someone reading
 # this RIGHT NOW", which mtime cannot answer because a reader writes nothing. This asks "when was this last
 # touched at all", which is the only ordering key available and which a build, a checkout and a gate all move.
-# The directory's own mtime is not it — a build writing `extension/lib/qjs` or a stage log does not touch the top
+# The directory's own mtime is not it — a build writing `engine/host/out/abi` or a stage log does not touch the top
 # level. That example used to be `engine/.work/obj`, and it is replaced rather than dropped because the CLAIM is
 # unchanged and only the instance moved: objects now land in the shared store outside this snapshot, so that one
 # path stopped being written here at all. A deep write still happens on every build and is still the answer.
@@ -196,13 +196,13 @@ preserve_evidence() {
   # compile to reproduce. One revision has one artifact, so it is keyed by revision (`ARTIFACT-<rev>`), and its
   # stamp (qjs.mjs.build.json) travels with the bytes so a reader can state which revision it is.
   # Whether an artifact is present is a question about CONTENT (artifact_complete), never about a directory
-  # existing: a native build leaves extension/lib/qjs without a wasm, and a copy that fails part-way leaves a
+  # existing: a native build leaves engine/host/out/abi without a wasm, and a copy that fails part-way leaves a
   # directory with less than the program in it. The copy is made under a temporary name and renamed into
   # place, so the final name only ever holds a complete artifact; an incomplete directory standing there from
   # before is replaced.
-  if [ -d "$old/extension/lib/qjs" ]; then
+  if [ -d "$old/engine/host/out/abi" ]; then
     arev=$(basename "$old" | sed 's/.*-//')
-    preserve_artifact "$old/extension/lib/qjs" "$arev"
+    preserve_artifact "$old/engine/host/out/abi" "$arev"
   fi
 }
 
@@ -258,7 +258,7 @@ reclaim_snapshot() {
 # worth keeping exactly when it IS what we were about to make: HEAD at the SHA we resolved, no tracked file
 # modified, and the engine's fork populated. All three are read from the tree rather than assumed, which is
 # why a half-built or re-pointed directory still gets replaced. The build's outputs do not spoil the check —
-# `extension/lib/qjs` is untracked and `engine/.work/obj` is ignored, both verified — so a fully built snapshot
+# `engine/host/out` and `engine/.work/obj` are ignored, both verified — so a fully built snapshot
 # reads as clean and reuse is available precisely when it is worth the most.
 #
 # AND `no tracked file modified` WAS ONE BIT ANSWERING TWO QUESTIONS, WHICH DESTROYED THE ONE THING IN A

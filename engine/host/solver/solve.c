@@ -169,8 +169,8 @@ typedef struct {
        tautology about the detection; `runwayArms:N` beside `runwayPerMille:0` means N arms were offered and none was
        consumed. It is not the runway fraction's denominator, which is `replay_of`. It is stored at the freeze
        because record_sink releases `reinject` at the fire, so a length read at emission would be 0 for every
-       search that succeeded. A size, never a distance. extension/lib/popup-security.js reads it, with
-       `replay_arms` and `replay_of`, and lib/store-record.js's currency predicate requires all three. */
+       search that succeeded. A size, never a distance; a reader takes it with `replay_arms` and
+       `replay_of`. */
     int reinject_len;
     /* Fires of this search's breakout verified inside a drive of a function no act a page user can perform
        calls (a chain member with no listener act): each proved the bytes execute and none is a PoC, because a

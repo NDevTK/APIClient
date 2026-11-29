@@ -1305,8 +1305,8 @@ static size_t tf_served_len(const TfServed *sv) {
     return sv->len ? sv->len : strlen(sv->body);
 }
 
-/* The attacker's site, this host standing in for extension/lib/safe-fetch.js, which answers it as the attacker's
-   server without a send (lib/attacker-site.js's attackerSiteAnswer): a request whose host is the attacker's site
+/* The attacker's site, this host standing in for the trusted zone, which answers it as the attacker's server
+   without a send: a request whose host is the attacker's site
    or a name under it is answered 404, the response type Fetch §4.1 "Main fetch"'s tainting gives the request's
    mode, since every answer the attacker's server writes is a serve act of a PoC record, which the engine answers
    itself before the request leaves (solver/engine.c's pending_park_request), so a request reaching this host is
@@ -1449,7 +1449,7 @@ static int tf_seen_address(const char *prefix, const char *address) {
     return n;
 }
 
-/* The zone's latency, modelled for one address. engine/trusted.mjs owes an answer from the bill that showed it
+/* The zone's latency, modelled for one address. The trusted zone owes an answer from the bill that showed it
    and writes it at a later read, a request it was shown being its to answer whatever the engine's flows do
    since; this fixture answers every other address at the payment that shows it. `/api/replytwice`'s first park is answered at once and a later one is
    owed until the payment that answers the growing arm's last request (`/api/replytwice-other-done`), after
@@ -1544,7 +1544,7 @@ static int tf_replytwice_pay(JSContext *ctx) {
 static struct { int occurrence_max, answered; } g_tf_cc = { -1, 0 };
 
 /* The zone's latency on one refusal and one reply, for the declinekey document (fixture/declinekey.h), as
-   engine/trusted.mjs and extension/bridge.js behave: an answer is composed from the line that was in the bill
+   the trusted zone behaves: an answer is composed from the line that was in the bill
    when the request was first shown, a request whose answer is owed is not worked again when a later bill shows
    it, and the answer is written at a later read. `/api/dkey`'s first line states `forced` and is refused, the
    refusal written at the payment whose bill first shows the pair with an unforced vector; `/api/dkrev`'s first
@@ -2408,8 +2408,7 @@ static int fixture_provide(JSContext *ctx) {
            engine's own splitter — the reply seam is keyed on the pair, so a fixture that answered the whole
            line as an address would match nothing. THIS FIXTURE ANSWERS EVERY PARK WHATEVER IT SAYS ABOUT
            ITSELF, deliberately: what it exercises is the PATH (parked, delivered, resumed), and both a firing
-           policy and a CORB class are the trusted zone's — engine/trusted.mjs is where these fields decide
-           anything. What is asserted here is their VOCABULARY, which is the producer's contract and is exactly
+           policy and a CORB class are the trusted zone's, which is where these fields decide anything. What is asserted here is their VOCABULARY, which is the producer's contract and is exactly
            what a fixture is for; the DESTINATION's is asserted inside the splitter against Fetch §2.2.5's own
            enumeration, which is too long to restate at each host and is one table for that reason. */
         engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
@@ -2502,7 +2501,7 @@ static int fixture_provide(JSContext *ctx) {
         } else if (tf_cold_late_hold(abs, whole)) {
             /* In flight, and written by tf_cold_late_pay below in the run that never parks. */
         } else if (!strcmp(abs, "https://x.test/api/cold/held.js")) {
-            /* The zone's own token (extension/lib/safe-fetch.js): the signal and the value that refused. */
+            /* The zone's own token: the signal and the value that refused. */
             filled += engine_decline(ctx, whole, "blocked-signal:destination=program");
         } else if (!strncmp(abs, "https://x.test/api/decl", strlen("https://x.test/api/decl")) &&
                    (strcmp(method, "GET") || !strcmp(provenance, PENDING_PROVENANCE_FORCED) ||
@@ -11095,7 +11094,7 @@ static int tf_shown(const char *path)
 }
 
 /* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
-   engine/trusted.mjs reads each line in as it arrives; fixture_provide drains here first for that order. */
+   a zone reads each line in as it arrives; fixture_provide drains here first for that order. */
 static void tf_notices_drain(void)
 {
     const char *nz;
@@ -19487,7 +19486,7 @@ TF_UNIT void probes_navigation(const char *js, Probe *tab, int *n) {
              "the root document's first script read no `rootc=1` — the fields its own response set were not in the "
              "agent's jar before its scripts ran (cookie_jar_receive_http_pairs at the baseline)");
     /* A request from an about:blank child's realm carries its flow's witness mark: the arm that pinned
-       `region` against the reply is `pinned` (which extension/lib/safe-fetch.js's default arms refuse), and the
+       `region` against the reply is `pinned` (which the egress policy's default arms refuse), and the
        unpinned control is `unpinned` (which they fire). */
     const char *blankpin_why = NULL; int blankpin_tt = 1;
     fold_row(&blankpin_tt, &blankpin_why,
@@ -52336,43 +52335,15 @@ TF_UNIT void looseeq_selftest(void)
  * emscripten build of it, and the entry itself was linked by no native program at all: §Testing's "a
  * translation unit no gate compiles is outside the gate", one layer down, where an ENTRY POINT rather than a
  * component is the thing outside. This arm is the smallest program that makes the sentence true — a document
- * in, a result out, through the same twenty-two entries the extension calls and no others.
+ * in, a result out, through the same qjs_* entries the native host calls.
  *
- * WHAT IT IS NOT. It is not a second scheduler, a second engine or a second ABI: it holds no semantics, asks
- * the engine for nothing `bridge.js` does not ask it for, and its whole body below is a record parse, the
- * three-code step loop and one print. `route.mjs` wrote this driver's logic once already, in JS, against these
- * same entries; what is here is that protocol with the wasm boundary removed.
- *
- * WHERE THE TRUSTED ZONE IS, AND WHY IT IS NOT IN THIS FILE. This arm still opens no socket, and it never will:
- * SECURITY.md puts every byte of network through `safe-fetch.js`'s chokepoint and CLAUDE.md's §Attacker-sources
- * makes the FIRING DECISION a policy in that zone. What changed is that the zone now EXISTS for this host —
- * `engine/trusted.mjs`, a Node process that loads that same file verbatim and RUNS THIS PROGRAM AS ITS CHILD.
- * Three facts decided that shape rather than a C twin of the chokepoint, and only the last of them is about
- * duplication: there is no TLS anywhere in this tree and §Bind-before-build forbids growing one ("never
- * crypto/parsers from scratch"), so a C zone could not reach an `https:` origin at all — the policy is the easy
- * half and the client is the hard one; the zone must be the PARENT, because a trusted process forked BY the
- * untrusted one would have its argv, its environment, its file descriptors and its lifetime chosen by the
- * process it is supposed to police; and a second copy of `safe-fetch.js`'s rules would drift from the day it
- * landed, with the drift's failure mode a hole that exists on one host only.
- * WHAT THE BOUNDARY HERE IS AND IS NOT. In the extension the engine sits in another PROCESS behind Site
- * Isolation at an opaque origin. Here it is LINKED INTO THIS ONE, so this process is untrusted as a whole and
- * what separates it from the zone is a pipe and a process — weaker, and stated rather than implied.
- * SO THE STALL IS A CONVERSATION AND THE ABORT IS NOW A DECLINE. `stalled` is this host asking to be paid; the
- * zone answers with the replies it will make and the refusals it will not, and a round that pays NOTHING is the
- * zone saying it cannot — which is the same forcing function with the reason supplied by the party that has it
- * rather than guessed by the party that does not.
- * PEER PROVISIONING IS NO LONGER REFUSED, AND THE CLAUSE THAT STOOD HERE IS RECORDED RATHER THAN DELETED. It
- * said the mechanism existed in `wpt_runner.c`'s fork-and-exec and that what was missing was the ROUTING TABLE
- * between instances — the trusted zone's one fact, "which instance holds which document" — as the next diff.
- * Both halves have since moved. `engine/trusted.mjs` provisions a peer ITSELF: `provision()` spawns this
- * binary's `--abi` arm once per document and states `referenced` for it, at three peer call sites beside the
- * root's; and `holderOf(doc)` IS that routing table, which that file names as one in three places. A reader
- * obeying the retired clause would have built a table the zone already keeps, inside the zone that keeps it.
- * THE RETIRED REASON IS KEPT BECAUSE IT RE-DERIVES EASILY FROM HERE: `wpt_runner.c` does still fork and exec
- * this binary, so from inside this file that looks like the peer mechanism — and it is not the one the zone
- * uses. A peer is the PARENT's spawn, for the same reason the zone is the parent at all (a trusted process
- * forked BY the untrusted one would have its argv, environment, descriptors and lifetime chosen by the process
- * it polices), so a peer forked from here would hand the child's provisioning to the child.
+ * It holds no semantics: a record parse, the three-code step loop and one print, the protocol route.mjs drives
+ * across the wasm boundary with that boundary removed. It opens no socket: its driver answers every pending line
+ * it is shown (engine/one_document.mjs, layout_cost.mjs and test262_browser.mjs answer without a network), and
+ * the shipped zone, host/, runs the engine as engine_process.c's `--type=engine` instead. The engine is linked
+ * into this process, so the process is untrusted as a whole and what separates it from its driver is a pipe.
+ * `stalled` is this host asking to be paid; the driver answers with the replies it will make and the refusals it
+ * will not, and a round that pays nothing is the driver saying it cannot.
  * WHAT THE NEXT DIFF BUILDS: the cross-instance OPERATIONS that transport still carries no arms for, which
  * `core/frame/window_proxy.c` names at the two sites that abort for want of them — a NAVIGATE of a navigable
  * another agent holds, routed as an operation through `core/frame/remote_op.h` rather than written as a local
@@ -52724,7 +52695,7 @@ static void abi_host_declined(unsigned id, const char *reason, int matched)
    the peer records due at the instance's earliest such due point, so a zero is the zone declining: nothing more
    is coming.
    After `poll`, members are runnable and the zone answers every send the wire has produced and the peer records
-   due at the work the poll stated (engine/trusted.mjs's `readAt`); each answer lands at its due point on its
+   due at the work the poll stated; each answer lands at its due point on its
    flow's path (solver/engine.h's engine_reply_clock). A zero there is "nothing has arrived yet", which the caller
    drops: reading it as a refusal would end a live session. */
 /* WHAT `abi_pay` ANSWERS WHERE THE CHANNEL ITSELF IS OVER, WHICH IS NOT A COUNT AND SO IS NOT A VALUE OF
@@ -53240,7 +53211,7 @@ static void abi_stalled(void)
     DFAILF("the frontier STALLED and the trusted zone paid none of it. Every byte of network belongs to that "
            "zone's chokepoint (SECURITY.md: `safe-fetch.js`) and the decision to FIRE a request at all is a "
            "per-origin policy over the request's PROVENANCE and its credential state, so a socket opened HERE "
-           "would be this project's one rule with the rule deleted. The zone is engine/trusted.mjs and it said "
+           "would be this project's one rule with the rule deleted. The driver said "
            "why, in the %ld `[abi] the trusted zone refused` lines above on stderr. fetches=[%s] ops=[%s]",
            g_abi_declined, fetches, ops);
 }
@@ -54101,8 +54072,8 @@ TF_UNIT int abi_main(int argc, char **argv)
                most.
                IT IS NOT A SECOND REPORTING PATH AND THAT IS WHY IT IS ONE LINE. main.c's `qjs_emit_partial`
                already exists, already prints the SAME `@RESULT <json>` line from the SAME `result_json`, and
-               is already what the SHIPPED host calls — extension/bridge.js's `streamPartial`, every
-               PARTIAL_MS, for the whole of any analysis that outlives one. Two hosts of one ABI, one of them
+               is already what the shipped host calls (host/src/session.rs, every 750 ms of an analysis
+               that outlives one). Two hosts of one ABI, one of them
                streaming its findings for years and the other not, is the divergence rather than the fix; what
                was missing here was the CALL. A driver that composed its own document, or printed under a
                marker of its own, would be the second spelling this file refuses everywhere else.
@@ -54175,7 +54146,7 @@ TF_UNIT int abi_main(int argc, char **argv)
            zero is "nothing has arrived yet" and is dropped; `abi_stalled`'s sentence stays where the frontier is
            out of work.
            At every slice, owed or not: a peer instance's records are delivered against every instance's clock
-           (engine/trusted.mjs's `clusterSafe`), so an instance that read only when owed would hold its peers at
+           of the cluster, so an instance that read only when owed would hold its peers at
            its last read for as long as it ran. */
         if (step != ENGINE_STEP_STALLED) {
             abi_say("poll\t%lld", (long long)abi_read_work());
@@ -54242,8 +54213,8 @@ TF_UNIT int abi_main(int argc, char **argv)
        every census sample, so this line is the LAST of a series and every one of them is a snapshot of the
        same register at an earlier instant — a reader takes the last and never merges two, because the
        document is composed whole each time rather than accumulated (main.c's `result_json`, once per call).
-       `trusted.mjs`'s `onLine` does exactly that by construction: its `@RESULT` arm ASSIGNS rather than
-       appends, so the freshest snapshot wins and this terminal one supersedes them all.
+       A reader keeps the last `@RESULT` it read (census.mjs and the native host's own reader assign rather than
+       append), so the freshest snapshot wins and this terminal one supersedes them all.
        A RUN THAT REACHED THIS LINE HAS NOT LEARNED ANYTHING THE LAST PARTIAL DID NOT unless work happened
        between them, so the two are legitimately byte-equal on a frontier that drained inside one sample. That
        is a duplicate and not a disagreement, and it is cheaper than a condition here that would have to ask

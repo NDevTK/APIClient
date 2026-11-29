@@ -1,7 +1,7 @@
 //! The Origin and Referer of a request the zone sends as a document, derived from its record of that document
 //! (its URL, its serialized origin and its referrer policy): Fetch §3.2 `Origin` header, Referrer Policy §8.3
 //! Determine request's Referrer and §8.4 Strip url for use as a referrer, over Secure Contexts §3.2 Is url
-//! potentially trustworthy?. The native port of extension/lib/referrer-policy.js and speak-as.js's speakAsOrigin.
+//! potentially trustworthy?.
 
 use url::Url;
 
@@ -197,4 +197,76 @@ pub fn request_origin_header(
     } else {
         origin.to_owned()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ReferrerPolicy::*;
+
+    const DOC: &str = "https://u:p@a.test/p/q?x=1#frag";
+
+    /// Referrer Policy §8.3 Determine request's Referrer over §8.4 Strip url for use as a referrer: credentials
+    /// and the fragment never cross, the origin-only form is the origin with an empty path, and each policy's
+    /// same-origin, cross-origin and downgrade answers.
+    #[test]
+    fn referrer_by_policy() {
+        let r = |p, to: &str| request_referrer("client", p, DOC, to);
+        let full = Some("https://a.test/p/q?x=1".to_owned());
+        let origin = Some("https://a.test/".to_owned());
+        assert_eq!(r(UnsafeUrl, "http://b.test/"), full);
+        assert_eq!(r(NoReferrer, "https://a.test/"), None);
+        assert_eq!(r(Origin, "https://a.test/"), origin);
+        assert_eq!(r(StrictOriginWhenCrossOrigin, "https://a.test/z"), full);
+        assert_eq!(r(StrictOriginWhenCrossOrigin, "https://b.test/"), origin);
+        assert_eq!(r(StrictOriginWhenCrossOrigin, "http://b.test/"), None);
+        assert_eq!(r(StrictOrigin, "https://a.test/"), origin);
+        assert_eq!(r(StrictOrigin, "http://a.test/"), None);
+        assert_eq!(r(SameOrigin, "https://a.test/"), full);
+        assert_eq!(r(SameOrigin, "https://b.test/"), None);
+        assert_eq!(r(OriginWhenCrossOrigin, "http://b.test/"), origin);
+        assert_eq!(r(NoReferrerWhenDowngrade, "https://b.test/"), full);
+        assert_eq!(r(NoReferrerWhenDowngrade, "http://b.test/"), None);
+        // A client whose origin is opaque sends no referrer.
+        assert_eq!(
+            request_referrer("client", UnsafeUrl, "data:text/html,x", "https://a.test/"),
+            None
+        );
+        // A loopback address is potentially trustworthy, so it is no downgrade.
+        assert_eq!(r(StrictOrigin, "http://127.0.0.1/"), origin);
+    }
+
+    /// Fetch §3.2 Origin header: a cross-origin cors request and any cors non-GET send the origin; a GET or HEAD
+    /// otherwise sends none; outside cors the policy decides whether it is "null".
+    #[test]
+    fn origin_header() {
+        let o = |m, mode, url, p| request_origin_header("https://a.test", m, mode, url, p);
+        let a = Some("https://a.test".to_owned());
+        let null = Some("null".to_owned());
+        assert_eq!(o("GET", "cors", "https://b.test/", NoReferrer), a);
+        assert_eq!(o("GET", "cors", "https://a.test/", NoReferrer), None);
+        assert_eq!(o("GET", "no-cors", "https://b.test/", UnsafeUrl), None);
+        assert_eq!(o("POST", "cors", "https://a.test/", NoReferrer), a);
+        assert_eq!(o("POST", "no-cors", "https://b.test/", NoReferrer), null);
+        assert_eq!(
+            o(
+                "POST",
+                "no-cors",
+                "http://b.test/",
+                StrictOriginWhenCrossOrigin
+            ),
+            null
+        );
+        assert_eq!(
+            o(
+                "POST",
+                "no-cors",
+                "https://b.test/",
+                StrictOriginWhenCrossOrigin
+            ),
+            a
+        );
+        assert_eq!(o("POST", "navigate", "https://b.test/", SameOrigin), null);
+        assert_eq!(o("POST", "navigate", "https://a.test/", SameOrigin), a);
+    }
 }

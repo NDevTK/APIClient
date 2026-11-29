@@ -475,7 +475,7 @@ static int ut_name_to_timestamp(JSContext *ctx, const char *name, double *out)
    against whichever artifact you are about to reason about, and never from this paragraph:
      git grep -hoE '#define [A-Z_]*PREDICATE "[^"]*"' -- engine/host
    and for each literal it prints, plus an invented one as the control:
-     grep -ac '<the literal>' extension/lib/qjs/qjs.wasm
+     grep -ac '<the literal>' engine/host/out/abi/qjs.wasm
    A 1 means that key is spent and must be left exactly as it is; a 0 means it is still an authoring
    decision. This one was measured 0 with the other four at 1, which is the only reason it was repairable
    at all — and it is why the repair had to land before the next build rather than after it. */

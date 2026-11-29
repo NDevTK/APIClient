@@ -136,11 +136,11 @@ void pending_index_answered(JSValueConst rec);
 void pending_index_declined(JSValueConst rec, int rule);
 
 /* The rule a refusal's reason names, one census row each: X(id, is_signal, token, metric). The trusted zone
-   composes a reason from closed sets (extension/lib/safe-fetch.js): `blocked-signal:<signal>=<value>` for a
+   composes a reason from closed sets: `blocked-signal:<signal>=<value>` for a
    gating signal of its egress table, where the token here is the signal's own name, or a rule family's token
    followed by `:` and its word. A hop's refusal spells `-redirect` before the colon and is the same rule. The
    three `refire-` rows are a re-fire instance's refusals of a request its recipe answers no reply for, or whose
-   recorded reply the zone cannot rebuild (extension/bridge.js refireAnswer). The `awaited-unkept` row is the
+   recorded reply the zone cannot rebuild. The `awaited-unkept` row is the
    zone's refusal of a request a resumed instance awaits from a send its parked instance took, when the record of
    that send was not kept (safe-fetch.js's record-only send). The `unaddressed` row is the
    engine's own refusal of a keyed request whose address holds no bytes (engine.h's

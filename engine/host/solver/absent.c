@@ -377,10 +377,10 @@ static int global_miss_note(const char *key, JSAtom name, AbsentEntry entry)
    never a page's bytes; the row loop asserts it. Members open on `_` and rows cannot, so a consumer sums the
    rows' buckets for the reads and reads the members as the population they are drawn from. Every member is
    emitted on every census, zeroes included, so the object is never `{}` and a clean run reads `owed 0 of N`.
-   testing/absent_census.js reads the `KEY_` declarations in this function's body by their C identifiers. */
+   A reader takes the `KEY_` declarations in this function's body by their C identifiers. */
 int absent_json(JsonBuf *b)
 {
-    /* Member names are prose with the value appended: extension/popup.js renders a census as `key value`. */
+    /* Member names are prose with the value appended: a census renders generically as `key value`. */
     static const char KEY_READS[] = "_reads of the global object this file was asked about";
     static const char KEY_OWED[]  = "_of those, reads of a name below — a standard owns it and this realm has none";
     static const char KEY_REMOVED[] = "_of those, a name a standard removed — absent, as in a browser";
@@ -538,8 +538,8 @@ int absent_json(JsonBuf *b)
                     "ECMAScript §19 puts on the global object opens on an underscore, so this is a generated "
                     "table having gained a name neither standard spells", k);
 #endif
-            /* A row is a histogram with every bucket emitted, zeroes included: extension/bridge.js refuses an
-               empty histogram on this census. The total is not emitted beside them; the buckets sum to it. */
+            /* A row is a histogram with every bucket emitted, zeroes included: the result document's contract
+               refuses an empty histogram on this census. The total is not emitted beside them; the buckets sum to it. */
             json_buf_printf(b, ",\"%s\":{", k);
             for (e = 0; e < ABSENT_ENTRY_N; e++)
                 json_buf_printf(b, "%s\"%s\":%ld", e ? "," : "", KEY_ENTRY[e],

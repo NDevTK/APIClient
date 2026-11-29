@@ -3365,12 +3365,12 @@ static void edge_num(JsonBuf *b, long v) {
    neither `prov` nor the program-state flag can stand in for one): these rows say which mechanism each emitted
    address came through, which `epEmitted - epPreProgram` only bounds from above. Every door is emitted including
    zeroes: a table of only its nonzero rows needs its shape known before a reader can tell a mechanism that never ran
-   from one that does not exist, and extension/bridge.js refuses an empty histogram on this census by name. The keys
+   from one that does not exist, and the result document's contract refuses an empty histogram on this census by name. The keys
    are computed (door tokens off `ENDPOINT_DOORS`, through the value entry), not field names, which `json_buf_key`'s
    literal rule keeps for fields. The comma is a latch, not the loop index, because the loop starts one past
    `EPD_UNSTATED`. The identity is a cross-check between two producers: this loop and endpoint_surface_census's walk
    `g_eps` with the same `is_asset` skip as `endpoint_json_array`, so it fires on one of the three skips changing
-   alone; extension/bridge.js and engine/build.mjs re-check the sum against the emitted document, the independent
+   alone; engine/build.mjs re-checks the sum against the emitted document, the independent
    half. */
 char *endpoint_door_hist_json(void) {
     JsonBuf b = JSON_BUF_AT_REST;
@@ -3538,7 +3538,7 @@ static void edge_partition(const EndpointEdge *e, const char *who, long sum) {
 }
 
 /* One arm per stage, every one emitted including zeroes, absent.c's rule for its histograms: a stage of 0 is then
-   the positive statement that no construction died there, and extension/bridge.js refuses an empty histogram on
+   the positive statement that no construction died there, and the result document's contract refuses an empty histogram on
    this census by name. The key is a stage label, another component's declaration, so it goes through the value
    entry rather than `json_buf_key`, and that entry escapes, which these labels need: they quote the standards'
    `"no-cors"`, `init["body"]` and `"fetching req"`, and a raw write would end the JSON string early. */
@@ -3742,11 +3742,9 @@ int endpoint_json_array(JsonBuf *b) {
          * `<head>` whose first `<script src>` runs before the parser reaches a `<link>` below it mints that link
          * post-program, so the timing fact is a proxy for the markup door, in the flattering direction.
          *
-         * Their consumer is extension/bridge.js's run-record composition, which holds this array when it writes
-         * the `endpoints` figure that is its length, so each histogram it builds is one population at one moment
-         * and is asserted there to sum to it (extension/lib/merge.js's call-site loop would not do: it skips
-         * structural @T candidates and `data:`/`blob:`/`about:`/`javascript:` addresses and folds rows onto one
-         * `method+host+path` key). That reader buckets an absent key as its own third state rather than asserting
+         * Each histogram is one population at one moment, the array whose length is the `endpoints` figure, and
+         * sums to it; a call-site loop that skips structural @T candidates and `data:`/`blob:`/`about:`/
+         * `javascript:` addresses or folds rows onto one `method+host+path` key would not. A reader buckets an absent key as its own third state rather than asserting
          * presence, because the zone's JavaScript is live on write and these bytes only after a build; the
          * tolerance is the JS half's to drop, and this file writes both keys on every row in every build. */
         json_buf_raw(b, ","); json_buf_key(b, "door");
@@ -3894,7 +3892,7 @@ int endpoint_json_array(JsonBuf *b) {
                presupposes a hole; with no hole, all four domain reads were skipped at the mint and the same absence
                means the param is a literal. Two words, not a boolean, for `mintedAt`'s reason: a consumer will meet
                params from a build older than this key, and lib/learn.js reads the absence as `unstated`
-               (extension/lib/safe-fetch.js's word for an act that comes off no line). `concrete` is a value that names
+               (host/zone/src/egress_policy.rs's word for an act that comes off no line). `concrete` is a value that names
                no unknown, which has no domain to look up, and `unknown` is the other. */
             json_buf_raw(b, ","); json_buf_key(b, "valueClass");
             json_buf_str(b, e->params[j].has_hole ? "unknown" : "concrete");

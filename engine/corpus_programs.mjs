@@ -90,7 +90,7 @@
  * and gives the second exactly one essence, `text/html`. (This paragraph said TEN and the fetched section
  * lists sixteen -- a count contradicting the document it cites, which is the one check that needs no tree and
  * no command beyond the `curl` the citation already asks for.) This tree already states the JavaScript list
- * once, for the CORB gate in extension/lib/safe-fetch.js, which is the shipped chokepoint and the right place
+ * once, for the CORB gate in the trusted zone, which is the shipped chokepoint and the right place
  * for it. Restating all sixteen entries here would be a third copy of that table in which FOURTEEN entries no
  * corpus file exercises sit untested -- and an untested entry that is wrong is found by nobody. So each set
  * below holds exactly the essences a drive of these sites meets, every one of them exercised on every run,

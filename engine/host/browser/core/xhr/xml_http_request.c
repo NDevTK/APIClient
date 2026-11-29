@@ -3214,9 +3214,8 @@ wait:
            THIS ENGINE — RECORDED HERE RATHER THAN REPAIRED, BECAUSE A NEXT-DIFF CLAUSE IS READ ONCE, BY
            SOMEBODY WHO HAS ALREADY DECIDED TO DO THE WORK. Its three members are the right three and they are
            all ENGINE-SIDE, so a lane that builds them has a receiver for a chunk and no producer that can
-           reach it: `extension/bridge.js`'s `engineServiceFetch` walks the pending list SEQUENTIALLY and
-           AWAITS `eng.fetched` per line, which awaits `safeFetch`, which awaits `_readBody`'s reader loop —
-           and that loop breaks only on `step.done`. A body with no end therefore never returns, the service
+           reach it: a zone that walks the pending list SEQUENTIALLY and AWAITS each line's
+           body breaks from that loop only when the stream ends. A body with no end therefore never returns, the service
            round never resolves, and `hostSchedule` restores `state = "hot"` only in that round's `.then`, so
            the instance leaves the rankable set for the rest of the session and CANNOT STEP. Chunks delivered
            into linear memory by a landed ABI entry would be interpreted by nobody.
@@ -3235,9 +3234,8 @@ wait:
            AND THAT ROUND NO LONGER AWAITS THE BODY, WHICH RETIRES THE HALF OF THIS RECORD THAT IS ABOUT THE
            TRUSTED ZONE'S DOOR AND NOT THE HALF ABOUT THIS ENGINE — the retired reasoning is kept above
            verbatim because it is what a lane re-derives, and every clause of it was true when written.
-           `extension/bridge.js` ISSUES every park through an in-flight table (`engineIssue`) and DELIVERS it on
-           a later round, which is `wpt_runner.c`'s `g_inflight` shape and `engine/trusted.mjs`'s `answered` map
-           reached a third time: the three doors inside a service round — the pending seam, `xhr.send` and
+           The trusted zone ISSUES every park through an in-flight table (host/src/fetch.rs's zone fetches) and
+           DELIVERS it on a later round, which is `wpt_runner.c`'s `g_inflight` shape: the three doors inside a service round — the pending seam, `xhr.send` and
            `document.fetch` — return at once, so an instance stays rankable while a server holds a reply open.
            WHAT IS STILL AWAITED IS ONE LEVEL UP AND IS NAMED AT ITS OWN SITE: `hostSchedule`'s `ops.admit()`
            awaits a SEED's `navigationLoad`, so a seeded address that holds its body open freezes the LEVEL-1

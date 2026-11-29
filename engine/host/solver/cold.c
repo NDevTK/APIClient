@@ -1292,7 +1292,7 @@ static long park_emit_chain(const void *seg)
    a second copy of a two-way choice is a third answer waiting to happen. The two identities are the whole of
    what a flow can be to this file. It was a THREE-way choice while an engine-seeded discovery probe was a
    member of the frontier (PARK_KIND_PROBE, grammar letter 'd'); active discovery is the trusted zone's again
-   (extension/lib/discovery-probe.js), so there is no such flow to write and the letter is gone from BOTH ends
+  , so there is no such flow to write and the letter is gone from BOTH ends
    of the round trip — a grammar that can still emit a kind it can no longer parse fails only on a resume in a
    later session. */
 typedef enum { PARK_KIND_CAND, PARK_KIND_VFY, PARK_KIND_FLOW } ParkKind;
@@ -6833,7 +6833,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else {
             /* 'd' IS NOT AN ARM ANY MORE AND IS NOT SILENTLY IGNORED EITHER. It named an engine-seeded
                DISCOVERY PROBE — one flow per candidate document address — and active discovery is the trusted
-               zone's again (extension/lib/discovery-probe.js), so no writer can produce one. A residue written
+               zone's again, so no writer can produce one. A residue written
                by a session that still could is a real document sitting in a real IndexedDB, and it lands here:
                the letter is named in the abort so a reader is told which capability wrote it rather than being
                told the document is corrupt. */
@@ -7061,9 +7061,9 @@ int cold_resume(JSContext *ctx, const char *recipes)
     hr_time_session_start_adopt(strtod(ep + 1, NULL));   /* the slot width after it was admitted above */
     JS_TaskHandlesPast(JS_GetRuntime(ctx), park_doc_task_handle(recipes));
     flows = park_rebuild(ctx, (*end == ';') ? end + 1 : end, &g_resumed);
-    /* THE ONE OBSERVABLE THAT THE RESUME RAN, and it had a READER and no WRITER. `extension/bridge.js` parses
-       `@RESUMED <n>` and reports it in the per-run engine log beside the park count, so that "the full
-       park->persist->rehydrate->resume SEQUENCE across all engines is observable" — its words. Nothing has
+    /* The one observable that the resume ran, and it had a READER and no WRITER. A host parses
+       `@RESUMED <n>` and reports it beside the park count, so that the full park, persist, rehydrate and resume
+       sequence across all engines is observable. Nothing has
        ever printed it, so that field was a zero for every session there has ever been, and a rehydration that
        silently rebuilt nothing would have looked exactly like one that rebuilt four thousand flows. It is the
        same defect the file's own comment records one field over (`_orphans`, `_work`, `_parked`: "which
@@ -7074,7 +7074,7 @@ int cold_resume(JSContext *ctx, const char *recipes)
     /* Named residual. Not covered: the per-kind rebuild counts on a run that aborts before its first census
        sample, since they reach the stream only through @COLD's `resumed*` rows. Next diff builds: those counts
        emitted at this instant through @COLD's existing reader, never as a new marker or a wider line below,
-       which extension/bridge.js parses as a bare decimal tail. Absence shows as: a run whose marker set holds
+       which a host parses as a bare decimal tail. Absence shows as: a run whose marker set holds
        @RESUMED and no @COLD. */
     printf("@RESUMED %ld\n", flows);
     fflush(stdout);

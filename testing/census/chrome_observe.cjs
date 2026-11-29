@@ -9,7 +9,7 @@
  * One JSON file per load, `<out-dir>/<id>/chrome-<n>.json`: the request list in order (method, identity.cjs's
  * identity, resource type, CDP initiator type), the main frame's DOM mutations as a MutationObserver installed
  * before any page script sees them, console messages, page errors, and values read back after the cut. Request
- * bodies and cookie values are never kept. testing/realsite/diff.mjs reads the same files (`requests`, `nav`,
+ * bodies and cookie values are never kept. testing/census/oracle.mjs reads the same files (`requests`, `nav`,
  * `crashed`, `document`). */
 'use strict';
 

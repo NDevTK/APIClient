@@ -55,8 +55,7 @@ typedef struct RemoteOp RemoteOp;
    instance, whose timeline asks, the asking flow's path marks (solver/engine.h's engine_record_head), and which
    of the receiver's timelines the asker is already in; the first three are a routed delivery's, so one router
    carries both. The addressee sits at index 4, after the marks and before every operand, because
-   engine/trusted.mjs and extension/bridge.js read [1] and engine/route.mjs reads
-   [1] and [2] positionally, and they run from the tree while this C runs only after a build; index 4 is also
+   the native host reads [1] and engine/route.mjs reads [1] and [2] positionally; index 4 is also
    the only fixed slot every verb has (`object.apply`'s tail is variadic). Crashes on a verb this agent does
    not perform: an unanswered record parks the asking flow for ever. */
 RemoteOp *remote_op_parse(const char *record);

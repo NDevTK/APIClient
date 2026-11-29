@@ -7,8 +7,8 @@
  * contributes its shape (`/api/region/{state}.region`), a concrete one its literal. A value lands in one of
  * three places and each param says which: the path (a `{hole}` segment whose example is recovered by aligning
  * the concolic's concrete URL against its shape; see path_scan), the query string, or the body (read in the
- * body's own content type). A hole's name carries the page's bytes verbatim; extension/lib/callsite-url.js
- * masks it around the trusted zone's `new URL` parse so it comes back intact.
+ * body's own content type). A hole's name carries the page's bytes verbatim, so a
+ * reader masks it around a URL parse to have it come back intact.
  */
 #ifndef ENGINE_HOST_SOLVER_ENDPOINT_H
 #define ENGINE_HOST_SOLVER_ENDPOINT_H
@@ -296,8 +296,7 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    being part of the identity: `derived` is the headline claim (the app's code computes a request no session
    sent), `observed` a real load of the document, and `forced` an address that exists only because a gate was
    forced, never to be reported as either other word. `addressClass` cannot be re-derived from braces in
-   `url`: extension/lib/learn.js mints `{path_*}` holes from live traffic into addresses it reads `concrete`
-   for. Q1 (determined) is `concrete` or `source-determined`; Q2 is `unknown`, so a consumer reading Q2 as
+   `url`: a learner of live traffic mints `{path_*}` holes into addresses it reads `concrete` for. Q1 (determined) is `concrete` or `source-determined`; Q2 is `unknown`, so a consumer reading Q2 as
    `!= "concrete"` over-claims. */
 /* `attackerRooted`: false, or `{address?, headers?, body?, victimAct}`, which marks the record
    security-relevant: each piece an attacker source rooted on a path an attacker reaches (every act on it one the
@@ -473,8 +472,7 @@ void    endpoint_fetch_edge_offered(void);
 void    endpoint_fetch_edge_freed(int stage, int offered);
 /* The fetch edge's rows as a heap string (caller frees; NULL only on allocation failure, which the result
    seam treats as an absent census). Each row carries a leading comma so solver/result.c splices them into
-   `_cold` beside the `ep*` rows they explain, where extension/bridge.js and extension/popup.js render them
-   with no edit. The empty string is the absent form: a host that installs no fetch has no population, which
+   `_cold` beside the `ep*` rows they explain, where a reader renders them with no edit. The empty string is the absent form: a host that installs no fetch has no population, which
    is a different fact from five zeroes. */
 char   *endpoint_fetch_edge_rows(void);
 

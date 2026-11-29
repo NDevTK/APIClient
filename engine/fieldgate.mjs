@@ -171,10 +171,7 @@
  *   file would not read; it is read now, and the sentence goes with the absence it described.
  *
  * THE CORPUS IS A RULE, NOT A LIST, AND IT IS PRINTED. Producer and consumer both: engine/host/** (the C that
- * emits and reads back), engine/*.mjs (the drivers), extension/**\/*.js minus the generated wasm glue, the
- * inline `<script>` of every extension DOCUMENT (the renderer's ABI binding table is four hundred lines of
- * this seam that no namespace saw while the corpus rule was spelled `.js`), and the
- * top level of testing/ minus its one-off `debug-*` probes. Fixture pages under testing/fixtures and
+ * emits and reads back), engine/*.mjs (the drivers), and the top level of testing/ minus its one-off `debug-*` probes. Fixture pages under testing/fixtures and
  * testing/corpus are the SUBJECT of a run, not a party to the seam: crediting a fixture's own object literal
  * as the producer of an engine field name is the false COMPLETE idl_installed.mjs was rewritten to remove.
  */
@@ -233,18 +230,6 @@ function corpus() {
   for (const p of walk(join(ROOT, "engine")))
     if (extname(p) === ".mjs" && dirname(p) === join(ROOT, "engine") && p !== fileURLToPath(import.meta.url))
       files.push({ path: p, lang: "js", area: "engine drivers" });
-  cone.push("extension");
-  for (const p of walk(join(ROOT, "extension")))
-    if (extname(p) === ".js" && !p.includes(join("lib", "qjs")))
-      files.push({ path: p, lang: "js", area: "extension" });
-  /* AND THE SHIPPED JAVASCRIPT THAT LIVES IN A DOCUMENT, which a corpus rule spelled `.js` cannot see. This
-     is §Testing's uncollected-test defect in this gate's own corpus: `renderer.html` carries the ONE table
-     binding each mojo method to its `qjs_*` entry, its return type and the field its reply answers under —
-     four hundred lines of the seam this file exists to audit — and it was in no namespace at all because of
-     its extension. A file is in for WHERE it is and WHAT it is; an inline module script in the extension is
-     extension JavaScript however the document around it is named. */
-  for (const p of walk(join(ROOT, "extension")))
-    if (extname(p) === ".html") files.push({ path: p, lang: "html", area: "extension" });
   /* THE TESTING DRIVERS ARE TAKEN BY LANGUAGE AND NO LONGER BY THEIR SPELLING OF IT, which is what the named
      residual that stood here asked for. Its argument is kept in its own words because it is the one a reader
      re-derives and because the hesitation in it was right: this selector used to ask WHAT ITS EXTENSION IS
@@ -2193,7 +2178,7 @@ const awaitedMethod = (recv) => {
    rethrows — and the NAMES of those functions are COMPUTED here rather than listed, because a list is the one
    shape that goes short. This gate already knew it needed the concept: `RETHROW_FATAL` is named in the regex
    below with a paragraph explaining that missing it "reported the most carefully asserted reads in the bridge
-   as concealed ones". The same omission was live for `extension/mojo.js`, whose EVERY catch is
+   as concealed ones". The same omission was live for the deleted extension's mojo transport, whose EVERY catch is
    `catch (e) { …; this.conn._crash(e); }` and whose `_crash` ends in `throw e` — the transport's own comment
    says so in as many words ("Both then RETHROW: the assert is the mechanism and a transport that swallowed it
    would be the one place the ONE assertion mechanism is locally disabled"). Reported as swallowing, that was
@@ -2292,7 +2277,7 @@ function swallowingTrySpans(struct) {
     const cbEnd = matchAt(struct, cb);
     if (cbEnd < 0) continue;
     const body = struct.slice(cb + 1, cbEnd - 1);
-    /* `RETHROW_FATAL(e)` is this corpus's OWN non-swallowing construct — extension/check.js's one primitive C
+    /* `RETHROW_FATAL(e)` is this corpus's OWN non-swallowing construct — the JS DCHECK mirror's one primitive C
        does not need, which re-throws an invariant abort while letting a page's real failure through. A catch
        that calls it is not swallowing, and missing that reported the most carefully asserted reads in the
        bridge (safeFetch's reply record, DCHECKed field by field) as concealed ones. */
@@ -4077,7 +4062,7 @@ function collectDomainsJS(file, src, code, struct) {
  *   4. `{ ordinal, name: "Step", reply: [ { name: "code", … } ] }` in the mojom module — the TYPED, VALIDATED
  *      wire: the method the boundary declares and the field name its reply carries.
  * The mojom name and the binding's method name are related by `lowerFirst`, and that is not a convention this
- * assumes — it is the transformation `extension/mojo.js` PERFORMS on every method it installs, so the mapping
+ * assumes — it was the transformation the deleted extension's mojo transport performed on every method it installed, so the mapping
  * is read off the shipped code exactly as everything else here is.
  *
  * WHAT THE FOUR DISAGREEING MEANS, one defect per pair: an entry with no binding is a capability the extension
@@ -5784,9 +5769,7 @@ for (const c of consumers) {
 
 /* ---- the ABI diff ------------------------------------------------------------------------------------------ */
 
-/* The transformation `extension/mojo.js` performs on every method name it installs, read off that file rather
-   than assumed — a mojom `Step` is the binding's `step`. If the shipped rule ever changes, the file it is read
-   from is the one place that says so. */
+/* A mojom method name's binding name: `Step` is `step`. */
 const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -5811,6 +5794,10 @@ let abiInProcOnly = 0;   // exported entries whose ONLY caller is this process's
   for (const [fn, e] of abiEntries) {
     if (!abiExported.has(fn)) continue;   /* the build's own stage owns this pair and states it better */
     if (boundFns.has(fn) || abiCcalls.has(fn)) continue;
+    /* Named residual. Not covered: the native host's binding of each entry (host/engine/src/abi.rs's entry
+       table and its callers), the product's only caller of the qjs_* ABI. Next diff reads that table as this
+       audit's binding side. Its absence shows as an entry the native host calls reported below as called by
+       nothing or by this process's own C alone. */
     /* THE TWO STATES THIS ROW USED TO SUM. Neither is exempt and neither is the other's remedy: an entry a
        FIXTURE calls is in the program and in nobody's product path, which is a consumer to build; an entry
        with no caller anywhere may be a superseded system to delete. A reader handed one sentence for both
@@ -6982,7 +6969,7 @@ console.error(`[field-gate] FAILED — ${cats.length} FINDING category(ies) abov
               `already being reported; a write with no reader is a measurement nobody sees; a defaulted read is ` +
               `what stops either from being a crash, and a CONVERTED one stops it from even looking empty. ` +
               `Fix at the ROOT, and WHOSE BYTES STATE THE VALUE decides which root: where this codebase ` +
-              `computed it, make the consumer DCHECK the field (extension/check.js mirrors check.h) — its ` +
+              `computed it, make the consumer DCHECK the field — its ` +
               `TYPE, never its content, since a path this corpus composes is legitimately empty; where a party ` +
               `outside this process stated it, an assert is the forbidden answer and a REFUSAL yielding the ` +
               `record's declared absence is the right one. Or delete the half of the contract that has gone ` +

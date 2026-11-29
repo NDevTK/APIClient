@@ -46,7 +46,7 @@
  * ARGUMENT SURVIVES ITS SUBJECT AND A READER WHO RE-DERIVES IT WILL RE-ADD THE PATH MAPPING. e36d41d2
  * ("corpus: THIS REPOSITORY CARRIES NO COPY OF ANYBODY ELSE'S SITE") removed testing/corpus/serve-faithful.mjs
  * and the committed capture; `git cat-file -e origin/main:testing/corpus/serve-faithful.mjs` answers "does not
- * exist", and testing/corpus/run.sh refuses `AT=frozen` in as many words. So the sentence "that rule is stated
+ * exist". So the sentence "that rule is stated
  * in exactly one place" is now about a file no revision of this tree contains, and what is left of it is the
  * rule that never needed the mirror: this driver knows nothing about any on-disk layout, takes a URL, and
  * answers every park from the origin the document came from. Point it at ANY local origin and it drives that.
@@ -93,7 +93,7 @@
  * WHY THE CENSUS IS A SERIES AND WHICH HALF OF IT IS QUOTED WHERE. solver/result.c states the kinds and they
  * are not alike. `_wfq` is a reading of an INSTANT: on a frontier that has drained it is `{members: 0}`, which
  * is the true value of that instant and says nothing about the run, so its useful readings are the PARTIALS
- * taken while the frontier is live — which is the cadence extension/bridge.js's `streamPartial` already runs
+ * taken while the frontier is live — which is the cadence the shipped host (host/src/session.rs) already runs
  * the shipped path at, and the reason it says "A PARTIAL'S CENSUS IS THE VALUABLE ONE". The larger half of
  * `_cold` is LIFETIME counts, so its terminal reading is the one to quote. Hence: EVERY instrument member
  * whole on every sample line, and every one of them whole again on the terminal one — a lifetime census read
@@ -123,7 +123,7 @@
  * and for the cost.
  *
  * NAMED RESIDUAL — the sniff. `computedType` is what the ZONE THAT READ THE BYTES decided, and
- * extension/lib/safe-fetch.js is where this tree states MIME Sniffing §7 "Determining the computed MIME
+ * host/modules/mime_sniff is where this tree states MIME Sniffing §7 "Determining the computed MIME
  * type of a resource". This driver states its own decision instead, and that decision is the response's
  * own `Content-Type` essence with no sniffing. NOT COVERED: a resource whose bytes disagree with the type
  * its server stated — a browser sniffs, this takes the server at its word. WHAT THE NEXT DIFF BUILDS: one
@@ -170,7 +170,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import { GLUE_PATH as WASM, abiOperands } from "./renderer_abi.mjs";
 import { topLevelFacts } from "./top_level_facts.mjs";
 
-/* THE PRODUCTION CADENCE, NOT ONE OF THIS FILE'S OWN. extension/bridge.js composes a partial every
+/* The production cadence, not one of this file's own. The shipped host composes a partial every
    `PARTIAL_MS` on every real page, so sampling at any other rate would measure a run production never has —
    §Testing's "an instrument that costs enough to shorten the run is measuring a different run", where the
    instrument is one the product already pays for. */
@@ -209,8 +209,8 @@ const emit = (o) => {
   if (transcript) appendFileSync(transcript, line + "\n");
 };
 
-/* THE REPLY RECORD extension/bridge.js DECLARES, as THIS zone read it — and the two not-a-reply answers
-   kept apart, because extension/bridge.js keeps them apart and the engine branches on the difference. A
+/* THE REPLY RECORD the shipped host DECLARES, as THIS zone read it — and the two not-a-reply answers
+   kept apart, because the shipped host keeps them apart and the engine branches on the difference. A
    response that arrived is a reply WHATEVER its status: a 404 is a real answer and the page's own error path
    is a path worth exploring. A fetch that THREW never reached a server, and Fetch §5.6's network error is what
    that is; it crosses as the JSON `null` with no bytes beside it, which is the spelling bridge.js uses. */
@@ -221,9 +221,9 @@ async function readReply(u) {
   const buf = new Uint8Array(await res.arrayBuffer());
   const headers = [...res.headers.entries()];
   /* MIME Sniffing §4.2 "MIME type miscellaneous"'s ESSENCE — the type and subtype with the parameters
-     dropped, which is the term extension/lib/safe-fetch.js states for this same field. See the sniff
+     dropped, which is the term the shipped host's MIME sniff states for this same field. See the sniff
      residual in the banner: this is what this zone DECIDED, stated by the zone that read the bytes, and it is
-     narrower than extension/lib/safe-fetch.js's §7. `""` is a positive answer (the response stated no type),
+     narrower than host/modules/mime_sniff's §7. `""` is a positive answer (the response stated no type),
      never a producer that stopped writing the field. */
   const ct = res.headers.get("content-type");
   const computedType = ct === null ? "" : ct.split(";")[0].trim().toLowerCase();
@@ -260,7 +260,7 @@ const finalUrl = docRes.url || docUrl;
 const docId = new URL(finalUrl).pathname.split("/").filter(Boolean).pop() || "index";
 
 /* THE PRINT SINK, TEED — engine/solvergate.mjs's, for its reason: `qjs_emit_partial` does not RETURN its
-   document, it prints one `@RESULT` line, and extension/bridge.js reads the product's findings off that same
+   document, it prints one `@RESULT` line, and the shipped host reads the product's findings off that same
    channel. Everything is forwarded unchanged so an abort's `@WHY` reaches this transcript. */
 const sink = [];
 const M = await boot({ print: (s) => { console.log(s); if (String(s).startsWith("@RESULT ")) sink.push(String(s)); } });
@@ -310,7 +310,7 @@ function census() {
   M.ccall("qjs_emit_partial", "void", ["number"], [1]);   /* the whole document: a census reads every row */
   if (sink.length !== 1)
     fail(`qjs_emit_partial printed ${sink.length} \`@RESULT\` lines and it prints exactly one per call — ` +
-         "extension/bridge.js reads the product's findings off this same channel, so any other count is the " +
+         "the shipped host reads the product's findings off this same channel, so any other count is the " +
          "print sink between the engine and its host dropping a document or carrying a second writer");
   const line = sink[0];
   sink.length = 0;
@@ -329,7 +329,7 @@ function census() {
  * MEASURED: a real 4.5 MB bundle, 130 samples, SIGXCPU at the rlimit — `fetchCallSites` occurs ZERO times in
  * the whole transcript, and the run's entire API surface was unobservable no matter how long anyone ran it.
  * THE DOCUMENT WAS ALREADY IN HAND, WHICH IS THE PART WORTH KEEPING. `census()` calls `qjs_emit_partial` and
- * parses the WHOLE result document every sample — the same channel extension/bridge.js reads the product's
+ * parses the WHOLE result document every sample — the same channel the shipped host reads the product's
  * findings off — and then named `_wfq`, `_cold` and ten cost columns out of it. So the surface was not missing,
  * it was projected away: the hand-picked-subset defect, in a driver, over the one part of the document the
  * driver exists to be pointed at. No new ABI call, no engine change, and no extra parse.
@@ -345,11 +345,11 @@ const SURFACES = ["fetchCallSites", "securitySinks", "pageErrors"];
 const seenRow = new Map(SURFACES.map((k) => [k, new Set()]));
 function surface(d, n) {
   for (const k of SURFACES) {
-    /* NOT DEFAULTED. extension/bridge.js DCHECKs that the engine's result document carries these arrays, and a
+    /* NOT DEFAULTED. The result document's contract is that it carries these arrays, and a
        `|| []` here would turn "the producer stopped naming this" into "this run found nothing" — the same
        absent-versus-zero the rest of this driver refuses. */
     if (!Array.isArray(d[k]))
-      fail(`the engine's result document carries no \`${k}\` array — extension/bridge.js asserts the same ` +
+      fail(`the engine's result document carries no \`${k}\` array — the result document's contract requires the same ` +
            "shape on the same channel, so this is the producer having stopped naming it and NOT a run that " +
            "found nothing; those are different facts and only one of them is a measurement");
     const seen = seenRow.get(k);
@@ -462,7 +462,7 @@ for (;;) {
        changes only the shape-carrying ones — the exact class a real bundle produces and the whole class this
        driver exists to be pointed at. A driver that dies at its first hole-bearing reply measures no real
        page at all, and the death looks like an engine defect because it arrives as the engine's own `@WHY`.
-       THE SHAPE TO COPY IS ALREADY IN THE TREE, at the one host that is not a driver: extension/bridge.js
+       the shape to copy is already in the tree, at the one host that is not a driver: the shipped host
        reads the line once (`pendingRequest`) and hands `engineProvide(eng, method, url, answer)` the url as
        listed while `safeFetch` resolves its own; engine/solvergate.mjs and engine/route.mjs take `u` as
        listed for the same reason and never needed this note because neither of them fetches.
@@ -472,7 +472,7 @@ for (;;) {
     const abs = new URL(u, finalUrl).href;
     const rep = await readReply(abs);
     /* BOTH CHANNELS IN ONE CALL, so no path here can deliver the record and forget the bytes. A network error
-       crosses as the JSON `null` with no body at all — extension/bridge.js's own spelling of
+       crosses as the JSON `null` with no body at all — the shipped host's own spelling of
        Fetch §5.6 "Fetch methods"' network error, which is what makes the flow keep its park AND fork the
        page's `catch` arm. */
     if (rep.meta === null) {

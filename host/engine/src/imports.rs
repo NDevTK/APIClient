@@ -185,7 +185,7 @@ fn words(data: &[u8], at: u64, n: u64, what: &str) -> Vec<u64> {
         .collect()
 }
 
-/// spill_js.c's spill_js_write as renderer.html's Module.spillStore.write answers it: the parts streamed to the
+/// spill_js.c's spill_js_write, the import a JS realm's Module.spillStore.write answers: the parts streamed to the
 /// zone as one blob, and the key it names it by written at `key`; -1 where the zone refused.
 fn spill_write(mut caller: Caller<'_, Host>, parts: i64, n: i32, key: i64) -> i32 {
     let n = u64::try_from(n).expect("spill_js_write takes a part count of 0 or more");
@@ -283,7 +283,7 @@ fn spill_drop(caller: Caller<'_, Host>, key: i64, len: i64) {
     (caller.data().storage.drop)(addr(key, "spill key"), addr(len, "spill length"));
 }
 
-/// renderer.html's Module.platformRoom, as ram_limit.c's rl_platform_room_js calls it: the bytes the platform
+/// ram_limit.c's rl_platform_room_js, the import a JS realm's Module.platformRoom answers: the bytes the platform
 /// would still commit beside everything this instance holds, at most `cap`. The zone grants the room
 /// (process.rs) and the heap's growth since the grant has taken its part; a negative answer, a room above
 /// what a probe can say, is not needed, since the grant is a number.

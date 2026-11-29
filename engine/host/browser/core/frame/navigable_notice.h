@@ -7,8 +7,8 @@
  * Each entry states its encoding. A TOKEN is written raw and its grammar holds no TAB. A BASE64 field is a
  * byte string written as RFC 4648 §4 base64 by the engine's codec (JS_Base64Encode), whose alphabet holds no
  * TAB, and a reader decodes it. So no field holds a TAB and every record has exactly its table's count.
- * The trusted zone's readers take their indices from extension/lib/navigable-notice.js, which
- * engine/noticegen.mjs writes from this file; the build refuses a copy that this file does not re-render. */
+ * The native host's reader (host/src/notice.rs) is held to these lists by its tables_are_the_headers test, and
+ * engine/noticegen.mjs derives a node driver's table from this file. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FRAME_NAVIGABLE_NOTICE_H
 #define ENGINE_HOST_BROWSER_CORE_FRAME_NAVIGABLE_NOTICE_H
 

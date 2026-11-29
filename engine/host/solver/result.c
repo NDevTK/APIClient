@@ -839,7 +839,7 @@ int result_wfq_json(JsonBuf *b) {
     METRIC_SET(all_codes, w.all_codes);
     {
         char *rows = strdup("{");
-        /* A census row carries numbers only (extension/bridge.js's resultDocumentRefusal), so a site is the tuple
+        /* A census row carries numbers only, so a site is the tuple
            [kind, key's high 32 bits, key's low 32 bits, seen, served, members], keyed by its rank "0".."4". */
         for (int k = 0; k < w.never_top_n && rows; k++) {
             char *next = composef("%s%s\"%d\":[%d,%llu,%llu,%lld,%lld,%ld]", rows, k ? "," : "", k,
@@ -1303,8 +1303,7 @@ int result_cold_json(JsonBuf *b) {
     long ep_ask_origin_finding, ep_ask_origin_driven;
     /* …and what stands in front of the door those six are counted at: solver/endpoint.h states the contract,
        its three identities, and that the stage arms are a partition. Spliced as rows beside `epAsks`, so
-       consumers of `_cold` (including extension/bridge.js and extension/popup.js, live on write while this
-       half is live only after a build) render them with no edit. */
+       consumers of `_cold` render them with no edit. */
     char *edge;
     char *xedge;
     /* …and the invoker rungs' own denominator, beside `stepUnitRuns`: a rung's arm there is an `else if` in
@@ -2335,8 +2334,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     SourceCutCensus cuts = source_cut_census();
     /* No `probeResults` surface: a probe answer is the reply to a deliberately malformed request, which this
        engine cannot make (its only network edge is the pending register, and the host performs a GET through
-       safeFetch). extension/lib/req2proto.js issues the probe as the page and writes
-       `globalStore.probeResults`; nothing about it crosses this seam. */
+       the zone). Nothing about a probe crosses this seam. */
     int ok = 1;
     ok &= endpoint_json_array(&eps);
     ok &= solve_json_array(&sinks, ctx);
@@ -2511,8 +2509,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 above is a lifetime count of events except `_worldSegmentsHeld` and
                                 `_routedZeroDelivery`, which are gauges; `_worldSegmentsMade` is the former's
                                 lifetime half, and the latter is read only at a drained receiver. The key is not
-                                renamed because five consumers assert it (extension/bridge.js,
-                                extension/popup.js, engine/solvergate.mjs, engine/route.mjs, testing/live-run.js).
+                                renamed because its consumers assert it (engine/solvergate.mjs, engine/route.mjs).
                                 "Lifetime" means this agent's: solve_init, world_registry_free and
                                 solver_agent_free (which releases the metrics block) zero the resettable rows,
                                 each once per agent on every host; the rest are reset by nothing. So the totals

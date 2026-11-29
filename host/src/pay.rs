@@ -58,7 +58,7 @@ pub struct SeedDocument {
     pub record: DocumentRecord,
 }
 
-/// The root document's name, as engine/trusted.mjs names it.
+/// The root document's name, `d1`, the first of the session's document names.
 const ROOT_NAME: &str = "d1";
 
 /// The navigation to the address a person typed: a GET whose destination is `document`, mode `navigate`,

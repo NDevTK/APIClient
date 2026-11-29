@@ -132,8 +132,8 @@ void metrics_family_json(MetricFamily family, JsonBuf *b);
    {"families":[{"family","rows":[{"key","kind","unit","scope","owner"}],"identities":[{"rel","sub","sup"}]}]}.
    A constant of the build.
    Named residual. Not covered: the census families (`_cold`, `_wfq`), whose rows may be absent or objects,
-   which extension/bridge.js's schema assert reads as top-level numbers; testing/census_rows.js reads their
-   kinds from the declaration files. Next diff: each family's census object in the schema, and that assert
+   which the result document's schema states as top-level numbers; testing/census_rows.js reads their kinds
+   from the declaration files. Next diff: each family's census object in the schema, and a reader's assert
    checking a census family's present rows inside it. Absence shows as: a reader of the document alone cannot
    name a `_cold` or `_wfq` row's kind. */
 void metrics_schema_json(JsonBuf *b);

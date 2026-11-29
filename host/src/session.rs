@@ -15,9 +15,18 @@
 
 //!
 //! Named residual. Not covered: the cluster's timeline for records other than posts (`world.gone`, a join and
-//! an operation and its answers are written before the receiver's next step, at no due point). Next diff:
-//! trusted.mjs's crossSend due points for every record. Its absence shows as an operation's answer landing in
+//! an operation and its answers are written before the receiver's next step, at no due point). Next diff: a due
+//! point on the cluster's line, PEER_RECORD_LATENCY_WORK after the sender's clock, for every record. Its absence shows as an operation's answer landing in
 //! the asker before a reply that arrived earlier on the cluster's line.
+//!
+//! Named residual. Not covered: novelty against the product, since no engine is handed the merged surface of
+//! every document and session (qjs_novelty_learn has no caller here). Next diff: the zone's merged identity set
+//! per origin, handed to each instance through qjs_novelty_learn at boot and as it grows. Its absence shows as a revisited
+//! document's census paying every identity the product already holds.
+//!
+//! Named residual. Not covered: the Level 1 order, since instances are stepped in turn and qjs_level1_account
+//! has no caller. Next diff: the site and document tree's UCB1 index over pulls of one work quantum. Its absence
+//! shows as a site whose documents keep arriving spending the share of every other site.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -57,7 +66,7 @@ use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::{pay, secure_context};
 use apiclient_zone::pending::PendingLine;
 
-/// extension/lib/reply-schedule.js's PEER_RECORD_LATENCY_WORK, the engine's ENGINE_REPLY_LATENCY_WORK: the
+/// PEER_RECORD_LATENCY_WORK, equal to the engine's ENGINE_REPLY_LATENCY_WORK: the
 /// latency of a record one instance causes in a peer, in engine work. A placeholder heuristic with no evidence
 /// (HTML §9.3.3 Posting messages names no delay); the evidence that would set it is the delivery time of
 /// cross-origin messages measured in Chrome, converted at core/timing/event_loop.h's EVENT_LOOP_WORK_PER_MS.
@@ -917,8 +926,8 @@ impl Session {
     fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         let me = &mut self.instances[i];
-        // A real page's frontier rarely drains, so the surface is printed as it grows, on extension/bridge.js's
-        // PARTIAL_MS cadence: an output cadence, which orders nothing the scheduler runs.
+        // A real page's frontier rarely drains, so the surface is printed as it grows, every 750 ms: an output
+        // cadence, which orders nothing the scheduler runs.
         if me.last_partial.elapsed() >= Duration::from_millis(750) {
             me.process.qjs_emit_partial(false)?;
             me.last_partial = Instant::now();
@@ -2059,7 +2068,10 @@ impl Session {
     /// The root's result document on stdout as `@RESULT <json>`, and its park document (the ';'-joined records
     /// qjs_begin takes) as `@PARK <records>` where it has one; each peer's on stderr as `[host] @PEERRESULT
     /// <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets, never merged);
-    /// every instance torn down.
+    /// every instance torn down. Named residual. Not covered: the zone's acceptance of a result document by the
+    /// census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
+    /// engine wrote it. Next diff: the row sets generated into the host and asserted here. Its absence shows as
+    /// a census row the engine stopped writing read by testing/census as a zero.
     pub fn finish(self) -> Result<(), EngineFailure> {
         // Named residual. Not covered: an index from a parked foreign world to the residue holding it, kept past
         // the session. Next diff builds it beside the park document's store. Its absence shows as these lines

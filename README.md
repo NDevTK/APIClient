@@ -24,8 +24,7 @@ rules.
 | `engine/host` | The browser components (`browser/`), the scheduler and solver (`solver/`), and the fixture driver `test_forced.c` (C). |
 | `host/` | The native host, a Rust workspace. `engine` embeds the WASM engine through wasmtime. `zone` is the trusted zone's egress, URL and referrer logic. `net` and `net_process` hold the network process, which links libcurl-impersonate. `sandbox` is the OS sandbox. `modules/` holds fetch metadata, the cookie jar and the public suffix list. |
 | `engine/*.mjs` | Build, gate and publish tooling (Node). It is not product code. |
-| `testing/` | Row harnesses, the wire capture against real Chrome, and the CI matrix script. |
-| `extension/` | The Chrome extension host. Deprecated (see below). |
+| `testing/` | The standing real-site census and its Chrome oracle (`testing/census`), the native oracle drivers (`testing/native`), the wire capture against real Chrome, and the CI matrix script. |
 
 ## Building and running
 
@@ -48,13 +47,17 @@ Several agents share one checkout. Run builds from a frozen snapshot of one revi
 
 ### Running a real site
 
-The native host does not load seed addresses yet: `apiclient-host --seed <url>` is being built. Until it
-lands, real sites run on the deprecated vehicle, the native engine build driven by a Node trusted zone:
+`node engine/build.mjs` installs the WASM engine at `engine/host/out/abi/qjs.wasm`, and `node engine/build.mjs
+native-host` builds the host and its network process beside it in `engine/host/out`:
 
 ```
-node engine/build.mjs native
-node engine/trusted.mjs https://example.com [path-to-binary]
+engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
+  --net-process engine/host/out/apiclient-net-process --ca-bundle /etc/ssl/certs/ca-certificates.crt \
+  --seed https://example.com/
 ```
+
+`testing/census/census.mjs` builds that pair at a revision and runs the seed list `testing/census/seeds.json`
+(testing/README.md).
 
 ## Status of the migration
 
@@ -67,11 +70,8 @@ covers the whole product.
   WASM wall), the network process and the chrome renderer.
 - The shipped host targets Linux and Windows.
 
-The JavaScript product code is deprecated: `extension/` and the Node trusted zone, `engine/trusted.mjs` with
-`extension/lib/safe-fetch.js`. It gains no features. It stays only because it is the real-site measurement
-vehicle until the native host runs the same seeds, and each part is deleted in the change that lands its native
-replacement. The C host shell, egress, referrer and network send have already been replaced by Rust and
-deleted.
+No JavaScript runs in the product. The Chrome extension and the Node trusted zone are deleted: the native host
+runs the census's seeds, and its zone owns egress, referrer, cookies, the HTTP cache, fetch and provisioning.
 
 ## CI
 

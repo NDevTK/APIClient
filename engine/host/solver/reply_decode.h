@@ -2,21 +2,12 @@
  * the promise it settles.
  *
  * WHY IT IS THE ENGINE'S. CLAUDE.md §Solver: "Learning from replies is the POINT, never suppressed... The
- * JS/JSON a server returns is the richest source of real example values." The host had that reading spread over
- * `extension/lib/response-decode.js`, `lib/protocol-parsers.js` and `lib/protobuf.js`, and
- * `extension/lib/discovery.js` held two of their callees: the
- * magic-byte classifier and the React Flight parser. TWO OF THOSE FOUR BELONG HERE AND THE OTHER TWO DO NOT,
- * and what separates them is the INPUT rather than the algorithm:
- * `lib/protocol-parsers.js` and `lib/protobuf.js` are the
- * codecs and they become this component; `lib/response-decode.js` is the LIVE-CAPTURE INTAKE — one
- * `handleResponseBody` the offscreen's chrome.runtime router hands every body intercept.js caught — and this
- * component has never been handed one of those. It reads a reply THE ENGINE FETCHED, so the intake's
- * aggregation belongs to the moat and its relay to the bridge. The classifier is `classifyResponseAsset` in
- * `extension/lib/discovery.js` and it STAYED there, because its input is a body intercept.js captured off the
- * live page and not one this engine fetched. What this file asks about the reply it IS handed is neither of
+ * JS/JSON a server returns is the richest source of real example values." The reply codecs (protocol frames,
+ * protobuf) are this component because their input is a reply THE ENGINE FETCHED; a body captured off a live
+ * page is not one this component is handed. What this file asks about the reply it IS handed is neither of
  * those: it READS the type the host stamped on the record — `computedType`, written by
- * `extension/lib/safe-fetch.js`, the zone that read the bytes, which CLAUDE.md §Architecture makes the only
- * source of sniffing. A renderer that sniffs for itself, or that re-derives a type from a raw header and calls
+ * the native host's fetch (host/src/fetch.rs over host/modules/mime_sniff), the zone that read the bytes and
+ * the only source of sniffing. A renderer that sniffs for itself, or that re-derives a type from a raw header and calls
  * that the answer, can mine a cross-origin body a real renderer would never have been shown, and is in any
  * case a second voice on a question decided one hop earlier by the side that could see the body. The Flight
  * parser is here, because a wire protocol's framing is what this component is for.

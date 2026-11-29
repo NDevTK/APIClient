@@ -23,7 +23,7 @@
 const path = require("path");
 const fs = require("fs");
 
-const DEFAULT_EXT = path.join(path.resolve(__dirname, ".."), "extension");
+const DEFAULT_DIR = path.join(path.resolve(__dirname, ".."), "engine", "host", "out", "abi");
 
 /* A STAMP IS A CLAIM ABOUT BYTES, SO IT IS REFUSED THE MOMENT THE BYTES ARE NEWER THAN THE CLAIM.
    engine/build.mjs calls `stampArtifact` AFTER the link that produced the artifact, and says why at that
@@ -97,59 +97,15 @@ function assertRegimeReading(b) {
    its own silence is worth, not to decline to speak. */
 function absentAbortIsEvidence(stamp) { return stamp.assertRegime === "dev"; }
 
-/* AND THE HALF OF THE PROGRAM NO BUILD STAMP CAN EVER DESCRIBE, BECAUSE IT IS NOT BUILT.
-   The stamp below reads the builder's cone — `engine/host` and `engine/qjs` — and engine/build.mjs is right
-   to scope it that way: another agent's popup edit is not a reason to distrust a JS-engine number. But a LIVE
-   DRIVER is not measuring the link, it is measuring the PRODUCT, and the product's trusted zone is JavaScript
-   the extension INTERPRETS FROM THE TREE. CLAUDE.md: an edit there is deployed on WRITE, while the engine's C
-   is live only after somebody builds. So for that half the run-time tree is not a distraction from the
-   program — it IS the program, and a build-time answer about it could not exist however carefully it were
-   computed.
-   THE CONSEQUENCE IS THAT `treeAtBuild: clean(asked, nothing differs)` IS SCOPED IN A WAY ITS READER CANNOT
-   SEE. Every row a driver prints is filed under that phrase, and the phrase says nothing whatever about the
-   files that were live at the instant the row was produced. MEASURED: a trusted-zone fix landed mid-session —
-   `engineJoin` had been reading a joined document's bytes off a message whose own entry asserts it carries
-   none, so a navigation died and later ones were refused — and it went live the moment it was written, in the
-   middle of another lane's measurement round, under an artifact line that said `clean`. Rounds on either side
-   of that write are not comparable and nothing in the output said so.
-   THIS IS THE ONE PLACE A GIT COMMAND IS THE RIGHT ANSWER, and the comment below explaining why the stamp
-   must never use one is correct about the compiled half and exactly inverted here: `the working tree advances
-   under a live session` is the REASON to ask, not the reason not to, when the working tree is what executes.
-   IT REPORTS RATHER THAN REFUSING, which is the opposite call from the mislabel check below and is deliberate.
-   A stamp older than its artifact is ALWAYS wrong; a dirty trusted zone is often a peer legitimately working,
-   and refusing there would stop every driver whenever anyone edits the popup. It is not a warning beside the
-   numbers either — it goes INTO the artifact line, which is the one line the reader cannot skip on the way to
-   the rows it qualifies.
-   THREE STATES, the same discipline stampReading uses: an empty list means "asked git, nothing differs", and
-   being unable to ask is a DIFFERENT fact that must never be published as clean. */
-const TRUSTED_ZONE = ["extension"];
-function trustedZoneAtRun(repoRoot) {
-  const root = repoRoot || path.resolve(__dirname, "..");
-  let out;
-  try {
-    out = require("child_process").execFileSync(
-      "git", ["diff", "--name-only", "origin/main", "--"].concat(TRUSTED_ZONE),
-      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  } catch (e) {
-    return "unasked(git could not be asked about " + TRUSTED_ZONE.join(", ") +
-           " — this is NOT a statement that the live trusted zone matches origin/main)";
-  }
-  const paths = out.split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
-  if (!paths.length) return "clean(asked, matches origin/main)";
-  return "LIVE-EDITS(" + paths.length + " path(s) differ from origin/main: " +
-         paths.slice(0, 4).join(", ") + (paths.length > 4 ? ", …" : "") +
-         ") — these are interpreted from the tree, so they are ALREADY RUNNING and are not in any artifact";
-}
-
 /* THE ARTIFACT IS NAMED IN THE OUTPUT, and this reads the build stamp the builder wrote, NEVER a git
    command — the working tree advances under a live session and the tree's HEAD is not the artifact.
    THROWS rather than returning a hole: a driver whose whole output is filed under a revision cannot report
    one without naming it, so an absent or unreadable stamp is a refusal like a mislabelled one. That is the
-   opposite of the right answer inside testing/harness.js, where the stamp appears as a HINT within another
-   error's text — there a missing stamp must not replace the failure being reported, and it is caught and
-   labelled instead. The difference is whether the stamp is the thing being asserted or a note beside it. */
-function artifactStamp(extDir) {
-  const dir = path.join(extDir || process.env.HARNESS_EXT_DIR || DEFAULT_EXT, "lib", "qjs");
+   opposite of the right answer where the stamp appears as a HINT within another error's text — there a
+   missing stamp must not replace the failure being reported. The difference is whether the stamp is the
+   thing being asserted or a note beside it. */
+function artifactStamp(abiDir) {
+  const dir = abiDir || DEFAULT_DIR;
   const p = path.join(dir, "qjs.mjs.build.json");
   let j, stampAt;
   try {
@@ -187,7 +143,7 @@ function artifactStamp(extDir) {
      this field exists to make visible would have been the one state that printed nothing. A stated null is a
      positive statement that the stamp had no opinion; a missing key is a question the reader never sees. */
   return { head: j.head, preSubtreeQjsHead: typeof j.qjsHead === "string" ? j.qjsHead : null,
-           at: j.at, treeAtBuild: stampReading(j), trustedAtRun: trustedZoneAtRun(),
+           at: j.at, treeAtBuild: stampReading(j),
            assertRegime: typeof j.assertRegime === "string" ? j.assertRegime : null,
            assertsAtBuild: assertRegimeReading(j) };
 }
@@ -215,8 +171,8 @@ function artifactStamp(extDir) {
    is then answered FROM the stamp and no caller reads 20 MiB to ask it. */
 const ROW_IDENT = /[A-Za-z0-9_]/;
 const INVENTED_ROW_CONTROL = "apiclientRowNoBuildHasEverSpelled";
-function artifactRowsPresent(names, extDir) {
-  const dir = path.join(extDir || process.env.HARNESS_EXT_DIR || DEFAULT_EXT, "lib", "qjs");
+function artifactRowsPresent(names, abiDir) {
+  const dir = abiDir || DEFAULT_DIR;
   const p = path.join(dir, "qjs.wasm");
   const none = { asked: names.length, present: [], absent: [] };
   let buf;
@@ -250,5 +206,5 @@ function artifactRowsPresent(names, extDir) {
                     " asked name(s) read PRESENT)" };
 }
 
-module.exports = { artifactStamp, artifactRowsPresent, stampReading, trustedZoneAtRun,
+module.exports = { artifactStamp, artifactRowsPresent, stampReading,
                    assertRegimeReading, absentAbortIsEvidence };

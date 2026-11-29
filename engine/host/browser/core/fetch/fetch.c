@@ -1589,7 +1589,7 @@ JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char 
         return JS_NULL;
     DCHECK(m == FETCH_MODE_NO_CORS || m == FETCH_MODE_CORS,
            "a request reached the attacker's server in a mode §4.1 step 12 does not answer over HTTP(S)");
-    /* The reply the serve contract states (extension/lib/attacker-site.js's ATTACKER_SITE_SERVE_PATH): 200 with
+    /* The reply the serve contract states: 200 with
        the act's bytes and `Content-Type: text/javascript`, which a module script's JavaScript MIME type test
        reads. Its CORS headers pass Fetch §4.10 for every request, which the "cors" type states; an opaque
        filtered response's header list is « » (Fetch §2.2.6 Responses). The computed type stays empty: it is

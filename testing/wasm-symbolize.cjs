@@ -23,7 +23,7 @@
 //     not impossible, and the day it stops being rare the report says so rather than degrading.)
 //
 // WHY IT READS STRINGS AND NOT A NAME SECTION. The shipped artifact has no name section: both
-// extension/lib/qjs/qjs.wasm and engine/host/out/qjs.wasm carry exactly ONE custom section,
+// engine/host/out/abi/qjs.wasm and engine/host/out/qjs.wasm carry exactly ONE custom section,
 // `target_features` (148 bytes). emcc's wasm-ld strips the name section unless a name-emitting
 // setting is on — the toolchain says so in its own words at
 // engine/.work/emsdk/upstream/emscripten/tools/building.py: "wasm-ld can strip debug info for us.

@@ -64,7 +64,7 @@ typedef struct FlowSite FlowSite;
    received in its family and `pull_work` the quantum it is counted in (ENGINE_PULL_WORK).
    `visits` and `picks` are observations no term reads; `host_owed`, `running` and `picks` say whether the
    member could take the thread. `unit` is where its next quantum resumes, a FlowUnitAt no term reads; it is a
-   number because a census row carries numbers only (extension/bridge.js's resultDocumentRefusal). */
+   number because a census row carries numbers only. */
 typedef enum {
     FLOW_UNIT_BETWEEN = 0,      /* a unit ended and the next has not begun (or none has) */
     FLOW_UNIT_PROGRAM = 1,      /* a suspended program frame */

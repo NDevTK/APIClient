@@ -1,6 +1,6 @@
 /*
  * Forced-exec fork-local assert — MIRRORS engine/host/check.h (the quickjs submodule is a separate repo and
- * cannot include the host header, exactly as extension/check.js mirrors the same law on the JS side). Same
+ * cannot include the host header). Same
  * semantics: DFAIL = a DEV-ONLY should-never-happen (design invariant / not-yet-built capability) — emits
  * @WHY at the origin then aborts; CHECK/CHECK_FAIL = ALWAYS fatal (dev AND release) for a "must-not-proceed
  * even in production" invariant. In release (APICLIENT_DEV=0) a DFAIL records its site as reached

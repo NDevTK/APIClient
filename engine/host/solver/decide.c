@@ -866,13 +866,13 @@ static uint32_t dec_site_hash(JSContext *ctx, JSValueConst subject, const char *
    present on every object with rows, with value 0 when nothing was excluded, so its absence means a producer
    that predates it.
    Residual: each row's own error is not emitted. Next diff builds `key -> [floor, err]`, which
-   extension/bridge.js's finite-number DCHECK and popup.js's `key x N` renderer refuse, so it lands with them. Its
+   a reader's finite-number assert and a generic `key x N` rendering refuse, so it lands with a reader of it. Its
    absence shows as exact rows quoted as though each might understate by the whole spill. Written at the end of `b`. */
 int decide_fork_json(JsonBuf *b)
 {
     static const char OVERFLOW_KEY[] = "(forks the named rows cannot prove are their own)";
     /* Space-Saving's bound on every key this table is not holding. It is named as a sentence because
-       extension/popup.js renders the object generically as `key x N`, and a terse name would read as a fork site.
+       a generic rendering shows the object as `key x N`, and a terse name would read as a fork site.
        It is this file's literal, written unescaped; engine/build.mjs reads it to tell the member from a row and
        refuses an escaped spelling. */
     static const char LIGHTEST_KEY[] = "_the most any site this table is not holding can have taken";
@@ -2506,8 +2506,8 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
        identity, so N tests of one flag cost no forks; but `kv_add`'s four reads are keyed `excl`, `bound`,
        `strpred` and `looseeq` over the value's identity, and none spells it.
        Next diff builds: a fifth recorder keyed by the tested value's identity (concolic_ident_c(cond)), filed on
-       both arms (ToBoolean determines no value on either), read at `kv_add` under the same identity, merged in
-       extension/lib/learn.js by intersection as `intersectLooselyEquals` is, with its name added to
+       both arms (ToBoolean determines no value on either), read at `kv_add` under the same identity, merged by
+       intersection as `intersectLooselyEquals` is, with its name added to
        `AST_PARAM_KEYS` in the same diff; it states the arm, never a member of the false arm's set.
        How its absence would show: a param with `valueClass` "unknown" and all four domain keys absent, on a path
        whose flow forked at the gate (witnessed by the forked arm's own endpoint) and was later refined by it. */

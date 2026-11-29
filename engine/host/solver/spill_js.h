@@ -1,5 +1,6 @@
 /* The WASM host's disk tier (solver/engine.h's EngineSpillStore), answered by the realm that instantiated this
- * module: its `Module.spillStore`, three functions over the trusted zone's IndexedDB (extension/lib/spill-store.js).
+ * module: its `Module.spillStore`, three functions over a store of that realm (engine/spill_zone.mjs for the wasm
+ * smoke program), or the native host's imports (host/engine/src/imports.rs, spill_store.rs).
  * `write(parts)` answers a promise of the entry's key, a positive integer, or null for a refusal; `read(key, off,
  * len)` a promise of exactly `len` bytes; `drop(key, len)` nothing. A write and a read are EM_ASYNC_JS imports,
  * which the JSPI link wraps in WebAssembly.Suspending, so the stack that asked waits where it asked while the zone

@@ -226,8 +226,8 @@ typedef struct {
  * ENGINE'S HALVES AND NOT OF THE TRANSPORT. It is kept as written because the split it draws is right and is
  * about the STANDARD; what it cannot see from inside this engine is that neither half has a producer that can
  * reach it. A body arrives through the trusted zone's SERVICE ROUND, and that round AWAITS it:
- * `extension/bridge.js`'s `engineServiceFetch` walks the pending list sequentially and awaits `eng.fetched`
- * per line, `safeFetch` awaits `_readBody`, and that reader loop breaks only when the stream ends. A body with
+ * a zone that walks the pending list sequentially and awaits each line's body breaks from that loop only when
+ * the stream ends. A body with
  * no end never resolves the round, and `hostSchedule` returns an instance to its rankable `hot` state only in
  * that round's own `.then` — so the document stops being stepped at all. Chunks placed in linear memory by a
  * landed ABI entry would be read by nobody, which is the producer-with-no-reader shape with the reader's TURN
@@ -242,9 +242,8 @@ typedef struct {
  * AND THAT ROUND NO LONGER AWAITS THE BODY, WHICH RETIRES THE HALF OF THIS RECORD THAT IS ABOUT THE TRUSTED
  * ZONE'S DOOR AND NOT THE HALF ABOUT THIS ENGINE — the retired reasoning is kept above verbatim because it is
  * what a lane re-derives from the scheduler's own promises, and every clause of it was true when written.
- * `extension/bridge.js` ISSUES every park through an in-flight table (`engineIssue`) and DELIVERS it on a later
- * round, which is `wpt_runner.c`'s `g_inflight` shape and `engine/trusted.mjs`'s `answered` map reached a third
- * time: the three doors inside a service round — the pending seam, `xhr.send` and `document.fetch` — return at
+ * The trusted zone ISSUES every park through an in-flight table (host/src/fetch.rs's zone fetches) and
+ * DELIVERS it on a later round, which is `wpt_runner.c`'s `g_inflight` shape: the three doors inside a service round — the pending seam, `xhr.send` and `document.fetch` — return at
  * once, so an instance stays rankable while a server holds a reply open and its other flows keep being stepped.
  * WHAT IS STILL AWAITED IS ONE LEVEL UP AND IS NAMED AT ITS OWN SITE RATHER THAN HERE: `hostSchedule`'s own
  * `ops.admit()` awaits a SEED's `navigationLoad`, so a seeded address that holds its body open freezes the

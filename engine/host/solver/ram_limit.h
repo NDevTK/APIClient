@@ -65,7 +65,7 @@ void ram_sizes_read(RamSizes *out);
    memory, so there it answers 0 and changes nothing. */
 uint64_t ram_limit_host_ceiling(uint64_t bytes);
 
-/* The wasm host measures the platform's room from now on (its Module.platformRoom, extension/renderer.html), which
+/* The wasm host measures the platform's room from now on (rl_platform_room_js, host/engine/src/imports.rs), which
    it must state (a CHECK); a host that states none leaves the limit at the maximum linear memory. The reading is
    taken again once the heap has grown by a sixteenth of the room last measured, and is never above the maximum.
    Named residual. Not covered: the process's other holdings growing while the heap does not, which moves the

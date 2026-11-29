@@ -294,8 +294,8 @@ int  decide_cursor(void);
    "the named rows are a floor", and it is not derivable from the rows.
    WHAT IS STILL NOT EMITTED is each row's own inherited error, which would bound one row's understatement
    tightly instead of by the whole spill. It has no reader and would need a shape change (`key -> [floor,
-   err]`) that extension/bridge.js's finite-number DCHECK and popup.js's generic renderer both refuse, so it
-   lands with those two consumers or not at all; a field written for nobody is the same broken contract as a
+   err]`) that a reader's finite-number assert and a generic rendering both refuse, so it lands with a reader of
+   it or not at all; a field written for nobody is the same broken contract as a
    field read from nobody.
    It is keyed by the CONSTRAINT key rather than a file:line because that is what a predicate IS here — two
    forks at one source and operation are one predicate however many call sites spell it, and a chain (a source

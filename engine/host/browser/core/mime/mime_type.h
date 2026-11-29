@@ -52,7 +52,7 @@ const char *mime_type_parameter(const MimeType *m, const char *name);
    composed into the @H surface's fields.
    THE JAVASCRIPT GROUP CAME BACK WITH A CALLER, which is the same rule read forwards. It had been deleted
    when the last of its previous callers went (`browser_process/network/{corb,resource_kind}.c`, and CLAUDE.md
-   §Architecture puts type sniffing back in `extension/lib/safe-fetch.js`, whose `_jsMime` is HTML's list on
+   §Architecture puts type sniffing back in `host/modules/mime_sniff`, whose `_jsMime` is HTML's list on
    the side that reads the bytes); HTML §7.4.5's "load a document" branches on it to route a JavaScript
    response to §7.5.4's text document, so the table is now one a gate can audit through that algorithm. This
    is the group and not §4.6's "JavaScript MIME type essence match" beside it — see mime_type.c for why the

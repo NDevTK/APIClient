@@ -11,7 +11,7 @@
  *
  * That mattered the moment a program without a realm needed the record: `browser_process/` links neither
  * quickjs nor a realm, so with the two in one object it could not build the record at all. That program no
- * longer asks a MIME question — CLAUDE.md §Architecture puts type sniffing in `extension/lib/safe-fetch.js`
+ * longer asks a MIME question — type sniffing is the trusted zone's, in `host/modules/mime_sniff`,
  * and the C that had been transliterated out of it is deleted — but the SPLIT is right independently of who
  * needed it: core/mime's record has no dependency outside the C library, and this file is where the one
  * dependency that does exist is declared, in a place a reader can see.

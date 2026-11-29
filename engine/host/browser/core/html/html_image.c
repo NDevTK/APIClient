@@ -1155,7 +1155,7 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
            as DATA is one nothing in the browser will ever compile and CLAUDE.md §Solver requires the solver
            to. An image's reply is never that: §4.8.4.3.5 decodes it, or fires `error` at the element, and
            there is no arm of it that runs anything. NOTHING LOUD STOOD UNDER THIS — CORB is asked of
-           SCRIPT-LIKE destinations only (extension/lib/safe-fetch.js) and `image` is not one, so a server
+           SCRIPT-LIKE destinations only and `image` is not one, so a server
            answering an `<img>` request with `Content-Type: text/javascript` had those bytes queued as a
            program, which is the threat model CORB exists for arriving through the engine's own register.
            IT IS THE `<link>` DEFECT'S SIBLING AND LANDED WITH IT: core/html/html_link.c's two types are the

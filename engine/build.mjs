@@ -622,7 +622,7 @@ const causeName = (raw) => {
 
 /* THE ORDERING, MEASURED — the @WFQ line, whose bytes are solver/result.c's `result_wfq_json` (solver/flow.h's
    WfqCensus) and are the SAME BYTES the result document carries as `_wfq`. It is one composer with two
-   emission sites and not two renderings: this stage's host publishes lines, the extension publishes documents,
+   emission sites and not two renderings: this stage's host publishes lines, the result document carries them,
    and until the composer moved into result.c the census existed only on the line — so it was written by a
    driver the production ABI never enters, and every ordering number this project has quoted is a reading of
    this one fixture.
@@ -661,7 +661,7 @@ function hostDefine(file, name, why) {
 }
 /* A census's row set belongs to the engine, so it is read from the engine's own declarations, never retyped
    here: a hand-composed census from its composer's format string, a registry census from its families' .def
-   files, both through engine/census_rows.mjs, which the trusted zone's generated row table is read through too.
+   files, both through engine/census_rows.mjs.
    Each returns {numeric, object}, split by representation, and throws on a region or row it cannot read rather
    than answer a short set. */
 function censusComposerFields(file, from, to, why) {
@@ -1143,7 +1143,7 @@ function wfqReading(out) {
      SO THE ARM IS DELETED RATHER THAN REWORDED, and the sentence says the measurement is ABSENT. A diagnosis
      nobody can act on is better than a confident wrong one: §A-FIELD-A-CONSUMER-DEFAULTS is about a hole
      rendered as a plausible datum, and "what limits this search is DISTANCE" is that defect performed in
-     prose — it names a cause, in the popup, out of a number that says only how long the recorded path was.
+     prose — it names a cause, in the surface, out of a number that says only how long the recorded path was.
      WHAT WOULD SUPPLY IT, so this is a named absence and not a shrug: `decide.c` exposing the cursor
      (`b->c`) as its own accessor, and solver/flow.c feeding `cand_dec_max` from THAT while `dec_max` keeps
      the chain length. Then a candidate stuck at rung 0 with a GROWING cursor is one whose replay is diverging
@@ -3007,7 +3007,7 @@ const COLDRESUME_FIELDS = ["segs", "flows", "cands", "orphans", "worlds", "commi
                            "registerReplies", "restored", "chains", "worldsParked"];
 /* THE ORPHAN-DRIVE CENSUS, SPELLED AS THE RESULT DOCUMENT SPELLS IT — the
    same two producers reach a reader twice (this line, and `result_json`'s `_orphansDriven`/`_orphansAsked`
-   which bridge.js asserts and the popup renders), so a reader who learns the names off `@RESULT` reads them
+   which the result document carries), so a reader who learns the names off `@RESULT` reads them
    off the stream and a rename breaks in one place instead of drifting in two. */
 const OCENSUS_FIELDS = ["_orphansDriven", "_orphansAsked", "_sessionForks"];
 /* `_sessionForks` IS A REGIME AND NOT A COUNTER, and it is in this contract because the pair beside it has a
@@ -3884,7 +3884,7 @@ function censusReading(out) {
        one. cold.h calls these four "the observable that says which ARMS of the grammar ran"; this is the
        reader that makes them one.
        THE UNEXERCISED ARMS ARE NAMED, AND THAT IS THE WHOLE POINT. `resumedSegs 0` beside three other numbers
-       is what the popup already renders generically, and a bare number under a bare field name is a number
+       is what a generic census rendering shows, and a bare number under a bare field name is a number
        nobody can act on: the actionable fact is WHICH half of cold.c this session did not show to work. So
        every arm is stated as the WORD for what it rebuilt, and the ones that did not run are named again with
        the record letter and the mechanism, which is where a reader has somewhere to go.
@@ -4101,71 +4101,41 @@ function censusReading(out) {
                         "not a reading of the run";
 }
 
-/* AN ENGINE RECORD IS READ WHEREVER IT WAS WRITTEN, WHICH IS NOT ALWAYS AT A LINE START — AND THE ANCHOR THAT
-   ASSUMED IT WAS DID NOT MISREAD A STAGE, IT COULD NOT SEE ONE AT ALL.
-   Every record reader in this file was spelled `/^@KIND (\{.*\})$/gm`, and that anchor is exactly right for a
-   stage that runs the engine DIRECTLY. A stage hosted by `engine/trusted.mjs` relays its children's records
-   with the instance that wrote each one in front: `[trusted] [<tag>] @QUANTUM {…}` from its quantum arm, and
-   `[trusted] [<tag>] @COLD#3 @COLD {…}` from its census arm, which also carries a per-marker ordinal. Those
-   lines ARE captured — `runCaptured` spawns with `stdio: ["inherit", fd, fd]`, so the zone's stderr is in the
-   same text this reader is handed — so the records reach every one of these functions and are simply not
-   matched. The failure is therefore SILENT and it is not an absence of data: it is the absence of a QUESTION.
-   AND THE ZONE IS RIGHT NOT TO STRIP ITS OWN PREFIX, which is why the repair belongs here. `trusted.mjs` says
-   so at the site in its own words — "a zone that forged an unprefixed engine record it did not write would be
-   answering for which instance spoke, which is the one thing the tag exists to say" — and it is correct: three
-   instances of one binary write three @QUANTUM lines, and a reader that cannot tell them apart cannot say
-   WHICH one disagreed. So the tag is not furniture to be tolerated, it is a FIELD, and this primitive returns
-   it rather than discarding it.
-   IT IS ONE PRIMITIVE AND NOT A SECOND SPELLING BESIDE THE ANCHOR. §A-superseded-system-is-DELETED: a caller
-   routed here has its anchored regex DELETED in the same diff, so there is no arm left for a record to be read
-   wrongly by. A caller NOT yet routed still carries its own anchor and is still blind — that is a named
-   residual below and not a fallback, because nothing selects between the two.
-   THE RETIREMENT CONDITION THIS ANSWERS NAMED A MECHANISM THAT DID NOT EXIST, AND THAT IS WORTH RECORDING
-   BECAUSE IT IS THE ONE FAILURE MODE A RETIREMENT CLAUSE HAS. `trusted.mjs` ends its record with "this record
-   goes when build.mjs reads the denomination through the same tagged grammar it reads a hosted census
-   through" — which asserts that a tagged grammar for a hosted census is ALREADY HERE. It is not: `lastTwo`
-   reads `/^@COLD (\{.*\})$/gm`, the identical anchor, so BOTH readers were blind and the clause pointed at a
-   sibling as the model to copy. Greped before obeying, as §A-`DFAIL`-OUTLIVES-THE-ABSENCE requires of a clause
-   naming another file, which is the only reason this diff built a primitive instead of copying nothing.
-   WHY IT ASSERTS INSTEAD OF RETURNING WHAT IT HAPPENED TO MATCH. A count over text is a count of a SPELLING,
-   so the anchor's `0` meant "0 of the shape I searched" and read as "this stage printed none" — the reading
-   that cost this subsystem a stage with three open slices. A grammar cannot be made total by widening it once;
-   what it CAN be made is LOUD when a shape it does not know appears. So every line of `out` that ENDS in a
-   record of this kind is counted independently of the prefix grammar, and a line that the audit sees and the
-   taker does not is THROWN rather than dropped: that is a THIRD relay shape, and the next one must stop this
-   reader rather than shrink its answer. The two patterns differ only in the lead-in, which is the one axis
-   this defect has ever been on. */
+/* Every `@<kind> {json}` record a stage's engine wrote, with its optional `@<marker>#<n> ` ordinal, as
+   {tag, json}; `tag` is null, since every stage here runs one engine directly. A line that ends in such a record
+   and is not in that shape is thrown rather than dropped, so a count over text never reads 0 for a spelling
+   this reader does not know. */
 function engineRecords(out, kind) {
   if (!/^@?[A-Z][A-Z0-9-]*$/.test(kind))
     throw new Error(`[build] engineRecords was asked for ${JSON.stringify(kind)}, which is not a record ` +
                     `marker. The kind is spelled into a regex here, so a caller passing user text would be ` +
                     `writing the pattern rather than naming a channel.`);
   const k = kind.startsWith("@") ? kind.slice(1) : kind;
-  const TAKE = new RegExp(`^(?:\\[trusted\\] \\[([^\\]\\n]*)\\] )?(?:@[A-Z][A-Z0-9-]*#\\d+ )?@${k} (\\{.*\\})$`, "gm");
+  const TAKE = new RegExp(`^(?:@[A-Z][A-Z0-9-]*#\\d+ )?@${k} (\\{.*\\})$`, "gm");
   const AUDIT = new RegExp(`^.*?@${k} (\\{.*\\})$`, "gm");
   const rows = [];
   for (const m of out.matchAll(TAKE)) {
     let j;
-    try { j = JSON.parse(m[2]); } catch (e) {
-      throw new Error(`[build] an @${k} line is not JSON (${e.message}): ${m[2]}. The engine composes these ` +
+    try { j = JSON.parse(m[1]); } catch (e) {
+      throw new Error(`[build] an @${k} line is not JSON (${e.message}): ${m[1]}. The engine composes these ` +
                       `with one format string per marker and asserts its own buffer, so a malformed one is ` +
                       `that composer truncated — never a line to skip past.`);
     }
-    rows.push({ tag: m[1] === undefined ? null : m[1], json: j });
+    rows.push({ tag: null, json: j });
   }
   const seen = [...out.matchAll(AUDIT)].length;
   if (seen !== rows.length)
     throw new Error(`[build] ${seen} line(s) of this stage's output END in an @${k} record and this reader ` +
                     `took ${rows.length}. The ${seen - rows.length} it could not take are in a relay shape ` +
-                    `its grammar does not know — this reader speaks the DIRECT form and engine/trusted.mjs's ` +
-                    `\`[trusted] [<tag>] \` prefix with an optional \`@${k}#<n> \` ordinal, and nothing else. ` +
+                    `its grammar does not know — this reader speaks the direct form with an optional ` +
+                    `\`@${k}#<n> \` ordinal, and nothing else. ` +
                     `A new relay must TEACH this grammar rather than shrink its answer, which is what the ` +
                     `anchor this replaced did silently: it read 0 and that read as "the stage printed none".`);
   return rows;
 }
 
 /* The engine's own statement of its slice, from solver/quantum.c's `@QUANTUM` line (the same document
-   extension/bridge.js asserts as `_quantum`): the slice in engine work and the pricing clock the census's
+   carries as `_quantum`): the slice in engine work and the pricing clock the census's
    microsecond rows are read on. A run that
    printed `@COLD` drove `engine_sched_step`, whose first `quantum_begin` announces, so `@COLD` without
    `@QUANTUM` is a broken contract and throws. Fields are asked for by name and type, so a rename fails here
@@ -4175,8 +4145,8 @@ function quantumDenomination(out) {
     if (typeof j.sliceWork !== "number" || typeof j.price !== "string" || typeof j.priceIsCpu !== "boolean")
       throw new Error(`[build] an @QUANTUM line is missing a field of {sliceWork:number, ` +
                       `price:string, priceIsCpu:boolean}: ${JSON.stringify(j)}. That object is solver/quantum.c's ` +
-                      `quantum_json and the shape extension/bridge.js asserts as \`_quantum\`; fix the composer ` +
-                      `or both readers, never one.`);
+                      `quantum_json, which the result document carries as \`_quantum\`; fix the composer or this ` +
+                      `reader.`);
     return { sliceWork: j.sliceWork, price: j.price.trim(), priceIsCpu: j.priceIsCpu, tag };
   });
   if (!rows.length) {
@@ -5304,12 +5274,8 @@ function dialogText(out) {
      CENSUS   — a stage that read the SOURCES and reported N finding categories. A fact about the revision, and
                 a COUNT: its magnitude is a work queue, only a MOVE is news, and no run of this file can see a
                 move. Said in those words rather than implied.
-     TERMINAL — the run ended on its CPU budget, the deadlock backstop, or a GATE'S OWN WATCHDOG cutting its
-                child short. §Testing: "a statement about THIS RUN and this interleaving, never about the
-                revision", and the stage's own verdict already says so at length. The third producer is the
-                CHILD's and not this file's — BACKSTOP_WITNESS reads the sentence the gate prints when its
-                watchdog, rather than a check, ended the run — which is why this band's membership is not a
-                list of arms in runOutcome any more.
+     TERMINAL — the run ended on its CPU budget or the deadlock backstop: a statement about this run and
+                this interleaving, never about the revision, and the stage's own verdict says so.
    THE RANK IS WHAT A READER SHOULD OPEN FIRST and nothing else. DEFECT above NOT ASKED because a hole is
    usually the CONSEQUENCE of one; NOT ASKED above CENSUS because a question nobody asked outranks a count
    everybody has; CENSUS above TERMINAL because a census is about the tree and a budget kill is not. Within one
@@ -5441,40 +5407,6 @@ const CENSUS_WITNESS = /^\[[a-z][a-z-]*\] FAILED — (\d+) (?:FINDING )?category
    SINGLE-LINE BY CONSTRUCTION and anchored at line start, on CENSUS_WITNESS's own two arguments. */
 const NOT_ASKED_WITNESS = /^\[[a-z][a-z-]*\] NOT ASKED — this host cannot put: ([^—\n]+?) — /m;
 
-/* AND A STAGE THAT KILLED ITS OWN CHILD, RECOGNISED THE SAME WAY AND FOR A REASON THE OTHER TWO DO NOT COVER.
-   `STAGE_KIND.TERMINAL` is already this file's band for a run that ENDED ON A LIMIT RATHER THAN ON AN ANSWER —
-   a statement about THIS RUN and this interleaving, never about the revision. ITS TWO PRODUCERS WERE BOTH ARMS
-   OF THIS FUNCTION (the CPU budget and the deadlock backstop), so a stage whose CHILD enforces its own watchdog
-   had no route into it, and the band's definition enumerated those two rather than the property they share —
-   which is why the enumeration had to be rewritten with this arm and not merely appended to:
-   a gate that cuts its child short exits non-zero with no assertion line and lands in DEFECT, the band whose
-   own definition reads "a fact about the revision, and the stage names what to fix or build".
-   THE CHILD ALREADY PUBLISHED THE DISTINCTION AND NOTHING READ IT, which is the write-with-no-reader half of
-   §A-FIELD-A-CONSUMER-DEFAULTS arriving in an exit code. `engine/peergate.mjs` exits 3 on that path and says
-   in as many words that "the status is the HARNESS's and not these rows'" and that its exit code "refuses to
-   claim" a verdict on the transport — so the fact was stated, by the only process that knows it, and this file
-   summed it into the loudest category it has. MEASURED: the stage reported `FAILED rc=3` and `DEFECT` while
-   its own body printed `BACKSTOP — this gate's own idle watchdog fired after 182s` with the load average
-   beside it, and the three rows under it (`exit`, `result`, `onlist`) each name the kill as their cause.
-   THE CLASSIFYING SENTENCE IS THE WITNESS AND NOT THE `BACKSTOP` LINE ITSELF, which is the whole of why this
-   is safe. That line is printed BEFORE the gate decides which of two non-zero paths it is on — the kill, or
-   its own failure to decide a declared check — and the second is a defect in the gate. Matching the line
-   would classify both; matching the sentence the KILL path alone prints classifies one.
-   THE ABORT ARMS ABOVE KEEP THEIR PRECEDENCE AND THAT IS LOAD-BEARING. `t.signal` and `t.status !== 0 &&
-   aborted` are both tested before this block, so a child that aborted at an assertion AND was then cut short
-   stays DEFECT — which is the precedence peergate itself states ("the engine's own aborts, if any, are on the
-   stderr above the BACKSTOP line"). A reader must never be sent to the harness for an assertion.
-   IT FAILS LOUD, like every other prose witness here: a gate that rewords this sentence stops matching and
-   its stage falls back to DEFECT, so drift makes this build noisier and can never make a red stage read as a
-   smaller one. SINGLE-LINE BY CONSTRUCTION — the sentence is one template literal with no newline in it — and
-   anchored at line start, because a stage QUOTING another gate's verdict is not that gate.
-   IT CARRIES THE LIST AND NOT A COUNT, on NOT_ASKED_WITNESS's own argument: the names are what a reader acts
-   on, and a digit beside them would be a second thing to keep in step with them.
-   RETIREMENT: this goes when a child can state its own STAGE_KIND to this file in a form that is not prose —
-   a declared exit-code vocabulary this file reads from the child rather than a sentence it matches — because
-   the classification is then the child's by construction and no wording can drift out of it. */
-const BACKSTOP_WITNESS =
-  /^\[[a-z][a-z-]*\] the BACKSTOP above ended this run, [^\n]*? did not pass: ([^.\n]+)\./m;
 
 /* The outcome of one child, returned as a stage verdict and never exited on, so the stages behind it still
    run. A timeout kill is `error.code === "ETIMEDOUT"` and nothing else: `signal` is set for a child ended by
@@ -5668,22 +5600,6 @@ function runOutcome(label, t, hint) {
                     `outputs of one child disagree about what it measured, so this stage falls through to ` +
                     `DEFECT rather than being excused by a sentence nothing corroborates.`);
     }
-    /* THE HARNESS'S OWN KILL, ASKED BEFORE THE CENSUS AND AFTER THE HOLE, because the three questions are
-       in the order a reader needs them answered: did the child answer everything it could ASK, did the child
-       CUT ITSELF SHORT, and did it read the SOURCES and count. Only the second is a statement about neither
-       the revision nor the tree, and it is the one that had no band. */
-    const backstop = t.captured.match(BACKSTOP_WITNESS);
-    if (backstop)
-      return bad("HARNESS BACKSTOP — this gate cut its own child short; the row(s) that did not pass are " +
-                   "observations about a run it ended: " + backstop[1].trim() +
-                   (stand ? " — " + standingText(stand) : ""),
-        t.status || 1, STAGE_KIND.TERMINAL,
-        `CUT ITS OWN CHILD SHORT and exited rc=${t.status} — its watchdog fired, so this is a statement about ` +
-        `THIS RUN and this interleaving and NOT about the revision. The rows it names were decided from what ` +
-        `that process was holding when it fired and every one of them has the kill as its cause; the gate's ` +
-        `own BACKSTOP line above carries the load average that qualifies it. Nothing here names a thing to ` +
-        `fix in the engine — an abort would have been caught by the arms above this one and would have kept ` +
-        `DEFECT, which is why reaching here means there was none.`);
     const census = t.captured.match(CENSUS_WITNESS);
     return bad("FAILED rc=" + t.status + (stand ? " — " + standingText(stand) : "") +
                  (census ? ` — ${census[1]} finding category(ies), each with its own count and denominator in ` +
@@ -6108,7 +6024,7 @@ const WASM_TARGET = ["-m64"];
 const WASM_SJLJ = ["-sSUPPORT_LONGJMP=wasm", "-sWASM_LEGACY_EXCEPTIONS=0"];
 const HOST = join(ENGINE, "host");
 const OUT = join(HOST, "out");
-const EXT_QJS = join(ENGINE, "..", "extension", "lib", "qjs");   // where bridge.js imports the engine from
+const ABI_DIR = join(OUT, "abi");   // the installed production ABI module, which every driver and the native host load
 /* THE CHECKOUT ROOT, and the only thing anything here is allowed to state an in-tree path relative to. §Testing
    runs every gate from a frozen snapshot, so the absolute path of this tree is a fact about one directory that
    existed for one afternoon — anything derived from it (a cache key, a `__FILE__`, an emitted manifest) is a
@@ -6164,10 +6080,10 @@ function requireEmcc() {
   process.exit(1);
 }
 mkdirSync(OUT, { recursive: true });
-mkdirSync(EXT_QJS, { recursive: true });
+mkdirSync(ABI_DIR, { recursive: true });
 /* THE PRODUCTION LINK LANDS HERE FIRST AND IS INSTALLED ONLY IF IT MAY BE. It used to be written STRAIGHT to
-   EXT_QJS, which made the build and the PUBLICATION one act: the moment emcc succeeded, the artifact every
-   harness driver reads had been replaced, whatever the tree had done underneath. Inside out/, so it is
+   the install directory, which made the build and the PUBLICATION one act: the moment emcc succeeded, the
+   artifact every driver reads had been replaced, whatever the tree had done underneath. Inside out/, so it is
    ignored exactly as the rest of this directory is. */
 const ABI_STAGE = join(OUT, "stage-abi");
 mkdirSync(ABI_STAGE, { recursive: true });
@@ -6432,12 +6348,9 @@ function buildLexbor(force) {
 // absent, because that package is a declared devDependency of this repo and a gate that skips itself when its
 // input is missing is a gate that silently is not one.
 
-// THE SOLVER CORE AND THE BROWSER HALF ARE BOTH IN THE PROGRAM, and both entries are BUILT. The note that
-// stood here — "there is no qjs_* extension ABI entry yet" — was false in the way CLAUDE.md §DFAIL describes:
-// main.c IS that entry, QJS_ABI below is checked against its own QJS_EXPORT bodies in both directions, and
-// link() emits both artifacts (test_forced.c -> out/qjs.js, main.c -> extension/lib/qjs/qjs.mjs). Neither may
-// be dropped from the compile: §Testing's "a translation unit no gate compiles is outside the gate" is exactly
-// how the shipped ABI entry rotted the last time only one of the two was linked.
+// The solver core and the browser half are both in the program, and both entries are built: link() emits
+// test_forced.c -> out/qjs.js and main.c -> out/abi/qjs.mjs, and neither may be dropped from the compile, since a
+// translation unit no gate compiles is outside the gate.
 /* Every .c under a directory, sorted — the same rule engine/wpt.mjs uses to decide what the gate links, and
    for the same reason its comment gives: a list picked per component only ever describes what was needed the
    last time someone remembered to edit it. */
@@ -6461,20 +6374,9 @@ const MIN = process.argv.includes("min");
 const SOLVER = (f) => join(HOST, "solver", f);     // the Time-Travel Solver (the novel half)
 /* THE TWO ENTRIES, NAMED — they are alternatives at the LINK and identical everywhere else, which is the whole
    reason both can be verified for the price of one. test_forced.c owns main() and runs on load; main.c owns the
-   qjs_* ABI the bridge drives through ccall and must not run on load.
-   THERE HAVE TWICE BEEN THREE, AND BOTH THIRDS ARE GONE FOR TWO DIFFERENT REASONS WORTH KEEPING APART. The
-   first was a "trusted" program linked out of a subtree of THIS list so that MIME Sniffing §7 would not link
-   into the renderer, and A SEPARATE LINK IS NOT A PROCESS BOUNDARY: every object here was offered to every
-   link, both Modules instantiated in the offscreen's own realm with the host holding an exported HEAPU8 over
-   each, and the "trusted" artifact was in fact the LARGER of the two. The second was a real second program —
-   its own source list, its own objects, its own dedicated Worker — and it went because of WHAT WAS IN IT
-   rather than how it was linked. It held WHATWG MIME Sniffing §7 and Chromium's CORB analyzer, which
-   CLAUDE.md §Architecture rules belong in `extension/lib/safe-fetch.js` where SECURITY.md's threat model
-   puts the CORB gate; and it held the RENDERER REGISTRY, which is a `Map` from an agent cluster key to an
-   integer. Neither is what a FLOW needs mid-execution, which is this project's whole test for what the engine
-   owns — and the registry is the component that arbitrates between renderers of DIFFERENT ORIGINS, so a
-   memory-corruption bug in it is a cross-origin boundary failure and it is the last thing that should be C.
-   It is `extension/render-process-host.js`. There are two programs and both are the renderer's. */
+   qjs_* ABI the native host and the wasm drivers call and must not run on load. Both are the renderer's
+   programs: MIME Sniffing §7, the CORB gate and the renderer registry are the trusted zone's (host/), since
+   none is what a flow needs mid-execution and the registry arbitrates between renderers of different origins. */
 const ENTRY_SMOKE = join(HOST, "test_forced.c");
 const ENTRY_ABI   = join(HOST, "main.c");
 /* The native program's engine process for the native host (`--type=engine`); it compiles to nothing in WASM. */
@@ -6511,7 +6413,7 @@ const SHARED_SOURCES = ["quickjs.c", "libregexp.c", "libunicode.c", "dtoa.c"]
    headers are on both include paths through ENGINE_INCLUDE_ROOTS. The day a program here compiles something
    these three paths do not hold, this splits into two constants and each says what it is for; until then a
    second literal is the drift and not the flexibility.
-   NOT THE WHOLE TREE, for gate_revision.mjs's own reason: another agent's popup edit is not a reason to
+   not the whole tree, for gate_revision.mjs's own reason: another agent's driver edit is not a reason to
    distrust a JS-engine number. */
 const STAMP_CONE = ["engine/host", "engine/qjs", "engine/lexbor"];
 
@@ -7509,23 +7411,6 @@ function coldRootControl(bin, residue) {
                                   `cold_resume's root CHECK`, code: 1, kind: STAGE_KIND.DEFECT }, STAGE_HOST.NATIVE);
 }
 
-/* The trusted zone's acceptance of each native document's last result, asked through extension/bridge.js's own
-   resultDocumentRefusal (engine/bridge_accept.mjs, one process per document so the zone's start-up work stays in
-   it). The native fixture never otherwise reaches the bridge, so a row the engine starts writing in a shape the
-   zone refuses would reach only live runs. A run that printed no document is not asked here; its own stage says
-   why. */
-const BRIDGE_NO_DOCUMENT = "no @RESULT document in the log";   /* engine/bridge_accept.mjs's own sentence */
-function bridgeAcceptanceStages(runs) {
-  return runs.filter((r) => r && r.doc && r.log).map((r) => {
-    const label = `bridge acceptance (${r.doc})`;
-    const t = runProgram(label, [join(ENGINE, "bridge_accept.mjs"), r.log],
-                         "the refusal names the first field of the native document extension/bridge.js's " +
-                         "resultDocumentRefusal rejects; a live run's whole result would be refused the same way");
-    return onHost(t.captured.includes(BRIDGE_NO_DOCUMENT) ? skipped(label, "the run printed no @RESULT document")
-                                                         : t, STAGE_HOST.NATIVE);
-  });
-}
-
 /* The C heap's running total (engine/host/solver/c_alloc.c) against glibc's own count, exact. With glibc's tcache
    on, freed chunks the tcache holds still count as in use, so a census can only bound the total; with it off the
    two must be equal, and c_alloc_census asserts that per census. This stage runs one small fixture document that
@@ -7706,9 +7591,9 @@ async function nativeProgram(kind, dev, instrument) {
      measurement taken with it is a measurement of a program no invocation describes.
      THE `dev` ARM CONTRIBUTES NOTHING TO THE NAME, DELIBERATELY. `qjs-native-none` and `qjs-native-address`
      stay exactly the paths they have always been, which is what keeps the default build byte-identical and
-     what keeps engine/peergate.mjs's and engine/trusted.mjs's hardcoded `qjs-native-none` default pointing at
-     the program it has always pointed at — both take a binary as argv[1] and fall back to that name, so a
-     rename here silently hands them a different engine. Suffix the NEW regime, never rename the old one. */
+     what keeps the hardcoded `qjs-native-none` defaults of the drivers that take a binary as argv[1]
+     pointing at the program they have always pointed at, so a rename here silently hands them a different
+     engine. Suffix the NEW regime, never rename the old one. */
   const target = (instrument === "reach" ? "reach" : kind) + (dev === "dev" ? "" : "-" + dev);
   const bin = join(OUT, "qjs-native-" + target);
   mkdirSync(OUT, { recursive: true });
@@ -7934,7 +7819,7 @@ async function nativeProgram(kind, dev, instrument) {
        cannot collide with the fixture's — every other symbol in either file is `static`. What it contributes
        is the ABI ITSELF, which `test_forced.c`'s `--abi` arm is now a host of, so the two are one program:
        run with no arguments it is the fixture, run with `--abi` it drives a document through the same
-       `qjs_*` entries the extension calls. (A COUNT stood here and was wrong by one before this line was even
+       `qjs_*` entries the native host calls. (A COUNT stood here and was wrong by one before this line was even
        read — a number in prose that `QJS_ABI` answers is status, and the grep is the authority.)
        THIS SUPERSEDES A COMPILE-ONLY GATE THAT STOOD HERE and is deleted with it rather than kept beside it.
        That gate was `clang -fsyntax-only` over ENTRY_ABI, and its own comment gave the reason it existed:
@@ -8135,7 +8020,7 @@ const JPEG_WASM = jpegTree(ICU_WASM_TARGET);
 const PNG_WASM = pngTree(ICU_WASM_TARGET);
 const SKCMS_WASM = skcmsTree(ICU_WASM_TARGET);
 
-/* THE EXPORTS THE BRIDGE ccalls — and the previous sentence here ("emscripten drops anything not named") is
+/* The exports the host calls — and the previous sentence here ("emscripten drops anything not named") is
    DELETED, because it is not the mechanism and stating a wrong one is how a check gets skipped as redundant.
    `QJS_EXPORT` is `EMSCRIPTEN_KEEPALIVE`, which is `__attribute__((used))`, and EXPORT_KEEPALIVE defaults to 1
    outside MINIMAL_RUNTIME — so an entry left off this list may well reach `Module` anyway, by the accident of a
@@ -8162,7 +8047,7 @@ const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_re
 
 /* THE LIST IS THE ABI, SO THE ENTRY POINT AND THE LIST ARE ONE FACT AND ARE CHECKED AGAINST EACH OTHER. Both
    directions are a real defect and neither has a symptom at build time: an entry main.c defines and this omits
-   is a capability the extension cannot call (or can, until a setting changes); a name here that main.c does not
+   is a capability the native host cannot call; a name here that main.c does not
    define is `--export=` of a symbol that does not exist, which wasm-ld reports as an undefined export only
    because ERROR_ON_UNDEFINED_SYMBOLS happens to be on. Read from the source rather than restated: `QJS_EXPORT`
    is exactly the marker main.c puts on every ABI body.
@@ -8200,21 +8085,14 @@ function abiCheck(program, entrySrc, marker, prefix, list) {
    it withholds is the one thing it is actually about, the ABI link (an `--export=` of a name defined nowhere is
    what wasm-ld would report, less clearly and only by the accident of ERROR_ON_UNDEFINED_SYMBOLS). */
 const ABI_LIST = abiCheck("renderer", join(HOST, "main.c"), "QJS_EXPORT", "qjs_", QJS_ABI);
-/* A SECOND ABI LIST STOOD HERE, five entries of a second program, and it is deleted with that program. What
-   it exported was the RENDERER REGISTRY: which agent clusters have an instance, what routing id each was
-   given, and the refusal of a second instance for one cluster. That is `extension/render-process-host.js`
-   again, in the trusted zone, in JavaScript, because the component that arbitrates between renderers of
-   DIFFERENT ORIGINS is the one where a memory bug is a cross-origin boundary failure — and because a `Map`
-   from a string to an integer is not what a FLOW needs mid-execution, which is this build's test for what the
-   engine owns. There is one ABI list again and it is the renderer's. */
 
 /* COMPILE FLAGS AND LINK FLAGS ARE SEPARATED, and that separation is what lets both entries be verified.
    They used to be one list handed to one emcc invocation that compiled and linked together, which forced two
    things: every build recompiled all 130-odd sources from scratch, and only ONE entry could be produced per
-   run. The consequence was that the shipped ABI entry — the one the extension actually loads — was never
+   run. The consequence was that the shipped ABI entry — the one the native host actually loads — was never
    LINKED by any default gate. It was compiled to a throwaway object, which catches a missing #include and a
    bad declaration and catches NOTHING about an undefined symbol; a qjs_* body calling a function deleted from
-   the tree passed that check and would have failed only in the extension. §Testing's rule is that the shipped
+   the tree passed that check and would have failed only in the shipped host. §Testing's rule is that the shipped
    entry is the one that rots, and half a check is how it rots quietly.
    The two programs differ ONLY in which ENTRY OBJECTS enter the link, so compiling once into shared objects
    and linking twice costs one extra link and closes that hole completely.
@@ -8222,7 +8100,7 @@ const ABI_LIST = abiCheck("renderer", join(HOST, "main.c"), "QJS_EXPORT", "qjs_"
    only in the sense of owning the `qjs_*` bodies — and `test_forced.c` is now a HOST of those bodies (its
    `--abi` arm drives a document through them), so the smoke program needs them the way it needs any other
    component. The ABI program does NOT take the smoke object in return: `test_forced.c` owns `main()` and the
-   whole fixture graph behind it, and neither belongs in the artifact the extension loads. */
+   whole fixture graph behind it, and neither belongs in the artifact the native host loads. */
 /* THE WARNING LIST, ONE COPY. Two existed, and the comment above the second said it was "taken from the same
    place rather than restated" while restating it — a second copy of a build's configuration, which is the same
    defect as a second copy of its source list. Turning one diagnostic back on had to be done twice or the
@@ -8382,7 +8260,7 @@ const LDFLAGS_COMMON = [
      to pass a flag is a symbolizer nobody has at the moment the crash lands. */
   "--profiling-funcs",
 ];
-// The smoke entry RUNS on load and exits with the @H/@S pass code; the ABI entry is driven by the bridge
+// The smoke entry RUNS on load and exits with the @H/@S pass code; the ABI entry is driven by its host
 // through ccall, so its runtime must stay alive across qjs_step re-entries and be importable as an ES module.
 /* Its main is a promising export (JSPI's default list), so the fixture's disk tier can suspend it (solver/spill_js.h);
    the pre-js states that tier, the trusted zone's own store (engine/smoke_pre.js). */
@@ -8400,8 +8278,8 @@ const LDFLAGS_ABI = [
   "-sSIGNATURE_CONVERSIONS=" + abiSignatureConversions(),
   /* qjs_step, qjs_park_next and qjs_teardown are promising exports (JS Promise Integration): a step can wait on the
      host inside itself, and each can wait on the disk tier (solver/spill_js.h), so every driver awaits them
-     (`ccall(..., { async: true })`) and every node that loads this module runs with ABI_NODE_FLAGS. Chrome ships
-     JSPI unflagged from the extension's minimum version; emsdk's node needs the flag. */
+     (`ccall(..., { async: true })`) and every node that loads this module runs with ABI_NODE_FLAGS, since emsdk's
+     node needs the flag. The native host answers those imports in place (host/engine/src/imports.rs). */
   "-sJSPI=1", "-sJSPI_EXPORTS=" + JSON.stringify(["qjs_step", "qjs_park_next", "qjs_teardown"]),
 ];
 /* The node flags every spawn that loads the ABI module passes (LDFLAGS_ABI's JSPI). */
@@ -8461,13 +8339,12 @@ function mustObj(objs, src) {
 const OBJS_SHARED = SHARED_SOURCES.map((s) => mustObj(OBJ_OF, s));
 
 /* ── LINK BOTH PROGRAMS ───────────────────────────────────────────────────────────────────────────────────
-   THE ABI ARTIFACT STAGES WHERE THE EXTENSION LOADS IT: bridge.js does import("./lib/qjs/qjs.mjs"), so that is
-   the output path, not engine/host/out. Two artifacts, two homes — emcc derives the .wasm name from the -o
-   basename, so both emitting into out/qjs.* would share one qjs.wasm and overwrite each other.
+   The ABI artifact is staged in out/stage-abi and installed into out/abi, never beside the smoke program:
+   emcc derives the .wasm name from the -o basename, so both emitting into out/qjs.* would share one qjs.wasm
+   and overwrite each other.
    AND THAT IS ALL A SEPARATE LINK IS — a separate FILE. There is no `extra` object list here selecting which
    components a program may reach, because a link boundary is not a trust boundary: the objects are the same
-   objects, what wasm-ld leaves out is only what the exports do not reach, and both artifacts are instantiated
-   in the offscreen's own realm with the host holding an exported HEAPU8 over each.
+   objects, and what wasm-ld leaves out is only what the exports do not reach.
    AND NEITHER LINK IS A DOOR IN FRONT OF THE OTHER: a failing smoke link used to take the production ABI link
    — and with it the only two-instance drive in the tree — out of the run entirely. Both are attempted, both
    are reported, and a program that did not link makes its OWN drive a SKIP with that reason. */
@@ -8619,7 +8496,7 @@ const ABI_LINK = ABI_LIST.code
    any artifact and the check reported a build OF that revision as stale against 600 sources, three minutes
    after the checkout. The stamp is computed by gate_revision.mjs itself rather than re-derived here, so
    what is written and what is checked are the same answer by construction. The cone is what this link
-   actually compiled and not the whole tree, for the reason that file gives: another agent's popup edit is not
+   actually compiled and not the whole tree, for the reason that file gives: another agent's driver edit is not
    a reason to distrust a JS-engine number.
    THAT CLAUSE READ `the host and the submodule` AND IT NAMED TWO PATHS WHERE THIS LINK COMPILES THREE — it is
    rewritten rather than deleted because a reader who re-derives the cone from the SOURCE LISTS will re-derive
@@ -8655,7 +8532,7 @@ const ABI_LINK = ABI_LIST.code
    MEASURED, AND THE COORDINATOR DID IT: a build started while the cone was CLEAN — this file said so at its
    own first line — and a lane edited engine/host/solver mid-compile. The result was stamped `head <sha>`
    with FOUR dirty paths and installed, replacing a clean artifact under a census pass that was running. It
-   was caught by a lane whose own copy of extension/ made the swap visible, NOT by anything here, and
+   was caught by a lane whose own copy of the install made the swap visible, NOT by anything here, and
    `git status` could never have shown it: these files are ignored, so the shared tree reported nothing.
    A CLEAN-AT-START CHECK CANNOT REPLACE THIS. The cone was clean when this build began; the dirt arrived
    during the compile, which is the normal case in a shared checkout and the whole reason the stamp is taken
@@ -8667,8 +8544,8 @@ const ABI_LINK = ABI_LIST.code
    A FROZEN SNAPSHOT IS STILL THE RULE AND THIS IS NOT A LICENCE TO SKIP IT — §Testing requires the gate to
    run from one, and a snapshot's cone cannot go dirty because nobody else is writing to it. This is the
    backstop for the case that already happened, not a second way to be right. */
-/* Where this run's production ABI module is once the block below has run: installed beside the extension when
-   its cone is clean, else still staged. null when it did not link. */
+/* Where this run's production ABI module is once the block below has run: installed into ABI_DIR when its cone
+   is clean, else still staged. null when it did not link. */
 let ABI_WASM = null;
 if (ABI_LINK.code === 0) {
   const stageArtifact = join(ABI_STAGE, "qjs.mjs");
@@ -8683,27 +8560,24 @@ if (ABI_LINK.code === 0) {
   const why = coneReading(rev);
   if (why === null) {
     for (const f of ["qjs.mjs", "qjs.wasm", "qjs.mjs" + ".build.json"])
-      if (existsSync(join(ABI_STAGE, f))) renameSync(join(ABI_STAGE, f), join(EXT_QJS, f));
-    ABI_WASM = join(EXT_QJS, "qjs.wasm");
+      if (existsSync(join(ABI_STAGE, f))) renameSync(join(ABI_STAGE, f), join(ABI_DIR, f));
+    ABI_WASM = join(ABI_DIR, "qjs.wasm");
     /* THE REGIME IS IN THE INSTALL LINE FOR THE REASON THE NATIVE TARGET PUTS IT IN A STAGE LABEL: a green
        line from a program with its invariants compiled out is a SMALLER claim than one from a program with
        them armed, and two claims of different size may not share a spelling. */
-    console.log("[build] installed -> " + join(EXT_QJS, "qjs.mjs") + " (head " + rev.head + ", clean cone, "
+    console.log("[build] installed -> " + join(ABI_DIR, "qjs.mjs") + " (head " + rev.head + ", clean cone, "
                 + WASM_REGIME + " asserts)");
   } else {
     ABI_WASM = join(ABI_STAGE, "qjs.wasm");
     console.error("[build] NOT INSTALLED — this artifact belongs to NO REVISION: " + why + ". It is staged at "
-                  + stageArtifact + " with its stamp beside it, and " + join(EXT_QJS, "qjs.mjs")
+                  + stageArtifact + " with its stamp beside it, and " + join(ABI_DIR, "qjs.mjs")
                   + " still holds whatever last passed this gate. Read that file's own .build.json before "
                   + "quoting any number from it. To produce an installable artifact, build from a FROZEN "
                   + "SNAPSHOT (engine/frozen_snapshot.sh), whose cone no peer can write to.");
   }
 }
 
-// Milestone smoke test: run test_forced.c's main (the @H merge + @S sink fire-verification on a fixture doc) —
-// the design-correctness signal until the live-Chrome harness is re-wired to a rebuilt production ABI entry.
-// (The old ES6-module + qjs.wasm staging into extension/lib/qjs served the deleted qjs_* entry; it returns when
-// that entry is rebuilt.)
+// The smoke test runs test_forced.c's main (the @H merge and @S sink fire-verification on a fixture document).
 /* BOTH PROGRAMS ARE RUN, in the build that produced them. A target that is only built is the excluded test one
    layer down: the whole point of each is the stream it prints and the report it ends with.
    The compile-only check that used to stand here — the unlinked entry compiled to a throwaway object — is
@@ -8733,34 +8607,12 @@ function runProgram(label, argv, hint) {
   return runChild(label, process.execPath, argv, hint);
 }
 
-/* THE TWO PROGRAMS ARE TWO AREAS AND BOTH ARE ASKED, EVERY RUN — AND THE SMOKE IS NOW ASKED ON TWO HOSTS.
- * (This banner said TWO runs while it described the vehicle's alone. The native smoke below is a third, it is
- * the one the verdict is taken from, and the sentence that counted them is rewritten rather than deleted:
- * a reader who re-derives "there are two" from the two PROGRAMS will re-introduce it.)
- *
- * The smoke drives test_forced.c's fixture document (its @H probe stream: any row 0 and the process exits
- * non-zero — the trailing arguments reach main()'s argv, the channel getenv could not be, since emscripten's
- * ENV never merges the launching process's environment). The second drives the SHIPPED entry through the
- * surface the bridge actually calls: engine/route.mjs boots the module just linked, provisions a SECOND
- * instance from the create notice, routes posts and a synchronous cross-origin `length` read between them,
- * and parks one of them on an outstanding read.
- *
- * IT IS THE ONLY THING IN THE TREE THAT PROVISIONS TWO INSTANCES IN ONE PROCESS, and this sentence used to
- * claim the whole of that without the last three words — rewritten rather than deleted, because a reader who
- * re-derives it from the stage list will re-add it. `engine/peergate.mjs` provisions two as two OS PROCESSES,
- * which is the shape §SECURITY actually names, and until the stage below existed nothing invoked it; the claim
- * was therefore true of what a BUILD ran and false of the tree, which is the one direction §Testing rates as
- * silent — the only reader of "nothing else does this" is somebody deciding whether to build a second one.
- * WHAT §SECURITY MAKES THE PRECONDITION IS UNCHANGED AND IS WHY BOTH RUN: believing any cross-instance
- * mechanism has ever run — the world registry, the nearest-first ancestry, the lazy segment materialization,
- * the peer that answers by running a program. THE TWO-INSTANCE DRIVE stood BEHIND the smoke's exit — named
- * rather than left as `It`, because the paragraph inserted above this one moved the tail away from its
- * subject and a pronoun then resolves to whatever is nearest, which for a reader scanning this banner is
- * now the cross-PROCESS gate and not the drive the sentence is about,
- * so the run that would first show a cross-instance regression is precisely the run that never asked: any
- * probe row 0, in any unrelated area of the fixture, and the seam went unexercised while the report named only
- * the smoke. That is §Testing's excluded test wearing a complete-looking total, and the fix is that neither
- * stage gates the other and BOTH numbers are in one report. */
+/* The smoke drives test_forced.c's fixture document (its @H probe stream: any row 0 and the process exits
+   non-zero; the trailing arguments reach main()'s argv, since emscripten's ENV never merges the launching
+   process's environment), on the native host and on the wasm vehicle. The two-instance drive runs the shipped
+   entry: engine/route.mjs boots the module just linked, provisions a second instance from the create notice,
+   routes posts and a synchronous cross-origin `length` read between them, and parks one on an outstanding
+   read. Neither stage gates the other, so a probe row 0 in an unrelated area cannot hide the seam. */
 /* EVERY STAGE STATES WHICH HOST IT RAN ON — see STAGE_HOST. The renderer ABI list READS main.c and the
    declaration beside it, so it is a SOURCE census and its finding is about the revision on every host; the
    two emcc links are the VEHICLE'S OWN MACHINERY, which nothing else in this tree asks about and which
@@ -8950,7 +8802,6 @@ const NATIVE_SMOKE = NATIVE_BUILT.bin === null
              "so its order is a function of the paths. The @H row printed 0 above names a statement engine/host/test_forced.c's " +
              "probe table declares and this run did not answer.");
 STAGES.push(...NATIVE_SMOKE.map((s) => onHost(s, STAGE_HOST.NATIVE)));
-STAGES.push(...bridgeAcceptanceStages(NATIVE_SMOKE));
 FINDINGS.push(documentRowsText(STAGE_HOST.NATIVE.tag, NATIVE_SMOKE));
 
 /* AND THE CROSS-SESSION ROUND TRIP, ON THE BUILD CLAUDE.md NAMES AS THE BUILD. The `native` target runs it
@@ -9038,7 +8889,7 @@ for (const [logs, artifact, host, why] of [
         "baseline to update and the REACH is reported rather than graded, so a run that stopped early is a " +
         "fact about the run and exits zero."), host));
 }
-/* A STALE ARTIFACT IS NOT A SUBJECT. route.mjs imports extension/lib/qjs/qjs.mjs off disk, so running it after
+/* A stale artifact is not a subject. route.mjs imports out/abi/qjs.mjs off disk, so running it after
    a failed ABI link would measure whatever a PREVIOUS build left there and report the number under this
    revision — which is worse than not running it, and is why this is a SKIP rather than an attempt. */
 STAGES.push(onHost(ABI_LINK.code
@@ -9052,72 +8903,6 @@ STAGES.push(onHost(ABI_LINK.code
      to disagree with — so excusing it from the verdict would delete the only cross-instance gate there is,
      which is §Testing's excluded test rather than a finding about the vehicle. */
   STAGE_HOST.WASM));
-/* AND THE SAME SEAM ONE LAYER UP — the BROWSER-PROCESS half, which route.mjs plays the part of rather than
-   runs. route.mjs calls `makeEngine` itself, so what it proves about the transport says nothing about the two
-   components that decide an instance exists and materialize it in the shipped extension:
-   `extension/render-process-host.js` (the registry: which agent clusters have a renderer, the routing-id mint,
-   and the refusal of a second for one cluster) and `extension/renderer-host.js` (the RenderFrameHost). This
-   stage loads both by their own bytes and drives them, so the admission decision and the CHECK-class refusal
-   SECURITY.md's one-instance-per-agent-cluster rule is made of are taken by the shipped code.
-   IT SKIPS ON THE SAME CONDITION AND FOR THE SAME REASON as the drive above: it boots the renderer program the
-   ABI link just produced, so running it after a failed link would measure whatever a previous build left in
-   `extension/lib/qjs/` and report that number under this revision. */
-STAGES.push(onHost(ABI_LINK.code
-  ? skipped("browser-process layer", "the production ABI program did not link")
-  : runChild("browser-process layer", wasmNode(), [...ABI_NODE_FLAGS, join(ENGINE, "renderer_host_gate.mjs")],
-               "this is the renderer registry and the RenderFrameHost, driven by their own bytes: two " +
-               "cross-origin renderers provisioned into one browsing-context group, the duplicate-cluster " +
-               "refusal that is SECURITY.md's one-instance-per-cluster rule, and the routing-id accounting. " +
-               "Until this stage existed neither file was compiled, imported or run by anything."),
-  /* THE SAME READING AS THE DRIVE ABOVE: the vehicle's own machinery, asked by nothing else, so it decides. */
-  STAGE_HOST.WASM));
-/* AND THE SAME SEAM AS TWO OS PROCESSES, WHICH IS THE SHAPE SECURITY.md ACTUALLY NAMES AND WHICH NOTHING RAN.
-   `engine/peergate.mjs` was complete — a frozen two-authority fixture, a declared check table, a W5 guard that
-   refuses a verdict unless every declared check produced a result, and five named wrong-reasons it closes — and
-   `git grep peergate` answered THREE files, none of which INVOKES it: this one mentioned its hardcoded binary
-   default in a comment, `trusted.mjs` mentions the stdout contract it reads, and `safe-fetch.js` lists it as a
-   call site. So the NATIVE cross-process transport was §Testing's excluded test with the total still looking
-   complete, and the gate written against exactly that failure was itself outside the gate.
-   IT IS NOT A SECOND COPY OF THE DRIVE ABOVE, WHICH IS THE ONE THING TO CHECK BEFORE ADDING IT. That one puts
-   two emscripten instances in ONE process and plays the offscreen's part in-line; this one spawns
-   `engine/trusted.mjs`, which spawns the SHIPPED `qjs_*` ABI as a child `--abi` PROCESS per instance and talks
-   to it over pipes. The failures they can see are disjoint: a heap failure there, a LIFETIME failure here — a
-   provisioned peer that runs its scripts, drains, closes, and is gone before the creator's first
-   `otherW.length` arrives, which is what `qjs_set_referenced` exists for and which no in-process drive can
-   exhibit. Its own header records that route.mjs's fixture was COMPENSATING for that defect with a `/hold` the
-   peer parked on, and that this gate asserts AT THE WIRE that no third path was ever requested.
-   ON THE NATIVE HOST BECAUSE THAT IS THE PROGRAM IT DRIVES — a work slice no wall clock ends and a real fork(), which
-   is the whole reason this gate exists beside the wasm one rather than instead of it.
-   AND A `DEFECT` HERE IS FIRST-PAST-THE-POST AND IS READ AS SUCH, which is why the hint says so rather than
-   leaving it to be discovered. This stage drives an ENGINE, so an abort anywhere in a document's boot lands
-   here ahead of every peer check — and the gate reports that honestly (`exit` WRONG, the beacons ABSENT, the
-   abort's own `@WHY` on stderr above the verdict) rather than as a transport finding. The discriminator is the
-   abort IDENTITY: one that also fires in the smoke or the native smoke above is upstream of this subject and
-   this stage is UNSCORED about peers, not red about them. */
-STAGES.push(onHost(NATIVE_BUILT.bin === null
-  ? skipped("native cross-process peer transport", "the native program did not link")
-  : runProgram("native cross-process peer transport", [join(ENGINE, "peergate.mjs"), NATIVE_BUILT.bin],
-               "this is the cross-instance seam as TWO OS PROCESSES over pipes: a cross-origin peer " +
-               "provisioned as a child of the shipped ABI, kept alive past its own drain by `referenced`, and " +
-               "answering two synchronous reads whose true values neither the asking agent nor the gate can " +
-               "produce locally (`length` 2 against a local 0, `closed` true against a local false). Read its " +
-               "check table: `pass`/`WRONG`/`ABSENT` are three verdicts and an ABSENT observation is never a " +
-               "FALSE one. A DEFECT whose abort identity also appears in the smoke above is UPSTREAM of this " +
-               "stage's subject and says nothing about peer provisioning in either direction."),
-  /* THE PROGRAM IT DRIVES IS THE NATIVE ONE, so its reading is the verdict host's. Nothing else in this tree
-     asks this question — route.mjs asks the IN-PROCESS one — so excusing it would delete the only cross-PROCESS
-     gate there is, which is §Testing's excluded test rather than a finding about anything. */
-  STAGE_HOST.NATIVE));
-/* A document joined to an agent after its members' births, replayed: engine/joingate.mjs drives three documents over
-   engine/trusted.mjs under `--ram-share 1`, so members that took the join are sold and rebuilt from the baseline and
-   the dev build's stand and work series asserts compare each replay with its parked path. Its verdict needs a take
-   by a replay (`joinsReplayed`), so a run whose replay met no join reads NOT REACHED and fails rather than passes. */
-STAGES.push(onHost(NATIVE_BUILT.bin === null
-  ? skipped("native joined-document replay", "the native program did not link")
-  : runProgram("native joined-document replay", [join(ENGINE, "joingate.mjs"), NATIVE_BUILT.bin],
-               "a rebuilt member re-takes a joined document where its parked path took it; a stand-series @WHY " +
-               "names a replay that diverged, and NOT REACHED a run whose sales rebuilt no member that took it."),
-  STAGE_HOST.NATIVE));
 /* THE RECORD-FIELD CONTRACT, which is the defect class §Architecture names and which nothing else here asks
    about: a name a consumer READS off a producer's record and no producer WRITES, a field a producer emits that
    nothing reads, a `||`/`??`/`?.`/swallowed-catch that turns either of those into a plausible datum instead of
@@ -9128,9 +8913,9 @@ STAGES.push(onHost(NATIVE_BUILT.bin === null
    READER, and a reader of a shared working tree measures a program no revision contains just as a compiler of
    one does — the difference is only that the reader's wrong answer looks like a finding rather than like a
    segfault. Run here it reads the same checkout this build compiled, and it prints its OWN `[rev]` block over
-   its OWN cone (engine/host, engine/*.mjs, extension, testing/*.js), which is deliberately NOT this build's
-   cone: a popup edit must not be a reason to distrust a link, and a link's cone would say nothing about the
-   extension files that are half of this contract. (2) The EXIT CODE JOINS: it is pushed onto STAGES like every
+   its OWN cone (engine/host, engine/*.mjs, testing/*.js), which is deliberately NOT this build's cone: a
+   driver edit must not be a reason to distrust a link, and a link's cone would say nothing about the drivers
+   that are half of this contract. (2) The EXIT CODE JOINS: it is pushed onto STAGES like every
    other stage, so report() carries it into the build's verdict rather than letting it print beside one. A gate
    that only prints is a gate somebody has to remember to read.
    IT SITS WITH THE AUDITS AND NOT IN FRONT OF THE PROGRAMS, on the same argument as the one below: it compiles
@@ -9142,26 +8927,14 @@ STAGES.push(onHost(NATIVE_BUILT.bin === null
    written in. */
 /* BOTH AUDITS READ THE SOURCES AND COMPILE NOTHING, so neither has an engine slice to be denominated and
    neither answers for one host: their findings are about the REVISION on every host and they decide. */
-/* The census row sets the trusted zone accepts the result document by (extension/lib/census-rows.js) against the
-   engine's declarations they are generated from: a row added to a .def or a composer and not regenerated would
-   refuse every live run's result. */
-STAGES.push(onHost(runProgram("census row table", [join(ENGINE, "census_rows.mjs"), "--check"],
-                       "each line names a row the generated table and the engine's declarations disagree on; " +
-                       "regenerate it with `node engine/census_rows.mjs --write`"), STAGE_HOST.SOURCE));
 STAGES.push(onHost(runProgram("record-field contract audit", [join(ENGINE, "fieldgate.mjs")],
                        "each category above is one side of a contract with nothing on the other: a field read " +
                        "off a record no producer emits, a field emitted and never read, a default that stops " +
                        "either from crashing, or a branch on a value outside a producer's return domain. Fix " +
-                       "at the ROOT — make the consumer DCHECK the field (extension/check.js mirrors check.h) " +
+                       "at the ROOT — make the consumer DCHECK the field " +
                        "or delete the half of the contract that has gone stale. There is no baseline to " +
                        "update: the count IS the disagreement."), STAGE_HOST.SOURCE));
-/* The extension's shared classic-script global scopes (each page, the service worker, each content-script
-   world): a declaration that replaces an earlier script's function, or a lexical clash that stops a script
-   from running. It reads the sources only, so it is a source stage. */
-STAGES.push(onHost(runProgram("classic-script global scope audit", [join(ENGINE, "scopegate.mjs")],
-                       "two scripts that share one global scope bind one name, and the line names both. Rename " +
-                       "one. Exit 2 means the audit's own control failed or a script could not be read, so " +
-                       "nothing was judged."), STAGE_HOST.SOURCE));
+
 /* A DCHECK condition that writes what the code after it reads, which a release build does not evaluate. It
    reads the sources only, so it is a source stage. */
 STAGES.push(onHost(runProgram("release-elided assert write audit", [join(ENGINE, "dcheckgate.mjs")],
@@ -9183,13 +8956,6 @@ if (NATIVE_BUILT.bin !== null)
                          "A PASS that became FAIL is a regression in tree construction: fix it. A FAIL that " +
                          "became PASS is a fix: record it with `node engine/treegate.mjs --write`. Exit 2 means " +
                          "the runner could not be built or run, or its own control failed."), STAGE_HOST.NATIVE));
-/* The provisioning notices' field table: extension/lib/navigable-notice.js must be what navigable_notice.h
-   renders, since bridge.js indexes the engine's notices by it. The node readers refuse a stale copy on import;
-   this stage states the same disagreement for a build that runs none of them. */
-STAGES.push(onHost(runProgram("notice field table", [join(ENGINE, "noticegen.mjs"), "--check"],
-                       "extension/lib/navigable-notice.js is not what core/frame/navigable_notice.h renders. " +
-                       "Run `node engine/noticegen.mjs` and commit the result with the header change."),
-                   STAGE_HOST.SOURCE));
 /* THE THIRD AREA: does each component install the surface its Web IDL declares. It gates nothing and nothing
    gates it — it compiles no C and reads no artifact, so it asks its question of the SOURCES whatever the two
    programs above did, and a link failure can never take the member census out of the run with it.
@@ -9214,81 +8980,7 @@ STAGES.push(onHost(runProgram("Web IDL gap audit", [join(ENGINE, "idlgen.mjs")],
 STAGES.push(onHost(runProgram("CLAUDE.md size budget", [join(ENGINE, "mdgate.mjs")],
                        "CLAUDE.md holds rules only: move the incident history to docs/claude-record.md or a " +
                        "commit message and keep one rule sentence."), STAGE_HOST.SOURCE));
-/* AND THE EGRESS POLICY'S OWN ARMS, WHICH IS THE ONE AUDIT ON THIS LIST WHOSE SUBJECT IS A DECISION RATHER
-   THAN A CONTRACT. `extension/lib/safe-fetch.js` decides whether an act may be spent, from a SIGNAL VECTOR
-   whose fields the two trusted zones type out at each call site — so "would this request fire?" lives in
-   neither file, and three sites in this tree had reasoned about it in PROSE with one of the three wrong.
-   IT IS PUSHED HERE FOR THE REASON EVERY OTHER AUDIT ON THIS LIST IS, AND THAT REASON IS THE DEFECT IT WAS
-   BUILT OUT OF. A probe nobody invokes is a reader with no data (CLAUDE.md §A-FIELD-A-CONSUMER-DEFAULTS
-   inverted: "a write with no reader at least leaves a name a grep can find, and a reader with no data leaves
-   a well-formed table of `-`"), and two comments in `bridge.js` and `safe-fetch.js` now cite this probe BY
-   NAME as the authority for saying a repair changes no outcome. Left uninvoked, the day somebody edits
-   `_DEFAULT_ARMS` those two go silently stale again — which is exactly the rot they were landed to end.
-   WHAT IT ASSERTS IS ITS OWN CONTROLS AND NEVER AN EXPECTED TABLE. It stores no arm list and no verdict list,
-   so a policy the owner widens passes unchanged and there is nothing to update: a stored expectation would be
-   the change detector CLAUDE.md bans, and a SECOND copy of the arms would be the copy that drifts. It fails
-   only when it can no longer make the policy REFUSE, or no longer make it FIRE — at which point every row
-   it prints, and every comment citing it, is reporting on the probe instead of on the policy.
-   AND THAT IS NOW TRUE OF THE CONTROLS ALONE RATHER THAN OF THE WHOLE PROBE, WHICH IS A DISTINCTION THIS
-   PARAGRAPH DID NOT HAVE TO MAKE UNTIL AN OWNER DECISION ACQUIRED A BOUND. The clause above is RIGHT about
-   the ARMS — nothing stores a copy of them and a widening still passes — and it is WRONG as a reading of a
-   red, because the probe now scores a handful of rows against a stated expectation, and two of those rows
-   ARE the navigation decision's bound: the page-named child navigable must FIRE and the FORCED route must
-   still be REFUSED. A later widening that admits the forced route therefore turns this stage red while the
-   hint below says FIX THE PROBE, and the right answer is UPDATE THE ROW — the stage would be reporting a
-   decision being reversed, which is the one thing it exists to make loud.
-   THE TWO READINGS ARE ALREADY SEPARATED BY THE EXIT STATUS AND NOTHING HERE READS IT: the probe exits 2
-   when a CONTROL fails (its grip is gone, the arms are unreadable, no row was scored) and 1 when a SCORED
-   ROW disagrees (the walk is fine and an expectation moved). So the hint names both, and the status is what
-   says which. RETIREMENT: this paragraph goes when this stage reads that status rather than a boolean, so a
-   reader is handed the right instruction instead of choosing between two. MEASURED ABSENT with the command,
-   so the condition is not born met: `grep -cE 'status === 2|code === 2' engine/build.mjs` answers 0 against
-   `grep -cE '\.status' engine/build.mjs` answering nonzero as the armed control.
-   IT IS A SOURCE STAGE ON THE SAME ARGUMENT AS THE FOUR ABOVE: it compiles no C, reads no artifact and opens
-   no engine slice, so it has no denomination to state and its finding is about the REVISION on every host. */
-STAGES.push(onHost(runProgram("egress default-arm probe", [join(ROOT, "testing", "egress_arm_probe.mjs")],
-                       "the chokepoint can no longer be made to refuse, or can no longer be made to fire, so " +
-                       "its own answers are not readings. READ THE EXIT STATUS, because this stage has TWO reds: 2 " +
-                       "means a CONTROL failed, so the probe lost its grip on the walk and no row was scored — " +
-                       "read which control failed and what it was asking, then fix the probe or the signal " +
-                       "registry it asks through. 1 means a SCORED ROW disagreed, so the walk is fine and a " +
-                       "stated expectation moved — and two of those rows are the project owner's navigation " +
-                       "decision and its BOUND (a page-named child navigable FIRES, a forced route stays " +
-                       "REFUSED), so the right answer there is to update the row and say who decided it, never " +
-                       "to fix the probe. Nothing here stores a copy of the ARM LIST, so a widening that keeps " +
-                       "those two rows passes unchanged."),
-  STAGE_HOST.SOURCE));
-/* The HTTP cache (extension/lib/http-cache.js) through engine/trusted.mjs's own zone, against a loopback
-   server that counts what reached it: a fresh hit, no-store, Vary, an unsafe method's invalidation and the
-   partition boundary. It compiles nothing and reads no artifact, so it is a source stage. Exit 2 is a
-   failed control (a row's first send never arrived), 1 a row whose count Fetch §4.6 does not predict. */
-STAGES.push(onHost(runProgram("http cache rows", [join(ROOT, "testing", "http_cache_rows.mjs")],
-                       "a row's server count is not what Fetch §4.6 over RFC 9111 predicts for it: read the " +
-                       "row's own line, which names the count and the expectation. Exit 2 means a row's first " +
-                       "send never reached the server, so nothing was a reading."),
-  STAGE_HOST.SOURCE));
-/* Send coalescing (extension/lib/send-coalesce.js) through engine/trusted.mjs's own zone, against a loopback
-   server that counts what reached it: one document's byte-identical request is sent once and answered to every
-   world, and a header, a Cookie or another document is another send. A source stage, as the cache rows are.
-   Exit 2 is a failed control, 1 a row whose server count or answer disagreed. */
-STAGES.push(onHost(runProgram("send coalesce rows", [join(ROOT, "testing", "send_coalesce_rows.mjs")],
-                       "a row's server count or answer is not what one send per identity per document predicts: " +
-                       "read the row's own line. Exit 2 means a row's first send never reached the server."),
-  STAGE_HOST.SOURCE));
-/* The egress default, the fired-send record and the served-from-record path (extension/lib/safe-fetch.js)
-   through engine/trusted.mjs's own zone, against a loopback server that counts what reached it. A source stage,
-   as the coalescing rows are. Exit 2 is a failed control, 1 a row whose server count or record disagreed. */
-STAGES.push(onHost(runProgram("egress rows", [join(ROOT, "testing", "egress_rows.mjs")],
-                       "a row's server count, refusal or fired-send record is not what the unforced-run default " +
-                       "predicts: read the row's own line. A row that must refuse and was sent is the default " +
-                       "widened; exit 2 means the control's send never reached the server."),
-  STAGE_HOST.SOURCE));
-/* The fired-send record across extension/bridge.js (egressTake, the analysis's `egressSends`), asked of the
-   bridge's own functions; it sends nothing. A source stage. Exit 2 means bridge.js did not load. */
-STAGES.push(onHost(runProgram("egress relay rows", [join(ROOT, "testing", "egress_relay_rows.mjs")],
-                       "bridge.js no longer takes a reply record's `egress` list into its instance's list, or " +
-                       "accepts a record or an analysis that states none: read the row's own line."),
-  STAGE_HOST.SOURCE));
+
 /* THE FIFTH AREA: IS EVERY FILE IN THE TEST CORPUS COLLECTED BY SOMEBODY. §Testing — "A TEST FILE THE GATE
    DOES NOT COLLECT IS AN EXCLUDED TEST, AND AN EXCLUDED TEST IS A FAILURE … worse, because the total LOOKS
    complete." engine/gate_collect.mjs is the walk that answers it: a file under engine/tests is either a
@@ -9324,15 +9016,11 @@ STAGES.push(onHost(runProgram("test-corpus collection accounting", [join(ENGINE,
    floor every lane reaches for CANNOT ANSWER IT, which no other stage here can say of itself: `node --check` is
    a PARSE, and a comment whose terminator is missing while a LATER comment's is not absorbs every declaration
    between them and leaves a file that is still valid JavaScript with less code in it. MEASURED on
-   extension/lib/safe-fetch.js with one terminator deleted — `node --check` exits 0 while `_PINNED_MARKS` and
+   the deleted trusted zone's egress file with one terminator deleted — `node --check` exits 0 while `_PINNED_MARKS` and
    `_pinnedOf` have ceased to exist, and that state was committed to a working tree TWICE in one lane's editing
    of that one file with `node --check` passing both times.
-   THE ZONE IT GUARDS IS DEPLOYED ON WRITE, WHICH IS WHY A GATE RATHER THAN A HABIT. CLAUDE.md
-   §A-CROSS-BOUNDARY-DIFF: the trusted zone's JavaScript is INTERPRETED FROM THE TREE, so a commented-out
-   `_pinnedOf` is live the instant the file is saved with no build in between — and what that function guards is
-   the chokepoint's firing decision. The C half of the same hazard already has an instrument (a prose-only diff
-   is checkable with `clang -E`, which CLAUDE.md §AND-THE-MIRROR-OF-THAT-IS-A-DIFF-CLAIMING-TO-CHANGE-NOTHING
-   prescribes); the JS half had none, and the JS half is the one that needs no build to ship.
+   The drivers it guards are interpreted from the tree, so a commented-out function is live the instant the
+   file is saved with no build in between; the C half of the same hazard is checkable with `clang -E`.
    IT PROVES IT CAN FAIL ON EVERY RUN, which is the property that makes its green line worth reading. It derives
    a corrupt copy from a file in its own population, requires its scanner to FIRE on it, requires BOTH
    `node --check` and `vm.Script` to ACCEPT the same bytes, and requires the pristine file to scan clean — and it
@@ -9451,51 +9139,3 @@ STAGES.push(onHost(runProgram("census numeric-gated family audit", [join(ENGINE,
                        "the registry's, or a key declared twice, and the repair is at the producer."),
                    STAGE_HOST.SOURCE));
 report(STAGES, FINDINGS);
-
-/* A THIRD DRIVE STOOD HERE — the driver for the deleted second program, which put the RENDERER REGISTRY's
-   transitions through it — and it is deleted with the program it drove. THE COVERAGE IT HELD IS NAMED RATHER
-   THAN QUIETLY DROPPED, because a gate that vanishes with its subject is only honest if what it was measuring
-   is stated: it exercised the duplicate-cluster refusal, the two keys that are equal up to `clusterKeyOf`'s
-   NUL separator, and the reported-dead-twice and never-minted-id refusals.
-   THAT GAP IS THE `browser-process layer` STAGE ABOVE AND THIS PARAGRAPH NO LONGER DESCRIBES THIS TREE. It
-   stood here saying "this build compiles no JavaScript" and "the REFUSALS have no caller that fires them",
-   which was true and then was read as an instruction — the exact way a `DFAIL` outlives the absence it names
-   and starts to lie. `engine/renderer_host_gate.mjs` loads render-process-host.js and renderer-host.js by
-   their own bytes into a realm carrying only the browser surface they read, provisions two cross-origin
-   renderers through the registry, asks it for a second renderer for a cluster that already has one, and asks
-   it to bury a routing id it never minted and a renderer it has already buried — so all THREE of the
-   registry's CHECK-class refusals now have a caller that fires them on every build, which is the whole of the
-   coverage this paragraph was written to record the loss of.
-   WHAT NO GATE IN THIS FILE ASKS AT ALL, stated here rather than left for a reader to discover by grep:
-   whether `clusterKeyOf` decides that two LIVE documents are two clusters. Both gates above write their own
-   keys, and SECURITY.md requires both halves of a real one to be BROWSER-STATED — so that claim belongs to the
-   live harness (`harness offscreen "return await self.rendererPoolProbe()"`) and is made nowhere here.
-   AND A MESSAGE ROUTED BETWEEN TWO RENDERERS, WHICH THIS PARAGRAPH DESCRIBED WRONGLY ON THE LINE IT NOW
-   REPLACES. It said renderer-to-renderer routing "is bridge.js's and is exercised by route.mjs one layer
-   down", which reads as covered and is not: the two halves belong to different components and only one of
-   them has a caller. route.mjs exercises the ENGINE's receiving half — `qjs_route` delivering into the right
-   timeline, `qjs_perform`, `qjs_host_answer_remote` — but the routing DECISION it makes is its OWN model,
-   three lines of `engines.find((e) => e.docId === doc)`, and the shipped decision is `bridge.js`'s
-   (which instance holds the named document, and the sender's origin STAMPED BY THE TRUSTED ZONE — SECURITY.md
-   makes that stamp this zone's precisely because a forgeable one defeats every origin check in every bundle).
-   No gate loads bridge.js. So the claim splits three ways and each belongs somewhere different:
-     - the engine's receiving half — route.mjs, where it already is, and it must STAY there: giving that stage
-       frames, mojo and a registry would put an engine-seam regression and a browser-process regression in one
-       verdict, which is the collapse §Testing forbids;
-     - the record crossing the TYPED, VALIDATED wire — `content.mojom.Renderer` declares `route`, `perform`,
-       `hostAnswerRemote` and `worldGone`, and route.mjs reaches those entries by raw `ccall`, so the validator
-       that assumes the renderer is hostile has never seen a routed record. That belongs in the stage ABOVE,
-       which already holds two mojo-bound instances. ITS PRECONDITION IS NOW MET AND WAS NOT WHEN THIS LIST WAS
-       WRITTEN: that stage called `init`/`getBundleId`/`teardown` and never `begin`/`step`, so no flow had ever
-       run behind the frame boundary and a routing phase would have asserted against a peer with no frontier to
-       route into. Phase 4 drives one renderer's frontier over the wire — a cross-origin `window.open`, which
-       core/frame/navigable.c ANNOUNCES rather than creates because the child is in another agent cluster — and
-       reads the `navigable.create` notice back through the typed boundary, asserting the record against its
-       own grammar field by field — including HTML §7.3.1.3's PARENT NAVIGABLE, whose `u` is what distinguishes
-       the AUXILIARY navigable a `window.open` makes from the child navigable an `<iframe>` does. What is still unwritten is the record travelling the other way: `Route`,
-       `Perform` and `HostAnswerRemote` are declared and the validator has still never seen one;
-     - the routing DECISION and the origin stamp — bridge.js's, exercised by nothing, and NOT closed by adding
-       a phase above: a gate that models `holderOf` the way route.mjs does is honest only if it says so. What
-       would close it is bridge.js's router becoming loadable without the chrome extension APIs and IndexedDB
-       it currently drags in, which is a refactor
-       and not a gate, and is written here so the next reader starts from it rather than from a green stage. */

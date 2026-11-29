@@ -2,8 +2,7 @@
 //! another party (a fetch, a navigation, a program or subresource load, a cross-document post). A request leaves
 //! by a default arm (the page's own act on its unforced run, the attacker site this zone answers, or the load a
 //! person asked for) or because the person permitted every gating signal's value at its origin; otherwise it is
-//! refused, naming the fact that decided. The native port of extension/lib/safe-fetch.js's registry, default
-//! arms, per-origin table and firing walk, answering in the same vocabulary.
+//! refused, naming the fact that decided.
 
 use crate::egress_url::{EgressUrl, widenable};
 

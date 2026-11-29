@@ -137,8 +137,7 @@ void  rung_entry_compile_global_member(const char *member);
    solver/metrics/rung_entry.def declares. ROWS AND NOT A CENSUS OF THEIR OWN, for
    the reason solver/endpoint.h gives for the edge rows: they are spliced into `_cold` beside `stepUnitRuns`,
    each with a LEADING comma, because a reader compares WITHIN a census — and a nested census would have needed
-   a name in extension/bridge.js's relay list and a row in extension/popup.js's, which are TRUSTED-ZONE
-   JavaScript live on WRITE while this half is live only after a build.
+   a name in every reader's relay list.
    NUMERIC ROWS AND NOT ONE HISTOGRAM OVER `StepUnit`, which was the other shape. A full-extent histogram would
    publish a structural zero for every arm that has no denominator at all, and a reader could not tell that from
    an arm whose denominator IS zero — absent read as zero, which is the defect this file exists to end arriving

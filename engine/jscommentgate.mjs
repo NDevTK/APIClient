@@ -12,7 +12,7 @@
 // FILE, which is `SyntaxError: Unterminated comment` and exits 1 (MEASURED). What it cannot catch is a comment
 // whose terminator is missing while a LATER comment's is not: the runaway block absorbs every declaration
 // between the two and then closes, and the file that remains is perfectly valid JavaScript with less code in it.
-// MEASURED on `extension/lib/safe-fetch.js` with ONE terminator deleted: `node --check` exits 0 while
+// MEASURED on the deleted trusted zone's egress file with ONE terminator deleted: `node --check` exits 0 while
 // `_PINNED_MARKS` and `_pinnedOf` have ceased to exist. It also resolves no identifiers, so the
 // read-with-no-writer that follows from the same edit is outside it too.
 //
@@ -34,7 +34,7 @@
 // and the change is the signal, which is the property CLAUDE.md
 // §A-VERDICT-THAT-IS-RED-ON-EVERY-RUN says a gate needs to stay off the furniture pile. WITHOUT the line-start
 // restriction it answers ONE, and that one is a false accusation: a URL glob inside a JSDoc paragraph in
-// `extension/lib/protocol-parsers.js`, which is prose and not an opener.
+// a JS protocol-parser file since deleted, which was prose and not an opener.
 //
 // THE TREE ALREADY KNEW THIS BOUNDARY, IN THE OTHER DIRECTION, AND THAT IS WHY THIS GATE IS NARROW RATHER THAN
 // NOVEL. `engine/host/browser/core/frame/csp_source_list.h` records that a grammar example spelling a star and
@@ -48,8 +48,8 @@
 //
 // THE POPULATION IS A CONSTRUCT AND EXCLUDES NOTHING. `git ls-files` filtered to `.js`/`.mjs` — so no path is
 // typed here, and the thing a reader would expect to see carved out is out because of what it IS rather than
-// because somebody chose it: the engine's installed glue at `extension/lib/qjs/qjs.mjs` is BUILD OUTPUT and git
-// does not track it (MEASURED: `git ls-files extension/lib/qjs/` is empty). Third-party page fixtures ARE in the
+// because somebody chose it: the engine's installed glue at `engine/host/out/abi/qjs.mjs` is BUILD OUTPUT and git
+// does not track it (`engine/host/out` is ignored). Third-party page fixtures ARE in the
 // population and answer clean, so there is no argument for carving them out either.
 //
 // Usage:  node engine/jscommentgate.mjs        (also a build stage — see engine/build.mjs)
@@ -183,12 +183,14 @@ export function trackedJs(root) {
 // on every run rather than asserted in prose; (c) `vm.Script` AGREES with `node --check` about it, so the two
 // readers cannot have been calibrated against each other's bug; (d) the PRISTINE file scans clean, so (a) is
 // about the corruption and not about the file. The control source comes from the `.js` half because `vm.Script`
-// parses a CLASSIC SCRIPT and every tracked `extension/*.js` is one (MEASURED: 48 of 48).
+// parses a CLASSIC SCRIPT, and a tracked CommonJS `.js` is one.
 export function armControl(files, root) {
   const fail = [];
   let armed = null, attempts = 0;
   const candidates = files.filter((p) => p.endsWith(".js"))
     .map((p) => ({ p, src: readFileSync(join(root, p), "utf8") }))
+    /* Only a source both readers accept pristine, a classic script, can calibrate them on its corruption. */
+    .filter((e) => { try { new vm.Script(e.src); return true; } catch { return false; } })
     .map((e) => ({ ...e, opens: (e.src.match(/(?:^|\n)[ \t]*\/\*/g) || []).length }))
     .sort((a, b) => b.opens - a.opens || (a.p < b.p ? -1 : 1));
   const tmp = mkdtempSync(join(tmpdir(), "jscommentgate-"));

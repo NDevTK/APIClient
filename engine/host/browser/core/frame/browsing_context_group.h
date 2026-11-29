@@ -62,7 +62,7 @@
  * provisioned as its own WASM instance must be created with the GROUP's mode and not with the mode its own
  * response would imply (HTML §7.4.5 "Populating a session history entry" obtains an
  * opener policy only for a top-level traversable, and a child's is `unsafe-none` whatever it sent). The
- * trusted zone already routes on group identity (`eng.groupId` in extension/bridge.js), so the mode is a fact
+ * trusted zone already routes on group identity (host/src/registry.rs's GroupId), so the mode is a fact
  * it can state; nothing states it today, which is why this note is here and not a comment about a value.
  *
  * `concrete` IS THE CHOICE, AND THE STANDARD SAYS IT IS THE IMPLEMENTATION'S. §7.3.2.3: "On some platforms, it

@@ -494,7 +494,7 @@ async function service(e) {
     /* A CROSS-AGENT OPERATION IS RECORDED THE FIRST TIME IT IS ASKED and never answered here, because there is
        nothing in the ABI to ask the peer WITH. It is not skipped silently: leaving it out of the accounting is
        how a seam whose read half has never run reports OK. */
-    /* By namespace, as the offscreen routes it (extension/bridge.js): `windowproxy.close` reaches the peer
+    /* By namespace, as the native host routes it (host/src/operations.rs): `windowproxy.close` reaches the peer
        through this same arm, and this driver's documents close no peer, so every record it sees here is a read. */
     if (op.startsWith('windowproxy.') || op.startsWith('object.')) {
       const key = `${e.tag}#${id}`;
@@ -584,7 +584,7 @@ async function service(e) {
            `<TAB><method><TAB><content-type><TAB><body><TAB><url>\`: ${op} — ` +
            'core/frame/navigable.c writes all nine fields on every path, the policy possibly empty');
     /* A response of another origin never reaches the asking instance: the asker is answered the destination's
-       origin (`peer`) and a token for the response, as extension/bridge.js and engine/trusted.mjs answer it, and
+       origin (`peer`) and a token for the response, as the native host answers it, and
        the `navigable.navigate` naming the token provisions the document from this driver's one literal. */
     const fetchUrl = new URL(fetchArgs.slice(fetchAt), e.docUrl);
     if (fetchUrl.origin !== e.origin) {
@@ -780,8 +780,8 @@ async function drainNotices(e) {
        CROSS-INSTANCE fixture needs — a create, a swap, a routed post — from records that name the document
        and everything only the creating engine could compute. A declared route names none of that: it is a work
        item on the ONE frontier, ranked against every other by what an admission of that address has been
-       worth, and there is no frontier here for it to be on and no value order to rank it in. `extension/
-       bridge.js` is the zone that holds both; a fixture that wants a route seeded belongs there.
+       worth, and there is no frontier here for it to be on and no value order to rank it in. The native host's
+       zone holds both; a fixture that wants a route seeded belongs there.
        THE GRAMMAR IS STILL CHECKED, because a malformed record is a WRITER that changed and that is a defect
        whichever host reads it. */
     else if (f[0] === 'document.seed') {
@@ -798,7 +798,7 @@ async function drainNotices(e) {
            `frontier to make it a work item on. It provisions PEERS for a cross-instance fixture (a create, ` +
            `a swap, a routed post) out of records that carry what only the creating engine could compute; a ` +
            `route declaration carries an address and a provenance and is ranked by value against every other ` +
-           `work item, which is extension/bridge.js's Level-1 order and nothing this process has`);
+           `work item, which is the zone's Level-1 order and nothing this process has`);
     }
     /* `navigable.open`, navigable_notice.h's open table — an auxiliary navigable the engine holds, which only a
        zone that provisions its later navigations records; this driver checks the grammar. */
@@ -827,7 +827,7 @@ function routePending() {
     if (!routedTo.has(p.doc)) routedTo.set(p.doc, 0);
     routedTo.set(p.doc, routedTo.get(p.doc) + 1);
     /* Due at 0, which every receiving timeline's clock has reached: this driver delivers each post at once and
-       places none on the receiver's path (extension/lib/reply-schedule.js's replyPeerDue is the zones'). */
+       places none on the receiver's path (the zone's PEER_RECORD_LATENCY_WORK due point, host/src/session.rs). */
     target.M.ccall('qjs_route', 'void', ['number','number','number'],
                    [target.cs(p.record), target.cs(p.origin), target.cs('0')]);
     /* Once, a forged copy of the first post whose marks word no engine writes, as a dishonest instance would

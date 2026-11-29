@@ -23,10 +23,7 @@
 //
 // ASSERTION MECHANISM: a local always-fatal CHECK, in check.h's vocabulary and with its semantics — this is a
 // data-integrity invariant about an input measurement, which check.h names as an always-fatal case, and there
-// is no dev/release split in a CLI tool. `extension/check.js` is deliberately NOT loaded: it is an IIFE over
-// `self` (undefined in a Node CJS realm), and `engine/level1.mjs` states this project's reason for keeping it
-// out of a driver realm — "a driver silently gaining assert machinery is a difference between what it runs
-// and what production runs."
+// is no dev/release split in a CLI tool.
 const fs = require("fs");
 
 function CHECK(cond, msg) { if (!cond) { console.error("@E CHECK failed: " + msg); process.exit(1); } }

@@ -56,7 +56,7 @@
  * engine's emitted names against what any consumer spells, and its namespace-holder band HOLDS a name a
  * consumer lists as a literal and reads computed — correctly, because that IS a reader. Both of this gate's
  * controls were in that band: at 011e086 `outOfProgramsAtTheLadderUnits` is a literal in `live-run.js`'s own
- * list AND a real member read in `extension/popup.js:1709`, and the replay triple is a literal in
+ * list AND a real member read in the then extension's popup, and the replay triple is a literal in
  * `live-run.js`'s. So neither was a write with no reader, and a gate asking that question was right to be
  * quiet. The question here is about ONE consumer's own selection, which a corpus-wide name grep cannot
  * express.
@@ -123,10 +123,10 @@ for (const c of Object.keys(kinds)) {
 }
 
 /* ---- the consumer population, from a construct and not a path ------------------------------------------ */
-const tracked = execFileSync("git", ["ls-files", "-z", "testing", "extension"], { cwd: ROOT, encoding: "utf8" })
+const tracked = execFileSync("git", ["ls-files", "-z", "testing"], { cwd: ROOT, encoding: "utf8" })
   .split("\0").filter((p) => p.endsWith(".js") || p.endsWith(".mjs"));
 if (!tracked.length)
-  throw new Error("[censusgate] `git ls-files` named no JavaScript under testing/ or extension/ — an empty " +
+  throw new Error("[censusgate] `git ls-files` named no JavaScript under testing/ — an empty " +
                   "population passes every consumer that ever read a census, so it stops here rather than " +
                   "reporting a clean bill over nothing.");
 
@@ -404,8 +404,8 @@ console.log(`[censusgate] CONTROL ARMED — on a corrupt copy the scanner NAMED 
             `on a clean copy named nothing in either band.`);
 console.log(`[censusgate] DENOMINATOR: ${composers.length} composer(s) [${composers.join(", ")}] publishing ` +
             `${publishedAny.size} distinct row(s), ${publishedObject.size} of them OBJECT-valued ` +
-            `[${[...publishedObject.keys()].join(", ")}]; ${tracked.length} tracked JS file(s) under testing/ ` +
-            `and extension/, ${consumersWithGates} of them holding a numeric gate; ${gatesSeen} gate(s), ` +
+            `[${[...publishedObject.keys()].join(", ")}]; ${tracked.length} tracked JS file(s) under testing/, ` +
+            `${consumersWithGates} of them holding a numeric gate; ${gatesSeen} gate(s), ` +
             `${familiesResolved} famil(ies) resolved over ${membersConsidered} member(s).`);
 console.log(`[censusgate] the published row set and every row's kind are \`censusKinds()\`'s and are not ` +
             `re-derived here; its own published-vs-declared refusal ran above.`);

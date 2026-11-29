@@ -5301,10 +5301,8 @@ function defaultTargets(notify = () => {}) {
     const p = join(ROOT, doc);
     if (existsSync(p)) out.push(p);
   }
-  /* AND THE TRUSTED ZONE, WHICH IS THE OTHER HALF OF THE PRODUCT AND WAS IN NO RUN THIS AUDITOR HAS EVER
-   * MADE. A file the gate does not COLLECT is an excluded file, and the total LOOKS complete — §Testing's
-   * rule, arriving here rather than in a test runner. `extension/` holds thirty-five files carrying a `§`,
-   * and pointing this audit at them for the first time returned 18 MISATTRIBUTED and 18 undecided sites.
+  /* And the trusted zone, which is the other half of the product. A file the gate does not COLLECT is an
+   * excluded file, and the total LOOKS complete — §Testing's rule, arriving here rather than in a test runner.
    *
    * THE DIAGNOSIS THAT SENT ME HERE WAS WRONG IN A WAY WORTH RECORDING, because the wrong one is the one
    * that gets repeated. A lane retired a number across the tree, then found more copies by grepping for the
@@ -5320,8 +5318,8 @@ function defaultTargets(notify = () => {}) {
    * cannot see it and a prose scan that reads a comment as one unit can. That is the argument for the tool
    * over the grep, made by the case that had been offered as the argument against it. */
   /* And the native host, which is the trusted zone's own code (the Rust crate at host/). */
-  for (const dir of ["extension", "host"]) {
-    const p = join(ROOT, dir);
+  {
+    const p = join(ROOT, "host");
     if (existsSync(p)) out.push(...walk(p));
   }
   /* AND THE HARNESS, WHICH MEASURES EVERYTHING ELSE AND WAS MEASURED BY NOTHING. The argument is the one the
@@ -5395,7 +5393,7 @@ function defaultTargets(notify = () => {}) {
   if (existsSync(testingDir)) out.push(...walk(testingDir));
   /* AND THE GATES, which were named as a stated limit one commit ago and are collected one commit later,
    * because the reason they were outside has been built. A gate's prose is where this project reasons about
-   * the standards out loud — idlgen argues Web IDL's §3.7.3 for five paragraphs, trusted.mjs argues Fetch's
+   * the standards out loud — idlgen argues Web IDL's §3.7.3 for five paragraphs, a driver argues Fetch's
    * network error — so a wrong number there misleads a reader exactly as one in a C file does, and it does
    * it in the document that TEACHES the convention. The blocker was real and specific: these files quote
    * wrong numbers on purpose as worked examples, and until MENTION-NOT-CLAIM existed collecting them would
@@ -7957,8 +7955,7 @@ function audit(argv, opts = {}) {
   console.log(`  ${stat.quotedNumber} further number(s) stand INSIDE a quotation and are not citations this tree wrote — the quoted document's own cross-references. Admitting one ends the region the real citation governs at a point inside a quoted run, and the quotation then reaches the quotation check as a fragment with no closing mark and is judged by nothing`);
   /* AND WHAT THE DEFAULT DOES NOT COLLECT IS PRINTED BESIDE WHAT IT DID, because a scope a reader cannot see
    * is the same silent zero as a list a reader cannot see, one level out: a file nobody points the audit at
-   * produces no finding, and a total over the files it DID read looks complete. `extension/` was outside every
-   * run this tool has ever made until the line that adds it, and the gates are outside deliberately — with a
+   * produces no finding, and a total over the files it DID read looks complete. The gates are outside deliberately — with a
    * measured reason and a named blocker, which is the difference between a stated limit and an omission. */
   if (!opts.files && !targets.length)
     console.log(`  NOT COLLECTED by this default run: engine/qjs/test262, the language corpus, ` +

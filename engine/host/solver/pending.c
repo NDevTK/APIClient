@@ -1127,7 +1127,7 @@ static void pend_index_sync(JSValueConst e, int field)
 
             CHECK(reason != NULL, "pending: OOM reading a refusal's reason");
             rule = pending_index_decline_rule(reason);
-            /* The zone's words are this codebase's (extension/lib/safe-fetch.js), so an unknown rule is a
+            /* The zone's words are this codebase's, so an unknown rule is a
                contract failure at this edge, never a row of its own. Fatal in every build: the rule indexes the
                census. */
             CHECKF(rule >= 0,

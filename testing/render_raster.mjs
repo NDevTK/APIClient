@@ -2,7 +2,7 @@
  *
  * THE GAP THIS CLOSES IS NOT "NOTHING PAINTS". The native host paints already: test_forced.c's `abi_paint`
  * reads the thirteen paint entries and writes a PAM per world, and engine/one_document.mjs and
- * engine/trusted.mjs drive it. What no artifact could do until this file is paint AND say which revision the
+ * engine/layout_cost.mjs drive it. What no artifact could do until this file is paint AND say which revision the
  * picture belongs to — the native binary carries no `.build.json`, and the stamped wasm artifact, whose paint
  * entries are exported and reachable, had no caller anywhere that asked one. So a reader holding a picture of
  * this engine could have the image or the revision and never both, and §Testing rates a result quoted without
@@ -57,7 +57,7 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { abiOperands } from './../engine/renderer_abi.mjs';
+import { GLUE_PATH, abiOperands } from './../engine/renderer_abi.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
@@ -92,7 +92,7 @@ function heapAlloc(M, n, what) {
   return p;
 }
 
-const FLAGS_WITH_VALUES = new Set(['--glue', '--doc', '--url', '--out', '--doc-id', '--steps', '--ext']);
+const FLAGS_WITH_VALUES = new Set(['--glue', '--doc', '--url', '--out', '--doc-id', '--steps']);
 const FLAGS_BARE = new Set(['--serve']);
 function parseArgs(argv) {
   const flags = Object.create(null), positional = [];
@@ -345,7 +345,7 @@ async function serveOne(M, cs, req, docOrigin, log) {
   /* `type` is `basic` because this host serves only the document's own origin (the test above), and a reply
      that redirected off it is a corpus this driver was not built for. `computedType` is this host's decision,
      the declared Content-Type's essence: it serves the page's own program loads and runs no MIME sniff, which
-     is the trusted zone's (extension/lib/safe-fetch.js). */
+     is the trusted zone's. */
   if (r.url && new URL(r.url).origin !== docOrigin)
     fail('a program load of ' + req.url + ' redirected off the document\'s origin to ' + r.url +
          ' — this driver serves same-origin loads only and has no CORS or opaque arm for the reply');
@@ -506,15 +506,13 @@ function frameLine(f, labels) {
 function stampLines(stamp, behind) {
   return ['  artifact stamp ' + stamp.head + '   (built ' + stamp.at + ')',
           '    treeAtBuild=' + stamp.treeAtBuild,
-          '    trustedAtRun=' + stamp.trustedAtRun,
           '    behind origin/main: ' + (behind === null ? 'UNANSWERABLE in this checkout' : behind) +
           '   — a stale artifact is an oracle only for paths byte-identical across that span, PER PATH'];
 }
 
 const CMDS = {
   paint: async (flags) => {
-    const ext = flags['--ext'] || join(ROOT, 'extension');
-    const glue = flags['--glue'] || join(ext, 'lib', 'qjs', 'qjs.mjs');
+    const glue = flags['--glue'] || GLUE_PATH;
     if (!flags['--doc']) fail('--doc must name an HTML file — this engine is handed a document, it does not ' +
                               'fetch one, and a driver that invented an empty one would report a picture of ' +
                               'a page nobody asked about');
@@ -527,7 +525,7 @@ const CMDS = {
     /* THE STAMP IS READ BEFORE ANYTHING IS DRIVEN AND IT REFUSES RATHER THAN WARNING — every line below is
        filed under the revision it names, so a warning would be a line the reader scrolls past on the way to
        the numbers it invalidates. */
-    const stamp = artifactStamp(ext);
+    const stamp = artifactStamp(dirname(glue));
     const behind = distanceOf(stamp.head);
     const labels = enumsAt(stamp.head);
     const docId = flags['--doc-id'] || 'raster';

@@ -612,7 +612,7 @@ void cold_census_release(ColdCensus *out);
  * so a resume needs the document they replay in — its bytes, its address, its top-level creation URL, its
  * browser-stated principal and its RESPONSE HEADER LIST, which is HTML §7.1.7 "Policy containers" and is what
  * qjs_init takes beside the arms qjs_begin takes. None of those is derivable from the others, none of them may
- * be defaulted, and the host that stores the recipe stores them with it (extension/bridge.js's frontier entry;
+ * be defaulted, and the host that stores the recipe stores them with it (the host's frontier entry;
  * the fixture's second spawn re-states them). A stored entry short of one is a document that resumes into an
  * environment its flows never ran in — the header list was the one that was missing. */
 
@@ -979,7 +979,7 @@ void cold_dom_seg_freed(const void *seg);
    candidate (park_unhex, solve_resume_candidate). A host that can call C asks here.
    THERE WAS A FOURTH KIND AND ITS LETTER IS RETIRED, not reused: 'd' named an engine-seeded DISCOVERY PROBE,
    one flow per candidate document address, and active discovery is the trusted zone's again
-   (extension/lib/discovery-probe.js). Both ends of the round trip lost it in the same change — a grammar that
+  . Both ends of the round trip lost it in the same change — a grammar that
    can still EMIT a kind it can no longer PARSE fails only on a resume in a later session, which is the one
    failure this document exists to make impossible. cold_resume names 'd' in its refusal so a residue written
    by an older session says what wrote it. */

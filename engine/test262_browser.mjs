@@ -98,7 +98,7 @@ function compose(src, m, strict) {
 
 /* The document's run, with this runner as its trusted zone. A test document fetches nothing, so the zone owes no
    answers: a `poll` round is paid with `go`, and a `stalled` frontier is told nothing more is coming, as
-   engine/trusted.mjs's session end tells it. Any other verb is a request this zone does not carry. */
+   a zone's session end tells it. Any other verb is a request this zone does not carry. */
 const END_OF_WORK = Buffer.from("this runner's zone serves one document and fetches nothing, so nothing more " +
                                 "is coming for a stalled frontier").toString("base64");
 function runOne(text) {

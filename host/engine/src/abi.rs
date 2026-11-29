@@ -3,7 +3,7 @@
 //! Memory64, an `int` or `unsigned` an i32); the instance's exports are resolved against it once, when the
 //! instance is created, so a prototype that changed in the header and not here refuses the instance before any
 //! call. A string argument is placed in the instance's malloc for the call and freed after it unless the entry
-//! keeps it, which extension/mojom.js's `retained` declarations state per parameter; a returned string is copied
+//! keeps it, which qjs_abi.h states at the declaration (qjs_init and qjs_join keep `html`); a returned string is copied
 //! out, and is the caller's.
 
 use std::collections::HashMap;
@@ -180,7 +180,7 @@ impl EngineInstance {
         self.string(guest_address(&r[0]))
     }
 
-    /// qjs_init. The document is retained (mojom.js DOCUMENT: the engine keeps the block for the instance's
+    /// qjs_init. The document is retained (qjs_abi.h: the engine keeps the block for the instance's
     /// lifetime); every other operand is copied or consumed within the call.
     pub fn qjs_init(&mut self, html: &[u8], f: &InitFacts<'_>) -> i32 {
         let len = u32::try_from(html.len())

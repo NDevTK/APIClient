@@ -5,13 +5,12 @@
  * switch that decides whether this run RENDERS; see the measurement note at the bottom for why that
  * matters more than it sounds.
  *
- * WHY THIS EXISTS BESIDE `engine/trusted.mjs`, WHICH IS THE QUESTION ITS EXISTENCE HAS TO ANSWER.
- * `trusted.mjs` is the native host's TRUSTED ZONE: it fetches, it applies `extension/lib/safe-fetch.js`'s
- * policy, it answers parked requests, it seats peers. Every one of those is a moving part, and every one of
- * them is BETWEEN a reader and the question "what does this engine do with these bytes". A run of a real
- * page that renders a near-empty picture is consistent with a parse that stopped, a layout that produced no
- * boxes, a painter that reached none of them, a subresource that never arrived, a policy that refused it, and
- * a budget that ran out before any of it — six states, one artifact, and no way to separate them from the
+ * Why it exists beside the native host (host/), whose trusted zone fetches, applies the egress policy, answers
+ * parked requests and seats peers: every one of those is a moving part between a reader and the question "what
+ * does this engine do with these bytes". A run of a real page that renders a near-empty picture is consistent
+ * with a parse that stopped, a layout that produced no boxes, a painter that reached none of them, a
+ * subresource that never arrived, a policy that refused it, and a budget that ran out before any of it — six
+ * states, one artifact, and no way to separate them from the
  * outside. This entry removes five of the six by removing the network: it composes `test_forced.c`'s `--abi`
  * document record by hand, hands it the bytes of a file, and lets the engine parse, lay out and paint them
  * with nothing else in the picture.
@@ -29,21 +28,14 @@
  *
  * THE RECORD'S FACTS ARE `engine/top_level_facts.mjs`'s — HTML §7.5.1 "Shared document creation
  * infrastructure"'s eleven remaining facts for a document that is its own top-level traversable, read from
- * the ONE statement of them rather than copied. THE PARAGRAPH THIS REPLACES IS REWRITTEN AND NOT DELETED,
- * because its reasoning is what the next reader re-derives and what it argued FOR is the thing that was
- * wrong. It said they were copied "deliberately rather than imported, and the reason is the direction of the
- * dependency: `trusted.mjs` holds them as a closure-local inside a zone that also owns fetching, so importing
- * them would mean loading the network client to render a file." Every clause of that is TRUE and the
- * conclusion does not follow: what it establishes is that the facts must not come from THE ZONE, never that
- * they must be copied. The module is pure data — it reads `content.mojom.Renderer.Init`'s parameter names
- * and nothing else, opens no socket and never touches the built wasm glue — so this entry imports it and
- * still fetches nothing. The residual that named this copy is discharged at the bottom of this file.
+ * the one statement of them rather than copied: that module is pure data (qjs_init's declared parameter names),
+ * opens no socket and never touches the built wasm glue, so this entry imports it and still fetches nothing.
  *
  * WHAT THIS CANNOT SEE, STATED HERE BECAUSE AN INSTRUMENT TRUSTED PAST ITS EVIDENCE IS WORSE THAN NONE:
  * anything a subresource would have changed. A document whose appearance comes from its stylesheets renders
  * here as its own UA defaults, and a document whose DOM its scripts build renders here as its server-sent
  * tree. That is not a defect of this entry, it is its POINT — the renderer is the subject and the network is
- * the thing being held still — but it means a picture from here and a picture from `trusted.mjs` are
+ * the thing being held still — but it means a picture from here and a picture from the native host are
  * pictures of two different documents, and a diff between them is not a finding about either.
  */
 import { spawn } from 'node:child_process';
@@ -78,9 +70,8 @@ const paint = outDir !== '-';
 if (paint) mkdirSync(outDir, { recursive: true });
 
 /* STDOUT AND STDERR ARE INHERITED, WHICH IS THE WHOLE OF THIS FILE'S OUTPUT CONTRACT. `--abi`'s stdout is a
-   RECORD stream whose reader in `trusted.mjs` throws on a record it cannot route; this entry is not that
-   reader and does not pretend to be one, so the records go to the caller unparsed and `@RESULT` is read by
-   whoever asked. A parser here would be a second, weaker copy of the zone's. */
+   RECORD stream; this entry does not route it, so the records go to the caller unparsed and `@RESULT` is read
+   by whoever asked. */
 const child = spawn(bin, paint ? ['--abi', '--paint-dir', outDir] : ['--abi'],
                     { stdio: ['pipe', 'inherit', 'inherit'] });
 child.stdin.write(rec + '\n');
@@ -95,18 +86,3 @@ child.on('close', (code, signal) => {
   console.error(`[one_document] the engine ended with code=${code} signal=${signal}. An ABSENT @RESULT above ` +
                 'and a @RESULT that found nothing are different facts; a signal here is the first.');
 });
-
-/* THE RESIDUAL THAT STOOD HERE IS DISCHARGED AND ITS ARGUMENT IS KEPT, because the argument is what a reader
-   re-derives and re-implementing the copy is what they would re-derive. It said the eleven facts were a copy
-   of `trusted.mjs`'s with nothing comparing the two, that the ARITY was covered by `abi_take` (which refuses
-   an ABSENT field, so a record gone short stops) while a record gone WRONG parses and seats a document under
-   a policy, an embedder policy or a secure-context answer the zone would not have given it — and it named
-   its own next diff: "the eleven facts in one module both this file and `trusted.mjs` read … possible only
-   because they are pure data and need none of the zone's fetching". That module is
-   `engine/top_level_facts.mjs` and both files now read it, so there is one statement and no copy.
-   WHAT THE DISCHARGE ADDED BEYOND ENDING THE COPY, AND IT IS THE HALF THE RESIDUAL COULD NOT SEE FROM HERE:
-   the ARITY is no longer `abi_take`'s to catch one process away. The module walks the eleven NAMES off
-   `content.mojom.Renderer.Init` itself and refuses BOTH directions of the skew at the composer — a declared
-   parameter with no value (a driver older than the interface) and a value no parameter declares (one newer,
-   or misspelled) — which is `abiOperands`' pair of checks, owed on this channel because the native record
-   never goes through that function. */

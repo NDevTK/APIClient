@@ -970,7 +970,7 @@ static void link_fetch_request(JSContext *ctx, lxb_dom_element_t *el, JSValueCon
            THE IMAGE HALF OF §4.2.4.3's SIBLING WALK HAS THE SAME DEFECT AND MOVES IN THE SAME DIFF —
            core/html/html_image.c — because a JavaScript-typed reply to an `<img>` request reached that same
            compile with NOTHING loud standing under it: CORB is asked of SCRIPT-LIKE destinations only
-           (extension/lib/safe-fetch.js), and `image` is not one. One question asked the same wrong way at two
+          , and `image` is not one. One question asked the same wrong way at two
            sites is one defect, and a fix at one of them is where the other recurs from.
            IT IS NOT A SECOND DOOR. `fetch_owe` serves the requests whose reply is owed to a `fetch()`-shaped
            park; a request whose reply is owed to some other algorithm states its own kind, which is what

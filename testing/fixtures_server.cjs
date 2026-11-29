@@ -1,9 +1,5 @@
-// Persistent HTTP server hosting testing/fixtures/* on a fixed port
-// so the extension's PoC verify (which opens an attacker tab that then
-// window.opens the target + dispatches postMessage) has a stable
-// reachable target URL. Run once; survives across multiple verify
-// invocations (matches the user's real workflow: target is a real
-// site, not torn down between runs).
+// Persistent HTTP server hosting testing/fixtures/* on a fixed port, so a hand drive of the native host
+// (testing/README.md) has a stable reachable target URL across runs.
 "use strict";
 const http = require("http");
 const fs = require("fs");

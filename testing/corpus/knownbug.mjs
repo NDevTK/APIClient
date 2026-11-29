@@ -9,9 +9,10 @@
 // version and refused unless its sha256 matches the case list; all of it lives under engine/.work/knownbug/.
 // `stage` writes a variant's files for two origins plus `served.json` (each file's path, sha256 and headers from
 // knownbug/headers.tsv), the data another host needs to serve the case. `run` serves that manifest on two
-// loopback ports and drives the page with the engine/trusted.mjs beside the binary, so zone and engine are one
-// revision. A run ends when the zone exits or at the wall-clock backstop, which hands the machine back and is
-// not a bound on the engine; the row says which ended it.
+// loopback ports and drives the page with the native host (engine/host/out/apiclient-host and its network process)
+// beside the binary, running it as the engine process, so zone and engine are one revision. A run ends when the
+// host exits or at the wall-clock backstop, which hands the machine back and is not a bound on the engine; the
+// row says which ended it.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
@@ -25,6 +26,7 @@ const REPO = resolve(HERE, '..', '..');
 const WORK = join(REPO, 'engine', '.work', 'knownbug');
 const CACHE = join(WORK, 'cache');
 const VARIANTS = ['vulnerable', 'fixed'];
+const CA_BUNDLE = '/etc/ssl/certs/ca-certificates.crt';
 const COLUMNS = ['case', 'advisory', 'cve', 'package', 'vulnerable', 'fixed', 'source', 'sink', 'advisory_url',
                  'read_from', 'fetched', 'entry', 'harness', 'precondition', 'expected', 'assets_vulnerable',
                  'assets_fixed'];
@@ -338,7 +340,7 @@ async function serveOrigin(base, origin, entries) {
   return { port: srv.address().port, log: () => log, stop: () => new Promise((r) => srv.close(r)) };
 }
 
-/* The zone's stderr, read as lines as it arrives: a productive run echoes a growing @RESULT document per
+/* The host's output, read as lines as it arrives: a productive run prints a growing @RESULT document per
    census sample, which is far too much to hold. */
 function lineReader(onLine) {
   let tail = '';
@@ -360,44 +362,49 @@ async function runOne(row, variant, opts) {
   const attacker = await serveOrigin(base, 'attacker', manifest.attacker);
   const url = `http://127.0.0.1:${page.port}/` +
               row.entry.replaceAll('{attacker}', `http://127.0.0.1:${attacker.port}`);
-  const zone = join(opts.root, 'engine', 'trusted.mjs');
+  const out = join(opts.root, 'engine', 'host', 'out');
   const stem = join(WORK, 'logs', `${row.case}.${variant}`);
   mkdirSync(dirname(stem), { recursive: true });
   /* The log keeps every line verbatim except @RESULT, which it records by size; the last @RESULT per
      instance is kept whole and written beside the log. */
   const log = createWriteStream(`${stem}.log`);
-  log.write(`# ${url}\n# zone ${zone}\n# bin ${opts.bin}\n`);
-  const last = new Map();
+  log.write(`# ${url}\n# host ${join(out, 'apiclient-host')}\n# bin ${opts.bin}\n`);
+  /* The root's result documents are @RESULT lines on stdout; the last is kept whole. */
+  let rootEntry = null, results = 0;
   const aborts = [];
-  const reader = lineReader((line) => {
-    const m = line.match(/^\[trusted\] \[([^\]]+)\] @RESULT#(\d+) @RESULT (.*)$/);
-    if (m) {
-      last.set(m[1], { n: +m[2], text: m[3] });
-      log.write(`[trusted] [${m[1]}] @RESULT#${m[2]} (${m[3].length} bytes)\n`);
+  const onLine = (line) => {
+    if (line.startsWith('@RESULT ')) {
+      rootEntry = { n: ++results, text: line.slice(8) };
+      log.write(`@RESULT#${results} (${line.length - 8} bytes)\n`);
       return;
     }
     if (opts.abortRecord(line) !== null) aborts.push(line);
     log.write(line + '\n');
-  });
+  };
+  const outReader = lineReader(onLine), errReader = lineReader(onLine);
   const started = Date.now();
-  const child = spawn(process.execPath, [zone, url, opts.bin], { cwd: opts.root, detached: true,
-                                                                stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(join(out, 'apiclient-host'),
+                      ['--engine-native', opts.bin, '--net-process', join(out, 'apiclient-net-process'),
+                       '--ca-bundle', CA_BUNDLE, '--seed', url],
+                      { cwd: opts.root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (d) => reader.push(d));
+  child.stdout.on('data', (d) => outReader.push(d));
+  child.stderr.on('data', (d) => errReader.push(d));
   let backstop = false;
-  /* The child leads its own process group, so the zone and every engine it spawned stop together. */
+  /* The child leads its own process group, so the host and every process it spawned stop together. */
   const timer = setTimeout(() => { backstop = true; try { process.kill(-child.pid, 'SIGTERM'); } catch {} },
                            opts.budget * 1000);
   const end = await new Promise((res) => child.on('close', (code, signal) => res({ code, signal })));
   clearTimeout(timer);
-  reader.end();
+  outReader.end();
+  errReader.end();
   try { process.kill(-child.pid, 'SIGKILL'); } catch {}
   await page.stop();
   await attacker.stop();
   log.write(`# ---- page origin requests\n${page.log().join('\n')}\n# ---- attacker origin requests\n` +
             `${attacker.log().join('\n')}\n`);
   await new Promise((r) => log.end(r));
-  const rootEntry = last.size ? [...last.values()][0] : null;
   if (rootEntry) writeFileSync(`${stem}.result.json`, rootEntry.text);
   const root = rootEntry ? JSON.parse(rootEntry.text) : null;
   const sinks = root ? root.securitySinks : null;
@@ -405,8 +412,8 @@ async function runOne(row, variant, opts) {
   return {
     case: row.case, variant, version: row[variant], advisory: row.advisory, source: row.source, sink: row.sink,
     expected: variant === 'vulnerable' ? row.expected : 'not fired',
-    /* A signal this driver did not send (the OOM killer, say) ended the zone from outside. */
-    url, ended: backstop ? 'backstop' : end.signal ? `signal ${end.signal}` : 'zone-exit', exit: end.code, signal: end.signal,
+    /* A signal this driver did not send (the OOM killer, say) ended the host from outside. */
+    url, ended: backstop ? 'backstop' : end.signal ? `signal ${end.signal}` : 'host-exit', exit: end.code, signal: end.signal,
     seconds: Math.round((Date.now() - started) / 1000), budget: opts.budget,
     results: rootEntry ? rootEntry.n : 0,
     sourceReads: num('_sourceReads'), sinkReached: num('_sinkReached'), sinkTainted: num('_sinkTainted'),
@@ -483,10 +490,11 @@ async function main(argv) {
     }
     if (!opts.bin || !existsSync(opts.bin)) fail('`run` needs --bin <path to qjs-native-none>');
     if (!(opts.budget > 0) || !(opts.jobs >= 1)) fail('--budget and --jobs take positive numbers');
-    /* The zone that drives the binary is the one in the same tree: <root>/engine/host/out/qjs-native-none. */
+    /* The host that drives the binary is the one built in the same tree: <root>/engine/host/out. */
     opts.root = resolve(dirname(opts.bin), '..', '..', '..');
-    if (!existsSync(join(opts.root, 'engine', 'trusted.mjs')))
-      fail(`${opts.bin} does not sit in a tree with engine/trusted.mjs beside it`);
+    for (const f of ['apiclient-host', 'apiclient-net-process'])
+      if (!existsSync(join(opts.root, 'engine', 'host', 'out', f)))
+        fail(`${opts.bin} does not sit beside engine/host/out/${f}; build it with \`node engine/build.mjs native-host\``);
     const ar = await import(pathToFileURL(join(opts.root, 'engine', 'abort_record.mjs')).href);
     opts.abortRecord = ar.abortRecord;
     opts.crashIdentity = ar.crashIdentity;

@@ -117,7 +117,7 @@ const char *header_list_get_last(const HeaderList *l, const char *name);
    values[0] is an ASCII case-insensitive match for `nosniff`, then return true." It is here rather than at its
    caller because it is a question about a HEADER LIST and about nothing else, and because its answer is MIME
    Sniffing §5's no-sniff flag — the input a second standard's algorithm is stated on, which is exactly the
-   kind of fact that must have one implementation. `extension/lib/safe-fetch.js` states it a second time in
+   kind of fact that must have one implementation. `host/zone/src/egress_policy.rs` states it a second time in
    JavaScript and that is not this duplicated: SECURITY.md puts the CORB gate in the trusted zone, which shares
    no code with this sandbox, and the two answer for different responses at different times. */
 bool header_list_determine_nosniff(const HeaderList *l);

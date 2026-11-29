@@ -16,14 +16,6 @@ mime_sniff = { path = "../modules/mime_sniff" }
 url.workspace = true
 
 [[example]]
-name = "egress_answer"
-path = "../../testing/native/egress_answer.rs"
-
-[[example]]
-name = "request_referrer_answer"
-path = "../../testing/native/request_referrer_answer.rs"
-
-[[example]]
 name = "zone_url_rows"
 path = "../../testing/native/zone_url_rows.rs"
 

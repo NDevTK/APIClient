@@ -84,7 +84,7 @@ mod tests {
         }
     }
 
-    /// The hosts public_suffix.c's header names, each answered as engine/psl.mjs answers it over the same list.
+    /// The hosts public_suffix.c's header names, each answered as the engine's public_suffix.c answers it.
     #[test]
     fn rows() {
         let rows: &[(&str, &str, Option<&str>)] = &[

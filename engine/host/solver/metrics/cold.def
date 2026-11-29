@@ -836,7 +836,7 @@ METRIC(ep_emitted, "epEmitted", GAUGE, "address", AGENT, "solver/endpoint.c", IN
 METRIC(ep_pre_program, "epPreProgram", GAUGE, "address", AGENT, "solver/endpoint.c", INT)
 /* …and which mechanism composed each emitted address: a partition of `epEmitted`, asserted at the
    composer (solver/endpoint.c) over the record array and re-checked over the emitted document by
-   engine/build.mjs's `censusHistRows` and extension/bridge.js's histogram contract.
+   engine/build.mjs's `censusHistRows`.
    The door is which mechanism and `epPreProgram` is when; neither implies the other (a router's
    `<link>` and a markup one share a door, and a `<link>` after a `<script src>` is minted
    post-program). Each emitted row carries both. */

@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 const ENGINE = dirname(fileURLToPath(import.meta.url));
 
 /* The installed production ABI module (engine/build.mjs's install), which every wasm driver loads. */
-export const GLUE_PATH = join(ENGINE, '..', 'extension', 'lib', 'qjs', 'qjs.mjs');
+export const GLUE_PATH = join(ENGINE, 'host', 'out', 'abi', 'qjs.mjs');
 
 const camel = (s) => s.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
 

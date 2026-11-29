@@ -148,22 +148,22 @@ const SELF = fileURLToPath(import.meta.url);
 const CORPUS = join(ENGINE, "tests", "solver");
 
 /* FETCH §2.2.5 "Requests"' SCRIPT-LIKE DESTINATIONS, DERIVED FROM THE FILE THAT OWNS THE RULE.
-   extension/lib/safe-fetch.js states the predicate in the spec's own words and is the zone that DECIDES from
-   it; a second list here would be the hand-kept copy this project keeps paying for, so this reads that
+   host/zone/src/egress_policy.rs's `destination_script_like` states the predicate in the spec's own words and
+   is the zone that DECIDES from it; a second list here would be the hand-kept copy this project keeps paying for, so this reads that
    function's body and takes the quoted values out of it. It THROWS rather than falling back, because the
    silent direction is a SHORT set: a destination that stopped being recognised would make this gate serve a
    minted JSON body to a compiler again, which is the exact failure it was added to refuse. */
 function scriptLikeDestinations() {
-  const src = readFileSync(join(ENGINE, "..", "extension", "lib", "safe-fetch.js"), "utf8");
-  const fn = src.match(/function _isScriptLike\(d\)\s*\{([\s\S]*?)\}/);
+  const src = readFileSync(join(ROOT, "host", "zone", "src", "egress_policy.rs"), "utf8");
+  const fn = src.match(/fn destination_script_like\(d: &str\) -> bool \{([\s\S]*?)\n\}/);
   if (!fn)
-    throw new Error("[solvergate] extension/lib/safe-fetch.js no longer declares `_isScriptLike` — that " +
+    throw new Error("[solvergate] host/zone/src/egress_policy.rs no longer declares `destination_script_like` — that " +
                     "function is Fetch \u00a72.2.5's script-like predicate and the only place this tree states " +
                     "it. A gate that guessed the set instead would answer a minted JSON body to a request " +
                     "whose reply is COMPILED.");
   const set = [...fn[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
   if (set.length < 2)
-    throw new Error(`[solvergate] \`_isScriptLike\` yielded ${set.length} destination(s) — its shape moved, ` +
+    throw new Error(`[solvergate] \`destination_script_like\` yielded ${set.length} destination(s) — its shape moved, ` +
                     "and a short set is the silent direction: every destination it no longer names would be " +
                     "served a minted body.");
   return new Set(set);
@@ -212,14 +212,14 @@ const PENDING_LINE_FIELDS = ["method", "destination", "initiator", "provenance",
  * declared field instead of a consequence of how often the engine happens to return.
  *
  *   `direct`   — the reference, and it is production's own pair: the whole owed list answered at the boundary
- *                the engine reports it on (extension/bridge.js pays at EVERY slice boundary).
+ *                the engine reports it on (the shipped host pays at every slice boundary).
  *   `stuck`    — the reply held until the engine says it can make no progress at all, so siblings run while a
  *                flow's mark stands: reply LATENCY, the single-engine model of a reply landing in a later turn.
  *   `lastreply`— replies answered ONE PER TURN and in reverse arrival order. This does not change when a flow
  *                yields, it changes WHICH flow becomes runnable first — so the fork tree is built in a
  *                different order. §Learning-from-replies says the reply is the same reply whenever it lands.
  *   `park`     — the frontier is PARKED at the first step boundary (qjs_request_park), the residue is carried
- *                through the result document exactly as extension/bridge.js carries it to IndexedDB, and a
+ *                through the result document exactly as the shipped host carries it to its store, and a
  *                SECOND INSTANCE resumes from it. §Time-travel-resume's whole claim, end to end, in one
  *                process. See the child's own comment for why the park is taken before the first pick and what
  *                the deeper park still needs.
@@ -234,13 +234,13 @@ const PENDING_LINE_FIELDS = ["method", "destination", "initiator", "provenance",
  * AND THE REPLY POLICIES ARE THREE, EACH NAMED FOR WHAT IT MODELS RATHER THAN FOR WHEN IT FIRES:
  *   "reported" — the whole owed list, in the turn the engine reports it. Zero latency.
  *   "stuck"    — the whole owed list, at the boundary where the engine says it can make no progress at all
- *                (ENGINE_STEP_STALLED). This is LATENCY, not laziness: extension/bridge.js takes the engine out
+ *                (ENGINE_STEP_STALLED). This is LATENCY, not laziness: the shipped host takes the engine out
  *                of the hot set (`state = "fetching"`) and the reply lands from safeFetch in some LATER turn,
  *                never in the one that reported it, while other work runs meanwhile. This gate has one engine,
  *                so the work that runs meanwhile is this document's other flows — which is the point.
  *   "last"     — one entry per turn, tail first. `lastreply`'s whole content.
  *
- * AND THE SECOND POLICY IS WHAT THE HOST ASKS OF THE ENGINE AT THE BOUNDARY: extension/bridge.js's
+ * And the second policy is what the host asks of the engine at the boundary: the shipped host's
  * `streamPartial` calls `qjs_emit_partial` on a `PARTIAL_MS` cadence for the whole of any analysis that outlives
  * it, so on every real page the engine is asked for a mid-run document between steps.
  *   false — the host asks nothing between steps. Every schedule but `stream`.
@@ -361,7 +361,7 @@ async function child(docPath, schedName) {
   async function instance() {
     /* THE PRINT SINK, TEED — the channel the extension reads findings off, given a reader here for the first
        time. `qjs_emit_partial` does not RETURN its document: it `printf`s one `@RESULT <json>` line, and
-       extension/bridge.js scans the instance's captured lines for it, parses that one line and SPLICES IT OUT
+       the shipped host scans the instance's captured lines for it, parses that one line and SPLICES IT OUT
        ("bound eng.lines growth"). This is that, with the same bound and for the same reason: the document
        GROWS with the finding set and main.c's own block records a leak of exactly the accumulated snapshots,
        so a driver that kept every line would re-create it on this side of the boundary. Everything is
@@ -410,7 +410,7 @@ async function child(docPath, schedName) {
       M.ccall("qjs_emit_partial", "void", ["number"], [1]);   /* the whole document: these checks read `_wfq` */
       if (sink.length !== 1)
         gateFail(`qjs_emit_partial printed ${sink.length} \`@RESULT\` lines and it prints exactly one per ` +
-                 "call — main.c is the engine's only writer of that token and extension/bridge.js reads its " +
+                 "call — main.c is the engine's only writer of that token and the shipped host reads its " +
                  "findings off this same channel, so a count other than one is the print sink between the " +
                  "engine and its host either dropping the document or carrying a second writer nobody declared");
       const line = sink[0];
@@ -436,7 +436,7 @@ async function child(docPath, schedName) {
        bytes, gauges included, with no DROP list and no canonicalization involved. A difference is a SIDE
        EFFECT in the compose, and result_json reaches into endpoint.c, solve.c, world.c, cold.c and concolic.c to build
        one, so the candidates are a latch consumed, a list drained or a counter reset while rendering.
-       WHY IT IS WORTH THE SECOND CALL. extension/bridge.js's `streamPartial` calls this entry on a `PARTIAL_MS`
+       why it is worth the second call. The shipped host (host/src/session.rs) calls this entry on a 750 ms
        cadence for the whole of any analysis that outlives it, so a side effect here is not a diagnostic
        curiosity: it is the product's own instrument changing the run it exists to observe, on every real page,
        which is §Testing's "an instrument that costs enough to shorten the run is measuring a different run"
@@ -496,7 +496,7 @@ async function child(docPath, schedName) {
                      "is a SIDE EFFECT in the render path: result_json goes through endpoint.c, solve.c, " +
                      "world.c, cold.c and concolic.c, and one of them is " +
                      "consuming a latch, draining a list or resetting a counter as it renders. " +
-                     "extension/bridge.js calls this on a `PARTIAL_MS` cadence for the whole of every long " +
+                     "the shipped host calls this on a 750 ms cadence for the whole of every long " +
                      "analysis, so whatever moved here moves on EVERY REAL PAGE and the run the product " +
                      "reports is not the run it would have made unobserved — §Testing's \"an instrument that " +
                      "costs enough to shorten the run is measuring a different run\", with the instrument " +
@@ -613,8 +613,7 @@ async function child(docPath, schedName) {
          to offer `node testing/corpus/serve-faithful.mjs <id> <port>` as the way to put bytes behind the
          ingesting driver, and that file and the committed capture it replayed are DELETED — established by
          CONTENT and not by ancestry, since this repository is SHALLOW:
-         `git cat-file -e origin/main:testing/corpus/serve-faithful.mjs` answers that the path does not exist,
-         and testing/corpus/run.sh refuses `AT=frozen` outright. So the refusal was telling its reader to type
+         `git cat-file -e origin/main:testing/corpus/serve-faithful.mjs` answers that the path does not exist. So the refusal was telling its reader to type
          a command that file-not-founds, which is the one thing a remedy clause must never do — the sentence
          above says a crash's claim about ANOTHER FILE is checked before it is trusted, and this one had gone
          stale under exactly that rule. What the string says instead is the property that never needed the
@@ -631,13 +630,13 @@ async function child(docPath, schedName) {
                  "across schedules, and a census is not that. A document whose scripts must be INGESTED is " +
                  "driven by `node engine/pagecensus.mjs <document-url>`, which answers every park by fetching " +
                  "that park's own URL from the origin the document came from — point it at ANY origin that " +
-                 "serves the document, or drive the same bytes through the shipped extension in a real " +
-                 "browser with testing/corpus/run.sh");
+                 "serves the document, or drive the same bytes through the shipped host, " +
+                 "engine/host/out/apiclient-host --seed <url>");
       /* THIS GATE ANSWERS EVERY PARK WHATEVER IT SAYS ABOUT ITSELF, and that is what it MUST do: its subject
          is that one document's finding set is the same under several schedules, so a reply policy that varied
          with a request's provenance would be a fourth schedule the comparison cannot see. The fields are
          checked for their VOCABULARY only — a producer that drifts is a differential this gate would
-         otherwise report as a solver disagreement. Firing policy is engine/trusted.mjs's.
+         otherwise report as a solver disagreement. Firing policy is the trusted zone's (host/zone/src/egress_policy.rs).
          AND THE PROVENANCE IS PART OF WHAT THIS GATE MEASURES, WHICH IS WHY IT IS PARSED HERE RATHER THAN
          SKIPPED. It is composed at the park from the parking flow's own path (solver/flow.h's `path_forced`),
          so it is a per-flow fact reaching the wire — exactly the class of thing a schedule must not be able to
@@ -693,7 +692,7 @@ async function child(docPath, schedName) {
          STATEMENT OF THEM. What this gate still states itself is the four per-run facts — the bytes, the
          address, the fixture's name and the (empty) header block; HTML §7.5.1's other eleven are the same
          answers for every document nothing embeds, and they were spelled out here, in `pagecensus.mjs`, in
-         `trusted.mjs`, in `one_document.mjs` and as `route.mjs`'s parameter defaults.
+         `one_document.mjs` and as `route.mjs`'s parameter defaults.
          THE ARGUMENT FOR EACH OF THEM IS KEPT WHOLE IN THAT MODULE AND NOT DUPLICATED HERE, which is the
          point of moving it: it was §7.1.7's inherited container empty in BOTH halves (CSP §2.2.2 states the
          self-origin from outside the policy bytes, so it is not recoverable from them), §7.1.4's item of that
@@ -757,7 +756,7 @@ async function child(docPath, schedName) {
       if (r !== 2 && r !== 3)
         gateFail(`qjs_step answered ${r}, which is none of DONE(0)/YIELD(2)/STALLED(3) — the ABI carries three ` +
                  "codes and this gate branches on all three, so a fourth is a contract that moved under it");
-      /* THE HOST'S OWN BOUNDARY QUESTION, BEFORE THE REPLY AND NOT AFTER IT. extension/bridge.js's round asks
+      /* The host's own boundary question, before the reply and not after it. The shipped host's round asks
          for a snapshot of an engine that is HOT — one with owed replies outstanding, which is the state a
          fetching engine is in for most of a real analysis — so the snapshot is taken here, where this
          driver's engine is in that same state, rather than after `service` has emptied the owed list and left
@@ -807,7 +806,7 @@ async function child(docPath, schedName) {
        are the same document, and the parent holds them to that. What it can catch is not the C composer
        disagreeing with itself (one function, one caller each) but the two PATHS out of it: `qjs_result`
        returns a pointer this driver reads through the ccall binding, `qjs_emit_partial` prints a line this
-       driver reads off the print sink, and the second is the channel extension/bridge.js's incremental merge
+       driver reads off the print sink, and the second is the channel the shipped host's incremental merge
        is built on. A truncated line, a sink that drops under load, a
        `%s` that stops at an embedded byte: each of those makes the streamed half of the product report less
        than the engine found, and each is invisible to a driver that only ever asks for the pointer. */
@@ -843,7 +842,7 @@ async function child(docPath, schedName) {
   let result, partial = null, snapshots = 0;
   if (schedName === "park") {
     const { result: first, park } = await session("", "park", policy);
-    /* THE PRODUCER'S FIELD IS CHECKED, NEVER DEFAULTED — extension/bridge.js keeps the same DCHECK, and
+    /* The producer's field is checked, never defaulted — the shipped host keeps the same DCHECK, and
        CLAUDE.md's rule is that a name read somewhere and written nowhere is a broken contract a `||` turns
        into a plausible datum. */
     if (typeof first._parkRecords !== "number")
@@ -1062,7 +1061,7 @@ const DROP = new Map([
                    still learned the same surface passes, and one that learned less fails on the surface rather
                    than on a byte count. WHAT IT COSTS IS STATED PLAINLY: this gate cannot catch a census
                    itself regressing, and nothing else can either — the DCHECKs in solver/result.c and the
-                   shape asserts in extension/bridge.js are what stand there. */
+                   shape asserts in the shipped host are what stand there. */
                 /* Declared above INSTANT_CENSUSES and spread here, because `snapshot` reads the same four for
                    a different reason — see that declaration. */
                 ...INSTANT_CENSUSES,
@@ -1371,7 +1370,7 @@ function canonStr(v, path) {
    Send panel resolves a request body with, and the first run of this gate reported it as an unclassified field
    on all five corpus documents because the coverage check asked `Array.isArray` of a surface that is not one.
    That surface is gone from result.c: an API's rejection is the answer to a DELIBERATELY MALFORMED request,
-   which this engine cannot issue, so it is read in the trusted zone (extension/lib/req2proto.js) and never
+   which this engine cannot issue, so it is read in the trusted zone and never
    crosses the seam this gate compares. Its row is deleted with it rather than left asserting a field no writer
    produces.
    AND `_wfq` IS THE DECLARER NOW, WHICH THIS FILE ALREADY CLAIMED AND DID NOT HAVE. The census row above says
@@ -1724,7 +1723,7 @@ function runChild(doc, sched) {
               : why ? "DCHECK: " + why[1]
               : abi
                 ? `BUILD: the artifact does not export the ABI this driver calls — \`${abi[1]}\` takes ` +
-                  `${abi[3]} arguments in extension/lib/qjs and this gate passed ${abi[2]}. Nothing about the ` +
+                  `${abi[3]} arguments in engine/host/out/abi and this gate passed ${abi[2]}. Nothing about the ` +
                   "solver was measured: the run died in emscripten's export wrapper before qjs_begin. The " +
                   "artifact is a build of some OTHER revision (see the [rev] block) and the fix is to rebuild " +
                   "it — `node engine/build.mjs` — never to reshape the call to match what happens to be built"
@@ -1868,7 +1867,7 @@ for (const doc of docs) {
        `result_json`, so they are the same document by construction — and the two PATHS out of it are not the
        same path. `qjs_result` hands back a pointer this driver reads through the ccall binding;
        `qjs_emit_partial` prints a line this driver reads off the print sink, which is the channel
-       extension/bridge.js's incremental merge is built on. A
+       the shipped host's incremental merge is built on. A
        difference here is that channel, and it is the one failure this gate can see that is not about the
        solver at all — so it says so rather than borrowing the MISMATCH row's sentence about dropped flows. */
     const declaresPartial = POLICY.get(sched).partial;
@@ -1893,7 +1892,7 @@ for (const doc of docs) {
                     "\n           Both are solver/result.c's `result_json(g_ctx)` over a TERMINAL frontier with " +
                     "no step between them, so they are the same document and a difference is not a solver " +
                     "disagreement: it is the ENGINE's two output paths, and the streamed one is the channel " +
-                    "the product's incremental merge reads (extension/bridge.js `streamPartial`). Whatever " +
+                    "the product's incremental merge reads (host/src/session.rs's qjs_emit_partial). Whatever " +
                     "is missing here is missing from every mid-run snapshot the extension has ever merged.");
         for (const x of onlyReturned) console.log(`             only in qjs_result: ${x.slice(0, 300)}`);
         for (const x of onlyStreamed) console.log(`             only in the stream: ${x.slice(0, 300)}`);

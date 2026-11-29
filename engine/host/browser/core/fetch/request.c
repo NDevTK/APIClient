@@ -775,7 +775,7 @@ static const IdlDictMember REQUEST_INIT[] = {
        THE CONVERSION IS ENGINE WORK AND THE DECISION IS NOT, and the split is this project's own rule rather
        than a convenience: the member declares which address space the page BELIEVES it is reaching, and what
        a browser does with that belief is refuse or allow a local-network request — a network policy, which
-       lives at `extension/lib/safe-fetch.js`'s chokepoint by construction and which that file already makes
+       lives at `host/zone/src/egress_policy.rs`'s chokepoint by construction and which that file already makes
        (it refuses a private-network target from a public page, reinstating the browser's own answer that the
        extension's host permissions would otherwise bypass). A second copy of that decision inside the engine
        is the layering violation, so the engine converts §3.2.18 and stops.
@@ -1522,7 +1522,7 @@ static int js_request_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
            Requests defines it — "A request has an associated use-CORS-preflight flag. Unless stated
            otherwise, it is unset." — and states what setting it buys: "The use-CORS-preflight flag being set
            is one of several conditions that results in a CORS-preflight request." The preflight itself is the
-           trusted zone's, because `extension/lib/safe-fetch.js` is where a cross-origin decision is made by
+           trusted zone's, because `host/zone/src/egress_policy.rs` is where a cross-origin decision is made by
            construction. The next diff carries the flag as a new key on that file's opts, added to
            `_SAFEFETCH_OPTIONS` and read by its body in the same diff, so a preflight is asked for by the
            request that requires one rather than inferred at the chokepoint.

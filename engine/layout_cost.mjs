@@ -210,8 +210,8 @@ const styled = (n) => '<!DOCTYPE html><html><head><title>t</title>' +
    answers for a document nothing embeds.
    THE COMMENT THIS REPLACES IS REWRITTEN RATHER THAN DELETED, because its reasoning is what the next reader
    re-derives and the conclusion it drew from that reasoning is the thing that was wrong. It said the eleven
-   were "engine/one_document.mjs's `topLevelFacts`, copied for the reason that file states about copying them
-   from engine/trusted.mjs: importing would mean loading a zone that fetches in order to count calls" — a
+   were "engine/one_document.mjs's `topLevelFacts`, copied for the reason that file stated about copying them
+   from the zone: importing would mean loading a zone that fetches in order to count calls" — a
    retired argument inherited at one remove, and the clearest evidence that the copy propagates: `one_document`
    copied `trusted`, this copied `one_document`, and each carried the previous one's justification forward
    without re-deriving it. What it establishes is that the facts must not come from THE ZONE; it establishes

@@ -786,7 +786,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
     /* Named residual. Not covered: the method's class reaches no host — the pending line carries no class word
        for it, and the content read is skipped for a line with no header list and no body, so it cannot ride
        there. Next diff: a method-class word on the pending line (engine_pending_split), read by
-       extension/bridge.js and engine/trusted.mjs into safe-fetch.js's `bytes` row beside the address. How its
+       the native host's zone (host/src/pay.rs) into the egress policy's `bytes` signal beside the address. How its
        absence shows: a fetch() whose method is an unknown's example is sent with `bytes` graded `concrete`. */
     pending_set_int(e, PEND_METHOD_CLASS, (int)req->method_class);
     pending_set(e, PEND_DESTINATION, JS_NewString(ctx, req->destination));
@@ -5618,8 +5618,8 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
        is answered once), so learning happens here rather than per waiter. What the body says about addresses
        the page will fetch (solver/reply_decode.h) is a fact about the server, not a flow's world, so it takes
        no COW capture, like the endpoint surface. An API's own rejection (`google.rpc.Status`) is read in the
-       trusted zone by extension/lib/req2proto.js: it answers a deliberately malformed request, which this
-       engine, whose only network edge is a GET through safeFetch, cannot make.
+       trusted zone: it answers a deliberately malformed request, which this engine, whose only network edge is
+       a request the zone judges, cannot make.
        It is told the reply's grade, which everything learned carries. A missing grade crashes rather than
        being filled in: the fold runs once per fill and `n` counts the fills, so `n` with no grade is a record
        written without passing the fold, and the stand-in would be `observed`, the strongest grade. */
@@ -5775,7 +5775,7 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
     /* The reason is required and non-empty: it is the only account of a request nobody made, whose flow will
        not drain this session, and it decides what happens next (`blocked-signal` names the signal and value of
        the person's per-origin egress control that holds it, `blocked-destructive` a refusal nothing reopens);
-       only the zone that applied the rule knows which. Nothing here matches on the string (trusted.mjs asks the
+       only the zone that applied the rule knows which. Nothing here matches on the string (the zone asks the
        policy for the grade, never a `statusText`). */
     DCHECK(reason != NULL && *reason != '\0',
            "a request was refused with no reason — the refusing party states which rule holds the frontier");
@@ -8311,8 +8311,7 @@ static int      g_orphan_gen_valid;
    `g_step_unit_runs`), so the identity holds on a host that opens several sessions per instance. A report only.
    Named residual. Not covered: the split is readable only from a DCHECK message when the partition breaks, since
    no census publishes it. Next diff builds: the three rows beside `_orphansDriven`/`_orphansAsked` in
-   solver/result.c's census, landed with extension/bridge.js's forward list and extension/popup.js's reader as one
-   cross-boundary diff. Absence shows as: a document whose ask count exceeds its two named step-unit rows, with
+   solver/result.c's census, with a reader of them in the native host's surface. Absence shows as: a document whose ask count exceeds its two named step-unit rows, with
    no way to say which mechanism produced the residue. */
 static long g_orphan_asks_memo, g_orphan_asks_empty, g_orphan_asks_took;
 /* Which exit each ask took (solver/engine.h says which two repairs this decides between). Returned whole,
@@ -19506,8 +19505,8 @@ int engine_census_emit(ResultCensus *keep)
          * sample without events advancing; emitting `schedEvents` here too would put a duplicate key on the @WFQ line.
          * The splice steps one byte past the composer's opening brace, so the composer's bytes go out verbatim and
          * the payload stays one object. The comma is conditional because a composer may answer an empty object
-         * (result_wfq_json does for an empty frontier), and `,}` would be unparseable, which engine/trusted.mjs
-         * reads as the two grammars having parted.
+         * (result_wfq_json does for an empty frontier), and `,}` would be unparseable, which a reader of the
+         * result document reads as the two grammars having parted.
          *
          * @FORKAT is not spliced: its payload is a table whose keys are partitioned by their first byte
          * (solver/decide.c writes a constraint key on concolic_ident_compose's decimal length prefix, a mechanism
@@ -19525,7 +19524,7 @@ int engine_census_emit(ResultCensus *keep)
                "its opening brace, so a body that does not open on `{` goes out with its first character eaten "
                "and a body one byte long has no closing brace to splice in front of. Either way the line "
                "parses into rows nobody wrote, which is worse than an absent census: build.mjs and "
-               "engine/trusted.mjs each read an unparseable payload as the two grammars having parted. A "
+               "every reader of the result document reads an unparseable payload as the two grammars having parted. A "
                "conjunction over four bodies for the reason the CHECK above it is one — they are composed on "
                "the two lines above this comment and emitted on the four below it, so which composer to open "
                "is named by which of those four objects is malformed and a reader is standing in the block "
@@ -19590,10 +19589,10 @@ static void run_scheduler(JSContext *ctx, const char *recipes) {
            cross-flow coupling that grows as exploration succeeds (every fork adds a member that must block, and a
            fork re-issues its parent's unanswered synchronous request under a fresh id, engine_sibling_assemble); a
            frontier forking on unknowns would never stall and never be paid, a livelock that hurts most the leading
-           flow, the one that can reach a lazily-loaded chunk. Every host pays on this schedule: the extension's
-           bridge pulls qjs_pending and qjs_host_requests after every non-DONE return, and test_forced.c's `--abi`
+           flow, the one that can reach a lazily-loaded chunk. Every host pays on this schedule: the
+           native host pulls qjs_pending and qjs_host_requests after every non-DONE return, and test_forced.c's `--abi`
            arm asks with a `poll` verb answered in the same turn with whatever is ready (the channel is half-duplex
-           at both ends: engine/trusted.mjs writes to an instance only in answer to a line asking to read). Paying
+           at both ends: its driver writes to an instance only in answer to a line asking to read). Paying
            between slices is sound because pending_ready asks the entry's kind (solver/pending.h) and
            flow_deliver_one_reply leaves a synchronous answer where its machine will take it: at a quantum boundary
            the asking machine need not run next. */

@@ -93,7 +93,7 @@ void pend_recs_free(JSContext *ctx, PendRecs *l);
    DFAIL. The bytes were never the page's to run at that moment, and the graph reaches the same chunks by its
    own route: the document's `<script type=module>` imports them, and the import takes the module map entry the
    preload's fetch fills, compiling the source text as a module. The image half had nothing loud standing under it at all — CORB is asked
-   of SCRIPT-LIKE destinations only (extension/lib/safe-fetch.js), so `image` is not a class it judges, and a
+   of SCRIPT-LIKE destinations only, so `image` is not a class it judges, and a
    JavaScript-typed reply to an `<img>` request reached that same compile.
    SAME REGISTER, SAME DEDUP, SAME STALL ACCOUNTING; only the delivery differs, which is what the kind is for.
    AND A FAILURE IS DELIVERED RATHER THAN DIVERTED, which is the one way this kind is not a program kind: a
@@ -271,7 +271,7 @@ int pending_driven_compose(int kind, int path_driven);
  * SHARE, for `value`'s reason exactly: the refusal is a fact about the REQUEST — the address, its method, its
  * provenance and this session's per-origin policy — so it is true of every arm parked on it, including arms
  * forked before the refusal arrived. It is written ONCE, by engine_decline, and the host that writes it is the
- * only party that knows the rule that fired (extension/lib/safe-fetch.js grades its own refusal).
+ * only party that knows the rule that fired (host/zone/src/egress_policy.rs grades its own refusal).
  * ITS REASON IS THE ZONE'S OWN WORDS AND IS THE ONLY ACCOUNT ANYBODY GETS of a request nobody made, which is
  * why it is the field's VALUE rather than a boolean beside a reason kept elsewhere: JS_NULL is "this zone has
  * refused nothing", and a string is the refusal with the sentence that explains it. */
@@ -307,7 +307,7 @@ int pending_driven_compose(int kind, int path_driven);
  * declares — "A request has an associated credentials mode, which is `omit`, `same-origin`, or `include`."
  * It rides the record for `destination`'s reason word for word: a park cannot derive it, only the algorithm
  * that CREATED the request knows it, and the party that DECIDES from it is the trusted zone at the other end
- * of the pending line. The engine states; extension/lib/safe-fetch.js decides, and there is no `if` about
+ * of the pending line. The engine states; host/zone/src/egress_policy.rs decides, and there is no `if` about
  * this value anywhere in this engine.
  * IT IS THE §2.2.5 TOKEN AND NOT A BOOLEAN, and that is the whole of why it is worth a field. `same-origin`
  * is a CONDITIONAL answer whose condition — is this address same-origin with the page's principal — is the

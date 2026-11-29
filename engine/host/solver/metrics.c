@@ -160,7 +160,7 @@ static void cold_members(JsonBuf *b)
 #undef IDENTITY_LE
 
 /* `census` is the census object a family's rows are composed into, NULL for the result document's own top
-   level, where extension/bridge.js asserts every schema row present and numeric. */
+   level, where the result document's schema requires every row present and numeric. */
 static const struct {
     const char *name;
     void (*members)(JsonBuf *b);

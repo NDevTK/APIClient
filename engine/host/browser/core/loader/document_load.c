@@ -473,7 +473,7 @@ lxb_status_t document_load(lxb_html_document_t *document, DomParseRootKind root_
        this one.
        MEASURED, AND WHAT IT COSTS IS THE LEVEL-1 SCHEDULER RATHER THAN ONE DOCUMENT. `qjs_join` is host time
        by construction and hit this on 2 of 13 navigations of one real site. One hit is not one lost parse:
-       extension/bridge.js latches `_hostDead` on the abort and never clears it, so every LATER document is
+       a host that latches its instance dead on the abort never clears it, so every LATER document is
        answered by a refused kick — 12 of 15 rows in one measured batch were about a loop that was already
        dead. This is the same defect solver/engine.c records at engine_enqueue_job, one register and one file
        over, and the same shape: a SECOND spelling of host time disagreeing with the settled one, so continuous

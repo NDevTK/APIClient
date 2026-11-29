@@ -181,7 +181,7 @@ const char *concolic_src_c(JSValueConst v);           /* INJECTION IDENTITY: whi
  * navigation that reproduces it". `.slice` is a field read of the concolic, so concolic_exotic_get minted
  * `{location.hash}.slice`, the call minted `{location.hash}.slice()`, and the source registry — an exact
  * strcmp over the declared rows — matched neither. The consumer was right to read absence as a statement
- * (extension/lib/popup-security.js `_deliverySentence` does exactly what a consumer owes a producer); the
+ * (that is what a consumer owes a producer); the
  * producer had lost the fact.
  * IT ALSO DECIDED WHAT THE SEARCH DELIVERS, which is the half that is not a reporting bug: concolic_deliver
  * looks the encode set up too, so a breakout injected at a DERIVED identity was handed to the page RAW —

@@ -1,4 +1,4 @@
-/* The production ABI entry: the `qjs_*` exports `extension/bridge.js` drives, and nothing else. It holds no
+/* The production ABI entry: the `qjs_*` exports the native host drives (host/engine/src/abi.rs), and nothing else. It holds no
  * semantics: it is written against JS_SetTimeTravelHooks, JS_FlowNew/Resume and engine_sched_begin/step;
  * identity is browser/core/loader's Lexbor <script> scan, and the frontier is solver/engine.c's WFQ dispatch loop.
  *
@@ -510,9 +510,9 @@ static SerializedPolicyContainer qjs_inherited_container(const char *csp, const 
  * merged by core/dom/document.c), and the list is read once, here, then freed.
  *
  * `html_len` is the document's length, an argument because a document may contain a 0x00 (§13.2.3.5 defines its
- * handling); `Init`'s wire parameter is mojom's `array<uint8>`. `unsigned` because every length crosses this ABI
- * at that width (`qjs_provide`'s `body_len`) and the wire declares an i32. renderer.html writes a guard NUL after
- * the document; it is asserted, not used as the length, so a placement or length disagreement crashes here rather
+ * handling), placed by the host as a byte sequence. `unsigned` because every length crosses this ABI
+ * at that width (`qjs_provide`'s `body_len`) and the wire declares an i32. the host writes a guard NUL after
+ * the document (host/engine/src/abi.rs's `place`); it is asserted, not used as the length, so a placement or length disagreement crashes here rather
  * than inside lexbor. */
 /* `inherited_csp`, `inherited_csp_report_only` and `inherited_csp_self_origin` are the creator's CSP list (its
  * enforce policies, its report policies and its self-origin), beside `headers` because
@@ -582,7 +582,7 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
           "origin-keyed cluster joins through the join entry rather than re-rooting it");
     CHECK(html != NULL, "the host started this engine with no document at all — a Document is a tree over the "
                         "bytes the trusted zone captured, and there is no tree to build from nothing");
-    /* The length and the guard are one fact both sides state: renderer.html writes a NUL after the sequence, and
+    /* The length and the guard are one fact both sides state: the host writes a NUL after the sequence, and
        this reads that byte and nothing else past `html_len`. */
     DCHECK(html[html_len] == '\0',
            "a document's bytes carry no guard byte at their stated length — the ABI placement writes one past "
@@ -820,7 +820,7 @@ static void qjs_init_install(QjsPendingDocument *p)
             mime_type_free(&p->computed);
         }
         /* §7.4.1.2's request referrer policy of the root's entry: the trusted zone's load of this document
-           states none (bridge.js's DOCUMENT_REQUEST_UNSTATED), which is §7.4.2.2's default, the empty string. */
+           states none, which is §7.4.2.2's default, the empty string. */
         session_history_set_active_entry_request_referrer_policy(g_ctx, "");
         JS_FreeValue(g_ctx, root_proxy);
     }
@@ -1092,7 +1092,7 @@ QJS_EXPORT int qjs_load(void)
  * Document changes. Both reach §7.5.10 "Destroying documents" through §7.5.9 "Unloading documents"' "if
  * oldDocument's salvageable state is false, then destroy oldDocument", so one machine serves both
  * (core/frame/document_lifecycle.h). The order is `qjs_join` then this, as §7.4.6.1 unloads `displayedDocument`
- * given `targetEntry's document`; the zone checks the order over the table it holds (bridge.js).
+ * given `targetEntry's document`; the zone checks the order over the table it holds.
  * Nothing is freed here: the replaced realm is released by the collector through quickjs's realm-teardown hook
  * once nothing holds it (a parked flow holds it by counted reference, core/frame/navigable.c), and its tree is
  * this host's until `qjs_teardown`. The incoming document's name does not cross: §7.5.9 step 6 queues on the
@@ -2023,8 +2023,8 @@ QJS_EXPORT void qjs_provide_body(const char *token, const char *state, const cha
                "body record only after the head that opened it, and never after its last", token);
 }
 
-/* The zone refusing to ask, which is an answer, not a reply (solver/engine.h's engine_decline; safe-fetch.js
-   grades the axis). The pairing assert is engine_decline's, as qjs_provide's is engine_provide's. */
+/* The zone refusing to ask, which is an answer, not a reply (solver/engine.h's engine_decline; the zone's egress
+   policy grades the axis). The pairing assert is engine_decline's, as qjs_provide's is engine_provide's. */
 QJS_EXPORT void qjs_decline(const char *line, const char *reason)
 {
     DCHECK(g_begun, "a request was refused to an engine that never ran");

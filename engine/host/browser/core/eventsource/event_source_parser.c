@@ -339,7 +339,7 @@ void event_source_parser_interpret(const char *bytes, size_t n,
  * `stream` true — because a character split across two chunks decodes to two U+FFFDs otherwise.
  *
  * AND THE TRUSTED HALF OF THAT DELIVERY IS BUILT, WHICH THIS CLAUSE SAID IT WAS NOT. The words that stood here
- * were `extension/lib/safe-fetch.js reads a body with one await resp.arrayBuffer() and has no chunk seam`, and
+ * were `host/zone/src/egress_policy.rs reads a body with one await resp.arrayBuffer() and has no chunk seam`, and
  * that is the one failure mode a next-diff clause has: it is a claim about a tree that moves, read once, by
  * somebody who has already decided to do the work — so a wrong one is not caught, it is executed. RE-DERIVED
  * rather than repeated: `_readBody` takes the response through `resp.body.getReader()` and RELEASES each chunk
@@ -348,8 +348,7 @@ void event_source_parser_interpret(const char *bytes, size_t n,
  * streamable side of that boundary and does not have to argue for it: HTML §9.2.2's step 8 creates its request
  * "given urlRecord, the empty string, and corsAttributeState", and the empty destination is not one
  * `_isScriptLike` enumerates, so `_bodyGated` is false and the entry's `blocked-stream-body-gated:` refusal
- * cannot reach it. Its callers are the two zones' streamed `fetch()` sends (engine/trusted.mjs's workFetch and
- * extension/bridge.js's engineIssue).
+ * cannot reach it. Its callers are the zone's streamed `fetch()` sends.
  *
  * WHAT THE ENGINE NOW TAKES, AND WHAT THIS COMPONENT STILL DOES NOT. A streamed reply's head and its later
  * reads reach the engine for a `fetch()` park: `qjs_provide` with a `stream` token resolves the fetch at the
@@ -371,9 +370,8 @@ void event_source_parser_interpret(const char *bytes, size_t n,
  * It read: the flow `stays parked on a reply that never completes — the flow is outranked and paged, which is
  * correct scheduling and is indistinguishable, from outside, from a server that said nothing`. Every word of
  * that describes what the WFQ would do to a flow the frontier could still rank, and nothing ranks this one.
- * A never-ending body is awaited INSIDE the trusted zone's service round: `extension/bridge.js`'s
- * `engineServiceFetch` walks the pending list SEQUENTIALLY and awaits `eng.fetched` per line, `safeFetch`
- * awaits `_readBody`, and that loop breaks only on `step.done`. The round therefore never resolves, and
+ * A never-ending body is awaited INSIDE the trusted zone's service round: a zone that
+ * walks the pending list SEQUENTIALLY and awaits each line's body to its end never returns from that loop. The round therefore never resolves, and
  * `hostSchedule`'s dispatch arm sets `state = "fetching"` and restores `"hot"` only in that round's `.then` —
  * so the instance leaves the rankable set FOR THE REST OF THE SESSION. Nothing is outranked, nothing is paged,
  * and no flow of that document is reached again. Where it is the only live engine the arm above it filters an
@@ -394,9 +392,8 @@ void event_source_parser_interpret(const char *bytes, size_t n,
  * AND THAT ROUND NO LONGER AWAITS THE BODY, WHICH RETIRES THE HALF OF THIS RECORD THAT IS ABOUT THE TRUSTED
  * ZONE'S DOOR AND NOT THE HALF ABOUT THIS ENGINE — the retired reasoning is kept above verbatim because it is
  * what a lane re-derives from the scheduler's own promises, and every clause of it was true when written.
- * `extension/bridge.js` ISSUES every park through an in-flight table (`engineIssue`) and DELIVERS it on a later
- * round, which is `wpt_runner.c`'s `g_inflight` shape and `engine/trusted.mjs`'s `answered` map reached a third
- * time: the three doors inside a service round — the pending seam, `xhr.send` and `document.fetch` — return at
+ * The trusted zone ISSUES every park through an in-flight table (host/src/fetch.rs's zone fetches) and
+ * DELIVERS it on a later round, which is `wpt_runner.c`'s `g_inflight` shape: the three doors inside a service round — the pending seam, `xhr.send` and `document.fetch` — return at
  * once, so an instance stays rankable while a server holds a reply open and its other flows keep being stepped.
  * WHAT IS STILL AWAITED IS ONE LEVEL UP AND IS NAMED AT ITS OWN SITE RATHER THAN HERE: `hostSchedule`'s own
  * `ops.admit()` awaits a SEED's `navigationLoad`, so a seeded address that holds its body open freezes the

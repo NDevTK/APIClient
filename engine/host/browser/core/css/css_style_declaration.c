@@ -5471,7 +5471,7 @@ static bool cssom_supported_css_property(uintptr_t id, const lxb_css_entry_data_
  *   every use of a lexbor property id in `engine/host` is in THIS FILE (`git grep -n
  *     "lxb_css_property_id\|LXB_CSS_PROPERTY__LAST_ENTRY\|property_by_id" -- engine/host`);
  *   no persisted or serialized record names one (`git grep -ni "property_id\|propId\|cssPropId" --
- *     engine/host/solver extension/lib` is EMPTY);
+ *     engine/host/solver` is EMPTY);
  *   and the only place an id reaches a JS object is as an accessor's `magic`, installed by
  *     `cssom_install_proto`, which is a `realm_declare_intrinsic` — so it is rebuilt from these tables at
  *     every realm creation and no two realms can disagree about it.

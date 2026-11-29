@@ -751,7 +751,7 @@ async function main() {
  *     directions, which is what `abiCheck` in engine/build.mjs enforces. None of that is evidence that a
  *     single artifact has been produced: a compile is a statement about the text and the claim is about a run.
  *   THE ACT THAT RETIRES IT, AND WHO MAY PERFORM IT: `node engine/build.mjs`, by whoever owns builds, then
- *     `node testing/render_engine.mjs collect <out.json> --glue extension/lib/qjs/qjs.mjs --doc <f.html>`.
+ *     `node testing/render_engine.mjs collect <out.json> --glue engine/host/out/abi/qjs.mjs --doc <f.html>`.
  *     A lane may not build, so this is a REQUEST and not work waiting to be done — and it is worth saying
  *     which, because a residual blocked on an install reads exactly like one blocked on unfinished code and
  *     the two take opposite action.

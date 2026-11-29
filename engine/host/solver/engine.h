@@ -524,10 +524,10 @@ void engine_rest_disarm(void);
    below either, read at each check; with none the census says `ramLimitSource`
    `{"none":1}` and only the refusal edge sells. The margin below the wall is room for the allocations that do not ask the edge, and for
    those made where the safepoint is closed. ENGINE_RAM_SHARE_DEFAULT is the share until a host states one, 1 to
-   1000; a person states it to the native host as engine/trusted.mjs's `--ram-share <permille>`.
-   Named residual. Not covered: the extension's instances have no setting. Next diff builds: a qjs_set_ram_share
-   export the offscreen zone calls from its stored settings. Absence shows as: every extension census reading
-   `ramShare` 850. */
+   1000; a person states it to test_forced.c's native program as `--ram-share <permille>`.
+   Named residual. Not covered: the shipped host's instances have no setting. Next diff builds: a qjs_set_ram_share
+   export the native host calls from its stored settings. Absence shows as: every census of an apiclient-host run
+   reading `ramShare` 850. */
 /* A placeholder no real site chose: on https://excalidraw.com in Chrome 155 the limit held steady (heap plus room)
    while the footprint pressure's own sales added overran the margin it leaves, so no share is yet measured. */
 #define ENGINE_RAM_SHARE_DEFAULT 850
@@ -969,7 +969,7 @@ uint32_t engine_host_request_unaddressed_async(JSContext *ctx, const char *op, J
  * document, which only a park record carries, and no element is in scope where code runs. With no running flow
  * the answer is `derived`, which under-claims (costing a per-origin authorisation) rather than over-claims
  * into the observed pool; a caller for which a flow-less act is a broken invariant asserts it (route_seed.c
- * does). The engine states; `extension/lib/safe-fetch.js` and its callers decide.
+ * does). The engine states; `host/zone/src/egress_policy.rs` and its callers decide.
  *   Named residual: not covered is a child navigable whose `<iframe src>` came from parsing bytes the zone
  * fetched, which should be `observed` and is answered `derived`; the next diff threads the parser-inserted bit
  * as a parameter from core/html/html_iframe.c's `iframe_post_connection_steps` through `iframe_create_navigable`,
@@ -1012,7 +1012,7 @@ const char *engine_pinned_token(int pinned);
  * (solver/flow.h's `flow_path_driven`, inherited by every fork) — and `undriven` that the page's own code ran.
  * A third field beside provenance and the witness mark, independent of both: a drive that forced no arm
  * computes its values from real inputs, so its provenance stays `derived` and its values stay offerable as
- * examples, while extension/lib/safe-fetch.js's `actor` row reads this field alone and refuses it as this
+ * examples, while host/zone/src/egress_policy.rs's `actor` row reads this field alone and refuses it as this
  * tool's act. A deduped set states `undriven` if any member's flow was not driven, since then the page makes
  * the request. */
 #define PENDING_DRIVEN_YES "driven"
@@ -1053,7 +1053,7 @@ char *engine_record_head(const char *op, const char *doc, const struct Flow *f);
    there: the join refuses to write a value §2.2.5 does not define, the split refuses to believe one, and the
    join's fold states a deduped set's strictest destination, because one reply satisfies every park in it. The
    fold decides what the line says, never what is fetched; the CORB decision is the trusted zone's, which asks
-   the same predicate in `extension/lib/safe-fetch.js` over the bytes it read. */
+   the same predicate in `host/zone/src/egress_policy.rs` over the bytes it read. */
 
 /* What the host still owes the frontier's network parks: one `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>
  * PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>
@@ -1118,7 +1118,7 @@ JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *bod
  * arrives through engine_provide as Fetch §5.6 "Fetch methods"' network error. This is for a refusal only this
  * tool makes, where a network error would be an observation that does not exist and would spend the page's
  * failure path before the person could widen the origin. The zone grades its own refusal
- * (extension/lib/safe-fetch.js).
+ *.
  *   The refusal makes the flow fork: one arm keeps waiting with no invented reply, one takes the network error
  * with its path marked forced, and for a `fetch()` one takes a reply no server sent, with an unknown body, also
  * forced (core/fetch/fetch.h's fetch_reply_unknown). flow_decline_fork builds the arms at a scheduler step, because an arm

@@ -1,14 +1,9 @@
 {
   "name": "APIClient",
   "version": "1.0.0",
-  "description": "A Chrome Extension for reverse-engineering and security testing APIs across any website. It passively discovers, maps, and learns the structure, protocols, and authentication of APIs as you browse.",
-  "main": "background.js",
-  "directories": {
-    "lib": "lib"
-  },
+  "description": "A spec-compliant concolic web browser: a native host running pages' unmodified bundles on the engine under forced multi-path execution, producing their API surface and security findings proven by firing.",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "harness": "node testing/harness.js"
+    "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
     "type": "git",

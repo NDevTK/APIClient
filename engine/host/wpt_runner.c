@@ -380,7 +380,7 @@ static void wpt_send_all(int fd, const char *p, size_t n)
 }
 
 /* What this host computed the resource to be (core/fetch/fetch.h). This runner is the corpus's network side, holding
-   the socket and the bytes, so it is the zone entitled to answer, as `extension/lib/safe-fetch.js` is in the
+   the socket and the bytes, so it is the zone entitled to answer, as `host/zone/src/egress_policy.rs` is in the
    extension. The answer is §4.2's essence of the `Content-Type` wptserve sent; a response that named none answers
    the empty string, §5.1's "the supplied MIME type is undefined". Malloc'd; the caller frees. */
 static char *wpt_computed_type(const HeaderList *rh)
@@ -1366,7 +1366,7 @@ static int wpt_issue_pending(void)
         /* Split by the engine's own splitter, so the grammar has one reader. This runner issues every park
            whatever it says about itself, because it serves the checked-out corpus off wptserve's loopback socket:
            there is no third party to spend anything at and no session to spend. Who asked and what the request is
-           evidence of are consumed by the zone that talks to the real web (engine/trusted.mjs); what is owed here
+           evidence of are consumed by the zone that talks to the real web; what is owed here
            is the vocabulary assert, since a runner reading a field it never checked would see the producer drift
            first. */
         engine_pending_split(p, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
@@ -3444,7 +3444,7 @@ int main(int argc, char **argv)
                document at rest is the other legitimate state: it created a navigable another instance hosts
                (engine.h's engine_set_referenced), so its last timeline waits to be asked something by a peer. With
                nothing in flight it waits on the children still in their boot round, the only channels that can
-               write to it unasked, and once every child has rested nothing can arrive (trusted.mjs's all-stalled
+               write to it unasked, and once every child has rested nothing can arrive (an all-stalled
                end) and it pages. Otherwise the scheduler says it is owed something and this host says it owes
                nothing, so the parked flows wait for a reply nobody will send; in release the run pages and ends. */
             int booting = wpt_children_booting();

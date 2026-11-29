@@ -108,8 +108,8 @@ CspReporter csp_reporter_none(void)
    one fixture, the two runs separated by `sec-fetch-dest`. A no-policy control on the same host produced no
    beacon from either.
    THIS TREE ALREADY HELD THE CORRECT SPELLING ONE ZONE OVER, WHICH IS THE CHEAPEST CHECK OF ALL: the
-   trusted zone strips a page address the same way in `extension/offscreen-brain.js`, as `base.hash = ""`,
-   under a comment reading "empty string ⇒ fragment null ⇒ no trailing `#` in href" — and it is right,
+   trusted zone strips a page address the same way, setting the fragment to null so href has no trailing `#`,
+   and it is right,
    because URL §6.1 "URL class" gives that setter a first step of "If the given value is the empty string,
    then set this's URL's fragment to null and return". The JS half asked the URL API and got null; the C
    half wrote the field directly and got the empty string. One project, one question, two answers.

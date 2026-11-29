@@ -103,21 +103,12 @@ void bundle_id_script(BundleId *b, bool has_src, const lxb_char_t *src, size_t s
         if (!script_type_executes(ty)) return;   /* data block: not part of JS identity */
         /* AN INLINE SCRIPT CONTRIBUTES ITS POSITION AND NEVER ITS BYTES, WHICH IS THE WHOLE OF WHAT THIS ID IS
            FOR AND IS THE OPPOSITE OF WHAT IT USED TO DO.
-           WHAT THIS ID IS: half the CROSS-SESSION FRONTIER KEY and nothing else. extension/bridge.js says so in
-           those words ("it is half the frontier key") and COMPOSES it at `const fkey = msg.sourceUrl + "|" +
-           _bid` — the key is `address|bundle`, which that file also states in prose.
-           THIS RECORD FIRST GAVE THE KEY AS `origin + "|" + bundleId`, LIFTED FROM A COMMENT IN
-           extension/render-process-host.js THAT IS STALE, and it is corrected here rather than quietly fixed
-           because the mis-citation reached a PUBLISHED commit message (a072775) before anybody read the
-           composer. The stale half is also the one a reader re-derives: the group id is `"cold:" + key`, so
-           `origin` is what you supply for the first half when you have not opened the composer. Nothing about
-           the defect or the fix moves — the bundle id is half the key under either spelling, and it was the
-           half that was unstable — and the correction is recorded at the stale site too.
+           What this id is: half the cross-session frontier key and nothing else. The frontier key is
+           `address|bundle`.
            AND THE FIX DOES NOT ON ITS OWN MAKE A SECOND VISIT RESUME, WHICH THAT COMMIT MESSAGE LEFT A READER
            TO ASSUME. The same three-visit drive reads `park 0` and `resumed 0` on every visit, and parking is
            requested ONLY from the RAM-pressure eviction path and a dev-only `?__forcepark=1` hook — never at
-           teardown, where extension/bridge.js's `engineFinalize` says in its own words that "the flows that
-           were parked on them went with the instance". A lone document is never evicted, so nothing is written
+           teardown, where the flows parked on an instance go with it. A lone document is never evicted, so nothing is written
            under the key at all. So the drive's three `unvisited` readings have TWO sufficient causes, this diff
            closes ONE of them, and the bundle ids differing is the evidence for that one INDEPENDENT of the
            other: it is a property of the document, not of whether anything parked. The second cause is a
@@ -133,7 +124,7 @@ void bundle_id_script(BundleId *b, bool has_src, const lxb_char_t *src, size_t s
            whose body is a CDATA section. That reasoning answers a question this engine does not ask, and
            answering it broke the one it does.
            MEASURED on gitlab.com/explore at bed765f, and it is not an edge case: THREE visits in ONE browser
-           with IndexedDB PRESERVED (`testing/harness.js restart-keep`) read `cold.lookup` = `unvisited` every
+           with IndexedDB PRESERVED read `cold.lookup` = `unvisited` every
            time, with a DIFFERENT bundle id on each — so §ONE-global-continuous-cross-session-frontier, the
            product's headline design claim, could never hit. Two fetches of that URL minutes apart have all 31
            `<script src>` attributes BYTE-IDENTICAL (the positive control: a real bundler content-hashes its
@@ -144,9 +135,7 @@ void bundle_id_script(BundleId *b, bool has_src, const lxb_char_t *src, size_t s
            SO THE POSITION AND NOT THE TEXT. `i` is the element's index in the document's own collected script
            list, so what an inline script contributes is WHERE IT SITS AMONG THE OTHERS — which is stable across
            responses by construction, and which a redeploy that adds, removes or reorders a script changes. The
-           `src` half above is untouched and is the strong half: it is what distinguishes two bundles, and the
-           probe in extension/renderer-host.js that asserts two peers compute DIFFERENT ids hands them two
-           documents differing only in their `src`, so that check is answered by the half this diff keeps.
+           `src` half above is untouched and is the strong half: it is what distinguishes two bundles.
            AND A WRONG KEY IS CHEAP WHERE THE OLD BEHAVIOUR WAS NOT. If an application changes an inline
            script's CODE without touching any chunk URL or the script shape, this id stays put and a stale
            recipe rehydrates — and a recipe is (path, reward) replayed against the CURRENT document, so a

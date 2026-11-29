@@ -106,7 +106,7 @@ function build(sha, artifactsRoot) {
                                CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || '/tmp/apiclient-frozen/census-target' } });
   const snap = join(process.env.FROZEN_SNAPSHOT_ROOT || '/tmp/apiclient-frozen', 'snap-census-' + head.slice(0, 8));
   const files = { 'apiclient-host': 'engine/host/out/apiclient-host', 'apiclient-net-process': 'engine/host/out/apiclient-net-process',
-                  'qjs.wasm': 'extension/lib/qjs/qjs.wasm', 'qjs.mjs.build.json': 'extension/lib/qjs/qjs.mjs.build.json' };
+                  'qjs.wasm': 'engine/host/out/abi/qjs.wasm', 'qjs.mjs.build.json': 'engine/host/out/abi/qjs.mjs.build.json' };
   const missing = Object.values(files).filter((f) => !existsSync(join(snap, f)));
   if (missing.length) die(`the build of ${head} (exit ${r.status}) left no ${missing.join(', ')} in ${snap}`);
   mkdirSync(out, { recursive: true });
