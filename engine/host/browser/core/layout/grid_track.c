@@ -6,7 +6,6 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_display.h"
-#include "core/css/css_style_declaration.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"   /* the style ask placement makes of the items before it reads them */
@@ -20,30 +19,6 @@
 #include "core/layout/used_value.h"
 #include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
-
-/* A grid property this sizing reads as its initial value: `name` must be undeclared on `el`, or declared as
-   exactly `initial` (or the CSS-wide keywords that answer it for a non-inherited property). A declaration
-   lexbor's registry does not parse still reaches the cascade by name (core/css/css_style_declaration.c's
-   `__CUSTOM` route), so a declared value is seen here even though no computed value is derived for it. */
-static void gt_require_initial(lxb_dom_element_t *el, const char *name, const char *initial, const char *build)
-{
-    char *v = cssom_cascaded_value(el, name);
-    char buf[160];
-    bool ok = v == NULL || strcmp(v, initial) == 0 || strcmp(v, "initial") == 0 || strcmp(v, "unset") == 0;
-
-    if (!ok)
-        DFAILF("%s declares `%s: %s`, and css-grid-1 §11 \"Grid Layout Algorithm\" is built here only for the "
-               "property's initial value `%s`. BUILD %s",
-               box_subject(el, buf, sizeof buf), name, v, initial, build);
-    free(v);
-}
-
-/* The container's side of the residual in grid_track.h: the placement property its placement reads as initial. */
-static void gt_require_supported_flow(lxb_dom_element_t *c)
-{
-    gt_require_initial(c, "grid-auto-flow", "row",
-                       "css-grid-1 §8.5 \"Grid Item Placement Algorithm\" for column flow and `dense` packing");
-}
 
 /* The sizing functions of track `t` of an axis whose track list `ex` sizes its first tracks, past which css-grid-1 §7.6's `auto_list` (`grid-auto-columns` or
    `grid-auto-rows`) sizes it: "If multiple track sizes are given, the pattern is repeated as necessary to find
@@ -331,7 +306,6 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
                 css_computed_display_is(container, CSS_KEYWORD_INLINE_GRID),
             "css-grid-1 §11.3 was begun over %s, which generates no grid container box",
             box_subject(container, buf, sizeof buf));
-    gt_require_supported_flow(container);
     g->container = container;
     g->vertical = vertical;
     g->constraint = constraint;
@@ -1374,6 +1348,5 @@ CssPx grid_item_content_size_suggestion_inline(lxb_dom_element_t *container, lxb
            "a content size suggestion was asked for an element that is not a box-tree child of the grid "
            "container named");
     DCHECK(!scroll_container_is(item), "css-grid-1 §6.6 gives a scroll container no content-based minimum");
-    gt_require_supported_flow(container);
     return gt_content_size_suggestion(item);
 }

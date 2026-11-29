@@ -10,13 +10,13 @@
  * question (core/layout/layout_job.h's LAYOUT_Q_GRID_AXIS), keyed by the container, the axis and the
  * constraint: the job's drive runs the steps once and memoizes the tracks, and every reader asks the memo. An
  * `_ask` reader returns "not yet" with the question suspended; the other readers are drives over the ask. */
-/* Named residual. Not covered: a percentage gutter without a definite available grid space, content alignment
- * that moves a track, and every grid property but `display`, the two track lists (core/css/css_grid_track_list.h's
- * residual covers their grammar), `grid-template-areas`, `grid-auto-rows` and `grid-auto-columns`, the gaps and
- * the placement properties (core/layout/grid_placement.h's covers them). Next diff builds: a percentage gutter
- * under an intrinsic size, resolved against zero for the contributions and against the content box for the
- * layout (CSS Gaps 1 §2.3). How its absence would show: a page's grid aborting at grid_track.c's refusal of a
- * percentage gap. */
+/* Named residual. Not covered: a percentage gutter without a definite available grid space, content alignment that
+ * moves a track, and every grid property but `display`, the two track lists (core/css/css_grid_track_list.h's
+ * residual covers their grammar), `grid-template-areas`, `grid-auto-rows` and `grid-auto-columns`, the gaps,
+ * `grid-auto-flow` and the placement properties (core/layout/grid_placement.h's covers them). Next diff builds: a
+ * percentage gutter under an intrinsic size, resolved against zero for the contributions and against the content
+ * box for the layout (CSS Gaps 1 §2.3). How its absence would show: a page's grid aborting at grid_track.c's
+ * refusal of a percentage gap. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_GRID_TRACK_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_GRID_TRACK_H
 
@@ -91,8 +91,7 @@ typedef struct {
 
 /* Begin §11.3 over `container`'s columns (`vertical` false) or rows. `container` must generate a grid
    container box. A row run whose container's
-   height is indefinite is sized under a max-content constraint whatever `constraint` says. Refuses, by
-   name, every grid property it would otherwise read as its initial value. */
+   height is indefinite is sized under a max-content constraint whatever `constraint` says. */
 void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, bool vertical,
                             GridSizingConstraint constraint);
 /* One step: fold the next grid item, or, after the last, size the tracks. False is "not yet": the item's

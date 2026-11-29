@@ -362,39 +362,69 @@ static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *tra
     return definite;
 }
 
-/* The occupied cells, a dense bitmap over `columns` growing by rows. */
+/* §8.5's grid in the flow's own axes. "This algorithm is written with the assumption that grid-auto-flow has row
+   specified. If it is instead set to column, swap all mentions of rows and columns", so the algorithm below
+   reads the major axis as the spec's rows (the axis the cursor creates tracks in) and the minor axis as its
+   columns (the axis whose count "Determine the columns in the implicit grid" fixes). */
+typedef struct {
+    size_t major, minor, major_span, minor_span;
+    bool   major_def, minor_def;
+} GpItem;
+
+/* The occupied cells, a bitmap of `majors` lines of `minors` cells, each dimension growing on demand. A cell
+   past either extent is unoccupied. */
 typedef struct {
     unsigned char *bits;
-    size_t columns, rows;
+    size_t minors, majors;
 } GpOccupancy;
 
-/* Whether the area of `rs` rows by `cs` columns at (`row`, `col`) overlaps an occupied cell. */
-static bool gp_overlaps(const GpOccupancy *o, size_t row, size_t col, size_t rs, size_t cs)
+/* Whether the area of `ms` major by `ns` minor tracks at (`major`, `minor`) overlaps an occupied cell. */
+static bool gp_overlaps(const GpOccupancy *o, size_t major, size_t minor, size_t ms, size_t ns)
 {
     size_t r, c;
 
-    for (r = row; r < row + rs && r < o->rows; r++)
-        for (c = col; c < col + cs; c++)
-            if (o->bits[r * o->columns + c]) return true;
+    for (r = major; r < major + ms && r < o->majors; r++)
+        for (c = minor; c < minor + ns && c < o->minors; c++)
+            if (o->bits[r * o->minors + c]) return true;
     return false;
 }
 
-static void gp_occupy(GpOccupancy *o, size_t row, size_t col, size_t rs, size_t cs)
+static void gp_occupy(GpOccupancy *o, size_t major, size_t minor, size_t ms, size_t ns)
 {
     size_t r, c;
 
-    DCHECK(col + cs <= o->columns, "a grid area was occupied past the implicit grid's columns");
-    if (row + rs > o->rows) {
-        size_t rows = row + rs > 2 * o->rows ? row + rs : 2 * o->rows;
-        unsigned char *grown = lexbor_realloc(o->bits, rows * o->columns);
+    if (minor + ns > o->minors) {
+        size_t minors = minor + ns > 2 * o->minors ? minor + ns : 2 * o->minors;
+        unsigned char *grown = lexbor_calloc(o->majors ? o->majors * minors : 1, 1);
 
         CHECK(grown != NULL, "css-grid-1 §8.5: out of memory marking occupied grid cells");
-        memset(grown + o->rows * o->columns, 0, (rows - o->rows) * o->columns);
+        for (r = 0; r < o->majors; r++) memcpy(grown + r * minors, o->bits + r * o->minors, o->minors);
+        free(o->bits);
         o->bits = grown;
-        o->rows = rows;
+        o->minors = minors;
     }
-    for (r = row; r < row + rs; r++)
-        for (c = col; c < col + cs; c++) o->bits[r * o->columns + c] = 1;
+    if (major + ms > o->majors) {
+        size_t majors = major + ms > 2 * o->majors ? major + ms : 2 * o->majors;
+        unsigned char *grown = lexbor_realloc(o->bits, majors * o->minors);
+
+        CHECK(grown != NULL, "css-grid-1 §8.5: out of memory marking occupied grid cells");
+        memset(grown + o->majors * o->minors, 0, (majors - o->majors) * o->minors);
+        o->bits = grown;
+        o->majors = majors;
+    }
+    for (r = major; r < major + ms; r++)
+        for (c = minor; c < minor + ns; c++) o->bits[r * o->minors + c] = 1;
+}
+
+/* The earliest minor line from `from` at which `it`'s area, at its definite major position, overlaps no occupied
+   cell. The search is not bounded by the implicit grid's minor tracks: §8.5's "Determine the columns in the
+   implicit grid" runs after this step and counts "items positioned in the previous step". */
+static size_t gp_first_free_minor(const GpOccupancy *o, const GpItem *it, size_t from)
+{
+    size_t c;
+
+    for (c = from; gp_overlaps(o, it->major, c, it->major_span, it->minor_span); c++) {}
+    return c;
 }
 
 void grid_placement_free(GridPlacement *p)
@@ -420,16 +450,17 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, GridPlacem
 {
     BoxTreeChild c;
     CssGridTemplateAreas areas;
+    CssGridAutoFlow flow;
     GpAxis row_axis, col_axis;
     GridExplicitTracks row_tracks, col_tracks;
-    size_t n = 0, cap = 0, i, explicit_columns, explicit_rows, columns, rows;
-    size_t cursor_row = 0, cursor_col = 0;
+    size_t n = 0, cap = 0, i, explicit_columns, explicit_rows, minors, majors;
+    size_t cursor_major = 0, cursor_minor = 0, *lock_cursor = NULL, lock_cursors = 0;
     lxb_dom_element_t **items = NULL;
-    bool *row_def, *col_def;
-    size_t *row_at, *col_at, *rs, *cs, *row_cursor = NULL, row_cursors = 0;
+    GpItem *it;
     GpOccupancy o = { NULL, 0, 0 };
 
     DCHECK(out != NULL, "a grid was placed with nowhere to put it");
+    flow = css_computed_grid_auto_flow(container);
     (void)css_computed_grid_template_areas(container, &areas);
     explicit_columns = gp_explicit_tracks(container, &areas, false, intrinsic, &col_tracks);
     explicit_rows = gp_explicit_tracks(container, &areas, true, intrinsic, &row_tracks);
@@ -440,116 +471,119 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, GridPlacem
     col_axis.rows = false;
     row_axis.explicit_tracks = explicit_rows;
     col_axis.explicit_tracks = explicit_columns;
-    columns = explicit_columns ? explicit_columns : 1;
-    rows = explicit_rows;
     for (c = box_tree_first_child(container); box_tree_child_exists(c); c = box_tree_next_sibling(container, c)) {
-        lxb_dom_element_t *it = grid_item_of(container, c);
+        lxb_dom_element_t *e = grid_item_of(container, c);
 
-        if (it == NULL) continue;
+        if (e == NULL) continue;
         if (n == cap) {
             lxb_dom_element_t **grown = lexbor_realloc(items, (cap = cap ? 2 * cap : 8) * sizeof *grown);
 
             CHECK(grown != NULL, "css-grid-1 §8.5: out of memory listing grid items");
             items = grown;
         }
-        items[n++] = it;
+        items[n++] = e;
     }
     out->cells = lexbor_calloc(n ? n : 1, sizeof *out->cells);
-    row_def = lexbor_calloc(n ? n : 1, sizeof *row_def);
-    col_def = lexbor_calloc(n ? n : 1, sizeof *col_def);
-    row_at = lexbor_calloc(n ? n : 1, sizeof *row_at);
-    col_at = lexbor_calloc(n ? n : 1, sizeof *col_at);
-    rs = lexbor_calloc(n ? n : 1, sizeof *rs);
-    cs = lexbor_calloc(n ? n : 1, sizeof *cs);
-    CHECK(out->cells && row_def && col_def && row_at && col_at && rs && cs,
-          "css-grid-1 §8.5: out of memory placing grid items");
+    it = lexbor_calloc(n ? n : 1, sizeof *it);
+    CHECK(out->cells && it, "css-grid-1 §8.5: out of memory placing grid items");
     for (i = 0; i < n; i++) {
-        row_def[i] = gp_axis_resolve(items[i], &row_axis, &row_at[i], &rs[i]);
-        col_def[i] = gp_axis_resolve(items[i], &col_axis, &col_at[i], &cs[i]);
-        /* "Determine the columns in the implicit grid": every definite column position, and "if the largest
-           column span among all the items without a definite column position is larger than the width of the
-           implicit grid, add columns to the end of the implicit grid to accommodate that column span". */
-        if (col_def[i] && col_at[i] + cs[i] > columns) columns = col_at[i] + cs[i];
+        bool row_def, col_def;
+        size_t row_at, col_at, rs, cs;
+
+        row_def = gp_axis_resolve(items[i], &row_axis, &row_at, &rs);
+        col_def = gp_axis_resolve(items[i], &col_axis, &col_at, &cs);
+        it[i].major_def = flow.column ? col_def : row_def;
+        it[i].minor_def = flow.column ? row_def : col_def;
+        it[i].major = flow.column ? col_at : row_at;
+        it[i].minor = flow.column ? row_at : col_at;
+        it[i].major_span = flow.column ? cs : rs;
+        it[i].minor_span = flow.column ? rs : cs;
     }
-    for (i = 0; i < n; i++)
-        if (!col_def[i] && cs[i] > columns) columns = cs[i];
-    o.columns = columns;
     /* "Position anything that's not auto-positioned." */
     for (i = 0; i < n; i++)
-        if (row_def[i] && col_def[i]) {
-            out->cells[i].row = row_at[i];
-            out->cells[i].col = col_at[i];
-            gp_occupy(&o, row_at[i], col_at[i], rs[i], cs[i]);
-        }
-    /* "Process the items locked to a given row": the earliest column that does not overlap an occupied cell
-       "and that is past any grid items previously placed in this row by this step". */
+        if (it[i].major_def && it[i].minor_def)
+            gp_occupy(&o, it[i].major, it[i].minor, it[i].major_span, it[i].minor_span);
+    /* "Process the items locked to a given row": sparse packing takes the earliest minor line that overlaps no
+       occupied cell "and that is past any grid items previously placed in this row by this step"; dense
+       packing drops the second condition. */
     for (i = 0; i < n; i++) {
-        size_t col;
+        size_t from = 0;
 
-        if (!row_def[i] || col_def[i]) continue;
-        if (row_at[i] >= row_cursors) {
-            size_t want = row_at[i] + 1;
-            size_t *grown = lexbor_realloc(row_cursor, want * sizeof *grown);
+        if (!it[i].major_def || it[i].minor_def) continue;
+        if (!flow.dense) {
+            if (it[i].major >= lock_cursors) {
+                size_t want = it[i].major + 1;
+                size_t *grown = lexbor_realloc(lock_cursor, want * sizeof *grown);
 
-            CHECK(grown != NULL, "css-grid-1 §8.5: out of memory holding per-row cursors");
-            memset(grown + row_cursors, 0, (want - row_cursors) * sizeof *grown);
-            row_cursor = grown;
-            row_cursors = want;
+                CHECK(grown != NULL, "css-grid-1 §8.5: out of memory holding per-row cursors");
+                memset(grown + lock_cursors, 0, (want - lock_cursors) * sizeof *grown);
+                lock_cursor = grown;
+                lock_cursors = want;
+            }
+            from = lock_cursor[it[i].major];
         }
-        for (col = row_cursor[row_at[i]]; col + cs[i] <= columns && gp_overlaps(&o, row_at[i], col, rs[i], cs[i]);
-             col++) {}
-        if (col + cs[i] > columns) {
-            char buf[160];
-
-            DFAILF("%s is locked to a row with no room for it, which css-grid-1 §8.5 meets by adding implicit "
-                   "columns. BUILD that growth", box_subject(items[i], buf, sizeof buf));
-        }
-        out->cells[i].row = row_at[i];
-        out->cells[i].col = col;
-        row_cursor[row_at[i]] = col + cs[i];
-        gp_occupy(&o, row_at[i], col, rs[i], cs[i]);
+        it[i].minor = gp_first_free_minor(&o, &it[i], from);
+        it[i].minor_def = true;
+        if (!flow.dense) lock_cursor[it[i].major] = it[i].minor + it[i].minor_span;
+        gp_occupy(&o, it[i].major, it[i].minor, it[i].major_span, it[i].minor_span);
     }
-    /* "Position the remaining grid items", sparse packing, the cursor starting at the start-most lines. */
+    /* "Determine the columns in the implicit grid": the explicit grid's, then "among all the items with a
+       definite column position (explicitly positioned items, items positioned in the previous step, and items
+       not yet positioned but with a definite column) add columns ... as necessary to accommodate those items",
+       and "if the largest column span among all the items without a definite column position is larger than
+       the width of the implicit grid, add columns to the end of the implicit grid to accommodate that column
+       span". */
+    minors = flow.column ? explicit_rows : explicit_columns;
+    for (i = 0; i < n; i++)
+        if (it[i].minor_def && it[i].minor + it[i].minor_span > minors) minors = it[i].minor + it[i].minor_span;
+    for (i = 0; i < n; i++)
+        if (!it[i].minor_def && it[i].minor_span > minors) minors = it[i].minor_span;
+    /* "Position the remaining grid items", the cursor starting at "the start-most row and column lines in the
+       implicit grid". Dense packing returns it there for every item. */
     for (i = 0; i < n; i++) {
-        if (row_def[i]) continue;
-        if (col_def[i]) {
-            /* "Set the column position of the cursor to the grid item's column-start line. If this is less than
-               the previous column position of the cursor, increment the row position by 1. Increment the
-               cursor's row position until a value is found where the grid item does not overlap any occupied
-               grid cells." */
-            if (col_at[i] < cursor_col) cursor_row++;
-            cursor_col = col_at[i];
-            while (gp_overlaps(&o, cursor_row, cursor_col, rs[i], cs[i])) cursor_row++;
+        if (it[i].major_def) continue;
+        if (flow.dense) cursor_major = cursor_minor = 0;
+        if (it[i].minor_def) {
+            /* Sparse: "Set the column position of the cursor to the grid item's column-start line. If this is
+               less than the previous column position of the cursor, increment the row position by 1." Both:
+               "Increment the cursor's row position until a value is found where the grid item does not overlap
+               any occupied grid cells". */
+            if (!flow.dense && it[i].minor < cursor_minor) cursor_major++;
+            cursor_minor = it[i].minor;
+            while (gp_overlaps(&o, cursor_major, cursor_minor, it[i].major_span, it[i].minor_span)) cursor_major++;
         } else {
             /* "Increment the column position of the auto-placement cursor until either this item's grid area
                does not overlap any occupied grid cells, or the cursor's column position, plus the item's column
                span, overflow the number of columns in the implicit grid … Otherwise, increment the auto-placement
                cursor's row position …, set its column position to the start-most column line". */
-            while (cursor_col + cs[i] > columns || gp_overlaps(&o, cursor_row, cursor_col, rs[i], cs[i])) {
-                if (cursor_col + cs[i] > columns) { cursor_row++; cursor_col = 0; }
-                else cursor_col++;
+            while (cursor_minor + it[i].minor_span > minors ||
+                   gp_overlaps(&o, cursor_major, cursor_minor, it[i].major_span, it[i].minor_span)) {
+                if (cursor_minor + it[i].minor_span > minors) { cursor_major++; cursor_minor = 0; }
+                else cursor_minor++;
             }
+            it[i].minor = cursor_minor;
+            it[i].minor_def = true;
         }
-        out->cells[i].row = cursor_row;
-        out->cells[i].col = cursor_col;
-        gp_occupy(&o, cursor_row, cursor_col, rs[i], cs[i]);
+        it[i].major = cursor_major;
+        it[i].major_def = true;
+        gp_occupy(&o, it[i].major, it[i].minor, it[i].major_span, it[i].minor_span);
     }
+    majors = flow.column ? explicit_columns : explicit_rows;
     for (i = 0; i < n; i++) {
-        out->cells[i].rows = rs[i];
-        out->cells[i].cols = cs[i];
-        if (out->cells[i].row + rs[i] > rows) rows = out->cells[i].row + rs[i];
+        DCHECK(it[i].major_def && it[i].minor_def && it[i].minor + it[i].minor_span <= minors,
+               "css-grid-1 §8.5 left a grid item unplaced or past the implicit grid's minor tracks");
+        if (it[i].major + it[i].major_span > majors) majors = it[i].major + it[i].major_span;
+        out->cells[i].row = flow.column ? it[i].minor : it[i].major;
+        out->cells[i].col = flow.column ? it[i].major : it[i].minor;
+        out->cells[i].rows = flow.column ? it[i].minor_span : it[i].major_span;
+        out->cells[i].cols = flow.column ? it[i].major_span : it[i].minor_span;
     }
     out->n = n;
-    out->columns = columns;
-    out->rows = rows;
+    out->columns = flow.column ? majors : minors;
+    out->rows = flow.column ? minors : majors;
     free(items);
-    free(row_def);
-    free(col_def);
-    free(row_at);
-    free(col_at);
-    free(rs);
-    free(cs);
-    free(row_cursor);
+    free(it);
+    free(lock_cursor);
     free(o.bits);
     grid_explicit_tracks_free(&row_tracks);
     grid_explicit_tracks_free(&col_tracks);

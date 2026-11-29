@@ -22,6 +22,7 @@
 #include "core/css/css_filter.h"
 #include "core/css/css_font_family.h"
 #include "core/css/css_font_face_descriptors.h"
+#include "core/css/css_grid_template.h"
 #include "core/css/css_grid_template_areas.h"
 #include "core/css/css_grid_track_list.h"
 #include "core/css/css_image.h"
@@ -2525,6 +2526,40 @@ void css_computed_grid_auto_tracks(lxb_dom_element_t *el, const char *name, CssG
     if (!parsed) parsed = css_grid_track_sizes_parse(css_cv_realm(el), &font, "auto", out);
     DCHECKF(parsed && out->n >= 1, "`%s`'s initial value `auto` did not parse as css-grid-1 §7.6's <track-size>+",
             name);
+}
+
+CssGridAutoFlow css_computed_grid_auto_flow(lxb_dom_element_t *el)
+{
+    CssGridAutoFlow flow = { false, false };
+    lxb_dom_element_t *parent;
+    char *cascaded, *canonical = NULL;
+
+    DCHECK(el != NULL, "a computed grid-auto-flow was asked for with no element");
+    cascaded = css_cv_cascaded(el, "grid-auto-flow");
+    switch (css_defaulting_of("grid-auto-flow", cascaded)) {
+    case CSS_DEFAULTING_DECLARED:
+        /* core/css/css_grid_template.h's grammar, asked again after css-values-5's substitution: a value it
+           refuses is invalid at computed-value time and computes as `unset`, here the initial value. */
+        canonical = css_grid_template_longhand_value("grid-auto-flow", cascaded);
+        break;
+    case CSS_DEFAULTING_INHERITED:
+        /* CSS Cascade 5 §7.2 "Inheritance": the parent's computed value, which the root has none of. */
+        parent = css_parent_element(el);
+        free(cascaded);
+        return parent != NULL ? css_computed_grid_auto_flow(parent) : flow;
+    case CSS_DEFAULTING_INITIAL:
+        break;
+    }
+    free(cascaded);
+    if (canonical == NULL) return flow;
+    flow.column = strncmp(canonical, "column", 6) == 0;
+    flow.dense = strstr(canonical, "dense") != NULL;
+    DCHECKF(strcmp(canonical, flow.column ? (flow.dense ? "column dense" : "column")
+                                          : (flow.dense ? "dense" : "row")) == 0,
+            "css_grid_template.c's canonical grid-auto-flow `%s` is none of the four forms it serializes",
+            canonical);
+    free(canonical);
+    return flow;
 }
 
 bool css_computed_grid_template_areas(lxb_dom_element_t *el, CssGridTemplateAreas *out)

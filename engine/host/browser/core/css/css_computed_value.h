@@ -211,6 +211,14 @@ void css_computed_grid_auto_tracks(lxb_dom_element_t *el, const char *name, CssG
    caller releases `*out` with `css_grid_template_areas_free`. */
 bool css_computed_grid_template_areas(lxb_dom_element_t *el, CssGridTemplateAreas *out);
 
+/* css-grid-1 §7.7 "Automatic Placement: the grid-auto-flow property"' computed value on `el`, its "specified
+   keyword(s)": whether items flow by column rather than by row, and whether §8.5 packs them densely. The
+   initial `row`, which an invalid declaration also computes to, is neither. */
+typedef struct {
+    bool column, dense;
+} CssGridAutoFlow;
+CssGridAutoFlow css_computed_grid_auto_flow(lxb_dom_element_t *el);
+
 /* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties"' computed `row-gap` (`rows`)
    or `column-gap` on `el`: "specified keyword, else a computed <length-percentage> value". False for `normal`,
    the initial value, which an invalid declaration also computes to. The value comes from the longhand, its §2.4
