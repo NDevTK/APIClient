@@ -129,26 +129,15 @@ static JSValue pend_own(JSValueConst obj, JSAtom a)
     return v;
 }
 
-/* HOW MANY ENTRIES THIS REGISTER HOLDS — and `CHECK` for the reason its sibling `pend_rv_owed` gives one
-   paragraph down, which applies here MORE strongly rather than less. Both asserts used to be dev-only, and the
-   release continuation was not an abort and not a fallback: `JS_GetOwnSlot` writes JS_UNDEFINED into `*pval`
-   before it looks (quickjs.c, its first statement), whose int payload is 0, so a register with no `length`
-   answered EMPTY — and so did one whose length is not a small integer, `JS_VALUE_GET_INT` reading the union's
-   int32 field whatever tag is on it. A plausible datum where no measurement exists, which is §Architecture's
-   defaulted-field defect with the default supplied by the accessor instead of by an author.
-   WHAT 0 DOES HERE IS NOT A WRONG READING, IT IS A LOST FLOW, and that is what makes proceeding worse than
-   aborting in production. Every walk in this file is `for (i = 0; i < pend_len(reg); i++)`, so an empty answer
-   makes every entry the register holds invisible: `pending_ready` reports nothing to deliver and the flow
-   parked on that request is never resumed, while `pending_count_kind` reports no debt of any kind. Worse, the
-   count is also where the next entry LANDS — `pend_list_put(reg, pend_len(reg), e)` — so a register
-   reading 0 overwrites index 0 on every append, dropping one outstanding request per new one. §check.h names a
-   dropped flow corrupting the frontier as the archetype of an always-fatal invariant, and this drops them
-   silently and forever: the frontier is never reset, so the parked flows a release session loses this way are
-   lost across every session that resumes from it.
-   IT IS THIS FILE'S OWN INVARIANT AND NOTHING OUTSIDE CAN BREAK IT. The register is the Array allocated
-   here, whose elements are defined (pend_list_put) so no setter a page puts on %Array.prototype% answers for
-   it, and `length` is present from its first instant — so a violation is a register something outside this
-   file created, not input. */
+/* How many entries this register holds, asserted with CHECK in every build. JS_GetOwnSlot writes JS_UNDEFINED
+   (int payload 0) before it looks, and JS_VALUE_GET_INT reads the int field whatever the tag, so a register with
+   no `length`, or a non-integer one, would answer empty. An empty answer is a lost flow, not a wrong reading:
+   every walk here is `for (i = 0; i < pend_len(reg); i++)`, so pending_ready delivers nothing and
+   pending_count_kind reports no debt, and the next push lands at `pend_list_put(reg, pend_len(reg), e)`,
+   overwriting index 0 and dropping one outstanding request per append, in every session that resumes the
+   frontier. The invariant is this file's own: the register is the Array allocated here, its elements are
+   defined (pend_list_put) so no setter a page puts on %Array.prototype% answers for it, and `length` is present
+   from its first instant, so a violation is a register something outside this file created, not input. */
 static int pend_len(JSValueConst arr)
 {
     JSValue v;
