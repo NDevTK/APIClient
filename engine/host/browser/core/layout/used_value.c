@@ -2201,6 +2201,7 @@ static lxb_dom_element_t *uv_flex_item_container(lxb_dom_element_t *el, UvBox bo
 bool used_value_width_ask(lxb_dom_element_t *el)
 {
     CssLength width;
+    UvBox box;
 
     DCHECK(el != NULL, "a width's intrinsic operands were asked with no element");
     /* A replaced element is sized by its natural dimensions (`uv_replaced_size`). */
@@ -2208,7 +2209,14 @@ bool used_value_width_ask(lxb_dom_element_t *el)
     width = css_computed_length(el, "width");
     /* css-sizing-3 §3.2's intrinsic keywords read the box's own §5.1 pair (uv_preferred_len). */
     if (uv_len_is_intrinsic_keyword(width) && !intrinsic_inline_sizes_ask(el)) return false;
-    switch (uv_box_kind(el)) {
+    box = uv_box_kind(el);
+    /* A table item's width is its wrapper's as the flex or grid item (css-tables-3 §3.9.1), whose operands
+       include the table's own intrinsic sizes. */
+    if (box == UV_BOX_TABLE && uv_table_item_container(el) != NULL) {
+        if (!intrinsic_inline_sizes_ask(el)) return false;
+        box = UV_BOX_ITEM;
+    }
+    switch (box) {
     case UV_BOX_FLOAT:
     case UV_BOX_INLINE_BLOCK:
     case UV_BOX_INLINE_FLEX_GRID:
