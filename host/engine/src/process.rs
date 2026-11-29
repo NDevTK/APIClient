@@ -581,8 +581,35 @@ impl EngineProcess {
         self.unit_call(Call::HostAnswersExhausted(req))
     }
 
-    pub fn qjs_emit_partial(&mut self, whole: bool) -> Result<(), EngineFailure> {
-        self.unit_call(Call::EmitPartial(whole))
+    /// qjs_novelty_learn: one set text of the product's known identities (record_store's owed), stated before
+    /// qjs_init or between steps.
+    pub fn qjs_novelty_learn(&mut self, text: &[u8]) -> Result<(), EngineFailure> {
+        self.unit_call(Call::NoveltyLearn(text.to_vec()))
+    }
+
+    /// qjs_surface: the result document's surface rows, every page read.
+    pub fn qjs_surface_document(&mut self) -> Result<Vec<u8>, EngineFailure> {
+        let mut doc = self.bytes_call(Call::Surface)?;
+        self.pages_after(&mut doc)?;
+        Ok(doc)
+    }
+
+    /// qjs_result: the result document, every page read.
+    pub fn qjs_result_document(&mut self) -> Result<Vec<u8>, EngineFailure> {
+        let mut doc = self.bytes_call(Call::Result)?;
+        self.pages_after(&mut doc)?;
+        Ok(doc)
+    }
+
+    /// The pages qjs_result_next answers after a document's first, appended to `doc`.
+    fn pages_after(&mut self, doc: &mut Vec<u8>) -> Result<(), EngineFailure> {
+        loop {
+            let page = self.bytes_call(Call::ResultNext)?;
+            if page.is_empty() {
+                return Ok(());
+            }
+            doc.extend_from_slice(&page);
+        }
     }
 
     pub fn qjs_request_paint_every_world(&mut self) -> Result<(), EngineFailure> {
@@ -599,14 +626,6 @@ impl EngineProcess {
 
     pub fn qjs_request_park(&mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::RequestPark)
-    }
-
-    pub fn qjs_result(&mut self) -> Result<Vec<u8>, EngineFailure> {
-        self.bytes_call(Call::Result)
-    }
-
-    pub fn qjs_result_next(&mut self) -> Result<Vec<u8>, EngineFailure> {
-        self.bytes_call(Call::ResultNext)
     }
 
     pub fn qjs_park_next(&mut self) -> Result<Vec<u8>, EngineFailure> {

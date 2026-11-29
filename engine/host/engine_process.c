@@ -1,4 +1,4 @@
-/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 10):
+/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 11):
  * each zone call read from the channel at descriptor 3 is answered by the main.c entry it names, one call at a
  * time, and the instance's disk tier is the zone's, asked for through the protocol's storage requests.
  *
@@ -24,7 +24,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 10
+#define ACEP_VERSION 11
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -39,9 +39,10 @@
 enum {
     K_MODULE = 1, K_INIT, K_LOAD, K_SET_REFERENCED, K_SET_ARRIVAL, K_BEGIN, K_STEP, K_PENDING, K_HOST_REQUESTS,
     K_HOST_NOTICES, K_RESULT, K_RESULT_NEXT, K_TEARDOWN, K_SET_ATTACKER_SITE, K_SET_BINARY_DIGEST,
-    K_RECEIVE_COOKIES, K_REQUEST, K_PROVIDE, K_DECLINE, K_EMIT_PARTIAL, K_SPILL_WRITTEN, K_SPILL_BYTES,
+    K_RECEIVE_COOKIES, K_REQUEST, K_PROVIDE, K_DECLINE, K_SURFACE, K_SPILL_WRITTEN, K_SPILL_BYTES,
     K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER, K_REQUEST_PARK, K_PARK_NEXT, K_ROUTE, K_WORLD_GONE,
     K_PERFORM, K_HOST_ANSWER_REMOTE, K_HOST_ANSWERS_EXHAUSTED, K_JOIN, K_PAINT, K_REQUEST_PAINT_EVERY_WORLD,
+    K_NOVELTY_LEARN = 40,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -469,7 +470,7 @@ int engine_process_main(void)
             answer_unit();
             break;
         }
-        case K_EMIT_PARTIAL: qjs_emit_partial(take_flag(&c, "whole flag")); answer_unit(); break;
+        case K_SURFACE: answer_string(qjs_surface(), "qjs_surface"); break;
         case K_HOST_REPLY: {
             unsigned req = take_req(&c), len;
             char *how = take_str(&c, "how"), *reach = take_str(&c, "reach"), *reply = take_str(&c, "reply record");
@@ -511,6 +512,7 @@ int engine_process_main(void)
             break;
         }
         case K_WORLD_GONE: qjs_world_gone(take_str(&c, "world")); answer_unit(); break;
+        case K_NOVELTY_LEARN: qjs_novelty_learn(take_str(&c, "known-identity text")); answer_unit(); break;
         case K_PERFORM: {
             char *token = take_str(&c, "rendezvous token"), *record = take_str(&c, "operation record");
 

@@ -19,10 +19,14 @@
 //! point on the cluster's line, PEER_RECORD_LATENCY_WORK after the sender's clock, for every record. Its absence shows as an operation's answer landing in
 //! the asker before a reply that arrived earlier on the cluster's line.
 //!
-//! Named residual. Not covered: novelty against the product, since no engine is handed the merged surface of
-//! every document and session (qjs_novelty_learn has no caller here). Next diff: the zone's merged identity set
-//! per origin, handed to each instance through qjs_novelty_learn at boot and as it grows. Its absence shows as a revisited
-//! document's census paying every identity the product already holds.
+//! Novelty against the product: each instance reports to the record store in its stamp's partition. It is
+//! handed the partition's identities before its document is parsed and before each step, and its surface is
+//! folded in at the output cadence and at the end.
+//!
+//! Named residual. Not covered: the hand-off on the cluster's timeline, since an instance's identities reach
+//! the store at the output cadence, so a peer's step is handed what had been read by then. Next diff builds:
+//! an engine entry answering the identities filed since its last ask, read after every step. Its absence shows
+//! as two runs of a multi-instance session whose novelty censuses differ only in what a peer paid.
 //!
 //! Named residual. Not covered: the Level 1 order, since instances are stepped in turn and qjs_level1_account
 //! has no caller. Next diff: the site and document tree's UCB1 index over pulls of one work quantum. Its absence
@@ -418,6 +422,15 @@ pub struct Session {
     provision_askers: BTreeMap<String, Vec<(InstanceId, u32)>>,
 }
 
+/// The record store's set texts `texts` stated to `inst`. Before qjs_init they precede the document, so the
+/// markup its parse records is judged against them.
+pub fn learn(inst: &mut EngineProcess, texts: &[String]) -> Result<(), EngineFailure> {
+    for text in texts {
+        inst.qjs_novelty_learn(text.as_bytes())?;
+    }
+    Ok(())
+}
+
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
 pub fn refuse_unless(ok: bool, why: String) -> Result<(), EngineFailure> {
     if ok { Ok(()) } else { Err(EngineFailure(why)) }
@@ -666,12 +679,21 @@ impl Session {
         }
     }
 
+    /// A new instance's account with the record store, for a document of origin `origin`, and its first
+    /// handover, which seat_document states before the document.
+    pub fn reporter(&mut self, origin: &Origin) -> (Reporter, Vec<String>) {
+        let mut r = self.store.reporter(&stamp_of(origin));
+        let learn = self.store.owed(&mut r);
+        (r, learn)
+    }
+
     /// The person's top-level traversable's document, seated in `process`: the registry's first agent cluster.
     pub fn add_root(
         &mut self,
         mut process: EngineProcess,
         seated: Seated,
         oac: bool,
+        reporter: Reporter,
     ) -> Result<(), EngineFailure> {
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("the engine process ended while it was seated".to_owned())
@@ -692,11 +714,16 @@ impl Session {
         self.reg
             .add_instance(id, group, cluster, seated.record.origin.clone());
         let stamp = stamp_of(&seated.record.origin);
+        debug_assert_eq!(
+            reporter.partition(),
+            stamp,
+            "an instance reports in its own stamp's partition"
+        );
         self.instances.push(Instance {
             id,
             process,
             url: seated.record.url.clone(),
-            reporter: self.store.reporter(&stamp),
+            reporter,
             stamp,
             path_origin: 0,
             state: State::Running,
@@ -865,6 +892,8 @@ impl Session {
         );
         let cookies = self.zone.document_view_pairs(&doc.url, true);
         let digest = self.digest.clone();
+        let (reporter, known) = self.reporter(&doc.record.origin);
+        learn(&mut process, &known)?;
         seat_document(
             &mut process,
             &doc.body,
@@ -884,7 +913,7 @@ impl Session {
             sandbox: 0,
             navigable: Navigable::TopLevel(None),
         };
-        self.add_root(process, seated, oac)
+        self.add_root(process, seated, oac, reporter)
     }
 
     /// `f`'s failure, naming instance `i`.
@@ -897,7 +926,8 @@ impl Session {
         f(self).map_err(|e| EngineFailure(format!("instance {} at {url}: {}", id.0, e.0)))
     }
 
-    /// Instance `i`'s inbox written, the person's stop asked, and its step sent.
+    /// Instance `i`'s inbox written, what the product gained since its last handover stated, the person's stop
+    /// asked, and its step sent.
     fn send_step(&mut self, i: usize) -> Result<(), EngineFailure> {
         for d in std::mem::take(&mut self.instances[i].inbox) {
             let me = &mut self.instances[i];
@@ -946,6 +976,7 @@ impl Session {
             }
         }
         let me = &mut self.instances[i];
+        learn(&mut me.process, &self.store.owed(&mut me.reporter))?;
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
         // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
         // result is printed as at any end, then the park document (qjs_park_next). Named residual. Not covered:
@@ -981,10 +1012,13 @@ impl Session {
             }
         }
         let me = &mut self.instances[i];
-        // A real page's frontier rarely drains, so the surface is printed as it grows, every 750 ms: an output
-        // cadence, which orders nothing the scheduler runs.
+        // A real page's frontier rarely drains, so the surface is read as it grows, every 750 ms: an output
+        // cadence, which orders nothing the scheduler runs. It is printed as the run's partial `@RESULT` line
+        // and folded into the record store.
         if me.last_partial.elapsed() >= Duration::from_millis(750) {
-            me.process.qjs_emit_partial(false)?;
+            let doc = me.process.qjs_surface_document()?;
+            put_result(&doc, &[]);
+            absorb(&mut self.store, &mut me.reporter, at, &doc)?;
             me.last_partial = Instant::now();
         }
         let notices = String::from_utf8(me.process.qjs_host_notices()?)
@@ -2079,6 +2113,8 @@ impl Session {
         }
         let mut process = self.spawn();
         let digest = self.digest.clone();
+        let (reporter, known) = self.reporter(&origin);
+        learn(&mut process, &known)?;
         seat_document(
             &mut process,
             &d.html,
@@ -2106,13 +2142,12 @@ impl Session {
             serde_json::json!({"instance": id.0, "by": d.by.0, "document": name, "url": url,
                                "origin": serialized_origin(&origin), "pathOrigin": path_origin})
         );
-        let stamp = stamp_of(&origin);
         self.instances.push(Instance {
             id,
             process,
             url,
-            reporter: self.store.reporter(&stamp),
-            stamp,
+            reporter,
+            stamp: stamp_of(&origin),
             path_origin,
             state: State::Running,
             parking: false,
@@ -2143,14 +2178,7 @@ impl Session {
         let mut first = true;
         let mut store = self.store;
         for mut x in self.instances {
-            let mut doc = x.process.qjs_result()?;
-            loop {
-                let page = x.process.qjs_result_next()?;
-                if page.is_empty() {
-                    break;
-                }
-                doc.extend_from_slice(&page);
-            }
+            let doc = x.process.qjs_result_document()?;
             absorb(&mut store, &mut x.reporter, x.id, &doc)?;
             let mut park = Vec::new();
             loop {
@@ -2161,23 +2189,7 @@ impl Session {
                 park.extend_from_slice(&page);
             }
             if first {
-                let mut out = std::io::stdout().lock();
-                let mut put = |b: &[u8]| {
-                    out.write_all(b)
-                        .unwrap_or_else(|e| panic!("the result could not be written: {e}"))
-                };
-                put(b"@RESULT ");
-                put(&doc);
-                put(b"\n");
-                if !park.is_empty() {
-                    put(b"@PARK ");
-                    put(&park);
-                    put(b"\n");
-                }
-                drop(out);
-                std::io::stdout()
-                    .flush()
-                    .unwrap_or_else(|e| panic!("the result could not be flushed: {e}"));
+                put_result(&doc, &park);
             } else {
                 let head = serde_json::json!({"instance": x.id.0, "url": x.url, "origin": x.stamp,
                                               "ended": format!("{:?}", x.state)});
@@ -2194,6 +2206,25 @@ impl Session {
         }
         Ok(())
     }
+}
+
+/// `doc` on stdout as `@RESULT <json>`, then `park` as `@PARK <records>` where it is not empty.
+fn put_result(doc: &[u8], park: &[u8]) {
+    let mut out = std::io::stdout().lock();
+    let mut put = |b: &[u8]| {
+        out.write_all(b)
+            .unwrap_or_else(|e| panic!("the result could not be written: {e}"))
+    };
+    put(b"@RESULT ");
+    put(doc);
+    put(b"\n");
+    if !park.is_empty() {
+        put(b"@PARK ");
+        put(park);
+        put(b"\n");
+    }
+    out.flush()
+        .unwrap_or_else(|e| panic!("the result could not be flushed: {e}"));
 }
 
 /// Instance `id`'s result document `doc` folded into `store` through its account, and what the fold did as

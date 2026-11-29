@@ -162,6 +162,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::HostRequests => Event::Bytes(inst.qjs_host_requests()),
         Call::HostNotices => Event::Bytes(inst.qjs_host_notices()),
         Call::Result => Event::Bytes(inst.qjs_result()),
+        Call::Surface => Event::Bytes(inst.qjs_surface()),
         Call::ResultNext => Event::Bytes(inst.qjs_result_next()),
         Call::ParkNext => Event::Bytes(inst.qjs_park_next()),
         Call::SetAttackerSite(site) => {
@@ -191,8 +192,8 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_decline(&line, &reason);
             Event::Unit
         }
-        Call::EmitPartial(whole) => {
-            inst.qjs_emit_partial(whole);
+        Call::NoveltyLearn(text) => {
+            inst.qjs_novelty_learn(&text);
             Event::Unit
         }
         Call::HostReply {

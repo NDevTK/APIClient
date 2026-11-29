@@ -1,4 +1,4 @@
-//! The engine process protocol, version 10: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 11: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 10;
+pub const VERSION: u16 = 11;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -57,6 +57,8 @@ pub enum Call {
     HostRequests,
     HostNotices,
     Result,
+    /// qjs_surface: the result document's surface rows, paged by `ResultNext`.
+    Surface,
     ResultNext,
     /// qjs_park_next: the park document's next page, empty after the last.
     ParkNext,
@@ -80,7 +82,8 @@ pub enum Call {
         line: Vec<u8>,
         reason: Vec<u8>,
     },
-    EmitPartial(bool),
+    /// qjs_novelty_learn: a set text of the product's known identities (solver/novelty.h's grammar).
+    NoveltyLearn(Vec<u8>),
     /// qjs_request_park: the frontier is written down at the next step boundary, which answers DONE.
     RequestPark,
     /// The answer to the process's `SpillWrite`: the blob's key, 0 for a write the zone refused.
@@ -180,6 +183,7 @@ impl Call {
             | Call::HostRequests
             | Call::HostNotices
             | Call::Result
+            | Call::Surface
             | Call::ResultNext
             | Call::ParkNext
             | Call::Request(_) => AnswerType::Bytes,
@@ -192,7 +196,7 @@ impl Call {
             | Call::ReceiveCookies(_)
             | Call::Provide { .. }
             | Call::Decline { .. }
-            | Call::EmitPartial(_)
+            | Call::NoveltyLearn(_)
             | Call::HostReply { .. }
             | Call::HostAnswer { .. }
             | Call::Route { .. }
@@ -329,7 +333,7 @@ const RECEIVE_COOKIES: u8 = 16;
 const REQUEST: u8 = 17;
 const PROVIDE: u8 = 18;
 const DECLINE: u8 = 19;
-const EMIT_PARTIAL: u8 = 20;
+const SURFACE: u8 = 20;
 const SPILL_WRITTEN: u8 = 21;
 const SPILL_BYTES: u8 = 22;
 const HOST_REPLY: u8 = 23;
@@ -345,6 +349,7 @@ const HOST_ANSWERS_EXHAUSTED: u8 = 32;
 const JOIN: u8 = 33;
 const PAINT: u8 = 34;
 const REQUEST_PAINT_EVERY_WORLD: u8 = 35;
+const NOVELTY_LEARN: u8 = 40;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -559,6 +564,7 @@ impl Call {
             Call::HostRequests => bare(HOST_REQUESTS),
             Call::HostNotices => bare(HOST_NOTICES),
             Call::Result => bare(RESULT),
+            Call::Surface => bare(SURFACE),
             Call::ResultNext => bare(RESULT_NEXT),
             Call::ParkNext => bare(PARK_NEXT),
             Call::Teardown => bare(TEARDOWN),
@@ -604,9 +610,9 @@ impl Call {
                 w.bytes(reason);
                 w.frame()
             }
-            Call::EmitPartial(whole) => {
-                let mut w = Writer::new(EMIT_PARTIAL);
-                w.u8(u8::from(*whole));
+            Call::NoveltyLearn(text) => {
+                let mut w = Writer::new(NOVELTY_LEARN);
+                w.bytes(text);
                 w.frame()
             }
             Call::SpillWritten(key) => {
@@ -766,6 +772,7 @@ impl Call {
             HOST_REQUESTS => Call::HostRequests,
             HOST_NOTICES => Call::HostNotices,
             RESULT => Call::Result,
+            SURFACE => Call::Surface,
             RESULT_NEXT => Call::ResultNext,
             PARK_NEXT => Call::ParkNext,
             TEARDOWN => Call::Teardown,
@@ -791,11 +798,7 @@ impl Call {
                 line: r.bytes()?,
                 reason: r.bytes()?,
             },
-            EMIT_PARTIAL => match r.u8()? {
-                0 => Call::EmitPartial(false),
-                1 => Call::EmitPartial(true),
-                b => return Err(Malformed(format!("a whole flag of {b}"))),
-            },
+            NOVELTY_LEARN => Call::NoveltyLearn(r.bytes()?),
             SPILL_WRITTEN => Call::SpillWritten(r.u64()?),
             SPILL_BYTES => match r.u8()? {
                 0 => Call::SpillBytes(None),
@@ -1063,7 +1066,8 @@ mod tests {
                 line: b"GET".to_vec(),
                 reason: b"blocked-signal:provenance=forced".to_vec(),
             },
-            Call::EmitPartial(false),
+            Call::Surface,
+            Call::NoveltyLearn(b"novelty/2\nendpoint 3f3cd10f7581604d87d28e192080bc3b\n".to_vec()),
             Call::RequestPark,
             Call::SpillWritten(9),
             Call::SpillBytes(None),

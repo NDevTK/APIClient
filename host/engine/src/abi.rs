@@ -52,7 +52,8 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_host_answer_remote", "i32(i32,i64,i64,i64)"),
     ("qjs_host_answers_exhausted", "(i32)"),
     ("qjs_result", "i64()"),
-    ("qjs_emit_partial", "(i32)"),
+    ("qjs_surface", "i64()"),
+    ("qjs_novelty_learn", "(i64)"),
     ("qjs_result_next", "i64()"),
     ("qjs_park_next", "i64()"),
     ("qjs_set_platform_room", "()"),
@@ -510,10 +511,16 @@ impl EngineInstance {
         self.string_entry("qjs_park_next")
     }
 
-    /// qjs_emit_partial: the engine prints its result document so far as one `@RESULT` line, the surface's rows
-    /// alone, or every row with `whole`.
-    pub fn qjs_emit_partial(&mut self, whole: bool) {
-        self.call("qjs_emit_partial", &[Val::I32(i32::from(whole))], &mut []);
+    /// main.c's qjs_surface: the result document's surface rows, its first page; qjs_result_next pages it.
+    pub fn qjs_surface(&mut self) -> Vec<u8> {
+        self.string_entry("qjs_surface")
+    }
+
+    /// qjs_novelty_learn: one set text of the product's known identities for this instance's partition.
+    pub fn qjs_novelty_learn(&mut self, text: &[u8]) {
+        let a = [self.str_arg(text)];
+        self.call("qjs_novelty_learn", &a, &mut []);
+        self.release_args(&a);
     }
 
     /// main.c's qjs_set_platform_room: the host measures the platform's room (rl_platform_room_js).

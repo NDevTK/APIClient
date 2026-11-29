@@ -40,15 +40,17 @@ use sha2::{Digest, Sha256};
 
 use url::Url;
 
+use apiclient_zone::record_store::{RecordStore, Reporter};
 use fetch::DocumentRecord;
 use registry::{Navigable, Seated, requests_oac};
-use session::{EngineBinary, Session, seat_document};
+use session::{EngineBinary, Session, learn, seat_document};
 
 /// A document the zone seated in the instance: its seat in the registry, and whether its response requests an
 /// origin-keyed agent cluster (registry::requests_oac).
 struct Seating {
     seated: Seated,
     requests_oac: bool,
+    reporter: Reporter,
 }
 
 /// HTML §8.1.3.5 Secure contexts for a document's environment whose top-level creation URL is `url`.
@@ -110,8 +112,14 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// A record's document, seated; answers the zone's record of it, which a record states as a person's own.
-fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, EngineFailure> {
+/// A record's document, seated; answers the zone's record of it, which a record states as a person's own, and
+/// its instance's account with the session's record store.
+fn seat(
+    session: &mut Session,
+    inst: &mut EngineProcess,
+    rec: &[u8],
+    digest: &[u8],
+) -> Result<Seating, EngineFailure> {
     let mut p = Fields { rest: Some(rec) };
     assert!(
         p.take("verb") == b"document",
@@ -166,6 +174,13 @@ fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, 
         "the peer reference `{}` is neither 0 nor 1",
         String::from_utf8_lossy(referenced)
     );
+    let record: DocumentRecord = pay::observed_record(
+        &String::from_utf8_lossy(doc_id),
+        &String::from_utf8_lossy(url),
+    )
+    .unwrap_or_else(|why| panic!("the document record's address is not a URL: {why}"));
+    let (reporter, known) = session.reporter(&record.origin);
+    learn(inst, &known)?;
     seat_document(
         inst,
         &html,
@@ -187,12 +202,8 @@ fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, 
         })
         .collect();
     let top_level = String::from_utf8_lossy(top_level_url).into_owned();
-    let record: DocumentRecord = pay::observed_record(
-        &String::from_utf8_lossy(doc_id),
-        &String::from_utf8_lossy(url),
-    )
-    .unwrap_or_else(|why| panic!("the document record's address is not a URL: {why}"));
     Ok(Seating {
+        reporter,
         requests_oac: requests_oac(&header_list, secure_context(&top_level)),
         seated: Seated {
             top_level_site: site_of(&top_level),
@@ -407,7 +418,7 @@ fn host_main(
         .map(|w| w[1].clone());
     // The person's top-level traversable opens the registry's one browsing context group, and the instance
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
-    let store = apiclient_zone::record_store::RecordStore::new();
+    let store = RecordStore::new();
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
     if let Some(show) = show {
         session.show_pages(show);
@@ -416,8 +427,8 @@ fn host_main(
         Some(url) => session.navigate_seed(&url),
         None => {
             let mut inst = session.spawn();
-            let seating = seat(&mut inst, &read_record(), digest.as_bytes())?;
-            session.add_root(inst, seating.seated, seating.requests_oac)?;
+            let seating = seat(&mut session, &mut inst, &read_record(), digest.as_bytes())?;
+            session.add_root(inst, seating.seated, seating.requests_oac, seating.reporter)?;
         }
     }
     session.run()?;

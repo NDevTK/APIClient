@@ -8032,7 +8032,7 @@ const SKCMS_WASM = skcmsTree(ICU_WASM_TARGET);
 const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_request_policy", "qjs_referrer_policy",
                  "qjs_bundle_id", "qjs_set_binary_digest", "qjs_begin",
                  "qjs_step",
-                 "qjs_result", "qjs_result_next", "qjs_park_next", "qjs_teardown",
+                 "qjs_result", "qjs_surface", "qjs_result_next", "qjs_park_next", "qjs_teardown",
                  "qjs_pending", "qjs_pending_awaits", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn", "qjs_set_spill_store", "qjs_set_platform_room",
                  "qjs_request_park", "qjs_emit_partial", "qjs_novelty_learn", "qjs_request_dump", "qjs_dumps",
                  "qjs_host_requests", "qjs_host_answer", "qjs_host_reply", "qjs_host_decline", "qjs_host_notices", "qjs_route",

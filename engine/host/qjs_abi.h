@@ -81,6 +81,8 @@ QJS_EXPORT void qjs_set_binary_digest(const char *digest);
 QJS_EXPORT void qjs_begin(const char *recipes, const char *writer);
 QJS_EXPORT int qjs_step(void);
 QJS_EXPORT const char *qjs_result(void);
+/* The surface rows of the result document, paged by qjs_result_next as qjs_result's are (main.c). */
+QJS_EXPORT const char *qjs_surface(void);
 /* The result document's next page, "" after the last (main.c). */
 QJS_EXPORT const char *qjs_result_next(void);
 /* The park document's next page, "" after the last, read before qjs_teardown (main.c). */

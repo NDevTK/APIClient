@@ -1448,18 +1448,18 @@ QJS_EXPORT int qjs_step(void)
     return r;
 }
 
-/* The one result document, serialized directly from the C findings; the host does one JSON.parse of it. This entry
-   owns the composition: the previous answer is released before a new one is asked for, and the last at teardown.
-   It answers the document's first page and qjs_result_next each later one, so no block of the document's length
-   is asked of the allocator; the pages concatenated are the document. */
-QJS_EXPORT const char *qjs_result(void)
+/* The one result document of rows `rows`, serialized directly from the C findings; the host does one JSON.parse of
+   it. This owns the composition: the previous answer is released before a new one is asked for, and the last at
+   teardown. It answers the document's first page and qjs_result_next each later one, so no block of the document's
+   length is asked of the allocator; the pages concatenated are the document. */
+static const char *result_first_page(ResultRows rows)
 {
     int composed;
 
-    DCHECK(g_begun, "qjs_result was asked of an engine that never ran");
+    DCHECK(g_begun, "a result document was asked of an engine that never ran");
     json_buf_free(&g_result);   /* the previous answer: the host has read it or not, and either way it asked again */
     g_result = (JsonBuf){ 0 };
-    composed = result_json_at_rest(&g_result, g_ctx, NULL, RESULT_WHOLE);
+    composed = result_json_at_rest(&g_result, g_ctx, NULL, rows);
     /* At the origin, where the composition failed: an absent document would cross this ABI as the empty string,
        which would read as an engine that ran and found nothing. */
     CHECK(composed,
@@ -1470,6 +1470,13 @@ QJS_EXPORT const char *qjs_result(void)
     g_result.head->b[g_result.head->n] = 0;
     return g_result.head->b;
 }
+
+/* Every row of the document. */
+QJS_EXPORT const char *qjs_result(void) { return result_first_page(RESULT_WHOLE); }
+
+/* The surface rows alone (solver/result.h's RESULT_SURFACE): what the trusted zone reads on its own cadence, folds
+   into its record store and prints as the run's partial. */
+QJS_EXPORT const char *qjs_surface(void) { return result_first_page(RESULT_SURFACE); }
 
 /* The page after the last one qjs_result or this entry answered, or "" after the last: a page is never empty. */
 QJS_EXPORT const char *qjs_result_next(void)
