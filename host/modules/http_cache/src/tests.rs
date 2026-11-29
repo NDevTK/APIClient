@@ -107,7 +107,7 @@ fn fresh_is_answered_and_stale_is_validated() {
     );
     assert_eq!(
         sent.expect("a stale response is validated"),
-        f(&[("if-none-match", "\"v1\"")])
+        f(&[("If-None-Match", "\"v1\"")])
     );
     assert_eq!((v.status, v.body.as_slice()), (200, b"body".as_slice()));
     assert_eq!(
@@ -159,7 +159,7 @@ fn request_fields_steer_the_cache() {
     );
     assert_eq!(
         sent,
-        Some(f(&[("if-modified-since", "Sun, 06 Nov 1994 08:49:37 GMT")]))
+        Some(f(&[("If-Modified-Since", "Sun, 06 Nov 1994 08:49:37 GMT")]))
     );
     let (r, sent) = hop(
         &mut c,
@@ -212,7 +212,7 @@ fn vary_and_invalidation() {
     );
     assert_eq!(
         sent,
-        Some(f(&[("if-none-match", "\"e\"")])),
+        Some(f(&[("If-None-Match", "\"e\"")])),
         "a Vary mismatch validates with the entity tag only"
     );
     assert_eq!(r.body, b"2");

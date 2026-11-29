@@ -339,10 +339,10 @@ impl HttpCache {
         let mut validators = Vec::new();
         if matches!(entry.response.status, 200 | 206) {
             if let Some(e) = etag {
-                validators.push((b"if-none-match".to_vec(), e.to_vec()));
+                validators.push((b"If-None-Match".to_vec(), e.to_vec()));
             }
             if let Some(lm) = last_modified {
-                validators.push((b"if-modified-since".to_vec(), lm.to_vec()));
+                validators.push((b"If-Modified-Since".to_vec(), lm.to_vec()));
             }
         }
         let conditionalized = !validators.is_empty();

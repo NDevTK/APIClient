@@ -5,10 +5,12 @@
 //! §4.7 HTTP-network fetch: a response's body is its bytes after "handle content codings"), its header list as
 //! the server sent it.
 //!
-//! Named residual. Not covered: Chrome's HTTP/1.1 head beyond what HTTP/2 shares (`Host` then
-//! `Connection: keep-alive` first, its own field names in Title-Case and a page's as written), and `priority`
-//! dropped where TLS negotiates HTTP/1.1. Next diff: the HTTP/1.1 head composed from the CfT 155 capture.
-//! Its absence shows as an HTTP/1.1 request whose field names or order differ from Chrome's.
+//! A cleartext send is HTTP/1.1, whose head starts with the two fields Chromium's HttpNetworkTransaction puts
+//! first (`Host`, then `Connection: keep-alive`), the zone's fields following as it spelled them.
+//!
+//! Named residual. Not covered: a TLS send ALPN takes to HTTP/1.1, whose head lacks the leading `Host` and
+//! `Connection` and keeps `priority`. Next diff: the head chosen once the protocol is known. Its absence shows
+//! as an HTTP/1.1-only TLS server receiving `priority`, and `Host` after Chrome's fields.
 
 use std::ffi::{CStr, CString, c_char, c_long, c_void};
 use std::ptr::{self, NonNull};
@@ -49,6 +51,15 @@ fn is_header_value(v: &[u8]) -> bool {
 
 /// HTTP whitespace (Fetch §2.2 HTTP): tab or space; the optional whitespace around a field line value
 /// (RFC 9112 §5.1 Field Line Parsing) is these.
+/// The host and port of a URL the zone serialized (URL Standard §4.5 URL serializing omits a default port), its
+/// userinfo dropped: a request target's `Host` (RFC 9112 §3.2).
+fn authority(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let a = &rest[..end];
+    a.rsplit_once('@').map_or(a, |(_, h)| h)
+}
+
 fn trim_ows(mut v: &[u8]) -> &[u8] {
     while let [b' ' | b'\t', rest @ ..] = v {
         v = rest;
@@ -302,13 +313,36 @@ impl Partition {
             return refuse("the URL holds a NUL byte".to_owned());
         };
         let method = CString::new(r.method.as_str()).expect("a token holds no NUL");
-        let mut lines = Vec::with_capacity(r.headers.len() + 3);
+        let mut lines = Vec::with_capacity(r.headers.len() + 6);
         let mut order = Vec::new();
-        for h in r
-            .headers
-            .iter()
-            .filter(|h| !(cleartext && h.name.eq_ignore_ascii_case(b"priority")))
-        {
+        // RFC 9112 §3.2 Request Target's `Host`, the URL's serialized host and port, and the persistent
+        // connection Chromium asks for, ahead of the zone's fields (CfT 155's capture, lane host7).
+        let h1_head: Vec<Header> = if cleartext {
+            vec![
+                Header {
+                    name: b"Host".to_vec(),
+                    value: authority(&r.url).as_bytes().to_vec(),
+                },
+                Header {
+                    name: b"Connection".to_vec(),
+                    value: b"keep-alive".to_vec(),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
+        if r.headers.iter().any(|h| {
+            h.name.eq_ignore_ascii_case(b"host") || h.name.eq_ignore_ascii_case(b"connection")
+        }) {
+            return refuse(
+                "the zone composed a field the network layer frames (Host, Connection)".to_owned(),
+            );
+        }
+        for h in h1_head.iter().chain(
+            r.headers
+                .iter()
+                .filter(|h| !(cleartext && h.name.eq_ignore_ascii_case(b"priority"))),
+        ) {
             if !is_token(&h.name) || !is_header_value(&h.value) {
                 return refuse(format!(
                     "{:?}: {:?} is not a header (Fetch §2.2.2 Headers)",
@@ -359,7 +393,7 @@ impl Partition {
         self.set_long(curl::CURLOPT_HTTP_VERSION, version as c_long);
         self.set_ptr(curl::CURLOPT_HTTPHEADER, list.cast());
         // curl-impersonate refuses an empty order; a request with no header field has no order to state.
-        let order_ptr = if r.headers.is_empty() {
+        let order_ptr = if order.as_bytes().is_empty() {
             ptr::null()
         } else {
             order.as_ptr()
@@ -443,5 +477,18 @@ impl Drop for Partition {
             curl::curl_easy_cleanup(self.h.as_ptr());
             curl::curl_slist_free_all(self.resolve);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::authority;
+
+    #[test]
+    fn request_target_host() {
+        assert_eq!(authority("http://127.0.0.1:40543/a?b#c"), "127.0.0.1:40543");
+        assert_eq!(authority("http://u:p@a.test/"), "a.test");
+        assert_eq!(authority("http://[::1]:8080"), "[::1]:8080");
+        assert_eq!(authority("http://a.test?q"), "a.test");
     }
 }

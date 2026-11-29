@@ -4,7 +4,10 @@
 //! `Cookie`) and the page's own. Values and orders are measured from Chrome for Testing 155.0.8059.84 on Linux
 //! over HTTP/2, loading testing/fetch_metadata_site.mjs through testing/wire_capture.mjs --site (lane host6,
 //! 2026-11-28): a typed navigation, an iframe, a stylesheet, parser-inserted and `crossorigin` scripts, images,
-//! a preloaded font, and `fetch()` GETs and POSTs.
+//! a preloaded font, and `fetch()` GETs and POSTs. Names are spelled as Chromium's request holds them, which
+//! is what HTTP/1.1 carries (HTTP/2 lowercases them): its own fields in Title-Case, the client hints and
+//! `priority` in lower case, a page's as the page wrote them (Chrome for Testing 155.0.8059.84 over cleartext
+//! HTTP/1.1, lane host7, 2026-11-28).
 //!
 //! Named residual. Not covered: the position of a page's own fields among the client hints, which Chromium
 //! takes from a hash map's iteration (`content-type` stood before `user-agent` on a POST, `x-a` after it on a
@@ -96,7 +99,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     let (urgency, weight) = priority(c.destination);
     let page = |put: &mut dyn FnMut(&str, &[u8])| {
         for (n, v) in c.page_headers {
-            put(&String::from_utf8_lossy(&n.to_ascii_lowercase()), v);
+            put(&String::from_utf8_lossy(n), v);
         }
     };
     if c.navigation {
@@ -105,43 +108,43 @@ pub fn compose(c: &Composition<'_>) -> Composed {
             put("sec-ch-ua-mobile", SEC_CH_UA_MOBILE.as_bytes());
             put("sec-ch-ua-platform", SEC_CH_UA_PLATFORM.as_bytes());
         }
-        put("accept-language", ACCEPT_LANGUAGE.as_bytes());
-        put("upgrade-insecure-requests", b"1");
-        put("user-agent", USER_AGENT.as_bytes());
+        put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
+        put("Upgrade-Insecure-Requests", b"1");
+        put("User-Agent", USER_AGENT.as_bytes());
         if let Some(o) = c.origin {
-            put("origin", o.as_bytes());
+            put("Origin", o.as_bytes());
         }
         page(&mut put);
         if !page_has("accept") {
-            put("accept", accept.as_bytes());
+            put("Accept", accept.as_bytes());
         }
     } else {
         if let Some(n) = c.body_length {
-            put("content-length", n.to_string().as_bytes());
+            put("Content-Length", n.to_string().as_bytes());
         }
         let fetch = c.destination.is_empty();
         if let (Some(o), false) = (c.origin, fetch) {
-            put("origin", o.as_bytes());
+            put("Origin", o.as_bytes());
         }
         if hints {
             put("sec-ch-ua-platform", SEC_CH_UA_PLATFORM.as_bytes());
         }
         if !page_has("accept-language") {
-            put("accept-language", ACCEPT_LANGUAGE.as_bytes());
+            put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
         }
         if hints {
             put("sec-ch-ua", SEC_CH_UA.as_bytes());
         }
         page(&mut put);
-        put("user-agent", USER_AGENT.as_bytes());
+        put("User-Agent", USER_AGENT.as_bytes());
         if hints {
             put("sec-ch-ua-mobile", SEC_CH_UA_MOBILE.as_bytes());
         }
         if !page_has("accept") {
-            put("accept", accept.as_bytes());
+            put("Accept", accept.as_bytes());
         }
         if let (Some(o), true) = (c.origin, fetch) {
-            put("origin", o.as_bytes());
+            put("Origin", o.as_bytes());
         }
     }
     for n in [
@@ -151,15 +154,15 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         "Sec-Fetch-Dest",
     ] {
         if let Some(v) = metadata(n) {
-            put(&n.to_ascii_lowercase(), v);
+            put(n, v);
         }
     }
     if let Some(r) = c.referer {
-        put("referer", r.as_bytes());
+        put("Referer", r.as_bytes());
     }
-    put("accept-encoding", ACCEPT_ENCODING.as_bytes());
+    put("Accept-Encoding", ACCEPT_ENCODING.as_bytes());
     if let Some(k) = c.cookie {
-        put("cookie", k);
+        put("Cookie", k);
     }
     for (n, v) in c.validators {
         put(&String::from_utf8_lossy(n), v);
@@ -191,30 +194,30 @@ pub struct PreflightComposition<'a> {
 pub fn compose_preflight(c: &PreflightComposition<'_>) -> Composed {
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut put = |n: &str, v: &[u8]| out.push((n.as_bytes().to_vec(), v.to_vec()));
-    put("accept", b"*/*");
-    put("access-control-request-method", c.method.as_bytes());
+    put("Accept", b"*/*");
+    put("Access-Control-Request-Method", c.method.as_bytes());
     if !c.unsafe_names.is_empty() {
         put(
-            "access-control-request-headers",
+            "Access-Control-Request-Headers",
             &c.unsafe_names.join(b",".as_slice()),
         );
     }
-    put("origin", c.origin.as_bytes());
-    put("user-agent", USER_AGENT.as_bytes());
+    put("Origin", c.origin.as_bytes());
+    put("User-Agent", USER_AGENT.as_bytes());
     for n in ["Sec-Fetch-Mode", "Sec-Fetch-Site", "Sec-Fetch-Dest"] {
         if let Some((_, v)) = c
             .fetch_metadata
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(n))
         {
-            put(&n.to_ascii_lowercase(), v.as_bytes());
+            put(n, v.as_bytes());
         }
     }
     if let Some(r) = c.referer {
-        put("referer", r.as_bytes());
+        put("Referer", r.as_bytes());
     }
-    put("accept-encoding", ACCEPT_ENCODING.as_bytes());
-    put("accept-language", ACCEPT_LANGUAGE.as_bytes());
+    put("Accept-Encoding", ACCEPT_ENCODING.as_bytes());
+    put("Accept-Language", ACCEPT_LANGUAGE.as_bytes());
     let (urgency, weight) = priority(c.destination);
     put("priority", urgency.as_bytes());
     Composed {
@@ -257,8 +260,8 @@ mod tests {
         });
         assert_eq!(
             names(&nav).join(","),
-            "sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,accept-language,upgrade-insecure-requests,user-agent,\
-             accept,sec-fetch-site,sec-fetch-mode,sec-fetch-user,sec-fetch-dest,accept-encoding,priority"
+            "sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,Accept-Language,Upgrade-Insecure-Requests,User-Agent,\
+             Accept,Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-User,Sec-Fetch-Dest,Accept-Encoding,priority"
         );
         assert_eq!(nav.priority_weight, 256);
         let md = [
@@ -280,8 +283,8 @@ mod tests {
         });
         assert_eq!(
             names(&script).join(","),
-            "sec-ch-ua-platform,accept-language,sec-ch-ua,user-agent,sec-ch-ua-mobile,accept,sec-fetch-site,\
-             sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,priority"
+            "sec-ch-ua-platform,Accept-Language,sec-ch-ua,User-Agent,sec-ch-ua-mobile,Accept,Sec-Fetch-Site,\
+             Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,Accept-Encoding,priority"
         );
         assert_eq!(script.priority_weight, 220);
     }
@@ -304,8 +307,8 @@ mod tests {
         });
         assert_eq!(
             names(&p).join(","),
-            "accept,access-control-request-method,access-control-request-headers,origin,user-agent,sec-fetch-mode,\
-             sec-fetch-site,sec-fetch-dest,referer,accept-encoding,accept-language,priority"
+            "Accept,Access-Control-Request-Method,Access-Control-Request-Headers,Origin,User-Agent,Sec-Fetch-Mode,\
+             Sec-Fetch-Site,Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language,priority"
         );
         assert_eq!(p.priority_weight, 220);
     }
