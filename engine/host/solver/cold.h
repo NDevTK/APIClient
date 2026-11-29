@@ -25,7 +25,6 @@
 
 #include "quickjs.h"
 #include "solver/flow.h"   /* the park's unit is ONE member of the frontier */
-#include "core/json_buf.h"   /* JsonBuf: cold_park_json writes into the caller's */
 
 /* WHAT THE FRONTIER'S SNAPSHOTS ARE MADE OF. Every `*_bytes` is host `malloc` unless the row says otherwise:
    the runtime's own allocations (the frame chains, the step machines) are counted by quickjs and reported in
@@ -647,17 +646,17 @@ void cold_park(void);
 /* THE PARK DOCUMENT AS THIS FILE HOLDS IT — the ';'-joined records, which is exactly the string cold_resume
    parses. "" until a flow is written, and that emptiness is the POSITIVE answer engine_sched_begin reads as
    "no residue, seed a boot flow" (a document that drained deletes its cold entry rather than storing one).
-   IT IS THE CANONICAL FORM AND THE JSON BELOW IS A TRANSPORT, which is a correction and not a preference: the
-   buffer used to hold JSON while the reader parsed ';'-joined text, so the only producer of the reader's own
-   language anywhere in the system was `extension/bridge.js` joining the array it had stored. No process held
-   both ends, and the entire read half — the 's'/'c' rebuilds, park_unhex, solve_resume_candidate — was
-   therefore unreachable from any host without an IndexedDB. A host that can store a string (the fixture stores
-   a file) stores these bytes and hands them back to engine_sched_begin unchanged.
-   Written to `sink` in order, a block at a time (cold.c holds the document as a chain of blocks so it can grow
-   at the RAM floor without copying); the concatenation is the document, and `sink` may not write to it. */
+   A host stores these bytes and hands them back to engine_sched_begin unchanged.
+   cold.c holds the document as blocks sealed to the disk tier as they fill and at the end of every park, so it
+   reads them back: on a stack that may wait on the disk tier (spill_js.h), between parks.
+   `cold_park_page` answers block `i`, NUL-terminated, and its length in `*len`, or NULL past the last block; the
+   page is the document's until the next read. `cold_park_write` hands every page to `sink` in order; the
+   concatenation is the document, and `sink` may not write to it. */
+const char *cold_park_page(long i, size_t *len);
 typedef void ColdParkSink(const char *bytes, size_t len, void *opaque);
 void cold_park_write(ColdParkSink *sink, void *opaque);
 size_t cold_park_bytes(void);   /* …the concatenation's length */
+long cold_park_blocks_spilled(void);   /* …and how many of its blocks the disk tier holds */
 
 /* HOW MANY RECORDS ARE IN IT — the writer's own count, not a second parse of its output. A host that wants to
    say what it stored asks; a host that counted the ';' itself would be a second speller of the grammar. */
@@ -908,12 +907,6 @@ void cold_preview_census(ColdPreviewCensus *out);
    copy of the document's names and writes nothing; cold_park checks its count against what it writes. Requires
    the heap at the baseline with no flow running (engine_host_baseline), and raises the ask census's two rows. */
 long cold_park_restorable(void);
-
-/* …AND THE SAME DOCUMENT AS THE JSON ARRAY the result document carries, rendered from the records on demand —
-   "[]" when there are none. IndexedDB is what the trusted zone has, so the array is what crosses to it; the
-   render is where "no record needs JSON escaping" is asserted, once, instead of being trusted separately by
-   each of the four record writers. Written at the end of `b`, a page at a time; 0 when `b` was lost. */
-int cold_park_json(JsonBuf *b);
 
 /* MERGE a parked residue INTO the frontier: the ';'-joined records the host stored, back into flows on the ONE
    frontier, re-ranked by the same weight as everything else. Each becomes a flow that RESUMES (it stands on a

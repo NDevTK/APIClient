@@ -1,4 +1,4 @@
-//! The engine process protocol, version 6: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 7: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -58,6 +58,8 @@ pub enum Call {
     HostNotices,
     Result,
     ResultNext,
+    /// qjs_park_next: the park document's next page, empty after the last.
+    ParkNext,
     Teardown,
     SetAttackerSite(Vec<u8>),
     SetBinaryDigest(Vec<u8>),
@@ -135,6 +137,7 @@ impl Call {
             | Call::HostNotices
             | Call::Result
             | Call::ResultNext
+            | Call::ParkNext
             | Call::Request(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
             | Call::SetArrival(_)
@@ -222,6 +225,7 @@ const HOST_REPLY: u8 = 23;
 const HOST_DECLINE: u8 = 24;
 const HOST_ANSWER: u8 = 25;
 const REQUEST_PARK: u8 = 26;
+const PARK_NEXT: u8 = 27;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -391,6 +395,7 @@ impl Call {
             Call::HostNotices => bare(HOST_NOTICES),
             Call::Result => bare(RESULT),
             Call::ResultNext => bare(RESULT_NEXT),
+            Call::ParkNext => bare(PARK_NEXT),
             Call::Teardown => bare(TEARDOWN),
             Call::RequestPark => bare(REQUEST_PARK),
             Call::SetAttackerSite(b) => one(SET_ATTACKER_SITE, b),
@@ -537,6 +542,7 @@ impl Call {
             HOST_NOTICES => Call::HostNotices,
             RESULT => Call::Result,
             RESULT_NEXT => Call::ResultNext,
+            PARK_NEXT => Call::ParkNext,
             TEARDOWN => Call::Teardown,
             REQUEST_PARK => Call::RequestPark,
             SET_ATTACKER_SITE => Call::SetAttackerSite(r.bytes()?),
@@ -730,6 +736,7 @@ mod tests {
             Call::HostNotices,
             Call::Result,
             Call::ResultNext,
+            Call::ParkNext,
             Call::Teardown,
             Call::SetAttackerSite(b"attacker.test".to_vec()),
             Call::SetBinaryDigest(vec![b'a'; 64]),

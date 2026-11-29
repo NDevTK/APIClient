@@ -621,13 +621,12 @@ function resultDocumentRefusal(r, complete) {
     if ((why = docDeclaredCensus(r[k], k, true)) !== null) return why;
   for (const k of ["_forkAt", "_absent"])
     if ((why = docCensus(r[k], k, k !== "_forkAt")) !== null) return why;
-  why = docArray(r._park, "_park");
-  if (why !== null) return why;
-  if (["refused", "requested", "none"].indexOf(r._parkWhy) < 0 || (r._parkWhy === "none") !== (r._park.length === 0))
-    return "_parkWhy is " + JSON.stringify(r._parkWhy) + " beside " + r._park.length + " recipe(s)";
+  if (!docIsCount(r._parkRecords)) return "_parkRecords is not a count";
+  if (["refused", "requested", "none"].indexOf(r._parkWhy) < 0 || (r._parkWhy === "none") !== (r._parkRecords === 0))
+    return "_parkWhy is " + JSON.stringify(r._parkWhy) + " beside " + r._parkRecords + " recipe(s)";
   if (complete) {
     if (!docIsCount(r._cold.live)) return "_cold.live is not a finite number";
-    if (r._park.length === 0 && r._cold.live !== 0)
+    if (r._parkRecords === 0 && r._cold.live !== 0)
       return "a complete run closed over " + r._cold.live + " live member(s) and wrote no park recipes";
   }
   return null;
@@ -1037,7 +1036,7 @@ function linesToAnalysis(lines, msg, outcome, eng) {
            `(named)` does not claim the bytes are the page's, nor `(unattributed)` that they are the engine's.
            The names stay on the emitted row, since a page-influenced string may not be a key here. */
         endpointAddressRoot: endpointAddressRootHistogram(result.fetchCallSites),
-        park: result._park.length, resumed: resumed,
+        park: result._parkRecords, resumed: resumed,
         coldLookup: cold.lookup, coldOther: cold.other, bundleId: cold.bundle,
         /* This document's findings over a routed message, joined to the sender's post (routedPostJoins). */
         routedJoins: routedPostJoins(msg, result),
@@ -1132,7 +1131,7 @@ function linesToAnalysis(lines, msg, outcome, eng) {
     /* The re-fires this instance was handed and fired, which a verify session reads (refireProvision). */
     analysis.securityRefires = result.securityRefires;
     if (eng !== null) refireKeep(eng, result.securitySinks);
-    analysis._park = result._park;
+    analysis._parkRecords = result._parkRecords;
     analysis._parkWhy = result._parkWhy;
     /* The environment those recipes ran under, which the park stores beside them (environmentLines). */
     analysis.environment = result.environment;
@@ -1224,7 +1223,7 @@ function analysisEgressRefusal(a) {
   return null;
 }
 /* The engine-document fields every consumer reads, refused at linesToAnalysis' door when any is absent. */
-const ENGINE_DOC_FIELDS = ["fetchCallSites", "securitySinks", "securityRefires", "_park", "_parkWhy", "_novelty", "_instanceGaps"];
+const ENGINE_DOC_FIELDS = ["fetchCallSites", "securitySinks", "securityRefires", "_parkRecords", "_parkWhy", "_novelty", "_instanceGaps"];
 /* Whether an analysis carries an engine document, asked in one place so the fields cannot drift apart across
    consumers. True means an @RESULT arrived and was accepted; false means none did and `_run` says which
    absence. linesToAnalysis copies all of them or none and refuses a document missing one, so a record with some
@@ -6531,6 +6530,11 @@ async function engineFinalize(eng) {
     if (!eng._crashed) {
       if (typeof json === "string" && json !== "") eng.lines.push("@RESULT " + json);
     }
+    /* The park document crosses apart from the result, before the teardown drops it (main.c's qjs_park_next). */
+    if (!eng._crashed) {
+      try { eng._parkDoc = (await eng.r.renderer.getPark()).park; }
+      catch (e) { RETHROW_FATAL(e); engineCrash(eng, "park", e); }
+    }
   }
   /* Outstanding rendezvous go with the asking instance: a completion relayed into a torn-down instance would be
      a call into a removed frame. The engine's engine_host_answer already treats a request whose flow is gone as
@@ -7795,13 +7799,13 @@ const _hostOps = {
         /* The name this instance's root had, every document name in the recipes nests under it: the instance
            that resumes them is named by it (rootDocumentName), this zone's record and never the residue's. */
         root: eng.docId,
-        /* `_park` and `fetchCallSites` are guaranteed on this arm (asserted above); a `|| []` here could only
+        /* `_parkRecords` and `fetchCallSites` are guaranteed on this arm (asserted above); a `|| []` here could only
            outlive that guarantee and turn dropped flows into "the recipes joined to ''". */
         /* The provenance of the load that produced this document, read by frontierRederive when it fetches the
            bytes back; bound to a local above so the field's receiver is a name an auditor can anchor. */
         provenance: _parkProvenance, arrival: eng.msg.arrival, sandbox: eng.msg.sandbox,
         addressSpace: eng.msg.addressSpace,
-        credentialed: eng.msg.credentialed, recipes: result._park.join(";"),
+        credentialed: eng.msg.credentialed, recipes: eng._parkDoc,
         /* The environment the recipes ran under, which the resuming instance adopts before its jar's first
            receipt (engineRoot). */
         environment: environmentLines(result.environment),
@@ -7817,7 +7821,7 @@ const _hostOps = {
     }
     /* The root document's sends: kept under the residue just written, for the instance that resumes it, or ended
        with the document when nothing was parked. */
-    if (_parks && _parkRefusal === null && result._park.length > 0)
+    if (_parks && _parkRefusal === null && result._parkRecords > 0)
       sendCoalesceResidueKeep(result._fkey, eng.origin, eng._sendsAtEnd);
     else
       sendCoalesceTableEnded(eng._sendsAtEnd);

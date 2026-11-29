@@ -912,6 +912,14 @@
 
       /* The environment a resumed residue ran under (main.c's qjs_adopt_environment), crossing after `Init` and
          before `ReceiveCookies`: a cookie's expiry is the instance's first clock read. */
+      /* The park document (main.c's qjs_park_next), read from the instance's disk tier page by page before Teardown. */
+      { ordinal: 43, name: "GetPark",
+        params: [],
+        reply: [
+          { name: "park", type: "string",
+            why: "the ';'-joined records qjs_begin takes, \"\" for a session that parked nothing" },
+          WORKING_SET] },
+
       { ordinal: 42, name: "AdoptEnvironment",
         params: [
           { name: "lines", type: "string", retained: false,

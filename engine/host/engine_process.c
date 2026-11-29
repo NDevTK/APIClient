@@ -1,4 +1,4 @@
-/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 6):
+/* The native engine program as an engine process of the native host (host/engine/src/protocol.rs, version 7):
  * each zone call read from the channel at descriptor 3 is answered by the main.c entry it names, one call at a
  * time, and the instance's disk tier is the zone's, asked for through the protocol's storage requests.
  *
@@ -24,7 +24,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 6
+#define ACEP_VERSION 7
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -40,7 +40,7 @@ enum {
     K_MODULE = 1, K_INIT, K_LOAD, K_SET_REFERENCED, K_SET_ARRIVAL, K_BEGIN, K_STEP, K_PENDING, K_HOST_REQUESTS,
     K_HOST_NOTICES, K_RESULT, K_RESULT_NEXT, K_TEARDOWN, K_SET_ATTACKER_SITE, K_SET_BINARY_DIGEST,
     K_RECEIVE_COOKIES, K_REQUEST, K_PROVIDE, K_DECLINE, K_EMIT_PARTIAL, K_SPILL_WRITTEN, K_SPILL_BYTES,
-    K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER, K_REQUEST_PARK,
+    K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER, K_REQUEST_PARK, K_PARK_NEXT,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP,
 };
@@ -394,6 +394,7 @@ int engine_process_main(void)
         case K_HOST_NOTICES: answer_string(qjs_host_notices(), "qjs_host_notices"); break;
         case K_RESULT: answer_string(qjs_result(), "qjs_result"); break;
         case K_RESULT_NEXT: answer_string(qjs_result_next(), "qjs_result_next"); break;
+        case K_PARK_NEXT: answer_string(qjs_park_next(), "qjs_park_next"); break;
         case K_SET_ATTACKER_SITE: qjs_set_attacker_site(take_str(&c, "attacker site")); answer_unit(); break;
         case K_SET_BINARY_DIGEST: qjs_set_binary_digest(take_str(&c, "binary digest")); answer_unit(); break;
         case K_RECEIVE_COOKIES: qjs_receive_cookies(take_str(&c, "cookie pairs")); answer_unit(); break;

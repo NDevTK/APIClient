@@ -8063,7 +8063,7 @@ const ICU_WASM = await icuTree(ICU_WASM_TARGET);
 const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_request_policy", "qjs_referrer_policy",
                  "qjs_bundle_id", "qjs_set_binary_digest", "qjs_begin",
                  "qjs_step",
-                 "qjs_result", "qjs_result_next", "qjs_teardown",
+                 "qjs_result", "qjs_result_next", "qjs_park_next", "qjs_teardown",
                  "qjs_pending", "qjs_pending_awaits", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn", "qjs_set_spill_store", "qjs_set_platform_room",
                  "qjs_request_park", "qjs_emit_partial", "qjs_novelty_learn", "qjs_request_dump", "qjs_dumps",
                  "qjs_host_requests", "qjs_host_answer", "qjs_host_reply", "qjs_host_decline", "qjs_host_notices", "qjs_route",
@@ -8300,11 +8300,11 @@ const LDFLAGS_ABI = [
   "-sEXPORTED_RUNTIME_METHODS=" + JSON.stringify(["ccall", "lengthBytesUTF8", "stringToUTF8", "HEAPU8"]),
   "-sMODULARIZE=1", "-sEXPORT_ES6=1", "-sEXPORT_NAME=createQJS", "-sINVOKE_RUN=0",
   "-sSIGNATURE_CONVERSIONS=" + abiSignatureConversions(),
-  /* qjs_step and qjs_teardown are promising exports (JS Promise Integration): a step can wait on the host inside
-     itself, and either can wait on the disk tier (solver/spill_js.h), so every driver awaits them
+  /* qjs_step, qjs_park_next and qjs_teardown are promising exports (JS Promise Integration): a step can wait on the
+     host inside itself, and each can wait on the disk tier (solver/spill_js.h), so every driver awaits them
      (`ccall(..., { async: true })`) and every node that loads this module runs with ABI_NODE_FLAGS. Chrome ships
      JSPI unflagged from the extension's minimum version; emsdk's node needs the flag. */
-  "-sJSPI=1", "-sJSPI_EXPORTS=" + JSON.stringify(["qjs_step", "qjs_teardown"]),
+  "-sJSPI=1", "-sJSPI_EXPORTS=" + JSON.stringify(["qjs_step", "qjs_park_next", "qjs_teardown"]),
 ];
 /* The node flags every spawn that loads the ABI module passes (LDFLAGS_ABI's JSPI). */
 const ABI_NODE_FLAGS = JSPI_NODE_FLAGS;

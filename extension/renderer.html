@@ -139,6 +139,13 @@
     while ((page = M.ccall("qjs_result_next", "string", [], [])) !== "") doc += page;
     return doc;
   }
+  /* The park document's pages (main.c's qjs_park_next, a promising export), joined the same way. */
+  function parkPages(first) {
+    if (first === "") return "";
+    return M.ccall("qjs_park_next", "string", [], [], { async: true }).then(function (page) {
+      return page === "" ? first : parkPages(page).then(function (rest) { return first + rest; });
+    });
+  }
 
   /* ── THE ABI BINDING TABLE: `content.mojom.Renderer`'s methods against `engine/host/main.c`'s QJS_EXPORT
      bodies. `fn` and `ret` are that entry's C name and return; `out` is the reply field its return becomes, or
@@ -169,6 +176,7 @@
     begin:            { fn: "qjs_begin",              ret: null,     out: null },
     step:             { fn: "qjs_step",               ret: "number", out: "code", promising: true },
     getResult:        { fn: "qjs_result",             ret: "string", out: "result", join: resultPages },
+    getPark:          { fn: "qjs_park_next",          ret: "string", out: "park", promising: true, join: parkPages },
     teardown:         { fn: "qjs_teardown",           ret: null,     out: null, promising: true },
     getPending:       { fn: "qjs_pending",            ret: "string", out: "requests" },
     getPendingAwaits: { fn: "qjs_pending_awaits",     ret: "string", out: "requests" },
@@ -250,7 +258,8 @@
     if (e.promising) {
       DCHECK(transient.length === 0, m.name + " is a promising entry with a transient operand, which would be " +
              "freed while the call it was placed for is still suspended");
-      return M.ccall(e.fn, e.ret, types, vals, { async: true }).then(function (r) { return abiReply(e, r); });
+      return M.ccall(e.fn, e.ret, types, vals, { async: true })
+        .then(function (r) { return e.join ? e.join(r) : r; }).then(function (r) { return abiReply(e, r); });
     }
     try { v = M.ccall(e.fn, e.ret, types, vals); }
     finally { for (i = 0; i < transient.length; i++) M._free(transient[i]); }

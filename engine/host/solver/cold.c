@@ -354,39 +354,25 @@ void cold_census_release(ColdCensus *out)
 /* ─────────────────────────────────────────────────────────────────────────────────────────────────────────
    THE RECIPE — what crosses the tier. See cold.h for what it carries and what it deliberately does not.
  *
- * THE PARK DOCUMENT is ONE buffer per session, handed to the host as part of the result document. The host
- * stores it as ONE IndexedDB value keyed by (origin, bundle id), so there is exactly one of these however many
- * times the engine parks into it — and it parks more than once: a PARTIAL self-park writes the lowest-value
- * TAIL and releases it while the engine keeps running, and the tail it writes an hour later has to land in the
- * same document as the first, or whichever half the host does not store is a set of flows nothing will resume.
- * SO THE DOCUMENT IS APPENDED TO, RECORD BY RECORD, and nothing that terminates it is ever written into it.
- *
- * AND THE FORM IT IS ACCUMULATED IN IS THE FORM ITS OWN READER PARSES — ';'-joined records — which is the
- * correction this paragraph carries and the reason the read half had never run. The buffer used to hold JSON
- * (`["s0,-,01","f0,3"`, with the closing bracket rendered), while cold_resume parses a ';'-joined string; the
- * only producer of THAT language in the whole system was `extension/bridge.js`, which joins the stored array
- * on its way back to qjs_begin. So the engine WROTE one language and READ another, no process ever held both
- * ends, and every one of the resume arms below — the 's'/'c' rebuilds, park_unhex, solve_resume_candidate
- * — was reachable only from a browser with an IndexedDB in it. A component whose input nothing in the program
- * can produce is not a component that has not been exercised yet; it is one that CANNOT be, and the fix is not
- * a second host, it is to make the writer speak the reader's language.
- * THE JSON ARRAY IS A TRANSPORT, RENDERED AT THE BOUNDARY THAT NEEDS IT. `_park` rides the result document
- * because the trusted zone stores it in IndexedDB and IndexedDB stores JSON, so cold_park_json builds the
- * array out of the records on demand — which is also where the claim "nothing in this document needs JSON
- * escaping" is finally asserted rather than distributed across four writers. A host with a FILE (the fixture)
- * stores cold_park_write's bytes directly and hands them straight back, which is the same document with one
- * fewer translation in it. */
-/* The document is held as a chain of fixed-size blocks: a contiguous buffer grows by a doubling realloc, which
- * needs about twice the document transiently, and a block never copies. A record may span blocks: every reader
- * takes the bytes in block order (cold_park_write), so the document is the same byte string the contiguous form
- * wrote. */
-#define PARK_BLOCK_BYTES 1024
-typedef struct ParkBlock {
-    struct ParkBlock *next;
-    size_t len;
-    char bytes[PARK_BLOCK_BYTES];
-} ParkBlock;
-static ParkBlock *g_park_head, *g_park_tail;
+ * THE PARK DOCUMENT is one per session, read by the host page by page (main.c's qjs_park_next) and stored as one
+ * value under its bundle's key, however many times the engine parks into it: a later park's records land in the
+ * same document as the first, or whichever half the host does not store is a set of flows nothing will resume. So
+ * the document is appended to, record by record, and nothing that terminates it is ever written into it.
+ * It is accumulated in the form its own reader parses, ';'-joined records, so a host stores the bytes it read and
+ * hands them back to qjs_begin unchanged. */
+/* The document is a sequence of sealed blocks and one open block. A block that fills, and the open block at the
+ * end of every park, is sealed: written to the disk tier (engine.h's engine_spill_write) and its bytes reused, or
+ * kept resident where the tier refused it, so what the document holds in RAM is one block whatever its length. A
+ * record may span blocks: every reader takes the bytes in block order (cold_park_write, cold_park_page), so the
+ * document is the same byte string a contiguous form would hold. */
+#define PARK_BLOCK_BYTES ((size_t)64 << 10)
+typedef struct { uint64_t key; size_t len; char *resident; } ParkSealed;   /* key 0: `resident` holds the bytes */
+static ParkSealed *g_park_sealed;
+static long g_park_sealed_n, g_park_sealed_cap, g_park_spilled;
+/* The block being appended to, PARK_BLOCK_BYTES and a terminator; between parks it is empty and is the page a
+   read fills. */
+static char *g_park_open;
+static size_t g_park_open_len;
 static size_t g_park_len;
 static long  g_park_recs;
 #if APICLIENT_DEV
@@ -402,19 +388,45 @@ static uint64_t park_fnv(uint64_t h, const char *s, size_t n) {
    accumulated copies would be two things to keep in step, and result.c asks twice (once to size its buffer,
    once to fill it) — so this is idempotent by construction: the same records render the same bytes. */
 
-/* The next block. Plain malloc, never the reclaim edge: the session's park writes with its walk of the registry
-   open.
-   Named residual. Not covered: a block refused while the session's park writes. Next diff builds: the park selling
-   each resident member (engine_sale_release) before it writes that member's record, so the bulk funds the block.
-   Absence shows as: this CHECK on a session that parks at the RAM floor. */
-static ParkBlock *park_block_new(void)
+/* The open block, made once per session. Plain malloc, never the reclaim edge: the session's park writes with its
+   walk of the registry open.
+   Named residual. Not covered: a block or a sealed entry refused while the session's park writes. Next diff builds:
+   the park funded at the RAM floor by moves that change no record it writes (a stub's bytes and frozen segments to
+   the disk tier, the sale's block). Absence shows as: this CHECK on a session that parks at the RAM floor. */
+static char *park_block_new(void)
 {
-    ParkBlock *b = malloc(sizeof *b);
+    char *b = malloc(PARK_BLOCK_BYTES + 1);
 
     CHECK(b != NULL, "the cold tier could not extend its own park document — the record being written would be "
                      "lost with the flow it describes");
-    b->next = NULL; b->len = 0;
     return b;
+}
+
+/* Seals the open block: to the disk tier, or resident where the tier refused it. The disk tier allocates nothing
+   (engine.h), so a park at the floor seals as it goes. */
+static void park_seal(void)
+{
+    ParkSealed e = { 0, g_park_open_len, NULL };
+    EngineSpillPart part = { (const uint8_t *)g_park_open, g_park_open_len };
+
+    if (g_park_open_len == 0) return;
+    if (g_park_sealed_n == g_park_sealed_cap) {
+        long cap = g_park_sealed_cap ? g_park_sealed_cap * 2 : 64;
+        ParkSealed *grown = realloc(g_park_sealed, sizeof *grown * (size_t)cap);
+
+        CHECK(grown != NULL, "the cold tier could not grow its park document's block index");
+        g_park_sealed = grown;
+        g_park_sealed_cap = cap;
+    }
+    if (engine_spill_write(&part, 1, &e.key) == 0) {
+        g_park_spilled++;
+    } else {
+        e.key = 0;
+        e.resident = g_park_open;
+        g_park_open = park_block_new();
+    }
+    g_park_sealed[g_park_sealed_n++] = e;
+    g_park_open_len = 0;
 }
 
 /* Set while park_restorable_count runs the writers over a copy of the document's names: no record reaches the
@@ -427,17 +439,14 @@ static void park_raw(const char *s, size_t n)
 #if APICLIENT_DEV
     g_park_stream_digest = park_fnv(g_park_stream_digest, s, n);
 #endif
+    if (!g_park_open) g_park_open = park_block_new();
     while (n) {
         size_t k;
-        if (!g_park_tail || g_park_tail->len == PARK_BLOCK_BYTES) {
-            ParkBlock *b = park_block_new();
-            if (g_park_tail) g_park_tail->next = b; else g_park_head = b;
-            g_park_tail = b;
-        }
-        k = PARK_BLOCK_BYTES - g_park_tail->len;
+        if (g_park_open_len == PARK_BLOCK_BYTES) park_seal();
+        k = PARK_BLOCK_BYTES - g_park_open_len;
         if (k > n) k = n;
-        memcpy(g_park_tail->bytes + g_park_tail->len, s, k);
-        g_park_tail->len += k; g_park_len += k; s += k; n -= k;
+        memcpy(g_park_open + g_park_open_len, s, k);
+        g_park_open_len += k; g_park_len += k; s += k; n -= k;
     }
 }
 
@@ -3741,26 +3750,55 @@ void cold_park(void)
        with no flow after it, so a whole-frontier park over an empty registry writes records that no later
        park_open_rec closes and that cold_park_flow's own ask is never reached to close either. */
     park_doc_agrees();
+    /* The park's last block leaves RAM with the rest, so the document is read between parks (cold_park_page). */
+    park_seal();
+}
+
+/* See cold.h. A block on the disk tier is read into the open block, which is empty between parks. */
+const char *cold_park_page(long i, size_t *len)
+{
+    const ParkSealed *e;
+    char *page;
+
+    DCHECK(i >= 0, "a park document page was asked at a negative index");
+    DCHECK(g_park_open_len == 0, "the park document was read during a park — every park seals its last block");
+    if (i >= g_park_sealed_n) return NULL;
+    e = &g_park_sealed[i];
+    DCHECK(e->len > 0 && e->len <= PARK_BLOCK_BYTES && (e->key != 0) == (e->resident == NULL),
+           "a park document block is empty, overfull, or both stored and resident, or neither");
+    if (e->resident) {
+        page = e->resident;
+    } else {
+        DCHECK(g_park_open != NULL, "a park document block is on the disk tier and the document has no open block");
+        engine_spill_read(e->key, 0, (uint8_t *)g_park_open, e->len);
+        page = g_park_open;
+    }
+    page[e->len] = 0;
+    /* No record needs escaping on its way to a host: each writer's charset (park_rec's digits, park_rec_cand's sink
+       letters, park_hex's hex) guarantees it, and a NUL would end the page early. */
+    for (size_t k = 0; k < e->len; k++)
+        DCHECK(page[k] != '"' && page[k] != '\\' && (unsigned char)page[k] >= 0x20 && (unsigned char)page[k] < 0x7f,
+               "a park record holds a byte that would need escaping on its way to a host — one of the record "
+               "writers accepted a field its charset should have refused");
+    *len = e->len;
+    return page;
 }
 
 void cold_park_write(ColdParkSink *sink, void *opaque)
 {
     /* THE DOCUMENT ITSELF, in the one language this file both writes and reads, handed over block by block in
        order. Nothing for a frontier that drained, which engine_sched_begin reads as "no residue". */
-    size_t total = 0;
+    size_t total = 0, len;
+    const char *page;
 #if APICLIENT_DEV
     uint64_t h = 0xcbf29ce484222325ull;
 #endif
-    for (const ParkBlock *b = g_park_head; b; b = b->next) {
-        DCHECK(b->len > 0 && b->len <= PARK_BLOCK_BYTES && (b->next == NULL) == (b == g_park_tail) &&
-                   (b->next == NULL || b->len == PARK_BLOCK_BYTES),
-               "the park document's chain holds an empty, overfull or unfilled inner block, or its tail is not "
-               "its last block — park_raw fills each block before it opens the next");
+    for (long i = 0; (page = cold_park_page(i, &len)) != NULL; i++) {
 #if APICLIENT_DEV
-        h = park_fnv(h, b->bytes, b->len);
+        h = park_fnv(h, page, len);
 #endif
-        total += b->len;
-        sink(b->bytes, b->len, opaque);
+        total += len;
+        sink(page, len, opaque);
     }
     DCHECK(total == g_park_len, "the park document's blocks hold a different length than park_raw appended");
 #if APICLIENT_DEV
@@ -3774,39 +3812,7 @@ size_t cold_park_bytes(void) { return g_park_len; }
 
 long cold_park_records(void) { return g_park_recs; }
 
-/* One block of the document rendered into the transport: each ';' becomes `","`. */
-static void park_json_sink(const char *bytes, size_t len, void *opaque)
-{
-    JsonBuf *b = opaque;
-    size_t run = 0;
-
-    for (size_t i = 0; i < len; i++) {
-        char c = bytes[i];
-        /* No record needs escaping: each writer's charset (park_rec's digits, park_rec_cand's sink letters,
-           park_hex's hex) guarantees it, so a byte that would need one is a writer with the wrong charset. */
-        DCHECK(c != '"' && c != '\\' && (unsigned char)c >= 0x20 && (unsigned char)c < 0x7f,
-               "a park record holds a byte that would need JSON escaping — the recipe grammar exists so that "
-               "cannot happen, so one of the record writers accepted a field it should have refused and the "
-               "host is about to store a value that will not parse");
-        if (c != ';') continue;
-        json_buf_raw_n(b, bytes + run, i - run);
-        json_buf_raw_n(b, "\",\"", 3);
-        run = i + 1;
-    }
-    json_buf_raw_n(b, bytes + run, len - run);
-}
-
-int cold_park_json(JsonBuf *b)
-{
-    if (!g_park_head) {
-        json_buf_raw(b, "[]");
-        return !b->lost;
-    }
-    json_buf_raw(b, "[\"");
-    cold_park_write(park_json_sink, b);
-    json_buf_raw(b, "\"]");
-    return !b->lost;
-}
+long cold_park_blocks_spilled(void) { return g_park_spilled; }
 
 /* ONE FIELD SEPARATOR, asked for where it is required. A record that does not have it is a record this file
    did not write, and reading past it would silently take the NEXT field's digits as this one's. */
@@ -6936,8 +6942,13 @@ int cold_resume(JSContext *ctx, const char *recipes)
 
 void cold_free(void)
 {
-    while (g_park_head) { ParkBlock *n = g_park_head->next; free(g_park_head); g_park_head = n; }
-    g_park_tail = NULL; g_park_len = 0; g_park_recs = 0;
+    for (long i = 0; i < g_park_sealed_n; i++) {
+        if (g_park_sealed[i].key) engine_spill_drop(g_park_sealed[i].key, g_park_sealed[i].len);
+        free(g_park_sealed[i].resident);
+    }
+    free(g_park_sealed); g_park_sealed = NULL; g_park_sealed_n = g_park_sealed_cap = 0; g_park_spilled = 0;
+    free(g_park_open); g_park_open = NULL; g_park_open_len = 0;
+    g_park_len = 0; g_park_recs = 0;
 #if APICLIENT_DEV
     g_park_stream_digest = 0xcbf29ce484222325ull;
 #endif

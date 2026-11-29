@@ -19,7 +19,7 @@
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>   /* EM_ASYNC_JS: the renderer's in-step host turn */
 #endif
-#include "solver/spill_js.h"   /* the renderer's disk tier, a Suspending import under qjs_step and qjs_teardown */
+#include "solver/spill_js.h"   /* the renderer's disk tier, a Suspending import under qjs_step, qjs_park_next and qjs_teardown */
 #include "quickjs.h"
 #include "browser/core/fetch/fetch.h"
 #include "browser/core/fetch/headers.h"
@@ -1482,6 +1482,32 @@ QJS_EXPORT const char *qjs_result_next(void)
     g_result_next = c->next;
     c->b[c->n] = 0;
     return c->b;
+}
+
+/* The park document (solver/cold.h), the ';'-joined records qjs_begin takes, a page at a time in order: the page
+   after the last one this entry answered, or "" after the last, after which the next ask begins at the first page
+   again. A page is read back from the disk tier, so this is a promising export, and it is the document's until the
+   next ask. The host reads it before qjs_teardown, which drops the document. */
+static long g_park_page;
+QJS_EXPORT const char *qjs_park_next(void)
+{
+    const char *page;
+    size_t len;
+
+    DCHECK(g_begun, "qjs_park_next was asked of an engine that never ran");
+#if defined(__EMSCRIPTEN__)
+    spill_js_suspend_enter();
+#endif
+    page = cold_park_page(g_park_page, &len);
+#if defined(__EMSCRIPTEN__)
+    spill_js_suspend_leave();
+#endif
+    if (!page) {
+        g_park_page = 0;
+        return "";
+    }
+    g_park_page++;
+    return page;
 }
 
 /* Whose world the heap is standing in now, composed at the instant the render is taken. `flow_running()` names the

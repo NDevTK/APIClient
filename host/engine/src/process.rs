@@ -462,6 +462,10 @@ impl EngineProcess {
         self.bytes_call(Call::ResultNext)
     }
 
+    pub fn qjs_park_next(&mut self) -> Result<Vec<u8>, EngineFailure> {
+        self.bytes_call(Call::ParkNext)
+    }
+
     /// qjs_teardown, then the process's own end, which must be a clean exit within the pump's grace.
     pub fn qjs_teardown(mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::Teardown)?;

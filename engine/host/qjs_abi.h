@@ -82,6 +82,8 @@ QJS_EXPORT int qjs_step(void);
 QJS_EXPORT const char *qjs_result(void);
 /* The result document's next page, "" after the last (main.c). */
 QJS_EXPORT const char *qjs_result_next(void);
+/* The park document's next page, "" after the last, read before qjs_teardown (main.c). */
+QJS_EXPORT const char *qjs_park_next(void);
 QJS_EXPORT void qjs_teardown(void);
 
 /* WHAT THE TRUSTED ZONE OWES THE FRONTIER, and how it pays. */

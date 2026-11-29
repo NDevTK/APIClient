@@ -2389,7 +2389,6 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         /* …and core/layout/layout_job.h's census, solver/metrics/layout.def's rows, spliced the same way. */
         JsonBuf layoutm = JSON_BUF_AT_REST;
         JsonBuf schema = JSON_BUF_AT_REST;
-        JsonBuf park = JSON_BUF_AT_REST;   /* the park document */
         /* …and what this instance did with the records a peer sent it — see engine.h for why the pair travels
            together and why a host's routed count is not comparable to a page's handler invocations. */
         long routedDelivered = 0, routedRefused = 0, routedZeroDelivery = 0;
@@ -2449,11 +2448,10 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         metrics_family_members_json(METRIC_FAMILY_SCENSUS, &scensus);
         metrics_family_members_json(METRIC_FAMILY_LAYOUT, &layoutm);
         metrics_schema_json(&schema);
-        cold_park_json(&park);
         {
             const JsonBuf *const pieces[] = { &eps, &sinks, &refires, &errs, &errsRetracted, &errsExplored, &posts, &env, &gaps,
                                               &scensus, &layoutm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
-                                              &absent, &novelty, &quantum, &park };
+                                              &absent, &novelty, &quantum };
         json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"fetchCallSites\":%s,\"securitySinks\":%s,"
                              /* …and the re-fires of recipes this instance was handed (solve_refires_json). */
                              "\"securityRefires\":%s,\"pageErrors\":%s,"
@@ -2596,7 +2594,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"served\":%ld,\"heldPeak\":%ld,\"holdsMet\":%ld},"
                              "\"_firstFireWork\":%lld,\"_workRetired\":%lld,"
                              "\"_novelty\":%s,"
-                             "\"_quantum\":%s,\"_park\":%s,\"_parkWhy\":\"%s\"}",
+                             "\"_quantum\":%s,\"_parkRecords\":%ld,\"_parkBytes\":%lld,\"_parkWhy\":\"%s\"}",
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
@@ -2628,13 +2626,11 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      cuts.taken, cuts.unparked, cuts.shed, cuts.arms, cuts.served, cuts.held_peak, cuts.holds_met,
                      (long long)solve_first_fire_work(), (long long)engine_work_retired(),
                      JSON_BUF_PIECE,
-                     JSON_BUF_PIECE,
-                     JSON_BUF_PIECE, engine_park_why());
+                     JSON_BUF_PIECE, cold_park_records(), (long long)cold_park_bytes(), engine_park_why());
         }
         json_buf_free(&scensus);
         json_buf_free(&layoutm);
         json_buf_free(&schema);
-        json_buf_free(&park);
     }
     json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&env);

@@ -277,6 +277,15 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
            docUrl: url, origin: new URL(url).origin, done: false };
 }
 
+/* An instance's park document: its pages (main.c's qjs_park_next, a promising export), joined into the
+   ';'-joined records qjs_begin takes. */
+async function parkDocument(e) {
+  let doc = '';
+  for (let page = await e.M.ccall('qjs_park_next', 'string', [], [], { async: true }); page !== '';
+       page = await e.M.ccall('qjs_park_next', 'string', [], [], { async: true })) doc += page;
+  return doc;
+}
+
 /* An instance's result document: its pages (main.c's qjs_result and qjs_result_next), joined into one document. */
 function resultDocument(e) {
   let doc = e.str('qjs_result');
@@ -894,7 +903,7 @@ const parked = engines[0];
 const postsAtPark = posts.length;
 parked.M.ccall('qjs_request_park', 'void', [], []);
 const parkStep = await parked.M.ccall('qjs_step', 'number', [], [], { async: true });
-const residue = JSON.parse(resultDocument(parked))._park.join(';');
+const residue = await parkDocument(parked);
 console.log(`\nphase 4: park step answered ${parkStep}, residue ${residue.length} bytes: ${residue}`);
 /* THE PARK'S OWN NOTICES, TAKEN BEFORE THE INSTANCE GOES: every world this session sent is dead from here on,
    and `b` holds a segment for each. */
@@ -1177,7 +1186,7 @@ if (process.argv[2] === 'park-probe') {
   /* NOT PUMPED. The record is in `perform_q` and no flow has stepped it, which is disjunct (1) exactly. */
   peer.M.ccall('qjs_request_park', 'void', [], []);
   const st = await peer.M.ccall('qjs_step', 'number', [], [], { async: true });
-  const res = JSON.parse(resultDocument(peer))._park.join(';');
+  const res = await parkDocument(peer);
   console.log(`park-probe: the peer parked holding an unstepped record — step ${st}, residue ${res.length} bytes`);
   console.log('park-probe: NO ABORT. cold.c now carries the record across a park, or the DCHECK it was ' +
               'written for is no longer reached by this shape — read solver/cold.c before believing the first.');

@@ -44,6 +44,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_result", "i64()"),
     ("qjs_emit_partial", "(i32)"),
     ("qjs_result_next", "i64()"),
+    ("qjs_park_next", "i64()"),
     ("qjs_set_platform_room", "()"),
     ("qjs_set_spill_store", "()"),
     ("qjs_teardown", "()"),
@@ -392,6 +393,11 @@ impl EngineInstance {
 
     pub fn qjs_result_next(&mut self) -> Vec<u8> {
         self.string_entry("qjs_result_next")
+    }
+
+    /// main.c's qjs_park_next: the park document's next page, empty after the last, read from the disk tier.
+    pub fn qjs_park_next(&mut self) -> Vec<u8> {
+        self.string_entry("qjs_park_next")
     }
 
     /// qjs_emit_partial: the engine prints its result document so far as one `@RESULT` line, the surface's rows

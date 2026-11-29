@@ -334,9 +334,10 @@ fn run(
     loop {
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
         // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
-        // result is printed as at any end. Named residual. Not covered: the zone keeps the result's `_park`
-        // residue nowhere. Next diff builds: its write to the host's frontier store and the next run's
-        // qjs_begin from it. How its absence would show: a stopped seed's next run starting from the seed.
+        // result is printed as at any end, then the park document (qjs_park_next). Named residual. Not covered:
+        // the zone keeps the park document nowhere. Next diff builds: its write to the host's frontier store and
+        // the next run's qjs_begin from it. How its absence would show: a stopped seed's next run starting from
+        // the seed.
         if !parking && apiclient_sandbox::platform::stop_requested() {
             inst.qjs_request_park()?;
             parking = true;
@@ -530,6 +531,23 @@ fn host_main() -> Result<(), EngineFailure> {
         put(&page);
     }
     put(b"\n");
+    // The park document, the ';'-joined records qjs_begin takes, on its own line a page at a time, so the zone holds
+    // one page of it however long it is.
+    let mut parked = false;
+    loop {
+        let page = inst.qjs_park_next()?;
+        if page.is_empty() {
+            break;
+        }
+        if !parked {
+            put(b"@PARK ");
+            parked = true;
+        }
+        put(&page);
+    }
+    if parked {
+        put(b"\n");
+    }
     drop(out);
     std::io::stdout()
         .flush()

@@ -815,8 +815,12 @@ async function child(docPath, schedName) {
     const json = e.str("qjs_result");
     if (!json) gateFail("qjs_result answered nothing — the result document did not serialize");
     const out = JSON.parse(json);
+    /* The park document crosses apart from the result (main.c's qjs_park_next), read before the teardown drops it. */
+    let park = "";
+    for (let page = await e.M.ccall("qjs_park_next", "string", [], [], { async: true }); page !== "";
+         page = await e.M.ccall("qjs_park_next", "string", [], [], { async: true })) park += page;
     e.M.ccall("qjs_teardown", "void", [], []);
-    return { result: out, partial, snapshots };
+    return { result: out, park, partial, snapshots };
   }
 
   /* THE DECLARED TRIPLE, LOOKED UP ONCE AND ASSERTED — a child is re-entered by NAME (`--run <doc> <sched>`),
@@ -838,15 +842,15 @@ async function child(docPath, schedName) {
 
   let result, partial = null, snapshots = 0;
   if (schedName === "park") {
-    const { result: first } = await session("", "park", policy);
+    const { result: first, park } = await session("", "park", policy);
     /* THE PRODUCER'S FIELD IS CHECKED, NEVER DEFAULTED — extension/bridge.js keeps the same DCHECK, and
        CLAUDE.md's rule is that a name read somewhere and written nowhere is a broken contract a `||` turns
        into a plausible datum. */
-    if (!Array.isArray(first._park))
-      gateFail("the result document of a PARKED session carries no `_park` array — the residue is what the " +
-               "host writes to IndexedDB and hands back to qjs_begin, so an absent one is a frontier that was " +
-               "dropped rather than paged out");
-    if (first._park.length === 0)
+    if (typeof first._parkRecords !== "number")
+      gateFail("the result document of a PARKED session carries no `_parkRecords` count — the residue is what the " +
+               "host stores and hands back to qjs_begin, so an absent count is a frontier that was dropped rather " +
+               "than paged out");
+    if (first._parkRecords === 0 || park === "")
       gateFail("the park wrote an EMPTY residue over a frontier that had a seeded flow in it — an empty park " +
                "document tells the host this engine was fully explored, so the whole frontier would be deleted");
     /* ASKED OF THE ONE SURFACE LIST, never of a second copy of it. This loop named its surfaces literally
@@ -866,7 +870,7 @@ async function child(docPath, schedName) {
                  "is sound only while the parking session emits nothing. It emitted something, so the two " +
                  "sessions' findings now have to be FOLDED, and that fold is endpoint.c's merge rule (see the " +
                  "park comment above): build it in one place before widening this schedule");
-    ({ result, snapshots } = await session(first._park.join(";"), "park", policy));
+    ({ result, snapshots } = await session(park, "park", policy));
   } else {
     ({ result, partial, snapshots } = await session("", schedName, policy));
   }
@@ -1008,7 +1012,7 @@ function wfqRowsMoved(a, b) {
 }
 const DROP = new Map([
   ["", new Set(["_switches", "_flows", "_candidates", "_jobsQueued", "_jobsRun", "_unitsDone",
-                "_worldSegmentsHeld", "_worldSegmentsMade", "_worldSegmentsForked", "_park",
+                "_worldSegmentsHeld", "_worldSegmentsMade", "_worldSegmentsForked", "_parkRecords", "_parkBytes",
                 "_sourceReads", "_sinkReached", "_sinkTainted", "_sinkNeedsSender", "_sinkUndeclared",
                 /* Counted once per (routed record, timeline offered it), so their sum is the number of flows
                    standing when the host routed — see the header. Zero in this gate by construction: nothing
