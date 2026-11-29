@@ -2435,3 +2435,8 @@ QJS_EXPORT void qjs_novelty_learn(const char *text)
                         "line alone");
     novelty_learn(text);
 }
+
+/* The identities this instance filed since the zone's take last reached the end, a page of set text at a time,
+   "" after the last (solver/novelty.h's novelty_take). Asked after each step, so what the product learns from
+   this instance reaches every peer at the next step boundary. */
+QJS_EXPORT const char *qjs_novelty_take(void) { return novelty_take(); }

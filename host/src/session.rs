@@ -20,13 +20,9 @@
 //! the asker before a reply that arrived earlier on the cluster's line.
 //!
 //! Novelty against the product: each instance reports to the record store in its stamp's partition. It is
-//! handed the partition's identities before its document is parsed and before each step, and its surface is
-//! folded in at the output cadence and at the end.
-//!
-//! Named residual. Not covered: the hand-off on the cluster's timeline, since an instance's identities reach
-//! the store at the output cadence, so a peer's step is handed what had been read by then. Next diff builds:
-//! an engine entry answering the identities filed since its last ask, read after every step. Its absence shows
-//! as two runs of a multi-instance session whose novelty censuses differ only in what a peer paid.
+//! handed the partition's identities before its document is parsed and before each step, and what it filed
+//! (qjs_novelty_take) is folded in after each step, so what one instance learns reaches its peers at their next
+//! step boundary, whatever the wall clock reads.
 //!
 //! Named residual. Not covered: the Level 1 order, since instances are stepped in turn and qjs_level1_account
 //! has no caller. Next diff: the site and document tree's UCB1 index over pulls of one work quantum. Its absence
@@ -1012,13 +1008,11 @@ impl Session {
             }
         }
         let me = &mut self.instances[i];
-        // A real page's frontier rarely drains, so the surface is read as it grows, every 750 ms: an output
-        // cadence, which orders nothing the scheduler runs. It is printed as the run's partial `@RESULT` line
-        // and folded into the record store.
+        absorb(&mut self.store, me)?;
+        // A real page's frontier rarely drains, so the surface is printed as it grows, every 750 ms: an output
+        // cadence, which orders nothing the scheduler runs.
         if me.last_partial.elapsed() >= Duration::from_millis(750) {
-            let doc = me.process.qjs_surface_document()?;
-            put_result(&doc, &[]);
-            absorb(&mut self.store, &mut me.reporter, at, &doc)?;
+            put_result(&me.process.qjs_surface_document()?, &[]);
             me.last_partial = Instant::now();
         }
         let notices = String::from_utf8(me.process.qjs_host_notices()?)
@@ -2160,8 +2154,8 @@ impl Session {
     /// The root's result document on stdout as `@RESULT <json>`, and its park document (the ';'-joined records
     /// qjs_begin takes) as `@PARK <records>` where it has one; each peer's on stderr as `[host] @PEERRESULT
     /// <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets, never merged);
-    /// each document's identities folded into the record store under the instance's stamp, with what the fold
-    /// did as `[host] @SURFACE <json>`; every instance torn down. Named residual. Not covered: the zone's acceptance of a result document by the
+    /// each instance's last identities folded into the record store, with its partition's size after as
+    /// `[host] @SURFACE <json>`; every instance torn down. Named residual. Not covered: the zone's acceptance of a result document by the
     /// census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
     /// engine wrote it. Next diff: the row sets generated into the host and asserted here. Its absence shows as
     /// a census row the engine stopped writing read by testing/census as a zero.
@@ -2178,8 +2172,13 @@ impl Session {
         let mut first = true;
         let mut store = self.store;
         for mut x in self.instances {
+            absorb(&mut store, &mut x)?;
+            eprintln!(
+                "[host] @SURFACE {}",
+                serde_json::json!({"instance": x.id.0, "partition": x.reporter.partition(),
+                                   "identities": store.partition_size(x.reporter.partition())})
+            );
             let doc = x.process.qjs_result_document()?;
-            absorb(&mut store, &mut x.reporter, x.id, &doc)?;
             let mut park = Vec::new();
             loop {
                 let page = x.process.qjs_park_next()?;
@@ -2227,27 +2226,18 @@ fn put_result(doc: &[u8], park: &[u8]) {
         .unwrap_or_else(|e| panic!("the result could not be flushed: {e}"));
 }
 
-/// Instance `id`'s result document `doc` folded into `store` through its account, and what the fold did as
-/// `[host] @SURFACE <json>`, each refused line beside it. A document that is not JSON is the engine failing.
-fn absorb(
-    store: &mut RecordStore,
-    r: &mut Reporter,
-    id: InstanceId,
-    doc: &[u8],
-) -> Result<(), EngineFailure> {
-    let v: serde_json::Value = serde_json::from_slice(doc)
-        .map_err(|e| EngineFailure(format!("the result document is not JSON: {e}")))?;
-    let got = store.absorb(r, v.get("_novelty").unwrap_or(&serde_json::Value::Null));
-    eprintln!(
-        "[host] @SURFACE {}",
-        serde_json::json!({"instance": id.0, "partition": r.partition(), "added": got.added,
-                           "refused": got.refused.len(), "product": store.product_size()})
-    );
-    for x in got.refused {
-        eprintln!(
-            "[host] @SURFACEREFUSED {}",
-            serde_json::json!({"instance": id.0, "line": x.line, "reason": x.reason})
-        );
+/// What instance `x` filed since its last take folded into `store` through its account, each refused
+/// line as `[host] @SURFACEREFUSED <json>`.
+fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure> {
+    for page in x.process.qjs_novelty_taken()? {
+        let text = String::from_utf8(page)
+            .map_err(|_| EngineFailure("the engine's identity take is not UTF-8".to_owned()))?;
+        for r in store.absorb(&mut x.reporter, &text).refused {
+            eprintln!(
+                "[host] @SURFACEREFUSED {}",
+                serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})
+            );
+        }
     }
     Ok(())
 }

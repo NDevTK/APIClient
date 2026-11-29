@@ -52,6 +52,16 @@ static NoveltyDrives g_drives = { PAGED_INIT(NoveltyDrive, reclaim_calloc) };
 #define DRIVE_AT(i) NoveltyDrives_at(&g_drives, (size_t)(i))
 static long g_drives_n, g_drives_lowered;
 static double g_landed;
+/* The identities filed since the zone's take last reached the end (novelty_take), in filing order: a plain one
+   once, a counted one once per drive. Emptied, keeping its pages, by the take that reaches the end. */
+PAGED_DEFINE(NoveltyFiled, NoveltyId)
+static NoveltyFiled g_filed = { PAGED_INIT(NoveltyId, reclaim_calloc) };
+static size_t g_filed_n, g_filed_taken;
+
+static void filed_push(NoveltyId id) {
+    CHECK(NoveltyFiled_grow(&g_filed, g_filed_n + 1), "novelty: OOM recording an identity for the zone's take");
+    *NoveltyFiled_at(&g_filed, g_filed_n++) = id;
+}
 
 static int id_eq(NoveltyId a, NoveltyId b) { return a.hi == b.hi && a.lo == b.lo; }
 
@@ -136,6 +146,7 @@ int novelty_note_at(NoveltyKind kind, NoveltyId id, const char *file, int line) 
     s->flags |= SLOT_OWN;
     g_own_n++;
     if (s->flags & SLOT_KNOWN) g_own_known_n++;
+    filed_push(id);
     return !(s->flags & SLOT_KNOWN);
 }
 
@@ -194,6 +205,7 @@ void novelty_drive_explored(NoveltyId id, unsigned seen, int64_t visits) {
         if (s->flags & SLOT_KNOWN) g_own_known_n++;
     }
     s->own_n++;
+    filed_push(id);
     CHECK(NoveltyDrives_grow(&g_drives, (size_t)g_drives_n + 1), "novelty: OOM recording a drive");
     *DRIVE_AT(g_drives_n++) = (NoveltyDrive){ id, seen, visits };
     if (seen) g_drives_lowered++;
@@ -262,6 +274,43 @@ void novelty_learn(const char *text) {
     }
 }
 
+/* The set line of own slot `s` into `line`, without its newline: a counted one with this instance's own count.
+   Answers its length. */
+static int own_line(char *line, size_t n, const NoveltySlot *s) {
+    int w = novelty_kind_counted[s->kind]
+        ? snprintf(line, n, "%s %016llx%016llx %u", novelty_kind_token[s->kind], (unsigned long long)s->id.hi,
+                   (unsigned long long)s->id.lo, s->own_n)
+        : snprintf(line, n, "%s %016llx%016llx", novelty_kind_token[s->kind], (unsigned long long)s->id.hi,
+                   (unsigned long long)s->id.lo);
+    CHECK(w > 0 && (size_t)w < n, "novelty: an identity line did not fit its buffer");
+    return w;
+}
+
+const char *novelty_take(void) {
+    static char page[4096];
+    size_t n;
+
+    if (g_filed_taken == g_filed_n) {
+        g_filed_n = g_filed_taken = 0;
+        return "";
+    }
+    n = (size_t)snprintf(page, sizeof page, "%s\n", NOVELTY_SPELLING);
+    while (g_filed_taken < g_filed_n) {
+        char line[64];
+        const NoveltySlot *s = slot_find(*NoveltyFiled_at(&g_filed, g_filed_taken));
+        int w;
+        DCHECK(s && (s->flags & SLOT_OWN), "an identity the take lists is not one this instance filed");
+        w = own_line(line, sizeof line, s);
+        if (n + (size_t)w + 2 > sizeof page) break;
+        memcpy(page + n, line, (size_t)w);
+        n += (size_t)w;
+        page[n++] = '\n';
+        g_filed_taken++;
+    }
+    page[n] = 0;
+    return page;
+}
+
 /* A count, as a JSON number. */
 static void json_long(JsonBuf *b, long v) {
     char num[24];
@@ -307,14 +356,8 @@ int novelty_json(JsonBuf *b) {
     json_buf_raw(b, ","); json_buf_key(b, "identities"); json_buf_raw(b, "[");
     for (size_t i = 0; i < g_cap; i++) {
         char line[64];
-        int w;
         if (!(SLOT_AT(i)->flags & SLOT_OWN)) continue;
-        w = novelty_kind_counted[SLOT_AT(i)->kind]
-            ? snprintf(line, sizeof line, "%s %016llx%016llx %u", novelty_kind_token[SLOT_AT(i)->kind],
-                       (unsigned long long)SLOT_AT(i)->id.hi, (unsigned long long)SLOT_AT(i)->id.lo, SLOT_AT(i)->own_n)
-            : snprintf(line, sizeof line, "%s %016llx%016llx", novelty_kind_token[SLOT_AT(i)->kind],
-                       (unsigned long long)SLOT_AT(i)->id.hi, (unsigned long long)SLOT_AT(i)->id.lo);
-        CHECK(w > 0 && (size_t)w < sizeof line, "novelty: an identity line did not fit its buffer");
+        own_line(line, sizeof line, SLOT_AT(i));
         if (wrote++) json_buf_raw(b, ",");
         json_buf_str(b, line);
     }
@@ -345,5 +388,6 @@ void novelty_free(void) {
     memset(g_paid, 0, sizeof g_paid);
     memset(g_unpaid, 0, sizeof g_unpaid);
     NoveltyDrives_free(&g_drives); g_drives_n = g_drives_lowered = 0;
+    NoveltyFiled_free(&g_filed); g_filed_n = g_filed_taken = 0;
     g_landed = 0.0;
 }

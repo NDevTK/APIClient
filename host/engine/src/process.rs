@@ -587,6 +587,18 @@ impl EngineProcess {
         self.unit_call(Call::NoveltyLearn(text.to_vec()))
     }
 
+    /// qjs_novelty_take: every page of the identities the instance filed since the last take, each a set text.
+    pub fn qjs_novelty_taken(&mut self) -> Result<Vec<Vec<u8>>, EngineFailure> {
+        let mut pages = Vec::new();
+        loop {
+            let page = self.bytes_call(Call::NoveltyTake)?;
+            if page.is_empty() {
+                return Ok(pages);
+            }
+            pages.push(page);
+        }
+    }
+
     /// qjs_surface: the result document's surface rows, every page read.
     pub fn qjs_surface_document(&mut self) -> Result<Vec<u8>, EngineFailure> {
         let mut doc = self.bytes_call(Call::Surface)?;

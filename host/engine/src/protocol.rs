@@ -84,6 +84,8 @@ pub enum Call {
     },
     /// qjs_novelty_learn: a set text of the product's known identities (solver/novelty.h's grammar).
     NoveltyLearn(Vec<u8>),
+    /// qjs_novelty_take: one page of the identities the instance filed since the last take, "" after the last.
+    NoveltyTake,
     /// qjs_request_park: the frontier is written down at the next step boundary, which answers DONE.
     RequestPark,
     /// The answer to the process's `SpillWrite`: the blob's key, 0 for a write the zone refused.
@@ -184,6 +186,7 @@ impl Call {
             | Call::HostNotices
             | Call::Result
             | Call::Surface
+            | Call::NoveltyTake
             | Call::ResultNext
             | Call::ParkNext
             | Call::Request(_) => AnswerType::Bytes,
@@ -350,6 +353,7 @@ const JOIN: u8 = 33;
 const PAINT: u8 = 34;
 const REQUEST_PAINT_EVERY_WORLD: u8 = 35;
 const NOVELTY_LEARN: u8 = 40;
+const NOVELTY_TAKE: u8 = 41;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -565,6 +569,7 @@ impl Call {
             Call::HostNotices => bare(HOST_NOTICES),
             Call::Result => bare(RESULT),
             Call::Surface => bare(SURFACE),
+            Call::NoveltyTake => bare(NOVELTY_TAKE),
             Call::ResultNext => bare(RESULT_NEXT),
             Call::ParkNext => bare(PARK_NEXT),
             Call::Teardown => bare(TEARDOWN),
@@ -773,6 +778,7 @@ impl Call {
             HOST_NOTICES => Call::HostNotices,
             RESULT => Call::Result,
             SURFACE => Call::Surface,
+            NOVELTY_TAKE => Call::NoveltyTake,
             RESULT_NEXT => Call::ResultNext,
             PARK_NEXT => Call::ParkNext,
             TEARDOWN => Call::Teardown,
@@ -1067,6 +1073,7 @@ mod tests {
                 reason: b"blocked-signal:provenance=forced".to_vec(),
             },
             Call::Surface,
+            Call::NoveltyTake,
             Call::NoveltyLearn(b"novelty/2\nendpoint 3f3cd10f7581604d87d28e192080bc3b\n".to_vec()),
             Call::RequestPark,
             Call::SpillWritten(9),

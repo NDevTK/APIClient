@@ -15,7 +15,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use apiclient_view::identity::{Identity, Line};
-use serde_json::Value;
 
 /// A reporter of this store, numbered from 1.
 type ReporterId = u32;
@@ -110,33 +109,33 @@ impl RecordStore {
         }
     }
 
-    /// How many value identities the product holds across every partition and spelling: what Level 1's
-    /// discount is keyed on. A counted identity is optimism about uncalled code, not value, and is not counted.
-    pub fn product_size(&self) -> usize {
+    /// How many value identities `partition` holds across its spellings. A counted identity is optimism about
+    /// uncalled code, not value, and is not counted.
+    pub fn partition_size(&self, partition: &str) -> usize {
         self.parts
-            .values()
-            .flat_map(|sets| sets.values())
-            .map(|s| s.plain)
-            .sum()
+            .get(partition)
+            .map_or(0, |sets| sets.values().map(|s| s.plain).sum())
     }
 
-    /// Folds one result document's `_novelty` member (novelty.h's novelty_json: `{spelling, identities[], …}`)
-    /// into `r`'s partition. A member of another shape is refused whole; a line outside the set grammar, or a
-    /// count below the one `r` reported before, is refused alone. A counted line adds what `r`'s count rose by
-    /// since its last report, so one drive is counted once however many results repeat it.
-    pub fn absorb(&mut self, r: &mut Reporter, novelty: &Value) -> Absorbed {
-        let shape = novelty
-            .get("spelling")
-            .and_then(Value::as_str)
-            .zip(novelty.get("identities").and_then(Value::as_array));
-        let Some((spelling, lines)) = shape.filter(|(s, _)| spelling_ok(s)) else {
-            let shown: String = novelty.to_string().chars().take(200).collect();
+    /// Folds one set text an instance stated (novelty.h's novelty_take: its spelling line, then one
+    /// newline-terminated line per identity it filed) into `r`'s partition. A text with no spelling line or an
+    /// unterminated last line is refused whole; a line outside the set grammar, or a count below the one `r`
+    /// reported before, is refused alone. A counted line adds what `r`'s count rose by since its last report,
+    /// so one drive is counted once however many takes repeat it.
+    pub fn absorb(&mut self, r: &mut Reporter, text: &str) -> Absorbed {
+        let whole = text
+            .strip_suffix('\n')
+            .and_then(|t| t.split_once('\n').or(Some((t, ""))))
+            .filter(|(spelling, _)| spelling_ok(spelling));
+        let Some((spelling, body)) = whole else {
+            let shown: String = text.chars().take(200).collect();
             return Absorbed {
                 added: 0,
                 refused: vec![Refusal {
                     line: shown,
-                    reason: "not a `_novelty` record {spelling, identities[]} with a spelling of one word"
-                        .to_owned(),
+                    reason:
+                        "not a set text: a one-word spelling line, then newline-terminated lines"
+                            .to_owned(),
                 }],
             };
         };
@@ -147,14 +146,7 @@ impl RecordStore {
             .entry(spelling.to_owned())
             .or_default();
         let mut out = Absorbed::default();
-        for v in lines {
-            let Some(text) = v.as_str() else {
-                out.refused.push(Refusal {
-                    line: v.to_string(),
-                    reason: "an identity that is not a string".to_owned(),
-                });
-                continue;
-            };
+        for text in body.split('\n').filter(|_| !body.is_empty()) {
             let line = match Line::parse(text) {
                 Ok(l) => l,
                 Err(why) => {
@@ -264,15 +256,16 @@ impl RecordStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     const A: &str = "endpoint 3f3cd10f7581604d87d28e192080bc3b";
     const B: &str = "endpoint 5a83af37d66c115d2c920bbefe05a03f";
     const H: &str = "header 35d83127707995eb9af9484e840c6cd3";
     const D: &str = "drive 8f1c30432055408df67b4da407278909";
 
-    fn nov(lines: &[&str]) -> Value {
-        json!({"spelling": "novelty/2", "scope": "https://a.test", "identities": lines})
+    fn nov(lines: &[&str]) -> String {
+        lines
+            .iter()
+            .fold("novelty/2\n".to_owned(), |t, l| t + l + "\n")
     }
 
     /// One instance's identities reach a second instance of its partition, and no other partition's; the
@@ -294,7 +287,8 @@ mod tests {
             0,
             "a repeat is no growth"
         );
-        assert_eq!(s.product_size(), 2);
+        assert_eq!(s.partition_size("https://a.test"), 2);
+        assert_eq!(s.partition_size("https://b.test"), 0);
         let mut two = s.reporter("https://a.test");
         assert_eq!(s.owed(&mut two), vec![format!("novelty/2\n{A}\n{H}\n")]);
         assert!(s.owed(&mut two).is_empty(), "a handover is not repeated");
@@ -334,7 +328,7 @@ mod tests {
             (0, 1),
             "a count below its last is refused"
         );
-        assert_eq!(s.product_size(), 0, "a drive is not a value identity");
+        assert_eq!(s.partition_size("o"), 0, "a drive is not a value identity");
     }
 
     /// The engine's statement is input: a malformed member is refused whole and a malformed line alone, and
@@ -344,23 +338,28 @@ mod tests {
         let mut s = RecordStore::new();
         let mut r = s.reporter("o");
         for bad in [
-            json!(null),
-            json!({"identities": [A]}),
-            json!({"spelling": "a b", "identities": [A]}),
-            json!({"spelling": "novelty/2", "identities": A}),
+            String::new(),
+            format!("{A}\n"),
+            format!("novelty 2\n{A}\n"),
+            format!("novelty/2\n{A}"),
+            "novelty/2".to_owned(),
         ] {
             let got = s.absorb(&mut r, &bad);
             assert_eq!(
                 (got.added, got.refused.len()),
                 (0, 1),
-                "{bad} is refused whole"
+                "{bad:?} is refused whole"
             );
         }
-        let got = s.absorb(&mut r, &json!({"spelling": "novelty/2",
-                                           "identities": [A, 7, "endpoint 3F", &format!("{A} 2"), D]}));
+        assert_eq!(
+            s.absorb(&mut r, "novelty/2\n"),
+            Absorbed::default(),
+            "an empty set text"
+        );
+        let got = s.absorb(&mut r, &nov(&[A, "", "endpoint 3F", &format!("{A} 2"), D]));
         assert_eq!(got.added, 1);
         assert_eq!(got.refused.len(), 4, "{:?}", got.refused);
-        assert_eq!(s.product_size(), 1);
+        assert_eq!(s.partition_size("o"), 1);
     }
 
     /// Two spellings' sets are kept apart and both are handed.
@@ -369,11 +368,8 @@ mod tests {
         let mut s = RecordStore::new();
         let mut one = s.reporter("o");
         s.absorb(&mut one, &nov(&[A]));
-        s.absorb(
-            &mut one,
-            &json!({"spelling": "novelty/3", "identities": [A]}),
-        );
-        assert_eq!(s.product_size(), 2);
+        s.absorb(&mut one, &format!("novelty/3\n{A}\n"));
+        assert_eq!(s.partition_size("o"), 2);
         let mut two = s.reporter("o");
         assert_eq!(
             s.owed(&mut two),

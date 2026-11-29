@@ -91,6 +91,12 @@ void novelty_drive_explored(NoveltyId id, unsigned seen, int64_t visits);
    including before the agent's document exists. A text under another spelling is refused whole and counted. */
 void novelty_learn(const char *text);
 
+/* The identities this instance filed since the take last reached the end, as one page of set text (the line
+   NOVELTY_SPELLING, then lines in filing order, a counted one with this instance's own count at the take), or ""
+   once every filed identity was taken. The trusted zone asks after each step until "", so it folds what grew in
+   time proportional to the growth. The page is this file's until the next call. */
+const char *novelty_take(void);
+
 /* The `_novelty` member of the result document (owned): the spelling, the scope, the per-kind census of asks
    (paid + knownUnpaid) and the set sizes, `identities`, every identity this instance filed, as set lines without
    their newline (a counted one with this instance's own count), and `drives`, each drive filed with the count it
