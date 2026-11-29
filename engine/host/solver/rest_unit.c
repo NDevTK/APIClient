@@ -118,6 +118,14 @@
    at core/timing/thread_work.h's image decode rate 16 KiB charges 1472 of the quantum's 54000. */
 #define REST_UNIT_IMAGE_DECODE_BYTES_N   16384u
 
+/* Reclaims a pressure batch makes per rest point, 64. The floor is a rest's cost: the slice's return to the host and
+   the next slice's read of the episode's live bytes and target, which a few reclaims amortize. The ceiling is the
+   host's wait: a park request or a reply reaches the engine only between slices, and a reclaim that banks no
+   residency work (a shed, a disk-tier move) is held by no other bound of the batch. A placeholder, not a value:
+   excalidraw at 9ef52883 took 448 reclaims in one batch, 433 of them banking no residency work; what sets it is a
+   batch's thread time per reclaim, read on real sites under pressure. */
+#define REST_UNIT_PRESSURE_RECLAIMS_N   64u
+
 size_t rest_unit_items(RestUnitKind kind)
 {
     size_t n = 0;
@@ -141,6 +149,7 @@ size_t rest_unit_items(RestUnitKind kind)
     case REST_UNIT_ORPHAN_ENTRIES: n = REST_UNIT_ORPHAN_ENTRIES_N; break;
     case REST_UNIT_DOM_NODES: n = REST_UNIT_DOM_NODES_N; break;
     case REST_UNIT_IMAGE_DECODE_BYTES: n = REST_UNIT_IMAGE_DECODE_BYTES_N; break;
+    case REST_UNIT_PRESSURE_RECLAIMS: n = REST_UNIT_PRESSURE_RECLAIMS_N; break;
     }
     /* No `default:` arm, so clang's -Wswitch (on by default) warns about a kind with no case here; such a
        kind, or an integer cast into the enum, leaves `n` at zero and fails the check below. */

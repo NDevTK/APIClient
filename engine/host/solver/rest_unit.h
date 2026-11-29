@@ -138,7 +138,12 @@ typedef enum {
     /* One byte of an encoded image revealed to its decoder (core/image/image_decoder.h), which resumes until it
        has read them and suspends. Cost: the decoder's work over those bytes, charged as core/timing/thread_work.h's
        image decode by the same input. */
-    REST_UNIT_IMAGE_DECODE_BYTES
+    REST_UNIT_IMAGE_DECODE_BYTES,
+    /* One reclaim a RAM pressure batch makes at rest (solver/engine.c's engine_relocate_under_pressure): a held
+       snapshot's or a written stub's shed, a stub's bytes or a frozen segment moved to the disk tier, or a sale.
+       The batch ends at the unit and the slice returns to the host; the episode goes on at the next slice. Cost:
+       residency's own, which is no flow's work, so bound (2) holds for any unit and no bracket measures it. */
+    REST_UNIT_PRESSURE_RECLAIMS
 } RestUnitKind;
 
 /* How many items of `kind` one rest point covers; at least 1 (asserted). It takes only the kind, which is

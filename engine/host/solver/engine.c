@@ -17379,7 +17379,8 @@ static long engine_shed_layout_jobs(uint64_t target) {
    (engine_sale_release) and pressure reads the live bytes again only once they have finished. A batch is sized in bytes: the excess over the last batch's measured
    yield per member, since what a sold member's frame chain and private objects hold is counted by no census row.
    With no yield to size it (the first batch, or one whose collection gave nothing back) it is twice the last. A
-   batch holds the thread for a quantum of its sales' residency work, as a collector slice does, and ends there.
+   batch holds the thread for a quantum of its sales' residency work, as a collector slice does, or for a rest unit
+   of reclaims (REST_UNIT_PRESSURE_RECLAIMS), which bounds those that bank none, and ends at the first.
    Answers whether the episode is still open above its target, in which case the slice runs no flow work: one
    flow quantum can fork more members than a quantum of sales relocates, so an episode that let flows run between
    its batches would be outgrown to the floor, where a block a sale cannot form is refused. */
@@ -17390,7 +17391,8 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
     uint64_t line, ref, fp, live;
     /* `sold` counts members given back, a held snapshot shed or a sale; only the sales are `g_pressure_sold`, read
        off the refusal edge's own sale counter. */
-    long sold = 0, unpaid = 0, want, sales_before = g_reclaim_sales;
+    long sold = 0, unpaid = 0, want, sales_before = g_reclaim_sales, withdrawn_before = g_reclaim_withdrawn;
+    const long rest = (long)rest_unit_items(REST_UNIT_PRESSURE_RECLAIMS);
     const int64_t residency0 = g_residency_work;
     bool at_floor = false;
     JSGCCycleStats st;
@@ -17438,7 +17440,7 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
                                 : (g_pressure_last > 0 ? 2 * g_pressure_last : 1);
     g_pressure_batch_live = live;
     /* What a sale frees outright (its layout jobs, its delta) shows at once, so the batch ends there too. */
-    while (sold < want && (uint64_t)c_alloc_live() > g_pressure_target &&
+    while (sold < want && sold < rest && (uint64_t)c_alloc_live() > g_pressure_target &&
            g_residency_work - residency0 < ENGINE_QUANTUM_WORK) {
         const int64_t before = g_residency_work;
 
@@ -17465,11 +17467,13 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
     }
     DCHECKF(sold > 0 || at_floor, "a pressure batch above its target (live %zu, target %llu) sold nothing and met "
             "no floor", c_alloc_live(), (unsigned long long)g_pressure_target);
-    /* The slice is kept only by a batch that sold a member, and a kept slice runs no flow, so the slices an episode
-       keeps end with the resident members; a batch whose sales were all withdrawn leaves the slice to the flows.
-       What a sale frees is read after the collections it owes, not here: its stub's bytes are allocated before
-       its release, and the cycles it leaves are the collector's. */
-    if (at_floor || (uint64_t)c_alloc_live() <= g_pressure_target || g_reclaim_sales == sales_before)
+    /* The slice is kept only by a batch that sold a member, or rested at its unit with a reclaim that was no
+       withdrawn sale, and a kept slice runs no flow, so the slices an episode keeps end with the resident members
+       and the moves and sheds left; a batch whose sales were all withdrawn leaves the slice to the flows. What a
+       sale frees is read after the collections it owes, not here: its stub's bytes are allocated before its
+       release, and the cycles it leaves are the collector's. */
+    if (at_floor || (uint64_t)c_alloc_live() <= g_pressure_target ||
+        (g_reclaim_sales == sales_before && (sold < rest || sold == g_reclaim_withdrawn - withdrawn_before)))
         return false;
     g_pressure_slices++;
     return true;
