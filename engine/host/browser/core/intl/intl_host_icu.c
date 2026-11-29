@@ -195,6 +195,24 @@ static char *bcp47_of(const char *icu)
     return reclaim_strdup(buf);
 }
 
+/* Whether CLDR's alias data in the pinned ICU data (metadata.res, alias/<table>) holds `key`. */
+static bool cldr_alias_holds(const char *table, const char *key)
+{
+    UErrorCode st = U_ZERO_ERROR, hit = U_ZERO_ERROR;
+    UResourceBundle *m = ures_openDirect(NULL, "metadata", &st);
+    UResourceBundle *a = ures_getByKey(m, "alias", NULL, &st), *t = ures_getByKey(a, table, NULL, &st), *e;
+    bool held;
+
+    CHECKF(U_SUCCESS(st), "the pinned ICU data holds no CLDR alias table %s: %s", table, u_errorName(st));
+    e = ures_getByKey(t, key, NULL, &hit);
+    held = U_SUCCESS(hit);
+    ures_close(e);
+    ures_close(t);
+    ures_close(a);
+    ures_close(m);
+    return held;
+}
+
 /* ECMA-402 §6.2.2 CanonicalizeUnicodeLocaleId ( locale ), by UTS #35 Annex C through ICU's canonicalization. */
 static char *canonical_tag(const char *tag)
 {
@@ -209,11 +227,29 @@ static char *canonical_tag(const char *tag)
     return out;
 }
 
+/* A page's tag canonicalized. uloc_canonicalize maps no CLDR alias (uloc.h says so; uloc_toLanguageTag maps the
+   deprecated language codes), while UTS #35 Annex C replaces every aliased subtag, as icu::Locale::canonicalize
+   does in V8's Intl::ValidateAndCanonicalizeUnicodeLocaleId: Chrome 155 answers sr-Latn for sh, sr-Latn-RS for
+   sh-YU and fil for tl. So an answer whose language, script or region CLDR still aliases is wrong, and fails. */
 static char *locale_canonicalize(const IntlHostRequest *req)
 {
-    char *c = canonical_tag(arg(req, 0, INTL_VALUE_STRING)->str), *a;
+    static const char *const TABLE[3] = { "language", "script", "territory" };
+    char *c = canonical_tag(arg(req, 0, INTL_VALUE_STRING)->str), *back, sub[3][ULOC_FULLNAME_CAPACITY], *a;
+    UErrorCode st = U_ZERO_ERROR;
 
     if (!c) return answer_throw("RangeError", "Incorrect locale information provided");
+    back = icu_locale_of(c);
+    CHECKF(back != NULL, "ICU could not read back its own canonical tag %s", c);
+    uloc_getLanguage(back, sub[0], (int32_t)sizeof sub[0], &st);
+    uloc_getScript(back, sub[1], (int32_t)sizeof sub[1], &st);
+    uloc_getCountry(back, sub[2], (int32_t)sizeof sub[2], &st);
+    free(back);
+    CHECKF(U_SUCCESS(st), "ICU could not split the canonical tag %s: %s", c, u_errorName(st));
+    for (int i = 0; i < 3; i++)
+        if (sub[i][0] && cldr_alias_holds(TABLE[i], sub[i]))
+            DFAILF("CanonicalizeUnicodeLocaleId answered %s, whose %s subtag %s CLDR aliases: UTS #35 Annex C's "
+                   "replacement is icu::Locale::canonicalize, a C++ API; bind it in a C++ unit beside this file",
+                   c, TABLE[i], sub[i]);
     a = answer_string(c);
     free(c);
     return a;
