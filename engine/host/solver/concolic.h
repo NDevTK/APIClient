@@ -29,7 +29,7 @@ void concolic_value_class_free(void);
    releases, which this asserts and which it NAMES the delinquent component of) and the installed @S
    substitution. The value CLASS is deliberately not among them and the release says why at the line that
    checks it. */
-void concolic_free(void);
+void concolic_free(JSContext *ctx);
 /* test_forced.c's @BOUND: two spellings differing past their bound keep two shapes and two identities. */
 void concolic_bound_selftest(void);
 

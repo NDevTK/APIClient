@@ -24120,8 +24120,9 @@ static JSShapeProperty *find_own_property(JSProperty **ppr, JSObject *p, JSAtom 
 /* Does this write land on an ARRAY'S `length` with an OBJECT value — the one write besides a TypedArray element
    whose target coerces V, and the only one that coerces it TWICE? JS_PROP_LENGTH is what routes a write to
    set_array_length, so it is exactly the condition, and asking for the OWN slot keeps an inherited or shadowed
-   `length` out of it. */
-static bool arr_len_write_needs_toprim(JSValueConst target, JSAtom atom, JSValueConst val)
+   `length` out of it. An unknown whose example is an Array answers its `length` define with §10.4.2.4 over its
+   record (the solver's exotic table), so its write coerces V the same way. */
+static bool arr_len_write_needs_toprim(JSContext *ctx, JSValueConst target, JSAtom atom, JSValueConst val)
 {
     JSObject *p;
     JSShapeProperty *prs;
@@ -24130,6 +24131,13 @@ static bool arr_len_write_needs_toprim(JSValueConst target, JSAtom atom, JSValue
     if (JS_VALUE_GET_TAG(target) != JS_TAG_OBJECT) return false;
     if (atom != JS_ATOM_length) return false;
     p = JS_VALUE_GET_OBJ(target);
+    if (js_value_is_concolic(target)) {
+        JSValue ex = g_concolic.example(ctx, target);
+        bool is_arr = JS_VALUE_GET_TAG(ex) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(ex)->class_id == JS_CLASS_ARRAY;
+
+        JS_FreeValue(ctx, ex);
+        return is_arr;
+    }
     if (p->class_id != JS_CLASS_ARRAY) return false;
     prs = find_own_property(&pr, p, atom);
     return prs && (prs->flags & JS_PROP_LENGTH) != 0;
@@ -36004,7 +36012,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.gp_ta_site);
                         ir.gp_al_phase = AL_TA_PRIM;
                         JUMP(do_array_len_start);
-                    } else if (arr_len_write_needs_toprim(fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, ir.gp_val)
+                    } else if (arr_len_write_needs_toprim(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, ir.gp_val)
                                && (ir.gp_op == GP_SET || (ir.gp_op == GP_DEFINE && (gp_dflags_r & JS_PROP_HAS_VALUE)))) {
                         /* 10.4.2.4's two coercions of V are the page's code, and this arm established that the
                            walk itself invokes nothing — so the ONLY user code in the write is them. Both
@@ -43516,7 +43524,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-2];
-                if (unlikely(arr_len_write_needs_toprim(obj, atom, sp[-1]))) {
+                if (unlikely(arr_len_write_needs_toprim(ctx, obj, atom, sp[-1]))) {
                     /* the target coerces V twice, which only the keyed entry can park across — so the whole
                        write becomes the request it already knows how to drive, rather than a second driver here. */
                     JSOpKeyed *ok;
@@ -44345,7 +44353,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         JUMP(do_getprop_tramp);
                     }
-                    if (unlikely(arr_len_write_needs_toprim(sp[-3], katom, sp[-1]))) {
+                    if (unlikely(arr_len_write_needs_toprim(ctx, sp[-3], katom, sp[-1]))) {
                         /* `a[k] = obj` where k resolves to `length`: 10.4.2.4 coerces V TWICE, which is the one
                            thing the coerce-then-resume idiom above cannot express, so the whole write becomes
                            the request the keyed entry drives. The DCHECK in set_array_length is what found this

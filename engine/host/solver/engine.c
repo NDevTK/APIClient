@@ -19738,7 +19738,7 @@ void solver_agent_free(JSContext *ctx)
        every line above may still read it. It is also the one registry here that browser components write into,
        each row a claim given back on core/platform.h's release column before this call, so its first assert is a
        checked statement about its claimants and names the one that did not give its row back. */
-    concolic_free();
+    concolic_free(ctx);
     /* And the teardown window closes: a host running many agents in one process would otherwise have the next
        agent's solver_agent_free read a frontier release that belonged to the previous one. */
     g_frontier_released = 0;

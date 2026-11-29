@@ -1247,6 +1247,8 @@ static const TfServed TF_SERVED[] = {
       "}" },
     /* HTML_REPLYROLE's account reply: a viewer, so the document's admin arm is reachable only by forcing. */
     { "https://x.test/api/rrme", "application/json", "{\"role\":\"viewer\",\"id\":42,\"org\":\"acme\"}" },
+    /* HTML_ARRLENREC's record: a member whose example is an Array, which the document writes through `length`. */
+    { "https://x.test/api/arrlenrec", "application/json", "{\"list\":[1,2,3]}" },
     /* HTML_ISARRAYTYPE's record: a member whose example is an Object, which the document tests as a Boolean. */
     { "https://x.test/api/iarec", "application/json", "{\"f\":{\"a\":1}}" },
     /* HTML_REFLECTINT's reply: an integer, a non-numeric string and a negative integer for the reflected setters. */
@@ -3015,6 +3017,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/poisonset.h"
 #include "fixture/poisonro.h"
 #include "fixture/intlcfg.h"
+#include "fixture/arrlenrec.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -4031,6 +4034,7 @@ TF_DOCS[] = {
     { "poisonset", HTML_POISONSET },
     { "poisonro", HTML_POISONRO },
     { "intlcfg", HTML_INTLCFG },
+    { "arrlenrec", HTML_ARRLENREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -32598,6 +32602,21 @@ TF_UNIT void probes_intlcfg(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `arrlenrec` document (fixture/arrlenrec.h): a reply member whose example is an Array answers its
+   `length` writes as an Array does, with Chrome's values. */
+TF_UNIT void probes_arrlenrec(const char *js, Probe *tab, int *n) {
+    const char *a_why = NULL; int a_tt = 1;
+    fold_row(&a_tt, &a_why, !!strstr(js, "\"/api/arrlen-set"),
+             "NOT REACHED: there is no /api/arrlen-set record, so a `length` write over the record aborted");
+    fold_row(&a_tt, &a_why,
+             param_value_only_undriven(js, "/api/arrlen-set", "s", "1.true.true.true.false.false.4.2.2.true"),
+             "the record's `length` writes did not answer Chrome's 1.true.true.true.false.false.4.2.2.true");
+    const Probe rows[] = {
+        { "arrlenrec", a_tt, "/api/arrlen-set", SESS_EXPLORE, a_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -39172,6 +39191,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_poisonset);
     PROBES_DOC(probes_poisonro);
     PROBES_DOC(probes_intlcfg);
+    PROBES_DOC(probes_arrlenrec);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);

@@ -2799,6 +2799,9 @@ static JSValue pin_of(JSContext *ctx, const char *src) {
 }
 
 static JSClassID g_concolic_class = 0;   /* runtime-allocated; 0 until concolic_init */
+/* The private key an object example's in-place record hangs off (example_note_written): minted by concolic_init
+   and given back by concolic_free, once per agent. */
+static JSAtom g_written_key = JS_ATOM_NULL;
 
 typedef struct { ConcolicRecordBytes *out; size_t (*block)(const void *p); } ConcolicRecordWalk;
 static void concolic_record_visit(const void *rec, size_t owned, void *ud)
@@ -5942,6 +5945,55 @@ static int example_slot(JSContext *ctx, JSValueConst parent_example, JSAtom atom
     return 1;
 }
 
+/* The members of an object example a define changed in place. A non-configurable member cannot be moved onto the
+   record (§10.1.10.1 OrdinaryDelete step 4 keeps it on the example), so the record's own slots cannot say that
+   the page wrote it; the example's in-place record does, under a private key no reflection lists. Both live in
+   the example's own slots, so the COW delta isolates them per flow like any other write to it. */
+static int concolic_has_own_slot(JSContext *ctx, JSValueConst obj, JSAtom atom);
+static JSValue example_written_record(JSContext *ctx, JSValueConst ex)
+{
+    JSPropertyDescriptor d;
+    int r;
+
+    DCHECK(g_written_key != JS_ATOM_NULL, "an example's written members were asked for before concolic_init");
+    r = JS_GetOwnSlotDesc(ctx, &d, ex, g_written_key);
+    DCHECK(r >= 0, "a slot read of an example's in-place record threw — a shape lookup has no completion but OOM");
+    if (r <= 0)
+        return JS_UNDEFINED;
+    DCHECK(!(d.flags & JS_PROP_GETSET) && JS_IsObject(d.value),
+           "an example's in-place record is not the null-prototype object example_note_written hangs there");
+    return d.value;
+}
+
+/* Whether the page's own define wrote the object example's member `atom` in place. */
+static int example_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
+{
+    JSValue rec = example_written_record(ctx, ex);
+    int w = JS_IsObject(rec) && concolic_has_own_slot(ctx, rec, atom);
+
+    JS_FreeValue(ctx, rec);
+    return w;
+}
+
+/* Records that a define wrote the object example's member `atom` in place: a read of it is then the page's
+   value in every world, not the source's. The record has a null prototype, so its own defines reach no page
+   code (core/idl_slots.h states the rule). */
+static void example_note_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
+{
+    JSValue rec = example_written_record(ctx, ex);
+
+    if (!JS_IsObject(rec)) {
+        rec = JS_NewObjectProto(ctx, JS_NULL);
+        CHECK(!JS_IsException(rec), "concolic: OOM making an example's in-place record");
+        CHECK(JS_DefinePropertyValue(ctx, ex, g_written_key, JS_DupValue(ctx, rec),
+                                     JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) == 1,
+              "concolic: an example refused its in-place record, which a private key's define cannot do but on OOM");
+    }
+    CHECK(JS_DefinePropertyValue(ctx, rec, atom, JS_TRUE, JS_PROP_C_W_E) == 1,
+          "concolic: OOM noting a member written in place");
+    JS_FreeValue(ctx, rec);
+}
+
 /* The member's example, read off the parent's by §10.1.8.1 OrdinaryGet ( obj, propertyKey, receiver ): 1 with
    `*out` owned (`undefined` included) where one is held, 0 where none is. The walk decides where the member is:
    the parent's own slot, then each [[Prototype]], a primitive's being its realm's %Number.prototype% and kin
@@ -6381,6 +6433,23 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
     JSValue r;
 
     if (!c) return JS_UNDEFINED;
+    /* A member the page's own define wrote in place holds the page's value in every world, so no source read
+       answers it: neither the candidate below nor the member mint. */
+    {
+        JSValue wex, wv;
+        int wflags;
+
+        if (record_example(ctx, c, &wex) && JS_IsObject(wex) && example_written(ctx, wex, atom)) {
+            int held = example_slot(ctx, wex, atom, &wv, &wflags);
+
+            DCHECK(held && !(wflags & JS_PROP_GETSET),
+                   "a member noted as written in place is not a data property of the example — the note is made "
+                   "only after the example's own define accepted a value for it, and it is never deleted");
+            JS_FreeValue(ctx, wex);
+            return wv;
+        }
+        JS_FreeValue(ctx, wex);
+    }
     field = JS_AtomToCString(ctx, atom);
     shape = shape_cat(c->shape ? c->shape : "{}", ".", field ? field : "?");
     f[0] = c->ident; f[1] = field;                           /* a name that would not convert -> no identity */
@@ -10356,13 +10425,12 @@ static int concolic_exotic_get_own(JSContext *ctx, JSPropertyDescriptor *desc, J
        has no value (example_slot) and is still reported as a data property, since what the getter would
        compute is unknown. */
     JS_FreeValue(ctx, ev);
-    /* The attributes are the record's for an object example and §10.4.3's for a String one: every member of a
-       record can be materialised (the define below moves it onto the object), so C|W is forced; a String's
-       members are fixed (§10.4.3.5 step 10, §10.4.3.4 step 8), and forcing them would report a member the
-       define is about to refuse. */
-    desc->flags = JS_IsString(ex)
-                      ? (eflags & (JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE))
-                      : ((eflags & JS_PROP_ENUMERABLE) | JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    /* The attributes are the example's own: a String's members are fixed (§10.4.3.5 step 10, §10.4.3.4 step 8)
+       and an Array's `length` is writable and neither enumerable nor configurable (§10.4.2), and the define below
+       refuses or applies a write by them. An accessor is reported writable, since what its setter does is
+       unknown, with its own enumerability and configurability. */
+    desc->flags = (eflags & (JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE))
+                  | ((eflags & JS_PROP_GETSET) ? JS_PROP_WRITABLE : (eflags & JS_PROP_WRITABLE));
     JS_FreeValue(ctx, ex);
     desc->getter = JS_UNDEFINED;
     desc->setter = JS_UNDEFINED;
@@ -10645,6 +10713,169 @@ have_keys:
     return 0;
 }
 
+/* Whether `atom` is `length`. */
+static int atom_is_length(JSContext *ctx, JSAtom atom)
+{
+    JSAtom length = JS_NewAtom(ctx, "length");
+    int is;
+
+    CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
+    is = atom == length;
+    JS_FreeAtom(ctx, length);
+    return is;
+}
+
+/* An Array example's own `length`: its value into *len and whether it is writable. The record never holds a
+   `length` slot of its own (the define below keeps it on the example), so the example's is the record's. */
+static int array_example_length(JSContext *ctx, JSValueConst ex, uint32_t *len)
+{
+    JSAtom length = JS_NewAtom(ctx, "length");
+    JSValue v;
+    int flags, held;
+
+    CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
+    held = example_slot(ctx, ex, length, &v, &flags);
+    JS_FreeAtom(ctx, length);
+    DCHECK(held && JS_IsNumber(v), "an Array example holds no Number `length` of its own (§10.4.2)");
+    CHECK(JS_ToUint32(ctx, len, v) == 0, "concolic: an Array example's `length` did not convert");
+    JS_FreeValue(ctx, v);
+    return (flags & JS_PROP_WRITABLE) != 0;
+}
+
+/* Writes `len` to the Array example's `length` through the example's own §10.4.2.4 ArraySetLength, with
+   [[Writable]] false where `freeze`. Every index member left on the example is configurable, because any define
+   of one moves it onto the record, so the example's walk deletes all it reaches and the write succeeds. */
+static void array_example_length_put(JSContext *ctx, JSValueConst ex, uint32_t len, int freeze)
+{
+    JSAtom length = JS_NewAtom(ctx, "length");
+    int r;
+
+    CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
+    r = JS_DefineProperty(ctx, ex, length, JS_NewUint32(ctx, len), JS_UNDEFINED, JS_UNDEFINED,
+                          JS_PROP_HAS_VALUE | (freeze ? JS_PROP_HAS_WRITABLE : 0));
+    JS_FreeAtom(ctx, length);
+    DCHECK(r == 1, "an Array example refused a `length` write the record's own steps had validated — an index "
+                   "member left on the example is non-configurable, which only a define that did not move it "
+                   "onto the record can make it");
+}
+
+/* ECMAScript §10.4.2.4 ArraySetLength ( array, propertyDesc ) over a record whose example is an Array: the
+   array's index members are the example's and the ones the flow materialised onto the record, and its `length`
+   is the example's. `flags` is the caller's descriptor and throw rule. */
+static int array_set_length_over_record(JSContext *ctx, JSValueConst obj, JSValueConst ex, JSValueConst val,
+                                        JSValueConst getter, JSValueConst setter, int flags)
+{
+    JSAtom length = JS_NewAtom(ctx, "length");
+    JSPropertyEnum *tab;
+    uint32_t new_len, old_len, n, i, idx, stop = 0;
+    double number_len;
+    int r, new_writable, has_stop = 0;
+
+    CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
+    /* Step 1: no [[Value]], so OrdinaryDefineOwnProperty over the example's own `length`. */
+    if (!(flags & JS_PROP_HAS_VALUE)) {
+        r = JS_DefineProperty(ctx, ex, length, JS_UNDEFINED, getter, setter, flags);
+        JS_FreeAtom(ctx, length);
+        return r;
+    }
+    JS_FreeAtom(ctx, length);
+    /* Steps 3-5 coerce V twice, which for an Object is the page's valueOf; the keyed write routes that case
+       through the interpreter's ArraySetLength sequence (arr_len_write_needs_toprim), which arrives here with
+       the validated number. A primitive's conversions run no page code. */
+    DCHECK(!JS_IsObject(val), "a length write with an Object value reached the record's ArraySetLength — route it "
+                              "through CONT_ARRAY_LEN, as arr_len_write_needs_toprim does for the keyed write");
+    if (JS_ToUint32(ctx, &new_len, val) < 0 || JS_ToFloat64(ctx, &number_len, val) < 0)
+        return -1;
+    if (number_len != (double)new_len) {
+        JS_ThrowRangeError(ctx, "invalid array length");
+        return -1;
+    }
+    /* Steps 7-12: the new length at or past the old one deletes nothing. */
+    if (!array_example_length(ctx, ex, &old_len)) {
+        /* Step 13 refuses a shrink; a write at or past the old length is the example's own define, which
+           refuses a change of a non-writable value and accepts a restatement. */
+        if (new_len < old_len)
+            return JS_RefuseOrThrowTypeError(ctx, flags, "array length is not writable");
+    }
+    if (new_len >= old_len) {
+        length = JS_NewAtom(ctx, "length");
+        CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
+        r = JS_DefineProperty(ctx, ex, length, JS_NewUint32(ctx, new_len), JS_UNDEFINED, JS_UNDEFINED, flags);
+        if (r > 0)
+            example_note_written(ctx, ex, length);
+        JS_FreeAtom(ctx, length);
+        return r;
+    }
+    /* Step 16's OrdinaryDefineOwnProperty over a writable, non-enumerable, non-configurable `length` refuses only
+       by §10.1.6.3 ValidateAndApplyPropertyDescriptor steps 5.a and 5.b. */
+    if (((flags & JS_PROP_HAS_CONFIGURABLE) && (flags & JS_PROP_CONFIGURABLE)) ||
+        ((flags & JS_PROP_HAS_ENUMERABLE) && (flags & JS_PROP_ENUMERABLE)))
+        return JS_RefuseOrThrowTypeError(ctx, flags, "property is not configurable");
+    /* Steps 14-15. */
+    new_writable = !((flags & JS_PROP_HAS_WRITABLE) && !(flags & JS_PROP_WRITABLE));
+    /* Step 18 deletes in descending index order and stops at the first member it cannot delete. The example's
+       index members are all configurable (array_example_length_put says why), so that member is the highest
+       non-configurable index slot of the record at or past the new length. */
+    if (JS_GetOwnPropertyNames(ctx, &tab, &n, obj, JS_GPN_STRING_MASK | JS_GPN_NO_EXOTIC) < 0)
+        return -1;
+    for (i = 0; i < n; i++) {
+        JSPropertyDescriptor d;
+
+        if (!JS_AtomIsIndex(ctx, &idx, tab[i].atom) || idx < new_len)
+            continue;
+        r = JS_GetOwnSlotDesc(ctx, &d, obj, tab[i].atom);
+        DCHECK(r > 0, "a key the record's own key walk listed holds no slot of the record");
+        JS_FreeValue(ctx, d.value); JS_FreeValue(ctx, d.getter); JS_FreeValue(ctx, d.setter);
+        if (!(d.flags & JS_PROP_CONFIGURABLE) && (!has_stop || idx > stop)) {
+            stop = idx;
+            has_stop = 1;
+        }
+    }
+    for (i = 0; i < n; i++) {
+        if (!JS_AtomIsIndex(ctx, &idx, tab[i].atom) || idx < new_len || (has_stop && idx <= stop))
+            continue;
+        r = JS_DeleteProperty(ctx, obj, tab[i].atom, 0);
+        DCHECK(r == 1, "a configurable index slot of the record above the deletion walk's stop refused its "
+                       "[[Delete]] — an own slot's OrdinaryDelete refuses only a non-configurable one");
+    }
+    JS_FreePropertyEnum(ctx, tab, n);
+    /* Step 18.b sets the length one past the member that stayed; step 19 clears [[Writable]] after the walk. */
+    array_example_length_put(ctx, ex, has_stop ? stop + 1 : new_len, !new_writable);
+    length = JS_NewAtom(ctx, "length");
+    CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
+    example_note_written(ctx, ex, length);
+    JS_FreeAtom(ctx, length);
+    return has_stop ? JS_RefuseOrThrowTypeError(ctx, flags, "array element is not configurable") : 1;
+}
+
+/* ECMAScript §10.4.2.1 [[DefineOwnProperty]] ( propertyKey, propertyDesc ) step 2 for an index member neither the
+   record nor its Array example holds: a define at or past the length raises it, and is refused where the
+   length is not writable. Any other member the record does not hold is an ordinary define onto the record. */
+static int define_absent_member(JSContext *ctx, const Concolic *c, JSValueConst obj, JSAtom prop, JSValueConst val,
+                                JSValueConst getter, JSValueConst setter, int flags)
+{
+    JSValue ex;
+    uint32_t idx, len;
+    int writable, r;
+
+    if (!c || !record_example(ctx, c, &ex))
+        return JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags | JS_PROP_NO_EXOTIC);
+    if (!JS_IsArray(ex) || !JS_AtomIsIndex(ctx, &idx, prop)) {
+        JS_FreeValue(ctx, ex);
+        return JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags | JS_PROP_NO_EXOTIC);
+    }
+    writable = array_example_length(ctx, ex, &len);
+    if (idx >= len && !writable) {                                            /* step 2.h */
+        JS_FreeValue(ctx, ex);
+        return JS_RefuseOrThrowTypeError(ctx, flags, "array length is not writable");
+    }
+    r = JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags | JS_PROP_NO_EXOTIC);     /* steps 2.i-j */
+    if (r > 0 && idx >= len)
+        array_example_length_put(ctx, ex, idx + 1, 0);                        /* step 2.k */
+    JS_FreeValue(ctx, ex);
+    return r;
+}
+
 /* §10.1.6 [[DefineOwnProperty]] ( propertyKey, propertyDesc ), reached only when the ordinary own-property scan
  * found nothing: §10.1.6.3 ValidateAndApplyPropertyDescriptor with `current` = what this class reported, so
  * attributes the incoming descriptor does not restate are current's, not false.
@@ -10656,7 +10887,8 @@ have_keys:
  *
  * Materialising takes the member out of the example, which keeps the two key lists disjoint. The example is
  * the record's concrete state, and a page overwriting a member changed it. The removal is an ordinary property
- * delete, so the COW delta captures it and a context switch restores it with the slot. */
+ * delete, so the COW delta captures it and a context switch restores it with the slot. A non-configurable
+ * member, an Array example's `length` among them, cannot be removed, so its define is the example's own. */
 static int concolic_exotic_define_own(JSContext *ctx, JSValueConst obj, JSAtom prop, JSValueConst val,
                                       JSValueConst getter, JSValueConst setter, int flags)
 {
@@ -10666,7 +10898,7 @@ static int concolic_exotic_define_own(JSContext *ctx, JSValueConst obj, JSAtom p
     int ret, nf = flags;
 
     if (!c || !concolic_exotic_get_own(ctx, &cur, obj, prop))
-        return JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags | JS_PROP_NO_EXOTIC);
+        return define_absent_member(ctx, c, obj, prop, val, getter, setter, flags);
     /* The member was reported from this example, and nothing between the two reads writes a constraint. */
     ret = record_example(ctx, c, &ex);
     DCHECK(ret, "a member was reported from an example this flow, one line later, holds none");
@@ -10691,6 +10923,23 @@ static int concolic_exotic_define_own(JSContext *ctx, JSValueConst obj, JSAtom p
            "this class reported one of its own members as an ACCESSOR — every one of them is a data property "
            "carrying a derived unknown, so a getter here is a descriptor built somewhere this file does not "
            "know about");
+    if (JS_IsArray(ex) && atom_is_length(ctx, prop)) {
+        JS_FreeValue(ctx, cur.value);
+        ret = array_set_length_over_record(ctx, obj, ex, val, getter, setter, flags);
+        JS_FreeValue(ctx, ex);
+        return ret;
+    }
+    /* A non-configurable member stays on the example (§10.1.10.1 OrdinaryDelete step 4), so the define is the
+       example's own §10.1.6.3 ValidateAndApplyPropertyDescriptor over its real attributes, and a value it
+       accepts is the page's from then on. */
+    if (!(cur.flags & JS_PROP_CONFIGURABLE)) {
+        JS_FreeValue(ctx, cur.value);
+        ret = JS_DefineProperty(ctx, ex, prop, val, getter, setter, flags);
+        if (ret > 0 && (flags & JS_PROP_HAS_VALUE))
+            example_note_written(ctx, ex, prop);
+        JS_FreeValue(ctx, ex);
+        return ret;
+    }
     if (!(nf & JS_PROP_HAS_CONFIGURABLE))
         nf |= JS_PROP_HAS_CONFIGURABLE | (cur.flags & JS_PROP_CONFIGURABLE);
     if (!(nf & JS_PROP_HAS_ENUMERABLE))
@@ -10708,9 +10957,8 @@ static int concolic_exotic_define_own(JSContext *ctx, JSValueConst obj, JSAtom p
     /* Out of the example before into the shape, so no window exists in which both lists name it. */
     ret = JS_DeleteProperty(ctx, ex, prop, 0);
     JS_FreeValue(ctx, ex);
-    DCHECK(ret > 0, "a member this class reported could not be removed from the example it was read out of — "
-                    "the example's own slots are the ones JSON.parse and the reply decoders build, all of them "
-                    "configurable, so a refusal is a record some other path froze");
+    DCHECK(ret > 0, "a member this class reported configurable could not be removed from the example it was "
+                    "read out of — the report is the example's own slot's attributes, read one call ago");
     if (ret > 0)
         ret = JS_DefineProperty(ctx, obj, prop, val, getter, setter, nf | JS_PROP_NO_EXOTIC);
     JS_FreeValue(ctx, cur.value);
@@ -10836,6 +11084,9 @@ void concolic_init(JSContext *ctx) {
            "NO for a provenance its own mint stated and that population would silently stop being "
            "distinguishable from every other. Widen the field with the list");
     concolic_value_class_init(rt);
+    DCHECK(g_written_key == JS_ATOM_NULL, "concolic_init ran twice for one agent: the written-member key stands");
+    g_written_key = JS_NewPrivateAtom(ctx, "concolicWrittenMembers");
+    CHECK(g_written_key != JS_ATOM_NULL, "concolic: OOM interning the written-member key");
 }
 
 void concolic_value_class_init(JSRuntime *rt)
@@ -10869,8 +11120,12 @@ void concolic_value_class_free(void)
  * release build compiles the assert out, and a count over a freed array would be a use-after-free. */
 static void source_overlay_withdraw(void);
 
-void concolic_free(void)
+void concolic_free(JSContext *ctx)
 {
+    /* A record that holds the key keeps its own reference, so the agent's is given back while the runtime the
+       atom belongs to still stands; the runtime's atom census reports one left behind. */
+    JS_FreeAtom(ctx, g_written_key);
+    g_written_key = JS_ATOM_NULL;
     for (int i = 0; i < g_members_n; i++) {
         free(g_members[i].src); free(g_members[i].ident); free(g_members[i].root); free(g_members[i].name);
         for (int k = 0; k < g_members[i].n; k++) free(g_members[i].path[k]);
