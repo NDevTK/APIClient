@@ -64,6 +64,9 @@ typedef struct {
 } UnitClass;
 typedef struct {
     char *shape;        /* @H/@S display form */
+    /* Where `shape` was cut (shape_bounded), the SHA-256 state after its first SHAPE_MID_BYTES; NULL otherwise.
+       Derived from `shape` alone, so a flow graph rebuilds it. */
+    SecureHash *shape_mid;
     char *src;          /* injection identity: the source an @S candidate substitutes at; NULL where it is
                            the shape (`src_is_shape`). Read through CSRC, never directly */
     /* Whether `src` names this value itself. A derivation inherits its first unknown operand's `src`
@@ -329,6 +332,9 @@ static uint32_t c_piece_n(const void *r) { return (uint32_t)((const Concolic *)r
 static uint32_t c_split_rec(const void *r) { return ((const Concolic *)r)->split_rec; }
 static uint32_t c_split_bounds(const void *r) { return 2 * ((const Concolic *)r)->split_n; }
 static uint32_t c_kept_n(const void *r) { return (uint32_t)((const Concolic *)r)->kept_n; }
+static void shape_mid_release(JSRuntime *rt, void *mid) { (void)rt; free(mid); }
+static void *shape_mid_rebuild(const void *r);
+static const JSRecordCache SHAPE_MID_CACHE = { shape_mid_release, shape_mid_rebuild };
 #define C_CSTR(f) { offsetof(Concolic, f), JS_REC_CSTR, 0, NULL, NULL }
 static const JSRecordField CONCOLIC_FIELDS[] = {
     C_CSTR(shape), C_CSTR(src), C_CSTR(root), C_CSTR(ident), C_CSTR(br_key), C_CSTR(cmp_tok), C_CSTR(cmp_subj),
@@ -347,6 +353,7 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     { offsetof(Concolic, split_of), JS_REC_VALUE_IF, 0, c_split_rec, NULL },
     { offsetof(Concolic, split_pos), JS_REC_POD_ARRAY, sizeof(uint32_t), c_split_bounds, NULL },
     { offsetof(Concolic, kept), JS_REC_VALUE_ARRAY, 0, c_kept_n, NULL },
+    { offsetof(Concolic, shape_mid), JS_REC_CACHE, 0, NULL, NULL, NULL, &SHAPE_MID_CACHE },
 };
 #undef C_CSTR
 static const uint16_t CONCOLIC_VALS[] = { offsetof(Concolic, example), offsetof(Concolic, proto) };
@@ -1037,6 +1044,10 @@ static void derived_operand_name(JSContext *ctx, JSValueConst v, char **ident, c
    applies as it does to a source read (see concolic_new). */
 static JSValue concolic_derived(JSContext *ctx, const char *shape, const char *src, const char *root,
                                 unsigned root_whose, char *ident, JSValue example);
+/* …with `whole` and `lead` stated (concolic_alloc_shaped). */
+static JSValue concolic_derived_shaped(JSContext *ctx, const char *shape, const char *src, const char *root,
+                                       unsigned root_whose, char *ident, JSValue example, bool whole,
+                                       JSValueConst lead);
 /* …and the same without the substitution, for a value that is not a source read: a comparison result is a
    boolean the operator computed, and handing the attacker's payload back in its place would answer a predicate
    with a string. */
@@ -8053,8 +8064,9 @@ int concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
             return 1;
         }
         if (got == 1) { free(ident); ident = aff_ident(af); }
-        res = concolic_derived(ctx, shape, src ? src : shape, root ? root : shape,
-                               root_whose_or_unstated(derived_root_whose(ops, nops)), ident, example);
+        res = concolic_derived_shaped(ctx, shape, src ? src : shape, root ? root : shape,
+                                      root_whose_or_unstated(derived_root_whose(ops, nops)), ident, example, false,
+                                      unary ? JS_UNDEFINED : a);
         if (af) aff_attach(res, af);
     }
     concolic_type_state(res, carith_result_types(op, nops, a, b));
@@ -10490,7 +10502,16 @@ void concolic_free(void)
    digest keeps two different spellings two different names, as an unknown name must be. A function of the
    spelling alone, so it is the same in every flow and session. Caller frees. */
 #define CONCOLIC_SHAPE_SPELL_MAX 1024
-static char *shape_bounded(const char *spelled)
+/* A cut shape's first SHAPE_MID_BYTES, whole SHA-256 blocks inside every cut's head, are the first bytes of a
+   spelling composed with it leading (`x + 1` over a cut `x`), so the state after them (Concolic.shape_mid) lets
+   that spelling's digest hash only its tail. */
+#define SHAPE_MID_BYTES 960
+_Static_assert(SHAPE_MID_BYTES % 64 == 0 && SHAPE_MID_BYTES + 40 + 3 <= CONCOLIC_SHAPE_SPELL_MAX,
+               "the kept state covers whole SHA-256 blocks of every cut shape's head");
+
+/* shape_bounded's cut, given `lead`, a value whose shape may lead `spelled` (NULL for none), and `mid`, which
+   receives the state after SHAPE_MID_BYTES of a cut spelling (owned, NULL where uncut), or NULL. */
+static char *shape_bounded_led(const char *spelled, const Concolic *lead, SecureHash **mid)
 {
     static const char HEX[] = "0123456789abcdef";
     size_t len = strlen(spelled), head = CONCOLIC_SHAPE_SPELL_MAX - 40;
@@ -10499,12 +10520,25 @@ static char *shape_bounded(const char *spelled)
     char *out;
     int i;
 
+    if (mid) *mid = NULL;
     if (len <= CONCOLIC_SHAPE_SPELL_MAX)
         return reclaim_strdup(spelled);
     while (head > 0 && ((unsigned char)spelled[head] & 0xC0) == 0x80)
         head--;
-    secure_hash_init(&h, SECURE_HASH_SHA256);
-    secure_hash_update(&h, (const uint8_t *)spelled, len);
+    DCHECK(!lead || !lead->shape_mid || strlen(lead->shape) > SHAPE_MID_BYTES,
+           "a value holds the hash state of its shape's first bytes and its shape is shorter than them");
+    if (lead && lead->shape_mid && !memcmp(spelled, lead->shape, SHAPE_MID_BYTES)) {
+        h = *lead->shape_mid;
+    } else {
+        secure_hash_init(&h, SECURE_HASH_SHA256);
+        secure_hash_update(&h, (const uint8_t *)spelled, SHAPE_MID_BYTES);
+    }
+    if (mid) {
+        *mid = reclaim_malloc(sizeof h);
+        CHECK(*mid, "concolic: OOM keeping a cut shape's hash state");
+        **mid = h;
+    }
+    secure_hash_update(&h, (const uint8_t *)spelled + SHAPE_MID_BYTES, len - SHAPE_MID_BYTES);
     secure_hash_finish(&h, d, sizeof d);
     out = reclaim_malloc(head + 4 + 32 + 1);
     if (!out) return NULL;
@@ -10516,6 +10550,25 @@ static char *shape_bounded(const char *spelled)
     }
     out[head + 4 + 32] = '\0';
     return out;
+}
+
+static char *shape_bounded(const char *spelled)
+{
+    return shape_bounded_led(spelled, NULL, NULL);
+}
+
+static void *shape_mid_rebuild(const void *r)
+{
+    const Concolic *c = r;
+    SecureHash *mid;
+
+    DCHECK(c->shape && strlen(c->shape) > SHAPE_MID_BYTES,
+           "a value's shape hash state was present over a shape no cut produced");
+    mid = reclaim_malloc(sizeof *mid);
+    CHECK(mid, "concolic: OOM rebuilding a cut shape's hash state");
+    secure_hash_init(mid, SECURE_HASH_SHA256);
+    secure_hash_update(mid, (const uint8_t *)c->shape, SHAPE_MID_BYTES);
+    return mid;
 }
 
 /* @BOUND, the negative control on both bounds: two spellings that share their first 2000 bytes and differ only
@@ -10541,14 +10594,37 @@ void concolic_bound_selftest(void)
     CHECK(memcmp(sa, a, 900) == 0, "a bounded display shape lost the head of its spelling");
     CHECK(strcmp(sa, sb) != 0, "two display shapes that differ past their kept head were bounded to one name");
     CHECK(strcmp(ia, ib) != 0, "two identities that differ past the bound were digested to one key");
+    /* A lead's kept hash state answers the digest the whole spelling gives, and a lead whose shape does not
+       lead the spelling is not used. */
+    {
+        Concolic la = { 0 }, ly = { 0 };
+        char y[2101], *xa, *plain, *led, *wrong;
+
+        memset(y, 'y', 2100);
+        y[2100] = '\0';
+        la.shape = shape_bounded_led(a, NULL, &la.shape_mid);
+        ly.shape = shape_bounded_led(y, NULL, &ly.shape_mid);
+        CHECK(la.shape && la.shape_mid && ly.shape && ly.shape_mid, "concolic: OOM in the bound selftest");
+        xa = shape_cat(la.shape, "+1");
+        plain = shape_bounded(xa);
+        led = shape_bounded_led(xa, &la, NULL);
+        wrong = shape_bounded_led(xa, &ly, NULL);
+        CHECK(plain && led && wrong, "concolic: OOM in the bound selftest");
+        CHECK(!strcmp(plain, led) && !strcmp(plain, wrong),
+              "a cut shape's digest resumed from its lead's hash state differs from the whole spelling's");
+        free(xa); free(plain); free(led); free(wrong);
+        free(la.shape); free(la.shape_mid); free(ly.shape); free(ly.shape_mid);
+    }
     free(sa); free(sb); free(ia); free(ib);
 }
 
 /* `whole`: the shape is a string concatenation's, display(a)++display(b), whose hole spans index its bytes and
    which key_name spells as a property key, so it is kept whole; it grows only as the concatenated string itself
-   does. Every other shape is bounded by shape_bounded. */
+   does. Every other shape is bounded by shape_bounded_led, `lead` being an operand whose shape may lead it
+   (JS_UNDEFINED for none); a wrong lead costs only the hash it would have spared. */
 static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const char *src, const char *root,
-                                     unsigned root_whose, char *ident, JSValue example, bool whole)
+                                     unsigned root_whose, char *ident, JSValue example, bool whole,
+                                     JSValueConst lead)
 {
     JSValue obj;
     Concolic *c;
@@ -10579,7 +10655,10 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
                                 "collapses a branch to a concrete arm and deletes everything behind the other");
     c = reclaim_calloc(1, sizeof *c);
     CHECK(c, "concolic_new: OOM allocating value state — a dropped concolic corrupts the flow's domain");
-    c->shape = whole ? reclaim_strdup(shape) : shape_bounded(shape ? shape : "{}");
+    c->shape = whole ? reclaim_strdup(shape)
+                     : shape_bounded_led(shape ? shape : "{}",
+                                         concolic_is(lead) ? JS_GetOpaque(lead, g_concolic_class) : NULL,
+                                         &c->shape_mid);
     CHECK(c->shape, "concolic: OOM copying a display shape");
     c->src = src ? shape_bounded(src) : NULL;
     CHECK(!src || c->src, "concolic: OOM copying a source's provenance");
@@ -10615,20 +10694,18 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
 static JSValue concolic_alloc(JSContext *ctx, const char *shape, const char *src, const char *root,
                               unsigned root_whose, char *ident, JSValue example)
 {
-    return concolic_alloc_shaped(ctx, shape, src, root, root_whose, ident, example, false);
+    return concolic_alloc_shaped(ctx, shape, src, root, root_whose, ident, example, false, JS_UNDEFINED);
 }
-
-static JSValue concolic_derived_shaped(JSContext *ctx, const char *shape, const char *src, const char *root,
-                                       unsigned root_whose, char *ident, JSValue example, bool whole);
 
 static JSValue concolic_derived(JSContext *ctx, const char *shape, const char *src, const char *root,
                                 unsigned root_whose, char *ident, JSValue example)
 {
-    return concolic_derived_shaped(ctx, shape, src, root, root_whose, ident, example, false);
+    return concolic_derived_shaped(ctx, shape, src, root, root_whose, ident, example, false, JS_UNDEFINED);
 }
 
 static JSValue concolic_derived_shaped(JSContext *ctx, const char *shape, const char *src, const char *root,
-                                       unsigned root_whose, char *ident, JSValue example, bool whole)
+                                       unsigned root_whose, char *ident, JSValue example, bool whole,
+                                       JSValueConst lead)
 {
     /* A candidate run substitutes one source with a breakout. Checked here, at the one place every source mint
        goes through, so a source installed as a plain property value (location.hash, document.cookie) is
@@ -10650,7 +10727,7 @@ static JSValue concolic_derived_shaped(JSContext *ctx, const char *shape, const 
         JS_FreeValue(ctx, example);
         if (cand_verifying())
             return concolic_alloc_shaped(ctx, shape, src, root, root_whose, ident, gate_read(ctx, gbase_find(src)),
-                                         whole);
+                                         whole, lead);
         free(ident);
         return gate_read(ctx, gbase_find(src));
     }
@@ -10661,11 +10738,11 @@ static JSValue concolic_derived_shaped(JSContext *ctx, const char *shape, const 
         JS_FreeValue(ctx, example);
         if (cand_verifying())
             return concolic_alloc_shaped(ctx, shape, src, root, root_whose, ident,
-                                         concolic_deliver(ctx, src, root, g_cand_bytes), whole);
+                                         concolic_deliver(ctx, src, root, g_cand_bytes), whole, lead);
         free(ident);
         return concolic_deliver(ctx, src, root, g_cand_bytes);
     }
-    return concolic_alloc_shaped(ctx, shape, src, root, root_whose, ident, example, whole);
+    return concolic_alloc_shaped(ctx, shape, src, root, root_whose, ident, example, whole, lead);
 }
 
 /* A source read, the root of every identity. Its identity is its provenance, because nothing derived it. A
@@ -12058,7 +12135,7 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     if (got == 1) { free(ident); ident = aff_ident(af); }
 
     JSValue result = concolic_derived_shaped(ctx, shape, src, root, derived_root_whose(ops, 2), ident, example,
-                                             string_arm);   /* consumes example and ident */
+                                             string_arm, a);   /* consumes example and ident */
     /* A sum or concatenation is never the source it inherits `src` from, though `x + ""` spells exactly x's
        shape, which concolic_alloc reads as owning: an equality over it must not pin or narrow x. */
     if (concolic_is(result)) ((Concolic *)JS_GetOpaque(result, g_concolic_class))->src_own = 0;
