@@ -2748,7 +2748,7 @@ static int js_lookup_acc_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
        is not this ask's to declare — it is decided one internal method down, by the link's own
        [[GetOwnProperty]], and a walk that answered it here would file a second answer to that question under
        a key the record's own method cannot spell.
-       BOTH FORMS SHARE THE OPERATION STRING: they ask the same thing — whether the chain ends here — and the
+       Both forms share the operation string: they ask the same thing — whether the chain ends here — and the
        answer cannot depend on which half of an accessor the caller wanted, so one key is correct and two would
        be one world recorded twice.
        THE CRASH THAT STOOD HERE was right that both exits of this loop are unreachable over a pristine derived
