@@ -18666,6 +18666,55 @@ static no_inline int js_shr_slow(JSContext *ctx, JSValue *sp)
     return -1;
 }
 
+JSValue JS_ApplyArith(JSContext *ctx, int cop, JSValueConst a, JSValueConst b)
+{
+    static const OPCodeEnum OPS[] = {
+        [JS_CARITH_NEG] = OP_neg, [JS_CARITH_PLUS] = OP_plus, [JS_CARITH_NOT] = OP_not, [JS_CARITH_INC] = OP_inc,
+        [JS_CARITH_DEC] = OP_dec, [JS_CARITH_SUB] = OP_sub, [JS_CARITH_MUL] = OP_mul, [JS_CARITH_DIV] = OP_div,
+        [JS_CARITH_MOD] = OP_mod, [JS_CARITH_POW] = OP_pow, [JS_CARITH_AND] = OP_and, [JS_CARITH_OR] = OP_or,
+        [JS_CARITH_XOR] = OP_xor, [JS_CARITH_SHL] = OP_shl, [JS_CARITH_SAR] = OP_sar, [JS_CARITH_SHR] = OP_shr,
+    };
+    int nops = cop <= JS_CARITH_DEC ? 1 : 2, r;
+    JSValue st[2];
+
+    DCHECKF(cop >= 0 && cop < (int)countof(OPS), "JS_ApplyArith was asked for operator %d, which JS_CARITH_* "
+            "does not enumerate", cop);
+    DCHECK(!js_value_is_concolic(a) && (nops == 1 || !js_value_is_concolic(b)),
+           "JS_ApplyArith was handed unknown input: it runs the operator on concrete values, and an unknown's "
+           "result is the arithmetic hook's to derive");
+    DCHECK(!JS_IsObject(a) && (nops == 1 || !JS_IsObject(b)),
+           "JS_ApplyArith was handed an Object: ToNumeric over it calls ToPrimitive, the page's valueOf, which "
+           "belongs on the operator's own trampoline");
+    st[0] = js_dup(a);
+    st[1] = nops == 2 ? js_dup(b) : JS_UNDEFINED;
+    switch (cop) {
+    case JS_CARITH_NOT: r = js_not_slow(ctx, st + 1); break;
+    case JS_CARITH_SHR: r = js_shr_slow(ctx, st + 2); break;
+    case JS_CARITH_AND: case JS_CARITH_OR: case JS_CARITH_XOR: case JS_CARITH_SHL: case JS_CARITH_SAR:
+        r = js_binary_logic_slow(ctx, st + 2, OPS[cop]);
+        break;
+    default:
+        r = nops == 1 ? js_unary_arith_slow(ctx, st + 1, OPS[cop]) : js_binary_arith_slow(ctx, st + 2, OPS[cop]);
+        break;
+    }
+    return r ? JS_EXCEPTION : st[0];
+}
+
+JSValue JS_ApplyAdd(JSContext *ctx, JSValueConst a, JSValueConst b)
+{
+    JSValue st[2];
+
+    DCHECK(!js_value_is_concolic(a) && !js_value_is_concolic(b),
+           "JS_ApplyAdd was handed unknown input: it runs `+` on concrete values, and an unknown's result is the "
+           "concatenation hook's to derive");
+    DCHECK(!JS_IsObject(a) && !JS_IsObject(b),
+           "JS_ApplyAdd was handed an Object: §13.15.3 step 1's ToPrimitive over it is the page's valueOf, which "
+           "belongs on the operator's own trampoline");
+    st[0] = js_dup(a);
+    st[1] = js_dup(b);
+    return js_add_slow(ctx, st + 2) ? JS_EXCEPTION : st[0];
+}
+
 static bool js_strict_eq2(JSContext *ctx, JSValueConst op1, JSValueConst op2,
                           JSStrictEqModeEnum eq_mode)
 {

@@ -7877,82 +7877,6 @@ static const char *carith_name(int op, int *unary)
     }
 }
 
-/* Which of the two real operations this operator is. Most of §6.1.6.1 The Number Type's methods compute over
-   the Number; seven narrow their operands to 32 bits first: §6.1.6.1.2 Number::bitwiseNOT ( number ),
-   §6.1.6.1.9 Number::leftShift ( x, y ), §6.1.6.1.10 Number::signedRightShift ( x, y ), §6.1.6.1.11
-   Number::unsignedRightShift ( x, y ) and §6.1.6.1.16 NumberBitwiseOp ( op, x, y ) for &, | and ^. A double is
-   the wrong carrier there: §7.1.8 ToInt32 ( arg ) is defined for every Number including the infinities, while
-   a C cast outside the int32 range is undefined behaviour. So the engine's own §7.1.8 ToInt32 ( arg ) and
-   §7.1.9 ToUint32 ( arg ) run on the example and the result is an exact integer JSValue. */
-static int carith_is_32bit(int op)
-{
-    return op == JS_CARITH_NOT || (op >= JS_CARITH_AND && op <= JS_CARITH_SHR);
-}
-
-static int carith_apply(int op, double a, double b, double *out)
-{
-    DCHECK(!carith_is_32bit(op),
-           "a 32-bit operator reached the double arithmetic — §6.1.6.1.2/.9/.10/.11/.16 begin with ToInt32 or "
-           "ToUint32, so casting their operands from a double is both wrong at the edges and undefined "
-           "behaviour outside the int32 range; carith_apply32 is the one that runs them");
-    switch (op) {
-    case JS_CARITH_NEG:  *out = -a; return 1;
-    case JS_CARITH_PLUS: *out = a; return 1;
-    case JS_CARITH_INC:  *out = a + 1; return 1;
-    case JS_CARITH_DEC:  *out = a - 1; return 1;
-    case JS_CARITH_SUB:  *out = a - b; return 1;
-    case JS_CARITH_MUL:  *out = a * b; return 1;
-    case JS_CARITH_DIV:  *out = a / b; return 1;
-    case JS_CARITH_MOD:  *out = fmod(a, b); return 1;
-    case JS_CARITH_POW:  *out = pow(a, b); return 1;
-    default: return 0;
-    }
-}
-
-/* The seven 32-bit operations, run on the operands' examples by the engine's own conversions. `exa`/`exb` are
-   borrowed; `*out` is a new owned JSValue on success. Returns 0 when a conversion threw: an example that cannot
-   convert produces no example. */
-static int carith_apply32(JSContext *ctx, int op, JSValueConst exa, JSValueConst exb, JSValue *out)
-{
-    int32_t ia = 0, ib = 0;
-    uint32_t ua = 0, ub = 0, sc;
-
-    DCHECK(carith_is_32bit(op), "carith_apply32 reached with an operator §6.1.6.1 computes over the Number");
-    DCHECK(op != JS_CARITH_NOT || JS_IsUndefined(exb),
-           "§6.1.6.1.2 Number::bitwiseNOT takes ONE argument — a second operand here means the interpreter "
-           "pushed a binary window for a unary operator");
-
-    if (op == JS_CARITH_SHR) {
-        /* §6.1.6.1.11: "Let leftNumber be ! ToUint32(x)." The one operator whose left side is unsigned, hence its own
-           id. */
-        if (JS_ToUint32(ctx, &ua, exa) || JS_ToUint32(ctx, &ub, exb)) return 0;
-        sc = ub % 32;   /* §6.1.6.1.11: "Let shiftCount be ℝ(rightNumber) modulo 32." */
-        *out = JS_NewUint32(ctx, ua >> sc);
-        return 1;
-    }
-    if (JS_ToInt32(ctx, &ia, exa)) return 0;
-    if (op == JS_CARITH_NOT) {
-        /* §6.1.6.1.2: "Let oldValue be ! ToInt32(number). Return the bitwise complement of oldValue." */
-        *out = JS_NewInt32(ctx, ~ia);
-        return 1;
-    }
-    if (op == JS_CARITH_SHL || op == JS_CARITH_SAR) {
-        /* §6.1.6.1.9/.10: ToInt32 on the left, ToUint32 on the right, shiftCount modulo 32. */
-        if (JS_ToUint32(ctx, &ub, exb)) return 0;
-        sc = ub % 32;   /* §6.1.6.1.9/.10: "Let shiftCount be ℝ(rightNumber) modulo 32." */
-        /* The left shift is performed on the unsigned bit string §6.1.6.1.9 names, so a negative left operand
-           and an overflow are both defined here rather than undefined in C. */
-        *out = JS_NewInt32(ctx, op == JS_CARITH_SHL ? (int32_t)((uint32_t)ia << sc) : (ia >> sc));
-        return 1;
-    }
-    /* §6.1.6.1.16 NumberBitwiseOp: ToInt32 on both, then the bit string operation. */
-    if (JS_ToInt32(ctx, &ib, exb)) return 0;
-    *out = JS_NewInt32(ctx, op == JS_CARITH_AND ? (ia & ib)
-                          : op == JS_CARITH_OR  ? (ia | ib)
-                                                : (ia ^ ib));
-    return 1;
-}
-
 /* The affine form of `a op b` (aff_lin's three answers; -1 also for an operator that has none). §6.1.6.1's
    unary plus, increment and decrement keep the operand's form; a difference combines two; a product keeps one
    only when the other operand is a positive integer, since a product by 0 is ±0 by the sign of the unknown and
@@ -8057,28 +7981,16 @@ int concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
                "a CONCRETE Object operand reached the arithmetic hook unconverted — §7.1.4 ToNumber over it runs "
                "the page's valueOf, which belongs on the operator's ToPrimitive trampoline before the hook");
 
+        /* The interpreter's own operator on the examples (JS_ApplyArith), so a BigInt pair computes by §6.1.6.2
+           The BigInt Type's operation and a Number pair by §6.1.6.1's. A throw is the example's world's TypeError
+           (a BigInt beside a Number, unary plus over a BigInt): that world reaches no result, so the result has
+           no example and the throw is not the page's. */
         if ((!ca || concolic_example_present(a)) && (nops == 1 || !cb || concolic_example_present(b)) &&
             example_operable(exa) && (nops == 1 || example_operable(exb))) {
-            if (carith_is_32bit(op)) {
-                JSValue r32 = JS_UNDEFINED;
-                if (carith_apply32(ctx, op, exa, exb, &r32))
-                    example = r32;
-            } else {
-                double da = 0, db = 0, out = 0;
-                int oka = JS_ToFloat64(ctx, &da, exa) == 0;
-                int okb = oka && (nops == 1 || JS_ToFloat64(ctx, &db, exb) == 0);
-                DCHECK(oka && okb,
-                       "a concolic's example could not be converted by §7.1.4 ToNumber — its steps 2 and 3 "
-                       "throw only for a Symbol or a BigInt, and no source in this engine mints either as an "
-                       "example, so the producer attached a value it never computed");
-                if (oka && okb && carith_apply(op, da, db, &out))
-                    example = JS_NewFloat64(ctx, out);
-            }
-            /* A conversion that threw left its exception on the context while the operator is about to return
-               success, so the page's next statement would throw a TypeError it never wrote. The example is
-               dropped and the throw with it: it belongs to a coercion the program did not perform. */
-            if (JS_IsUndefined(example) && JS_HasException(ctx))
-                JS_FreeValue(ctx, JS_GetException(ctx));
+            JSValue r = JS_ApplyArith(ctx, op, exa, exb);
+
+            if (JS_IsException(r)) JS_FreeValue(ctx, JS_GetException(ctx));
+            else example = r;
         }
         JS_FreeValue(ctx, exa); JS_FreeValue(ctx, exb);
     }
@@ -11146,34 +11058,16 @@ static JSValue example_string_concat(JSContext *ctx, JSValueConst exa, JSValueCo
     return example;
 }
 
-/* §13.15.3 steps 2-7 over the two examples, once step 1.c has said neither is a String: step 2's "NOTE: At
-   this point, it must be a numeric operation", "Let leftNumber be ? ToNumeric(leftValue)" and the same for the
-   right (§7.1.3 ToNumeric ( arg ), which is §7.1.4 ToNumber ( arg ) for everything but a BigInt), then step 7's
-   table entry for `+`, §6.1.6.1.7 Number::add ( x, y ). Number::add is IEEE 754 binary64 addition, so the
-   engine runs the real operation. Borrowed operands; owned result, or JS_UNDEFINED for "no example". */
+/* §13.15.3 steps 2-7 over the two examples, once step 1.c has said neither is a String: the interpreter's own `+`
+   (JS_ApplyAdd), so a Number pair adds by §6.1.6.1.7 Number::add and a BigInt pair by §6.1.6.2.7 BigInt::add.
+   Step 5's TypeError (a BigInt beside a Number) is the example's world reaching no sum: the result has no
+   example and the throw is not the page's. Borrowed operands; owned result, or JS_UNDEFINED for "no example". */
 static JSValue example_number_add(JSContext *ctx, JSValueConst exa, JSValueConst exb) {
-    double da = 0, db = 0;
-    int oka = JS_ToFloat64(ctx, &da, exa) == 0;
-    int okb = oka && JS_ToFloat64(ctx, &db, exb) == 0;
+    JSValue r = JS_ApplyAdd(ctx, exa, exb);
 
-    /* §7.1.4 ToNumber step 2 ("If arg is either a Symbol or a BigInt, throw a TypeError exception") is the only
-       refusal a primitive can reach, and no producer mints either as an example. A BigInt arm (§13.15.3 step
-       5's SameType test, step 6's §6.1.6.2.7 BigInt::add ( x, y )) is built when a producer does. */
-    DCHECK(oka && okb,
-           "a concolic's example refused §13.15.3 step 3/4's §7.1.3 ToNumeric — its only primitive refusals "
-           "are §7.1.4 ToNumber step 2's Symbol and BigInt, and no producer in this engine mints either as an "
-           "example; build §13.15.3 step 5's SameType test and step 6's §6.1.6.2.7 BigInt::add here when one "
-           "does");
-    if (!oka || !okb) {
-        /* The example is dropped and the throw with it: the program's `+` is over the unknown, not over this
-           engine's concrete example, so the coercion that threw is not one the program performed. */
-        DCHECK(JS_HasException(ctx),
-               "§7.1.3 ToNumeric reported a refusal and left no exception standing — the drain below would "
-               "then take the NEXT operator's throw instead of this one's");
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return JS_UNDEFINED;
-    }
-    return JS_NewFloat64(ctx, da + db);
+    if (!JS_IsException(r)) return r;
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return JS_UNDEFINED;
 }
 
 /* A concatenation where either operand is concolic yields a derived concolic. `op` names which spec algorithm

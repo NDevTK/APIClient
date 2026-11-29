@@ -3093,6 +3093,16 @@ JS_EXTERN void  JS_IterStateFree(JSRuntime *rt, void *blob);
 enum { JS_CARITH_NEG = 0, JS_CARITH_PLUS, JS_CARITH_NOT, JS_CARITH_INC, JS_CARITH_DEC,
        JS_CARITH_SUB, JS_CARITH_MUL, JS_CARITH_DIV, JS_CARITH_MOD, JS_CARITH_POW,
        JS_CARITH_AND, JS_CARITH_OR, JS_CARITH_XOR, JS_CARITH_SHL, JS_CARITH_SAR, JS_CARITH_SHR };
+/* The operator `cop` run by the interpreter's own slow path on concrete, non-Object operands (`b` is ignored for a
+   unary one): ECMA-262 §13.15.3 ApplyStringOrNumericBinaryOperator's numeric half, or the unary and update
+   operators, BigInt and Number alike. Borrows both; answers the result, or JS_EXCEPTION with the operator's own
+   TypeError pending (a BigInt beside a Number, unary plus or >>> over a BigInt). The arithmetic hook computes
+   an unknown's example with it. */
+JS_EXTERN JSValue JS_ApplyArith(JSContext *ctx, int cop, JSValueConst a, JSValueConst b);
+/* ECMA-262 §13.15.3 ApplyStringOrNumericBinaryOperator for `+` over two concrete primitives, by the interpreter's
+   own js_add_slow: the String arm or §6.1.6.1.7 Number::add / §6.1.6.2.7 BigInt::add. Borrows both; answers the
+   result, or JS_EXCEPTION with the TypeError pending (a BigInt beside a Number). */
+JS_EXTERN JSValue JS_ApplyAdd(JSContext *ctx, JSValueConst a, JSValueConst b);
 
 /* WHICH ALGORITHM IS CONCATENATING. Two spec operations share the .add derivation and they do NOT share its
    TYPE TEST. 13.15.3 ApplyStringOrNumericBinaryOperator step 1.c tests its own operands — "If leftPrimitive is
