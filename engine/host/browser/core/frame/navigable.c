@@ -608,6 +608,13 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char 
     }
     engine_host_notify(ctx, op);
     free(op);
+    /* HTML §7.5.10 Destroying documents step 2's abort of the outgoing Document, whose §7.5.11 step 2 cancels
+       the fetches it began since §7.4.2.2 step 24.3's abort: its navigable no longer presents it.
+       Named residual. Not covered: §7.4.6.1's unload of the outgoing Document and §7.5.10's other steps at this
+       move (§7.5.11 step 4's parser abort, step 5's removal of its queued tasks). Next diff runs §7.4.6.1's
+       unload and destroy here. Its absence shows as a task or parser of a Document whose navigable a peer now
+       presents running in this timeline. */
+    flow_abort_document_load(flow_running(), window_proxy_doc(proxy));
     window_proxy_navigate_to_peer(ctx, proxy, incoming, url, origin);
 }
 
@@ -1440,29 +1447,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            "case\" and returns, and that section's own request never hits the network. This job would send the "
            "script source as the request target. The branch is in navigable_navigate, which every navigation "
            "converges on, so whatever enqueued this load bypassed it");
-    /* A REQUEST FOR ANOTHER ORIGIN IS NOT ASKED HERE: this instance is an origin-keyed agent cluster, so the
-       load goes to the destination's instance (nav_load_to_peer) and the zone fetches it once, for that
-       instance, as a navigable created at another origin's address is the peer's to load. A request of this
-       origin is asked, and the zone judges where its response belongs (the `peer` answer below).
-       Named residual: a cross-origin request the server redirects back to this origin is not covered; the
-       zone refuses to join it into the navigating instance, as for a create. The next diff has the zone
-       answer that navigation into this instance's navigable. Its absence shows as that refusal in the zone. */
-    if (fetches && !nav_load_responded(s)) {
-        UrlRecord req_url;
-        const Origin *req_origin = NULL;
-
-        url_record_init(&req_url);
-        if (url_parse(&req_url, addr, strlen(addr), NULL))
-            req_origin = origin_determine(&req_url, false, origin_agent());
-        url_record_free(&req_url);
-        DCHECK(req_origin != NULL, "a document load's address does not parse — navigable_navigate serialized it "
-                                   "from a parse, so the job and that parse disagree");
-        if (!child_in_this_agent(req_origin)) {
-            nav_load_to_peer(ctx, s, proxy, addr, req_origin, window_proxy_creation_sandbox_flags(proxy), "-");
-            JS_FreeCString(ctx, addr);
-            return JS_STEP_DONE;
-        }
-    }
+    /* Every load that fetches asks the zone here, whatever the address's origin: the zone fetches it and judges
+       by the response URL where its Document belongs (the `peer` answer below), as a browser process commits a
+       navigation to the destination's renderer. So the navigable keeps its active document until the response
+       arrives, and a request the zone refuses is §7.4.5's network error, which leaves it there. */
     if (fetches && !nav_load_responded(s)) {
         JSValue deliver;
         /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB>

@@ -566,11 +566,11 @@ async function service(e) {
            `<TAB><method><TAB><content-type><TAB><body><TAB><url>\`: ${op} — ` +
            'core/frame/navigable.c writes all nine fields on every path, the policy possibly empty');
     /* A response of another origin never reaches the asking instance: the asker is answered the destination's
-       origin (`peer`), as extension/bridge.js and engine/trusted.mjs answer it. This driver provisions no
-       navigated-to document, so it holds no response for one (`held` is `-`). */
+       origin (`peer`) and a token for the response, as extension/bridge.js and engine/trusted.mjs answer it, and
+       the `navigable.navigate` naming the token provisions the document from this driver's one literal. */
     const fetchUrl = new URL(fetchArgs.slice(fetchAt), e.docUrl);
     if (fetchUrl.origin !== e.origin) {
-      e.answer(id, { peer: fetchUrl.origin, held: '-' }, new Uint8Array(0));
+      e.answer(id, { peer: fetchUrl.origin, held: `h${e.tag}${id}` }, new Uint8Array(0));
       continue;
     }
     /* Fetch §2.2.6's response record, through the reply seam that records it: status 200, no headers, one URL. */
