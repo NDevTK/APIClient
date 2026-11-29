@@ -30,6 +30,7 @@ import { composerFields, defFields } from "./census_rows.mjs";
 import { nativeHostLibs } from "./native_libs.mjs";
 import { icuWasm64, ICU_NATIVE } from "./icu.mjs";
 import { icuLinked } from "./icu_binding.mjs";
+import { libjpegTurbo } from "./libjpeg_turbo.mjs";
 import { libwebp } from "./libwebp.mjs";
 import { wuffs } from "./wuffs.mjs";
 import { harfbuzz } from "./harfbuzz.mjs";
@@ -6774,6 +6775,15 @@ async function harfbuzzTree(target, icu) {
   symlinkSync(dirname(tree.include), harfbuzzHome(target.name));
   return tree;
 }
+/* The pinned libjpeg-turbo the image decoder links for JPEG (engine/libjpeg_turbo.mjs), read through
+   `.work/libjpeg_turbo-<target>`. */
+const jpegHome = (name) => join(WORK, "libjpeg_turbo-" + name);
+function jpegTree(target) {
+  const tree = libjpegTurbo(OBJ_STORE, target);
+  rmSync(jpegHome(target.name), { force: true });
+  symlinkSync(dirname(tree.include), jpegHome(target.name));
+  return tree;
+}
 const OBJDIR = OBJ_STORE.dir;
 console.log("[build] objects  " + OBJDIR +
             (OBJ_STORE.shared ? "  (APICLIENT_OBJ_STORE — shared; a name is a fact about an input set, so a " +
@@ -7714,6 +7724,7 @@ async function nativeProgram(kind, dev, instrument) {
   const wuffsNative = wuffsTree(ICU_NATIVE);
   const webpNative = webpTree(ICU_NATIVE);
   const harfbuzzNative = await harfbuzzTree(ICU_NATIVE, icuNative);
+  const jpegNative = jpegTree(ICU_NATIVE);
   const NATIVE_DIALECT = [
     ...quiet,
     "-D_GNU_SOURCE", "-DENABLE_DUMPS", '-DCONFIG_VERSION="native"',
@@ -7731,6 +7742,7 @@ async function nativeProgram(kind, dev, instrument) {
     "-isystem", join(wuffsHome(ICU_NATIVE.name), "include"),
     "-isystem", join(webpHome(ICU_NATIVE.name), "include"),
     "-isystem", join(harfbuzzHome(ICU_NATIVE.name), "include"),
+    "-isystem", join(jpegHome(ICU_NATIVE.name), "include"),
   ];
   /* THE WORD THIS PROGRAM'S STAMP WILL NAME, READ OFF THE FLAG LIST THAT IS ABOUT TO COMPILE IT AND NOT OFF
      `dev`. The difference is not pedantry: `dev` decides the `-DAPICLIENT_DEV=` token in the array above, so
@@ -7907,7 +7919,8 @@ async function nativeProgram(kind, dev, instrument) {
        host with a real sanitizer. Keeping the weaker check beside the stronger one would be a second gate
        whose only possible contribution is to disagree. */
     ...sources.map((src) => mustObj(compile.objs, src)),
-    LEXBOR_NATIVE, ...san.libs, "-o", bin, ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative),
+    LEXBOR_NATIVE, ...san.libs, "-o", bin,
+    ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative, jpegNative),
   ], { stdio: "inherit" });
   /* A STAGE RATHER THAN A `process.exit`, WHICH IS THE ONE THING THAT CHANGED IN MOVING THIS BODY HERE.
      An exit is a door in front of every stage behind it - this file's own recorded lesson, and the reason
@@ -8089,6 +8102,7 @@ const ICU_WASM = await icuTree(ICU_WASM_TARGET);
 const WUFFS_WASM = wuffsTree(ICU_WASM_TARGET);
 const WEBP_WASM = webpTree(ICU_WASM_TARGET);
 const HARFBUZZ_WASM = await harfbuzzTree(ICU_WASM_TARGET, ICU_WASM);
+const JPEG_WASM = jpegTree(ICU_WASM_TARGET);
 
 /* THE EXPORTS THE BRIDGE ccalls — and the previous sentence here ("emscripten drops anything not named") is
    DELETED, because it is not the mechanism and stating a wrong one is how a check gets skipped as redundant.
@@ -8221,6 +8235,7 @@ const CFLAGS = [
   "-isystem", join(wuffsHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(webpHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(harfbuzzHome(ICU_WASM_TARGET.name), "include"),
+  "-isystem", join(jpegHome(ICU_WASM_TARGET.name), "include"),
   "-D_GNU_SOURCE", "-DENABLE_DUMPS",
   /* `__FILE__` IS REPO-RELATIVE, AND THAT IS A CORRECTNESS FLAG AND NOT A TIDINESS ONE. Every source reaches
      the compiler by absolute path, so without this the string that bakes into an object — the one a DCHECK
@@ -8285,8 +8300,9 @@ const LDFLAGS_COMMON = [
   LEXBOR_LIB,                 // link the cached Lexbor DOM archive
   ...HARFBUZZ_WASM.libs,      // the pinned HarfBuzz, which the text shaper answers from, before the ICU it reads,
   ...ICU_WASM.libs,           // and the pinned ICU4C with its data, which the Intl host answers from,
-  ...WUFFS_WASM.libs,         // the pinned Wuffs and libwebp, which the image decoder answers from,
+  ...WUFFS_WASM.libs,         // the pinned Wuffs, libwebp and libjpeg-turbo, which the image decoder answers from,
   ...WEBP_WASM.libs,
+  ...JPEG_WASM.libs,
   "-lc++", "-lc++abi",        // with the C++ runtime it is compiled against (emcc links it only as em++)
   // Opt-in `assert` build: emscripten ASSERTIONS=2 turns a bare terse `Aborted()` into an INFORMATIVE crash
   // (the failing C assert + file:line — e.g. a refcount/gc_obj_list leak), the offensive-programming ideal of a

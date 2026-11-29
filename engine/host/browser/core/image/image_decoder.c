@@ -1,4 +1,4 @@
-/* The image decoder over Wuffs and libwebp. See image_decoder.h. */
+/* The image decoder over Wuffs, libwebp and libjpeg-turbo. See image_decoder.h. */
 #include "core/image/image_decoder.h"
 
 #include <stdlib.h>
@@ -9,11 +9,20 @@
 #include <wuffs.h>   /* the pinned store tree, engine/wuffs.mjs */
 
 #include "check.h"
+#include "core/image/jpeg_image_decoder.h"
 #include "core/mime/mime_sniff.h"      /* mime_sniff_image_pattern: MIME Sniffing §6.1 */
 #include "core/timing/thread_work.h"
 #include "solver/rest_unit.h"
 
 typedef enum { PHASE_CONFIG, PHASE_FRAME, PHASE_ENDED } DecodePhase;
+
+/* Which library decodes the image: MIME Sniffing §6.1's type, as Blink's ImageDecoder::Create picks a decoder. */
+typedef enum {
+    IDEC_NONE,                   /* no pattern matched, or one this engine has no decoder for */
+    IDEC_WUFFS,                  /* `dec` */
+    IDEC_WEBP,                   /* libwebp, as Blink's WEBPImageDecoder is */
+    IDEC_JPEG                    /* `jpeg`, Blink's JPEGImageDecoder */
+} IdecFormat;
 
 /* The refusal for a size Chromium does not take (idec_size_taken). */
 static const char IDEC_SIZE_REFUSED[] = "#image decoder: a size Chromium's decoder fails";
@@ -22,8 +31,9 @@ struct ImageDecoder {
     const uint8_t *in;           /* borrowed, `n` bytes */
     size_t n;
     ImageDecodeGoal goal;
-    wuffs_base__image_decoder *dec;   /* owned (malloc'd by the module's alloc), NULL for WebP or an unsupported type */
-    bool webp;                   /* libwebp decodes it, as Blink's WEBPImageDecoder does */
+    IdecFormat format;
+    wuffs_base__image_decoder *dec;   /* owned (malloc'd by the module's alloc) for IDEC_WUFFS */
+    JpegImageReader *jpeg;       /* owned, for IDEC_JPEG */
     WebPDemuxer *demux;          /* owned, over all `n` bytes, once the WebP container parsed */
     WebPIDecoder *idec;          /* owned while the first frame decodes; writes into `rgba` */
     WebPDecBuffer wbuf;
@@ -41,61 +51,64 @@ struct ImageDecoder {
     size_t rgba_len;
     uint8_t *work;               /* owned, the decoder's workbuf */
     size_t work_len;
-    const char *refusal;         /* Wuffs' status for CORRUPT, static */
+    const char *refusal;         /* for CORRUPT: Wuffs' or libwebp's static status, or the JPEG reader's message */
     uint32_t max_side;           /* idec_alloc's side rule for the format */
 };
 
 /* The largest side the decoder Chromium runs for a type accepts, beyond which it fails the image as Chrome 155
-   does (measured: the side below loads and one more fires `error`): SkPngRustCodec's kMaxPNGSize, libjpeg-turbo's
-   JPEG_MAX_DIMENSION and BMPImageReader::IsInfoHeaderValid's 1 << 16. GIF's decoder is this one and WebP's sides
-   are 14-bit fields, so neither has a rule of its own. */
+   does (measured: the side below loads and one more fires `error`): SkPngRustCodec's kMaxPNGSize and
+   BMPImageReader::IsInfoHeaderValid's 1 << 16. GIF's decoder is this one, WebP's sides are 14-bit fields and
+   libjpeg refuses a side past its own JPEG_MAX_DIMENSION, so none of those has a rule here. */
 #define IDEC_PNG_MAX_SIDE  1000000u
-#define IDEC_JPEG_MAX_SIDE 65500u
 #define IDEC_BMP_MAX_SIDE  65535u
 
-/* MIME Sniffing §6.1's image type to the Wuffs module that decodes it, with the largest side it accepts; NULL for
-   WebP, which libwebp decodes (`*webp`), and for a type this engine has no decoder for. */
-static wuffs_base__image_decoder *idec_alloc(const uint8_t *b, size_t n, uint32_t *max_side, bool *webp)
+/* MIME Sniffing §6.1's image type to the decoder for it, with the largest side it accepts. */
+static void idec_alloc(ImageDecoder *id)
 {
-    const char *type = mime_sniff_image_pattern(b, n);
+    const char *type = mime_sniff_image_pattern(id->in, id->n);
     wuffs_base__image_decoder *d = NULL;
 
-    *max_side = UINT32_MAX;
-    *webp = false;
-    if (type == NULL) return NULL;
+    id->max_side = UINT32_MAX;
+    id->format = IDEC_NONE;
+    if (type == NULL) return;
     if (strcmp(type, "image/png") == 0) {
         d = wuffs_png__decoder__alloc_as__wuffs_base__image_decoder();
-        *max_side = IDEC_PNG_MAX_SIDE;
+        id->max_side = IDEC_PNG_MAX_SIDE;
     } else if (strcmp(type, "image/gif") == 0) {
         d = wuffs_gif__decoder__alloc_as__wuffs_base__image_decoder();
     } else if (strcmp(type, "image/jpeg") == 0) {
-        d = wuffs_jpeg__decoder__alloc_as__wuffs_base__image_decoder();
-        *max_side = IDEC_JPEG_MAX_SIDE;
+        id->format = IDEC_JPEG;
+        id->jpeg = jpeg_image_reader_new(id->in, id->n, id->goal);
+        return;
     } else if (strcmp(type, "image/webp") == 0) {
-        *webp = true;
-        return NULL;
+        id->format = IDEC_WEBP;
+        return;
     } else if (strcmp(type, "image/bmp") == 0) {
         d = wuffs_bmp__decoder__alloc_as__wuffs_base__image_decoder();
-        *max_side = IDEC_BMP_MAX_SIDE;
+        id->max_side = IDEC_BMP_MAX_SIDE;
     } else {
-        return NULL;
+        return;
     }
     CHECK(d != NULL, "image decoder: OOM allocating a Wuffs decoder");
+    id->format = IDEC_WUFFS;
+    id->dec = d;
     /* Skia's SkWuffsCodec sets this one quirk on the GIF decoder Chromium runs (skia issue 12055): a frame's
        LZW data running past its rectangle is ignored rather than refused. */
     if (strcmp(type, "image/gif") == 0) {
         wuffs_base__status st = wuffs_base__image_decoder__set_quirk(d, WUFFS_GIF__QUIRK_IGNORE_TOO_MUCH_PIXEL_DATA, 1);
         CHECK(wuffs_base__status__is_ok(&st), "image decoder: the GIF decoder refused a quirk it defines");
     }
-    return d;
 }
 
-/* Whether Chromium would take the image's size: its decoder's side rule above, then Blink's
-   ImageDecoder::SetSize, which fails an image whose width * height * 4 overflows an int32 (measured: 23170
-   square loads, 23171 square fires `error`, for PNG, JPEG and BMP alike). */
+bool image_decoder_size_fits(uint32_t w, uint32_t h)
+{
+    return (uint64_t)w * h * 4 <= INT32_MAX;
+}
+
+/* Whether Chromium would take the image's size: its decoder's side rule above, then Blink's SetSize. */
 static bool idec_size_taken(const ImageDecoder *d, uint32_t w, uint32_t h)
 {
-    return w <= d->max_side && h <= d->max_side && (uint64_t)w * h * 4 <= INT32_MAX;
+    return w <= d->max_side && h <= d->max_side && image_decoder_size_fits(w, h);
 }
 
 ImageDecoder *image_decoder_new(const uint8_t *bytes, size_t n, ImageDecodeGoal goal)
@@ -109,7 +122,7 @@ ImageDecoder *image_decoder_new(const uint8_t *bytes, size_t n, ImageDecodeGoal 
     d->in = bytes;
     d->n = n;
     d->goal = goal;
-    d->dec = n ? idec_alloc(bytes, n, &d->max_side, &d->webp) : NULL;
+    if (n) idec_alloc(d);
     /* Wuffs' readers never write through the source's pointer. */
     d->src = wuffs_base__ptr_u8__reader((uint8_t *)(uintptr_t)bytes, n, false);
     d->src.meta.wi = 0;
@@ -281,19 +294,42 @@ static ImageDecodeStatus idec_resume_webp(ImageDecoder *d)
     return idec_end(d, IMAGE_DECODE_CORRUPT);
 }
 
+/* The JPEG reader's resume, with its size and refusal read into this decoder's once it has them. */
+static ImageDecodeStatus idec_resume_jpeg(ImageDecoder *d)
+{
+    ImageDecodeStatus st = jpeg_image_reader_decode(d->jpeg, d->src.meta.wi);
+    uint32_t w, h;
+
+    if (!d->have_size && jpeg_image_reader_size(d->jpeg, &w, &h)) {
+        wuffs_base__pixel_config__set(&d->config.pixcfg, WUFFS_BASE__PIXEL_FORMAT__RGBA_NONPREMUL,
+                                      WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, w, h);
+        d->have_size = true;
+    }
+    if (st == IMAGE_DECODE_MORE) return st;
+    d->refusal = jpeg_image_reader_refusal(d->jpeg);
+    d->rgba = jpeg_image_reader_take_rgba(d->jpeg, &d->rgba_len);
+    d->frame_begun = d->rgba != NULL;
+    return idec_end(d, st);
+}
+
 ImageDecodeStatus image_decoder_step(ImageDecoder *d)
 {
     ThreadWorkSpan span;
     size_t reveal;
-    ImageDecodeStatus st;
+    ImageDecodeStatus st = IMAGE_DECODE_UNSUPPORTED;
 
     DCHECK(d != NULL && d->phase != PHASE_ENDED, "an image decode was stepped after it ended");
-    if (d->dec == NULL && !d->webp) return idec_end(d, IMAGE_DECODE_UNSUPPORTED);
+    if (d->format == IDEC_NONE) return idec_end(d, IMAGE_DECODE_UNSUPPORTED);
     reveal = d->n - d->src.meta.wi;
     if (reveal > rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES)) reveal = rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES);
     d->src.meta.wi += reveal;
     thread_work_begin(&span);
-    st = d->webp ? idec_resume_webp(d) : idec_resume(d);
+    switch (d->format) {
+    case IDEC_WUFFS: st = idec_resume(d); break;
+    case IDEC_WEBP: st = idec_resume_webp(d); break;
+    case IDEC_JPEG: st = idec_resume_jpeg(d); break;
+    case IDEC_NONE: DFAIL("an image with no decoder was resumed; the step ends it as UNSUPPORTED first"); break;
+    }
     thread_work_end(&span, THREAD_WORK_IMAGE_DECODE, reveal);
     thread_work_charge(THREAD_WORK_IMAGE_DECODE, reveal);
     return st;
@@ -348,6 +384,7 @@ void image_decoder_free(ImageDecoder *d)
     if (d == NULL) return;
     WebPIDelete(d->idec);
     WebPDemuxDelete(d->demux);
+    jpeg_image_reader_free(d->jpeg);
     free(d->dec);
     free(d->rgba);
     free(d->work);

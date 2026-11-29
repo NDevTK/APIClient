@@ -1,19 +1,23 @@
 /* The image decoder: an encoded image's bytes to its natural dimensions and its first frame's pixels, as
  * non-premultiplied RGBA8, top row first: Blink's ImageDecoder over the C libraries the followed Chromium decodes
- * with, libwebp for WebP (engine/libwebp.mjs) and Wuffs for GIF, as Skia's SkGifDecoder is (engine/wuffs.mjs).
- * Wuffs also decodes PNG, JPEG and BMP, which Chromium 155 decodes with SkPngRustDecoder (Rust, which no engine
- * code may be), libjpeg-turbo and Blink's C++ BMPImageReader. Both libraries suspend on a short read, so a step
+ * with, libwebp for WebP (engine/libwebp.mjs), libjpeg-turbo for JPEG through Blink's JPEGImageDecoder
+ * (core/image/jpeg_image_decoder.h, engine/libjpeg_turbo.mjs) and Wuffs for GIF, as Skia's SkGifDecoder is
+ * (engine/wuffs.mjs). Wuffs also decodes PNG and BMP, which Chromium 155 decodes with SkPngRustDecoder (Rust,
+ * which no engine code may be) and Blink's C++ BMPImageReader. Every library suspends on a short read, so a step
  * reveals one rest unit more of the bytes (REST_UNIT_IMAGE_DECODE_BYTES) and resumes, charged as thread_work.h's
  * image decode by the bytes revealed. MIME Sniffing §6.1 "Matching an image type pattern" over the bytes picks
  * the decoder, as Blink sniffs, and everything server bytes can be is an answer below, never an assert. */
-/* Named residual. Not covered: ICO and CUR (Blink's ICOImageDecoder), AVIF (crabbyavif, Rust in Chromium), JPEG
- * through libjpeg-turbo and BMP through Blink's reader, the rows of a PNG whose data ends early or breaks (Wuffs
- * decompresses all its image data before it filters a row), and colour management (gAMA, cHRM, sRGB, iCCP, ICC
- * profiles): a sample reaches the bitmap as the file states it. Next diff builds: libjpeg-turbo at Chromium's
- * DEPS pin, ports of Blink's ICO and BMP readers, a PNG decode that writes each row as its data arrives, and
- * skcms's transform to sRGB. Absence shows as: an ICO or AVIF `img` firing `error` where Chrome fires `load`, a
- * truncated PNG painting nothing where Chrome paints its top rows, and a profiled image's pixels differing from
- * Chrome's in every channel but alpha. */
+/* Named residual. Not covered: ICO and CUR (Blink's ICOImageDecoder), AVIF (crabbyavif, Rust in Chromium), BMP
+ * through Blink's reader, GIF through the Wuffs release Chromium compiles (wuffs-v0.3.c; engine/wuffs.mjs
+ * compiles v0.4 for PNG and BMP), the rows of a PNG whose data ends early or breaks (Wuffs decompresses all its
+ * image data before it filters a row), colour management (gAMA, cHRM, sRGB, iCCP, a JPEG's APP2 ICC profile) and
+ * EXIF orientation (Blink's ApplyExifMetadata over a JPEG's APP1): a sample reaches the bitmap as the file states
+ * it, unrotated. Next diff builds: ports of Blink's ICO and BMP readers, a PNG decode that writes each row as its
+ * data arrives, skcms's transform to sRGB, the EXIF reader with ImageOrientation, and v0.3 once PNG and BMP leave
+ * Wuffs. Absence shows as: an ICO or AVIF `img` firing `error` where Chrome fires `load`, a truncated PNG painting
+ * nothing where Chrome paints its top rows, a profiled image's pixels differing from Chrome's in every channel but
+ * alpha, an oriented JPEG whose natural width and height are Chrome's swapped, and a GIF whose pixels differ where
+ * the two Wuffs releases do. */
 #ifndef ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 #define ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 
@@ -53,11 +57,15 @@ bool image_decoder_size(const ImageDecoder *d, uint32_t *w, uint32_t *h);
    elsewhere, which is what Chrome paints). NULL with `*n` 0 otherwise, or once taken. */
 uint8_t *image_decoder_take_rgba(ImageDecoder *d, size_t *n);
 /* The decoder's own message for a CORRUPT answer ("#png: bad checksum"), or this file's for a size Chromium's
-   decoder fails; static; NULL for any other answer. */
+   decoder fails, valid until the decoder is freed; NULL for any other answer. */
 const char *image_decoder_refusal(const ImageDecoder *d);
 /* How many of the bytes the decode has revealed to the decoder: its coordinate, a rest unit more per step. */
 size_t image_decoder_revealed(const ImageDecoder *d);
 void image_decoder_free(ImageDecoder *d);
+
+/* Blink's ImageDecoder::SetSize: false for a size whose width * height * 4 overflows an int32, which Chromium fails
+   for every format (measured: 23170 square loads, 23171 square fires `error`, for PNG, JPEG and BMP alike). */
+bool image_decoder_size_fits(uint32_t w, uint32_t h);
 
 /* css-images-3 §4.1 "Object-Sizing Terminology"'s natural width and height of an encoded image, read by
    decoding its header: false when §6.1 matches no decodable format or the header does not decode. */
