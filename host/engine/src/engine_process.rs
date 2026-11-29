@@ -182,6 +182,18 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             Event::Unit
         }
         Call::HostDecline { req, reason } => Event::I32(inst.qjs_host_decline(req, &reason)),
+        Call::Route {
+            record,
+            sender_origin,
+            due,
+        } => {
+            inst.qjs_route(&record, &sender_origin, due.to_string().as_bytes());
+            Event::Unit
+        }
+        Call::WorldGone(world) => {
+            inst.qjs_world_gone(&world);
+            Event::Unit
+        }
         Call::RequestPark => {
             inst.qjs_request_park();
             Event::Unit

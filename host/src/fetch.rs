@@ -126,6 +126,20 @@ impl From<Stop> for Outcome {
     }
 }
 
+/// A response's header list as the `name: value` lines qjs_init takes.
+pub fn header_block(headers: &[Header]) -> Vec<u8> {
+    let mut block = Vec::new();
+    for (i, h) in headers.iter().enumerate() {
+        if i > 0 {
+            block.push(b'\n');
+        }
+        block.extend_from_slice(&h.name);
+        block.extend_from_slice(b": ");
+        block.extend_from_slice(&h.value);
+    }
+    block
+}
+
 /// Isomorphic decode (Infra §4.6 Strings), the text form a header's bytes cross as.
 pub fn isomorphic(b: &[u8]) -> String {
     b.iter().map(|&c| char::from(c)).collect()
@@ -372,17 +386,18 @@ impl ZoneFetch {
         }
     }
 
-    /// The [URL, set-cookie-string] pairs (JSON) of what a top-level document at `url` may see of the store
-    /// (cookie_jar's document_view), which main.c's qjs_receive_cookies takes.
+    /// The [URL, set-cookie-string] pairs (JSON) of what a document at `url` may see of the store (cookie_jar's
+    /// document_view), which main.c's qjs_receive_cookies takes; `same_site` when the document is same-site with
+    /// its top-level traversable's (RFC 6265bis-22 §5.2's "site for cookies").
     ///
     /// Named residual. Not covered: cookies a reply stores after the document was seated, and a document's own
     /// `document.cookie` writes reaching this store. Next diff: the engine's jar replaced by this store, the
     /// engine handed the view at each read and a forced world's writes kept in its delta (cookie_jar.h's
     /// cookie_jar_receive_http_pairs). Its absence shows as a cookie a `fetch()` reply set missing from the
     /// page's `document.cookie`.
-    pub fn document_view_pairs(&mut self, url: &str) -> String {
+    pub fn document_view_pairs(&mut self, url: &str, same_site: bool) -> String {
         let u = Url::parse(url).expect("the zone's record holds a parsed URL");
-        let view = self.jar.document_view(jar_uri(&u), true, now());
+        let view = self.jar.document_view(jar_uri(&u), same_site, now());
         let pairs: Vec<serde_json::Value> = view
             .iter()
             .map(|c| serde_json::json!([url, isomorphic(c)]))

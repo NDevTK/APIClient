@@ -1,7 +1,7 @@
-//! The native host's first member: one engine instance of the shipped WASM build, in its own sandboxed engine
-//! process, seated at one document and stepped until its frontier is done, every request it is owed paid through
-//! the zone, its result document printed as `@RESULT <json>`. The same binary is the engine process when started
-//! with `--type=engine`.
+//! The native host: the person's top-level document seated in a sandboxed engine process of the shipped WASM
+//! build, every agent cluster its navigables reach in one of its own (session.rs), each stepped until done, every
+//! request paid through the zone; the top-level result printed as `@RESULT <json>`. The same binary is the engine
+//! process when started with `--type=engine`.
 //!
 //!   apiclient-host --engine <qjs.wasm> --store <object store> --net-process <apiclient-net-process>
 //!                  --ca-bundle <pem> (--seed <url> | < one `document` record)
@@ -19,14 +19,15 @@ mod notice;
 mod pay;
 mod registry;
 mod requests;
+mod session;
 
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts};
+use apiclient_engine::abi::InitFacts;
 use apiclient_engine::engine_process;
 use apiclient_engine::module_cache;
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
@@ -38,7 +39,8 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use fetch::DocumentRecord;
-use registry::{InstanceId, Registry, Seated, requests_oac};
+use registry::{Seated, requests_oac};
+use session::{EngineBinary, Session, seat_document};
 
 /// A document the zone seated in the instance: its seat in the registry, and whether its response requests an
 /// origin-keyed agent cluster (registry::requests_oac).
@@ -48,7 +50,7 @@ struct Seating {
 }
 
 /// HTML §8.1.3.5 Secure contexts for a document's environment whose top-level creation URL is `url`.
-fn secure_context(url: &str) -> bool {
+pub fn secure_context(url: &str) -> bool {
     !url.starts_with("data:") && apiclient_zone::request_referrer::url_potentially_trustworthy(url)
 }
 
@@ -106,44 +108,6 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// The test_forced.c abi_main order (init, load to completion, the peer reference and arrival, begin), with the
-/// zone's statements the extension's bridge makes in that window: the agent's cookies, the attacker's site and
-/// the module's digest.
-fn seat_document(
-    inst: &mut EngineProcess,
-    html: &[u8],
-    facts: &InitFacts<'_>,
-    referenced: bool,
-    arrival: &[u8],
-    cookies: Option<&[u8]>,
-    digest: &[u8],
-) -> Result<(), EngineFailure> {
-    let r = inst.qjs_init(html, facts)?;
-    refuse_unless(r == 0, format!("qjs_init refused the document ({r})"))?;
-    let r = loop {
-        let r = inst.qjs_load()?;
-        if r != 1 {
-            break r;
-        }
-    };
-    refuse_unless(
-        r == 0,
-        format!("qjs_load answered {r}, neither 1 (more) nor 0 (installed)"),
-    )?;
-    if let Some(pairs) = cookies {
-        inst.qjs_receive_cookies(pairs)?;
-    }
-    inst.qjs_set_referenced(referenced)?;
-    inst.qjs_set_arrival(arrival)?;
-    // The attacker's site where the person configured none: RFC 2606's `attacker.test`, which no victim lists
-    // and no server answers. Named residual. Not covered: a site the person configures, and its check (one
-    // uncredentialed GET of a fresh name under it, no redirect followed). Next diff builds the setting in the
-    // host's chrome and that check through the zone's fetch. Its absence shows as every run stating this site.
-    inst.qjs_set_attacker_site(b"attacker.test")?;
-    inst.qjs_set_binary_digest(digest)?;
-    inst.qjs_begin(b"", b"")
-}
-
 /// A record's document, seated; answers the zone's record of it, which a record states as a person's own.
 fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, EngineFailure> {
     let mut p = Fields { rest: Some(rec) };
@@ -179,6 +143,7 @@ fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, 
         frame_owner: p.take("container frame element margins"),
         creation_sandbox_flags: p.take("creation sandboxing flags"),
     };
+    let facts_sandbox = facts.creation_sandbox_flags;
     let referenced = p.take("peer reference");
     let arrival = p.take("arrival grade");
     if let Some(extra) = p.rest {
@@ -223,6 +188,9 @@ fn seat(inst: &mut EngineProcess, rec: &[u8], digest: &[u8]) -> Result<Seating, 
         seated: Seated {
             top_level_site: site_of(&top_level),
             record,
+            sandbox: notice::sandbox_mask(&String::from_utf8_lossy(facts_sandbox)).unwrap_or_else(
+                || panic!("the record's creation sandboxing flag set is outside §7.1.5's"),
+            ),
         },
     })
 }
@@ -266,7 +234,7 @@ fn seed(
         frame_owner: b"-,-",
         creation_sandbox_flags: b"none",
     };
-    let cookies = zone.document_view_pairs(&doc.url);
+    let cookies = zone.document_view_pairs(&doc.url, true);
     seat_document(
         inst,
         &doc.body,
@@ -282,6 +250,7 @@ fn seed(
         seated: Seated {
             top_level_site: site_of(&doc.url),
             record: doc.record,
+            sandbox: 0,
         },
     })
 }
@@ -322,73 +291,6 @@ fn native_engine(pump: &Pump, program: &str, limits: Limits) -> (EngineProcess, 
             EngineProcess::spawn_native_for_dev(pump, Path::new(program), limits),
             digest,
         )
-    }
-}
-
-/// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
-fn refuse_unless(ok: bool, why: String) -> Result<(), EngineFailure> {
-    if ok { Ok(()) } else { Err(EngineFailure(why)) }
-}
-
-/// Steps the frontier until it is done or stalls unpaid, paying every request it lists, answering every
-/// rendezvous it lists and judging every notice it posts between steps.
-fn run(
-    inst: &mut EngineProcess,
-    net: &mut NetProcess,
-    zone: &mut fetch::ZoneFetch,
-    reg: &Registry,
-    at: InstanceId,
-) -> Result<(), EngineFailure> {
-    let mut held = requests::Held::default();
-    // A real page's frontier rarely drains, so the surface is printed as it grows, on extension/bridge.js's
-    // PARTIAL_MS cadence: an output cadence, which orders nothing the scheduler runs.
-    let mut last_partial = std::time::Instant::now();
-    let mut parking = false;
-    loop {
-        // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
-        // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
-        // result is printed as at any end, then the park document (qjs_park_next). Named residual. Not covered:
-        // the zone keeps the park document nowhere. Next diff builds: its write to the host's frontier store and
-        // the next run's qjs_begin from it. How its absence would show: a stopped seed's next run starting from
-        // the seed.
-        if !parking && apiclient_sandbox::platform::stop_requested() {
-            inst.qjs_request_park()?;
-            parking = true;
-        }
-        let step = inst.qjs_step()?;
-        if last_partial.elapsed() >= std::time::Duration::from_millis(750) {
-            inst.qjs_emit_partial(false)?;
-            last_partial = std::time::Instant::now();
-        }
-        let notices = String::from_utf8(inst.qjs_host_notices()?)
-            .map_err(|_| EngineFailure("the engine's notices are not UTF-8".to_owned()))?;
-        for line in notices.split('\n').filter(|l| !l.is_empty()) {
-            notice::judge(zone, reg, &mut held, at, line)?;
-        }
-        if step == ENGINE_STEP_DONE {
-            return Ok(());
-        }
-        refuse_unless(
-            step == ENGINE_STEP_YIELD || step == ENGINE_STEP_STALLED,
-            format!("qjs_step answered {step}"),
-        )?;
-        let asked = String::from_utf8(inst.qjs_host_requests()?)
-            .map_err(|_| EngineFailure("the engine's host requests are not UTF-8".to_owned()))?;
-        for line in asked.split('\n').filter(|l| !l.is_empty()) {
-            requests::answer(inst, net, zone, reg, &mut held, at, line)?;
-        }
-        let pending = inst.qjs_pending()?;
-        if pending.is_empty() && asked.is_empty() {
-            if step == ENGINE_STEP_STALLED {
-                return Ok(());
-            }
-            continue;
-        }
-        let text = String::from_utf8(pending)
-            .map_err(|_| EngineFailure("the engine's pending list is not UTF-8".to_owned()))?;
-        for line in text.split('\n').filter(|l| !l.is_empty()) {
-            pay::pay_line(inst, net, zone, reg, at, line)?;
-        }
     }
 }
 
@@ -446,7 +348,7 @@ fn sandbox_selftest() -> ! {
 }
 
 /// The system cannot sandbox a process the zone needs: the refusal is reported and nothing runs unsandboxed.
-fn refused(r: &Refused) -> ! {
+pub fn refused(r: &Refused) -> ! {
     apiclient_check::emit(&apiclient_check::record(
         "@E",
         "sandbox",
@@ -492,19 +394,19 @@ fn host_main() -> Result<(), EngineFailure> {
     if let Some(share) = limits.spill_share {
         apiclient_check::emit(&format!("@SPILLSHARE {{\"bytes\":{share}}}\n"));
     }
-    // One engine process for the one agent cluster this member seats, and the zone's statement of which
-    // engine it runs.
-    let (mut inst, digest) = match (opt("--engine"), opt("--engine-native")) {
+    // The engine every instance runs, the person's top-level document's instance first, and the zone's
+    // statement of which engine that is.
+    let (mut inst, engine, digest) = match (opt("--engine"), opt("--engine-native")) {
         (Some(wasm), None) => {
-            let inst = EngineProcess::spawn(
-                &pump,
-                &module_cache::compiled(&wasm, Path::new(&arg("--store"))),
-                limits,
-            )
-            .unwrap_or_else(|r| refused(&r));
-            (inst, file_digest(&wasm))
+            let compiled = module_cache::compiled(&wasm, Path::new(&arg("--store")));
+            let inst =
+                EngineProcess::spawn(&pump, &compiled, limits).unwrap_or_else(|r| refused(&r));
+            (inst, EngineBinary::Wasm(compiled), file_digest(&wasm))
         }
-        (None, Some(program)) => native_engine(&pump, &program, limits),
+        (None, Some(program)) => {
+            let (inst, digest) = native_engine(&pump, &program, limits);
+            (inst, EngineBinary::Native(program.into()), digest)
+        }
         _ => panic!("{USAGE}"),
     };
     let mut zone = fetch::ZoneFetch::new();
@@ -518,52 +420,8 @@ fn host_main() -> Result<(), EngineFailure> {
     };
     // The person's top-level traversable opens the registry's one browsing context group, and the instance
     // holds the agent cluster its first document is given.
-    let mut reg = Registry::new();
-    let at =
-        InstanceId(inst.peer_id().ok_or_else(|| {
-            EngineFailure("the engine process ended while it was seated".to_owned())
-        })?);
-    let url = Url::parse(&seating.seated.record.url)
-        .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
-    let cluster = reg.agent_cluster_key(&url, seating.requests_oac);
-    reg.add_instance(at, cluster, seating.seated.record.origin.clone());
-    reg.seat(at, seating.seated);
-    run(&mut inst, &mut net, &mut zone, &reg, at)?;
-    let mut out = std::io::stdout().lock();
-    let mut put = |b: &[u8]| {
-        out.write_all(b)
-            .unwrap_or_else(|e| panic!("the result could not be written: {e}"))
-    };
-    put(b"@RESULT ");
-    put(&inst.qjs_result()?);
-    loop {
-        let page = inst.qjs_result_next()?;
-        if page.is_empty() {
-            break;
-        }
-        put(&page);
-    }
-    put(b"\n");
-    // The park document, the ';'-joined records qjs_begin takes, on its own line a page at a time, so the zone holds
-    // one page of it however long it is.
-    let mut parked = false;
-    loop {
-        let page = inst.qjs_park_next()?;
-        if page.is_empty() {
-            break;
-        }
-        if !parked {
-            put(b"@PARK ");
-            parked = true;
-        }
-        put(&page);
-    }
-    if parked {
-        put(b"\n");
-    }
-    drop(out);
-    std::io::stdout()
-        .flush()
-        .unwrap_or_else(|e| panic!("the result could not be flushed: {e}"));
-    inst.qjs_teardown()
+    let mut session = Session::new(pump, engine, limits, digest, net, zone);
+    session.add_root(inst, seating.seated, seating.requests_oac)?;
+    session.run()?;
+    session.finish()
 }

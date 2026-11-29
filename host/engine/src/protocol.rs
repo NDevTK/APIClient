@@ -1,4 +1,4 @@
-//! The engine process protocol, version 7: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 8: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -110,6 +110,16 @@ pub enum Call {
         req: u32,
         reason: Vec<u8>,
     },
+    /// qjs_route: a record another instance's notice names a document of this instance by (a
+    /// `windowproxy.post` before its clock), the sender instance's origin as the zone stamps it, and the
+    /// record's due point on this instance's reply clocks, negative for one every timeline has passed.
+    Route {
+        record: Vec<u8>,
+        sender_origin: Vec<u8>,
+        due: i64,
+    },
+    /// qjs_world_gone: a world another instance finished with (world_serialize's grammar).
+    WorldGone(Vec<u8>),
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -151,6 +161,8 @@ impl Call {
             | Call::EmitPartial(_)
             | Call::HostReply { .. }
             | Call::HostAnswer { .. }
+            | Call::Route { .. }
+            | Call::WorldGone(_)
             | Call::RequestPark => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
@@ -226,6 +238,8 @@ const HOST_DECLINE: u8 = 24;
 const HOST_ANSWER: u8 = 25;
 const REQUEST_PARK: u8 = 26;
 const PARK_NEXT: u8 = 27;
+const ROUTE: u8 = 28;
+const WORLD_GONE: u8 = 29;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -504,6 +518,22 @@ impl Call {
                 w.bytes(reason);
                 w.frame()
             }
+            Call::Route {
+                record,
+                sender_origin,
+                due,
+            } => {
+                let mut w = Writer::new(ROUTE);
+                w.bytes(record);
+                w.bytes(sender_origin);
+                w.u64(*due as u64);
+                w.frame()
+            }
+            Call::WorldGone(world) => {
+                let mut w = Writer::new(WORLD_GONE);
+                w.bytes(world);
+                w.frame()
+            }
         }
     }
 
@@ -603,6 +633,12 @@ impl Call {
                 req: r.req()?,
                 reason: r.bytes()?,
             },
+            ROUTE => Call::Route {
+                record: r.bytes()?,
+                sender_origin: r.bytes()?,
+                due: r.u64()? as i64,
+            },
+            WORLD_GONE => Call::WorldGone(r.bytes()?),
             k => return Err(Malformed(format!("a call of kind {k:#x}"))),
         };
         r.end()?;
@@ -789,6 +825,12 @@ mod tests {
                 req: 3,
                 reason: b"blocked-signal:driven=driven".to_vec(),
             },
+            Call::Route {
+                record: b"windowproxy.post\td1.1-0123456789abcdef".to_vec(),
+                sender_origin: b"https://a.test".to_vec(),
+                due: -5,
+            },
+            Call::WorldGone(b"d1:3".to_vec()),
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

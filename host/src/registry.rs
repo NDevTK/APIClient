@@ -4,11 +4,6 @@
 //! alone, so what an engine states is bounded by its own instance (SECURITY.md). The event loop that owns the
 //! instances hands each pending line and notice here with the instance id it came from.
 //!
-//! Named residual. Not covered: a second instance, since nothing yet asks the loop to spawn one for a load the
-//! egress decision admits into another agent cluster. Next diff builds: notice.rs's provisioning answer
-//! obtaining the cluster's instance here and seating the document in it. Its absence shows as notice.rs's dfail!
-//! site in a run's record for an admitted `navigable.navigate`.
-//!
 //! Named residual. Not covered: a site-keyed cluster (a `?0` opt-out, a non-secure context) holding documents of
 //! two origins, since an engine instance holds one origin's (navigable.c's child_in_this_agent). Next diff
 //! builds the engine's agent keyed by the cluster key the zone states. Its absence shows as two same-site
@@ -66,6 +61,8 @@ pub struct InstanceId(pub u64);
 pub struct Seated {
     pub record: DocumentRecord,
     pub top_level_site: String,
+    /// HTML §7.1.5's creation sandboxing flag set the zone computed for it (notice.rs's sandbox_mask).
+    pub sandbox: u16,
 }
 
 struct Instance {
@@ -84,6 +81,8 @@ pub struct Registry {
     historical: BTreeMap<String, AgentClusterKey>,
     clusters: BTreeMap<AgentClusterKey, InstanceId>,
     instances: BTreeMap<InstanceId, Instance>,
+    /// The zone's ids for the opaque origins it minted (HTML §7.1.1), each its own cluster.
+    opaque_serial: u64,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -118,6 +117,36 @@ impl Registry {
         };
         self.historical.insert(origin, key.clone());
         key
+    }
+
+    /// A new opaque origin (HTML §7.3.2.1 determine the origin for a sandboxed or `data:` document) and its agent
+    /// cluster, which no other document shares.
+    pub fn opaque_origin(&mut self) -> (Origin, AgentClusterKey) {
+        self.opaque_serial += 1;
+        let o = Origin::Opaque(self.opaque_serial);
+        let key = AgentClusterKey::Origin(serialized_origin(&o));
+        (o, key)
+    }
+
+    /// The instance that holds `cluster`, if one does.
+    pub fn cluster(&self, cluster: &AgentClusterKey) -> Option<InstanceId> {
+        self.clusters.get(cluster).copied()
+    }
+
+    /// The instance holding the document `name`: the one a document seated under that name, or under the
+    /// nearest name it was minted from, is in. None for a name no seated document accounts for.
+    pub fn holder(&self, name: &str) -> Option<InstanceId> {
+        let mut n = name;
+        loop {
+            if let Some((id, _)) = self
+                .instances
+                .iter()
+                .find(|(_, i)| i.documents.iter().any(|d| d.record.name == n))
+            {
+                return Some(*id);
+            }
+            n = name_parent(n)?;
+        }
     }
 
     /// `id` is the instance that holds `cluster`, a new one the loop spawned for this cluster, whose documents
@@ -178,7 +207,7 @@ impl Registry {
 }
 
 /// The document `name` was minted from, or None for a name with no creator component.
-fn name_parent(name: &str) -> Option<&str> {
+pub fn name_parent(name: &str) -> Option<&str> {
     let (parent, tail) = name.rsplit_once('.')?;
     let (ordinal, history) = tail.split_once('-')?;
     let ok = !parent.is_empty()
@@ -216,6 +245,7 @@ mod tests {
             Seated {
                 record: observed_record("d1", "https://www.a.test/x").unwrap(),
                 top_level_site: "https://a.test".to_owned(),
+                sandbox: 0,
             },
         );
         assert_eq!(r.asker(InstanceId(1), "d1").unwrap().record.name, "d1");
@@ -229,6 +259,12 @@ mod tests {
         assert!(r.asker(InstanceId(1), "d2").is_none());
         // Another instance's documents answer nothing for this one.
         assert!(r.asker(InstanceId(2), "d1").is_none());
+        assert_eq!(r.holder("d1.3-0123456789abcdef"), Some(InstanceId(1)));
+        assert_eq!(r.holder("d2"), None);
+        assert_eq!(r.cluster(&k), Some(InstanceId(1)));
+        let (o1, k1) = r.opaque_origin();
+        let (o2, k2) = r.opaque_origin();
+        assert!(o1 != o2 && k1 != k2);
     }
 
     #[test]

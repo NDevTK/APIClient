@@ -41,6 +41,8 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_host_reply", "(i32,i64,i64,i64,i64,i32)"),
     ("qjs_host_decline", "i32(i32,i64)"),
     ("qjs_host_answer", "(i32,i64,i32,i64,i32)"),
+    ("qjs_route", "(i64,i64,i64)"),
+    ("qjs_world_gone", "(i64)"),
     ("qjs_result", "i64()"),
     ("qjs_emit_partial", "(i32)"),
     ("qjs_result_next", "i64()"),
@@ -377,6 +379,25 @@ impl EngineInstance {
         self.call("qjs_host_decline", &a, &mut r);
         self.release_args(&a[1..]);
         i32_of(&r[0])
+    }
+
+    /// qjs_route: `record`, routed from the instance whose origin the zone stamps as `sender_origin`, due at
+    /// the decimal `due` on this instance's reply clocks. Every operand is copied within the call.
+    pub fn qjs_route(&mut self, record: &[u8], sender_origin: &[u8], due: &[u8]) {
+        let a = [
+            self.str_arg(record),
+            self.str_arg(sender_origin),
+            self.str_arg(due),
+        ];
+        self.call("qjs_route", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    /// qjs_world_gone: the world `world` of another instance is finished with.
+    pub fn qjs_world_gone(&mut self, world: &[u8]) {
+        let a = [self.str_arg(world)];
+        self.call("qjs_world_gone", &a, &mut []);
+        self.release_args(&a);
     }
 
     pub fn qjs_host_requests(&mut self) -> Vec<u8> {

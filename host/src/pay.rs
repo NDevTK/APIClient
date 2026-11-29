@@ -88,15 +88,7 @@ pub fn navigate_seed(
         .last()
         .expect("a response's URL list is never empty")
         .clone();
-    let mut header_block = Vec::new();
-    for (i, h) in r.headers.iter().enumerate() {
-        if i > 0 {
-            header_block.push(b'\n');
-        }
-        header_block.extend_from_slice(&h.name);
-        header_block.extend_from_slice(b": ");
-        header_block.extend_from_slice(&h.value);
-    }
+    let header_block = crate::fetch::header_block(&r.headers);
     eprintln!(
         "[host] @SEED {}",
         serde_json::json!({"seed": seed, "url": url, "status": r.status, "computedType": r.computed_type,

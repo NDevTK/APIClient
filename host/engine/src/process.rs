@@ -446,6 +446,25 @@ impl EngineProcess {
         }
     }
 
+    /// qjs_route: `record` routed from the instance of origin `sender_origin` (HTML §7.1.1's serialization, as
+    /// the zone stamps it), due at `due` on this instance's reply clocks.
+    pub fn qjs_route(
+        &mut self,
+        record: &[u8],
+        sender_origin: &[u8],
+        due: i64,
+    ) -> Result<(), EngineFailure> {
+        self.unit_call(Call::Route {
+            record: record.to_vec(),
+            sender_origin: sender_origin.to_vec(),
+            due,
+        })
+    }
+
+    pub fn qjs_world_gone(&mut self, world: &[u8]) -> Result<(), EngineFailure> {
+        self.unit_call(Call::WorldGone(world.to_vec()))
+    }
+
     pub fn qjs_emit_partial(&mut self, whole: bool) -> Result<(), EngineFailure> {
         self.unit_call(Call::EmitPartial(whole))
     }
