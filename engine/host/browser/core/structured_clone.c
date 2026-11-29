@@ -836,7 +836,7 @@ JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTran
        write hook named. They go in the SAME array the holders fill because the writer used ONE
        numbering -- a holder is index i and a symbol is index n + k -- so a reference the body carries resolves
        without the reader having to know which kind it was.
-       THE REBUILD IS WHERE THE SYMBOL RE-ENTERS THIS HEAP, and it is keyed on the identity the record carries,
+       The rebuild is where the symbol re-enters this heap, and it is keyed on the identity the record carries,
        which is what every constraint the sending flow narrowed is filed under. */
     for (i = 0; i < ns; i++) {
         JSValue rec = JS_GetPropertyUint32(ctx, in->symbols, i), sh, sr, ex, rt, id, nv;
