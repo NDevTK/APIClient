@@ -43,6 +43,7 @@
 #include "core/events/event_target.h"
 #include "core/frame/window_proxy.h"
 #include "core/idl_args.h"
+#include "core/idl_to_js.h"
 #include "core/loader/cookie_jar.h"
 #include "core/realm.h"
 #include "core/timing/hr_time.h"
@@ -167,22 +168,30 @@ bool cookie_store_request_uri(JSContext *ctx, UrlRecord *rec)
  * fork a world in which a cookie the filter just matched does not match it. For the unfiltered `getAll()` the
  * name is a jar key this component enumerated out of the store's own property order. Both are values this
  * codebase computed, which is the line §Offensive-programming draws. */
+static const IdlDictMember COOKIE_LIST_ITEM_MEMBERS[] = {
+    { "name",  IDL_USVSTRING, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+    { "value", IDL_USVSTRING, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+};
+static const IdlDictDecl COOKIE_LIST_ITEM = {
+    "CookieListItem", COOKIE_LIST_ITEM_MEMBERS,
+    (int)(sizeof COOKIE_LIST_ITEM_MEMBERS / sizeof *COOKIE_LIST_ITEM_MEMBERS)
+};
+
 JSValue cookie_store_list_item(JSContext *ctx, JSValueConst pair)
 {
-    JSValue item = JS_NewObject(ctx);
     JSValue name, value;
 
-    CHECK(!JS_IsException(item), "OOM building a CookieListItem");
     name = JS_GetPropertyUint32(ctx, pair, 0);
     value = JS_GetPropertyUint32(ctx, pair, 1);
     CHECK(!JS_IsException(name) && !JS_IsException(value),
           "a cookie-list entry did not carry the two strings cookie_jar_cookie_list puts on it");
     /* A CookieListItem's `value` is a USVString. */
     value = concolic_source_wrap(ctx, "{cookieStore}", CS_SOURCE, CONCOLIC_TYF_STRING, value);
-    CHECK(JS_SetPropertyStr(ctx, item, "name", name) >= 0 &&
-          JS_SetPropertyStr(ctx, item, "value", value) >= 0,
-          "a CookieListItem refused its own name and value");
-    return item;
+    {
+        JSValue vals[] = { name, value };
+
+        return idl_dict_to_js(ctx, &COOKIE_LIST_ITEM, vals);
+    }
 }
 
 /* ---- §7.2 "Set a cookie" AND §7.3 "Delete a cookie" -------------------------------------------------------- */

@@ -44,6 +44,7 @@
 #include "core/css/media_list.h"
 #include "core/css/media_query.h"
 #include "core/idl_args.h"
+#include "core/idl_to_js.h"
 #include "core/idl_indexed.h"
 #include "core/realm.h"
 #include "core/timing/thread_work.h"   /* a sheet's rule objects are charged as the rules built */
@@ -2898,29 +2899,23 @@ static char *container_part(JSContext *ctx, const CssRuleData *r, uint32_t i, un
     return out;
 }
 
-/* ONE `CSSContainerCondition` — CSS Conditional 5 §9.1 "The CSSContainerRule interface"'s dictionary, whose two
-   members are both `required`, so each is present on every entry and neither is ever the absence the empty string
-   would otherwise be mistaken for. IT PROPAGATES WHERE `rule_array_set` ABORTS, which is the same discriminator read
-   from the other side: these values are NOT the record's — CSS Conditional 5 §9.1's `conditions` is not `[SameObject]`
-   and mints a new list of new dictionaries per get — so the caller has a channel and a failed allocation reaches the
-   page as a throw instead of aborting a process that had somewhere to report it. `JS_SetPropertyStr` CONSUMES its
-   value on every path, its own failures included, so a store that answers -1 has already released what it was handed
-   and the dictionary is the only thing left to free — which is why both arms below join at one label rather than
-   unwinding a value each. */
+/* CSS Conditional 5 §9.1 "The CSSContainerRule interface"'s `dictionary CSSContainerCondition { required
+   CSSOMString name; required CSSOMString query; }`. Both members are required, so each is present on every entry.
+   `conditions` is not [SameObject], so each get mints new dictionaries. */
+static const IdlDictMember CONTAINER_CONDITION_MEMBERS[] = {
+    { "name",  IDL_DOMSTRING, true, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+    { "query", IDL_DOMSTRING, true, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+};
+static const IdlDictDecl CONTAINER_CONDITION = {
+    "CSSContainerCondition", CONTAINER_CONDITION_MEMBERS,
+    (int)(sizeof CONTAINER_CONDITION_MEMBERS / sizeof *CONTAINER_CONDITION_MEMBERS)
+};
+
 static JSValue container_condition_dict(JSContext *ctx, const char *name, const char *query)
 {
-    JSValue dict = JS_NewObject(ctx);
-    JSValue text;
+    JSValue vals[] = { JS_NewString(ctx, name), JS_NewString(ctx, query) };
 
-    if (JS_IsException(dict)) return dict;
-    text = JS_NewString(ctx, name);
-    if (JS_IsException(text) || JS_SetPropertyStr(ctx, dict, "name", text) < 0) goto failed;
-    text = JS_NewString(ctx, query);
-    if (JS_IsException(text) || JS_SetPropertyStr(ctx, dict, "query", text) < 0) goto failed;
-    return dict;
-failed:
-    JS_FreeValue(ctx, dict);
-    return JS_EXCEPTION;
+    return idl_dict_to_js(ctx, &CONTAINER_CONDITION, vals);
 }
 
 /* CSS Conditional 5 §9.1's `conditionText`, WHICH IS A CSSContainerRule-SPECIFIC REDEFINITION of
@@ -3786,17 +3781,13 @@ static JSValue js_rule_get(JSContext *ctx, JSValueConst this_val, int magic)
                 free(name); free(query); JS_FreeValue(ctx, a);
                 return JS_EXCEPTION;
             }
-            /* EVERY FAILURE ON THIS PATH IS RETURNED, because this arm has the channel: the two string mints
-               are `container_condition_dict`'s, and the store into the list answers -1 when the array cannot
-               be grown. Publishing either failure instead would hand the page a frozen list holding an
-               exception tag, or a `conditions` one entry shorter than the rule's own prelude with nothing
-               able to tell that from a rule that declared fewer — the same two defects `rule_array_set`
-               aborts on where nothing can report them. `rule_list_put` consumes `dict` on every path,
-               its own failure included. */
+            /* A failed store is returned rather than published: a `conditions` one entry shorter than the
+               rule's prelude could not be told from a rule that declared fewer. `rule_list_put` consumes
+               `dict` on every path, its own failure included. */
             dict = container_condition_dict(ctx, name, query);
             free(name);
             free(query);
-            if (JS_IsException(dict) || rule_list_put(ctx, a, i, dict) < 0) {
+            if (rule_list_put(ctx, a, i, dict) < 0) {
                 JS_FreeValue(ctx, a);
                 return JS_EXCEPTION;
             }

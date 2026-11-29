@@ -48,6 +48,7 @@
 #include "core/encoding/encoding_table.h"
 #include "core/timing/thread_work.h"
 #include "core/idl_args.h"
+#include "core/idl_to_js.h"
 #include "core/agent_state.h"
 #include "core/realm.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
@@ -1824,6 +1825,17 @@ static JSValue js_encoder_encode(JSContext *ctx, JSValueConst this_val, int argc
     return r;
 }
 
+/* `dictionary TextEncoderEncodeIntoResult { unsigned long long read; unsigned long long written; }`, the
+   dictionary §7.4 returns. */
+static const IdlDictMember ENCODE_INTO_RESULT_MEMBERS[] = {
+    { "read",    IDL_UNSIGNED_LONG_LONG, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+    { "written", IDL_UNSIGNED_LONG_LONG, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+};
+static const IdlDictDecl ENCODE_INTO_RESULT = {
+    "TextEncoderEncodeIntoResult", ENCODE_INTO_RESULT_MEMBERS,
+    (int)(sizeof ENCODE_INTO_RESULT_MEMBERS / sizeof *ENCODE_INTO_RESULT_MEMBERS)
+};
+
 /* §7.4's encodeInto(source, destination). It writes into the page's own buffer and reports how far it got, and
    the report is the whole point: it must never write a PARTIAL code unit sequence, so the loop stops at the
    last whole one. */
@@ -1833,7 +1845,7 @@ static JSValue js_encoder_encode_into(JSContext *ctx, JSValueConst this_val, int
     size_t len = 0, dlen = 0, off = 0, whole = 0, w = 0, i = 0;
     const char *s;
     uint8_t *dst;
-    JSValue view, r;
+    JSValue view;
     uint64_t read = 0;
 
     (void)magic;
@@ -1955,16 +1967,11 @@ report:
     /* ONE report for both routes — the pair is §7.4's last step and a detached destination reaches it with the
        counters it was initialised with, which IS the pair the loop would have produced over a zero-byte
        window. A second construction here would be a second place for the two names to drift. */
-    /* A TextEncoderEncodeIntoResult reaches the page by Web IDL §3.2.17 Dictionary types, whose members are
-       written by CreateDataPropertyOrThrow: defined, never set through %Object.prototype%. */
-    r = JS_NewObject(ctx);
-    if (JS_IsException(r)) return r;
-    if (JS_DefinePropertyValueStr(ctx, r, "read", JS_NewInt64(ctx, (int64_t)read), JS_PROP_C_W_E) < 0 ||
-        JS_DefinePropertyValueStr(ctx, r, "written", JS_NewInt64(ctx, (int64_t)w), JS_PROP_C_W_E) < 0) {
-        JS_FreeValue(ctx, r);
-        return JS_EXCEPTION;
+    {
+        JSValue vals[] = { JS_NewInt64(ctx, (int64_t)read), JS_NewInt64(ctx, (int64_t)w) };
+
+        return idl_dict_to_js(ctx, &ENCODE_INTO_RESULT, vals);
     }
-    return r;
 }
 
 /* WHERE THIS MACHINE RESTS. §7.4's constructor steps "are to do nothing" — so the one stage this machine has

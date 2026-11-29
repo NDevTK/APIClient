@@ -68,6 +68,7 @@
 #include "quickjs-step.h"
 #include "core/agent_state.h"
 #include "core/idl_args.h"
+#include "core/idl_to_js.h"
 #include "core/realm.h"
 #include "core/file/file_system.h"
 #include "core/file/file_system_handle.h"
@@ -288,28 +289,30 @@ static void sg_visit(JSContext *ctx, void *st, JSStepVisit *v)
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
 }
 
-/* §8 step 5.3's "a new StorageEstimate dictionary whose usage member is usage and quota member is quota",
- * CONVERTED TO A JAVASCRIPT VALUE by Web IDL §3.2.17 Dictionary types: "Let O be
- * OrdinaryObjectCreate(%Object.prototype%) … For each dictionary member member declared on dictionary, in
- * LEXICOGRAPHICAL ORDER: … Perform ! CreateDataPropertyOrThrow(O, key, value)."
- *
- * THE ORDER IS OBSERVABLE AND IT IS NOT THE IDL'S DECLARATION ORDER. `StorageEstimate` declares `usage` and
- * then `quota`, and §3.2.17 sorts them, so `Object.keys(await navigator.storage.estimate())` is
- * ["quota","usage"]. CreateDataProperty and not Set, which is why these are DEFINED rather than assigned.
- * Both members are `unsigned long long`; §3.2.10's conversion to a JavaScript value is the Number, and both
- * quantities here are far below 2**53 so no value is lost in the double. */
+/* `dictionary StorageEstimate { unsigned long long usage; unsigned long long quota; }`, its members in Web IDL
+   §3.2.17's lexicographic order, which is the order `Object.keys(await navigator.storage.estimate())` shows. */
+static const IdlDictMember STORAGE_ESTIMATE_MEMBERS[] = {
+    { "quota", IDL_UNSIGNED_LONG_LONG, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+    { "usage", IDL_UNSIGNED_LONG_LONG, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+};
+static const IdlDictDecl STORAGE_ESTIMATE = {
+    "StorageEstimate", STORAGE_ESTIMATE_MEMBERS,
+    (int)(sizeof STORAGE_ESTIMATE_MEMBERS / sizeof *STORAGE_ESTIMATE_MEMBERS)
+};
+
+/* §8 step 5.3's "a new StorageEstimate dictionary whose usage member is usage and quota member is quota", as
+   the JavaScript value Web IDL §3.2.17 converts it to. Both members are `unsigned long long`, which §3.2.10
+   converts to a Number; both quantities here are far below 2**53, so the double loses nothing. */
 static JSValue sg_estimate_dictionary(JSContext *ctx, double usage, double quota)
 {
-    JSValue o = JS_NewObject(ctx);
-
-    CHECK(!JS_IsException(o), "Storage §8 step 5.3: a StorageEstimate could not be allocated");
     DCHECK(usage >= 0 && quota >= 0,
            "Storage §6's usage or quota came out NEGATIVE — both are `unsigned long long` members, so a "
            "negative one is a byte count that was computed by subtraction somewhere it should have been a sum");
-    CHECK(JS_DefinePropertyValueStr(ctx, o, "quota", JS_NewFloat64(ctx, quota), JS_PROP_C_W_E) >= 0 &&
-          JS_DefinePropertyValueStr(ctx, o, "usage", JS_NewFloat64(ctx, usage), JS_PROP_C_W_E) >= 0,
-          "Storage §8 step 5.3: a StorageEstimate member could not be defined");
-    return o;
+    {
+        JSValue vals[] = { JS_NewFloat64(ctx, quota), JS_NewFloat64(ctx, usage) };
+
+        return idl_dict_to_js(ctx, &STORAGE_ESTIMATE, vals);
+    }
 }
 
 static int sg_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,

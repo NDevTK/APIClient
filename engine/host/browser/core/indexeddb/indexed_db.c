@@ -48,6 +48,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/idl_args.h"
+#include "core/idl_to_js.h"
 #include "core/indexeddb/idb_database.h"
 #include "core/indexeddb/idb_key.h"
 #include "core/indexeddb/idb_key_array.h"
@@ -353,6 +354,16 @@ typedef struct {
     JSValue   cb[3];      /* the resolve call's operand buffer: [this, func, result] */
 } IdbDatabasesTask;
 
+/* `dictionary IDBDatabaseInfo { DOMString name; unsigned long long version; }`. */
+static const IdlDictMember IDB_DATABASE_INFO_MEMBERS[] = {
+    { "name",    IDL_DOMSTRING,          false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+    { "version", IDL_UNSIGNED_LONG_LONG, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
+};
+static const IdlDictDecl IDB_DATABASE_INFO = {
+    "IDBDatabaseInfo", IDB_DATABASE_INFO_MEMBERS,
+    (int)(sizeof IDB_DATABASE_INFO_MEMBERS / sizeof *IDB_DATABASE_INFO_MEMBERS)
+};
+
 static void js_idb_databases_task_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     IdbDatabasesTask *s = st;
@@ -401,14 +412,14 @@ static int js_idb_databases_task(JSContext *ctx, void *st, JSValue cb_result, JS
                    step 6 creating it and §5.7 step 8 raising it — and it STAYS there when step 7 refuses the
                    open, so this is not a transient the page cannot observe. */
                 if (version == 0) { JS_FreeValue(ctx, db); continue; }
-                /* Steps 4.3.2-4.3.5: a new IDBDatabaseInfo whose two members are db's name and version.
-                   `dictionary IDBDatabaseInfo { DOMString name; unsigned long long version; }` — a Web IDL
-                   dictionary crosses into ECMAScript as own data properties in DECLARATION order. */
-                info = JS_NewObject(ctx);
-                CHECK(!JS_IsException(info), "IndexedDB: an IDBDatabaseInfo could not be allocated");
-                JS_SetPropertyStr(ctx, info, "name", idb_database_name(ctx, db));
-                JS_SetPropertyStr(ctx, info, "version", JS_NewFloat64(ctx, version));
-                JS_DefinePropertyValueUint32(ctx, out, k++, info, JS_PROP_C_W_E);
+                /* Steps 4.3.2-4.3.5: a new IDBDatabaseInfo whose two members are db's name and version. */
+                {
+                    JSValue vals[] = { idb_database_name(ctx, db), JS_NewFloat64(ctx, version) };
+
+                    info = idl_dict_to_js(ctx, &IDB_DATABASE_INFO, vals);
+                }
+                CHECK(JS_DefinePropertyValueUint32(ctx, out, k++, info, JS_PROP_C_W_E) >= 0,
+                      "IndexedDB: OOM growing §4.3 databases()'s list");
                 JS_FreeValue(ctx, db);
             }
             JS_FreeValue(ctx, set);

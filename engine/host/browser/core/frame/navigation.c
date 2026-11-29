@@ -624,8 +624,9 @@ static JSValue js_nav_entries(JSContext *ctx, JSValueConst this_val, int argc, J
     if (navigation_entries_and_events_disabled(ctx)) return out;
     list = nav_entry_list(ctx);
     n = list_len(ctx, list);
+    /* Web IDL §3.2.21 Sequences: each element is placed by ! CreateDataPropertyOrThrow. */
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, out, i, JS_GetPropertyUint32(ctx, list, i));
+        nav_list_put(ctx, out, i, JS_GetPropertyUint32(ctx, list, i));
     JS_FreeValue(ctx, list);
     return out;
 }
