@@ -1,6 +1,8 @@
 ; The network role, after common.sb, from Chromium's sandbox/policy/mac/network.sb: outbound TCP and UDP and
 ; what name resolution reads (the resolver's files, mDNSResponder, the DNS configuration and its change
-; notices). Binding, listening and the system's certificate stores are not granted: the zone names the CA
+; notices). network.sb's network-bind and network-inbound are not granted: curl's sockets (QUIC's too) and
+; c-ares's DNS queries connect without bind(2), and XNU checks a connected socket's datagrams only at its
+; connect (uipc_syscalls.c, soreceive_addr). Nor are the system's certificate stores: the zone names the CA
 ; files the role reads.
 
 ; network.sb's DNS configuration watcher entries.

@@ -66,6 +66,13 @@ fn dev_null() -> libc::dev_t {
 fn end_with_spawner() {
     // SAFETY: getppid cannot fail.
     let spawner = unsafe { libc::getppid() };
+    // XNU's proc_exit reparents a live child of an exiting process to launchd (pid 1), which never spawns a
+    // sandbox: a spawner that ended before this read is gone, as Chromium's child ends when its parent died
+    // before the Mach rendezvous (content/child/child_thread_impl.cc).
+    if spawner == 1 {
+        // SAFETY: ends this process.
+        unsafe { libc::_exit(1) };
+    }
     let kq = new_kqueue();
     let watch = libc::kevent {
         ident: spawner as usize,
@@ -76,8 +83,8 @@ fn end_with_spawner() {
         udata: std::ptr::null_mut(),
     };
     let registered = kevent_change(kq.as_raw_fd(), &[watch]);
-    // SAFETY: getppid cannot fail. A spawner that ended before the watch was registered has left this
-    // process to launchd, or is no longer watchable (ESRCH).
+    // SAFETY: getppid cannot fail. A spawner that ended after the read and before the watch was registered
+    // has left this process to launchd, or is no longer watchable (ESRCH).
     if registered == Err(libc::ESRCH) || unsafe { libc::getppid() } != spawner {
         // SAFETY: ends this process.
         unsafe { libc::_exit(1) };

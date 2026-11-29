@@ -81,7 +81,8 @@ mod common {
     const SILENT_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 
     /// The peer modes: a program that closes its channel and then exits or sleeps, one that never reads or
-    /// writes it (for an hour, or for SILENT_FOR and then exits), and one that says hello and exits.
+    /// writes it (for an hour, or for SILENT_FOR and then exits), one that says ready and sleeps, and one that
+    /// says hello and exits.
     fn peer_main(mode: &str) -> ! {
         let mut locked = lockdown(Role::Engine, &[]);
         let mut chan = locked.channel();
@@ -98,6 +99,10 @@ mod common {
             "silent-exit" => {
                 std::thread::sleep(SILENT_FOR);
                 std::process::exit(0);
+            }
+            "ready" => {
+                chan.write_all(b"ready").expect("the ready");
+                std::thread::sleep(std::time::Duration::from_secs(3600));
             }
             "hello" => {
                 chan.write_all(b"hello").expect("the hello");
@@ -1079,18 +1084,20 @@ mod probe {
     }
 }
 
-/// The macOS backend's rows: each role's Seatbelt profile refusing a file outside its grant, a signal to
-/// another process and a fork and, for the engine role, the TCP connect and UDP send the network role makes,
+/// The macOS backend's rows: each role's Seatbelt profile refusing a file outside its grant, a bind, a signal
+/// to another process and a fork and, for the engine role, the TCP connect and UDP send the network role makes,
 /// beside the probe itself, unsandboxed, as the control; and a sandbox ending with the spawner that started it.
 #[cfg(target_os = "macos")]
 mod probe {
     use std::ffi::OsStr;
     use std::io::{BufRead, Read, Write};
-    use std::net::{TcpListener, TcpStream, UdpSocket};
+    use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
+    use std::os::fd::{FromRawFd, OwnedFd};
     use std::path::Path;
     use std::time::{Duration, Instant};
 
     use super::common::{self, row};
+    use apiclient_sandbox::pump::PeerEvent;
     use apiclient_sandbox::{
         END_GRACE, Exit, Role, Sandboxed, Spec, abort_exit, channel, lockdown,
     };
@@ -1112,18 +1119,53 @@ mod probe {
         }
     }
 
-    /// 0 where a UDP datagram to loopback `port` is sent, else its errno.
+    fn errno() -> i32 {
+        std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)
+    }
+
+    /// 0 where a datagram to loopback `port` is sent from an unbound socket connected to it, as curl's QUIC
+    /// and c-ares's DNS queries send theirs, else the errno of the step refused.
     fn udp_errno(port: &str) -> i32 {
         let port: u16 = port.parse().expect("a port");
-        match UdpSocket::bind("127.0.0.1:0").and_then(|u| u.send_to(b"probe", ("127.0.0.1", port)))
-        {
+        // SAFETY: integer arguments only.
+        let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0) };
+        if fd < 0 {
+            return errno();
+        }
+        // SAFETY: a new descriptor this function owns.
+        let _sock = unsafe { OwnedFd::from_raw_fd(fd) };
+        // SAFETY: an all-zero sockaddr_in is a valid value of the C struct.
+        let mut to: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        to.sin_len = size_of::<libc::sockaddr_in>() as u8;
+        to.sin_family = libc::AF_INET as libc::sa_family_t;
+        to.sin_port = port.to_be();
+        to.sin_addr.s_addr = u32::from(Ipv4Addr::LOCALHOST).to_be();
+        // SAFETY: a live socket and a sockaddr_in of the length passed.
+        let connected = unsafe {
+            libc::connect(
+                fd,
+                (&raw const to).cast(),
+                size_of::<libc::sockaddr_in>() as libc::socklen_t,
+            )
+        };
+        if connected != 0 {
+            return errno();
+        }
+        let datagram = b"probe";
+        // SAFETY: a connected socket and a readable buffer of the length passed.
+        let sent = unsafe { libc::send(fd, datagram.as_ptr().cast(), datagram.len(), 0) };
+        if sent != datagram.len() as isize {
+            return errno();
+        }
+        0
+    }
+
+    /// 0 where a UDP socket binds to a loopback port of the kernel's choosing, else its errno.
+    fn bind_errno() -> i32 {
+        match UdpSocket::bind("127.0.0.1:0") {
             Ok(_) => 0,
             Err(e) => e.raw_os_error().unwrap_or(-1),
         }
-    }
-
-    fn errno() -> i32 {
-        std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)
     }
 
     /// 0 where signal 0, which checks permission and delivers nothing, may be sent to this process's parent.
@@ -1158,19 +1200,21 @@ mod probe {
     fn reach(granted: &str, ungranted: &str, ports: &str) -> String {
         let (tcp, udp) = ports.split_once(',').expect("two ports");
         format!(
-            "granted={} ungranted={} tcp={} udp={} signal={} fork={}",
+            "granted={} ungranted={} tcp={} udp={} bind={} signal={} fork={}",
             open_errno(granted),
             open_errno(ungranted),
             connect_errno(tcp),
             udp_errno(udp),
+            bind_errno(),
             signal_errno(),
             fork_errno()
         )
     }
 
-    /// A spawner that starts a silent engine-role peer, writes its pid, and ends without ending it once its
-    /// stdin closes, as a zone that crashed would.
-    fn orphaning_spawner() -> ! {
+    /// A spawner that starts an engine-role peer, writes its pid, and ends without ending it once its stdin
+    /// closes, as a zone that crashed would: at once, or, `after_lockdown`, once the peer's lockdown is done and
+    /// it says ready.
+    fn orphaning_spawner(after_lockdown: bool) -> ! {
         let pump = apiclient_sandbox::pump::Pump::new();
         let (zone, child) = channel();
         let me = std::env::current_exe().expect("this binary's path");
@@ -1180,14 +1224,21 @@ mod probe {
             args: &[
                 OsStr::new("sandbox_probe"),
                 OsStr::new("--peer"),
-                OsStr::new("silent"),
+                OsStr::new(if after_lockdown { "ready" } else { "silent" }),
             ],
             env: &[],
             read: &[],
             channel: child,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
-        let peer = pump.add(s, zone);
+        let mut peer = pump.add(s, zone);
+        let mut said = Vec::new();
+        while after_lockdown && said != b"ready" {
+            match peer.next_event() {
+                PeerEvent::Bytes(b) => said.extend(b),
+                ev => panic!("the peer ended before it said ready: {ev:?}"),
+            }
+        }
         println!("{}", peer.pids()[0]);
         std::io::stdout().flush().expect("stdout");
         let mut rest = Vec::new();
@@ -1202,11 +1253,49 @@ mod probe {
         unsafe { libc::kill(pid, 0) == 0 }
     }
 
-    /// The sandbox's pid while its spawner runs, whether it was alive then (the control), and whether it ended
-    /// within ten seconds of its spawner ending (the armed case).
-    fn spawner_exit(me: &Path) -> (bool, bool) {
+    /// What the kernel reports of the live process `pid`: its parent and its thread count (a locked-down peer
+    /// runs its main thread and the spawner-exit watch).
+    fn state(pid: libc::pid_t) -> String {
+        // SAFETY: all-zero values of the C structs, which proc_pidinfo writes.
+        let (mut bsd, mut task): (libc::proc_bsdinfo, libc::proc_taskinfo) =
+            unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+        let bsd_len = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let task_len = size_of::<libc::proc_taskinfo>() as libc::c_int;
+        // SAFETY: writable buffers of the lengths passed.
+        let (b, t) = unsafe {
+            (
+                libc::proc_pidinfo(
+                    pid,
+                    libc::PROC_PIDTBSDINFO,
+                    0,
+                    (&raw mut bsd).cast(),
+                    bsd_len,
+                ),
+                libc::proc_pidinfo(
+                    pid,
+                    libc::PROC_PIDTASKINFO,
+                    0,
+                    (&raw mut task).cast(),
+                    task_len,
+                ),
+            )
+        };
+        if b != bsd_len || t != task_len {
+            return format!("proc_pidinfo answered {b} and {t}, errno {}", errno());
+        }
+        format!("ppid={} threads={}", bsd.pbi_ppid, task.pti_threadnum)
+    }
+
+    /// Whether the sandbox was alive while its spawner ran (the control), and, from ten seconds after its
+    /// spawner ended, "ended" or the state it is still alive in (the armed case).
+    fn spawner_exit(me: &Path, after_lockdown: bool) -> (bool, String) {
         let mut spawner = std::process::Command::new(me)
             .arg("--orphaning-spawner")
+            .arg(if after_lockdown {
+                "after-lockdown"
+            } else {
+                "at-once"
+            })
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
@@ -1226,7 +1315,13 @@ mod probe {
         while alive(pid) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
-        (before, !alive(pid))
+        if !alive(pid) {
+            return (before, "ended".into());
+        }
+        let still = format!("alive, {}", state(pid));
+        // SAFETY: SIGKILL to the probe's own orphaned peer.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        (before, still)
     }
 
     /// What a process of `role` reaches after its lockdown, the network role granted `grant`, which names
@@ -1274,8 +1369,8 @@ mod probe {
             std::process::abort();
         }
         common::enter_mode();
-        if args.len() == 2 && args[1] == "--orphaning-spawner" {
-            orphaning_spawner();
+        if args.len() == 3 && args[1] == "--orphaning-spawner" {
+            orphaning_spawner(args[2] == "after-lockdown");
         }
         if args.len() == 7 && args[1] == "--facts" {
             facts(&args[2], &args[3], &args[4], &args[5], &args[6]);
@@ -1364,6 +1459,14 @@ mod probe {
             has(&engine, &eperm("udp")) && has(&network, "udp=0") && has(&control, "udp=0"),
         ));
         rows.push(row(
+            "Seatbelt: bind, refused to both roles",
+            (&engine, &network),
+            &control,
+            has(&engine, &eperm("bind"))
+                && has(&network, &eperm("bind"))
+                && has(&control, "bind=0"),
+        ));
+        rows.push(row(
             "Seatbelt: a signal to another process, refused to both roles",
             (&engine, &network),
             &control,
@@ -1379,14 +1482,15 @@ mod probe {
                 && has(&network, &eperm("fork"))
                 && has(&control, "fork=0"),
         ));
-        // A sandbox whose spawner ended without ending it ends too; the control is the same sandbox alive
-        // while its spawner runs.
-        let (before, after) = spawner_exit(&me);
+        // A sandbox whose spawner ended without ending it ends too, whether the spawner ended before the
+        // sandbox's lockdown ran or after; the control is the same sandbox alive while its spawner runs.
+        let (at_once_before, at_once) = spawner_exit(&me, false);
+        let (after_before, after) = spawner_exit(&me, true);
         rows.push(row(
             "a sandbox ends with its spawner",
-            format!("ended={after}"),
-            format!("alive={before}"),
-            after && before,
+            format!("spawner ended at once: {at_once}; after its lockdown: {after}"),
+            format!("alive={at_once_before},{after_before}"),
+            at_once == "ended" && after == "ended" && at_once_before && after_before,
         ));
         // A program that aborts reports SIGABRT, beside the facts children's own exits.
         let aborted = Sandboxed::spawn(Spec {
