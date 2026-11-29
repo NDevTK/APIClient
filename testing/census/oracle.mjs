@@ -87,23 +87,35 @@ function compareSeed(id) {
       div('request-destination', { request: k, chromeType: r.resourceType, engineDest: s.dest });
   }
 
-  /* Page errors. The engine's `pageErrors` is the instance's whole list, the page's own across every world;
-     `observedPageErrors`, where the result carries it, is the unforced run's. */
+  /* Page errors. The engine's page-owned errors are `pageErrors` less `pageErrorsExplored`: a message stands
+     there when some occurrence of it was reported on a path nothing forced (solver/result.h), which is the
+     observed world's test, short of its named residual for example-less forks. */
   const E = stableOf(loads.map((l) => new Set(l.errors.map((e) => fold(e.message)))));
   out.variance.pageErrors = { stable: E.stable.size, varying: E.varying.size };
-  const engErrList = result && Array.isArray(result.observedPageErrors) ? result.observedPageErrors
-                   : engine.pageErrors;
-  out.engineErrorsWorld = result && Array.isArray(result.observedPageErrors) ? 'observed' : 'every world';
-  if (engErrList === null) div('page-errors-unexported', { chrome: [...E.stable] });
+  if (engine.pageErrors === null || engine.pageErrorsExplored === null) div('page-errors-unexported', { chrome: [...E.stable] });
   else {
-    const engErr = new Set(engErrList.map((m) => fold(String(m).replace(/^Uncaught /, ''))));
+    const explored = new Set(engine.pageErrorsExplored);
+    const engErr = new Set(engine.pageErrors.filter((m) => !explored.has(m)).map((m) => fold(String(m).replace(/^Uncaught /, ''))));
     for (const m of E.stable) if (![...engErr].some((e) => e.includes(m) || m.includes(e))) div('page-error-missing', { message: m });
     for (const m of engErr) if (![...E.any].some((c) => c.includes(m) || m.includes(c))) div('page-error-extra', { message: m });
   }
 
   /* What the engine does not export for its observed world: stated with what Chrome saw. */
-  const C = stableOf(loads.map((l) => new Set(l.console.map((c) => c.type + ' ' + fold(c.text)))));
-  out.variance.console = { stable: C.stable.size, varying: C.varying.size };
+  /* Console. Chrome's messages include the ones the browser writes itself (a failed resource load, a policy
+     report), which no console.* call makes; they are counted apart and compared with nothing. */
+  const own = (c) => !/^Failed to load resource|^Refused to |^Access to .* blocked by CORS|^\[Report Only\]/.test(c.text);
+  const consoleKey = (level, text) => (level === 'warning' ? 'warn' : level) + ' ' + fold(text).slice(0, 160);
+  const C = stableOf(loads.map((l) => new Set(l.console.filter(own).map((c) => consoleKey(c.type, c.text)))));
+  out.variance.console = { stable: C.stable.size, varying: C.varying.size,
+                           browserWritten: loads.map((l) => l.console.filter((c) => !own(c)).length) };
+  const logs = engine.logs || null;
+  if (logs !== null && !logs.some((g) => g.provenance === null)) {
+    const observedLogs = logs.filter((g) => g.provenance !== 'forced' && g.pinned !== 'pinned');
+    out.engineConsole = { observed: observedLogs.length, forced: logs.length - observedLogs.length };
+    const eng = new Set(observedLogs.map((g) => consoleKey(g.level, g.text)));
+    for (const k of C.stable) if (!eng.has(k)) div('console-missing', { message: k });
+    for (const k of eng) if (!C.any.has(k)) div('console-extra', { message: k });
+  }
   const muts = loads.map((l) => l.document && l.document.mutations ? l.document.mutations : null);
   const M = stableOf(muts.map((m) => new Set(m ? Object.keys(m.counts) : [])));
   out.variance.mutations = { totals: muts.map((m) => m ? m.total : null), stableKinds: M.stable.size, varyingKinds: M.varying.size };
@@ -112,8 +124,9 @@ function compareSeed(id) {
   out.variance.values = { title: sameAcross((v) => v.title), location: sameAcross((v) => v.location),
                           cookieNames: sameAcross((v) => v.cookieNames) };
   const observed = result && result.observedWorld ? result.observedWorld : null;
-  if (!observed) {
+  if (logs === null || logs.some((g) => g.provenance === null))
     div('console-unexported', { chromeStable: C.stable.size, first: [...C.stable].slice(0, 3) });
+  if (!observed) {
     div('mutations-unexported', { chromeStableKinds: M.stable.size, chromeTotals: out.variance.mutations.totals });
     div('values-unexported', { title: vals[0].title, location: vals[0].location, cookieNames: vals[0].cookieNames });
   } else {
@@ -147,13 +160,14 @@ for (const s of seeds) {
   L.push(`Chrome's own variance: requests ${v.requests.stable} stable / ${v.requests.varying} varying (per load ${v.requests.perLoad.join(', ')}), ` +
          `order ${v.orderStable ? 'stable' : 'varies'}; page errors ${v.pageErrors.stable}/${v.pageErrors.varying}; console ${v.console.stable}/${v.console.varying}; ` +
          `mutations ${v.mutations.totals.join(', ')} (kinds ${v.mutations.stableKinds}/${v.mutations.varyingKinds}); ` +
-         `title ${v.values.title ? 'same' : 'varies'}, cookie names ${v.values.cookieNames ? 'same' : 'vary'}. Engine page errors read from ${s.engineErrorsWorld}.`, '');
+         `title ${v.values.title ? 'same' : 'varies'}, cookie names ${v.values.cookieNames ? 'same' : 'vary'}.` +
+         (s.engineConsole ? ` Engine console lines: ${s.engineConsole.observed} observed world, ${s.engineConsole.forced} forced.` : ''), '');
   const first = s.divergences.find((d) => d.kind === 'request-order') ;
   if (first) L.push(`First request divergence: shared index ${first.index}: Chrome ${first.chrome}, engine ${first.engine}.`, '');
   const counts = {};
   for (const d of s.divergences) counts[d.kind] = (counts[d.kind] || 0) + 1;
   L.push(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(', ') || 'No divergence.', '');
-  for (const d of s.divergences.filter((d) => /^request-missing|^request-extra|^page-error/.test(d.kind)).slice(0, 12))
+  for (const d of s.divergences.filter((d) => /^request-missing|^request-extra|^page-error|^console-(missing|extra)/.test(d.kind)).slice(0, 16))
     L.push(`- ${d.kind}: ${d.request || d.message}${d.chromeType ? ` (${d.chromeType}${d.initiator ? ', ' + d.initiator : ''}${d.declinedByEgress ? ', declined by egress' : ''})` : ''}${d.engineDest ? ` (${d.engineDest})` : ''}`);
   L.push('');
 }

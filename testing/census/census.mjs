@@ -4,7 +4,7 @@
  *
  *   node testing/census/census.mjs build <sha> <artifacts-root>
  *   node testing/census/census.mjs run <artifacts-dir> <out-dir> [--seeds <file>] [--only <id,...>]
- *        [--backstop-s <s>] [--cap-mb <MiB>]
+ *        [--backstop-s <s>] [--cap-mb <MiB>] [--chrome-loads <n>]
  *   node testing/census/census.mjs table <out-dir>
  *
  * `build` freezes the SHA (engine/frozen_snapshot.sh, lane name `census`), builds `native-host` in it and copies
@@ -16,6 +16,8 @@
  * ended GRACE_S later, kills its process group; each is its own terminal event, never DONE. Per seed it writes
  * <out-dir>/<id>.engine.json (the summary the table reads), <id>.result.json.gz (the last `@RESULT`) and
  * <id>.records.jsonl.gz (every record the zone and the engine wrote to stderr), then re-derives the table.
+ * Before each seed's engine run, chrome_observe.cjs loads it --chrome-loads times (default 2) into
+ * <out-dir>/chrome, and after the last seed oracle.mjs compares the two into <out-dir>/oracle.{json,md}.
  *
  * A crash identity is the construct's file and message, never its line: `@WHY`'s `at` file with its `cond` and
  * `reason`, `@E`'s the same, or a Rust panic's file and message, with digit runs folded to `#` so a composed
@@ -39,6 +41,11 @@ const CA_BUNDLE = '/etc/ssl/certs/ca-certificates.crt';
 const GRACE_S = 300;
 
 const die = (msg) => { console.error('[census] ' + msg); process.exit(2); };
+
+/* A stop asked of the census (SIGTERM or SIGINT) is passed to the running seed's zone as its own stop request,
+   that seed is recorded as `census-stopped`, and no later seed starts. */
+let censusStop = false;
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { censusStop = true; });
 
 /* MiB of room in the shared memory cgroup: its limit, less what it is charged, plus the page cache it could
    drop. Absent (null) where the cgroup files are not readable, which `run` refuses rather than guesses past. */
@@ -117,7 +124,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const child = spawn('nice', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let lastResult = null, partials = 0, parkBytes = 0, otherStdout = 0;
   const records = [], counts = {}, loose = [];
-  const sends = [], paid = [], declined = [];
+  const sends = [], paid = [], declined = [], logs = [];
   let why = null, err = null, panic = null;
   const out = createInterface({ input: child.stdout, crlfDelay: Infinity });
   out.on('line', (l) => {
@@ -146,15 +153,22 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     } else if (r.name === '@PAID') paid.push({ method: b.method, url: b.url, destination: b.destination, provenance: b.provenance,
                                               verdict: b.verdict, detail: b.detail });
     else if (r.name === '@DECLINED') declined.push({ notice: String(b.notice).slice(0, 300), reason: b.reason });
+    /* A console line's world is the pair a request carries; a build that predates it states neither (null). */
+    else if (r.name === '@LOG') logs.push({ order: logs.length, level: b.level, provenance: b.provenance ?? null,
+                                           pinned: b.pinned ?? null,
+                                           text: Array.isArray(b.args) ? b.args.join(' ').slice(0, 400) : null });
     else if (r.name === '@WHY' && !why) why = b;
     else if (r.name === '@E' && !err) err = b;
   });
-  let stopAskedS = null, killedS = null;
+  let stopAskedS = null, killedS = null, stoppedByCensus = false;
   const timer = setInterval(() => {
     const s = (Date.now() - t0) / 1000;
     /* The stop request goes to the zone alone (nice and prlimit exec it, so it holds the child's pid): the
        engine process must keep running for the zone to park it and print the result. */
-    if (stopAskedS === null && s >= backstopS) { stopAskedS = Math.round(s); try { process.kill(child.pid, 'SIGTERM'); } catch { /* ended */ } }
+    if (stopAskedS === null && (s >= backstopS || censusStop)) {
+      stopAskedS = Math.round(s); stoppedByCensus = censusStop;
+      try { process.kill(child.pid, 'SIGTERM'); } catch { /* ended */ }
+    }
     else if (stopAskedS !== null && killedS === null && s >= stopAskedS + GRACE_S) {
       killedS = Math.round(s); try { process.kill(-child.pid, 'SIGKILL'); } catch { /* ended */ }
     }
@@ -165,7 +179,8 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
 
   let result = null;
   if (lastResult !== null) { try { result = JSON.parse(lastResult); } catch (e) { result = { unparsable: String(e.message) }; } }
-  const terminal = terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result });
+  const terminal = stoppedByCensus ? { kind: 'census-stopped', at: `asked to stop at ${stopAskedS}s` }
+                 : terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result });
   const gaps = result && Array.isArray(result._instanceGaps) ? result._instanceGaps : null;
   const fcs = result && Array.isArray(result.fetchCallSites) ? result.fetchCallSites : null;
   const byProv = {};
@@ -186,9 +201,9 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     } : null,
     resultPartials: partials, parkBytes,
     pageErrors: result && Array.isArray(result.pageErrors) ? result.pageErrors.map((m) => String(m).slice(0, 400)) : null,
-    pageErrorsExplored: result && Array.isArray(result.pageErrorsExplored) ? result.pageErrorsExplored.length : null,
+    pageErrorsExplored: result && Array.isArray(result.pageErrorsExplored) ? result.pageErrorsExplored.map((m) => String(m).slice(0, 400)) : null,
     instanceGaps: gaps,
-    records: counts, sends, paid, declined,
+    records: counts, sends, paid, declined, logs,
     stderrLoose: loose.slice(-40), stdoutOther: otherStdout,
   };
   writeFileSync(join(outDir, seed.id + '.engine.json'), JSON.stringify(summary, null, 1));
@@ -285,17 +300,32 @@ if (cmd === 'build') {
   const only = flag('--only', null);
   const backstopS = Number(flag('--backstop-s', '600'));
   const capMiB = Number(flag('--cap-mb', '3072'));
+  const chromeLoads = Number(flag('--chrome-loads', '2'));
   const [art, outDir] = rest;
-  if (!art || !outDir) die('usage: census.mjs run <artifacts-dir> <out-dir> [--seeds f] [--only a,b] [--backstop-s s] [--cap-mb m]');
+  if (!art || !outDir) die('usage: census.mjs run <artifacts-dir> <out-dir> [--seeds f] [--only a,b] [--backstop-s s] [--cap-mb m] [--chrome-loads n]');
   if (!stampOf(art)) die(`${art} holds no qjs.mjs.build.json`);
   const list = JSON.parse(readFileSync(seedsFile, 'utf8')).seeds
     .filter((s) => only === null || only.split(',').includes(s.id));
   mkdirSync(outDir, { recursive: true });
   for (const seed of list) {
+    if (censusStop) break;
+    /* The oracle's Chrome loads of the seed, in the hour of the engine's run of it. */
+    if (chromeLoads > 0) {
+      await waitForRoom(1500, seed.id + ' (Chrome)');
+      const c = spawnSync('nice', ['-n', '19', 'timeout', String(chromeLoads * 240), process.execPath,
+                                   join(ROOT, 'testing', 'census', 'chrome_observe.cjs'), join(outDir, 'chrome'),
+                                   String(chromeLoads), seed.id, seed.url], { encoding: 'utf8' });
+      console.log(`[census] ${seed.id}: Chrome exit ${c.status}: ${(c.stdout + c.stderr).trim().split('\n').slice(-chromeLoads).join(' / ')}`);
+    }
+    if (censusStop) break;
     const s = await runSeed(art, seed, outDir, backstopS, capMiB);
     console.log(`[census] ${s.id}: ${s.terminal.kind}${s.terminal.file ? ' ' + s.terminal.file + ': ' + s.terminal.message.slice(0, 160) : ''}` +
                 ` (${s.wallS}s, ${s.sends.length} sends, ${s.surface ? s.surface.fetchCallSites : '-'} call sites)`);
     table(outDir);
+  }
+  if (chromeLoads > 0) {
+    const o = spawnSync(process.execPath, [join(ROOT, 'testing', 'census', 'oracle.mjs'), outDir, join(outDir, 'chrome')], { encoding: 'utf8' });
+    console.log(`[census] oracle exit ${o.status}: ${o.stdout}${o.stderr}`);
   }
 } else if (cmd === 'table') {
   if (!rest[0]) die('usage: census.mjs table <out-dir>');
