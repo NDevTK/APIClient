@@ -122,8 +122,8 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_begin(&recipes, &writer);
             Event::Unit
         }
-        Call::Step { room } => {
-            inst.grant_room(room);
+        Call::Step { room, ceiling } => {
+            inst.grant_room(room, ceiling);
             Event::I32(inst.qjs_step())
         }
         Call::Pending => Event::Bytes(inst.qjs_pending()),
@@ -189,14 +189,19 @@ fn serve(locked: Locked) {
         .get()
         .expect("the channel is set before the first call");
     let mut calls = FrameReader::new(chan, LEN_BYTES, u64::MAX);
-    let Some(Call::Module { compiled, room }) = next_call(&mut calls) else {
+    let Some(Call::Module {
+        compiled,
+        room,
+        ceiling,
+    }) = next_call(&mut calls)
+    else {
         panic!("the zone's first message to an engine process is not its module");
     };
     let mut inst = EngineInstance::new(&locked, &compiled, Host::new(output));
     drop(compiled);
     // main.c's qjs_set_platform_room, stated once before Init: RAM pressure's limit is then the heap size the
     // zone's grant allows (ram_limit.c's platform room).
-    inst.grant_room(room);
+    inst.grant_room(room, ceiling);
     inst.qjs_set_platform_room();
     let _sealed = locked.seal();
     send(&Event::Ready);

@@ -36,11 +36,13 @@ pub struct Host {
     room: Option<RoomGrant>,
 }
 
-/// The bytes of the platform's room the zone granted, and the instance's linear memory size then.
+/// The bytes of the platform's room the zone granted, the instance's linear memory size then, and the most
+/// that memory may hold.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RoomGrant {
     pub(crate) bytes: u64,
     pub(crate) heap: u64,
+    pub(crate) ceiling: u64,
 }
 
 impl Host {
@@ -48,12 +50,15 @@ impl Host {
         Host { output, room: None }
     }
 
-    /// The room left of the last grant with the heap now `heap`: what the heap grew since the grant took.
+    /// The room left of the last grant with the heap now `heap` (what the heap grew since the grant took),
+    /// and never past the ceiling.
     pub(crate) fn room(&self, heap: u64) -> u64 {
         let g = self
             .room
             .expect("the engine asked for the platform's room before the zone granted any");
-        g.bytes.saturating_sub(heap.saturating_sub(g.heap))
+        g.bytes
+            .saturating_sub(heap.saturating_sub(g.heap))
+            .min(g.ceiling.saturating_sub(heap))
     }
 }
 
@@ -160,10 +165,15 @@ impl EngineInstance {
         inst
     }
 
-    /// Records the zone's grant: `bytes` the instance may still commit beside what it holds now.
-    pub fn grant_room(&mut self, bytes: u64) {
+    /// Records the zone's grant: `bytes` the instance may still commit beside what it holds now, and the
+    /// `ceiling` its linear memory may not pass.
+    pub fn grant_room(&mut self, bytes: u64, ceiling: u64) {
         let heap = self.memory.data_size(&self.store) as u64;
-        self.store.data_mut().room = Some(RoomGrant { bytes, heap });
+        self.store.data_mut().room = Some(RoomGrant {
+            bytes,
+            heap,
+            ceiling,
+        });
     }
 
     /// Calls the export `name` with `args` into `results`. A trap is the engine instance failing: its message

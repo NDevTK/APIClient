@@ -27,10 +27,11 @@ pub const INIT_FACTS: usize = 18;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Call {
     /// The compiled module (wasmtime's serialization, made by the zone) and the instance's first grant of the
-    /// platform's room (`room`, as `Step`'s); answered by `Ready`.
+    /// platform's room and its ceiling (as `Step`'s); answered by `Ready`.
     Module {
         compiled: Vec<u8>,
         room: u64,
+        ceiling: u64,
     },
     Init {
         html: Vec<u8>,
@@ -44,9 +45,11 @@ pub enum Call {
         writer: Vec<u8>,
     },
     /// qjs_step, with the bytes of the platform's room the zone grants the instance now: what it may still
-    /// commit beside what it holds (ram_limit.c's platform room).
+    /// commit beside what it holds (ram_limit.c's platform room), and `ceiling`, the most its linear memory
+    /// may hold, u64::MAX but where a test states one.
     Step {
         room: u64,
+        ceiling: u64,
     },
     Pending,
     HostRequests,
@@ -268,10 +271,15 @@ impl Call {
             w.frame()
         };
         match self {
-            Call::Module { compiled, room } => {
+            Call::Module {
+                compiled,
+                room,
+                ceiling,
+            } => {
                 let mut w = Writer::new(MODULE);
                 w.bytes(compiled);
                 w.u64(*room);
+                w.u64(*ceiling);
                 w.frame()
             }
             Call::Init { html, facts } => {
@@ -304,9 +312,10 @@ impl Call {
                 w.bytes(writer);
                 w.frame()
             }
-            Call::Step { room } => {
+            Call::Step { room, ceiling } => {
                 let mut w = Writer::new(STEP);
                 w.u64(*room);
+                w.u64(*ceiling);
                 w.frame()
             }
             Call::Pending => bare(PENDING),
@@ -368,6 +377,7 @@ impl Call {
             MODULE => Call::Module {
                 compiled: r.bytes()?,
                 room: r.u64()?,
+                ceiling: r.u64()?,
             },
             INIT => {
                 let html = r.bytes()?;
@@ -387,7 +397,10 @@ impl Call {
                 recipes: r.bytes()?,
                 writer: r.bytes()?,
             },
-            STEP => Call::Step { room: r.u64()? },
+            STEP => Call::Step {
+                room: r.u64()?,
+                ceiling: r.u64()?,
+            },
             PENDING => Call::Pending,
             HOST_REQUESTS => Call::HostRequests,
             HOST_NOTICES => Call::HostNotices,
@@ -501,6 +514,7 @@ mod tests {
             Call::Module {
                 compiled: vec![1, 2, 3],
                 room: 1 << 33,
+                ceiling: u64::MAX,
             },
             Call::Init {
                 html: b"<p>".to_vec(),
@@ -513,7 +527,10 @@ mod tests {
                 recipes: vec![],
                 writer: b"w".to_vec(),
             },
-            Call::Step { room: 7 },
+            Call::Step {
+                room: 7,
+                ceiling: 1 << 30,
+            },
             Call::Pending,
             Call::HostRequests,
             Call::HostNotices,

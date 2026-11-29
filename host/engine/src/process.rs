@@ -26,8 +26,9 @@ pub struct EngineFailure(pub String);
 pub struct EngineProcess {
     /// The zone's pump, which counts the live instances the platform's room is shared among.
     pump: Pump,
-    /// A test input capping the grant below the computed room (`cap_room`), None in the product.
-    room_cap: Option<u64>,
+    /// A test input: the most the instance's linear memory may hold (`spawn`'s `ceiling`), u64::MAX in the
+    /// product.
+    ceiling: u64,
     peer: Option<Peer>,
     frames: FrameBuffer,
     /// The answer the process owes for the call that is out.
@@ -38,8 +39,14 @@ pub struct EngineProcess {
 impl EngineProcess {
     /// Starts an engine process of this binary in `pump` and sends it `compiled` (module_cache::compiled's
     /// answer). It returns at once; the first call takes the process's `Ready` before its own answer, so
-    /// several processes load their modules together.
-    pub fn spawn(pump: &Pump, compiled: &[u8]) -> Result<EngineProcess, Refused> {
+    /// several processes load their modules together. `ceiling`, a test input and None in the product, is
+    /// the most the instance's linear memory may hold, so RAM pressure can be observed below the machine's
+    /// room.
+    pub fn spawn(
+        pump: &Pump,
+        compiled: &[u8],
+        ceiling: Option<u64>,
+    ) -> Result<EngineProcess, Refused> {
         let me = std::env::current_exe().unwrap_or_else(|e| {
             panic!("this binary's path, which an engine process runs, is unknown: {e}")
         });
@@ -48,13 +55,8 @@ impl EngineProcess {
             &me,
             &[OsStr::new("apiclient-engine"), OsStr::new(SWITCH)],
             compiled,
+            ceiling.unwrap_or(u64::MAX),
         )
-    }
-
-    /// A test input: every later grant is at most `bytes`, so RAM pressure can be observed below the
-    /// machine's room. The module's first grant is the computed share; the cap applies from the first step.
-    pub fn cap_room(&mut self, bytes: u64) {
-        self.room_cap = Some(bytes);
     }
 
     /// Test only: an engine process of `program`, a stand-in that speaks (or breaks) the protocol.
@@ -64,7 +66,7 @@ impl EngineProcess {
         args: &[&OsStr],
         compiled: &[u8],
     ) -> Result<EngineProcess, Refused> {
-        EngineProcess::start(pump, program, args, compiled)
+        EngineProcess::start(pump, program, args, compiled, u64::MAX)
     }
 
     fn start(
@@ -72,6 +74,7 @@ impl EngineProcess {
         program: &Path,
         args: &[&OsStr],
         compiled: &[u8],
+        ceiling: u64,
     ) -> Result<EngineProcess, Refused> {
         let (chan, child_end) = apiclient_sandbox::channel();
         let child = Sandboxed::spawn(Spec {
@@ -85,10 +88,11 @@ impl EngineProcess {
         let module = Call::Module {
             compiled: compiled.to_vec(),
             room: room_share(pump),
+            ceiling,
         };
         let p = EngineProcess {
             pump: pump.clone(),
-            room_cap: None,
+            ceiling,
             peer: Some(peer),
             frames: frames_from_engine(),
             owed: Some(module.answer_type()),
@@ -270,9 +274,9 @@ impl EngineProcess {
     }
 
     pub fn qjs_step(&mut self) -> Result<i32, EngineFailure> {
-        let share = room_share(&self.pump);
-        let room = self.room_cap.map_or(share, |c| c.min(share));
-        self.i32_call(Call::Step { room })
+        let room = room_share(&self.pump);
+        let ceiling = self.ceiling;
+        self.i32_call(Call::Step { room, ceiling })
     }
 
     pub fn qjs_pending(&mut self) -> Result<Vec<u8>, EngineFailure> {

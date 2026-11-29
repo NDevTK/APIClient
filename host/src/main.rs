@@ -430,21 +430,22 @@ fn host_main() -> Result<(), EngineFailure> {
         Path::new(&arg("--ca-bundle")),
     )
     .unwrap_or_else(|r| refused(&r));
+    // A test input, stated in the run's output: a ceiling on the instance's memory below the room the zone
+    // computes, so RAM pressure can be observed on a machine with more.
+    let ceiling = args.windows(2).find(|w| w[0] == "--room-cap").map(|w| {
+        w[1].parse::<u64>()
+            .unwrap_or_else(|e| panic!("--room-cap takes a byte count: {e}"))
+    });
+    if let Some(cap) = ceiling {
+        apiclient_check::emit(&format!("@ROOMCAP {{\"bytes\":{cap}}}\n"));
+    }
     // One engine process for the one agent cluster this member seats.
     let mut inst = EngineProcess::spawn(
         &pump,
         &module_cache::compiled(&wasm, Path::new(&arg("--store"))),
+        ceiling,
     )
     .unwrap_or_else(|r| refused(&r));
-    // A test input, stated in the run's output: the zone's grant of the platform's room capped below the room
-    // it computes, so RAM pressure can be observed on a machine with more.
-    if let Some(cap) = args.windows(2).find(|w| w[0] == "--room-cap").map(|w| {
-        w[1].parse::<u64>()
-            .unwrap_or_else(|e| panic!("--room-cap takes a byte count: {e}"))
-    }) {
-        apiclient_check::emit(&format!("@ROOMCAP {{\"bytes\":{cap}}}\n"));
-        inst.cap_room(cap);
-    }
     // The zone's statement of which module the instance runs: SHA-256 of its bytes, lower-case hex.
     let bytes = std::fs::read(&wasm)
         .unwrap_or_else(|e| panic!("the engine module {wasm} could not be read: {e}"));
