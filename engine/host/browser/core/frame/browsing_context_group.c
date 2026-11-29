@@ -66,15 +66,15 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, const char 
        that stopped stating a field whose absence §Attacker-sources makes a crash at the decision. */
     DCHECK(provenance != NULL && *provenance,
            "§7.1.3.2's group swap was asked to announce an instance with NO PROVENANCE for the navigation that "
-           "caused it — the load job carries the word (core/frame/navigable.c) and the trusted zone judges the "
-           "new Document by it, so without it that zone is deciding, on a navigation nothing has told it who "
-           "named, whose session the Document belongs to");
+           "caused it — the load job states its running path's word (core/frame/navigable.c) and the trusted "
+           "zone judges the new Document by it, so without it that zone is deciding, on a navigation nothing has "
+           "told it who named, whose session the Document belongs to");
     DCHECK(held != NULL && *held && !strchr(held, '\t'),
            "§7.1.3.2's group swap was asked to announce an instance with no held-response token — the load job "
            "states the zone's token, or `-`, and the zone builds the swapped-to Document from that response");
     DCHECK(driven != NULL && (!strcmp(driven, PENDING_DRIVEN_YES) || !strcmp(driven, PENDING_DRIVEN_NO)),
            "§7.1.3.2's group swap was asked to announce an instance with no drive mark for the navigation that "
-           "caused it — the load job carries it beside the provenance, and the zone's `actor` row reads it");
+           "caused it — the load job states it beside the provenance, and the zone's `actor` row reads it");
     /* §7.1.3.2 STEP 2 — "if browsingContext is not a top-level browsing context, then return browsingContext".
        Reaching the swap for a child navigable means the predicate was asked where the standard never asks it;
        §7.4.5 obtains an opener policy only for a top-level traversable, which is the same fact from the other

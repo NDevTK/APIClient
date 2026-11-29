@@ -941,9 +941,6 @@ enum {
     NAV_LOAD_ARG_COEP_ENDPOINT,
     NAV_LOAD_ARG_COEP_REPORT_ONLY,
     NAV_LOAD_ARG_COEP_REPORT_ONLY_ENDPOINT,
-    NAV_LOAD_ARG_PROVENANCE,                   /* CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE's word for it */
-    NAV_LOAD_ARG_DRIVEN,                       /* …and whose act it is (solver/engine.h's PENDING_DRIVEN_*) */
-    NAV_LOAD_ARG_PINNED,                       /* …and whether its path chose a witness (PENDING_PINNED_*) */
     NAV_LOAD_ARG_INTEGRITY,                    /* SRI §3.8's item of that container */
     NAV_LOAD_ARG_REFERRER_POLICY,              /* …its referrer policy item, or JS_NULL for none stated */
     NAV_LOAD_ARG_DOCUMENT_RESOURCE,            /* §7.4.2.2's documentResource: §4.8.5's srcdoc text, a POST
@@ -1143,10 +1140,25 @@ static void nav_check_embedder_policy_adherence(JSContext *ctx, JSValueConst pro
            "value this load carries, the same shape §7.4.5's network-error arm above still needs");
 }
 
-/* Hands a top-level traversable's load whose response is another origin's (`origin`) to that origin's
-   instance, with the job's own provenance, marks and sourceDocument and the sandboxing `flags` known here.
-   `held` is the zone's token for the response it already fetched for this load, or `-` when the zone is to
-   load `addr` for the destination's instance; either way under the zone's own record. */
+/* The provenance, drive mark and witness mark of a record this job writes: a request, a navigation into a peer,
+   §7.1.3.2's swap record. Each is an act of the running flow's path at that instant, as an XHR send is: §7.4.2.2
+   step 24 makes the request in parallel only after step 24.1's check if unloading is canceled has run a task
+   on the navigable's event loop, so a timeline forked between the navigate and this job makes the request on
+   its own path, and the zone answers one identical to the unforced run's from that answer's record. The words
+   are engine.h's static tokens. */
+typedef struct {
+    const char *provenance, *driven, *pinned;
+} NavMarks;
+
+static NavMarks nav_path_marks(void)
+{
+    DCHECK(flow_running() != NULL,
+           "a document load wrote a record with no flow standing — the load job is a task, a task runs on a "
+           "scheduler flow, and the record states that flow's path");
+    return (NavMarks){ engine_provenance_of_running_path(), engine_driven_token(engine_driven_of_running_path()),
+                       engine_path_pinned_token() };
+}
+
 /* HTML §7.4.5 step 6's POST resource of the load job `s`, as the records that carry it state it: `*ctype` its
    request content-type and `*b64` its request body as RFC 4648 §4 base64, or both NULL for a job with none. The
    caller frees `*ctype` with JS_FreeCString and `*b64` with free. */
@@ -1173,16 +1185,17 @@ static void nav_post_resource(JSContext *ctx, const NavLoadState *s, const char 
     JS_FreeValue(ctx, pb);
 }
 
+/* Hands a top-level traversable's load whose response is another origin's (`origin`) to that origin's
+   instance, with the running path's marks (nav_path_marks), the job's sourceDocument and the sandboxing `flags`
+   known here. `held` is the zone's token for the response it already fetched for this load, or `-` when the
+   zone is to load `addr` for the destination's instance; either way under the zone's own record. */
 static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy, const char *addr,
                              const Origin *origin, SandboxFlags flags, const char *held)
 {
-    const char *prov = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PROVENANCE));
-    const char *drv = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DRIVEN));
-    const char *pin = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PINNED));
+    const NavMarks m = nav_path_marks();
     const char *iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
-    CHECK(prov != NULL && drv != NULL && pin != NULL && iss != NULL,
-          "navigable: OOM taking the provenance off a load whose Document is another origin's");
+    CHECK(iss != NULL, "navigable: OOM taking the sourceDocument off a load whose Document is another origin's");
     DCHECK(window_proxy_is_top_level(proxy),
            "a NESTED navigable's navigation went to another origin, and a nested navigable's Document moving to a "
            "peer is not built: the record naming the address with §7.1.7's container, §8.1.3.1's pair, §7.3.1.3's "
@@ -1194,15 +1207,12 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     char *b64 = NULL;
 
     if (!strcmp(held, "-")) nav_post_resource(ctx, s, &ctype, &b64);
-    nav_navigate_to_peer(ctx, proxy, addr, origin, flags, prov, drv, pin, iss, held,
+    nav_navigate_to_peer(ctx, proxy, addr, origin, flags, m.provenance, m.driven, m.pinned, iss, held,
                          strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
                          strcmp(held, "-") || !b64 ? "-" : b64);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
     JS_FreeCString(ctx, iss);
-    JS_FreeCString(ctx, pin);
-    JS_FreeCString(ctx, drv);
-    JS_FreeCString(ctx, prov);
 }
 
 /* THE RESPONSE IS `{url, body, headers}` — one answer, because everything §7.5.1 creates a Document from is a
@@ -1401,22 +1411,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             return JS_STEP_DONE;
         }
     }
-    /* CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE's word for this navigation, RIDING THE JOB — asserted once
-       here for both readers of it below (the request the host is asked to perform, and §7.1.3.2's swap record
-       when the response's opener policy forces a new browsing context group). It is stated by the OPERATION
-       that enqueued this load and never asked of the flow running now: this is a task, and the flow that runs
-       it need not be the flow that queued it. */
-    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_PROVENANCE)),
-           "a document load carried no PROVENANCE — navigable_load_enqueue asserts one on every path and puts "
-           "it on the job because §scheduler's \"an operation that becomes a work item takes its inputs with "
-           "it\" applies to what a request is evidence of exactly as it applies to its address; the trusted "
-           "zone decides whether to spend the network, and whose session, on this one word");
-    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_DRIVEN)),
-           "a document load carried no DRIVE MARK — navigable_load_enqueue puts one on the job beside the "
-           "provenance, and the trusted zone's `actor` row reads it");
-    DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_PINNED)),
-           "a document load carried no WITNESS MARK — navigable_load_enqueue puts one on the job beside the "
-           "provenance, and the trusted zone's navigation default reads it");
     /* IS THERE ANYTHING TO FETCH — one spec fact about the SCHEME, asked where the fetch is. `about:blank` has
        no response and no content, so navigating to it produces a Document from nothing: asking the host for it
        would be a GET of the literal text `about:blank`, and every host would answer 404 or nothing at all.
@@ -1478,22 +1472,19 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            from all three. The destination and referrer policy are §7.4.5's request's. The method, content-type
            and body are §7.4.5 step 6's: `GET`, the empty string and `-` without a POST resource, else `POST`, its
            request content-type and its request body as RFC 4648 §4 base64 (empty for no bytes). */
-        const char *prov = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PROVENANCE));
-        const char *drv = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DRIVEN));
-        const char *pin = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PINNED));
+        const NavMarks m = nav_path_marks();
         char *dest = nav_request_destination(ctx, proxy);
         char *refpol = nav_request_referrer_policy(ctx, s);
         const char *ctype = NULL;
         char *b64 = NULL;
         char *op;
 
-        CHECK(prov != NULL && drv != NULL && pin != NULL, "navigable: OOM taking §7.4.5's provenance off the load job");
         nav_post_resource(ctx, s, &ctype, &b64);                                       /* §7.4.5 step 6 */
-        op = lexbor_malloc(strlen(addr) + strlen(prov) + strlen(drv) + strlen(pin) + strlen(dest) + strlen(refpol) +
-                           (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 40);
+        op = lexbor_malloc(strlen(addr) + strlen(m.provenance) + strlen(m.driven) + strlen(m.pinned) + strlen(dest) +
+                           strlen(refpol) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 40);
         CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
-        sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", prov, drv, pin, dest, refpol,
-                ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
+        sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", m.provenance, m.driven, m.pinned, dest,
+                refpol, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
         /* §7.4.2.2 step 24.9's populate fetches in parallel, so this task ends here and the agent runs on. The
            answer lands at its due point as a task of this flow, which is the closure's other entry. */
         deliver = nav_load_response_closure(ctx, s);
@@ -1504,9 +1495,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         if (ctype) JS_FreeCString(ctx, ctype);
         free(refpol);
         free(dest);
-        JS_FreeCString(ctx, pin);
-        JS_FreeCString(ctx, drv);
-        JS_FreeCString(ctx, prov);
         JS_FreeCString(ctx, addr);
         return JS_STEP_DONE;
     }
@@ -1962,27 +1950,19 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                minted either: §7.5.1's own note says the Window, Document and agent on the swapped-past side
                "will not end up being used". */
             swapped = true;
-            /* AND IT CARRIES THIS NAVIGATION'S OWN PROVENANCE AND HELD RESPONSE, because §7.1.3.2's swap is not
-               a second act: it is THIS load, arriving at a host that must build its Document in another
-               instance from the response it holds (it may not take bytes from an untrusted engine), judged by
-               the identical record the create arm is. Reading it off
-               the job rather than off the flow running now is §scheduler's rule again — by here the response
-               has come back, and the flow standing at this line need not be the one that navigated. */
+            /* It carries this load's held response, because §7.1.3.2's swap is not a second act: it is this
+               load, arriving at a host that must build its Document in another instance from the response it
+               holds (it may not take bytes from an untrusted engine). Its marks are the running path's, the
+               timeline whose Document this is (nav_path_marks). */
             {
-                const char *swap_prov = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PROVENANCE));
-                const char *swap_drv = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DRIVEN));
-                const char *swap_pin = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_PINNED));
+                const NavMarks m = nav_path_marks();
                 /* …and §7.4.2.2's sourceDocument, the document whose act the navigation is. */
                 const char *swap_iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
-                CHECK(swap_prov != NULL && swap_drv != NULL && swap_pin != NULL && swap_iss != NULL,
-                      "navigable: OOM taking §7.1.3.2's provenance off the load job");
-                browsing_context_group_swap(ctx, proxy, dest_url, origin, final_flags, swap_prov, swap_drv,
-                                            swap_pin, swap_iss, held);
+                CHECK(swap_iss != NULL, "navigable: OOM taking §7.1.3.2's sourceDocument off the load job");
+                browsing_context_group_swap(ctx, proxy, dest_url, origin, final_flags, m.provenance, m.driven,
+                                            m.pinned, swap_iss, held);
                 JS_FreeCString(ctx, swap_iss);
-                JS_FreeCString(ctx, swap_pin);
-                JS_FreeCString(ctx, swap_drv);
-                JS_FreeCString(ctx, swap_prov);
             }
         }
     }
@@ -2274,18 +2254,9 @@ static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_loa
    a destination that matches `about:blank` has no response to take a base from, and by the time the JOB runs
    the only document it could ask is the one being replaced. §CLAUDE.md's "an operation that becomes a work
    item takes its inputs with it" is exactly this field. NULL for a destination that fetches. */
-/* AND THE PROVENANCE RIDES FOR THE SAME SENTENCE, WHICH IS THE WHOLE REASON IT IS TAKEN HERE AND NOT AT THE
-   FETCH. CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE makes an outbound request's provenance one of the inputs
-   the OPERATION has, and solver/flow.h's `path_forced` is monotone — so a flow that enqueues a load and takes
-   a contradicted arm afterwards built that navigation on the path it had THEN, while a job that asked at its
-   own fetch would file it under a path reached later, in a flow that need not even be the one that enqueued
-   it (this is a TASK, and a task queued with no owner is adopted by whichever flow runs first).
-   IT IS STATED BY THE CALLER rather than composed here, because the three callers are three OPERATIONS: a
-   §7.4.2.2 navigate, a §7.4.3 reload and §7.3.1.3 "Child navigables"' create. They all reach the same
-   composition today (solver/engine.h's engine_provenance_of_running_path), and taking it as a parameter is
-   what keeps that from being an assumption this function makes on their behalf the day one of them differs —
-   a document-install create, whose navigation no flow produced, is already the one that differs in kind. */
-/* AND §7.4.2.2's `documentResource` RIDES FOR THE SAME SENTENCE AS THE TWO ABOVE. That algorithm's own first
+/* The job carries no provenance or marks: the request is made at the job, on the path of the flow running it
+   (nav_path_marks), which descends from the enqueuing flow and so holds every mark it held. */
+/* And §7.4.2.2's `documentResource` rides for the base URL's reason above. That algorithm's own first
    line takes "an optional POST resource, string, or null documentResource (default null)", and §4.8.5's
    *navigate an iframe or frame* fills it with "the value of element's srcdoc attribute" — a value read out of
    the RUNNING FLOW's DOM delta, which by the time this job runs may have been written by an arm that is not
@@ -2294,14 +2265,13 @@ static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_loa
 static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const char *addr, const Origin *origin,
                                    SerializedPolicyContainer inherit_policy, const char *about_base,
                                    const char *document_resource, const PostResource *post,
-                                   const char *provenance, const char *driven, const char *pinned,
                                    const char *request_referrer_policy)
 {
     /* THE SIZE IS THE SLOT LIST'S LAST MEMBER AND EVERY ASSIGNMENT BELOW NAMES ITS SLOT — see the enum beside
        NAV_LOAD_STEPS for the incident that cost, and for why a hand-written extent standing beside a
        hand-written enumeration is two copies of one number with only one of them ever read. */
     JSValueConst argv[NAV_LOAD_ARG_COUNT];
-    JSValue fn, url, org, csp, self, about, prov, drv, pin, res;
+    JSValue fn, url, org, csp, self, about, res;
     JSValue coep, coep_endpoint, coep_ro, coep_ro_endpoint, integ, refpol, reqpol, initdoc, cspro;
 
     DCHECK(g_nav_load_stepid >= 0, "a document load was enqueued before navigable_init registered its job");
@@ -2386,31 +2356,6 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
            "value, which is what a destination that fetches has, and an empty string is neither");
     about = about_base ? JS_NewString(ctx, about_base) : JS_NULL;
     CHECK(!JS_IsException(about), "the document-load job's about base URL could not be allocated");
-    /* CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE's word for this navigation, asserted rather than defaulted:
-       the trusted zone's whole decision about whether to spend the network — and whose session — on this
-       address is read off this one field, so a job that carried none would reach a host that has nothing to
-       decide from and no way to say that is what happened. */
-    DCHECK(provenance != NULL && *provenance,
-           "a document load was enqueued with NO PROVENANCE — every operation that enqueues one either has a "
-           "running flow whose path says whether a gate was forced, or has none and is therefore an act no "
-           "code produced, and solver/engine.h's engine_provenance_of_running_path answers both; an absent "
-           "field is a caller that stopped stating it, and the trusted zone decides whether to LOAD this "
-           "address and whether to send the person's cookies with it on exactly this word");
-    prov = JS_NewString(ctx, provenance);
-    CHECK(!JS_IsException(prov), "the document-load job's provenance could not be allocated");
-    /* …and whose act it is, a separate fact for the same reason: the flow that runs the job need not be the
-       flow that enqueued it. */
-    DCHECK(driven != NULL && (!strcmp(driven, PENDING_DRIVEN_YES) || !strcmp(driven, PENDING_DRIVEN_NO)),
-           "a document load was enqueued with no drive mark — every caller states engine_driven_token of the "
-           "running path, and the trusted zone's `actor` row reads it");
-    drv = JS_NewString(ctx, driven);
-    CHECK(!JS_IsException(drv), "the document-load job's drive mark could not be allocated");
-    /* …and whether its path chose a witness, for the same reason. */
-    DCHECK(pinned != NULL && (!strcmp(pinned, PENDING_PINNED_YES) || !strcmp(pinned, PENDING_PINNED_NO)),
-           "a document load was enqueued with no witness mark — every caller states "
-           "engine_path_pinned_token, and the trusted zone's navigation default reads it");
-    pin = JS_NewString(ctx, pinned);
-    CHECK(!JS_IsException(pin), "the document-load job's witness mark could not be allocated");
     /* §7.4.2.2's `documentResource`, AND THE ONE ADDRESS IT MAY ARRIVE WITH. §7.4.5 reads a resource in exactly
        one constructor — create navigation params from a SRCDOC resource, whose response it gives the URL
        `about:srcdoc` — so a resource riding any other destination is a document body nothing would parse, and
@@ -2504,9 +2449,6 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     argv[NAV_LOAD_ARG_COEP_ENDPOINT] = coep_endpoint;
     argv[NAV_LOAD_ARG_COEP_REPORT_ONLY] = coep_ro;
     argv[NAV_LOAD_ARG_COEP_REPORT_ONLY_ENDPOINT] = coep_ro_endpoint;
-    argv[NAV_LOAD_ARG_PROVENANCE] = prov;
-    argv[NAV_LOAD_ARG_DRIVEN] = drv;
-    argv[NAV_LOAD_ARG_PINNED] = pin;
     argv[NAV_LOAD_ARG_INTEGRITY] = integ;
     argv[NAV_LOAD_ARG_REFERRER_POLICY] = refpol;
     argv[NAV_LOAD_ARG_DOCUMENT_RESOURCE] = res;
@@ -2521,10 +2463,7 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     JS_FreeValue(ctx, res);
     JS_FreeValue(ctx, integ);
     JS_FreeValue(ctx, refpol);
-    JS_FreeValue(ctx, pin);
     JS_FreeValue(ctx, cspro);
-    JS_FreeValue(ctx, drv);
-    JS_FreeValue(ctx, prov);
     JS_FreeValue(ctx, coep_ro_endpoint);
     JS_FreeValue(ctx, coep_ro);
     JS_FreeValue(ctx, coep_endpoint);
@@ -2776,10 +2715,9 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
        ran, which is this realm, and its base URL is what a relative URL inside the loaded `about:blank`
        Document must resolve against. It is decided HERE for the reason the address above is decided here
        rather than in the job. */
-    /* AND SO IS THE PROVENANCE, WHICH IS THIS OPERATION'S AND NOT THE NAVIGABLE'S. §7.4.2.2's navigate is
-       reached by RUNNING the page's code — a `location` assignment, a form submission, a link activation, an
-       `open()` at a named navigable — so the only question left is whether the path that ran stood on an arm
-       its own concrete example contradicts. Read once, for the surface row and the load alike. */
+    /* The surface row's provenance is this operation's: §7.4.2.2's navigate is reached by running the page's
+       code (a `location` assignment, a form submission, a link activation, an `open()` at a named navigable).
+       The load's request states the path of the flow that makes it (nav_path_marks). */
     prov = engine_prov_of_running_path();
     driven = engine_driven_of_running_path();
     navigable_record_destination(ctx, addr, post, prov, driven);
@@ -2788,9 +2726,7 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
                            strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
                            /* §7.4.2.2's `documentResource`, straight from the caller — §4.8.5's srcdoc arm is
                               the only one that states it and every other navigation states null. */
-                           document_resource, post,
-                           engine_provenance_token(prov), engine_driven_token(driven),
-                           engine_path_pinned_token(), referrer_policy);
+                           document_resource, post, referrer_policy);
     free(addr);
     return JS_DupValue(ctx, proxy);
 }
@@ -3007,10 +2943,7 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
         navigable_load_enqueue(ctx, proxy, addr, origin_agent(),
                                serialized_policy_container_of(document_policy(ctx)),
                                strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                               resource, post.content_type ? &post : NULL,
-                               engine_provenance_of_running_path(),
-                               engine_driven_token(engine_driven_of_running_path()),
-                               engine_path_pinned_token(), entry_policy);
+                               resource, post.content_type ? &post : NULL, entry_policy);
         free(entry_policy);
         if (resource) JS_FreeCString(ctx, resource);
         if (post.content_type) JS_FreeCString(ctx, post.content_type);
@@ -3021,9 +2954,9 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
 }
 
 /* The document-load job of a fresh open of this page (core/frame/open_again.h), on this realm's own navigable.
-   The provenance, drive and pin words are the running path's: the open is the attacker's act the tool performs,
-   so its request is the tool's at egress. Its referrer policy is the attacker page's, which the zone's referrer
-   derivation reads.
+   Its request states the running path's marks (nav_path_marks): the open is the attacker's act the tool
+   performs, so its request is the tool's at egress. Its referrer policy is the attacker page's, which the
+   zone's referrer derivation reads.
    Named residual. Not covered: the initiator is stated as this agent, as for a reload, where the attacker page's
    origin opened it. Next diff builds: ATTACKER_PAGE's origin record as the initiator once the open is hosted in
    its own browsing context group's instance. Absence shows as: a second load's request carrying same-origin
@@ -3035,9 +2968,7 @@ void navigable_open_again_load(JSContext *ctx, const char *addr)
     DCHECK(window_proxy_is(proxy) && !window_proxy_is_remote(proxy) && addr && strncmp(addr, "about:", 6) != 0,
            "a fresh open of the page was enqueued for a realm with no local navigable, or for no fetchable address");
     navigable_load_enqueue(ctx, proxy, addr, origin_agent(), serialized_policy_container_of(document_policy(ctx)),
-                           NULL, NULL, /*post*/ NULL, engine_provenance_of_running_path(),
-                           engine_driven_token(engine_driven_of_running_path()), engine_path_pinned_token(),
-                           REFERRER_ATTACKER_POLICY);
+                           NULL, NULL, /*post*/ NULL, REFERRER_ATTACKER_POLICY);
 }
 
 int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSValue **out_cb, int *out_argc)
@@ -3528,13 +3459,15 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
        self-origin: a document that INHERITED its policy resolves `'self'` against the origin the policy came
        FROM, and the initial about:blank is exactly such a document. */
     SerializedPolicyContainer creator_policy;
-    /* CLAUDE.md §A-REQUEST-CARRIES-THE-PROVENANCE's word for the navigation this create FOLDS IN — §7.3.1.3
-       "Child navigables"' step 14, whose load reaches the network exactly as §7.4.2.2's navigate does.
-       COMPUTED ONCE, HERE, AND READ BY BOTH ARMS BELOW and by the destination's surface row. The two arms are one operation seen from two sides: a
-       SAME-ORIGIN child's load is enqueued as a job in this heap and a CROSS-ORIGIN child's is announced to a
-       host that provisions a peer, and it would be incoherent for the agent boundary to change what this
-       navigation is evidence of. Asking twice is what would let them disagree, and the field is a firing
-       decision at both ends.
+    /* The provenance word for the navigation this create folds in — §7.3.1.3
+       "Child navigables"' step 14, whose load reaches the network exactly as §7.4.2.2's navigate does. Read
+       once here for the cross-origin child's create notice, an auxiliary navigable's open notice and the
+       destination's surface row. A same-origin child's load is a job, whose request states the path of the
+       flow running it (nav_path_marks).
+       Named residual. Not covered: a cross-origin child's request made at §7.4.2.2 step 24's instant; the create
+       notice asks the zone to load it on the creating path. Next diff hands the child's first navigation to a
+       job as the same-origin arm does. Its absence shows as a timeline forked between an `<iframe>`'s insertion
+       and its load sharing the one child Document its creator's path loaded.
        A DOCUMENT-INSTALL CREATE HAS NO RUNNING FLOW, and that is answered rather than asserted against:
        §4.8.5's insertion steps run for every `<iframe>` in the initial markup before this agent's frontier is
        seeded (see navigable_load_enqueue's own note about the task that has no owner), so the path that would
@@ -3832,12 +3765,9 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                opaque path makes the parse fail. The initiator is this document, which is §7.4.2.2's
                initiatorBaseURLSnapshot, and the spelling is the one both other callers of this function's
                enqueue use so the rule is stated one way. */
-            /* AND THE PROVENANCE THE CROSS-ORIGIN ARM PUTS ON ITS NOTICE, taken from the same local rather
-               than recomputed: one operation, one answer. */
             navigable_load_enqueue(ctx, proxy, addr, origin, creator_policy,
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                                   document_resource, post, provenance, driven, pinned,
-                                   referrer_policy);
+                                   document_resource, post, referrer_policy);
     } else {
         /* AND A SRCDOC FRAME CAN REACH THIS ARM, WHICH IS A CAPABILITY AND NOT A CONTRADICTION. §7.3.2.1's
            determine the origin answers a srcdoc destination with the SOURCE origin — step 3, "if url is
