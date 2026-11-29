@@ -300,16 +300,29 @@ fn file_digest(path: &str) -> String {
 /// Chromium's `--no-sandbox` is, in either build regime so the vehicle stage compares both. Its record precedes
 /// everything the run writes, so no reading of the run is taken for the shipped engine's.
 fn native_engine(pump: &Pump, program: &str, limits: Limits) -> (EngineProcess, String) {
-    let digest = file_digest(program);
-    apiclient_check::emit(&format!(
-        "@DEVENGINE {{\"program\":{},\"digest\":\"{digest}\",\"sandboxed\":false}}\n",
-        serde_json::Value::String(program.to_owned())
-    ));
-    #[cfg(target_os = "linux")]
-    let inst = EngineProcess::spawn_native_for_dev(pump, Path::new(program), limits);
+    // The vehicle is the native engine build, which this host builds on Linux only: elsewhere it is refused,
+    // and nothing runs.
     #[cfg(not(target_os = "linux"))]
-    let inst = panic!("the native engine vehicle is built on Linux only ({pump:p}, {limits:?})");
-    (inst, digest)
+    {
+        let _ = (pump, program, limits);
+        refused(&Refused(
+            "the native engine vehicle (--engine-native) is built on Linux only; run the shipped engine \
+             with --engine"
+                .to_owned(),
+        ))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let digest = file_digest(program);
+        apiclient_check::emit(&format!(
+            "@DEVENGINE {{\"program\":{},\"digest\":\"{digest}\",\"sandboxed\":false}}\n",
+            serde_json::Value::String(program.to_owned())
+        ));
+        (
+            EngineProcess::spawn_native_for_dev(pump, Path::new(program), limits),
+            digest,
+        )
+    }
 }
 
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
