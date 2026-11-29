@@ -160,7 +160,10 @@ static JSValue rendering_collect_docs(JSContext *ctx, RenderingExclusions *ex)
         } else if (!doc_has_rendering_work(docctx)) {
             if (ex) ex->idle++;
         } else {
-            JS_SetPropertyUint32(ctx, docs, ndocs++, JS_DupValue(ctx, proxy));
+            /* `docs` is this step's own list, so it is defined (ECMA-262 §7.3.6 CreateDataPropertyOrThrow),
+               never set through the page's %Array.prototype%. */
+            CHECK(JS_DefinePropertyValueUint32(ctx, docs, ndocs++, JS_DupValue(ctx, proxy), JS_PROP_C_W_E) >= 0,
+                  "update the rendering: OOM collecting this event loop's documents");
         }
         JS_FreeValue(ctx, proxy);
     }
