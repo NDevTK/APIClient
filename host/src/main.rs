@@ -135,8 +135,10 @@ fn seat_document(
     }
     inst.qjs_set_referenced(referenced)?;
     inst.qjs_set_arrival(arrival)?;
-    // extension/lib/attacker-site.js's site for an engine where the person configured none: RFC 2606's
-    // `attacker.test`, which no victim lists and no server answers.
+    // The attacker's site where the person configured none: RFC 2606's `attacker.test`, which no victim lists
+    // and no server answers. Named residual. Not covered: a site the person configures, and its check (one
+    // uncredentialed GET of a fresh name under it, no redirect followed). Next diff builds the setting in the
+    // host's chrome and that check through the zone's fetch. Its absence shows as every run stating this site.
     inst.qjs_set_attacker_site(b"attacker.test")?;
     inst.qjs_set_binary_digest(digest)?;
     inst.qjs_begin(b"", b"")

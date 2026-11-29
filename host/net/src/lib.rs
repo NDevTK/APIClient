@@ -222,6 +222,11 @@ impl NetProcess {
 
     /// Sends `request` in the network partition `partition` (Fetch §2.7 Network partition keys: here the
     /// top-level site), whose connections no other partition shares.
+    ///
+    /// Named residual. Not covered: an end for a wire that stays silent; the zone waits for the whole reply.
+    /// Next diff streams the reply through the pump and ends a send whose head has not begun within Firefox's
+    /// `network.http.response.timeout` (Chrome has none), graded a decline. Its absence shows as a run whose zone
+    /// stops stepping while a server holds a response open.
     pub fn send(&mut self, partition: &str, request: &Request) -> Result<Reply, SendError> {
         let request = request.clone();
         let partition = partition.to_owned();

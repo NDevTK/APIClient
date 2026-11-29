@@ -667,6 +667,10 @@ impl Zone {
                 return decided(Admission::Refused(s));
             }
         }
+        // Named residual. Not covered: Local Network Access §2.2's local network request, a target whose IP
+        // address space is less public than the requesting document's (§2.1; loopback and `localhost`, private
+        // blocks, `.local`). Next diff states both spaces among the facts and gates on them as Chrome does. Its
+        // absence shows as a public page's request to a loopback or private address admitted by a default arm.
         if let Some(a) = (0..ARMS.len()).find(|&a| self.arm_admits(a, &vector)) {
             return decided(Admission::Default(a, ARMS[a].why));
         }
@@ -683,6 +687,11 @@ impl Zone {
                     && !row.is_some_and(|r| r.grant[s as usize] & (1 << vector[s as usize]) != 0)
             })
             .collect();
+        // Named residual. Not covered: the destructive-path deny list, the floor under the tool's own autonomy: a
+        // widened request that spends the session and is not observed is refused where a path segment or query
+        // token, raw or percent-decoded and with `-`, `_` and `.` removed, ends a session or a resource (`logout`,
+        // `delete`, ...). Next diff builds it here, before the widened admission. Its absence shows as a widened
+        // forced request to such a path leaving the zone.
         let Some(first) = ALL_SIGNALS.iter().position(|&s| unpermitted[s as usize]) else {
             let r = row.expect(
                 "a request every gating signal of which is permitted has a row that permits them",
