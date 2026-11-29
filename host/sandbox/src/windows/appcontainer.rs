@@ -25,8 +25,8 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{
     ACL, CopySid, DACL_SECURITY_INFORMATION, DuplicateTokenEx, FreeSid, GetLengthSid,
     GetSidSubAuthority, InitializeSid, PSECURITY_DESCRIPTOR, PSID, SECURITY_APP_PACKAGE_AUTHORITY,
-    SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SecurityImpersonation, TOKEN_ALL_ACCESS,
-    TokenImpersonation,
+    SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    SecurityImpersonation, TOKEN_ALL_ACCESS, TokenImpersonation,
 };
 use windows_sys::Win32::System::SystemServices::{
     SE_GROUP_ENABLED, SECURITY_CAPABILITY_BASE_RID, SECURITY_CAPABILITY_INTERNET_CLIENT,
@@ -39,7 +39,7 @@ use super::{SystemModule, last_error, wide};
 use crate::Role;
 
 /// A package SID and the capability SIDs its tokens hold.
-pub struct AppContainer {
+pub(super) struct AppContainer {
     package: Vec<u8>,
     capabilities: Vec<Vec<u8>>,
 }
@@ -302,9 +302,10 @@ impl AppContainer {
         imp
     }
 
-    /// Grants this container's package `access` to the file or directory `path`, beside its DACL's other
-    /// entries, without inheritance. The grant stays on the object, as an installer's ACL does.
-    pub fn grant(&self, path: &Path, access: u32) {
+    /// Grants this container's package `access` to the file `path`, or to the directory `path` and everything
+    /// beneath it (network_sandbox.cc's MaybeGrantAccessToDataPath, inheriting to objects and containers),
+    /// beside its DACL's other entries. The grant stays on the object, as an installer's ACL does.
+    pub(super) fn grant(&self, path: &Path, access: u32) {
         let name = wide(path.as_os_str());
         let mut old: *mut ACL = std::ptr::null_mut();
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
@@ -330,7 +331,11 @@ impl AppContainer {
         let entry = EXPLICIT_ACCESS_W {
             grfAccessPermissions: access,
             grfAccessMode: GRANT_ACCESS,
-            grfInheritance: 0,
+            grfInheritance: if path.is_dir() {
+                SUB_CONTAINERS_AND_OBJECTS_INHERIT
+            } else {
+                0
+            },
             Trustee: trustee(&mut package),
         };
         let mut new: *mut ACL = std::ptr::null_mut();
@@ -360,10 +365,4 @@ impl AppContainer {
             LocalFree(sd);
         }
     }
-}
-
-/// The AppContainer of the network role's `program`, for a caller that grants it an object (the probe's
-/// armed row).
-pub fn network(program: &Path) -> AppContainer {
-    of(Role::Network, program).expect("the network role runs in an AppContainer")
 }

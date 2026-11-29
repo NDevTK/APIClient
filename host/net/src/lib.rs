@@ -124,6 +124,7 @@ impl NetProcess {
             program: binary,
             args: &args,
             env: &env_refs,
+            read: &[ca_bundle],
             channel: child_end,
         })?;
         Ok(NetProcess {

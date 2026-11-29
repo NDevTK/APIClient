@@ -8,12 +8,13 @@
 //! dynamic code. Its channel is one end of an overlapped named pipe, which it holds as its standard input and
 //! nothing else.
 //!
-//! Named residual. Not covered: the network role's file grants (its CA bundle and resolver files are not
-//! granted to its AppContainer's package, so they are refused to it as every user file is). Next diff: the
-//! zone grants the role's files to the package at spawn. Its absence shows as the network role failing to
-//! read its CA bundle on Windows, once the network process builds there.
+//! Named residual. Not covered: the network role's resolver configuration (the registry's TCP/IP parameters,
+//! the hosts file), system objects the zone cannot grant, which the role reads only where Windows grants every
+//! restricted app package (the probe reports `hosts=`). Next diff, once the network process builds here: the
+//! capabilities its resolver needs (SetupAppContainerProfile adds kRegistryRead to every Chromium profile).
+//! Its absence shows as the network process failing to resolve names on Windows.
 
-pub mod appcontainer;
+mod appcontainer;
 mod desktop;
 pub(crate) mod platform;
 mod pump;
@@ -248,8 +249,9 @@ pub(crate) fn stream_pair() -> (Stream, Stream) {
     (server, client)
 }
 
-/// This process's end of its channel, which the spawner placed as its standard input.
-pub(crate) fn lockdown(_role: Role, _read: &[&Path]) -> Stream {
+/// This process's end of its channel, which the spawner placed as its standard input. `read` is the spawner's
+/// `Spec::read`, which it granted: each is checked readable under the final token.
+pub(crate) fn lockdown(_role: Role, read: &[&Path]) -> Stream {
     let mut in_job = 0;
     // SAFETY: the pseudo-handle of this process and a writable BOOL.
     let r = unsafe {
@@ -265,6 +267,18 @@ pub(crate) fn lockdown(_role: Role, _read: &[&Path]) -> Stream {
     );
     spawn::assert_low_integrity();
     spawn::drop_initial_token();
+    for p in read {
+        let readable = if p.is_dir() {
+            std::fs::read_dir(p).map(drop)
+        } else {
+            std::fs::File::open(p).map(drop)
+        };
+        debug_assert!(
+            readable.is_ok(),
+            "the spawner grants the program each file it names to lockdown, and {} reads {readable:?}",
+            p.display()
+        );
+    }
     // SAFETY: reading and clearing a standard handle slot.
     let h = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
     assert!(

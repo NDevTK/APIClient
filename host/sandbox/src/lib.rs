@@ -25,7 +25,7 @@ pub mod linux;
 #[cfg(target_os = "linux")]
 use linux as backend;
 #[cfg(windows)]
-pub mod windows;
+mod windows;
 #[cfg(windows)]
 use windows as backend;
 #[cfg(target_os = "macos")]
@@ -102,6 +102,11 @@ pub struct Spec<'a> {
     pub args: &'a [&'a OsStr],
     /// `NAME=value` entries: the program's whole environment.
     pub env: &'a [&'a OsStr],
+    /// The files, or directories and everything beneath, the program reads besides its role's policy: the
+    /// list it names to `lockdown`. The spawner grants them where an object's own ACL decides who reads it
+    /// (Windows, to the role's AppContainer package); the program confines itself to them where the process
+    /// confines itself (Landlock).
+    pub read: &'a [&'a Path],
     pub channel: ChildEnd,
 }
 
@@ -208,8 +213,8 @@ pub struct Sealed {
 }
 
 /// Confines this process to `role`'s sandbox, granting reads of `read` (files, or directories and everything
-/// beneath) besides what the role's backend policy grants. Called first in main, while the process has one
-/// thread.
+/// beneath, the spawner's `Spec::read`) besides what the role's backend policy grants. Called first in main,
+/// while the process has one thread.
 pub fn lockdown(role: Role, read: &[&Path]) -> Locked {
     let stream = backend::lockdown(role, read);
     Locked {

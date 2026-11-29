@@ -68,6 +68,7 @@ pub(crate) fn available() -> Result<(), crate::Refused> {
 
 pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     available()?;
+    // `spec.read` is granted by the program's own lockdown, which names the same files to Landlock.
     let chan = spec.channel.0;
     let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
     if kept(spec.role).contains(&STDERR_FD) {

@@ -158,6 +158,7 @@ fn records_and_end(pump: &Pump, mode: &str) -> (String, Exit) {
             OsStr::new(mode),
         ],
         env: &[],
+        read: &[],
         channel: child,
     })
     .unwrap_or_else(|r| panic!("{}", r.0));

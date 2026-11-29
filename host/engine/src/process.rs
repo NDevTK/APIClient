@@ -82,6 +82,7 @@ impl EngineProcess {
             program,
             args: &[program.as_os_str(), OsStr::new(SWITCH)],
             env: &[],
+            read: &[],
             channel: child_end,
         });
         EngineProcess::serve(pump, child, chan, &[], limits)
@@ -110,6 +111,7 @@ impl EngineProcess {
             program,
             args,
             env: &[],
+            read: &[],
             channel: child_end,
         })?;
         Ok(EngineProcess::serve(pump, child, chan, compiled, limits))

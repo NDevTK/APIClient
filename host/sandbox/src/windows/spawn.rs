@@ -478,9 +478,19 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
             // The loader maps the program's image under the AppContainer token, so its package reads and
             // executes it, as sandbox_win.cc's AddAppContainerProfileToConfig checks Chromium's can.
             c.grant(spec.program, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
+            // The files the program names to its lockdown, which checks each is readable.
+            for path in spec.read {
+                c.grant(path, FILE_GENERIC_READ);
+            }
             (token, c.impersonation_token(&initial))
         }
         None => {
+            assert!(
+                spec.read.is_empty(),
+                "the {:?} role is granted no file on Windows: only the network role's AppContainer package \
+                 takes a grant, and the other roles' restricted tokens read no user file",
+                spec.role
+            );
             let mut imp: HANDLE = std::ptr::null_mut();
             // SAFETY: a token this function owns and a writable handle slot.
             let r = unsafe {

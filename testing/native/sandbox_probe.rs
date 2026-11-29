@@ -55,6 +55,7 @@ mod common {
                 OsStr::new(mode),
             ],
             env: &[],
+            read: &[],
             channel: child,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -176,6 +177,7 @@ mod common {
                     program: exe,
                     args: &args,
                     env: &[],
+                    read: &[],
                     channel: channel().1,
                 })
                 .unwrap_or_else(|r| panic!("{}", r.0))
@@ -468,11 +470,17 @@ mod probe {
         if role == Role::Network {
             args.push(OsStr::new("--network"));
         }
+        let hostname: &[&Path] = if role == Role::Network {
+            &[Path::new("/etc/hostname")]
+        } else {
+            &[]
+        };
         let s = Sandboxed::spawn(Spec {
             role,
             program: &exe,
             args: &args,
             env: &[],
+            read: hostname,
             channel: child,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -548,6 +556,7 @@ mod probe {
             program: &exe,
             args: &[OsStr::new("sandbox_probe"), OsStr::new("--abort")],
             env: &[],
+            read: &[],
             channel: channel().1,
         })
         .unwrap_or_else(|r| panic!("{}", r.0))
@@ -618,18 +627,20 @@ mod probe {
 
     /// A network-role child that reports opening a file every app package may read (`packages`) under its
     /// initial token, an ordinary AppContainer token, and after lockdown; then whether its token is an
-    /// AppContainer token, and opening a file its package was granted and one it was not.
-    fn app_container_child(packages: &str, granted: &str, ungranted: &str) -> ! {
+    /// AppContainer token, opening the file its spawner granted it and one it did not, and opening the
+    /// system's hosts file, which its resolver reads.
+    fn app_container_child(packages: &str, granted: &str, ungranted: &str, hosts: &str) -> ! {
         let before = open_code(packages);
-        let mut locked = lockdown(Role::Network, &[]);
+        let mut locked = lockdown(Role::Network, &[std::path::Path::new(granted)]);
         let mut chan = locked.channel();
         write!(
             chan,
-            "ac={} granted={} ungranted={} packages_before={before} packages_after={}",
+            "ac={} granted={} ungranted={} packages_before={before} packages_after={} hosts={}",
             is_app_container(),
             open_code(granted),
             open_code(ungranted),
-            open_code(packages)
+            open_code(packages),
+            open_code(hosts)
         )
         .expect("the report");
         std::process::exit(0);
@@ -800,12 +811,23 @@ mod probe {
         role: Role,
         args: &[&OsStr],
     ) -> (String, apiclient_sandbox::Exit) {
+        report_reading(me, role, args, &[])
+    }
+
+    /// `report_of`, the program reading `read` besides its role's policy.
+    fn report_reading(
+        me: &std::path::Path,
+        role: Role,
+        args: &[&OsStr],
+        read: &[&std::path::Path],
+    ) -> (String, apiclient_sandbox::Exit) {
         let (mut zone, child) = channel();
         let s = Sandboxed::spawn(Spec {
             role,
             program: me,
             args,
             env: &[],
+            read,
             channel: child,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -834,8 +856,8 @@ mod probe {
         if args.len() == 2 && args[1] == "--desktop" {
             desktop_child();
         }
-        if args.len() == 5 && args[1] == "--app-container" {
-            app_container_child(&args[2], &args[3], &args[4]);
+        if args.len() == 6 && args[1] == "--app-container" {
+            app_container_child(&args[2], &args[3], &args[4], &args[5]);
         }
         let me = std::env::current_exe().expect("this binary's path");
         let mut rows = common::rows(&me);
@@ -859,6 +881,7 @@ mod probe {
                 OsStr::new(&f),
             ],
             env: &[],
+            read: &[],
             channel: child,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -943,11 +966,12 @@ mod probe {
             &control,
             before.starts_with("sbox_alternate_desktop_") && after == before && control != before,
         ));
-        // The network role's AppContainer: a file granted to its package is read and one not granted is
+        // The network role's AppContainer: a file its spawn names in `read` is read and one it does not is
         // refused (ERROR_ACCESS_DENIED, 5), though both grant the user, whose token the role holds; and it is
         // low-privilege: a file granted to every app package is refused after lockdown, while the same
         // process read it before, under its initial token, an ordinary AppContainer token. The control is the
-        // probe itself, no AppContainer, reading the three.
+        // probe itself, no AppContainer, reading the three. `hosts` is reported, not judged: it is the reading
+        // the Windows backend's residual names.
         let temp = |which: &str| {
             let f = std::env::temp_dir().join(format!(
                 "apiclient-probe-{which}-{}.txt",
@@ -958,16 +982,16 @@ mod probe {
         };
         let (packages, granted, ungranted) = (temp("packages"), temp("granted"), temp("ungranted"));
         grant_only_user_and_packages(&packages);
-        apiclient_sandbox::windows::appcontainer::network(&me).grant(
-            &granted,
-            windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ,
-        );
-        let (p, g, u) = (
+        let hosts = std::env::var_os("SystemRoot")
+            .map(|r| std::path::PathBuf::from(r).join(r"System32\drivers\etc\hosts"))
+            .expect("Windows names its SystemRoot");
+        let (p, g, u, h) = (
             packages.to_string_lossy().into_owned(),
             granted.to_string_lossy().into_owned(),
             ungranted.to_string_lossy().into_owned(),
+            hosts.to_string_lossy().into_owned(),
         );
-        let (armed, armed_exit) = report_of(
+        let (armed, armed_exit) = report_reading(
             &me,
             Role::Network,
             &[
@@ -976,14 +1000,17 @@ mod probe {
                 OsStr::new(&p),
                 OsStr::new(&g),
                 OsStr::new(&u),
+                OsStr::new(&h),
             ],
+            &[granted.as_path()],
         );
         let control = format!(
-            "ac={} granted={} ungranted={} packages={}",
+            "ac={} granted={} ungranted={} packages={} hosts={}",
             is_app_container(),
             open_code(&g),
             open_code(&u),
-            open_code(&p)
+            open_code(&p),
+            open_code(&h)
         );
         for f in [&packages, &granted, &ungranted] {
             std::fs::remove_file(f).expect("removing the probe's file");
