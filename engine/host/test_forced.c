@@ -5,6 +5,7 @@
 #include "quickjs-step.h"   /* JS_WellKnownSymbolAtom — the @@toStringTag the §10.2.1.1 arm reads */
 #include "check.h"
 #include "qjs_abi.h"   /* the production `qjs_*` entries — this file's `--abi` arm is a host of them */
+#include "solver/bookkeeping.h"   /* the @BOOKKEEP line beside @HEVENTS */
 #include "solver/c_alloc.h"   /* the C heap's live bytes, which `salebig`'s act reads across its sales */
 #include "solver/ram_limit.h"   /* the host ceiling tf_floor_place states and tf_floor_lift gives back */
 #include "solver/concolic.h"
@@ -40219,6 +40220,12 @@ static int probes_report(const char *js, bool final, char *unanswered, size_t ca
            write them. */
         printf("@HEVENTS {\"schedEvents\":%ld,\"_switches\":%d,\"_flows\":%ld,\"_jobsRun\":%ld,\"_jobsReady\":%ld}\n",
                work, engine_switch_count(), flow_created_count(), engine_jobs_run(), hw.jobs_ready);
+#if APICLIENT_DEV
+        /* What the solver's bookkeeping walked so far, read against `_workRetired` (solver/bookkeeping.h). */
+        printf("@BOOKKEEP ");
+        book_census_print(stdout, engine_work_retired());
+        printf("\n");
+#endif
     }
     printf("@H ");
     for (i = 0; i < n; i++) {

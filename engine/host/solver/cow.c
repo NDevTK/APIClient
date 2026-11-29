@@ -11,6 +11,7 @@
 #include <malloc.h>   /* malloc_usable_size: the split census's component-block bytes */
 #include <stdlib.h>
 #include <string.h>
+#include "solver/bookkeeping.h"   /* what a switch walks, in dev builds */
 
 /* ONE CAPTURED SLOT IS TWO STATES OF IT, AND A STATE IS A PAIR: does the slot EXIST, and — only then — what
    DESCRIPTOR does it hold. The baseline's pair is (existed, base), read once at capture and restored by unapply;
@@ -2515,11 +2516,12 @@ static void cow_seg_unref(JSContext *ctx, CowSeg *s) {
 static int cow_seg_depth(const CowSeg *s) { int d = 0; for (; s; s = s->base) d++; return d; }
 
 /* The deepest segment BOTH chains hold — pointer identity, since a segment is frozen once and never rewritten. */
-static CowSeg *cow_seg_common(CowSeg *a, CowSeg *b) {
+static CowSeg *cow_seg_common(CowSeg *a, CowSeg *b, BookSpan *span) {
     int da = cow_seg_depth(a), db = cow_seg_depth(b);
-    while (da > db) { a = a->base; da--; }
-    while (db > da) { b = b->base; db--; }
-    while (a != b) { a = a->base; b = b->base; }
+    BOOK_UNITS(span, da + db);
+    while (da > db) { a = a->base; da--; BOOK_UNITS(span, 1); }
+    while (db > da) { b = b->base; db--; BOOK_UNITS(span, 1); }
+    while (a != b) { a = a->base; b = b->base; BOOK_UNITS(span, 2); }
     return a;
 }
 
@@ -2554,8 +2556,12 @@ void cow_swap_stats(long *count, long *total, long *max) {
 }
 
 static void cow_install_chain(JSContext *ctx, CowSeg *want) {
-    CowSeg *common = cow_seg_common(g_cow_installed, want), *s;
+    BookSpan span;
+    CowSeg *common, *s;
     long touched = 0;
+
+    BOOK_BEGIN(&span, BOOK_COW_INSTALL);
+    common = cow_seg_common(g_cow_installed, want, &span);
 
     /* THE HEAP MAY NOT MOVE UNDER A CAPTURE'S READ, AND THIS IS THE ONE PLACE IT COULD.
        A capture reads a state off the live heap and writes it into an entry, and the ONE thing that can run
@@ -2585,6 +2591,7 @@ static void cow_install_chain(JSContext *ctx, CowSeg *want) {
     g_swap_count++;
     g_swap_entries += touched;
     if (touched > g_swap_max) g_swap_max = touched;
+    BOOK_END(&span);
 }
 
 void cow_install_baseline(JSContext *ctx) {

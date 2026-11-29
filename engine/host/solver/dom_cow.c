@@ -34,6 +34,7 @@
 #include "core/html/nonce_attribute.h"   /* §2.5.6's pair, over every HTML element and not one tag */
 #include <lexbor/core/avl.h>   /* the node->node map: a pointer map with no structure to invent */
 #include <lexbor/dom/dom.h>
+#include "solver/bookkeeping.h"   /* what a switch walks, in dev builds */
 
 typedef struct DomUndo {
     /* kind 0 covers a NAMED STRING SLOT on an element, and `slot` says which kind of slot it is:
@@ -2791,12 +2792,13 @@ static int dom_seg_depth(DomSeg *s) { int d = 0; for (; s; s = s->base) d++; ret
 
 /* The deepest segment BOTH chains hold. Pointer identity is the whole test: a segment is frozen once and never
    written again, so two chains that reach the same pointer agree about everything from there down. */
-static DomSeg *dom_seg_common(DomSeg *a, DomSeg *b)
+static DomSeg *dom_seg_common(DomSeg *a, DomSeg *b, BookSpan *span)
 {
     int da = dom_seg_depth(a), db = dom_seg_depth(b);
-    while (da > db) { a = a->base; da--; }
-    while (db > da) { b = b->base; db--; }
-    while (a != b) { a = a->base; b = b->base; }
+    BOOK_UNITS(span, da + db);
+    while (da > db) { a = a->base; da--; BOOK_UNITS(span, 1); }
+    while (db > da) { b = b->base; db--; BOOK_UNITS(span, 1); }
+    while (a != b) { a = a->base; b = b->base; BOOK_UNITS(span, 2); }
     return a;
 }
 
@@ -2823,8 +2825,11 @@ static void dom_apply_seg_until(DomSeg *s, DomSeg *stop)
    between two related flows costs what they DIVERGED by rather than everything either of them has done. */
 static void dom_install_chain(DomSeg *want)
 {
-    DomSeg *common = dom_seg_common(g_dom_installed, want);
-    DomSeg *s;
+    BookSpan span;
+    DomSeg *common, *s;
+
+    BOOK_BEGIN(&span, BOOK_DOM_INSTALL);
+    common = dom_seg_common(g_dom_installed, want, &span);
 
     /* THE DOCUMENT MAY NOT MOVE UNDER A CAPTURE'S READ, AND THIS IS THE ONE PLACE IT COULD.
        A producer reads an element, an attribute node or a byte pointer off the live tree and writes it into an
@@ -2846,6 +2851,7 @@ static void dom_install_chain(DomSeg *want)
         for (int i = s->n - 1; i >= 0; i--) dom_unapply_entry(&s->e[i]);
     dom_apply_seg_until(want, common);
     g_dom_installed = want;
+    BOOK_END(&span);
 }
 
 /* drop a chain reference: refcount--, free the segment's entries (parked: old/cur held) when it hits 0, recurse. */

@@ -23,6 +23,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "solver/reclaim.h"
+#include "solver/bookkeeping.h"   /* what a record's witness walks, in dev builds */
 
 /* Where the value landed in the request. A reviewer replays a path param by substituting it into the address, a
    query param by appending it and a body param by encoding it into the payload, so the location is half of what a
@@ -280,8 +281,10 @@ static int wit_entry_cmp(const void *pa, const void *pb) {
 static Witness witness_now(void) {
     Witness w = { 0, NULL, 0, 0, WIT_VERIFY_NO_CANDIDATE, NULL, NULL, WIT_VPIECE_PATH, NULL, NULL, NULL };
     int i, u;
+    BookSpan span;
 
     if (flow_running() == NULL) return w;
+    BOOK_BEGIN(&span, BOOK_WITNESS);
     w.asked = 1;
     {
         int no_act, unsolved;
@@ -301,6 +304,8 @@ static Witness witness_now(void) {
         w.e[u++] = w.e[i];
     }
     if (w.n > 1) w.n = u;
+    BOOK_UNITS(&span, w.n);
+    BOOK_END(&span);
     return w;
 }
 

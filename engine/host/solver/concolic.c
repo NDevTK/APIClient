@@ -24,6 +24,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdio.h>
+#include "solver/bookkeeping.h"   /* what an enumeration of the constraint walks, in dev builds */
 
 /* The per-value state hung off the JSObject via JS_SetOpaque.
  *
@@ -3191,10 +3192,16 @@ static void cons_each_entry(const Cons *seg, int i, const int *hash, int cap, Co
 static void cons_each(ConsVisit visit, void *ud) {
     const ConsSeg *s;
     int i;
+    BookSpan span;
 
+    BOOK_BEGIN(&span, BOOK_CONS_EACH);
+    BOOK_UNITS(&span, g_pins_n);
     for (i = 0; i < g_pins_n; i++) cons_each_entry(g_pins, i, g_pins_hash, g_pins_hash_cap, visit, ud);
-    for (s = g_pins_base; s; s = s->base)
+    for (s = g_pins_base; s; s = s->base) {
+        BOOK_UNITS(&span, s->n);
         for (i = 0; i < s->n; i++) cons_each_entry(s->e, i, s->hash, s->hash_cap, visit, ud);
+    }
+    BOOK_END(&span);
 }
 
 typedef struct { ConcolicPinVisit visit; void *ud; } PinsEach;

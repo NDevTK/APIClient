@@ -8,6 +8,7 @@
 #include "check.h"
 #include "core/json_buf.h"   /* json_buf_block: the fork census's block is counted in the census's footprint */
 #include "core/timing/thread_work.h"   /* the analysis span the over-pinned count's probe runs in */
+#include "solver/bookkeeping.h"   /* what a read and a search over the chain walk, in dev builds */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -298,6 +299,7 @@ static int dec_total(void) { return g_dec_below + g_dec_n; }
    and the head's origin disagree. */
 static int dec_at(int k, uint32_t *asked, uint32_t *roots) {
     const DecSeg *s;
+    long steps;
     CHECK(k >= 0 && k < dec_total(),
           "engine: a decision was read outside the vector — a branch would take an arm this flow never "
           "recorded. The subscript below is in every build, so this index is dereferenced in release too, and "
@@ -307,8 +309,11 @@ static int dec_at(int k, uint32_t *asked, uint32_t *roots) {
         *asked = g_dec_k[k - g_dec_below]; *roots = g_dec_r[k - g_dec_below];
         return g_dec[k - g_dec_below];
     }
-    for (s = g_dec_base; s; s = s->base)
-        if (k >= s->below) { *asked = s->k[k - s->below]; *roots = s->r[k - s->below]; return s->e[k - s->below]; }
+    for (s = g_dec_base, steps = 0; s; s = s->base, steps++)
+        if (k >= s->below) {
+            BOOK_COUNT(BOOK_DEC_READ, steps);
+            *asked = s->k[k - s->below]; *roots = s->r[k - s->below]; return s->e[k - s->below];
+        }
     CHECK_FAIL("engine: a decision index below the head was not in any frozen segment — the chain's `below` "
                "offsets and the head's origin disagree, so the vector has a hole in it. Returning from here "
                "leaves the caller's `asked` UNWRITTEN, so the replay would compare the branch's question "
@@ -1243,11 +1248,16 @@ int decide_answers_unmet(void) {
 int decide_running_asked(const char *key, uint32_t *roots) {
     uint32_t h = dec_key_hash(key), k, r;
 
+    BookSpan span;
+
     DCHECK(g_running, "the running flow's vector was searched with no flow's decision state loaded");
+    BOOK_BEGIN(&span, BOOK_DEC_SCAN);
     for (int i = 0, t = dec_total(); i < t; i++) {
+        BOOK_UNITS(&span, 1);
         (void)dec_at(i, &k, &r);
-        if (k == h) { *roots = r; return 1; }
+        if (k == h) { *roots = r; BOOK_END(&span); return 1; }
     }
+    BOOK_END(&span);
     return 0;
 }
 
@@ -1421,9 +1431,12 @@ void decide_history_name(uint64_t *identity, int *ordinal) {
     const DecSeg *s, **segs = NULL;
     uint64_t h = 1469598103934665603ULL;
     int n_segs = 0, cap = 0, i, k;
+    BookSpan span;
 
     DCHECK(g_running, "a name was minted from a timeline's history while no flow's decision state was loaded");
     DCHECK(identity != NULL && ordinal != NULL, "a history name was asked with nowhere to put it");
+    BOOK_BEGIN(&span, BOOK_DEC_HISTORY);
+    BOOK_UNITS(&span, g_c);
     for (s = g_dec_base; s; s = s->base) {
         if (n_segs == cap) {
             cap = cap ? cap * 2 : 16;
@@ -1444,6 +1457,7 @@ void decide_history_name(uint64_t *identity, int *ordinal) {
         h = (h ^ g_dec_k[k]) * 1099511628211ULL;
         h = (h ^ (uint8_t)g_dec[k]) * 1099511628211ULL;
     }
+    BOOK_END(&span);
     if (g_mints == 0 || g_mint_h != h) { g_mint_h = h; g_mints = 0; }
     *identity = h;
     *ordinal = ++g_mints;
@@ -1461,23 +1475,28 @@ static char *decide_key(JSValueConst cond);   /* the predicate's identity (below
 static int dec_arrival_ahead(uint32_t asked, uint32_t lead, int arm) {
     uint32_t k, r;
     int i, between = 0;
+    BookSpan span;
 
     DCHECK(g_running, "an arrival's recorded slot was asked while no flow's decision state was loaded");
+    BOOK_BEGIN(&span, BOOK_DEC_SCAN);
     for (i = 0; i < g_owed_n; i++) {
         const int e = dec_at(g_owed[i], &k, &r) ? 1 : 0;
 
-        if (k == asked && (arm < 0 || e == arm)) return 0;
+        BOOK_UNITS(&span, 1);
+        if (k == asked && (arm < 0 || e == arm)) { BOOK_END(&span); return 0; }
     }
     /* A slot over a source the running candidate delivers is never reached by a question (dec_replay), so it does
        not stand between the cursor and the completion. */
     for (i = g_c; i < dec_total(); i++) {
         const int e = dec_at(i, &k, &r) ? 1 : 0;
 
-        if (k == asked && (arm < 0 || e == arm)) return between > 0;
+        BOOK_UNITS(&span, 1);
+        if (k == asked && (arm < 0 || e == arm)) { BOOK_END(&span); return between > 0; }
         if (concolic_root_sig_delivered(r) == CONCOLIC_ROOT_SIG_DELIVERED) continue;
         if (between == 0 && k == lead) { lead = 0; continue; }
         between++;
     }
+    BOOK_END(&span);
     return between > 0;
 }
 

@@ -12,6 +12,7 @@
 #include "solver/flow.h"
 #include "solver/message_compose.h"   /* a message act's candidate data, from its domain */
 #include "solver/reclaim.h"
+#include "solver/bookkeeping.h"   /* what an act list walks, in dev builds */
 
 static void acts_append(JsonBuf *b, int *first, const char *act)
 {
@@ -176,8 +177,12 @@ char *act_list_json(const Flow *f, int *no_act, int *unsolved, char **refused, c
     DCHECK(!f->orphan || called > 0 || (f->orphan_want && f->orphan_claim_at == 0),
            "an act list was asked of a drive whose chain has no called member and which is not a resumed drive "
            "waiting for its first call — the mark and the chain are written together at the seed and at the claim");
+    BookSpan span;
+
     if (called == 0 && f->user_acts_n == 0) return NULL;
     if (!act_list_drivable(f)) { *no_act = 1; return NULL; }
+    BOOK_BEGIN(&span, BOOK_ACT_LIST);
+    BOOK_UNITS(&span, called + f->user_acts_n);
     json_buf_raw(&b, "[");
     /* In performance order: a user act performed after `user_act_at` called members stands before that member. */
     for (k = 0; k <= called; k++) {
@@ -193,6 +198,7 @@ char *act_list_json(const Flow *f, int *no_act, int *unsolved, char **refused, c
         }
     }
     json_buf_raw(&b, "]");
+    BOOK_END(&span);
     return json_buf_take(&b);
 }
 
