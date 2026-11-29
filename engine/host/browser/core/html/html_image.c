@@ -37,6 +37,7 @@
 #include "core/html/referrer_policy_attribute.h" /* HTML §2.5.5: the element's referrer policy */
 #include "core/html/cors_settings_attribute.h" /* §4.8.4.3.5 creates a POTENTIAL-CORS request, whose
                                                     credentials mode is HTML §2.5.1's over this attribute */
+#include "core/css/css_computed_value.h"  /* the element's image-orientation, which its layout size follows */
 #include "core/image/bitmap_image.h"      /* the reply's image data and its decoded frame */
 #include "core/image/image_decoder.h"     /* css-images-3 §4.1's natural dimensions of the reply */
 
@@ -311,10 +312,10 @@ static bool img_is_complete(JSContext *ctx, lxb_dom_element_t *el, JSValueConst 
    of the two, that default is where the other comes from.
    RETURNS FALSE FOR AN IMAGE THAT IS NOT AVAILABLE, which is §4.8.3's step 1 for two of its readers and
    §15.4.2's rule ordering for the third — never a zero, which is a real answer §15.4.2's fourth rule gives. */
-static bool img_density_corrected(JSContext *ctx, JSValueConst st, double *w, double *h)
+static bool img_density_corrected(JSContext *ctx, JSValueConst st, bool respect, double *w, double *h)
 {
-    double density;
-    JSValue pw;
+    double density, t;
+    JSValue pw, img;
 
     if (!img_state_available(st_int(ctx, st, "state"))) return false;
     density = st_num(ctx, st, "pixelDensity");
@@ -327,13 +328,23 @@ static bool img_density_corrected(JSContext *ctx, JSValueConst st, double *w, do
            "and not a property of any image");
     pw = JS_GetPropertyStr(ctx, st, "preferredWidth");
     if (!JS_IsNull(pw)) {
-        JS_FreeValue(ctx, pw);
         *w = st_num(ctx, st, "preferredWidth") / density;
         *h = st_num(ctx, st, "preferredHeight") / density;
-        return true;
+    } else {
+        *w = st_num(ctx, st, "naturalWidth") / density;
+        *h = st_num(ctx, st, "naturalHeight") / density;
     }
-    *w = st_num(ctx, st, "naturalWidth") / density;
-    *h = st_num(ctx, st, "naturalHeight") / density;
+    JS_FreeValue(ctx, pw);
+    /* Both are in the encoded orientation; Blink's BitmapImage::SizeWithConfig transposes them for the
+       orientation the image is drawn with. */
+    img = JS_GetPropertyStr(ctx, st, "bitmap");
+    DCHECK(JS_IsObject(img), "an available image request holds no image data; the delivery writes it first");
+    if (image_orientation_uses_width_as_height(bitmap_image_drawn_orientation(ctx, img, respect))) {
+        t = *w;
+        *w = *h;
+        *h = t;
+    }
+    JS_FreeValue(ctx, img);
     return true;
 }
 
@@ -392,8 +403,11 @@ bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double
            "nowhere for the record to live");
     /* An element no flow has reached carries no record, and §4.8.4.3's initial state is `unavailable`, so it
        has no natural dimensions — the same complete answer the absent record gives the state reader. */
+    /* Layout draws the image in the orientation its `image-orientation` gives, where `naturalWidth` always
+       answers the EXIF one (Blink's ImageLoader::DensityCorrectedNaturalSize; measured in Chrome 155). */
     if (JS_GetOwnSlot(ctx, &st, wrapper, g_atom_state) > 0)
-        have = img_density_corrected(ctx, st, w, h);
+        have = img_density_corrected(ctx, st, !css_computed_keyword_is(el, "image-orientation", CSS_KEYWORD_NONE),
+                                     w, h);
     JS_FreeValue(ctx, st);
     JS_FreeValue(ctx, wrapper);
     return have;
@@ -730,7 +744,8 @@ static int img_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValu
        decode fork and park with the flow. A reply this engine could not measure goes to `broken` below, which
        holds no image data. */
     if (answer == IMAGE_HEADER_SIZED)
-        JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, &hdr));
+        JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, &hdr,
+                                                              fetch_reply_type(ctx, reply) != FETCH_REPLY_OPAQUE));
 
     if (answer == IMAGE_HEADER_SIZED) {
         /* "If the resource type and data corresponds to a supported image format": THE NEXT TASK'S SECOND ARM
@@ -745,15 +760,13 @@ static int img_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValu
            both tasks are this one and both run, in the standard's order. That is a property of a
            non-streaming fetch and not a shortcut: there is exactly one networking task, so it is both the next
            and the last. */
-        /* §4.8.4.3.6's EXIF test is core/image/image_decoder.h's, as Chrome's ExtractDensityCorrectedSize. Chrome
-           answers the natural size and the preferred dimensions in the EXIF orientation (Blink's
-           ImageLoader::DensityCorrectedNaturalSize respects it), as `from-image` in css-images-3 §5.1 "Orienting
-           an Image on the Page: the image-orientation property" draws the image. */
-        image_header_size_with_config(&hdr, false, true, &nat_w, &nat_h);
+        /* §4.8.4.3.6's EXIF test is core/image/image_decoder.h's, as Chrome's ExtractDensityCorrectedSize; both
+           sizes are kept in the encoded orientation, which img_density_corrected draws them in. */
+        image_header_size_with_config(&hdr, false, false, &nat_w, &nat_h);
         st_set_num(ctx, st, "naturalWidth", nat_w);
         st_set_num(ctx, st, "naturalHeight", nat_h);
         if (hdr.has_preferred) {
-            image_header_size_with_config(&hdr, true, true, &pref_w, &pref_h);
+            image_header_size_with_config(&hdr, true, false, &pref_w, &pref_h);
             st_set_num(ctx, st, "preferredWidth", pref_w);
             st_set_num(ctx, st, "preferredHeight", pref_h);
         }
@@ -1490,7 +1503,7 @@ static JSValue js_img_natural(JSContext *ctx, JSValueConst this_val, int magic)
     bool have;
 
     if (JS_IsException(st)) return st;
-    have = img_density_corrected(ctx, st, &w, &h);
+    have = img_density_corrected(ctx, st, true, &w, &h);
     JS_FreeValue(ctx, st);
     if (!have) return JS_NewInt32(ctx, 0);                         /* step 1 */
     /* Step 2, WHICH IS NOW A READ. The crash that stood here said the density-corrected natural dimensions
@@ -1639,7 +1652,7 @@ static int js_img_dimension_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
        states say ("obtained ... and at least the image dimensions"). */
     {
         double w = 0.0, h = 0.0;
-        bool have = img_density_corrected(ctx, state, &w, &h);
+        bool have = img_density_corrected(ctx, state, true, &w, &h);
 
         JS_FreeValue(ctx, state);
         if (have) {

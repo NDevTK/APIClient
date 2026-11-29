@@ -3379,6 +3379,9 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
        backdrop-filter property", each `Initial: none`; compositing-2 §3.4.1 "The mix-blend-mode property",
        `Initial: normal`, and §3.4.2 "The isolation property", `Initial: auto`. Lexbor's registry carries none. */
     { "filter", "none" }, { "backdrop-filter", "none" }, { "mix-blend-mode", "normal" }, { "isolation", "auto" },
+    /* css-images-3 §5.1 "Orienting an Image on the Page: the image-orientation property": `Initial: from-image`,
+       `Inherited: yes` (core/css/css_defaulting.c carries the name). */
+    { "image-orientation", "from-image" },
     /* css-masking-1 §5.1 "Clipping Shape: the clip-path property", `Initial: none`; lexbor's registry has none. */
     { "clip-path", "none" },
     /* CSS 2.1 §17 Tables' four, each straight off its own `Initial:` line: §17.4.1 Caption position and

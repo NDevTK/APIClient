@@ -24,7 +24,8 @@ static void bi_free_pixels(JSRuntime *rt, void *opaque, void *ptr)
     free(ptr);
 }
 
-JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, const ImageHeader *hdr)
+JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, const ImageHeader *hdr,
+                         bool cors_same_origin)
 {
     JSValue img = idl_slots_new(ctx);
 
@@ -37,6 +38,7 @@ JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, const I
               idl_slots_put(ctx, img, "width", JS_NewFloat64(ctx, hdr->width)) >= 0 &&
               idl_slots_put(ctx, img, "height", JS_NewFloat64(ctx, hdr->height)) >= 0 &&
               idl_slots_put(ctx, img, "orientation", JS_NewFloat64(ctx, (double)hdr->orientation)) >= 0 &&
+              idl_slots_put(ctx, img, "corsSameOrigin", JS_NewBool(ctx, cors_same_origin)) >= 0 &&
               idl_slots_put(ctx, img, "revealed", JS_NewFloat64(ctx, 0.0)) >= 0,
           "bitmap image: OOM filling its record");
     return img;
@@ -58,6 +60,15 @@ ImageOrientation bitmap_image_orientation(JSContext *ctx, JSValueConst img)
     DCHECKF(image_orientation_is_valid(o), "a bitmap image record holds orientation %d; bitmap_image_new writes the "
             "header's", o);
     return (ImageOrientation)o;
+}
+
+ImageOrientation bitmap_image_drawn_orientation(JSContext *ctx, JSValueConst img, bool respect)
+{
+    JSValue cso = JS_GetPropertyStr(ctx, img, "corsSameOrigin");
+
+    DCHECK(JS_IsBool(cso), "a bitmap image record holds no CORS-same-origin bit; bitmap_image_new writes it");
+    if (!respect && JS_ToBool(ctx, cso)) return IMAGE_ORIENTATION_TOP_LEFT;
+    return bitmap_image_orientation(ctx, img);
 }
 
 bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img, ImageDecoder **cache)

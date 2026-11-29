@@ -509,6 +509,14 @@ static JSValue bp_image_record(JSContext *ctx, lxb_dom_element_t *el)
                                                                           : image_input_bitmap(ctx, el);
 }
 
+/* The orientation `el`'s image is drawn with: css-images-3 §5.1 "Orienting an Image on the Page: the
+   image-orientation property"'s `from-image` or `none`, as the image record forces it. */
+static ImageOrientation bp_image_orientation(JSContext *ctx, lxb_dom_element_t *el, JSValueConst img)
+{
+    return bitmap_image_drawn_orientation(ctx, img, !css_computed_keyword_is(el, "image-orientation",
+                                                                             CSS_KEYWORD_NONE));
+}
+
 /* An image's ink: its decoded frame, or, before its first decode in this flow, a slot of its natural size that
    box_paint_ready fills once the decode has run at the rest unit. A decode that produced no frame lays no mark. */
 static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
@@ -522,7 +530,7 @@ static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
         return;
     }
     if (bitmap_image_frame(st->ctx, img, &rgba, &w, &h)) {
-        if (rgba != NULL) bp_composite_content_box(st, el, rgba, w, h, bitmap_image_orientation(st->ctx, img));
+        if (rgba != NULL) bp_composite_content_box(st, el, rgba, w, h, bp_image_orientation(st->ctx, el, img));
         else bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
     } else {
         bitmap_image_size(st->ctx, img, &w, &h);
@@ -536,7 +544,7 @@ static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
         }
         st->pending[st->npending].bitmap = display_list_reserve_bitmap(st->out, w, h);
         st->pending[st->npending].el = el;
-        bp_image_mark(st, el, st->pending[st->npending++].bitmap, bitmap_image_orientation(st->ctx, img));
+        bp_image_mark(st, el, st->pending[st->npending++].bitmap, bp_image_orientation(st->ctx, el, img));
     }
     JS_FreeValue(st->ctx, img);
 }

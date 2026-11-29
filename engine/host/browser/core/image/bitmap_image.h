@@ -2,7 +2,8 @@
  * The record is a JS object the request's own record holds, so its bytes, its decode's progress and its frame fork
  * and park with the flow, and a frame is decoded once per flow and read by every later paint. Its members:
  * `bytes` (the encoded ArrayBuffer), `width` and `height` (the encoded size its header gave, which the frame has),
- * `orientation` (the EXIF orientation the frame is drawn with, core/image/image_orientation.h), `revealed` (the
+ * `orientation` (the EXIF orientation the frame is drawn with, core/image/image_orientation.h), `corsSameOrigin`
+ * (HTML §2.5.1's CORS-same-origin: the reply was not an opaque filtered response), `revealed` (the
  * bytes the decode has revealed, the decode's path coordinate) and, once the decode has ended, `pixels` (the
  * frame as non-premultiplied RGBA8 in its encoded orientation, top row first, or null when the decoder produced
  * none).
@@ -19,15 +20,22 @@
 #include "core/image/image_decoder.h"
 #include "quickjs.h"
 
-/* A new record over a copy of `bytes[0 .. n)`, whose header decoded to `hdr` (a nonzero size, asserted), with
-   nothing revealed. Owned. */
-JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, const ImageHeader *hdr);
+/* A new record over a copy of `bytes[0 .. n)`, whose header decoded to `hdr` (a nonzero size, asserted), from a
+   reply that was or was not CORS-same-origin, with nothing revealed. Owned. */
+JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, const ImageHeader *hdr,
+                         bool cors_same_origin);
 
 /* The encoded size the record was made with, which its frame has. */
 void bitmap_image_size(JSContext *ctx, JSValueConst img, uint32_t *w, uint32_t *h);
 
-/* The orientation the record's frame is drawn with. */
+/* The EXIF orientation the record's frame carries. */
 ImageOrientation bitmap_image_orientation(JSContext *ctx, JSValueConst img);
+
+/* The orientation the frame is drawn with where `respect` says whether the element's `image-orientation` is
+   `from-image`: Blink's ImageResourceContent::ForceOrientationIfNecessary respects the EXIF orientation of an
+   image that is not CORS-same-origin whatever the property says (measured in Chrome 155: a cross-origin
+   oriented JPEG under `image-orientation: none` lays out rotated). */
+ImageOrientation bitmap_image_drawn_orientation(JSContext *ctx, JSValueConst img, bool respect);
 
 /* One rest unit of `img`'s decode on the caller's cache `*cache` (NULL, or one an earlier call left), which this
    makes or rebuilds when it is not at the record's coordinate. Writes the new coordinate, and at the decode's

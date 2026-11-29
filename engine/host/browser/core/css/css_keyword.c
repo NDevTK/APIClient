@@ -274,6 +274,11 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     /* compositing-2 §3.4.2 "The isolation property": `<isolation-mode> = auto | isolate`. */
     case CSS_KEYWORDS_ISOLATION:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_ISOLATE;
+    /* css-images-3 §5.1 "Orienting an Image on the Page: the image-orientation property": `from-image | none |
+       [ <angle> || flip ]`, whose third arm the section makes "optional to implement and deprecated"; Chrome
+       155 parses only the two keywords (measured: CSS.supports answers false for `90deg`, `flip`, `0deg`). */
+    case CSS_KEYWORDS_IMAGE_ORIENTATION:
+        return k == CSS_KEYWORD_FROM_IMAGE || k == CSS_KEYWORD_NONE;
     }
     DFAILF("keyword set %u is none of the sets core/css/css_keyword.h declares", (unsigned)set);
     return false;

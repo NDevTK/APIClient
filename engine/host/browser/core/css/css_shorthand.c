@@ -3008,6 +3008,8 @@ bool css_shorthand_complete_for(const char *longhand)
         /* css-color-4 §3.3, filter-effects-1 §5, filter-effects-2 §2 and compositing-2 §3.4.1 and §3.4.2, each
            declared standalone. */
         "opacity", "filter", "backdrop-filter", "mix-blend-mode", "isolation",
+        /* css-images-3 §5.1, declared standalone. */
+        "image-orientation",
         /* css-masking-1 §5.1, declared standalone. */
         "clip-path",
         /* `pointer-events` — NO shorthand in CSS sets it. css-ui-4 §6.2 "Exclusion from Hit-testing: the

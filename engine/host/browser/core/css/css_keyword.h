@@ -140,6 +140,7 @@
     X(SPACE_EVENLY,       "space-evenly") \
     X(LEGACY,             "legacy") \
     X(ISOLATE,            "isolate") \
+    X(FROM_IMAGE,         "from-image") \
     X(MULTIPLY,           "multiply") \
     X(SCREEN,             "screen") \
     X(OVERLAY,            "overlay") \
@@ -217,7 +218,8 @@ typedef enum {
     CSS_KEYWORDS_CONTENT_DISTRIBUTION,
     CSS_KEYWORDS_OVERFLOW_POSITION,
     CSS_KEYWORDS_MIX_BLEND_MODE,
-    CSS_KEYWORDS_ISOLATION
+    CSS_KEYWORDS_ISOLATION,
+    CSS_KEYWORDS_IMAGE_ORIENTATION
 } CssKeywordSet;
 
 /* The keyword `ident` (its first `n` bytes) spells, ASCII case-insensitively, or CSS_KEYWORD_INVALID when it

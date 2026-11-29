@@ -17,6 +17,7 @@
 #include "core/idl_slots.h"
 #include "core/url/url.h"
 #include "core/dom/document.h"
+#include "core/css/css_computed_value.h"   /* the element's image-orientation */
 #include "core/dom/element.h"
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
@@ -141,7 +142,7 @@ static char *ii_url(const lxb_dom_document_t *doc, const char *src, size_t n)
    event named load"; otherwise the same with `error`. Every fetch's steps run, so a fetch a later trigger
    superseded still fires; only the latest one writes the element's image. */
 static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint8_t *bytes, size_t blen,
-                      const ImageHeader *hdr)
+                      const ImageHeader *hdr, bool cors_same_origin)
 {
     JSValue st = ii_record_get(ctx, wrap);
     bool have_dims = hdr != NULL;
@@ -152,12 +153,12 @@ static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint
     if (ii_int(ctx, st, "gen") == gen) {
         ii_set_image(ctx, st, have_dims ? IMAGE_INPUT_AVAILABLE : IMAGE_INPUT_UNAVAILABLE);
         if (have_dims) {
-            /* The density-corrected size, drawn in the EXIF orientation, as Blink's LayoutImage sizes the image
-               (ImageResourceContent::IntrinsicSize). */
-            image_header_size_with_config(hdr, true, true, &nat_w, &nat_h);
+            /* The density-corrected size in the encoded orientation; image_input_image draws it in the
+               element's, as Blink's LayoutImage sizes the image (ImageResourceContent::IntrinsicSize). */
+            image_header_size_with_config(hdr, true, false, &nat_w, &nat_h);
             JS_SetPropertyStr(ctx, st, "naturalWidth", JS_NewFloat64(ctx, nat_w));
             JS_SetPropertyStr(ctx, st, "naturalHeight", JS_NewFloat64(ctx, nat_h));
-            JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, hdr));
+            JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, hdr, cors_same_origin));
         }
     }
     JS_FreeValue(ctx, st);
@@ -224,7 +225,8 @@ static int ii_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     answer = image_decoder_header_step(&s->decoder, bytes, blen, &s->revealed, &hdr);
     if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
     JS_ToInt32(ctx, &gen, JS_StepClosureData(&s->hdr, 1));
-    ii_settle(ctx, JS_StepClosureData(&s->hdr, 0), gen, bytes, blen, answer == IMAGE_HEADER_SIZED ? &hdr : NULL);
+    ii_settle(ctx, JS_StepClosureData(&s->hdr, 0), gen, bytes, blen, answer == IMAGE_HEADER_SIZED ? &hdr : NULL,
+              answer == IMAGE_HEADER_SIZED && fetch_reply_type(ctx, reply) != FETCH_REPLY_OPAQUE);
     return JS_STEP_DONE;
 }
 
@@ -269,7 +271,7 @@ static JSValue ii_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValue
         int32_t gen = 0;
 
         JS_ToInt32(ctx, &gen, func_data[2]);
-        ii_settle(ctx, func_data[0], gen, NULL, 0, NULL);   /* a network error: "fails without a response" */
+        ii_settle(ctx, func_data[0], gen, NULL, 0, NULL, false);   /* a network error: "fails without a response" */
     } else {
         JSValueConst data[2] = { func_data[0], func_data[2] };
         JSValue deliver;
@@ -454,8 +456,13 @@ ImageInputImage image_input_image(JSContext *ctx, lxb_dom_element_t *el, double 
         DCHECK(image >= IMAGE_INPUT_NO_IMAGE && image <= IMAGE_INPUT_UNAVAILABLE,
                "an Image Button's record holds an image state outside ImageInputImage");
         if (image == IMAGE_INPUT_AVAILABLE) {
-            *w = ii_num(ctx, st, "naturalWidth");
-            *h = ii_num(ctx, st, "naturalHeight");
+            JSValue img = JS_GetPropertyStr(ctx, st, "bitmap");
+            bool respect = !css_computed_keyword_is(el, "image-orientation", CSS_KEYWORD_NONE);
+            bool swap = image_orientation_uses_width_as_height(bitmap_image_drawn_orientation(ctx, img, respect));
+
+            *w = ii_num(ctx, st, swap ? "naturalHeight" : "naturalWidth");
+            *h = ii_num(ctx, st, swap ? "naturalWidth" : "naturalHeight");
+            JS_FreeValue(ctx, img);
         }
     }
     JS_FreeValue(ctx, st);
