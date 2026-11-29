@@ -1,98 +1,87 @@
-//! The macOS backend: unbuilt. `available` and `spawn` refuse with RESIDUAL, so nothing runs outside a sandbox;
-//! the rest of the workspace builds and tests here.
+//! The macOS backend. A sandboxed program holds its channel on descriptor 3 (and, for the network role, the
+//! spawner's stderr on 2), /dev/null on the other standard descriptors, and nothing else.
 //!
-//! Named residual. Not covered: every role on macOS. Next diff: a Seatbelt profile per role, following
-//! Chromium's sandbox/mac, applied before the program reads a byte it did not make. Its absence shows as the
-//! macOS sandbox probe refusing.
+//! Named residual. Not covered: the confinement itself, so `available` refuses and no process starts. Next
+//! diff: a Seatbelt profile per role, following Chromium's sandbox/mac, applied in `lockdown` before the
+//! program reads a byte it did not make. Its absence shows as the macOS sandbox probe refusing.
 
 pub(crate) mod platform;
+mod pump;
+mod spawn;
 
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
+
+pub(crate) use pump::Pump;
+pub(crate) use spawn::Process;
 
 use crate::{Exit, Role};
 
-const UNBUILT: &str = "the macOS sandbox backend is unbuilt: build a Seatbelt profile per role, following \
+pub(crate) type Stream = UnixStream;
+
+/// The descriptor a sandboxed program's channel sits at.
+const CHANNEL_FD: RawFd = 3;
+const STDERR_FD: RawFd = 2;
+
+const UNBUILT: &str = "the macOS sandbox's confinement is unbuilt: build a Seatbelt profile per role, following \
                        Chromium's sandbox/mac";
 
 /// Why no sandbox starts here.
-const RESIDUAL: &str = "the macOS sandbox backend (a Seatbelt profile per role, following Chromium's sandbox/mac) \
-                        is unbuilt, so no sandboxed process starts on macOS";
+const RESIDUAL: &str = "the macOS sandbox backend's confinement (a Seatbelt profile per role, following \
+                        Chromium's sandbox/mac) is unbuilt, so no sandboxed process starts on macOS";
 
 pub(crate) fn available() -> Result<(), crate::Refused> {
     Err(crate::Refused(RESIDUAL.to_owned()))
 }
 
-/// No value of it exists.
-pub(crate) struct Stream(std::convert::Infallible);
+/// A connected AF_UNIX stream pair, both ends close-on-exec in this process, each answering EPIPE rather than
+/// raising SIGPIPE when written after its peer closed (SO_NOSIGPIPE, which macOS keeps per socket).
+pub(crate) fn stream_pair() -> (UnixStream, UnixStream) {
+    let (a, b) = UnixStream::pair().unwrap_or_else(|e| panic!("socketpair failed: {e}"));
+    for s in [&a, &b] {
+        let on: libc::c_int = 1;
+        // SAFETY: a live socket and an int option of its size.
+        let r = unsafe {
+            libc::setsockopt(
+                s.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_NOSIGPIPE,
+                (&on as *const libc::c_int).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        assert!(
+            r == 0,
+            "SO_NOSIGPIPE failed: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    (a, b)
+}
 
-impl std::io::Read for &Stream {
-    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-        match self.0 {}
+/// The descriptors `role`'s program holds: its channel, and the spawner's stderr for the network process,
+/// whose records the zone does not relay.
+fn kept(role: Role) -> &'static [RawFd] {
+    match role {
+        Role::Network => &[STDERR_FD, CHANNEL_FD],
+        Role::Engine | Role::Chrome => &[CHANNEL_FD],
     }
 }
 
-impl std::io::Write for &Stream {
-    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-        match self.0 {}
+pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
+    available()?;
+    let chan = spec.channel.0;
+    let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
+    if kept(spec.role).contains(&STDERR_FD) {
+        fds.push((STDERR_FD, STDERR_FD));
     }
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self.0 {}
-    }
-}
-
-pub(crate) fn stream_pair() -> (Stream, Stream) {
-    panic!("{UNBUILT}");
-}
-
-pub(crate) struct Process;
-
-impl Process {
-    pub(crate) fn end(self, _grace: std::time::Duration) -> Exit {
-        panic!("{UNBUILT}");
-    }
-}
-
-/// No value of it exists.
-pub(crate) struct Pump(std::convert::Infallible);
-
-impl Pump {
-    pub(crate) fn new() -> Pump {
-        panic!("{UNBUILT}");
-    }
-    pub(crate) fn add(&mut self, _process: Process, _chan: Stream, _role: Role) -> u64 {
-        match self.0 {}
-    }
-    pub(crate) fn send(&mut self, _id: u64, _frame: Vec<u8>) {
-        match self.0 {}
-    }
-    pub(crate) fn end(&mut self, _id: u64, _grace: std::time::Duration) {
-        match self.0 {}
-    }
-    pub(crate) fn abandon(&mut self, _id: u64) {
-        match self.0 {}
-    }
-    pub(crate) fn next(&mut self, _id: u64) -> crate::pump::PeerEvent {
-        match self.0 {}
-    }
-    pub(crate) fn next_any(&mut self) -> Option<(u64, crate::pump::PeerEvent)> {
-        match self.0 {}
-    }
-    pub(crate) fn poll(&mut self) {
-        match self.0 {}
-    }
-    pub(crate) fn pids(&mut self, _id: u64) -> Vec<u32> {
-        match self.0 {}
-    }
-    pub(crate) fn live(&self, _role: Role) -> usize {
-        match self.0 {}
-    }
-    pub(crate) fn forget(&mut self, _id: u64) {
-        match self.0 {}
-    }
-}
-
-pub(crate) fn spawn(_spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
-    available().map(|()| unreachable!("available refuses on macOS"))
+    Ok(Process::spawn(&spawn::Launch {
+        program: spec.program,
+        args: spec.args,
+        env: spec.env,
+        fds: &fds,
+    }))
 }
 
 pub(crate) fn lockdown(_role: Role, _read: &[&Path]) -> Stream {
@@ -103,10 +92,12 @@ pub(crate) fn seal(_role: Role) {
     panic!("{UNBUILT}");
 }
 
+/// Each sandbox is the program alone, with no init to start.
 pub(crate) fn enter_reaper_if_requested() {}
 
+/// abort(3)'s SIGABRT.
 pub(crate) fn abort_exit() -> Exit {
-    panic!("{UNBUILT}");
+    Exit::Terminated(libc::SIGABRT)
 }
 
 pub(crate) fn policy_kill() -> Exit {

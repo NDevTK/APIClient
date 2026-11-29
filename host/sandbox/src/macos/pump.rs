@@ -1,0 +1,412 @@
+//! The macOS pump: one kqueue(2) over every peer's channel and its program's ended queue (spawn.rs), as
+//! linux/pump.rs is one epoll set over channels and pidfds. Channels are non-blocking; a read takes what has
+//! arrived, a write what the peer's buffer takes, and the rest waits for EVFILT_WRITE. A peer's channel is
+//! drained before its ending is reported, so no byte the program wrote is lost behind its exit. Closing a
+//! descriptor removes its events from the kqueue, so a closed channel needs no deletion.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, Instant};
+
+use super::spawn::{Process, kevent_change, new_kqueue, timespec_until};
+use crate::pump::PeerEvent;
+
+/// The kevent udata of a peer's channel and of its ended queue.
+fn key(id: u64, ended: bool) -> u64 {
+    (id << 1) | u64::from(ended)
+}
+
+struct Entry {
+    role: crate::Role,
+    chan: Option<UnixStream>,
+    process: Option<Process>,
+    /// Frames queued for the channel, the first `out_off` bytes of the front one written.
+    out: VecDeque<Vec<u8>>,
+    out_off: usize,
+    writing: bool,
+    inbox: VecDeque<PeerEvent>,
+    /// When the program's grace to end itself runs out; set once its conversation is over.
+    deadline: Option<Instant>,
+    /// The owner dropped its handle: nothing is delivered, and the entry goes once its sandbox is reaped.
+    abandoned: bool,
+}
+
+pub(crate) struct Pump {
+    kq: OwnedFd,
+    peers: BTreeMap<u64, Entry>,
+    next_id: u64,
+    /// The peer `next_any` served last, so every peer with an event is served in turn.
+    last_served: u64,
+}
+
+/// Registers (EV_ADD) or removes (EV_DELETE) `filter` on `fd` with `udata`.
+fn change(kq: &OwnedFd, fd: RawFd, filter: i16, flags: u16, udata: u64) {
+    let ev = libc::kevent {
+        ident: fd as usize,
+        filter,
+        flags,
+        fflags: 0,
+        data: 0,
+        udata: udata as usize as *mut libc::c_void,
+    };
+    kevent_change(kq.as_raw_fd(), &[ev]).unwrap_or_else(|e| {
+        panic!(
+            "kevent (filter {filter}, flags {flags:#x}) on descriptor {fd} failed: {}",
+            std::io::Error::from_raw_os_error(e)
+        )
+    });
+}
+
+impl Pump {
+    pub(crate) fn new() -> Pump {
+        Pump {
+            kq: new_kqueue(),
+            peers: BTreeMap::new(),
+            next_id: 0,
+            last_served: u64::MAX,
+        }
+    }
+
+    pub(crate) fn add(&mut self, process: Process, chan: UnixStream, role: crate::Role) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        chan.set_nonblocking(true)
+            .unwrap_or_else(|e| panic!("a channel could not be made non-blocking: {e}"));
+        change(
+            &self.kq,
+            chan.as_raw_fd(),
+            libc::EVFILT_READ,
+            libc::EV_ADD,
+            key(id, false),
+        );
+        change(
+            &self.kq,
+            process.ended_fd(),
+            libc::EVFILT_READ,
+            libc::EV_ADD,
+            key(id, true),
+        );
+        self.peers.insert(
+            id,
+            Entry {
+                role,
+                chan: Some(chan),
+                process: Some(process),
+                out: VecDeque::new(),
+                out_off: 0,
+                writing: false,
+                inbox: VecDeque::new(),
+                deadline: None,
+                abandoned: false,
+            },
+        );
+        id
+    }
+
+    fn entry(&mut self, id: u64) -> &mut Entry {
+        self.peers
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("peer {id} is not in this pump"))
+    }
+
+    pub(crate) fn send(&mut self, id: u64, frame: Vec<u8>) {
+        let e = self.entry(id);
+        if e.chan.is_none() {
+            // The conversation is over; the owner learns it from the peer's Closed or Ended.
+            return;
+        }
+        e.out.push_back(frame);
+        self.flush(id);
+    }
+
+    /// The owner's end of the conversation: the channel closes, and the program has `grace` to end itself.
+    pub(crate) fn end(&mut self, id: u64, grace: Duration) {
+        self.close(id, false);
+        let e = self.entry(id);
+        let at = Instant::now() + grace;
+        if e.process.is_some() && e.deadline.is_none_or(|d| at < d) {
+            e.deadline = Some(at);
+        }
+        self.enforce(id);
+    }
+
+    pub(crate) fn abandon(&mut self, id: u64) {
+        self.end(id, Duration::ZERO);
+        let e = self.entry(id);
+        e.abandoned = true;
+        e.inbox.clear();
+        if e.process.is_none() {
+            self.peers.remove(&id);
+        }
+    }
+
+    /// Closes the channel; `seen` when the peer closed it, which is reported and starts its grace.
+    fn close(&mut self, id: u64, seen: bool) {
+        let e = self.entry(id);
+        if e.chan.take().is_none() {
+            return;
+        }
+        e.out.clear();
+        e.out_off = 0;
+        e.writing = false;
+        if seen && !e.abandoned {
+            e.inbox.push_back(PeerEvent::Closed);
+        }
+        if seen && e.process.is_some() {
+            e.deadline.get_or_insert(Instant::now() + crate::END_GRACE);
+        }
+    }
+
+    /// Writes what the channel takes now, and asks for EVFILT_WRITE while anything is left.
+    fn flush(&mut self, id: u64) {
+        let mut broken = false;
+        {
+            let e = self.entry(id);
+            let Some(chan) = &e.chan else { return };
+            let fd = chan.as_raw_fd();
+            while let Some(front) = e.out.front() {
+                let rest = &front[e.out_off..];
+                // SAFETY: a live buffer; the socket is non-blocking, and SO_NOSIGPIPE (stream_pair) answers EPIPE
+                // instead of raising SIGPIPE.
+                let n = unsafe { libc::send(fd, rest.as_ptr().cast(), rest.len(), 0) };
+                if n < 0 {
+                    let err = std::io::Error::last_os_error();
+                    match err.raw_os_error() {
+                        Some(libc::EAGAIN) => break,
+                        Some(libc::EINTR) => continue,
+                        // The peer closed its end; the read side reports it.
+                        _ => {
+                            broken = true;
+                            break;
+                        }
+                    }
+                }
+                e.out_off += n as usize;
+                if e.out_off == front.len() {
+                    e.out.pop_front();
+                    e.out_off = 0;
+                }
+            }
+        }
+        if broken {
+            self.close(id, true);
+            return;
+        }
+        let kq = &self.kq;
+        let e = self.peers.get_mut(&id).expect("the peer was just flushed");
+        let want = !e.out.is_empty();
+        if want != e.writing {
+            let chan = e.chan.as_ref().expect("an open channel was just flushed");
+            let flags = if want { libc::EV_ADD } else { libc::EV_DELETE };
+            change(
+                kq,
+                chan.as_raw_fd(),
+                libc::EVFILT_WRITE,
+                flags,
+                key(id, false),
+            );
+            e.writing = want;
+        }
+    }
+
+    /// Reads everything that has arrived; the end of the stream or a read error closes the channel.
+    fn drain(&mut self, id: u64) {
+        let mut buf = vec![0u8; 1 << 16];
+        let closed = loop {
+            let e = self.entry(id);
+            let Some(chan) = &e.chan else { return };
+            // SAFETY: a live, writable buffer.
+            let n = unsafe {
+                libc::recv(
+                    chan.as_raw_fd(),
+                    buf.as_mut_ptr().cast(),
+                    buf.len(),
+                    libc::MSG_DONTWAIT,
+                )
+            };
+            if n > 0 {
+                if !e.abandoned {
+                    e.inbox
+                        .push_back(PeerEvent::Bytes(buf[..n as usize].to_vec()));
+                }
+                continue;
+            }
+            if n == 0 {
+                break true;
+            }
+            match std::io::Error::last_os_error().raw_os_error() {
+                Some(libc::EAGAIN) => break false,
+                Some(libc::EINTR) => {}
+                _ => break true,
+            }
+        };
+        if closed {
+            self.close(id, true);
+        }
+    }
+
+    /// The program has ended: what it wrote is read, then it is reaped and its ending reported.
+    fn exited(&mut self, id: u64) {
+        self.drain(id);
+        self.close(id, true);
+        let e = self.entry(id);
+        let Some(mut p) = e.process.take() else {
+            return;
+        };
+        let exit = p.reap();
+        // Dropping the reaped process closes its ended queue, which leaves the pump's kqueue with it.
+        drop(p);
+        e.deadline = None;
+        if e.abandoned {
+            self.peers.remove(&id);
+        } else {
+            e.inbox.push_back(PeerEvent::Ended(exit));
+        }
+    }
+
+    /// Kills the sandbox if its grace ran out.
+    fn enforce(&mut self, id: u64) {
+        let e = self.entry(id);
+        if let (Some(d), Some(p)) = (e.deadline, &e.process)
+            && Instant::now() >= d
+        {
+            p.kill();
+            e.deadline = None;
+        }
+    }
+
+    /// One wait on the kqueue, at most until the nearest grace runs out (or not at all with `block` false),
+    /// and the handling of what it reports.
+    fn turn(&mut self, block: bool) {
+        let nearest = self.peers.values().filter_map(|e| e.deadline).min();
+        let ts = match (block, nearest) {
+            (false, _) => Some(libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            }),
+            (true, None) => None,
+            (true, Some(t)) => Some(timespec_until(t)),
+        };
+        let blank = libc::kevent {
+            ident: 0,
+            filter: 0,
+            flags: 0,
+            fflags: 0,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        let mut events = [blank; 64];
+        // SAFETY: a live kqueue, no changes, and a writable array of its length.
+        let n = unsafe {
+            libc::kevent(
+                self.kq.as_raw_fd(),
+                std::ptr::null(),
+                0,
+                events.as_mut_ptr(),
+                events.len() as libc::c_int,
+                ts.as_ref().map_or(std::ptr::null(), |t| t as *const _),
+            )
+        };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            assert!(
+                err.raw_os_error() == Some(libc::EINTR),
+                "kevent failed: {err}"
+            );
+        }
+        for ev in &events[..n.max(0) as usize] {
+            let (flags, filter, udata) = (ev.flags, ev.filter, ev.udata as usize as u64);
+            assert!(
+                flags & libc::EV_ERROR == 0,
+                "the pump's kqueue reported an error event on a wait with no changes"
+            );
+            let (id, ended) = (udata >> 1, udata & 1 == 1);
+            if !self.peers.contains_key(&id) {
+                continue;
+            }
+            if ended {
+                self.exited(id);
+            } else if filter == libc::EVFILT_WRITE {
+                self.flush(id);
+            } else {
+                self.drain(id);
+            }
+        }
+        let ids: Vec<u64> = self.peers.keys().copied().collect();
+        for id in ids {
+            self.enforce(id);
+        }
+    }
+
+    /// The peer's next event, waiting for one while every other peer is served.
+    pub(crate) fn next(&mut self, id: u64) -> PeerEvent {
+        loop {
+            let e = self.entry(id);
+            assert!(!e.abandoned, "an abandoned peer is not read");
+            if let Some(ev) = e.inbox.pop_front() {
+                return ev;
+            }
+            assert!(
+                e.process.is_some(),
+                "peer {id} was read after its Ended, which is its last event"
+            );
+            self.turn(true);
+        }
+    }
+
+    /// The next event of any peer, each peer with an event served in turn; None when the pump holds no peer
+    /// that can have one.
+    pub(crate) fn next_any(&mut self) -> Option<(u64, PeerEvent)> {
+        loop {
+            let after = self.peers.range(self.last_served.wrapping_add(1)..);
+            let before = self.peers.range(..=self.last_served);
+            let ready = after
+                .chain(before)
+                .find(|(_, e)| !e.inbox.is_empty())
+                .map(|(&id, _)| id);
+            if let Some(id) = ready {
+                self.last_served = id;
+                let ev = self.entry(id).inbox.pop_front().expect("found non-empty");
+                return Some((id, ev));
+            }
+            if !self
+                .peers
+                .values()
+                .any(|e| !e.abandoned && e.process.is_some())
+            {
+                return None;
+            }
+            self.turn(true);
+        }
+    }
+
+    /// The OS ids of the peer's processes, empty once it is reaped.
+    pub(crate) fn pids(&mut self, id: u64) -> Vec<u32> {
+        self.entry(id)
+            .process
+            .as_ref()
+            .map_or_else(Vec::new, Process::pids)
+    }
+
+    pub(crate) fn live(&self, role: crate::Role) -> usize {
+        self.peers
+            .values()
+            .filter(|e| e.role == role && e.process.is_some())
+            .count()
+    }
+
+    /// Serves every peer once without waiting.
+    pub(crate) fn poll(&mut self) {
+        self.turn(false);
+    }
+
+    pub(crate) fn forget(&mut self, id: u64) {
+        let e = self.entry(id);
+        assert!(
+            e.process.is_none(),
+            "peer {id} is forgotten only after its Ended"
+        );
+        self.peers.remove(&id);
+    }
+}

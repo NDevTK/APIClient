@@ -114,10 +114,11 @@ pub struct Spec<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
     Code(i32),
-    /// The OS ended the program: a signal's number on Linux.
+    /// The OS ended the program: a signal's number on Linux and macOS.
     Terminated(i32),
     /// The sandbox was ended from outside: its spawner killed it (`Sandboxed::end` or the pump, once a grace
-    /// ran out or at once), or another party did.
+    /// ran out or at once), or another party did where an init stands between them (Linux); on macOS another
+    /// party's kill is the signal it sent.
     Killed,
     /// A sandbox step failed before the program ran; the backend reported which on the spawner's stderr.
     NotStarted,
@@ -144,8 +145,8 @@ pub fn process_record(role: Role, pids: &[u32]) -> String {
     )
 }
 
-/// How a sandboxed program that aborts ends: abort(3)'s SIGABRT on Linux, the __fastfail that Rust's abort
-/// raises on Windows (STATUS_STACK_BUFFER_OVERRUN).
+/// How a sandboxed program that aborts ends: abort(3)'s SIGABRT on Linux and macOS, the __fastfail that Rust's
+/// abort raises on Windows (STATUS_STACK_BUFFER_OVERRUN).
 pub fn abort_exit() -> Exit {
     backend::abort_exit()
 }
