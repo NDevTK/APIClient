@@ -140,14 +140,15 @@ static JSValue pend_own(JSValueConst obj, JSAtom a)
    aborting in production. Every walk in this file is `for (i = 0; i < pend_len(reg); i++)`, so an empty answer
    makes every entry the register holds invisible: `pending_ready` reports nothing to deliver and the flow
    parked on that request is never resumed, while `pending_count_kind` reports no debt of any kind. Worse, the
-   count is also where the next entry LANDS — `JS_SetPropertyUint32(reg, pend_len(reg), e)` — so a register
+   count is also where the next entry LANDS — `pend_list_put(reg, pend_len(reg), e)` — so a register
    reading 0 overwrites index 0 on every append, dropping one outstanding request per new one. §check.h names a
    dropped flow corrupting the frontier as the archetype of an always-fatal invariant, and this drops them
    silently and forever: the frontier is never reset, so the parked flows a release session loses this way are
    lost across every session that resumes from it.
-   IT IS THIS FILE'S OWN INVARIANT AND NOTHING OUTSIDE CAN BREAK IT. The register is the plain Array allocated
-   here, null-prototype so a page cannot answer for it, and `length` is present from its first instant — so a
-   violation is a register something outside this file created, not input. */
+   IT IS THIS FILE'S OWN INVARIANT AND NOTHING OUTSIDE CAN BREAK IT. The register is the Array allocated
+   here, whose elements are defined (pend_list_put) so no setter a page puts on %Array.prototype% answers for
+   it, and `length` is present from its first instant — so a violation is a register something outside this
+   file created, not input. */
 static int pend_len(JSValueConst arr)
 {
     JSValue v;
@@ -937,6 +938,14 @@ int pending_driven_compose(int kind, int path_driven)
     return path_driven;
 }
 
+/* Element `i` of an Array this file owns (a register, a header triple, an answer tuple, a copy), written by
+   [[DefineOwnProperty]] (ECMA-262 §7.3.6 CreateDataPropertyOrThrow): each is an Array of the page's realm, and a
+   [[Set]] at or past its end consults %Array.prototype%, where a page may put a setter. Takes `v`. */
+static void pend_list_put(JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(pend_ctx(), list, i, v, JS_PROP_C_W_E) >= 0, "pending: OOM writing a list");
+}
+
 JSValue pending_push(JSValue *reg, int kind, int path_forced, int path_pinned, int path_driven,
                      int parser_inserted, uint64_t work_seq)
 {
@@ -986,7 +995,7 @@ JSValue pending_push(JSValue *reg, int kind, int path_forced, int path_pinned, i
            "a pending record was born carrying a number of fields PENDING_FIELDS does not name — every field is "
            "an obligation at the push, at the clone and at the census, and a record short of one hands the arm "
            "that reads it `undefined`, which is a real value belonging to the request");
-    JS_SetPropertyUint32(pend_ctx(), *reg, (uint32_t)pend_len(*reg), JS_DupValue(pend_ctx(), e));
+    pend_list_put(*reg, (uint32_t)pend_len(*reg), JS_DupValue(pend_ctx(), e));
     /* …AND THE REGISTER LEARNS THAT ITS FLOW IS NOW BLOCKED, at the ONE site an entry of that kind is born.
        A record is pushed unanswered by construction (PENDING_FIELDS' default column gives `haveValue` JS_FALSE),
        so the push is unconditionally a debt and needs to read nothing back off the record it just built. */
@@ -1322,10 +1331,10 @@ void pending_list_add_header(JSValueConst list, const char *name, const char *va
     JSValue pair = JS_NewArray(pend_ctx());
     CHECK(!JS_IsException(pair), "engine: OOM allocating a pending request's header");
     cow_engine_write_begin();
-    JS_SetPropertyUint32(pend_ctx(), pair, 0, JS_NewString(pend_ctx(), name));
-    JS_SetPropertyUint32(pend_ctx(), pair, 1, JS_NewString(pend_ctx(), value));
-    JS_SetPropertyUint32(pend_ctx(), pair, 2, JS_NewString(pend_ctx(), cls));
-    JS_SetPropertyUint32(pend_ctx(), list, (uint32_t)pend_len(list), pair);
+    pend_list_put(pair, 0, JS_NewString(pend_ctx(), name));
+    pend_list_put(pair, 1, JS_NewString(pend_ctx(), value));
+    pend_list_put(pair, 2, JS_NewString(pend_ctx(), cls));
+    pend_list_put(list, (uint32_t)pend_len(list), pair);
     cow_engine_write_end();
 }
 
@@ -1363,12 +1372,12 @@ void pending_extra_add(JSValueConst e, int completion, JSValue value, const char
     CHECK(!JS_IsException(pair), "engine: OOM recording a peer timeline's answer");
     /* THE TYPE AND THE VALUE ARE ONE WRITE, the same rule PEND_COMPLETION keeps beside PEND_VALUE: a peer
        answers by RUNNING A PROGRAM and a program that threw completed just as truly as one that returned. */
-    JS_SetPropertyUint32(pend_ctx(), pair, 0, JS_NewInt32(pend_ctx(), completion));
-    JS_SetPropertyUint32(pend_ctx(), pair, 1, value);
+    pend_list_put(pair, 0, JS_NewInt32(pend_ctx(), completion));
+    pend_list_put(pair, 1, value);
     /* …AND SO IS THE TIMELINE, for the same reason and in the same bracket. */
-    JS_SetPropertyUint32(pend_ctx(), pair, 2, JS_NewString(pend_ctx(), world));
-    JS_SetPropertyUint32(pend_ctx(), pair, 3, JS_NewString(pend_ctx(), marks));
-    JS_SetPropertyUint32(pend_ctx(), list, (uint32_t)pend_len(list), pair);
+    pend_list_put(pair, 2, JS_NewString(pend_ctx(), world));
+    pend_list_put(pair, 3, JS_NewString(pend_ctx(), marks));
+    pend_list_put(list, (uint32_t)pend_len(list), pair);
     cow_engine_write_end();
     JS_FreeValue(pend_ctx(), list);
 }
@@ -1522,7 +1531,7 @@ void pending_remove(JSValue *reg, int i)
     JS_FreeValue(pend_ctx(), gone);
     cow_engine_write_begin();
     if (i != n - 1)
-        JS_SetPropertyUint32(pend_ctx(), *reg, (uint32_t)i,
+        pend_list_put(*reg, (uint32_t)i,
                              JS_GetPropertyUint32(pend_ctx(), *reg, (uint32_t)(n - 1)));
     JS_SetProperty(pend_ctx(), *reg, g_len_atom, JS_NewInt32(pend_ctx(), n - 1));
     cow_engine_write_end();
@@ -1613,8 +1622,8 @@ static JSValue pend_list_fork(JSValueConst src)
                       "elements in the bracket that appends the tuple, so a zero-width one is a container "
                       "something outside this file has written to");
         for (j = 0; j < w; j++)
-            JS_SetPropertyUint32(pend_ctx(), cp, (uint32_t)j, JS_GetPropertyUint32(pend_ctx(), tuple, (uint32_t)j));
-        JS_SetPropertyUint32(pend_ctx(), out, (uint32_t)i, cp);
+            pend_list_put(cp, (uint32_t)j, JS_GetPropertyUint32(pend_ctx(), tuple, (uint32_t)j));
+        pend_list_put(out, (uint32_t)i, cp);
         JS_FreeValue(pend_ctx(), tuple);
     }
     cow_engine_write_end();
@@ -1701,7 +1710,7 @@ JSValue pending_fork(JSValueConst reg)
            (pending_index.h), so the fork adds no request to the host's list and takes none away — it adds a
            naming, and the record leaves the set only when the last of them is given back. */
         pending_index_ref(e);
-        JS_SetPropertyUint32(pend_ctx(), out, (uint32_t)i, e);
+        pend_list_put(out, (uint32_t)i, e);
     }
     cow_engine_write_end();
     return out;
@@ -1726,7 +1735,7 @@ JSValue pending_stand_ins(JSValueConst reg)
         if (!JS_IsObject(out)) out = pend_register_new();
         cow_engine_write_begin();
         for (size_t s = 0; s < sizeof strip / sizeof strip[0]; s++) pend_put(c, strip[s], JS_UNDEFINED);
-        JS_SetPropertyUint32(pend_ctx(), out, (uint32_t)k++, JS_DupValue(pend_ctx(), c));
+        pend_list_put(out, (uint32_t)k++, JS_DupValue(pend_ctx(), c));
         cow_engine_write_end();
         pending_index_track(c);
         pend_index_sync(c, PEND_URL);
@@ -1908,7 +1917,7 @@ JSValue pending_unshare(JSValueConst reg, int i)
     pending_index_unref(src);
     JS_FreeValue(pend_ctx(), src);
     cow_engine_write_begin();
-    JS_SetPropertyUint32(pend_ctx(), reg, (uint32_t)i, JS_DupValue(pend_ctx(), dst));
+    pend_list_put(reg, (uint32_t)i, JS_DupValue(pend_ctx(), dst));
     cow_engine_write_end();
     return dst;
 }
