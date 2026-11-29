@@ -62,6 +62,14 @@ static uint32_t list_len(JSContext *ctx, JSValueConst list)
     return n;
 }
 
+/* Element `i` of the document's list of CSS style sheets, an Array of the page's realm this file owns, written by
+   [[DefineOwnProperty]] (ECMA-262 §7.3.6 CreateDataPropertyOrThrow): a [[Set]] at or past its end consults
+   %Array.prototype%, where a page may put a setter. Takes `v`. */
+static void sheet_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "CSSOM: OOM writing the style sheet list");
+}
+
 /* INFRA's "insert at" — opens the gap, which is what "at the appropriate location" needs and what an append
    cannot do: a `<style>` prepended to the head belongs at index 0 however late the page wrote it. */
 static void list_insert_at(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)   /* CONSUMES v */
@@ -70,8 +78,8 @@ static void list_insert_at(JSContext *ctx, JSValueConst list, uint32_t i, JSValu
 
     DCHECK(i <= n, "§6.2 inserted a CSS style sheet at an index past the end of the list");
     for (k = n; k > i; k--)
-        JS_SetPropertyUint32(ctx, (JSValue)list, k, JS_GetPropertyUint32(ctx, list, k - 1));
-    JS_SetPropertyUint32(ctx, (JSValue)list, i, v);
+        sheet_list_put(ctx, list, k, JS_GetPropertyUint32(ctx, list, k - 1));
+    sheet_list_put(ctx, list, i, v);
 }
 
 /* INFRA's "remove", which CLOSES the gap — the list is dense and its indices ARE §6.2.2's supported property
@@ -82,7 +90,7 @@ static void list_remove_at(JSContext *ctx, JSValueConst list, uint32_t i)
 
     DCHECK(i < n, "§6.2 removed a CSS style sheet at an index the list does not have");
     for (k = i + 1; k < n; k++)
-        JS_SetPropertyUint32(ctx, (JSValue)list, k - 1, JS_GetPropertyUint32(ctx, list, k));
+        sheet_list_put(ctx, list, k - 1, JS_GetPropertyUint32(ctx, list, k));
     JS_SetPropertyStr(ctx, (JSValue)list, "length", JS_NewUint32(ctx, n - 1));
 }
 
