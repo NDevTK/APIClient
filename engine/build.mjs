@@ -34,6 +34,7 @@ import { libjpegTurbo } from "./libjpeg_turbo.mjs";
 import { libpng } from "./libpng.mjs";
 import { importDifferences, wasmImports } from "./abi_imports.mjs";
 import { libwebp } from "./libwebp.mjs";
+import { skcms } from "./skcms.mjs";
 import { wuffs } from "./wuffs.mjs";
 import { harfbuzz } from "./harfbuzz.mjs";
 import { writeReachTable } from "./reach_table.mjs";
@@ -6787,12 +6788,24 @@ function jpegTree(target) {
   return tree;
 }
 /* The pinned libpng, over Chromium's zlib, the image decoder links for PNG (engine/libpng.mjs), read through
-   `.work/libpng-<target>`. */
+   `.work/libpng-<target>`, and that zlib's headers through `.work/zlib-<target>`. */
 const pngHome = (name) => join(WORK, "libpng-" + name);
+const zlibHome = (name) => join(WORK, "zlib-" + name);
 function pngTree(target) {
   const tree = libpng(OBJ_STORE, target);
   rmSync(pngHome(target.name), { force: true });
   symlinkSync(dirname(tree.include), pngHome(target.name));
+  rmSync(zlibHome(target.name), { force: true });
+  symlinkSync(dirname(tree.zlibInclude), zlibHome(target.name));
+  return tree;
+}
+/* The pinned skcms the image decoder converts an embedded colour profile with (engine/skcms.mjs), read through
+   `.work/skcms-<target>`. */
+const skcmsHome = (name) => join(WORK, "skcms-" + name);
+function skcmsTree(target) {
+  const tree = skcms(OBJ_STORE, target);
+  rmSync(skcmsHome(target.name), { force: true });
+  symlinkSync(dirname(tree.include), skcmsHome(target.name));
   return tree;
 }
 const OBJDIR = OBJ_STORE.dir;
@@ -7737,6 +7750,7 @@ async function nativeProgram(kind, dev, instrument) {
   const harfbuzzNative = await harfbuzzTree(ICU_NATIVE, icuNative);
   const jpegNative = jpegTree(ICU_NATIVE);
   const pngNative = pngTree(ICU_NATIVE);
+  const skcmsNative = skcmsTree(ICU_NATIVE);
   const NATIVE_DIALECT = [
     ...quiet,
     "-D_GNU_SOURCE", "-DENABLE_DUMPS", '-DCONFIG_VERSION="native"',
@@ -7756,6 +7770,8 @@ async function nativeProgram(kind, dev, instrument) {
     "-isystem", join(harfbuzzHome(ICU_NATIVE.name), "include"),
     "-isystem", join(jpegHome(ICU_NATIVE.name), "include"),
     "-isystem", join(pngHome(ICU_NATIVE.name), "include"),
+    "-isystem", join(zlibHome(ICU_NATIVE.name), "include"),
+    "-isystem", join(skcmsHome(ICU_NATIVE.name), "include"),
   ];
   /* THE WORD THIS PROGRAM'S STAMP WILL NAME, READ OFF THE FLAG LIST THAT IS ABOUT TO COMPILE IT AND NOT OFF
      `dev`. The difference is not pedantry: `dev` decides the `-DAPICLIENT_DEV=` token in the array above, so
@@ -7933,7 +7949,7 @@ async function nativeProgram(kind, dev, instrument) {
        whose only possible contribution is to disagree. */
     ...sources.map((src) => mustObj(compile.objs, src)),
     LEXBOR_NATIVE, ...san.libs, "-o", bin,
-    ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative, jpegNative, pngNative),
+    ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative, jpegNative, pngNative, skcmsNative),
   ], { stdio: "inherit" });
   /* A STAGE RATHER THAN A `process.exit`, WHICH IS THE ONE THING THAT CHANGED IN MOVING THIS BODY HERE.
      An exit is a door in front of every stage behind it - this file's own recorded lesson, and the reason
@@ -8117,6 +8133,7 @@ const WEBP_WASM = webpTree(ICU_WASM_TARGET);
 const HARFBUZZ_WASM = await harfbuzzTree(ICU_WASM_TARGET, ICU_WASM);
 const JPEG_WASM = jpegTree(ICU_WASM_TARGET);
 const PNG_WASM = pngTree(ICU_WASM_TARGET);
+const SKCMS_WASM = skcmsTree(ICU_WASM_TARGET);
 
 /* THE EXPORTS THE BRIDGE ccalls — and the previous sentence here ("emscripten drops anything not named") is
    DELETED, because it is not the mechanism and stating a wrong one is how a check gets skipped as redundant.
@@ -8251,6 +8268,8 @@ const CFLAGS = [
   "-isystem", join(harfbuzzHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(jpegHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(pngHome(ICU_WASM_TARGET.name), "include"),
+  "-isystem", join(zlibHome(ICU_WASM_TARGET.name), "include"),
+  "-isystem", join(skcmsHome(ICU_WASM_TARGET.name), "include"),
   "-D_GNU_SOURCE", "-DENABLE_DUMPS",
   /* `__FILE__` IS REPO-RELATIVE, AND THAT IS A CORRECTNESS FLAG AND NOT A TIDINESS ONE. Every source reaches
      the compiler by absolute path, so without this the string that bakes into an object — the one a DCHECK
@@ -8315,10 +8334,11 @@ const LDFLAGS_COMMON = [
   LEXBOR_LIB,                 // link the cached Lexbor DOM archive
   ...HARFBUZZ_WASM.libs,      // the pinned HarfBuzz, which the text shaper answers from, before the ICU it reads,
   ...ICU_WASM.libs,           // and the pinned ICU4C with its data, which the Intl host answers from,
-  ...WUFFS_WASM.libs,         // the pinned Wuffs, libwebp, libjpeg-turbo and libpng with its zlib, which the
-  ...WEBP_WASM.libs,          // image decoder answers from,
+  ...WUFFS_WASM.libs,         // the pinned Wuffs, libwebp, libjpeg-turbo, libpng with its zlib and skcms,
+  ...WEBP_WASM.libs,          // which the image decoder answers from,
   ...JPEG_WASM.libs,
   ...PNG_WASM.libs,
+  ...SKCMS_WASM.libs,
   "-lc++", "-lc++abi",        // with the C++ runtime it is compiled against (emcc links it only as em++)
   // Opt-in `assert` build: emscripten ASSERTIONS=2 turns a bare terse `Aborted()` into an INFORMATIVE crash
   // (the failing C assert + file:line — e.g. a refcount/gc_obj_list leak), the offensive-programming ideal of a

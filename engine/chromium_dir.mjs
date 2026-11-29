@@ -1,8 +1,9 @@
-/* A directory of Chromium's own tree (an in-tree third_party library such as libpng or zlib, which Chromium's
- * DEPS does not clone from a repository of its own) at engine/followed_chromium.json's tag, pinned by its git tree
- * id. The id is checked twice: gitiles' listing of the parent directory at the tag must name it, and the files
- * the `+archive` tarball holds must hash back to it (git's tree object format over their blobs, modes and
- * names), so the bytes compiled are the directory the followed Chromium builds. */
+/* A directory of a gitiles repository at a revision, pinned by its git tree id: an in-tree third_party library
+ * of the followed Chromium (libpng, zlib), which Chromium's DEPS does not clone from a repository of its own, or a
+ * directory of a repository the DEPS pins (Skia's modules/skcms). The id is checked twice: gitiles' listing of the
+ * parent directory at the revision must name it, and the files the `+archive` tarball holds must hash back to it
+ * (git's tree object format over their blobs, modes and names), so the bytes compiled are the directory the
+ * followed Chromium builds. */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -12,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
 const ENGINE = dirname(fileURLToPath(import.meta.url));
-const GITILES = "https://chromium.googlesource.com/chromium/src/+";
+const CHROMIUM = "https://chromium.googlesource.com/chromium/src/+";
 
 export const followedChromium = () =>
   JSON.parse(readFileSync(join(ENGINE, "followed_chromium.json"), "utf8")).fullVersion;
@@ -25,15 +26,16 @@ function curl(url, what) {
   return r.stdout;
 }
 
-/* The git tree id gitiles' JSON listing of `path`'s parent at `tag` gives for `path`. */
-function listedTree(tag, path) {
+/* The git tree id gitiles' JSON listing of `path`'s parent at revision `rev` of repository `repo` (its `+` URL)
+   gives for `path`. */
+function listedTree(repo, rev, path) {
   const parent = dirname(path), name = path.slice(parent.length + 1);
-  const text = curl(GITILES + "/refs/tags/" + tag + "/" + parent + "/?format=JSON", "the listing of " + parent);
+  const text = curl(repo + "/" + rev + "/" + parent + "/?format=JSON", "the listing of " + parent);
   /* Gitiles prefixes its JSON with `)]}'` and a newline against cross-site script inclusion. */
   const json = JSON.parse(text.toString("utf8").replace(/^\)\]\}'\n/, ""));
   const entry = json.entries.find((e) => e.name === name);
   if (!entry || entry.type !== "tree")
-    throw new Error("[chromium_dir] Chromium " + tag + "'s " + parent + " lists no directory " + name);
+    throw new Error("[chromium_dir] " + repo + " at " + rev + "'s " + parent + " lists no directory " + name);
   return entry.id;
 }
 
@@ -94,13 +96,13 @@ function treeOf(files) {
   return hash(root).toString("hex");
 }
 
-/* Chromium's `path` at the followed tag into `dest` (replaced), refused unless the tag's listing names `tree`
-   and the archive's files hash to it. Symbolic links are written as links. */
-export function chromiumDir(path, tree, dest) {
-  const tag = followedChromium(), listed = listedTree(tag, path);
+/* `path` of repository `repo` (its gitiles `+` URL) at revision `rev` into `dest` (replaced), refused unless the
+   revision's listing names `tree` and the archive's files hash to it. Symbolic links are written as links. */
+export function gitilesDir(repo, rev, path, tree, dest) {
+  const listed = listedTree(repo, rev, path);
   if (listed !== tree)
-    throw new Error("[chromium_dir] Chromium " + tag + "'s " + path + " is tree " + listed + "; the pin is " + tree);
-  const files = untar(gunzipSync(curl(GITILES + "archive/refs/tags/" + tag + "/" + path + ".tar.gz", path)));
+    throw new Error("[chromium_dir] " + repo + " at " + rev + "'s " + path + " is tree " + listed + "; the pin is " + tree);
+  const files = untar(gunzipSync(curl(repo + "archive/" + rev + "/" + path + ".tar.gz", path)));
   const got = treeOf(files);
   if (got !== tree) throw new Error("[chromium_dir] the archive of " + path + " hashes to tree " + got + ", not " + tree);
   rmSync(dest, { recursive: true, force: true });
@@ -110,5 +112,11 @@ export function chromiumDir(path, tree, dest) {
     if (f.mode === "120000") symlinkSync(f.data.toString("utf8"), to);
     else writeFileSync(to, f.data, { mode: f.mode === "100755" ? 0o755 : 0o644 });
   }
-  return { tag, files: files.length };
+  return { files: files.length };
+}
+
+/* Chromium's `path` at the followed tag into `dest`, as gitilesDir fetches it. */
+export function chromiumDir(path, tree, dest) {
+  const tag = followedChromium();
+  return { tag, ...gitilesDir(CHROMIUM, "refs/tags/" + tag, path, tree, dest) };
 }

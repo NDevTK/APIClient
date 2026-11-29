@@ -63,10 +63,12 @@ function treeId(target, z) {
 }
 
 /* The stored tree for `target` (engine/icu.mjs's target shape): its include directory (png.h and its two
-   configuration headers) and its archives, libpng's then zlib's. Built first on a miss. */
+   configuration headers), zlib's include directory, which the PNG reader inflates an iCCP chunk through, and the
+   archives, libpng's then zlib's. Built first on a miss. */
 export function libpng(store, target) {
   const z = zlib(store, target), id = treeId(target, z), name = "libpng-" + id;
-  const answer = (home) => ({ include: join(home, "include"), libs: [join(home, "lib", "libpng.a"), ...z.libs],
+  const answer = (home) => ({ include: join(home, "include"), zlibInclude: z.include,
+                              libs: [join(home, "lib", "libpng.a"), ...z.libs],
                               version: JSON.parse(readFileSync(join(home, "version.json"), "utf8")) });
   const hit = store.pinTree(name);
   if (hit) { console.log("[libpng] " + target.name + " " + id + " (stored) -> " + hit); return answer(hit); }

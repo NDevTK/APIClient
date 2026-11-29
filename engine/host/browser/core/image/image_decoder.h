@@ -6,17 +6,17 @@
  * goes through libpng (core/image/png_image_decoder.h, engine/libpng.mjs); Wuffs also decodes BMP, which
  * Chromium decodes with Blink's C++ BMPImageReader. Every library suspends on a short read, so a step reveals one
  * rest unit more of the bytes (REST_UNIT_IMAGE_DECODE_BYTES) and resumes, charged as thread_work.h's image decode
- * by the bytes revealed. MIME Sniffing §6.1 "Matching an image type pattern" over the bytes picks the decoder, as
- * Blink sniffs, and everything server bytes can be is an answer below, never an assert. */
+ * by the bytes revealed. A frame whose image embeds a colour profile is then converted to sRGB
+ * (core/image/color_profile.h), a rest unit of its bytes per step, charged the same way. MIME Sniffing §6.1
+ * "Matching an image type pattern" over the bytes picks the decoder, as Blink sniffs, and everything server bytes
+ * can be is an answer below, never an assert. */
 /* Named residual. Not covered: ICO and CUR (Blink's ICOImageDecoder), AVIF (crabbyavif, Rust in Chromium), BMP
  * through Blink's reader, GIF through the Wuffs release Chromium compiles (wuffs-v0.3.c; engine/wuffs.mjs
- * compiles v0.4 for BMP), colour management (gAMA, cHRM, sRGB, iCCP, a JPEG's APP2 ICC profile) and EXIF
- * orientation (Blink's ApplyExifMetadata over a JPEG's APP1): a sample reaches the bitmap as the file states it,
- * unrotated. Next diff builds: skcms's transform to sRGB, the EXIF reader with ImageOrientation, ports of Blink's
- * ICO and BMP readers, and v0.3 once BMP leaves Wuffs. Absence shows as: an ICO or AVIF `img` firing `error`
- * where Chrome fires `load`, a profiled image's pixels differing from Chrome's in every channel but alpha, an
- * oriented JPEG whose natural width and height are Chrome's swapped, and a GIF whose pixels differ where the two
- * Wuffs releases do. */
+ * compiles v0.4 for BMP) and EXIF orientation (Blink's ApplyExifMetadata over a JPEG's APP1): a frame reaches
+ * the bitmap unrotated. Next diff builds: the EXIF reader with ImageOrientation, ports of Blink's ICO and BMP
+ * readers, and v0.3 once BMP leaves Wuffs. Absence shows as: an ICO or AVIF `img` firing `error` where Chrome
+ * fires `load`, an oriented JPEG whose natural width and height are Chrome's swapped, and a GIF whose pixels
+ * differ where the two Wuffs releases do. */
 #ifndef ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 #define ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 
@@ -56,7 +56,8 @@ uint8_t *image_decoder_take_rgba(ImageDecoder *d, size_t *n);
 /* The decoder's own message for a CORRUPT answer ("#png: bad checksum"), or this file's for a size Chromium's
    decoder fails, valid until the decoder is freed; NULL for any other answer. */
 const char *image_decoder_refusal(const ImageDecoder *d);
-/* How many of the bytes the decode has revealed to the decoder: its coordinate, a rest unit more per step. */
+/* The decode's coordinate, a rest unit more per step: the bytes revealed to the decoder, plus the frame's bytes
+   converted to sRGB once the reader has ended. */
 size_t image_decoder_revealed(const ImageDecoder *d);
 void image_decoder_free(ImageDecoder *d);
 

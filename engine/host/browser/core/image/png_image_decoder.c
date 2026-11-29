@@ -7,8 +7,10 @@
 #include <string.h>
 
 #include <png.h>   /* the pinned store tree, engine/libpng.mjs */
+#include <zlib.h>  /* its zlib, which an iCCP chunk's profile is inflated and a chunk's CRC checked with */
 
 #include "check.h"
+#include "core/image/color_profile.h"
 
 struct PngImageReader {
     png_structp png;            /* the progressive pointer is this reader */
@@ -26,6 +28,14 @@ struct PngImageReader {
     uint8_t *rgba;              /* owned until taken, w*h*4; libpng's rows are written straight into it */
     size_t rgba_len;
     bool frame_begun;
+    /* The colour chunks pr_colour_chunks kept. */
+    bool have_gama, have_chrm, srgb, have_cicp;
+    uint32_t gama;
+    uint32_t chrm[8];
+    uint8_t cicp[4];
+    uint8_t *iccp;              /* owned, the inflated profile, `iccp_len` bytes */
+    size_t iccp_len;
+    ColorProfile *profile;      /* owned until taken, read at the first IDAT */
     char message[256];
 };
 
@@ -53,6 +63,123 @@ static void pr_warning(png_structp png, png_const_charp msg)
     (void)msg;
 }
 
+static uint32_t pr_be32(const png_byte *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+/* The png crate's default DecodeOptions limit, which an inflated iCCP profile is bounded by. */
+#define PR_ICCP_LIMIT ((size_t)64 << 20)
+
+/* An iCCP chunk's profile as the png crate's parse_iccp_raw reads it: a keyword of 1 to 79 bytes and its NUL,
+   compression method 0, then a zlib stream inflated whole within PR_ICCP_LIMIT. Anything else leaves none. */
+static void pr_iccp(PngImageReader *r, const uint8_t *d, size_t n)
+{
+    size_t k = 0, cap = 0;
+    z_stream z;
+    int zr = Z_BUF_ERROR;
+
+    while (k < n && k < 80 && d[k] != 0) k++;
+    if (k == 0 || k == 80 || k + 1 >= n || d[k + 1] != 0) return;
+    k += 2;
+    memset(&z, 0, sizeof z);
+    if (inflateInit(&z) != Z_OK) return;
+    /* zlib reads but never writes its input. */
+    z.next_in = (Bytef *)(uintptr_t)(d + k);
+    z.avail_in = (uInt)(n - k);
+    do {
+        uint8_t *grown;
+
+        if (r->iccp_len == cap) {
+            if (cap == PR_ICCP_LIMIT) break;
+            cap = cap ? (cap * 2 > PR_ICCP_LIMIT ? PR_ICCP_LIMIT : cap * 2) : 4096;
+            grown = realloc(r->iccp, cap);
+            if (grown == NULL) break;
+            r->iccp = grown;
+        }
+        z.next_out = r->iccp + r->iccp_len;
+        z.avail_out = (uInt)(cap - r->iccp_len);
+        zr = inflate(&z, Z_NO_FLUSH);
+        r->iccp_len = cap - z.avail_out;
+    } while (zr == Z_OK);
+    inflateEnd(&z);
+    if (zr != Z_STREAM_END) {
+        free(r->iccp);
+        r->iccp = NULL;
+        r->iccp_len = 0;
+    }
+}
+
+/* The colour chunks before the first IDAT, read from the bytes libpng was handed, as the png crate keeps them
+   (decoder/stream.rs): an ancillary chunk whose CRC fails is skipped, and a chunk of the wrong length, a repeat
+   of one already kept, a gAMA of 0, an sRGB intent past 3, and a cICP after PLTE, with a matrix other than 0 or
+   a full-range flag past 1, are dropped; the first iCCP is the only one read even when it yields no profile.
+   libpng has read every chunk before this IDAT, so each lies whole within the bytes fed. */
+static void pr_colour_chunks(PngImageReader *r)
+{
+    bool plte = false, iccp_seen = false;
+
+    for (size_t at = 8; at + 12 <= r->fed;) {
+        uint32_t len = pr_be32(r->in + at);
+        const uint8_t *type = r->in + at + 4, *d = type + 4;
+
+        if (len > r->fed - at - 12 || memcmp(type, "IDAT", 4) == 0) break;
+        at += 12 + (size_t)len;
+        if (memcmp(type, "PLTE", 4) == 0) plte = true;
+        if (!(type[0] & 0x20)) continue;
+        if (pr_be32(d + len) != (uint32_t)crc32(crc32(0, type, 4), d, len)) continue;
+        if (memcmp(type, "gAMA", 4) == 0) {
+            if (len == 4 && !r->have_gama && pr_be32(d) != 0) {
+                r->gama = pr_be32(d);
+                r->have_gama = true;
+            }
+        } else if (memcmp(type, "cHRM", 4) == 0) {
+            if (len == 32 && !r->have_chrm) {
+                for (int i = 0; i < 8; i++) r->chrm[i] = pr_be32(d + 4 * i);
+                r->have_chrm = true;
+            }
+        } else if (memcmp(type, "sRGB", 4) == 0) {
+            if (len == 1 && d[0] <= 3) r->srgb = true;
+        } else if (memcmp(type, "cICP", 4) == 0) {
+            if (len == 4 && !r->have_cicp && !plte && d[2] == 0 && d[3] <= 1) {
+                memcpy(r->cicp, d, 4);
+                r->have_cicp = true;
+            }
+        } else if (memcmp(type, "iCCP", 4) == 0 && !iccp_seen) {
+            iccp_seen = true;
+            pr_iccp(r, d, len);
+        }
+    }
+}
+
+/* Skia's SkPngRustCodec CreateColorProfile over the kept chunks: cICP, then the iCCP profile, then none for sRGB,
+   then gAMA with cHRM (none for a gAMA within 5% of 1/2.2 with no cHRM), and isCompatibleColorProfileAndType's
+   refusal of a CMYK profile, and of a grey one on a colour image. */
+static ColorProfile *pr_profile(PngImageReader *r, int color_type)
+{
+    ColorProfile *p = NULL;
+    bool grey = color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA;
+
+    if (r->have_cicp) p = color_profile_from_cicp(r->cicp[0], r->cicp[1], r->cicp[2], r->cicp[3] == 1);
+    if (p == NULL && r->iccp != NULL) p = color_profile_from_icc(r->iccp, r->iccp_len);
+    if (p == NULL && !r->srgb && r->have_gama) {
+        /* png_u32_into_f32 in Skia's rust/png/FFI.rs. */
+        float gamma = 0.00001f * (float)r->gama, chrm[8], neutral = gamma * 2.2f;
+
+        for (int i = 0; i < 8; i++) chrm[i] = 0.00001f * (float)r->chrm[i];
+        if (r->have_chrm || !(0.95f < neutral && neutral < 1.05f))
+            p = color_profile_from_gamma(gamma, r->have_chrm ? chrm : NULL);
+    }
+    if (p == NULL) return NULL;
+    switch (color_profile_data_space(p)) {
+    case COLOR_PROFILE_CMYK: break;
+    case COLOR_PROFILE_GRAY: if (grey) return p; break;
+    default: return p;
+    }
+    color_profile_free(p);
+    return NULL;
+}
+
 static void pr_refuse(PngImageReader *r, const char *why)
 {
     snprintf(r->message, sizeof r->message, "#png: %s", why);
@@ -73,6 +200,8 @@ static void pr_info(png_structp png, png_infop info)
     r->w = w;
     r->h = h;
     r->have_size = true;
+    pr_colour_chunks(r);
+    r->profile = pr_profile(r, color_type);
     if (r->goal == IMAGE_DECODE_HEADER) {
         r->goal_met = true;
         png_process_data_pause(png, 0);
@@ -159,12 +288,25 @@ ImageDecodeStatus png_image_reader_decode(PngImageReader *r, size_t revealed)
             "%zu; the revealed prefix only grows", revealed, r->fed, r->n);
     if (setjmp(png_jmpbuf(r->png))) return pr_end_with(r, r->no_room ? IMAGE_DECODE_NO_ROOM : IMAGE_DECODE_CORRUPT);
     if (revealed > r->fed) {
-        /* libpng reads but never writes the buffer it is handed. */
-        png_process_data(r->png, r->info, (png_bytep)(uintptr_t)(r->in + r->fed), revealed - r->fed);
+        size_t from = r->fed;
+
+        /* `fed` covers the bytes handed before libpng's callbacks read them (pr_colour_chunks). libpng reads but
+           never writes the buffer it is handed. */
         r->fed = revealed;
+        png_process_data(r->png, r->info, (png_bytep)(uintptr_t)(r->in + from), revealed - from);
     }
     if (r->goal_met) return pr_end_with(r, IMAGE_DECODE_DONE);
     return r->fed < r->n ? IMAGE_DECODE_MORE : pr_end_with(r, IMAGE_DECODE_INCOMPLETE);
+}
+
+ColorProfile *png_image_reader_take_profile(PngImageReader *r)
+{
+    ColorProfile *p;
+
+    DCHECK(r != NULL, "a PNG's colour profile was taken from nothing");
+    p = r->profile;
+    r->profile = NULL;
+    return p;
 }
 
 bool png_image_reader_size(const PngImageReader *r, uint32_t *w, uint32_t *h)
@@ -200,6 +342,8 @@ void png_image_reader_free(PngImageReader *r)
 {
     if (r == NULL) return;
     png_destroy_read_struct(&r->png, &r->info, NULL);
+    color_profile_free(r->profile);
+    free(r->iccp);
     free(r->rgba);
     free(r);
 }

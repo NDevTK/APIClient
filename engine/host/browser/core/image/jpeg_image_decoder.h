@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/image/color_profile.h"
 #include "core/image/image_decoder.h"
 
 typedef struct JpegImageReader JpegImageReader;
@@ -27,6 +28,9 @@ JpegImageReader *jpeg_image_reader_new(const uint8_t *in, size_t n, ImageDecodeG
    MORE while it waits for bytes not yet revealed; any other answer ends the decode, and calling again is
    asserted against. */
 ImageDecodeStatus jpeg_image_reader_decode(JpegImageReader *r, size_t revealed);
+/* The image's APP2 colour profile once its header was read, handed to the caller; NULL before, when it has none
+   Blink would take, or once taken. */
+ColorProfile *jpeg_image_reader_take_profile(JpegImageReader *r);
 /* The image's size once its header was read and Blink's SetSize took it; false before. */
 bool jpeg_image_reader_size(const JpegImageReader *r, uint32_t *w, uint32_t *h);
 /* The frame once the decode has ended and its frame was begun, width*height*4 bytes in `*n`, handed to the caller:

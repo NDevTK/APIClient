@@ -6,10 +6,13 @@
  * RGB), with an opaque alpha added so every row is RGBA. Each call hands png_process_data the bytes revealed
  * since the last, so a row is written as its data arrives; a malformed datastream is libpng's error, which ends
  * the decode as CORRUPT with the rows written so far. */
+/* The colour chunks (cICP, iCCP, sRGB, gAMA, cHRM) are read as Chromium's png crate keeps them and give the
+ * image's colour profile as Skia's PNG codec builds it (core/image/color_profile.h). */
 /* Named residual. Not covered: an APNG's frames after the first (acTL, fcTL, fdAT), which libpng 1.6 skips as
- * unknown chunks, and colour management (gAMA, cHRM, sRGB, iCCP). Next diff builds: skcms's transform to sRGB,
- * then an APNG reader over the same chunks. Absence shows as: an animated PNG that never advances past its
- * default image, and a profiled PNG's pixels differing from Chrome's in every channel but alpha. */
+ * unknown chunks, and a 16-bit image whose profile has no exact SkColorSpace, which Skia converts from its 16-bit
+ * samples where this reader strips them to 8 first. Next diff builds: an APNG reader over the same chunks, then
+ * 16-bit rows into the colour conversion. Absence shows as: an animated PNG that never advances past its default
+ * image, and a 16-bit table-profiled PNG one level off Chrome in some samples. */
 #ifndef ENGINE_HOST_BROWSER_CORE_IMAGE_PNG_IMAGE_DECODER_H
 #define ENGINE_HOST_BROWSER_CORE_IMAGE_PNG_IMAGE_DECODER_H
 
@@ -17,6 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/image/color_profile.h"
 #include "core/image/image_decoder.h"
 
 typedef struct PngImageReader PngImageReader;
@@ -27,6 +31,9 @@ PngImageReader *png_image_reader_new(const uint8_t *in, size_t n, ImageDecodeGoa
    the goal waits on bytes not yet revealed; any other answer ends the decode, and calling again is asserted
    against. */
 ImageDecodeStatus png_image_reader_decode(PngImageReader *r, size_t revealed);
+/* The image's colour profile once its first IDAT was reached, handed to the caller; NULL before, when it has none
+   Skia would take, or once taken. */
+ColorProfile *png_image_reader_take_profile(PngImageReader *r);
 /* The image's size once its IHDR was read and taken; false before. */
 bool png_image_reader_size(const PngImageReader *r, uint32_t *w, uint32_t *h);
 /* The frame once the decode has ended and its frame was begun, width*height*4 bytes in `*n`, handed to the caller:

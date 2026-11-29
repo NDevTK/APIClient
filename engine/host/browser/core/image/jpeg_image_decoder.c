@@ -9,6 +9,7 @@
 #include <libjpeg_turbo.h>   /* the pinned store tree, engine/libjpeg_turbo.mjs */
 
 #include "check.h"
+#include "core/image/color_profile.h"
 
 /* JPEGImageReader's jstate, with the buffered-image loop's three resumable library calls named apart so a repeat
    after an early suspension re-enters the call that suspended. */
@@ -47,6 +48,7 @@ struct JpegImageReader {
     uint8_t *rgba;              /* owned until taken, width*height*4 */
     size_t rgba_len;
     bool frame_begun;
+    ColorProfile *profile;      /* owned until taken, read with the header */
     char message[JMSG_LENGTH_MAX + 8];
 };
 
@@ -291,8 +293,34 @@ static bool jr_all_components_seen(j_decompress_ptr info)
     return true;
 }
 
+/* JPEGImageReader::Decode's colour profile: the APP2 ICC profile, kept when its data colour space suits the
+   image's (CMYK for CMYK and YCCK, grey or RGB for greyscale, RGB otherwise). */
+static ColorProfile *jr_profile(JpegImageReader *r)
+{
+    JOCTET *icc = NULL;
+    unsigned int len = 0;
+    ColorProfile *p;
+    ColorProfileDataSpace space;
+    bool kept;
+
+    if (!jpeg_read_icc_profile(&r->info, &icc, &len)) return NULL;
+    p = color_profile_from_icc(icc, len);
+    free(icc);
+    if (p == NULL) return NULL;
+    space = color_profile_data_space(p);
+    switch (r->info.jpeg_color_space) {
+    case JCS_CMYK:
+    case JCS_YCCK: kept = space == COLOR_PROFILE_CMYK; break;
+    case JCS_GRAYSCALE: kept = space == COLOR_PROFILE_GRAY || space == COLOR_PROFILE_RGB; break;
+    default: kept = space == COLOR_PROFILE_RGB; break;
+    }
+    if (kept) return p;
+    color_profile_free(p);
+    return NULL;
+}
+
 /* jpeg_read_header's continuation in JPEGImageReader::Decode: the output colour space, Blink's SetSize, the
-   unscaled output size and buffered-image mode. */
+   unscaled output size, the colour profile and buffered-image mode. */
 static ImageDecodeStatus jr_header_read(JpegImageReader *r)
 {
     struct jpeg_decompress_struct *info = &r->info;
@@ -321,6 +349,7 @@ static ImageDecodeStatus jr_header_read(JpegImageReader *r)
             "an unscaled JPEG decode outputs %ux%u for its %ux%u image", info->output_width, info->output_height,
             info->image_width, info->image_height);
     r->have_size = true;
+    r->profile = jr_profile(r);
     /* A sequential image needs no coefficient buffer; a multi-scan one shows its scans as they arrive. */
     info->buffered_image = jpeg_has_multiple_scans(info);
     if (info->buffered_image) {
@@ -447,6 +476,16 @@ bool jpeg_image_reader_size(const JpegImageReader *r, uint32_t *w, uint32_t *h)
     return true;
 }
 
+ColorProfile *jpeg_image_reader_take_profile(JpegImageReader *r)
+{
+    ColorProfile *p;
+
+    DCHECK(r != NULL, "a JPEG's colour profile was taken from nothing");
+    p = r->profile;
+    r->profile = NULL;
+    return p;
+}
+
 uint8_t *jpeg_image_reader_take_rgba(JpegImageReader *r, size_t *n)
 {
     uint8_t *out;
@@ -471,6 +510,7 @@ void jpeg_image_reader_free(JpegImageReader *r)
 {
     if (r == NULL) return;
     jpeg_destroy_decompress(&r->info);
+    color_profile_free(r->profile);
     free(r->rgba);
     free(r);
 }

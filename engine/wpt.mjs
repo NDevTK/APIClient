@@ -30,6 +30,7 @@ import { icuLinked } from "./icu_binding.mjs";
 import { libjpegTurbo } from "./libjpeg_turbo.mjs";
 import { libpng } from "./libpng.mjs";
 import { libwebp } from "./libwebp.mjs";
+import { skcms } from "./skcms.mjs";
 import { wuffs } from "./wuffs.mjs";
 import { harfbuzz } from "./harfbuzz.mjs";
 
@@ -2465,14 +2466,16 @@ const WUFFS = wuffs(objStore(ENGINE), ICU_NATIVE);   // the pinned Wuffs the ima
 const WEBP = libwebp(objStore(ENGINE), ICU_NATIVE);  // the pinned libwebp
 const JPEG = libjpegTurbo(objStore(ENGINE), ICU_NATIVE);  // the pinned libjpeg-turbo
 const PNG = libpng(objStore(ENGINE), ICU_NATIVE);  // the pinned libpng over Chromium's zlib
+const SKCMS = skcms(objStore(ENGINE), ICU_NATIVE);  // the pinned skcms the image decoder converts colours with
 const HARFBUZZ = await harfbuzz(objStore(ENGINE), ICU_NATIVE, ICU);   // the pinned HarfBuzz the text shaper links
 
 const cc = spawnSync("clang", ["-O1", "-Wno-unknown-warning-option", "-Wno-unused", "-Wno-sign-compare", "-Wno-parentheses", "-Wno-format-truncation", "-Wno-format-overflow", "-Wno-array-bounds", "-Wno-stringop-overflow", "-Wno-maybe-uninitialized", "-Wno-misleading-indentation", "-Wno-dangling-pointer", "-Wno-char-subscripts", "-Wno-implicit-fallthrough", "-Werror=implicit-function-declaration", "-DNDEBUG", "-D_GNU_SOURCE", '-DCONFIG_VERSION="wpt"',
   "-DAPICLIENT_DEV=1", "-DENABLE_DUMPS",
   "-I" + join(ENGINE, "qjs"), "-I" + join(ENGINE, "host"), "-I" + join(ENGINE, "host", "browser"),
   "-I" + join(LEXBOR_SRC, "source"), "-isystem", ICU.include, "-isystem", WUFFS.include, "-isystem", HARFBUZZ.include,
-  "-isystem", WEBP.include, "-isystem", JPEG.include, "-isystem", PNG.include,
-  ...SRCS, LEXBOR_LIB, "-o", bin, ...nativeHostLibs(ICU, WUFFS, HARFBUZZ, WEBP, JPEG, PNG)], { encoding: "utf8" });
+  "-isystem", WEBP.include, "-isystem", JPEG.include, "-isystem", PNG.include, "-isystem", PNG.zlibInclude,
+  "-isystem", SKCMS.include,
+  ...SRCS, LEXBOR_LIB, "-o", bin, ...nativeHostLibs(ICU, WUFFS, HARFBUZZ, WEBP, JPEG, PNG, SKCMS)], { encoding: "utf8" });
 if (cc.status !== 0) { console.error("[wpt] runner build FAILED\n" + (cc.stderr || "")); process.exit(1); }
 
 
