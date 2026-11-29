@@ -724,7 +724,10 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
     if (matched) {
         switch (magic) {
         case QS_ALL:
-            JS_SetPropertyUint32(ctx, s->arr, s->n++, node_wrap(ctx, s->cursor));
+            /* The list is the walk's own, so an element is defined (ECMA-262 §7.3.6 CreateDataPropertyOrThrow)
+               rather than set: a [[Set]] past its end would consult %Array.prototype%, which the page owns. */
+            CHECK(JS_DefinePropertyValueUint32(ctx, s->arr, s->n++, node_wrap(ctx, s->cursor), JS_PROP_C_W_E) >= 0,
+                  "querySelectorAll could not grow its result");
             break;
         case QS_MATCHES:
             *presult = JS_TRUE;
