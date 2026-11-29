@@ -13061,8 +13061,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                loop rests at. Offering here and continuing is that `While`; the offer is the scheduler's
                (turn_continues), so the flow still yields when outranked, out of quantum or blocked, and a
                refusal leaves the state a return always left, with the checkpoint arm taking the next job on the
-               next pick. */
-            if (turn_continues()) continue;
+               next pick. A job that empties the queue ends the `While`, and the checkpoint's step 4, notify about
+               rejected promises, is the slice seam's (engine_sched_slice), so that step returns to it rather
+               than running on into the next unit, where a finished timeline would drop the notify. */
+            if (flow_job_microtask(f) && turn_continues()) continue;
             return 0;
         }
         /* Which row this flow had started before this step, read before the block that may start another and
