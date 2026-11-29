@@ -233,19 +233,27 @@ static JSRegExp *js_get_regexp(JSContext *ctx, JSValueConst obj,
     return NULL;
 }
 
-/* return < 0 if exception or true/false */
-static int js_is_regexp(JSContext *ctx, JSValueConst obj)
+/* ECMAScript §7.2.6 IsRegExp ( arg ) steps 3-5 over `matcher` (consumed), step 2's Get(arg, %Symbol.match%) of an
+   Object `arg`: a defined matcher decides by ToBoolean, otherwise the [[RegExpMatcher]] slot does. Step 1 is the
+   caller's, asked through js_step_is_object.
+   Named residual. Not covered: an unknown `arg` whose producer can make a RegExp (a posted message's structured
+   clone); step 4 answers false for every unknown carrier, which is right for a JSON value and an absent record.
+   Next diff builds: step 4 asked of the unknown's producer. Absence shows as: a posted RegExp handed to
+   String.prototype.includes completes where Chrome throws. */
+static bool js_isregexp_decide(JSContext *ctx, JSValueConst arg, JSValue matcher)
 {
-    JSValue m;
+    if (js_value_is_concolic(matcher)) {
+        JSValue ex = js_concolic_held(matcher) ? js_concolic_operand(ctx, matcher) : JS_UNDEFINED;
 
-    if (!JS_IsObject(obj))
-        return false;
-    m = JS_GetProperty(ctx, obj, JS_ATOM_Symbol_match);
-    if (JS_IsException(m))
-        return -1;
-    if (!JS_IsUndefined(m))
-        return JS_ToBoolFree(ctx, m);
-    return js_get_regexp(ctx, obj, false) != NULL;
+        DFAIL("IsRegExp step 3 over an unknown matcher (an unknown Object's %Symbol.match% member): whether it "
+              "is undefined and its ToBoolean are questions over the unknown. Ask them as the machine's forks "
+              "(step_tobool_run)");
+        JS_FreeValue(ctx, matcher);
+        matcher = ex;
+    }
+    if (!JS_IsUndefined(matcher))
+        return JS_ToBoolFree(ctx, matcher);
+    return js_get_regexp(ctx, arg, false) != NULL;
 }
 
 /* 22.2.4.1 RegExp ( pattern, flags ) — a step machine. js_regexp_constructor ran all of it from C, so a
@@ -314,11 +322,7 @@ static int js_re_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         r = step_getprop_run(ctx, &s->hdr, pat, JS_ATOM_Symbol_match, cb_result, &m, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (r) return r < 0 ? -1 : r;
-        if (JS_IsUndefined(m))
-            s->patIsRe = (js_get_regexp(ctx, pat, false) != NULL);
-        else
-            s->patIsRe = JS_ToBool(ctx, m);
-        JS_FreeValue(ctx, m);
+        s->patIsRe = js_isregexp_decide(ctx, pat, m);
         s->hdr.stage = RECTOR_CTOR;
     }
     if (s->hdr.stage == RECTOR_CTOR) {

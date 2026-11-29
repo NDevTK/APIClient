@@ -67816,6 +67816,7 @@ static void set_eval_ret_undefined(JSParseState *s)
 #endif // QJS_DISABLE_PARSER
 
 #include "quickjs-internal-slot.inc.h"
+#include "quickjs-object-test.inc.h"
 
 #include "quickjs-module-record.inc.h"
 #include "quickjs-module-link.inc.h"

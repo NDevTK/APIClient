@@ -2090,8 +2090,9 @@ static JSValue js_string_toWellFormed_body(JSContext *ctx, JSValueConst strv)
 }
 
 
-/* return < 0 if exception or true/false */
-static int js_is_regexp(JSContext *ctx, JSValueConst obj);
+/* The fork IsRegExp's step 1 asks over an unknown argument (js_step_is_object). */
+#define ISREGEXP_STEP1 "7.2.6 IsRegExp step 1 (arg is an Object)"
+static bool js_isregexp_decide(JSContext *ctx, JSValueConst arg, JSValue matcher);
 
 static JSRegExp *js_get_regexp(JSContext *ctx, JSValueConst obj, bool throw_error);
 
@@ -2102,16 +2103,17 @@ static JSRegExp *js_get_regexp(JSContext *ctx, JSValueConst obj, bool throw_erro
    both strings already coerced — and why the last stage names a RANGE: it rests at the position's coercion and
    the compare after it has no rest point of its own.
    ONE stage list expanded once per algorithm, with that algorithm's own step text — see AFIND_STAGES. */
-#define SINC_STAGES(X, THIS, MATCH, SEARCH, POS) \
+#define SINC_STAGES(X, THIS, ISOBJ, MATCH, SEARCH, POS) \
     X(SI_THIS,   THIS) \
+    X(SI_ISOBJ,  ISOBJ) \
     X(SI_MATCH,  MATCH) \
     X(SI_SEARCH, SEARCH) \
     X(SI_POS,    POS)
-enum { SINC_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0, 0) };
+enum { SINC_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0, 0, 0) };
 static const char *const js_str_includes_steps[] = {
     SINC_STAGES(JS_STEP_STAGE_LABEL,
-        "22.1.3.8 steps 1-3 (thisValue is RequireObjectCoercible'd; string is ToString(thisValue)) and "
-        "7.2.6 IsRegExp step 1's `searchString is an Object` test",
+        "22.1.3.8 steps 1-3 (thisValue is RequireObjectCoercible'd; string is ToString(thisValue))",
+        "22.1.3.8 step 4, 7.2.6 IsRegExp step 1 (whether searchString is an Object)",
         "22.1.3.8 steps 4-5 (isRegexp is IsRegExp(searchString) — its Get(searchString, %Symbol.match%); "
         "the TypeError)",
         "22.1.3.8 step 6 (searchString is set to ToString(searchString))",
@@ -2121,8 +2123,8 @@ static const char *const js_str_includes_steps[] = {
     NULL };
 static const char *const js_str_endswith_steps[] = {
     SINC_STAGES(JS_STEP_STAGE_LABEL,
-        "22.1.3.7 steps 1-3 (thisValue is RequireObjectCoercible'd; string is ToString(thisValue)) and "
-        "7.2.6 IsRegExp step 1's `searchString is an Object` test",
+        "22.1.3.7 steps 1-3 (thisValue is RequireObjectCoercible'd; string is ToString(thisValue))",
+        "22.1.3.7 step 4, 7.2.6 IsRegExp step 1 (whether searchString is an Object)",
         "22.1.3.7 steps 4-5 (isRegexp is IsRegExp(searchString) — its Get(searchString, %Symbol.match%); "
         "the TypeError)",
         "22.1.3.7 step 6 (searchString is set to ToString(searchString))",
@@ -2133,8 +2135,8 @@ static const char *const js_str_endswith_steps[] = {
     NULL };
 static const char *const js_str_startswith_steps[] = {
     SINC_STAGES(JS_STEP_STAGE_LABEL,
-        "22.1.3.24 steps 1-3 (thisValue is RequireObjectCoercible'd; string is ToString(thisValue)) and "
-        "7.2.6 IsRegExp step 1's `searchString is an Object` test",
+        "22.1.3.24 steps 1-3 (thisValue is RequireObjectCoercible'd; string is ToString(thisValue))",
+        "22.1.3.24 step 4, 7.2.6 IsRegExp step 1 (whether searchString is an Object)",
         "22.1.3.24 steps 4-5 (isRegexp is IsRegExp(searchString) — its Get(searchString, %Symbol.match%); "
         "the TypeError)",
         "22.1.3.24 step 6 (searchString is set to ToString(searchString))",
@@ -2158,9 +2160,18 @@ static int js_string_includes_step(JSContext *ctx, void *st, JSValue cb_result, 
         r = step_thisstring_run(ctx, &s->hdr, cb_result, &s->str, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (r) return r < 0 ? -1 : r;
-        s->hdr.stage = SI_MATCH;
-        if (!JS_IsObject(search))
+        s->hdr.stage = SI_ISOBJ;
+    }
+    if (s->hdr.stage == SI_ISOBJ) {
+        bool is_object;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        r = js_step_is_object(ctx, &s->hdr, search, ISREGEXP_STEP1, &is_object);
+        if (r) return r < 0 ? -1 : r;
+        if (!is_object)
             goto not_regexp;            /* IsRegExp step 1: a primitive is not one, and reads nothing */
+        s->hdr.stage = SI_MATCH;
         r = step_getprop_run(ctx, &s->hdr, search, JS_ATOM_Symbol_match, JS_UNDEFINED, &cb_result,
                              out_cb, out_argc);
         if (r) return r < 0 ? -1 : r;
@@ -2170,8 +2181,7 @@ static int js_string_includes_step(JSContext *ctx, void *st, JSValue cb_result, 
         r = step_getprop_run(ctx, &s->hdr, search, JS_ATOM_Symbol_match, cb_result, &m, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (r) return r < 0 ? -1 : r;
-        /* IsRegExp steps 2-4: a DEFINED @@match decides by ToBoolean, otherwise the [[RegExpMatcher]] slot does. */
-        if (JS_IsUndefined(m) ? js_get_regexp(ctx, search, false) != NULL : JS_ToBoolFree(ctx, m)) {
+        if (js_isregexp_decide(ctx, search, m)) {
             JS_ThrowTypeError(ctx, "regexp not supported");
             return -1;
         }
@@ -2350,10 +2360,22 @@ static int js_str_match_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         /* step 1: RequireObjectCoercible(this) */
         if (JS_IsUndefined(s->hdr.this_val) || JS_IsNull(s->hdr.this_val))
             return JS_ThrowTypeError(ctx, "cannot convert to object"), -1;
-        /* step 2 gates on `regexp` being an OBJECT: a primitive's prototype is never consulted, which
+        /* step 3 gates on `regexpOrPattern` being an OBJECT: a primitive's prototype is never consulted, which
            cstm-matcher-on-string-primitive.js checks by making String.prototype[@@match] a throwing getter. */
-        if (!JS_IsObject(regexp)) s->hdr.stage = SM_STR;
-        else s->hdr.stage = (atom == JS_ATOM_Symbol_matchAll) ? SM_ISREGEXP : SM_METHOD;
+        {
+            bool is_object;
+            const char *op = atom == JS_ATOM_Symbol_match ? "22.1.3.13 step 3 (regexpOrPattern is an Object)"
+                           : atom == JS_ATOM_Symbol_matchAll ? "22.1.3.14 step 3 (regexpOrPattern is an Object)"
+                           : "22.1.3.21 step 3 (regexpOrPattern is an Object)";
+
+            DCHECK(atom == JS_ATOM_Symbol_match || atom == JS_ATOM_Symbol_matchAll || atom == JS_ATOM_Symbol_search,
+                   "String.prototype's match machine was declared for a method other than match, matchAll and "
+                   "search");
+            r = js_step_is_object(ctx, &s->hdr, regexp, op, &is_object);
+            if (r) return r < 0 ? -1 : r;
+            if (!is_object) s->hdr.stage = SM_STR;
+            else s->hdr.stage = (atom == JS_ATOM_Symbol_matchAll) ? SM_ISREGEXP : SM_METHOD;
+        }
     }
     if (s->hdr.stage == SM_ISREGEXP) {
         /* matchAll step 2.a, IsRegExp: `? Get(argument, @@match)` decides it unless it is undefined, in which
@@ -2362,11 +2384,7 @@ static int js_str_match_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         r = step_getprop_run(ctx, &s->hdr, regexp, JS_ATOM_Symbol_match, cb_result, &m, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (r) return r < 0 ? -1 : r;
-        if (JS_IsUndefined(m))
-            s->isRegExp = (JS_VALUE_GET_OBJ(regexp)->class_id == JS_CLASS_REGEXP);
-        else
-            s->isRegExp = JS_ToBool(ctx, m);
-        JS_FreeValue(ctx, m);
+        s->isRegExp = js_isregexp_decide(ctx, regexp, m);
         s->hdr.stage = s->isRegExp ? SM_FLAGS : SM_METHOD;
     }
     if (s->hdr.stage == SM_FLAGS) {
@@ -2836,8 +2854,16 @@ static int js_str_replace_vstep(JSContext *ctx, void *st, JSValue cb_result, JSV
             return -1;
         }
         s->is_replaceAll = s->hdr.arg;
-        if (!JS_IsObject(searchValue))
-            goto plain_walk;          /* step 2 does not apply to a primitive: it reads nothing */
+        {
+            bool is_object;
+
+            rr = js_step_is_object(ctx, &s->hdr, searchValue,
+                                   s->is_replaceAll ? "22.1.3.20 step 3 (searchValue is an Object)"
+                                                    : "22.1.3.19 step 3 (searchValue is an Object)", &is_object);
+            if (rr) return rr < 0 ? -1 : rr;
+            if (!is_object)
+                goto plain_walk;      /* step 3 does not apply to a primitive: it reads nothing */
+        }
         if (!s->is_replaceAll)
             goto have_gflag;          /* only replaceAll performs IsRegExp and the 'g' requirement */
         /* the stage moves only on the path that reaches it: `replace`'s array ends at SRP_CALLSTR, so naming
@@ -2853,8 +2879,7 @@ static int js_str_replace_vstep(JSContext *ctx, void *st, JSValue cb_result, JSV
         cb_result = JS_UNDEFINED;
         if (rr) return rr < 0 ? -1 : rr;
         s->hdr.stage = SRP_FLAGS;
-        /* IsRegExp steps 2-4: a DEFINED @@match decides by ToBoolean, otherwise the [[RegExpMatcher]] slot does */
-        if (JS_IsUndefined(m) ? js_get_regexp(ctx, searchValue, false) == NULL : !JS_ToBoolFree(ctx, m))
+        if (!js_isregexp_decide(ctx, searchValue, m))
             goto have_gflag;
         rr = step_getprop_run(ctx, &s->hdr, searchValue, JS_ATOM_flags, JS_UNDEFINED,
                               &cb_result, out_cb, out_argc);
@@ -3081,6 +3106,7 @@ static int js_str_split_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
     JSString *sp, *rp;
     uint32_t lengthA;
     int64_t p, q, slen, rlen, e;
+    bool is_object;
     int r;
 
     if (s->hdr.stage == SPL_RECV) {
@@ -3091,7 +3117,9 @@ static int js_str_split_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             return -1;
         }
         s->hdr.stage = SPL_STR;
-        if (JS_IsObject(separator)) {
+        r = js_step_is_object(ctx, &s->hdr, separator, "22.1.3.23 step 3 (separator is an Object)", &is_object);
+        if (r) return r < 0 ? -1 : r;
+        if (is_object) {
             s->hdr.stage = SPL_SPLITTER;
             s->hdr.cb_coerce[0] = (JSValue)separator;   /* borrowed: hdr.argv holds it */
             *out_cb = s->hdr.cb_coerce; *out_argc = (int)JS_ATOM_Symbol_split;
