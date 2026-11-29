@@ -20,7 +20,7 @@ static const char HTML_ARRIVALEXIT[] =
     /* Sent off the first frame's grid, so its arrival's example falls between two frames. */
     "setTimeout(function () {"
     "  var x = new XMLHttpRequest();"
-    "  x.open('GET', '/api/axfirst');"
+    "  x.open('GET', '/data/axfirst.txt');"
     "  x.send();"
     "  requestIdleCallback(function () {"
     "    x.abort();"

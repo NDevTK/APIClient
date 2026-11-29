@@ -989,6 +989,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/chunk/pbmissing.js", "text/plain", "Not Found", 0, 404 },
     /* HTML_REPLYWAKE's synchronous send (fixture/replyrecord.h). */
     { "https://x.test/data/rwk.txt", "text/plain", "s" },
+    /* HTML_ARRIVALEXIT's XHR, which its idle callback aborts (fixture/arrivalexit.h). */
+    { "https://x.test/data/axfirst.txt", "text/plain", "a" },
     /* HTML_REPLYREFERRER's parsing-blocking script (fixture/replyrecord.h). */
     { "https://x.test/chunk/rrinit.js", "text/javascript", "var rrInit = 1;" },
     /* HTML_REPLYCSP's parsing-blocking script, fetched before its document's meta policy is delivered. */
