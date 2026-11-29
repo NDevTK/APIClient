@@ -549,9 +549,7 @@ int64_t pending_get_int(JSValueConst e, int field);
  * (engine_sibling_assemble unshares it and mints a fresh rendezvous id, because its answer is computed under
  * the ASKING flow's world), so exactly one register can name it — the same sentence engine_host_answer's walk
  * already stops on its first hit for. Every transition of this count therefore has exactly one register, and
- * the one transition that happens outside this file is HANDED it (`pending_answer_rendezvous` below). The async
- * count's shared records, network sends a fork shared, are settled on each register naming them by
- * engine_host_answer's walk, which hands each register to `pending_answer_rendezvous_named`.
+ * the one transition that happens outside this file is HANDED it (`pending_answer_rendezvous` below).
  *
  * THE COUNT IS THE FACT AND THIS IS A PREDICATE OVER IT. A caller that comes to want HOW MANY reads the same
  * number through a second predicate over the one fact, never a second bit that can disagree with this one
