@@ -117,7 +117,8 @@ mod tests {
 
     #[test]
     fn records_are_read_as_input() {
-        let ok = parse("windowproxy.get\td2\td1:0:3\tderived,undriven,unpinned\t-\tlength").unwrap();
+        let ok =
+            parse("windowproxy.get\td2\td1:0:3\tderived,undriven,unpinned\t-\tlength").unwrap();
         assert_eq!((ok.verb, ok.target), ("windowproxy.get", "d2"));
         assert_eq!(ok.marks, "derived,undriven,unpinned");
         assert!(

@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,7 @@ use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_Y
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_net::NetProcess;
 #[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "linux")]
 use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::egress_policy::{
@@ -55,6 +57,7 @@ const SANDBOXED_ORIGIN: u16 = 1 << 4;
 /// development vehicle starts unsandboxed.
 pub enum EngineBinary {
     Wasm(Vec<u8>),
+    #[cfg(target_os = "linux")]
     Native(PathBuf),
 }
 
@@ -77,7 +80,10 @@ enum Delivery {
     },
     WorldGone(String),
     /// A cross-agent operation the zone hands this instance to perform (qjs_perform).
-    Perform { token: String, record: String },
+    Perform {
+        token: String,
+        record: String,
+    },
     /// A peer timeline's completion for this instance's rendezvous `req` (qjs_host_answer_remote).
     Answer {
         req: u32,
@@ -313,10 +319,6 @@ impl Session {
             EngineBinary::Native(program) => {
                 EngineProcess::spawn_native_for_dev(&self.pump, program, self.limits)
             }
-            #[cfg(not(target_os = "linux"))]
-            EngineBinary::Native(_) => crate::refused(&Refused(
-                "the native engine vehicle is built on Linux only".to_owned(),
-            )),
         }
     }
 
@@ -421,9 +423,9 @@ impl Session {
                         .qjs_route(record.as_bytes(), stamp.as_bytes(), due)?
                 }
                 Delivery::WorldGone(world) => me.process.qjs_world_gone(world.as_bytes())?,
-                Delivery::Perform { token, record } => {
-                    me.process.qjs_perform(token.as_bytes(), record.as_bytes())?
-                }
+                Delivery::Perform { token, record } => me
+                    .process
+                    .qjs_perform(token.as_bytes(), record.as_bytes())?,
                 Delivery::Answer {
                     req,
                     world,
@@ -596,9 +598,14 @@ impl Session {
                 let from = self.instances[i].id;
                 refuse_unless(
                     self.operations.of(&token, from).is_some(),
-                    format!("a remoteop.exhausted names the token {token}, which this zone did not hand this instance"),
+                    format!(
+                        "a remoteop.exhausted names the token {token}, which this zone did not hand this instance"
+                    ),
                 )?;
-                let h = self.operations.take(&token).expect("the token was just found");
+                let h = self
+                    .operations
+                    .take(&token)
+                    .expect("the token was just found");
                 self.deliver(h.asker, Delivery::Exhausted(h.req));
                 Ok(())
             }
@@ -608,9 +615,14 @@ impl Session {
                 let from = self.instances[i].id;
                 refuse_unless(
                     self.operations.of(&token, from).is_some(),
-                    format!("a remoteop.retracted names the token {token}, which this zone did not hand this instance"),
+                    format!(
+                        "a remoteop.retracted names the token {token}, which this zone did not hand this instance"
+                    ),
                 )?;
-                let h = self.operations.take(&token).expect("the token was just found");
+                let h = self
+                    .operations
+                    .take(&token)
+                    .expect("the token was just found");
                 let a = self.index_of(h.asker);
                 if self.instances[a].state == State::Done {
                     return Ok(());

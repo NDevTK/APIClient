@@ -568,7 +568,9 @@ impl EngineProcess {
         })? {
             0 => Ok(false),
             1 => Ok(true),
-            v => Err(EngineFailure(format!("qjs_host_answer_remote answered {v}"))),
+            v => Err(EngineFailure(format!(
+                "qjs_host_answer_remote answered {v}"
+            ))),
         }
     }
 

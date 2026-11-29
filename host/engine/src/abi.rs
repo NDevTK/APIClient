@@ -472,7 +472,11 @@ impl EngineInstance {
 
     /// qjs_host_answers_exhausted: no peer timeline will answer rendezvous `req` again.
     pub fn qjs_host_answers_exhausted(&mut self, req: u32) {
-        self.call("qjs_host_answers_exhausted", &[Val::I32(req as i32)], &mut []);
+        self.call(
+            "qjs_host_answers_exhausted",
+            &[Val::I32(req as i32)],
+            &mut [],
+        );
     }
 
     pub fn qjs_host_requests(&mut self) -> Vec<u8> {

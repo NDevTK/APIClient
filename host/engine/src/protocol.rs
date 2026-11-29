@@ -122,7 +122,10 @@ pub enum Call {
     WorldGone(Vec<u8>),
     /// qjs_perform: a cross-agent operation another instance asked of a document of this one, verbatim
     /// (remote_op.h's record), under the zone's rendezvous token.
-    Perform { token: Vec<u8>, record: Vec<u8> },
+    Perform {
+        token: Vec<u8>,
+        record: Vec<u8>,
+    },
     /// qjs_host_answer_remote: a completion a peer's timeline `world` (with its marks) produced for this
     /// instance's rendezvous `req`, in remote_object.c's grammar; answered by whether a flow took it.
     HostAnswerRemote {

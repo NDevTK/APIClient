@@ -269,7 +269,11 @@ fn file_digest(path: &str) -> String {
 /// `--engine-native`: the development vehicle (EngineProcess::spawn_native_for_dev), a command-line option as
 /// Chromium's `--no-sandbox` is, in either build regime so the vehicle stage compares both. Its record precedes
 /// everything the run writes, so no reading of the run is taken for the shipped engine's.
-fn native_engine(pump: &Pump, program: &str, limits: Limits) -> (EngineProcess, String) {
+fn native_engine(
+    pump: &Pump,
+    program: &str,
+    limits: Limits,
+) -> (EngineProcess, EngineBinary, String) {
     // The vehicle is the native engine build, which this host builds on Linux only: elsewhere it is refused,
     // and nothing runs.
     #[cfg(not(target_os = "linux"))]
@@ -290,6 +294,7 @@ fn native_engine(pump: &Pump, program: &str, limits: Limits) -> (EngineProcess, 
         ));
         (
             EngineProcess::spawn_native_for_dev(pump, Path::new(program), limits),
+            EngineBinary::Native(program.into()),
             digest,
         )
     }
@@ -404,10 +409,7 @@ fn host_main() -> Result<(), EngineFailure> {
                 EngineProcess::spawn(&pump, &compiled, limits).unwrap_or_else(|r| refused(&r));
             (inst, EngineBinary::Wasm(compiled), file_digest(&wasm))
         }
-        (None, Some(program)) => {
-            let (inst, digest) = native_engine(&pump, &program, limits);
-            (inst, EngineBinary::Native(program.into()), digest)
-        }
+        (None, Some(program)) => native_engine(&pump, &program, limits),
         _ => panic!("{USAGE}"),
     };
     let mut zone = fetch::ZoneFetch::new();
