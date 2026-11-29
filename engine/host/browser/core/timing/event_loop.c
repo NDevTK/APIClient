@@ -500,12 +500,12 @@ static const char EL_ARRIVAL[] = "HTML §8.1.7.3 Processing model: the arrival o
 static int el_deadline_before_arrival_of(JSContext *ctx, JSValueConst when, const char *name, uint32_t entry,
                                          JSValue example)
 {
-    char src[sizeof EL_ARRIVAL + 48], shape[sizeof src + 2];
+    char src[sizeof EL_ARRIVAL + 32], shape[sizeof src + 2];
     JSValue arrival;
     int first;
 
     DCHECK(entry != 0, "a deadline was raced against the arrival of no register entry — the entry names it");
-    snprintf(src, sizeof src, "%s, the answer to entry %u of this path", EL_ARRIVAL, (unsigned)entry);
+    snprintf(src, sizeof src, "%s, entry %u", EL_ARRIVAL, (unsigned)entry);
     snprintf(shape, sizeof shape, "{%s}", src);   /* a source's shape is its provenance in braces */
     arrival = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER, example);
     DCHECK(name != NULL && name[0] != '\0',
