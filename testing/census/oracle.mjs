@@ -39,6 +39,10 @@ function stableOf(sets) {
   return { stable: every, varying: new Set([...some].filter((k) => !every.has(k))), any: some };
 }
 
+/* The terminal event census.mjs's table re-derived from the kept records, where the table has been written. */
+const tableFile = join(censusDir, 'census.json');
+const tableTerminal = new Map(existsSync(tableFile) ? JSON.parse(readFileSync(tableFile, 'utf8')).perSeed.map((p) => [p.id, p.terminal]) : []);
+
 function compareSeed(id) {
   const engine = JSON.parse(readFileSync(join(censusDir, id + '.engine.json'), 'utf8'));
   const resFile = join(censusDir, id + '.result.json.gz');
@@ -47,7 +51,7 @@ function compareSeed(id) {
   const all = existsSync(dir) ? readdirSync(dir).filter((f) => /^chrome-\d+\.json$/.test(f)).sort()
     .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8'))) : [];
   const loads = all.filter((l) => !l.crashed && l.nav && typeof l.nav.status === 'number');
-  const out = { id, engineTerminal: engine.terminal.kind, engineRevision: engine.revision, chromeLoads: all.length,
+  const out = { id, engineTerminal: (tableTerminal.get(id) || engine.terminal.kind), engineRevision: engine.revision, chromeLoads: all.length,
                 chromeCounted: loads.length, chrome: all[0] ? all[0].chrome : null, divergences: [], variance: {} };
   if (!loads.length) { out.skipped = all.length ? 'no Chrome load answered a status' : 'no Chrome capture'; return out; }
   const div = (kind, detail) => out.divergences.push({ kind, ...detail });
