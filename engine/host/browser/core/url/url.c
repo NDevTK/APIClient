@@ -2064,7 +2064,7 @@ static unsigned url_setter_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
    a record a setter derived, the members it keeps (url_setter_page_decided). */
 static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page)
 {
-    const JSValue *ops;
+    const JSValue *ops, *of;
     int n = concolic_kept_operands(rec, "URL", &ops);
     unsigned base_mask = ~0u;
     UrlRecord b;
@@ -2077,7 +2077,11 @@ static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
     if (!n) return url_setter_page_decided(ctx, rec, page);
     if (!(concolic_is(ops[0]) || JS_IsString(ops[0]))) return 0;
     url_record_init(&b);
-    if (n > 1 && concolic_is(ops[1])) {
+    if (n > 1 && concolic_kept_operands(ops[1], "href", &of) == 1) {
+        /* The href of a record this file keeps is that record: what it decides of the base is its own answer. */
+        base_mask = url_record_page_decided(ctx, of[0], &b);
+        have_base = base_mask != 0;
+    } else if (n > 1 && concolic_is(ops[1])) {
         char *bd = url_page_prefix(ctx, ops[1], &len);
 
         base_mask = url_prefix_decided(url_prefix_parse(bd, len, NULL, &b), &b);
