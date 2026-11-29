@@ -82,6 +82,7 @@ version = "0.0.0"
 dependencies = [
  "apiclient-check",
  "libc",
+ "sha2",
  "windows-sys",
 ]
 

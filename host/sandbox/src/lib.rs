@@ -25,7 +25,7 @@ pub mod linux;
 #[cfg(target_os = "linux")]
 use linux as backend;
 #[cfg(windows)]
-mod windows;
+pub mod windows;
 #[cfg(windows)]
 use windows as backend;
 #[cfg(target_os = "macos")]

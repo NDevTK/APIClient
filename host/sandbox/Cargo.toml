@@ -9,6 +9,8 @@ publish.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# The AppContainer package name's hash (windows/appcontainer.rs).
+sha2.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",

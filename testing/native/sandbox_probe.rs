@@ -562,8 +562,8 @@ mod probe {
     }
 }
 
-/// The Windows backend's rows: the restricted token refuses a file only the user may read, and the job's
-/// process limit and low integrity hold, beside the shared rows.
+/// The Windows backend's rows: the restricted and lockdown tokens refuse files, win32k lockdown, the alternate
+/// desktop, and the network role's AppContainer, beside the shared rows.
 #[cfg(windows)]
 mod probe {
     use std::ffi::OsStr;
@@ -581,6 +581,53 @@ mod probe {
             Err(e) => e.raw_os_error().unwrap_or(-1),
         };
         write!(chan, "{code}").expect("the report");
+        std::process::exit(0);
+    }
+
+    /// Whether this process's token is an AppContainer token (TokenIsAppContainer), as 1 or 0.
+    fn is_app_container() -> u32 {
+        use windows_sys::Win32::Security::{GetTokenInformation, TokenIsAppContainer};
+        let mut v = 0u32;
+        let mut n = 0u32;
+        // SAFETY: GetCurrentProcessToken's pseudo-handle (-4) and a writable DWORD of the size passed.
+        let r = unsafe {
+            GetTokenInformation(
+                -4isize as windows_sys::Win32::Foundation::HANDLE,
+                TokenIsAppContainer,
+                (&mut v as *mut u32).cast(),
+                4,
+                &mut n,
+            )
+        };
+        assert!(
+            r != 0,
+            "TokenIsAppContainer: {}",
+            std::io::Error::last_os_error()
+        );
+        v
+    }
+
+    /// 0 where opening `path` for reading succeeds, else the OS error.
+    fn open_code(path: &str) -> i32 {
+        match std::fs::File::open(path) {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        }
+    }
+
+    /// A network-role child that reports whether its token is an AppContainer token, and opening a file its
+    /// package was granted and one it was not.
+    fn app_container_child(granted: &str, ungranted: &str) -> ! {
+        let mut locked = lockdown(Role::Network, &[]);
+        let mut chan = locked.channel();
+        write!(
+            chan,
+            "ac={} granted={} ungranted={}",
+            is_app_container(),
+            open_code(granted),
+            open_code(ungranted)
+        )
+        .expect("the report");
         std::process::exit(0);
     }
 
@@ -701,6 +748,9 @@ mod probe {
         if args.len() == 2 && args[1] == "--desktop" {
             desktop_child();
         }
+        if args.len() == 4 && args[1] == "--app-container" {
+            app_container_child(&args[2], &args[3]);
+        }
         let me = std::env::current_exe().expect("this binary's path");
         let mut rows = common::rows(&me);
         // A file in the user's own temporary directory, whose ACL grants the user and administrators and not
@@ -806,6 +856,51 @@ mod probe {
             (&armed, armed_exit),
             &control,
             before.starts_with("sbox_alternate_desktop_") && after == before && control != before,
+        ));
+        // The network role's AppContainer: a file granted to its package is read and one not granted is
+        // refused (ERROR_ACCESS_DENIED, 5), though both grant the user, whose token the role holds. The control
+        // is the probe itself, no AppContainer, reading both.
+        let temp = |which: &str| {
+            let f = std::env::temp_dir().join(format!(
+                "apiclient-probe-{which}-{}.txt",
+                std::process::id()
+            ));
+            std::fs::write(&f, b"probe").expect("the probe's file");
+            f
+        };
+        let (granted, ungranted) = (temp("granted"), temp("ungranted"));
+        apiclient_sandbox::windows::appcontainer::network(&me).grant(
+            &granted,
+            windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ,
+        );
+        let (g, u) = (
+            granted.to_string_lossy().into_owned(),
+            ungranted.to_string_lossy().into_owned(),
+        );
+        let (armed, armed_exit) = report_of(
+            &me,
+            Role::Network,
+            &[
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--app-container"),
+                OsStr::new(&g),
+                OsStr::new(&u),
+            ],
+        );
+        let control = format!(
+            "ac={} granted={} ungranted={}",
+            is_app_container(),
+            open_code(&g),
+            open_code(&u)
+        );
+        for f in [&granted, &ungranted] {
+            std::fs::remove_file(f).expect("removing the probe's file");
+        }
+        rows.push(row(
+            "AppContainer: a file granted to the network role's package",
+            (&armed, armed_exit),
+            &control,
+            armed == "ac=1 granted=0 ungranted=5" && control == "ac=0 granted=0 ungranted=0",
         ));
         common::report(&rows);
     }

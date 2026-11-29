@@ -1,16 +1,18 @@
 //! The Windows backend, on Chromium's sandbox/win model. A sandboxed program runs under a restricted token at
-//! low integrity (USER_LOCKDOWN for the engine and network roles, USER_LIMITED for the chrome; every role's
-//! main thread impersonates USER_RESTRICTED_SAME_ACCESS only until lockdown), in a job object that kills it when the zone's handle closes, forbids breakaway and
-//! a second process, and withholds the desktop, clipboard, global atoms and other processes' USER handles, with
-//! the creation-time process mitigation policies, win32k lockdown among them for every role but the chrome, on
-//! an alternate window station and desktop (desktop.rs); it seals by prohibiting dynamic code. Its channel is one end
-//! of an overlapped named pipe, which it holds as its standard input and nothing else.
+//! low integrity (USER_LOCKDOWN for the engine, USER_LIMITED for the chrome; their main thread impersonates
+//! USER_RESTRICTED_SAME_ACCESS only until lockdown) or, for the network role, under this process's token in an
+//! AppContainer (appcontainer.rs), in a job object that kills it when the zone's handle closes, forbids breakaway
+//! and a second process, and withholds the desktop, clipboard, global atoms and other processes' USER handles,
+//! with the creation-time process mitigation policies, win32k lockdown among them for every role but the
+//! chrome, on an alternate window station and desktop (desktop.rs); it seals by prohibiting dynamic code. Its
+//! channel is one end of an overlapped named pipe, which it holds as its standard input and nothing else.
 //!
-//! Named residual. Not covered: AppContainer, and the roles' file grants (the network role's CA bundle and
-//! resolver files are unreachable to its lockdown token, as every file is). Next diff: an AppContainer profile
-//! per role with its grants as capabilities. Its absence shows as the network role failing to read its CA
-//! bundle on Windows, once the network process builds there.
+//! Named residual. Not covered: the network role's file grants (its CA bundle and resolver files are not
+//! granted to its AppContainer's package, so they are refused to it as every user file is). Next diff: the
+//! zone grants the role's files to the package at spawn. Its absence shows as the network role failing to
+//! read its CA bundle on Windows, once the network process builds there.
 
+pub mod appcontainer;
 mod desktop;
 pub(crate) mod platform;
 mod pump;
@@ -58,6 +60,56 @@ pub(crate) fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
 
 fn last_error() -> std::io::Error {
     std::io::Error::last_os_error()
+}
+
+/// A system DLL loaded at run time from System32 alone, never imported: every role is this same binary, and an
+/// import loads before main in each, where win32k lockdown fails a process whose imports pull in user32. It
+/// stays loaded for the process.
+pub(crate) struct SystemModule {
+    handle: windows_sys::Win32::Foundation::HMODULE,
+    name: &'static str,
+}
+
+impl SystemModule {
+    pub(crate) fn load(name: &'static str) -> SystemModule {
+        use windows_sys::Win32::System::LibraryLoader::{
+            LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+        };
+        let wide_name = wide(std::ffi::OsStr::new(name));
+        // SAFETY: a NUL-terminated name and no file handle.
+        let handle = unsafe {
+            LoadLibraryExW(
+                wide_name.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
+        assert!(!handle.is_null(), "{name} did not load: {}", last_error());
+        SystemModule { handle, name }
+    }
+
+    /// The export `sym` (NUL-terminated) as the function pointer type `T`.
+    ///
+    /// # Safety
+    /// `T` is the export's own signature.
+    pub(crate) unsafe fn export<T: Copy>(&self, sym: &[u8]) -> T {
+        use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+        assert!(sym.last() == Some(&0), "an export name is NUL-terminated");
+        // SAFETY: `sym` is NUL-terminated and `handle` a loaded module.
+        let p = unsafe { GetProcAddress(self.handle, sym.as_ptr()) }.unwrap_or_else(|| {
+            panic!(
+                "{} exports no {}",
+                self.name,
+                String::from_utf8_lossy(&sym[..sym.len() - 1])
+            )
+        });
+        assert!(
+            size_of::<T>() == size_of_val(&p),
+            "a function pointer type the size of GetProcAddress's"
+        );
+        // SAFETY: the caller states `T` is the export's signature, a function pointer of the same size.
+        unsafe { std::mem::transmute_copy::<unsafe extern "system" fn() -> isize, T>(&p) }
+    }
 }
 
 /// One end of an overlapped byte-mode named pipe.

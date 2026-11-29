@@ -15,9 +15,8 @@ use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GENERIC_READ, HANDLE};
 use windows_sys::Win32::Security::Authorization::{
-    DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, NO_MULTIPLE_TRUSTEE,
-    SE_WINDOW_OBJECT, SetEntriesInAclW, SetSecurityInfo, TRUSTEE_IS_SID,
-    TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+    DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, SE_WINDOW_OBJECT,
+    SetEntriesInAclW, SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
     ACL, ACL_REVISION, AddMandatoryAce, DACL_SECURITY_INFORMATION, InitializeAcl,
@@ -25,15 +24,14 @@ use windows_sys::Win32::Security::{
     SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorDacl, WinBuiltinAnyPackageSid,
     WinLowLabelSid, WinRestrictedCodeSid, WinWorldSid,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::StationsAndDesktops::{
     DESKTOP_CREATEMENU, DESKTOP_CREATEWINDOW, DESKTOP_HOOKCONTROL, DESKTOP_JOURNALPLAYBACK,
     DESKTOP_JOURNALRECORD, DESKTOP_READOBJECTS, DESKTOP_SWITCHDESKTOP, HDESK, HWINSTA, UOI_NAME,
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
-use super::spawn::well_known;
-use super::{last_error, wide};
+use super::spawn::{trustee, well_known};
+use super::{SystemModule, last_error, wide};
 
 /// winuser.h's window station rights CreateAltWindowStation asks for.
 const WINSTA_READATTRIBUTES: u32 = 0x0002;
@@ -77,40 +75,17 @@ struct User32 {
         unsafe extern "system" fn(HANDLE, i32, *mut core::ffi::c_void, u32, *mut u32) -> i32,
 }
 
-/// The export `sym` (NUL-terminated) of the loaded module `m` as the function pointer type `T`.
-///
-/// # Safety
-/// `T` is the export's own signature.
-unsafe fn export<T: Copy>(m: windows_sys::Win32::Foundation::HMODULE, sym: &[u8]) -> T {
-    // SAFETY: `sym` is NUL-terminated and `m` a loaded module.
-    let p = unsafe { GetProcAddress(m, sym.as_ptr()) }.unwrap_or_else(|| {
-        panic!(
-            "user32.dll exports no {}",
-            String::from_utf8_lossy(&sym[..sym.len() - 1])
-        )
-    });
-    assert!(
-        size_of::<T>() == size_of_val(&p),
-        "a function pointer type the size of GetProcAddress's"
-    );
-    // SAFETY: the caller states `T` is the export's signature, a function pointer of the same size.
-    unsafe { std::mem::transmute_copy::<unsafe extern "system" fn() -> isize, T>(&p) }
-}
-
 fn user32() -> User32 {
-    let name = wide(std::ffi::OsStr::new("user32.dll"));
-    // SAFETY: a NUL-terminated name; the module stays loaded for the process.
-    let m = unsafe { LoadLibraryW(name.as_ptr()) };
-    assert!(!m.is_null(), "user32.dll did not load: {}", last_error());
+    let m = SystemModule::load("user32.dll");
     // SAFETY: each field's type is the named export's signature (winuser.h).
     unsafe {
         User32 {
-            get_process_window_station: export(m, b"GetProcessWindowStation\0"),
-            create_window_station: export(m, b"CreateWindowStationW\0"),
-            get_thread_desktop: export(m, b"GetThreadDesktop\0"),
-            set_process_window_station: export(m, b"SetProcessWindowStation\0"),
-            create_desktop: export(m, b"CreateDesktopW\0"),
-            get_user_object_information: export(m, b"GetUserObjectInformationW\0"),
+            get_process_window_station: m.export(b"GetProcessWindowStation\0"),
+            create_window_station: m.export(b"CreateWindowStationW\0"),
+            get_thread_desktop: m.export(b"GetThreadDesktop\0"),
+            set_process_window_station: m.export(b"SetProcessWindowStation\0"),
+            create_desktop: m.export(b"CreateDesktopW\0"),
+            get_user_object_information: m.export(b"GetUserObjectInformationW\0"),
         }
     }
 }
@@ -158,16 +133,6 @@ fn dacl_of(h: HANDLE) -> (*mut ACL, PSECURITY_DESCRIPTOR) {
     };
     assert!(r == 0, "GetSecurityInfo on a window object failed: {r}");
     (dacl, sd)
-}
-
-fn trustee(sid: &mut [u8]) -> TRUSTEE_W {
-    TRUSTEE_W {
-        pMultipleTrustee: std::ptr::null_mut(),
-        MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
-        TrusteeForm: TRUSTEE_IS_SID,
-        TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
-        ptstrName: sid.as_mut_ptr().cast(),
-    }
 }
 
 /// An absolute descriptor over `dacl`, which must outlive it.

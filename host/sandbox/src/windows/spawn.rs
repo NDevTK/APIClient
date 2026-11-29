@@ -11,6 +11,9 @@ use windows_sys::Win32::Foundation::{
     HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, STILL_ACTIVE, SetHandleInformation,
     WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
+use windows_sys::Win32::Security::Authorization::{
+    NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+};
 use windows_sys::Win32::Security::{
     CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, DuplicateTokenEx, EqualSid,
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, LUID_AND_ATTRIBUTES, PSID,
@@ -21,6 +24,7 @@ use windows_sys::Win32::Security::{
     TokenPrivileges, TokenUser, WELL_KNOWN_SID_TYPE, WinBuiltinUsersSid, WinInteractiveSid,
     WinLowLabelSid, WinNullSid, WinRestrictedCodeSid, WinWorldSid,
 };
+use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
@@ -97,6 +101,17 @@ pub(super) fn well_known(kind: WELL_KNOWN_SID_TYPE) -> Vec<u8> {
     sid
 }
 
+/// An access-control entry's trustee naming `sid`, which must outlive it.
+pub(super) fn trustee(sid: &mut [u8]) -> TRUSTEE_W {
+    TRUSTEE_W {
+        pMultipleTrustee: std::ptr::null_mut(),
+        MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+        TrusteeForm: TRUSTEE_IS_SID,
+        TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+        ptstrName: sid.as_mut_ptr().cast(),
+    }
+}
+
 /// GetTokenInformation's answer for `class`, in a buffer of the size it asks for.
 #[track_caller]
 fn token_info(token: HANDLE, class: i32) -> Vec<u64> {
@@ -113,8 +128,10 @@ fn token_info(token: HANDLE, class: i32) -> Vec<u64> {
 /// Chromium's token levels (sandbox/win/src/restricted_token_utils.cc) this backend makes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TokenLevel {
+    /// USER_UNPROTECTED: this process's token unchanged. The network role's, whose AppContainer bounds it.
+    Unprotected,
     /// USER_RESTRICTED_SAME_ACCESS: nothing removed, and access checked a second time against the user and
-    /// every group, so it grants what this process's token grants. The initial token of every role.
+    /// every group, so it grants what this process's token grants. The initial token of the engine and chrome.
     RestrictedSameAccess,
     /// USER_LIMITED: every privilege but traverse removed, every group but Users, Everyone and Interactive
     /// deny-only, and access checked a second time against Everyone, Users, RESTRICTED and the logon session.
@@ -124,12 +141,24 @@ enum TokenLevel {
     Lockdown,
 }
 
-/// The token a role's program holds after its lockdown: the lockdown token for the engine and network roles,
-/// which touch no object of their own; the limited one for the chrome, which reaches its desktop.
+/// The token a role's program holds after its lockdown: the lockdown token for the engine, which touches no
+/// object of its own; the limited one for the chrome, which reaches its desktop; and for the network role,
+/// which reads the files the zone grants its AppContainer, this process's own (appcontainer.rs).
 fn final_level(role: Role) -> TokenLevel {
     match role {
-        Role::Engine | Role::Network => TokenLevel::Lockdown,
+        Role::Engine => TokenLevel::Lockdown,
+        Role::Network => TokenLevel::Unprotected,
         Role::Chrome => TokenLevel::Limited,
+    }
+}
+
+/// The token a role's main thread impersonates while it starts: USER_RESTRICTED_SAME_ACCESS, as sandbox_win.cc's
+/// AddDefaultConfigForSandboxedProcess sets it, but for the network role, whose two levels are both
+/// USER_UNPROTECTED as NetworkInitializeConfig sets them.
+fn initial_level(role: Role) -> TokenLevel {
+    match role {
+        Role::Engine | Role::Chrome => TokenLevel::RestrictedSameAccess,
+        Role::Network => TokenLevel::Unprotected,
     }
 }
 
@@ -160,7 +189,7 @@ fn restricted_token(level: TokenLevel) -> OwnedHandle {
     // SAFETY: GetTokenInformation(TokenUser) wrote a TOKEN_USER at the buffer's start.
     let user_sid = unsafe { (*(user.as_ptr() as *const TOKEN_USER)).User.Sid };
     let mut sids = match level {
-        TokenLevel::RestrictedSameAccess => Vec::new(),
+        TokenLevel::Unprotected | TokenLevel::RestrictedSameAccess => Vec::new(),
         TokenLevel::Limited => vec![
             well_known(WinWorldSid),
             well_known(WinBuiltinUsersSid),
@@ -178,14 +207,17 @@ fn restricted_token(level: TokenLevel) -> OwnedHandle {
     let privileges = token_info(raw(&own), TokenPrivileges);
     // restricted_token_utils.cc's deny_sids: every group but the integrity label and the logon session
     // deny-only (restricted_token.cc's BuildDenyOnlySids), but for USER_LIMITED's exceptions (Users,
-    // Everyone, Interactive); USER_LOCKDOWN makes the user deny-only too, USER_RESTRICTED_SAME_ACCESS none.
+    // Everyone, Interactive); USER_LOCKDOWN makes the user deny-only too, USER_RESTRICTED_SAME_ACCESS and
+    // USER_UNPROTECTED none.
     let exceptions = match level {
         TokenLevel::Limited => vec![
             well_known(WinBuiltinUsersSid),
             well_known(WinWorldSid),
             well_known(WinInteractiveSid),
         ],
-        TokenLevel::RestrictedSameAccess | TokenLevel::Lockdown => Vec::new(),
+        TokenLevel::Unprotected | TokenLevel::RestrictedSameAccess | TokenLevel::Lockdown => {
+            Vec::new()
+        }
     };
     let mut disable: Vec<SID_AND_ATTRIBUTES> = Vec::new();
     // SAFETY: GetTokenInformation wrote a TOKEN_USER, a TOKEN_GROUPS and a TOKEN_PRIVILEGES at the starts of
@@ -195,6 +227,9 @@ fn restricted_token(level: TokenLevel) -> OwnedHandle {
         for sa in std::slice::from_raw_parts(g.Groups.as_ptr(), g.GroupCount as usize) {
             let integrity = (sa.Attributes & SE_GROUP_INTEGRITY as u32) != 0;
             let logon = (sa.Attributes as i32 & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID;
+            if level == TokenLevel::Unprotected {
+                continue;
+            }
             if level == TokenLevel::RestrictedSameAccess {
                 // restricted_token.cc's BuildRestrictedSids: every group but the integrity label.
                 if !integrity {
@@ -226,7 +261,7 @@ fn restricted_token(level: TokenLevel) -> OwnedHandle {
                 Sid: user_sid,
                 Attributes: 0,
             }),
-            TokenLevel::Limited => {}
+            TokenLevel::Unprotected | TokenLevel::Limited => {}
         }
         let p = &*(privileges.as_ptr() as *const TOKEN_PRIVILEGES);
         std::slice::from_raw_parts(p.Privileges.as_ptr(), p.PrivilegeCount as usize).to_vec()
@@ -240,7 +275,7 @@ fn restricted_token(level: TokenLevel) -> OwnedHandle {
     // DeleteAllPrivileges: USER_LIMITED keeps the traverse privilege (SeChangeNotify, which
     // DISABLE_MAX_PRIVILEGE spares); USER_LOCKDOWN loses it too, so every privilege is named.
     let (flags, delete): (u32, &[LUID_AND_ATTRIBUTES]) = match level {
-        TokenLevel::RestrictedSameAccess => (0, &[]),
+        TokenLevel::Unprotected | TokenLevel::RestrictedSameAccess => (0, &[]),
         TokenLevel::Limited => (DISABLE_MAX_PRIVILEGE, &[]),
         TokenLevel::Lockdown => (0, &all_privileges),
     };
@@ -432,25 +467,34 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     let chan = spec.channel.0;
     // broker_services.cc's CreateSandboxProcess: the program's primary token is its final level, and while it
     // starts (the loader, its DLLs' initialization, user32's connection to its desktop) its main thread
-    // impersonates the initial token, USER_RESTRICTED_SAME_ACCESS for every role as sandbox_win.cc's
-    // AddDefaultConfigForSandboxedProcess sets it, which lockdown reverts.
+    // impersonates the initial token, which lockdown reverts. sandbox_policy_base.cc's MakeTokens makes both
+    // AppContainer tokens for a role that has one.
+    let container = super::appcontainer::of(spec.role, spec.program);
     let token = restricted_token(final_level(spec.role));
-    let initial = {
-        let same = restricted_token(TokenLevel::RestrictedSameAccess);
-        let mut imp: HANDLE = std::ptr::null_mut();
-        // SAFETY: a token this function owns and a writable handle slot.
-        let r = unsafe {
-            DuplicateTokenEx(
-                raw(&same),
-                TOKEN_ALL_ACCESS,
-                std::ptr::null(),
-                SecurityImpersonation,
-                TokenImpersonation,
-                &mut imp,
-            )
-        };
-        check(r, "DuplicateTokenEx");
-        owned(imp, "DuplicateTokenEx")
+    let initial = restricted_token(initial_level(spec.role));
+    let (token, initial) = match &container {
+        Some(c) => {
+            // The loader maps the program's image under the AppContainer token, so its package reads and
+            // executes it, as sandbox_win.cc's AddAppContainerProfileToConfig checks Chromium's can.
+            c.grant(spec.program, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
+            (c.primary_token(&token), c.impersonation_token(&initial))
+        }
+        None => {
+            let mut imp: HANDLE = std::ptr::null_mut();
+            // SAFETY: a token this function owns and a writable handle slot.
+            let r = unsafe {
+                DuplicateTokenEx(
+                    raw(&initial),
+                    TOKEN_ALL_ACCESS,
+                    std::ptr::null(),
+                    SecurityImpersonation,
+                    TokenImpersonation,
+                    &mut imp,
+                )
+            };
+            check(r, "DuplicateTokenEx");
+            (token, owned(imp, "DuplicateTokenEx"))
+        }
     };
     let job = job();
     // The network role keeps the spawner's stderr, which the zone does not relay; a duplicate is inherited.
