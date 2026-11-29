@@ -1215,6 +1215,10 @@ void concolic_chain_stats(long *segs, long *entries, long *bytes) {
 static Cons    *g_pins = NULL;  static int g_pins_n = 0, g_pins_cap = 0;   /* the running flow's head */
 static int     *g_pins_hash = NULL; static int g_pins_hash_cap = 0;        /* …and its index (key -> idx+1) */
 static ConsSeg *g_pins_base = NULL;                                        /* the frozen chain under it */
+/* The head's witness list: ConsSeg's `wit` for the head, the indices of the head entries that carry a pin or an
+   assumed decision, in entry order. Kept where an entry gains either (cons_head_wit_insert), so a record's
+   witness reads what is witnessed and not the whole head. */
+static int     *g_pins_wit = NULL;  static int g_pins_wit_n = 0, g_pins_wit_cap = 0;
 /* Whether the running flow's path has contradicted an example: a one-way latch over the path, inherited at a fork
    and carried by the blob like `mint_ord` (cold.c's empty blob clears it and the replay raises it again). It
    spares every example read (two per `+` over an unknown) a cons_lookup, which is charged as work, so it answers
@@ -1272,6 +1276,46 @@ static void cons_hash_rebuild(void) {   /* size to >= 2*n (power of two), re-ins
     g_pins_hash = nh; g_pins_hash_cap = nc;
     memset(g_pins_hash, 0, (size_t)g_pins_hash_cap * sizeof(int));
     for (i = 0; i < g_pins_n; i++) cons_hash_put(i);
+}
+/* Room for one more index in the head's witness list. Grown into a local and published after, as the index is:
+   the allocation can sell a flow (solver/reclaim.h), and the list must stay whole for an enumeration the sale
+   makes. Called before the write that witnesses an entry, so the insert after it allocates nothing. */
+static void cons_head_wit_reserve(void) {
+    int nc;
+    int *nw;
+
+    if (g_pins_wit_n < g_pins_wit_cap) return;
+    nc = g_pins_wit_cap ? g_pins_wit_cap * 2 : 8;
+    nw = reclaim_malloc((size_t)nc * sizeof *nw);
+    CHECK(nw, "concolic: OOM listing the path-constraint head's witnessed entries");
+    if (g_pins_wit_n) memcpy(nw, g_pins_wit, (size_t)g_pins_wit_n * sizeof *nw);
+    free(g_pins_wit);
+    g_pins_wit = nw; g_pins_wit_cap = nc;
+}
+/* Head entry `i` has just gained a pin or an assumed decision and carried neither before: listed in entry order.
+   The insertion moves only the listed entries above `i`, which an enumeration of the list visits anyway. */
+static void cons_head_wit_insert(int i) {
+    int k = g_pins_wit_n;
+
+    DCHECKF(i >= 0 && i < g_pins_n && (g_pins[i].val || g_pins[i].adec) && g_pins_wit_n < g_pins_wit_cap,
+            "head entry %d was listed as witnessed while it carries no pin or assumed decision, is outside the "
+            "head (%d entries), or with no room reserved", i, g_pins_n);
+    while (k > 0 && g_pins_wit[k - 1] > i) { g_pins_wit[k] = g_pins_wit[k - 1]; k--; }
+    DCHECKF(k == 0 || g_pins_wit[k - 1] != i, "head entry %d was listed as witnessed twice — the caller lists an "
+            "entry only on its first pin or assumed decision", i);
+    g_pins_wit[k] = i;
+    g_pins_wit_n++;
+}
+/* The head's witness list rebuilt from its entries, for a head that arrives whole (a cross-session restore). */
+static void cons_head_wit_build(const Cons *e, int n, int **wit, int *wit_n, int *wit_cap) {
+    int m = 0;
+
+    for (int i = 0; i < n; i++) m += e[i].val || e[i].adec;
+    *wit = m ? reclaim_malloc((size_t)m * sizeof **wit) : NULL;
+    CHECK(!m || *wit, "concolic: OOM listing a restored path-constraint head's witnessed entries");
+    *wit_n = 0; *wit_cap = m;
+    for (int i = 0; i < n; i++)
+        if (e[i].val || e[i].adec) (*wit)[(*wit_n)++] = i;
 }
 static int cons_seg_span_len(const ConsSeg *s) { return s->depth & -s->depth; }
 /* The witness list of `s` and its `wit_at` (see the struct), over entries that are here, with `base` linked. */
@@ -1382,6 +1426,7 @@ static Cons *cons_entry(const char *key) {
     i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
     if (i >= 0) return &g_pins[i];
     below = cons_chain_find(key, kh);   /* the head misses, so this is the chain's entry or nothing */
+    if (below && (below->val || below->adec)) cons_head_wit_reserve();
     if (g_pins_n >= g_pins_cap) {
         int nc = g_pins_cap ? g_pins_cap * 2 : 8;
         Cons *np = reclaim_realloc(g_pins, (size_t)nc * sizeof(Cons));
@@ -1503,6 +1548,7 @@ static Cons *cons_entry(const char *key) {
         g_pins[g_pins_n].nsub = below->nsub;
     }
     g_pins_n++;
+    if (g_pins[g_pins_n - 1].val || g_pins[g_pins_n - 1].adec) cons_head_wit_insert(g_pins_n - 1);
     if (!g_pins_hash || g_pins_hash_cap < g_pins_n * 2) cons_hash_rebuild();
     else cons_hash_put(g_pins_n - 1);
     DCHECK(cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh) == g_pins_n - 1,
@@ -1608,8 +1654,13 @@ int concolic_pin_store(const char *src, const char *root, ConcolicLit kind, cons
                          "is decided by exactly that");
     /* §7.2.10 SameValueZero ( x, y ) has §7.2.14's step 1 and differs only over NaN, so it determines too. */
     if ((algo == JS_CONCOLIC_EQ_STRICT || algo == JS_CONCOLIC_EQ_SAME_VALUE_ZERO) && src) {   /* NULL: the demand alone */
+        int listed;
+
         c = cons_entry(src);
+        listed = c->val || c->adec;
+        if (!listed) cons_head_wit_reserve();
         free(c->val); c->val = reclaim_strdup(val); CHECK(c->val, "concolic: OOM pin value");
+        if (!listed) cons_head_wit_insert((int)(c - g_pins));
         c->valkind = (signed char)kind;
         c->val_assumed = 0;   /* concolic_pin_note_assumed raises it for an arm no example confirmed */
         g_pin_any = 1;   /* the one write of a pin value, so the one place the latch can be raised */
@@ -2047,6 +2098,7 @@ void concolic_clear_pins(void) {
     for (i = 0; i < g_pins_n; i++) cons_entry_free(&g_pins[i]);
     free(g_pins); g_pins = NULL; g_pins_n = g_pins_cap = 0;
     free(g_pins_hash); g_pins_hash = NULL; g_pins_hash_cap = 0;
+    free(g_pins_wit); g_pins_wit = NULL; g_pins_wit_n = g_pins_wit_cap = 0;
     if (g_pins_base) cons_seg_reach_drop(g_pins_base);
     cons_seg_unref(g_pins_base); g_pins_base = NULL;
     g_cand_delivered = 0;
@@ -2071,12 +2123,13 @@ unsigned concolic_env_read(void) { return g_env_read; }
 typedef struct {
     ConsSeg *seg; int delivered; uint32_t mint_ord, env_calls[CONCOLIC_ENV_CALL_N]; unsigned env_read; uint8_t ex_contra_any, pin_any, type_facet_any;
     Cons *head; int head_n, head_cap; int *head_hash; int head_hash_cap; long head_bytes;
+    int *head_wit; int head_wit_n, head_wit_cap;   /* the head's witness list, with the head */
     int rest;   /* a written stub's: it holds no reach on `seg` (concolic_pins_blob_rest) */
 } PinBlob;
 size_t concolic_pins_blob_blocks(const void *blob) {
     const PinBlob *b = blob;
 
-    return c_alloc_block(b) + c_alloc_block(b->head) + c_alloc_block(b->head_hash);
+    return c_alloc_block(b) + c_alloc_block(b->head) + c_alloc_block(b->head_hash) + c_alloc_block(b->head_wit);
 }
 
 void *concolic_pins_suspend(void) {
@@ -2085,6 +2138,7 @@ void *concolic_pins_suspend(void) {
              "flow whose constraint is lost would re-fork every branch it has already decided");
     /* Taken, not moved: the parent keeps holding what it had. */
     b->head = NULL; b->head_n = b->head_cap = b->head_hash_cap = 0; b->head_hash = NULL; b->head_bytes = 0;
+    b->head_wit = NULL; b->head_wit_n = b->head_wit_cap = 0;
     b->rest = 0;
     b->delivered = g_cand_delivered;
     b->mint_ord = g_mint_ord;   /* taken, not moved, for the same reason */
@@ -2134,6 +2188,9 @@ void *concolic_pins_suspend(void) {
         }
         g_pins = NULL; g_pins_n = g_pins_cap = 0;
         g_pins_hash = NULL; g_pins_hash_cap = 0;
+        DCHECKF(s->wit_n == g_pins_wit_n, "the head's witness list held %d entries and its freeze lists %d — an "
+                "entry gained a pin or an assumed decision at a write that did not list it", g_pins_wit_n, s->wit_n);
+        free(g_pins_wit); g_pins_wit = NULL; g_pins_wit_n = g_pins_wit_cap = 0;   /* cons_seg_wit listed them */
         g_pins_base = s;                          /* the running flow continues on top of what it just froze */
         b->seg = s;
     }
@@ -2158,11 +2215,13 @@ void *concolic_pins_park(void) {
     b->rest = 0;
     b->head = g_pins; b->head_n = g_pins_n; b->head_cap = g_pins_cap;
     b->head_hash = g_pins_hash; b->head_hash_cap = g_pins_hash_cap;
+    b->head_wit = g_pins_wit; b->head_wit_n = g_pins_wit_n; b->head_wit_cap = g_pins_wit_cap;
     b->head_bytes = 0;
     for (int k = 0; k < g_pins_n; k++) b->head_bytes += cons_entry_bytes(&g_pins[k]);
     g_cons_parked_entries_live += g_pins_n; g_cons_parked_bytes_live += b->head_bytes;
     g_pins = NULL; g_pins_n = g_pins_cap = 0;
     g_pins_hash = NULL; g_pins_hash_cap = 0;
+    g_pins_wit = NULL; g_pins_wit_n = g_pins_wit_cap = 0;
     g_pins_base = NULL;
     return b;
 }
@@ -2178,8 +2237,10 @@ void concolic_pins_resume(void *blob) {
     /* A parked head comes back whole; a fork's blob holds none, and its empty head installs as one. */
     g_pins = b->head; g_pins_n = b->head_n; g_pins_cap = b->head_cap;
     g_pins_hash = b->head_hash; g_pins_hash_cap = b->head_hash_cap;
+    g_pins_wit = b->head_wit; g_pins_wit_n = b->head_wit_n; g_pins_wit_cap = b->head_wit_cap;
     g_cons_parked_entries_live -= b->head_n; g_cons_parked_bytes_live -= b->head_bytes;
     b->head = NULL; b->head_n = b->head_cap = b->head_hash_cap = 0; b->head_hash = NULL; b->head_bytes = 0;
+    b->head_wit = NULL; b->head_wit_n = b->head_wit_cap = 0;
     /* After the clear, which resets every per-flow fact this component holds and would erase a restore made
        before it. */
     g_cand_delivered = b->delivered;
@@ -2198,6 +2259,7 @@ void *concolic_pins_blob_empty(void) {
     b->seg = NULL;
     b->rest = 0;
     b->head = NULL; b->head_n = b->head_cap = b->head_hash_cap = 0; b->head_hash = NULL; b->head_bytes = 0;
+    b->head_wit = NULL; b->head_wit_n = b->head_wit_cap = 0;
     /* Nothing delivered either: the flow replays from the baseline and the substitution happens again in this
        session. */
     b->delivered = 0;
@@ -2214,7 +2276,7 @@ void concolic_pins_blob_free(void *blob) {
     PinBlob *b = blob; if (!b) return;
     for (int k = 0; k < b->head_n; k++) cons_entry_free(&b->head[k]);   /* a flow torn down while parked */
     g_cons_parked_entries_live -= b->head_n; g_cons_parked_bytes_live -= b->head_bytes;
-    free(b->head); free(b->head_hash);
+    free(b->head); free(b->head_hash); free(b->head_wit);
     if (b->seg && !b->rest) cons_seg_reach_drop(b->seg);
     cons_seg_unref(b->seg);
     free(b);
@@ -2578,6 +2640,7 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
         e = g;
     }
     b->head = e; b->head_n = n; b->head_hash = hash; b->head_hash_cap = cap;
+    cons_head_wit_build(e, n, &b->head_wit, &b->head_wit_n, &b->head_wit_cap);
     for (int k = 0; k < n; k++) b->head_bytes += cons_entry_bytes(&e[k]);
     g_cons_parked_entries_live += n; g_cons_parked_bytes_live += b->head_bytes;
     b->seg = seg;
@@ -3228,16 +3291,16 @@ static void cons_each(ConsVisit visit, void *ud) {
     BOOK_END(&span);
 }
 
-/* cons_each over the entries that carry a pin or an assumed decision only: the head's, then each segment's witness
-   list (see ConsSeg), so a record's witness walks what it reads plus the head, never the whole path. */
+/* cons_each over the entries that carry a pin or an assumed decision only: the head's witness list, then each
+   segment's (see ConsSeg), so a record's witness walks what it reads, never the whole path or the whole head. */
 static void cons_each_witnessed(ConsVisit visit, void *ud) {
     const ConsSeg *s;
     BookSpan span;
 
     BOOK_BEGIN(&span, BOOK_CONS_WIT);
-    BOOK_UNITS(&span, g_pins_n);
-    for (int i = 0; i < g_pins_n; i++)
-        if (g_pins[i].val || g_pins[i].adec) cons_each_entry(g_pins, i, g_pins_hash, g_pins_hash_cap, visit, ud);
+    BOOK_UNITS(&span, g_pins_wit_n);
+    for (int j = 0; j < g_pins_wit_n; j++)
+        cons_each_entry(g_pins, g_pins_wit[j], g_pins_hash, g_pins_hash_cap, visit, ud);
     for (s = g_pins_base ? g_pins_base->wit_at : NULL; s; s = s->base ? s->base->wit_at : NULL) {
         BOOK_UNITS(&span, s->wit_n);
         for (int j = 0; j < s->wit_n; j++) cons_each_entry(s->e, s->wit[j], s->hash, s->hash_cap, visit, ud);
@@ -3304,8 +3367,10 @@ void concolic_note_assumed_branch(const char *key, const char *shape, int arm, i
                 "a branch noted assumed under `%s` was noted again for a different decision", key);
         return;   /* `if (p)` and `if (!p)` are one decision; the first spelling states it */
     }
+    if (!c->val) cons_head_wit_reserve();
     c->adec = reclaim_strdup(shape);
     CHECK(c->adec, "concolic: OOM recording an assumed decision");
+    if (!c->val) cons_head_wit_insert((int)(c - g_pins));
     c->adec_what = (signed char)CONCOLIC_DECISION_BRANCH;
     c->adec_arm = arm;
     c->adec_neg = (signed char)neg;
@@ -3330,7 +3395,9 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
         free(spelled);
         return;
     }
+    if (!c->val) cons_head_wit_reserve();
     c->adec = spelled;
+    if (!c->val) cons_head_wit_insert((int)(c - g_pins));
     c->adec_what = (signed char)CONCOLIC_DECISION_OUTCOME;
     c->adec_arm = completion;
     c->adec_neg = 0;
