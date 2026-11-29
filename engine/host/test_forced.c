@@ -33017,8 +33017,8 @@ TF_UNIT void probes_stepdomain(const char *js, Probe *tab, int *n) {
     fold_row(&tt, &why, emitted_record_graded_has(js, "/api/stepdq", "derived", "\"name\":\"v\""),
              "NOT REACHED: no derived /api/stepdq record, so the document aborted first (a stepUp() derivation's "
              "identity that omits the control's step domain names two results alike)");
-    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/stepdq", "derived", "\"validValues\":[\"ST\"]"),
-             "the observed run did not answer `ST`: step 2 takes `1` to `2` and step 3 takes it to `3`");
+    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/stepdq", "derived", "\"validValues\":[\"St\"]"),
+             "the observed run did not answer `St`: step 2 takes `1` to `2` and step 3 takes it to `3`");
     const Probe rows[] = {
         { "stepdomain", tt, "/api/stepdq", SESS_EXPLORE, why },
     };
@@ -33032,8 +33032,8 @@ TF_UNIT void probes_splicevalue(const char *js, Probe *tab, int *n) {
     fold_row(&tt, &why, emitted_record_graded_has(js, "/api/splcq", "derived", "\"name\":\"v\""),
              "NOT REACHED: no derived /api/splcq record, so the document aborted first (a setRangeText() "
              "derivation's identity that omits the relevant value names two splices alike)");
-    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/splcq", "derived", "\"validValues\":[\"AB\"]"),
-             "the observed run did not answer `AB`: `1` spliced over `abc` and over `xyz` is `1bc` and `1yz`");
+    fold_row(&tt, &why, emitted_record_graded_has(js, "/api/splcq", "derived", "\"validValues\":[\"Ab\"]"),
+             "the observed run did not answer `Ab`: `1` spliced over `abc` and over `xyz` is `1bc` and `1yz`");
     const Probe rows[] = {
         { "splicevalue", tt, "/api/splcq", SESS_EXPLORE, why },
     };
