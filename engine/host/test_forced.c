@@ -3040,6 +3040,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
 #include "fixture/shvalue.h"
+#include "fixture/pmident.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
@@ -4072,6 +4073,7 @@ TF_DOCS[] = {
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
     { "shvalue", HTML_SHVALUE },
+    { "pmident", HTML_PMIDENT },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
@@ -33129,6 +33131,21 @@ TF_UNIT void probes_shvalue(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `pmident` document (fixture/pmident.h): a posted JSON.stringify of the page's address arrives as
+   that derivation, so the observed run reads Chrome's n=1 out of it. */
+TF_UNIT void probes_pmident(const char *js, Probe *tab, int *n) {
+    const char *p_why = NULL; int p_tt = 1;
+    fold_row(&p_tt, &p_why, !!strstr(js, "\"/api/pmident"),
+             "NOT REACHED: there is no /api/pmident record, so the posted derivation was rebuilt as a read of "
+             "the address's query and the path named one identity with two examples");
+    fold_row(&p_tt, &p_why, param_undriven_count(js, "/api/pmident", "n", "1") > 0,
+             "no undriven record answers Chrome's n=1 out of the posted list");
+    const Probe rows[] = {
+        { "pmident", p_tt, "/api/pmident", SESS_EXPLORE, p_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `seqenumrec` document (fixture/seqenumrec.h): §3.2.21's sequence<KeyUsage> over a reply member
    builds the list importKey normalizes, with Chrome's answer on the observed run's record (the reply's own
    worlds fork the list's length and elements, so other records carry other usages). */
@@ -39729,6 +39746,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
     PROBES_DOC(probes_shvalue);
+    PROBES_DOC(probes_pmident);
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
