@@ -264,6 +264,15 @@ static JSValue signal_list(JSContext *ctx, JSValueConst sig, const char *name, i
     return arr;
 }
 
+/* Element `i` of an Array this file owns (a signal's abort algorithms, its source and dependent signal lists, the
+   signals one abort collects), written by [[DefineOwnProperty]] (ECMA-262 §7.3.6 CreateDataPropertyOrThrow): each
+   is an Array of the page's realm, and a [[Set]] at or past its end consults %Array.prototype%, where a page may
+   put a setter. Takes `v`. */
+static void abort_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "abort: OOM writing a list");
+}
+
 static uint32_t array_len(JSContext *ctx, JSValueConst arr);
 
 static void signal_list_append(JSContext *ctx, JSValueConst sig, const char *name, JSValueConst v)
@@ -273,7 +282,7 @@ static void signal_list_append(JSContext *ctx, JSValueConst sig, const char *nam
     /* The list is created on demand and the allocation is a CHECK, so the only way this is not an array is a
        caller that handed a non-signal — which is a bug in the caller and not a case to skip quietly. */
     DCHECK(JS_IsArray(arr), "a signal list was appended to on something that is not an AbortSignal");
-    JS_SetPropertyUint32(ctx, arr, array_len(ctx, arr), JS_DupValue(ctx, v));
+    abort_list_put(ctx, arr, array_len(ctx, arr), JS_DupValue(ctx, v));
     JS_FreeValue(ctx, arr);
 }
 
@@ -365,7 +374,7 @@ JSValue abort_signal_dependent_new(JSContext *ctx, JSValueConst *signals, int n)
 
     CHECK(!JS_IsException(list), "the source list of a dependent AbortSignal could not be allocated");
     for (i = 0; i < n; i++)
-        JS_SetPropertyUint32(ctx, list, (uint32_t)i, JS_DupValue(ctx, signals[i]));
+        abort_list_put(ctx, list, (uint32_t)i, JS_DupValue(ctx, signals[i]));
     result = abort_signal_dependent_new_list(ctx, list);
     JS_FreeValue(ctx, list);
     return result;
@@ -430,7 +439,7 @@ void abort_signal_add_algorithm(JSContext *ctx, JSValueConst sig, JSValueConst f
     arr = signal_algos(ctx, sig, 1);
     DCHECK(JS_IsArray(arr), "an abort algorithm was registered on something that is not an AbortSignal — every "
                             "caller brands its signal first, so this is a lost registration and not a no-op");
-    JS_SetPropertyUint32(ctx, arr, array_len(ctx, arr), JS_DupValue(ctx, fn));
+    abort_list_put(ctx, arr, array_len(ctx, arr), JS_DupValue(ctx, fn));
     JS_FreeValue(ctx, arr);
 }
 
@@ -449,7 +458,7 @@ void abort_signal_remove_algorithm(JSContext *ctx, JSValueConst sig, JSValueCons
             JS_FreeValue(ctx, v);
             continue;
         }
-        JS_SetPropertyUint32(ctx, arr, k++, v);
+        abort_list_put(ctx, arr, k++, v);
     }
     JS_SetPropertyStr(ctx, arr, "length", JS_NewUint32(ctx, k));
     JS_FreeValue(ctx, arr);
@@ -549,7 +558,7 @@ int abort_signal_run(JSContext *ctx, AbortSignalWork *w, JSValueConst sig, JSVal
            own turn of the walk below would be one turn late and page-visible. */
         w->targets = JS_NewArray(ctx);
         CHECK(!JS_IsException(w->targets), "signal abort: OOM collecting the signals whose abort steps run");
-        JS_SetPropertyUint32(ctx, w->targets, 0, JS_DupValue(ctx, sig));
+        abort_list_put(ctx, w->targets, 0, JS_DupValue(ctx, sig));
         {
             JSValue deps = signal_list(ctx, sig, "deps", 0);
             uint32_t k, n = JS_IsArray(deps) ? array_len(ctx, deps) : 0;
@@ -557,7 +566,7 @@ int abort_signal_run(JSContext *ctx, AbortSignalWork *w, JSValueConst sig, JSVal
                 JSValue d = JS_GetPropertyUint32(ctx, deps, k);
                 if (!abort_signal_aborted(ctx, d)) {
                     signal_adopt_reason(ctx, d, abort_signal_reason(ctx, sig));
-                    JS_SetPropertyUint32(ctx, w->targets, array_len(ctx, w->targets), JS_DupValue(ctx, d));
+                    abort_list_put(ctx, w->targets, array_len(ctx, w->targets), JS_DupValue(ctx, d));
                 }
                 JS_FreeValue(ctx, d);
             }
@@ -1018,7 +1027,7 @@ static int js_any_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **ou
             JS_ThrowTypeError(ctx, "AbortSignal.any: an element of the sequence is not an AbortSignal");
             return JS_STEP_ABRUPT;
         }
-        JS_SetPropertyUint32(ctx, s->signals, array_len(ctx, s->signals), JS_DupValue(ctx, s->cur.value));
+        abort_list_put(ctx, s->signals, array_len(ctx, s->signals), JS_DupValue(ctx, s->cur.value));
     }
 
     /* DOM §3.2 AbortSignal.any's method steps: create a dependent abort signal from signals. It runs none of the
