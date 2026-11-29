@@ -1,9 +1,11 @@
 //! The imports the shipped engine module declares, defined by the host. Each entry is either built (a native
 //! implementation of what emscripten's JS library or an EM_JS site answers in a browser) or unbuilt, whose body
-//! is a `dfail!` naming the import and what to build, with a trap as its release arm. Each entry's wasm type is
-//! the closure's own, so `instance.rs` compares the module's declared type against what wasmtime derived.
+//! is a `dfail!` naming the import and what to build, with a trap as its release arm. `IMPORTS` states every
+//! entry with its wasm type, and the link and the instance both hold the module to it.
 
-use wasmtime::{Caller, Error, Extern, Linker, Memory, Result, WasmBacktrace};
+use std::collections::BTreeSet;
+
+use wasmtime::{Caller, Error, Extern, Linker, Memory, Result, Store, WasmBacktrace};
 
 use super::instance::{Host, guest_c_string, guest_range, guest_range_mut};
 
@@ -402,18 +404,11 @@ const HOST_TURN_WAIT: &str = "qjs_host_turn_wait is unbuilt: build the host's in
 const LOCALTIME: &str = "_localtime_js was asked: a C caller read the operating system's local time, which the \
                          engine answers from INTL_SYSTEM_TIME_ZONE and never from the host (ICU's default zone is \
                          adopted in intl_host_init before any service opens)";
-/// `exit` from inside the engine: a C library linked into the module asked to end the process, which only the
-/// host may do. libjpeg-turbo's default error_exit is the known caller; the image decoder installs its own, so a
-/// call names a path that reached the library's default handler.
-const EXIT: &str = "exit was called inside the engine: a linked C library tried to end the process; find which \
-                    library reached its default exit path (libjpeg-turbo's jpeg_std_error error_exit is the known \
-                    one) and give that path the caller's own error return";
-/// A file-system call from inside the engine: the sandboxed engine has no file system, so a linked C library that
-/// opens, reads, controls or removes a file has reached a path its caller never configures (libjpeg-turbo's stdio
-/// source and temporary backing store link these).
-const FILE_SYSTEM: &str = "a file-system call was made inside the engine, which has no file system: find which \
-                           linked library reached its file path (libjpeg-turbo's stdio source or backing store link \
-                           these) and keep the engine on its memory source";
+/// `exit` from inside the engine, which only the host may end. Its one caller is libjpeg-turbo's default
+/// error_exit (jerror.c), which jpeg_std_error installs and jpeg_image_decoder.c replaces before any libjpeg call
+/// can raise an error; the import exists because jpeg_std_error takes the default's address.
+const EXIT: &str = "exit was called inside the engine: libjpeg-turbo's default error_exit ran, so a decompressor \
+                    raised an error before jpeg_image_decoder.c installed its own handler; install it first";
 const TZSET: &str = "_tzset_js is unbuilt: build the host's local time zone answer (offsets and names) the glue \
                      reads from Date in Chrome";
 
@@ -423,7 +418,82 @@ fn define_or_die(r: Result<&mut Linker<Host>>, m: &str, n: &str) {
     }
 }
 
-/// Exactly the imports of the production ABI link, read from its import section.
+/// The production ABI link's imports, each `<module>.<name> <type>` in `instance::spell`'s spelling, and each
+/// defined by `define`. engine/abi_imports.mjs refuses a link whose import section is not exactly this list, and
+/// `assert_entries` and `assert_declared` hold `define` and the module to it at every instantiation.
+pub const IMPORTS: &[&str] = &[
+    "env.__assert_fail (i64,i64,i32,i64)",
+    "env.emscripten_get_heap_max i64()",
+    "env.rl_platform_room_stated i32()",
+    "env.rl_platform_room_js f64(f64)",
+    "env.spill_js_stated i32()",
+    "env.spill_js_suspends i32()",
+    "env.__asyncjs__spill_js_write i32(i64,i32,i64)",
+    "env.__asyncjs__spill_js_read i32(i64,i64,i64,i64,i32)",
+    "env.spill_js_drop_import (i64,i64)",
+    "env.qjs_host_turn_stated i32()",
+    "env.__asyncjs__qjs_host_turn_wait ()",
+    "env._abort_js ()",
+    "wasi_snapshot_preview1.clock_time_get i32(i32,i64,i64)",
+    "wasi_snapshot_preview1.fd_close i32(i32)",
+    "env.emscripten_date_now f64()",
+    "wasi_snapshot_preview1.fd_write i32(i32,i64,i64,i64)",
+    "wasi_snapshot_preview1.random_get i32(i64,i64)",
+    "wasi_snapshot_preview1.fd_seek i32(i32,i64,i32,i64)",
+    "env.exit (i32)",
+    "env._tzset_js (i64,i64,i64,i64)",
+    "env.emscripten_return_address i64(i32)",
+    "env._gmtime_js i32(i64,i64)",
+    "env._localtime_js i32(i64,i64)",
+    "wasi_snapshot_preview1.environ_sizes_get i32(i64,i64)",
+    "wasi_snapshot_preview1.environ_get i32(i64,i64)",
+    "env.emscripten_resize_heap i32(i64)",
+];
+
+/// Panics naming every difference between `have`, a set of `<module>.<name> <type>` lines, and IMPORTS.
+fn assert_stated(have: &BTreeSet<String>, whose: &str) {
+    let stated: BTreeSet<String> = IMPORTS.iter().map(|s| (*s).to_owned()).collect();
+    assert_eq!(
+        stated.len(),
+        IMPORTS.len(),
+        "imports.rs's IMPORTS states an import twice"
+    );
+    let extra: Vec<&String> = have.difference(&stated).collect();
+    let missing: Vec<&String> = stated.difference(have).collect();
+    assert!(
+        extra.is_empty() && missing.is_empty(),
+        "{whose} differ from imports.rs's IMPORTS: {extra:?} are not stated there, and {missing:?} are stated \
+         and absent; state an import beside its entry in `define`, built or as an unbuilt dfail!"
+    );
+}
+
+/// Asserts that `define`'s entries in `linker` are exactly IMPORTS, each of its stated type.
+pub(crate) fn assert_entries(linker: &Linker<Host>, store: &mut Store<Host>) {
+    let mut have = BTreeSet::new();
+    let entries: Vec<(&str, &str, Extern)> = linker.iter(&mut *store).collect();
+    for (m, n, e) in entries {
+        let Extern::Func(f) = e else {
+            panic!("this host defines {m}.{n} as a non-function extern");
+        };
+        let line = format!("{m}.{n} {}", super::instance::spell(&f.ty(&*store)));
+        assert!(have.insert(line), "this host defines {m}.{n} twice");
+    }
+    assert_stated(&have, "this host's entries");
+}
+
+/// Asserts that the module's declared imports, `<module>.<name> <type>` lines in declaration order, are exactly
+/// IMPORTS, each declared once.
+pub(crate) fn assert_declared(declared: &[String]) {
+    let have: BTreeSet<String> = declared.iter().cloned().collect();
+    assert_eq!(
+        have.len(),
+        declared.len(),
+        "the engine module declares an import twice"
+    );
+    assert_stated(&have, "the engine module's imports");
+}
+
+/// Defines every entry IMPORTS states.
 pub fn define(l: &mut Linker<Host>) {
     const ENV: &str = "env";
     const WASI: &str = "wasi_snapshot_preview1";
@@ -526,46 +596,6 @@ pub fn define(l: &mut Linker<Host>) {
         "exit",
     );
     define_or_die(
-        l.func_wrap(ENV, "__syscall_openat", |_: i32, _: i64, _: i32, _: i64| {
-            unbuilt::<i32>(FILE_SYSTEM)
-        }),
-        ENV,
-        "__syscall_openat",
-    );
-    define_or_die(
-        l.func_wrap(ENV, "__syscall_fcntl64", |_: i32, _: i32, _: i64| {
-            unbuilt::<i32>(FILE_SYSTEM)
-        }),
-        ENV,
-        "__syscall_fcntl64",
-    );
-    define_or_die(
-        l.func_wrap(ENV, "__syscall_ioctl", |_: i32, _: i32, _: i64| {
-            unbuilt::<i32>(FILE_SYSTEM)
-        }),
-        ENV,
-        "__syscall_ioctl",
-    );
-    define_or_die(
-        l.func_wrap(ENV, "__syscall_unlinkat", |_: i32, _: i64, _: i32| {
-            unbuilt::<i32>(FILE_SYSTEM)
-        }),
-        ENV,
-        "__syscall_unlinkat",
-    );
-    define_or_die(
-        l.func_wrap(ENV, "__syscall_rmdir", |_: i64| unbuilt::<i32>(FILE_SYSTEM)),
-        ENV,
-        "__syscall_rmdir",
-    );
-    define_or_die(
-        l.func_wrap(WASI, "fd_read", |_: i32, _: i64, _: i64, _: i64| {
-            unbuilt::<i32>(FILE_SYSTEM)
-        }),
-        WASI,
-        "fd_read",
-    );
-    define_or_die(
         l.func_wrap(ENV, "_tzset_js", |_: i64, _: i64, _: i64, _: i64| {
             unbuilt::<()>(TZSET)
         }),
@@ -604,6 +634,20 @@ pub fn define(l: &mut Linker<Host>) {
 
 #[cfg(test)]
 mod tests {
+    use wasmtime::{Engine, Linker, Store};
+
+    use super::super::instance::Host;
+
+    /// `define`'s entries are IMPORTS, with the types it states, which the link check reads as the host's.
+    #[test]
+    fn entries_are_the_stated_imports() {
+        let engine = Engine::default();
+        let mut store = Store::new(&engine, Host::new(|_, _| {}, |_| None, 0));
+        let mut linker = Linker::new(&engine);
+        super::define(&mut linker);
+        super::assert_entries(&linker, &mut store);
+    }
+
     /// utc_fields against the C library's gmtime_r, the oracle the import answered from before, over the
     /// edges of JS's time range, the epoch, leap days and century years, and a spread between.
     #[cfg(target_os = "linux")]

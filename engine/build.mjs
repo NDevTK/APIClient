@@ -31,6 +31,7 @@ import { nativeHostLibs } from "./native_libs.mjs";
 import { icuWasm64, ICU_NATIVE } from "./icu.mjs";
 import { icuLinked } from "./icu_binding.mjs";
 import { libjpegTurbo } from "./libjpeg_turbo.mjs";
+import { importDifferences, wasmImports } from "./abi_imports.mjs";
 import { libwebp } from "./libwebp.mjs";
 import { wuffs } from "./wuffs.mjs";
 import { harfbuzz } from "./harfbuzz.mjs";
@@ -8482,36 +8483,6 @@ function staticGuardScript(target, parts) {
     section({ name: "probe", inputs: [] }, "data", "", ".data", "    *(.cowguard_probe)\n"));
   return ["-Wl,-T," + path];
 }
-/* The field names of a wasm binary's import section (WebAssembly 3.0 §5.5.5 Import Section), in order. A
-   reference type spelled with a heap type (0x63, 0x64) is refused rather than skipped by guess. */
-function wasmImportNames(path) {
-  const b = readFileSync(path);
-  let i = 8;
-  const leb = () => { let v = 0, m = 1, x; do { x = b[i++]; v += (x & 0x7f) * m; m *= 128; } while (x & 0x80); return v; };
-  const name = () => { const n = leb(); const t = b.toString("utf8", i, i + n); i += n; return t; };
-  const limits = () => { const f = b[i++]; leb(); if (f & 1) leb(); };
-  const short = (t) => { if (t === 0x63 || t === 0x64) throw new Error("[build] " + path + " imports a typed reference"); };
-  if (b.readUInt32LE(0) !== 0x6d736100) throw new Error("[build] " + path + " is not a wasm binary");
-  while (i < b.length) {
-    const id = b[i++], size = leb(), end = i + size;
-    if (id !== 2) { i = end; continue; }
-    const names = [];
-    for (let n = leb(); n > 0; n--) {
-      name();
-      names.push(name());
-      const kind = b[i++];
-      if (kind === 0) leb();
-      else if (kind === 1) { short(b[i++]); limits(); }
-      else if (kind === 2) limits();
-      else if (kind === 3) { short(b[i++]); i++; }
-      else if (kind === 4) { i++; leb(); }
-      else throw new Error("[build] " + path + " has an import of unknown kind " + kind);
-    }
-    if (i !== end) throw new Error("[build] " + path + "'s import section did not parse to its stated size");
-    return names;
-  }
-  return [];
-}
 /* The locals a wasm binary's function `fname` declares (WebAssembly 3.0 §5.5.13 Code Section), the function found
    by the name section's function names (Extended Name Section, subsection 1), which --profiling-funcs keeps. */
 function wasmFunctionLocals(path, fname) {
@@ -8560,7 +8531,7 @@ const WASM_JCI_LOCALS_MAX = 536;
 /* `entryObjs` is a LIST because one of the two programs takes two of them — see the note above LDFLAGS: the
    smoke program is a host of the `qjs_*` bodies now, and a parameter that could only ever name one would have
    to be worked around at the one call site that needs both. */
-function link(what, entryObjs, ldflags, out) {
+function link(what, entryObjs, ldflags, out, hostContract = false) {
   const l = spawnSync(requireEmcc(), [...OBJS_SHARED, ...entryObjs, ...LDFLAGS_COMMON, ...ldflags, "-o", out],
                       { stdio: "inherit", shell: true, cwd: QJS });
   if (l.status !== 0) {
@@ -8568,12 +8539,24 @@ function link(what, entryObjs, ldflags, out) {
     return { label: what + " link", verdict: "FAILED rc=" + l.status, code: l.status || 1,
              kind: STAGE_KIND.DEFECT };
   }
-  const trampolines = wasmImportNames(out.replace(/\.m?js$/, ".wasm")).filter((n) => n.startsWith("invoke_"));
+  const trampolines = wasmImports(out.replace(/\.m?js$/, ".wasm")).map((x) => x.name).filter((n) => n.startsWith("invoke_"));
   if (trampolines.length) {
     console.error("[build] " + what + " link imports " + trampolines.join(" ") + ": JS setjmp trampolines, each " +
                   "a Suspending import under JSPI that throws on a stack no promising export holds (WASM_SJLJ)");
     return { label: what + " link", verdict: "DEFECT — imports " + trampolines.length + " invoke_* trampoline(s)",
              code: 1, kind: STAGE_KIND.DEFECT };
+  }
+  /* The module the native host instantiates imports exactly what host/engine/src/imports.rs defines. */
+  if (hostContract) {
+    const d = importDifferences(out.replace(/\.m?js$/, ".wasm"), ROOT);
+    if (d.extra.length + d.missing.length) {
+      for (const x of d.extra) console.error("[build] " + what + " link imports " + x + ", which imports.rs's IMPORTS does not state");
+      for (const x of d.missing) console.error("[build] " + what + " link does not import " + x + ", which imports.rs's IMPORTS states");
+      return { label: what + " link", verdict: "DEFECT — " + d.extra.length + " import(s) the native host does not " +
+                                               "define, " + d.missing.length + " entry(ies) it imports nothing for",
+               code: 1, kind: STAGE_KIND.DEFECT };
+    }
+    console.log("[build] " + what + " link: imports exactly host/engine/src/imports.rs's IMPORTS");
   }
   const jci = wasmFunctionLocals(out.replace(/\.m?js$/, ".wasm"), "JS_CallInternal");
   console.log("[build] " + what + " link: JS_CallInternal declares " + jci + " wasm locals (measured "
@@ -8592,7 +8575,7 @@ const SMOKE_LINK = link("smoke", [mustObj(OBJ_OF, ENTRY_SMOKE), mustObj(OBJ_OF, 
 const ABI_LINK = ABI_LIST.code
   ? skipped("production ABI link", "the renderer ABI list and main.c's QJS_EXPORT bodies disagree, so this "
                                  + "link's --export= list is known wrong")
-  : link("production ABI", [mustObj(OBJ_OF, ENTRY_ABI)], LDFLAGS_ABI, join(ABI_STAGE, "qjs.mjs"));
+  : link("production ABI", [mustObj(OBJ_OF, ENTRY_ABI)], LDFLAGS_ABI, join(ABI_STAGE, "qjs.mjs"), true);
 
 /* THE ARTIFACT RECORDS THE REVISION IT WAS BUILT FROM, because engine/solvergate.mjs runs this file and
    never compiles anything, so without a stamp the only question it could ask about the program was how old

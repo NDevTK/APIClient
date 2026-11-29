@@ -6,8 +6,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use wasmtime::{
-    Config, Engine, Extern, FuncType, Instance, Linker, Memory, Module, ResourceLimiter, Store,
-    Val, ValType,
+    Config, Engine, FuncType, Instance, Linker, Memory, Module, ResourceLimiter, Store, Val,
+    ValType,
 };
 
 use super::abi::{EXPORTS, ExportTable};
@@ -195,8 +195,8 @@ fn take_the_process_instance() {
 
 impl EngineInstance {
     /// Makes this process's one engine instance, a second being fatal: deserializes the zone's compiled module,
-    /// defines every import it declares from `imports.rs` (refusing one the host has no entry for, or one whose
-    /// type differs), resolves every export the host calls against its declared type, instantiates it and runs
+    /// defines its imports from `imports.rs`, whose stated list both the host's entries and the module's declared
+    /// imports must be exactly, with the same types, resolves every export the host calls against its declared type, instantiates it and runs
     /// its constructors. Only a locked-down engine process holds a `Locked`, so no instance runs outside one.
     pub fn new(
         _sandbox: &apiclient_sandbox::Locked,
@@ -213,25 +213,18 @@ impl EngineInstance {
         let mut store = store(&engine, host);
         let mut linker = Linker::new(&engine);
         imports::define(&mut linker);
-        for import in module.imports() {
-            let (m, n) = (import.module(), import.name());
-            let want = import
-                .ty()
-                .func()
-                .map(spell)
-                .unwrap_or_else(|| panic!("the engine module imports {m}.{n} as a non-function extern; this host defines function imports only"));
-            let have = match linker.get_by_import(&mut store, &import) {
-                Some(Extern::Func(f)) => spell(&f.ty(&store)),
-                Some(_) => panic!("this host defines {m}.{n} as a non-function extern"),
-                None => panic!(
-                    "the engine module imports {m}.{n} {want}, which this host has no entry for; add it to imports.rs, built or as an unbuilt dfail!"
-                ),
-            };
-            assert!(
-                have == want,
-                "the engine module imports {m}.{n} as {want} and this host's entry is {have}"
-            );
-        }
+        imports::assert_entries(&linker, &mut store);
+        let declared: Vec<String> = module
+            .imports()
+            .map(|import| {
+                let (m, n) = (import.module(), import.name());
+                let ty = import.ty().func().map(spell).unwrap_or_else(|| {
+                    panic!("the engine module imports {m}.{n} as a non-function extern; this host defines function imports only")
+                });
+                format!("{m}.{n} {ty}")
+            })
+            .collect();
+        imports::assert_declared(&declared);
         let instance: Instance = linker.instantiate(&mut store, &module).unwrap_or_else(|e| {
             panic!("the engine module did not instantiate over imports whose types matched: {e:?}")
         });
