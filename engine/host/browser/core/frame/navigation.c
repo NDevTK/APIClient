@@ -23,6 +23,14 @@
 #include "core/realm.h"
 #include "core/structured_clone.h"
 
+/* Element `i` of a list this file owns (navigation's entry list, a disposedNHEs list), written by
+   [[DefineOwnProperty]] (ECMA-262 §7.3.6 CreateDataPropertyOrThrow): the list is an Array of the page's realm, and
+   a [[Set]] at or past its end consults %Array.prototype%, where a page may put a setter. Takes `v`. */
+static void nav_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "navigation: OOM growing a list");
+}
+
 static JSValue   g_key;         /* the private Symbol the Navigation's own slots hang off */
 static JSClassID g_nav_class;
 /* THE RUNTIME THIS COMPONENT WAS DECLARED IN, and the slot that answers "declared" without reading any of the
@@ -264,7 +272,7 @@ void navigation_initialize_entries(JSContext *ctx, JSValueConst new_shes, JSValu
         JSValue nhe = navigation_history_entry_new(ctx, she);
 
         JS_FreeValue(ctx, she);
-        JS_SetPropertyUint32(ctx, list, i, nhe);
+        nav_list_put(ctx, list, i, nhe);
     }
     JS_FreeValue(ctx, list);
     /* STEP 5. */
@@ -376,7 +384,7 @@ int navigation_update_entries_run(JSContext *ctx, NavigationUpdateWork *w, JSVal
 
         nav_set_current_index(ctx, index);
         for (j = (uint32_t)index; j < n; j++, d++)
-            JS_SetPropertyUint32(ctx, w->disposed, d, JS_GetPropertyUint32(ctx, list, j));
+            nav_list_put(ctx, w->disposed, d, JS_GetPropertyUint32(ctx, list, j));
         /* "Remove all items in disposedNHEs from navigation's entry list" — over a contiguous tail, that is a
            truncation to the current entry index, and step 7 below then writes the new entry at exactly that
            position. */
@@ -384,7 +392,7 @@ int navigation_update_entries_run(JSContext *ctx, NavigationUpdateWork *w, JSVal
     } else if (!strcmp(navigation_type, "replace")) {
         /* STEP 6. The entry that was current is disposed and step 7 puts its replacement at the same index —
            the wrapper is REPLACED, not mutated, because §7.4.4 built a whole new session history entry. */
-        JS_SetPropertyUint32(ctx, w->disposed, 0, JS_DupValue(ctx, old_current));
+        nav_list_put(ctx, w->disposed, 0, JS_DupValue(ctx, old_current));
     } else {
         /* A "reload": §7.2.6.4 falls through all three arms, and step 7's condition excludes it too, so the
            entry list and the index are untouched and the algorithm's whole effect is the events below. That
@@ -398,7 +406,7 @@ int navigation_update_entries_run(JSContext *ctx, NavigationUpdateWork *w, JSVal
         JSValue nhe = navigation_history_entry_new(ctx, destination_she);
         int64_t index = nav_current_index(ctx);
 
-        JS_SetPropertyUint32(ctx, list, (uint32_t)index, nhe);
+        nav_list_put(ctx, list, (uint32_t)index, nhe);
     }
     JS_FreeValue(ctx, list);
     /* STEP 8 — "if navigation's ongoing API method tracker is non-null, then NOTIFY ABOUT THE COMMITTED-TO
