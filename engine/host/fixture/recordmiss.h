@@ -4,7 +4,8 @@
    so its unknown's example is `undefined` and the observed world takes step 2.b's not-callable arm, and a
    concrete root's serialization is a String in every world that arm stands for.
    `__RMCONFIG__.admin` is a field the served record lacks and a later script reads: it forks. `__RMCONFIG__.b`
-   is deleted by the page; read in the unit that deleted it, the absence is the program's own write. One of
+   is deleted by the page; read in the task that deleted it (the second inline script runs in the parser's same
+   task), the absence is the program's own write, and read by a timer it is an assumed arm. One of
    test_forced.c's exploring documents (TF_DOCS); it ends with TF_CANVAS_INK, which test_forced.c defines before
    including it. */
 #ifndef ENGINE_HOST_FIXTURE_RECORDMISS_H
@@ -28,7 +29,8 @@ static const char HTML_RECORDMISS[] =
     "</script>"
     "<script>"
     "if (__RMCONFIG__.admin) fetch('/api/rm-cfg-admin'); else fetch('/api/rm-cfg-user');"
-    "if (__RMCONFIG__.b) fetch('/api/rm-del-later-t'); else fetch('/api/rm-del-later-f');"
+    "setTimeout(function () {"
+    "  if (__RMCONFIG__.b) fetch('/api/rm-del-later-t'); else fetch('/api/rm-del-later-f'); }, 0);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
