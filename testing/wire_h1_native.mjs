@@ -55,7 +55,7 @@ run = chrome;
   while (!ended() && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
   c.kill();
   await new Promise((r) => c.on('close', r));
-  rmSync(profile, { recursive: true, force: true });
+  rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
 }
 const host = [];
 run = host;

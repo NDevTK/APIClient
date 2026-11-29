@@ -1,16 +1,17 @@
 //! One network partition's sends through libcurl-impersonate (curl over BoringSSL and nghttp2, configured to the
 //! followed Chrome's wire by `chrome_wire`). The zone computes every header for the one request, Origin, Referer
-//! and Cookie included; this adds none and keeps no cookies, so what leaves is what the zone composed. The body
+//! and Cookie included; this adds only the framing fields below and keeps no cookies. The body
 //! returns with its content codings decoded, as the followed Chromium's network service decodes them (Fetch
 //! §4.7 HTTP-network fetch: a response's body is its bytes after "handle content codings"), its header list as
 //! the server sent it.
 //!
 //! A cleartext send is HTTP/1.1, whose head starts with the two fields Chromium's HttpNetworkTransaction puts
-//! first (`Host`, then `Connection: keep-alive`), the zone's fields following as it spelled them.
+//! first (`Host`, then `Connection: keep-alive`), the zone's fields following as it spelled them. A TLS send
+//! is HTTP/2, its `Cookie` one field per cookie-pair.
 //!
 //! Named residual. Not covered: a TLS send ALPN takes to HTTP/1.1, whose head lacks the leading `Host` and
-//! `Connection` and keeps `priority`. Next diff: the head chosen once the protocol is known. Its absence shows
-//! as an HTTP/1.1-only TLS server receiving `priority`, and `Host` after Chrome's fields.
+//! `Connection`, keeps `priority` and splits `Cookie`. Next diff: the head chosen once the protocol is known.
+//! Its absence shows as an HTTP/1.1-only TLS server receiving `priority`, and `Host` after Chrome's fields.
 
 use std::ffi::{CStr, CString, c_char, c_long, c_void};
 use std::ptr::{self, NonNull};
@@ -58,6 +59,14 @@ fn authority(url: &str) -> &str {
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let a = &rest[..end];
     a.rsplit_once('@').map_or(a, |(_, h)| h)
+}
+
+/// A `Cookie` value's cookie-pairs, each a field of its own over HTTP/2: split at `;` and trimmed of spaces, as
+/// Chromium's HPACK encoder (quiche's CookieToCrumbs) splits it, empty pairs dropped.
+fn cookie_crumbs(v: &[u8]) -> impl Iterator<Item = &[u8]> {
+    v.split(|&b| b == b';')
+        .map(|c| c.trim_ascii())
+        .filter(|c| !c.is_empty())
 }
 
 fn trim_ows(mut v: &[u8]) -> &[u8] {
@@ -338,11 +347,24 @@ impl Partition {
                 "the zone composed a field the network layer frames (Host, Connection)".to_owned(),
             );
         }
-        for h in h1_head.iter().chain(
-            r.headers
-                .iter()
-                .filter(|h| !(cleartext && h.name.eq_ignore_ascii_case(b"priority"))),
-        ) {
+        // Over HTTP/2 the `Cookie` field goes as one field per cookie-pair, which RFC 9113 §8.2.3 Compressing the
+        // Cookie Header Field allows and Chrome for Testing 155.0.8059.84 does (lane host8's capture, 2026-11-29).
+        let mut fields: Vec<Header> = h1_head;
+        for h in r
+            .headers
+            .iter()
+            .filter(|h| !(cleartext && h.name.eq_ignore_ascii_case(b"priority")))
+        {
+            if !cleartext && h.name.eq_ignore_ascii_case(b"cookie") {
+                fields.extend(cookie_crumbs(&h.value).map(|v| Header {
+                    name: h.name.clone(),
+                    value: v.to_vec(),
+                }));
+            } else {
+                fields.push(h.clone());
+            }
+        }
+        for h in &fields {
             if !is_token(&h.name) || !is_header_value(&h.value) {
                 return refuse(format!(
                     "{:?}: {:?} is not a header (Fetch §2.2.2 Headers)",
@@ -490,5 +512,11 @@ mod tests {
         assert_eq!(authority("http://u:p@a.test/"), "a.test");
         assert_eq!(authority("http://[::1]:8080"), "[::1]:8080");
         assert_eq!(authority("http://a.test?q"), "a.test");
+    }
+
+    #[test]
+    fn cookie_crumbs_split_at_semicolons() {
+        let c: Vec<&[u8]> = super::cookie_crumbs(b"a=1; b=2;c=3; ").collect();
+        assert_eq!(c, [b"a=1".as_slice(), b"b=2", b"c=3"]);
     }
 }
