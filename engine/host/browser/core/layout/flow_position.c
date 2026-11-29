@@ -738,13 +738,17 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, bool for
     return true;
 }
 
-bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, bool trailing, CssPx *out)
+bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositionEdge edge, CssPx *out)
 {
     lxb_dom_element_t *spcb;
     FlowPoint o;
-    CssPx edge, cb_edge, top;
+    CssPx edge_at, cb_edge, cb_extent, top;
+    char nbuf[160];
 
     DCHECK(el != NULL, "CSS 2.1 §10.3.7's static position was asked for with no element");
+    DCHECKF(edge == static_position_edge(el, vertical),
+            "%s: the static position was asked at an edge css-position-3 §3.5.1 does not give it",
+            box_subject(el, nbuf, sizeof nbuf));
     /* The root's hypothetical static box is in the initial containing block, §10.1's first case, which is
        also its containing block as an absolutely positioned box: the static position is that rectangle's own
        edge on every arm. */
@@ -752,11 +756,6 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, bool trailin
         *out = css_px(0.0);
         return true;
     }
-    DCHECK(!vertical || !trailing,
-           "CSS 2.1 §10.6.4 names `top` in BOTH of the entries that use a static position — its "
-           "all-three-`auto` case (\"set `top` to the static position and apply rule number three below\") and "
-           "its rule 2 — and states no static position for `bottom` anywhere. A trailing static position on "
-           "the block axis is §10.3.7's `rtl` arm having been carried across an axis it is not written for");
     spcb = block_flow_static_position_containing_block(el);
     /* The release arm of that entry's DFAIL (an element outside a rendered tree) answers no block container;
        the static position is then the containing block's own edge. */
@@ -766,16 +765,24 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, bool trailin
     }
     if (!flow_border_box_origin_ask(spcb, &o)) return false;
     if (!fp_abs_cb_leading_ask(el, vertical, true, &cb_edge)) return false;
-    if (block_flow_static_box_on_line(el)) {
+    if (block_flow_is_flex_or_grid_container(spcb)) {
+        /* css-position-3 §3.5.3's Flex and Grid Layout: the margin box is aligned in the static-position
+           rectangle, so the position is the rectangle's edge or centre that `edge` names. */
+        CssPx lo, extent;
+
+        if (!static_position_rect_ask(el, spcb, vertical, &lo, &extent)) return false;
+        edge_at = css_px_add(vertical ? o.y : o.x, lo);
+        if (edge == STATIC_POSITION_CENTER) edge_at = css_px_add(edge_at, css_px_scale(extent, 0.5));
+        if (edge == STATIC_POSITION_AFTER) edge_at = css_px_add(edge_at, extent);
+    } else if (block_flow_static_box_on_line(el)) {
         /* css-position-3 §3.5.3's Inline Layout: an inline-level hypothetical box's static-position rectangle
            spans the line-over and line-under sides of its line box "and [is] positioned at its inline-start
            static position", both measured from the block container's content box, so its §8.1 leading border
            and padding are added as below. */
         lxb_dom_element_t *establishing;
         CssPx lx, ly;
-        char nbuf[160];
 
-        DCHECKF(!trailing,
+        DCHECKF(edge == STATIC_POSITION_BEFORE,
                 "%s: CSS 2.1 §10.3.7's `rtl` static position was asked of a hypothetical box on a line. BUILD "
                 "the inline-start position of a right-to-left line from the fill's placeholder",
                 box_subject(el, nbuf, sizeof nbuf));
@@ -784,42 +791,60 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, bool trailin
                 "%s: the line holding its placeholder is in a different block container from CSS 2.1 §10.3.7's "
                 "static-position containing block; both are the nearest block container ancestor",
                 box_subject(el, nbuf, sizeof nbuf));
-        edge = vertical ? css_px_add(css_px_add(o.y, used_value_leading_edge_px(spcb, true)), ly)
-                        : css_px_add(css_px_add(o.x, used_value_leading_edge_px(spcb, false)), lx);
+        edge_at = vertical ? css_px_add(css_px_add(o.y, used_value_leading_edge_px(spcb, true)), ly)
+                           : css_px_add(css_px_add(o.x, used_value_leading_edge_px(spcb, false)), lx);
     } else if (vertical) {
+        DCHECKF(edge == STATIC_POSITION_BEFORE,
+                "%s: CSS 2.1 §10.6.4 states a static position for `top` only, and a block container's "
+                "hypothetical box was asked another", box_subject(el, nbuf, sizeof nbuf));
         if (!block_flow_static_child_top_ask(el, &top)) return false;
         /* §9.4.1's vertical rule from the walk that implements it, measured from the static-position containing
            block's top content edge, so its §8.1 leading border and padding are added here, as §10.1's second
            case does for an in-flow box. */
-        edge = css_px_add(css_px_add(o.y, used_value_leading_edge_px(spcb, true)), top);
-    } else if (!trailing) {
+        edge_at = css_px_add(css_px_add(o.y, used_value_leading_edge_px(spcb, true)), top);
+    } else if (edge == STATIC_POSITION_BEFORE) {
         /* §9.4.1's horizontal rule: "each box's left outer edge touches the left edge of the containing block".
            The outer edge is §8.1's margin edge, what §10.3.7 asks for, so it is the block's left content edge. */
-        edge = css_px_add(o.x, used_value_leading_edge_px(spcb, false));
+        edge_at = css_px_add(o.x, used_value_leading_edge_px(spcb, false));
     } else {
         /* "(for right-to-left formatting, right edges touch)": the right margin edge is at the block's right
            content edge, its left one plus its content width. */
-        edge = css_px_add(css_px_add(o.x, used_value_leading_edge_px(spcb, false)),
-                          used_value_content_px(spcb, false));
+        edge_at = css_px_add(css_px_add(o.x, used_value_leading_edge_px(spcb, false)),
+                             used_value_content_px(spcb, false));
     }
-    if (!trailing) {
-        *out = css_px_sub(edge, cb_edge);
+    if (edge != STATIC_POSITION_AFTER) {
+        *out = css_px_sub(edge_at, cb_edge);
         return true;
     }
     /* §10.3.7's `right` is measured from the containing block's right edge, positive leftwards, so the
        subtraction is reversed and the rectangle's extent (the ancestor's padding box under §10.1's fourth
-       case, `used_value_containing_block_width`) is added to reach that edge. */
-    *out = css_px_sub(css_px_add(cb_edge, used_value_containing_block_width(el)), edge);
+       case) is added to reach that edge; the block axis reads its height the same way. */
+    if (vertical) {
+        lxb_dom_element_t *anc = NULL;
+        CssPx unused;
+        bool definite;
+
+        /* A positioned ancestor whose height is content-based answers it from its own walk, asked first. */
+        if (used_value_abs_cb_content_height_read(el, &anc) && !block_flow_auto_height_ask(anc, &unused))
+            return false;
+        cb_extent = css_px(0.0);
+        definite = used_value_containing_block_height(el, &cb_extent);
+        DCHECKF(definite, "%s: §10.1 gave an absolutely positioned box a containing block with no height",
+                box_subject(el, nbuf, sizeof nbuf));
+    } else {
+        cb_extent = used_value_containing_block_width(el);
+    }
+    *out = css_px_sub(css_px_add(cb_edge, cb_extent), edge_at);
     return true;
 }
 
-CssPx flow_static_position(lxb_dom_element_t *el, bool vertical, bool trailing)
+CssPx flow_static_position(lxb_dom_element_t *el, bool vertical, StaticPositionEdge edge)
 {
     LayoutJobDrive d;
     CssPx v;
 
     layout_job_drive_begin(&d);
-    while (!flow_static_position_ask(el, vertical, trailing, &v)) (void)block_flow_drive_deferred(&d);
+    while (!flow_static_position_ask(el, vertical, edge, &v)) (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
     return v;
 }

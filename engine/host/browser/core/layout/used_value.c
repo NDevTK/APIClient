@@ -3864,21 +3864,6 @@ static CssPx uv_shrink_to_fit_over(lxb_dom_element_t *el, CssPx available)
     return css_px_min(css_px_max(in.min_content, available), in.max_content);
 }
 
-/* CSS 2.1 §10.3.7's "the 'direction' property of the element establishing the static-position containing
-   block", which
-   is a DIFFERENT box from `used_value_containing_block_is_rtl`'s and is named by core/layout/block_flow.h's
-   own §10.1-second-case walk. */
-static bool uv_abs_static_cb_is_rtl(lxb_dom_element_t *el)
-{
-    lxb_dom_node_t *n = lxb_dom_interface_node(el);
-    /* The root's static-position containing block is the initial containing block, whose `direction` is the
-       principal writing mode's (css-writing-modes-4 §8.1 "Propagation to the Initial Containing Block"). */
-    lxb_dom_element_t *spcb = n->parent != NULL && n->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT
-                                  ? scrolling_area_principal_writing_mode_element(n->parent)
-                                  : block_flow_static_position_containing_block(el);
-    return css_computed_keyword_is(spcb, "direction", CSS_KEYWORD_RTL);
-}
-
 /* Whether §10.6.4's solve over `size_len` reads the content-based height: the all-three-`auto` entry, rule 1
    and rule 3, which are a `height` of `auto` with `top` or `bottom` `auto`. Rule 5 solves for the height. */
 static bool uv_abs_reads_auto_height(lxb_dom_element_t *el, CssLength size_len)
@@ -3900,7 +3885,7 @@ static CssPx uv_abs_auto_height(lxb_dom_element_t *el, CssLength size_len)
     return block_flow_auto_height(el);
 }
 
-bool used_value_abs_static_position_read(lxb_dom_element_t *el, bool vertical, bool *trailing)
+bool used_value_abs_static_position_read(lxb_dom_element_t *el, bool vertical, StaticPositionEdge *edge)
 {
     CssLength lb, la;
     char nbuf[160];
@@ -3910,8 +3895,9 @@ bool used_value_abs_static_position_read(lxb_dom_element_t *el, bool vertical, b
             "box's solve", box_subject(el, nbuf, sizeof nbuf));
     lb = css_computed_length(el, vertical ? "top" : "left");
     la = css_computed_length(el, vertical ? "bottom" : "right");
-    *trailing = !vertical && uv_abs_static_cb_is_rtl(el);
-    return uv_len_is_auto(lb) && uv_len_is_auto(la);
+    if (!uv_len_is_auto(lb) || !uv_len_is_auto(la)) return false;
+    *edge = static_position_edge(el, vertical);
+    return true;
 }
 
 bool used_value_abs_cb_content_height_read(lxb_dom_element_t *el, lxb_dom_element_t **ancestor)
@@ -3953,7 +3939,7 @@ bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
     lxb_dom_element_t *anc = NULL;
     UvBox box;
     CssPx unused;
-    bool trailing;
+    StaticPositionEdge edge;
     char nbuf[160];
 
     DCHECK(el != NULL, "an absolutely positioned box's solve was asked for with no element");
@@ -3961,8 +3947,8 @@ bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
     DCHECKF(uv_abs_positioned(el, box),
             "%s: CSS 2.1 §10.3.7's and §10.6.4's solve is asked only of an absolutely positioned box",
             box_subject(el, nbuf, sizeof nbuf));
-    if (used_value_abs_static_position_read(el, vertical, &trailing) &&
-        !flow_static_position_ask(el, vertical, trailing, &unused))
+    if (used_value_abs_static_position_read(el, vertical, &edge) &&
+        !flow_static_position_ask(el, vertical, edge, &unused))
         return false;
     /* An inline ancestor's rectangle is its line boxes' (core/layout/line_box.h), asked here so the solve's
        own read of the containing block's extent finds it answered. */
@@ -3999,17 +3985,37 @@ bool used_value_abs_solve_ask(lxb_dom_element_t *el, bool vertical)
 
 /* The static position as `uv_abs_solve` reads it, asserting that `used_value_abs_static_position_read`
    reports this read, which core/layout/flow_position.c's out-of-flow origin asks before the solve runs. */
-static CssPx uv_abs_static_position(lxb_dom_element_t *el, bool vertical, bool trailing)
+static CssPx uv_abs_static_position(lxb_dom_element_t *el, bool vertical, StaticPositionEdge edge)
 {
-    bool t = false;
+    StaticPositionEdge e = STATIC_POSITION_BEFORE;
     char nbuf[160];
 
-    DCHECKF(used_value_abs_static_position_read(el, vertical, &t) && t == trailing,
-            "%s: the solve read the %s static position on the %s axis and "
+    DCHECKF(used_value_abs_static_position_read(el, vertical, &e) && e == edge,
+            "%s: the solve read the static position at edge %d on the %s axis and "
             "`used_value_abs_static_position_read` does not report that read",
-            box_subject(el, nbuf, sizeof nbuf), trailing ? "trailing" : "leading",
-            vertical ? "block" : "inline");
-    return flow_static_position(el, vertical, trailing);
+            box_subject(el, nbuf, sizeof nbuf), (int)edge, vertical ? "block" : "inline");
+    return flow_static_position(el, vertical, edge);
+}
+
+/* The edge the solve's static position is read at, which its offsets on the axis being `auto` guarantees. */
+static StaticPositionEdge uv_abs_static_edge(lxb_dom_element_t *el, bool vertical)
+{
+    StaticPositionEdge edge = STATIC_POSITION_BEFORE;
+    bool read = used_value_abs_static_position_read(el, vertical, &edge);
+    char nbuf[160];
+
+    DCHECKF(read, "%s: the solve took an entry with both offsets `auto` and reads no static position",
+            box_subject(el, nbuf, sizeof nbuf));
+    return edge;
+}
+
+/* The leading offset that centres the margin box of `content` (with `r`'s margins and `s`'s borders and
+   paddings) on `at`, css-position-3 §3.5.1's center arm. */
+static CssPx uv_abs_centered_before(CssPx at, UvAbs r, CssPx content, UvSurround s)
+{
+    CssPx margin_box = css_px_add(css_px_add(r.m_before, r.m_after), css_px_add(content, uv_surround_total(s)));
+
+    return css_px_sub(at, css_px_scale(margin_box, 0.5));
 }
 
 static UvAbs uv_abs_solve(lxb_dom_element_t *el, CssLength size_len, bool vertical)
@@ -4079,12 +4085,12 @@ static UvAbs uv_abs_solve(lxb_dom_element_t *el, CssLength size_len, bool vertic
            `margin-left` and `margin-right` to 0"); §10.6.4 does not say so at this entry and rule 3, which
            both of them then apply, says it. The two spellings are one behaviour and `r.m_*` already holds a
            zero for an `auto` margin, so there is nothing to do at this line but say why. */
-        if (vertical || !uv_abs_static_cb_is_rtl(el)) {
+        StaticPositionEdge edge = uv_abs_static_edge(el, vertical);
+
+        if (edge == STATIC_POSITION_BEFORE) {
             /* CSS 2.1 §10.3.7's "…set `left` to the static position and apply rule number three below" — and
-               §10.6.4's "set
-               `top` to the static position and apply rule number three below", which has no `rtl` arm to
-               choose between because a block axis has no bidirectional order to reverse. */
-            r.before = uv_abs_static_position(el, vertical, false);
+               §10.6.4's "set `top` to the static position and apply rule number three below". */
+            r.before = uv_abs_static_position(el, vertical, edge);
             content = vertical
                           ? uv_abs_auto_height(el, size_len)
                           : uv_shrink_to_fit_over(
@@ -4092,14 +4098,31 @@ static UvAbs uv_abs_solve(lxb_dom_element_t *el, CssLength size_len, bool vertic
                                                r.m_after));
             r.after = css_px_sub(css_px_sub(css_px_sub(css_px_sub(free_space, r.before), r.m_before), content),
                                  r.m_after);
-        } else {
-            /* "…otherwise, set `right` to the static position and apply rule number one below." */
-            r.after = uv_abs_static_position(el, false, true);
-            content = uv_shrink_to_fit_over(
-                el, css_px_sub(css_px_sub(css_px_sub(free_space, r.after), r.m_before), r.m_after));
+        } else if (edge == STATIC_POSITION_AFTER) {
+            /* "…otherwise, set `right` to the static position and apply rule number one below", and the same on
+               the block axis for css-position-3 §3.5.1's self-end arm. */
+            r.after = uv_abs_static_position(el, vertical, edge);
+            content = vertical ? uv_abs_auto_height(el, size_len)
+                               : uv_shrink_to_fit_over(el, css_px_sub(css_px_sub(css_px_sub(free_space, r.after),
+                                                                                 r.m_before),
+                                                                      r.m_after));
             r.before = css_px_sub(css_px_sub(css_px_sub(css_px_sub(free_space, r.m_before), content),
                                              r.m_after),
                                   r.after);
+        } else {
+            /* css-position-3 §3.5.1's center arm: the inset-modified containing block is centred on the static
+               position and reaches the nearer containing block edge, and §4.1 sizes the box to fit in it. */
+            CssPx at = uv_abs_static_position(el, vertical, edge);
+            CssPx reach = css_px_scale(css_px_min(at, css_px_sub(cb, at)), 2.0);
+
+            content = vertical ? uv_abs_auto_height(el, size_len)
+                               : uv_shrink_to_fit_over(el, css_px_sub(css_px_sub(css_px_sub(reach,
+                                                                                            uv_surround_total(s)),
+                                                                                 r.m_before),
+                                                                      r.m_after));
+            r.before = uv_abs_centered_before(at, r, content, s);
+            r.after = css_px_sub(css_px_sub(css_px_sub(css_px_sub(free_space, r.before), r.m_before), content),
+                                 r.m_after);
         }
         r.size = uv_abs_exposed_of(el, content, s);
         return r;
@@ -4184,12 +4207,17 @@ static UvAbs uv_abs_solve(lxb_dom_element_t *el, CssLength size_len, bool vertic
                shape with no `direction` in it: "set `top` to the static position … and solve for `bottom`".
                THIS IS THE SECOND ENTRY THAT NEEDS A STATIC POSITION and it is the one a real page reaches:
                a box with a declared size and no declared offsets is exactly this rule on both axes. */
-            if (vertical || !uv_abs_static_cb_is_rtl(el)) {
-                r.before = uv_abs_static_position(el, vertical, false);
+            StaticPositionEdge edge = uv_abs_static_edge(el, vertical);
+
+            if (edge == STATIC_POSITION_BEFORE) {
+                r.before = uv_abs_static_position(el, vertical, edge);
                 r.after = css_px_sub(css_px_sub(css_px_sub(free_space, r.before), fixed), content);
-            } else {
-                r.after = uv_abs_static_position(el, false, true);
+            } else if (edge == STATIC_POSITION_AFTER) {
+                r.after = uv_abs_static_position(el, vertical, edge);
                 r.before = css_px_sub(css_px_sub(css_px_sub(free_space, r.after), fixed), content);
+            } else {
+                r.before = uv_abs_centered_before(uv_abs_static_position(el, vertical, edge), r, content, s);
+                r.after = css_px_sub(css_px_sub(css_px_sub(free_space, r.before), fixed), content);
             }
         } else if (a_size && a_after) {
             /* Rule 3: "`width` and `right` are `auto` and `left` is not `auto`, then the width is

@@ -105,6 +105,7 @@
 
 #include "core/css/css_length.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/static_position.h"
 
 /* The used value of `name` on `el`, in CSS pixels. `name` is one of the physical box-model lengths CSSOM §9
    routes here (the four margins, the four paddings, `width`, `height`), and the caller has established §9's
@@ -345,10 +346,10 @@ CssPx used_value_abs_offset_px(lxb_dom_element_t *el, bool vertical);
 CssPx used_value_abs_offset_trailing_px(lxb_dom_element_t *el, bool vertical);
 
 /* Whether that solve reads a static position on the axis asked: CSS 2.1 §10.3.7's and §10.6.4's all-three-
-   `auto` entry and their rule 2, both entered with the two offsets `auto`. `*trailing` is set to the side it
-   reads, `right` for an `rtl` static-position containing block on the inline axis. The solve asserts each read
-   against this, so core/layout/flow_position.c can ask the position before the solve runs. */
-bool used_value_abs_static_position_read(lxb_dom_element_t *el, bool vertical, bool *trailing);
+   `auto` entry and their rule 2, both entered with the two offsets `auto`. `*edge` is set to css-position-3
+   §3.5.1's arm it reads (core/layout/static_position.h). The solve asserts each read against this, so
+   core/layout/flow_position.c can ask the position before the solve runs. */
+bool used_value_abs_static_position_read(lxb_dom_element_t *el, bool vertical, StaticPositionEdge *edge);
 
 /* Whether the same solve's tentative pass on the block axis reads CSS 2.1 §10.6.4's content-based height
    (core/layout/block_flow.h's `block_flow_auto_height`): a computed `height` of `auto` with `top` or `bottom`

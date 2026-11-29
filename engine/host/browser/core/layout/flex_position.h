@@ -15,6 +15,13 @@
 #include "core/css/css_length.h"
 #include "core/layout/layout_question.h"
 
+/* css-flexbox-1 §4.1 "Absolutely-Positioned Flex Children" for `child`, an absolutely positioned box-tree child
+   of `container`, on the vertical axis when `vertical`: where its margin box would sit "if it were the sole flex
+   item in the flex container", as the share of the free space before it on the physical axis (0 at the left or
+   top content edge, 0.5 centred, 1 at the right or bottom one) — `justify-content` on the main axis and the
+   child's resolved `align-self` on the cross axis, overflow alignment ignored as css-position-3 §3.5.1 says. */
+double flex_position_static_share(lxb_dom_element_t *container, lxb_dom_element_t *child, bool vertical);
+
 /* The offset of element flex item `item`'s border-box top-left corner from `container`'s content-box top-left
    corner, physical, in CSS pixels. `container` must be `item`'s flex container in the box tree (asserted), and
    its placement asked (`flex_position_operands_ask`) under the open drive, which asserts it served: a read of

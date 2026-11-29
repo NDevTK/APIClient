@@ -21,18 +21,11 @@ static CssAlign gia_self(lxb_dom_element_t *container, lxb_dom_element_t *item, 
     return a;
 }
 
-/* Named residual: css-align-3 §4.4.1.3 "All Other Alignment"'s second rule — an overflowing subject that would
-   extend into its nearest scroll container's unscrollable region has that overflow biased to the other side —
-   is not covered; the default overflow alignment is taken as unsafe, as core/layout/flex_position.c takes it.
-   The next diff builds the bias over the scroll container's scrollable overflow area for both. Its absence
-   shows as a centred item wider than its area reaching past a scroll container's start edge where a browser
-   keeps it scrollable. */
-bool grid_item_self_alignment_offset_ask(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx area,
-                                         bool vertical, CssPx *out)
+/* The share of the free space before `item`'s margin box on the axis for its resolved self-alignment `a` in a
+   container whose inline direction is `ltr` (always on the block axis): 0 at the left or top edge, 1 at the
+   right or bottom one. `a` is not `baseline`, which css-align-3 §9.3 places. */
+static double gia_share(lxb_dom_element_t *container, lxb_dom_element_t *item, CssAlign a, bool vertical, bool ltr)
 {
-    CssAlign a = gia_self(container, item, vertical);
-    CssPx margin_box, free_space;
-    bool ltr = vertical || css_computed_keyword_is(container, "direction", CSS_KEYWORD_LTR);
     double share = 0.0;
     char buf[160];
 
@@ -74,16 +67,35 @@ bool grid_item_self_alignment_offset_ask(lxb_dom_element_t *container, lxb_dom_e
                    box_subject(item, buf, sizeof buf), css_keyword_name(a.value));
         share = (a.value == CSS_KEYWORD_SELF_START) == ltr ? 0.0 : 1.0;
         break;
-    case CSS_KEYWORD_BASELINE:
-        DFAILF("%s is a grid item in baseline self-alignment, which css-grid-1 §10.3 and §10.4 hand to "
-               "css-align-3 §9.3's baseline-sharing groups. BUILD them over the grid's rows and columns",
-               box_subject(item, buf, sizeof buf));
-        break;
     default:
-        DFAILF("%s: `%s` is no value css-align-3 §6.1's `justify-self` or §6.2's `align-self` resolves to",
+        DFAILF("%s: `%s` is no positional value css-align-3 §6.1's `justify-self` or §6.2's `align-self` "
+               "resolves to (a baseline one is placed by its caller)",
                box_subject(item, buf, sizeof buf), css_keyword_name(a.value));
         break;
     }
+    return share;
+}
+
+/* Named residual: css-align-3 §4.4.1.3 "All Other Alignment"'s second rule — an overflowing subject that would
+   extend into its nearest scroll container's unscrollable region has that overflow biased to the other side —
+   is not covered; the default overflow alignment is taken as unsafe, as core/layout/flex_position.c takes it.
+   The next diff builds the bias over the scroll container's scrollable overflow area for both. Its absence
+   shows as a centred item wider than its area reaching past a scroll container's start edge where a browser
+   keeps it scrollable. */
+bool grid_item_self_alignment_offset_ask(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx area,
+                                         bool vertical, CssPx *out)
+{
+    CssAlign a = gia_self(container, item, vertical);
+    CssPx margin_box, free_space;
+    bool ltr = vertical || css_computed_keyword_is(container, "direction", CSS_KEYWORD_LTR);
+    double share;
+    char buf[160];
+
+    if (a.value == CSS_KEYWORD_BASELINE)
+        DFAILF("%s is a grid item in baseline self-alignment, which css-grid-1 §10.3 and §10.4 hand to "
+               "css-align-3 §9.3's baseline-sharing groups. BUILD them over the grid's rows and columns",
+               box_subject(item, buf, sizeof buf));
+    share = gia_share(container, item, a, vertical, ltr);
     /* A subject at the area's start sits there whatever its size, so it is not laid out to find out. */
     if (share == 0.0) {
         *out = css_px(0.0);
@@ -96,4 +108,16 @@ bool grid_item_self_alignment_offset_ask(lxb_dom_element_t *container, lxb_dom_e
     if (a.overflow == CSS_KEYWORD_SAFE && free_space.px < 0.0) share = ltr ? 0.0 : 1.0;
     *out = css_px_scale(free_space, share);
     return true;
+}
+
+double grid_item_static_share(lxb_dom_element_t *container, lxb_dom_element_t *child, bool vertical)
+{
+    CssAlign a = gia_self(container, child, vertical);
+    bool ltr = vertical || css_computed_keyword_is(container, "direction", CSS_KEYWORD_LTR);
+
+    /* css-align-3 §4.2: "The fallback alignment for first baseline is safe self-start (for self-alignment)",
+       and for last baseline "safe self-end"; the sole item of a grid area shares no baseline. */
+    if (a.value == CSS_KEYWORD_BASELINE)
+        a.value = a.baseline == CSS_KEYWORD_LAST ? CSS_KEYWORD_SELF_END : CSS_KEYWORD_SELF_START;
+    return gia_share(container, child, a, vertical, ltr);
 }

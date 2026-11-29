@@ -171,16 +171,20 @@ static bool bf_is_absolutely_positioned(lxb_dom_element_t *el)
            css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED);
 }
 
+bool block_flow_is_flex_or_grid_container(lxb_dom_element_t *el)
+{
+    CssDisplay d = css_computed_display(el);
+
+    return flex_item_display_is_flex_container(d) || css_display_spells(d, CSS_KEYWORD_GRID) ||
+           css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
+}
+
 /* Whether `el`'s box is a flex or grid item: its box parent is a flex or grid container. */
 static bool bf_is_flex_or_grid_item(lxb_dom_element_t *el)
 {
     lxb_dom_element_t *parent = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el)));
-    CssDisplay pd;
 
-    if (parent == NULL) return false;
-    pd = css_computed_display(parent);
-    return flex_item_display_is_flex_container(pd) || css_display_spells(pd, CSS_KEYWORD_GRID) ||
-           css_display_spells(pd, CSS_KEYWORD_INLINE_GRID);
+    return parent != NULL && block_flow_is_flex_or_grid_container(parent);
 }
 
 bool block_flow_is_floated(lxb_dom_element_t *el)
@@ -3365,6 +3369,13 @@ lxb_dom_element_t *block_flow_static_position_containing_block(lxb_dom_element_t
            "block, no element's box, and its callers answer the root before asking");
 
     DCHECK(el != NULL, "CSS 2.1 §10.3.7's static-position containing block was asked for with no element");
+    /* css-position-3 §3.5.3: the containing block the box "would have had" as `position: static`, which for a
+       child of a flex or grid container is that container (css-flexbox-1 §4.1, css-grid-1 §9.2). */
+    {
+        lxb_dom_element_t *p = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el)));
+
+        if (p != NULL && block_flow_is_flex_or_grid_container(p)) return p;
+    }
     for (n = flat_tree_parent(lxb_dom_interface_node(el)); n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT;
          n = flat_tree_parent(n)) {
         lxb_dom_element_t *a = lxb_dom_interface_element(n);
@@ -3422,9 +3433,8 @@ static bool bf_static_top_ask(lxb_dom_element_t *el, bool flt, CssPx *out)
     if (!reached)
         DFAILF("%s, whose static-position containing block is %s: CSS 2.2 §9.2.1.1's content order for that "
                "container reaches neither this element nor an in-flow inline box holding it, so a box of another "
-               "kind (a flex or grid container) stands between them. BUILD the static position that box's own "
-               "module states for an absolutely positioned child (css-flexbox-1 §4.1 \"Absolutely-Positioned "
-               "Flex Children\", css-grid-1 §9.2 \"With a Grid Container as Parent\")",
+               "kind (a table-internal box) stands between them. BUILD the static position that box's own module "
+               "states for an absolutely positioned child",
                box_subject(el, nbuf, sizeof nbuf), box_subject(cb, cbuf, sizeof cbuf));
     DCHECKF(flt || !block_flow_static_box_on_line(el),
             "%s, in %s: CSS 2 §9.4.1's stack was asked the static top of a hypothetical box that is inline-level "
@@ -3518,6 +3528,8 @@ bool block_flow_static_box_on_line(lxb_dom_element_t *el)
 
     if (block_flow_hypothetical_is_block_level(el)) return false;
     cb = block_flow_static_position_containing_block(el);
+    /* A flex or grid container's child is placed in its static-position rectangle, on no line. */
+    if (block_flow_is_flex_or_grid_container(cb)) return false;
     run.after = bf_static_run_after(cb, lxb_dom_interface_node(el), &reached);
     /* An element the content order does not reach is on no run, which the stack's own crash names. */
     if (!reached) return false;

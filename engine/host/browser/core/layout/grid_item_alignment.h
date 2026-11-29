@@ -13,4 +13,11 @@
 bool grid_item_self_alignment_offset_ask(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx area,
                                          bool vertical, CssPx *out);
 
+/* css-grid-1 §9.2 "With a Grid Container as Parent" for `child`, an absolutely positioned box-tree child of
+   `container`, on the vertical axis when `vertical`: where its margin box sits "as if it were the sole grid item
+   in a grid area", by its resolved `align-self` or `justify-self`, as the share of the free space before it on
+   the physical axis (0 at the left or top edge, 0.5 centred, 1 at the right or bottom one), overflow alignment
+   ignored as css-position-3 §3.5.1 says. */
+double grid_item_static_share(lxb_dom_element_t *container, lxb_dom_element_t *child, bool vertical);
+
 #endif

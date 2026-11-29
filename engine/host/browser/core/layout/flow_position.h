@@ -45,6 +45,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/layout/static_position.h"
 
 /* A point in the initial containing block's coordinate space (see the header). */
 typedef struct {
@@ -93,19 +94,21 @@ bool flow_table_box_origin_ask(lxb_dom_element_t *table, FlowPoint *out);
    element "if its specified `position` value had been `static` and its specified `float` had been `none`".
    It is the difference between core/layout/block_flow.h's in-flow position and §10.1's other rectangle, both
    coordinates here.
-   `trailing` is §10.3.7's `right`, with its sign: "the static position for `right` is the distance from the
-   right edge of the containing block to the right margin edge of the same hypothetical box… the value is
-   positive if the hypothetical box is to the left of the containing block's edge". Asked only for an `rtl`
-   static-position containing block, and crashes on the block axis (§10.6.4 has no `bottom` static position).
+   `edge` is css-position-3 §3.5.1's arm (core/layout/static_position.h) and must be `static_position_edge`'s
+   (asserted). `STATIC_POSITION_AFTER` is §10.3.7's `right`, with its sign: "the static position for `right` is
+   the distance from the right edge of the containing block to the right margin edge of the same hypothetical
+   box… the value is positive if the hypothetical box is to the left of the containing block's edge", and on the
+   block axis the same distance up from the bottom edge. `STATIC_POSITION_CENTER` is the distance from the
+   containing block's left or top edge to the centre of the margin box.
    For a fixed box, "the containing block of fixed positioned elements is the initial containing block instead
    of the viewport, and all scrollable boxes should be assumed to be scrolled to their origin", applied here.
    The leading answer may be negative ("the value is negative if the hypothetical box is to the left of the
    containing block"). */
-CssPx flow_static_position(lxb_dom_element_t *el, bool vertical, bool trailing);
+CssPx flow_static_position(lxb_dom_element_t *el, bool vertical, StaticPositionEdge edge);
 
 /* The same position asked without a drive of its own: false ("not yet") when a question it asked was
    deferred, with `*out` unwritten. `flow_static_position` is this ask inside a drive. */
-bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, bool trailing, CssPx *out);
+bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositionEdge edge, CssPx *out);
 
 /* One border area in the same space: a position and its two extents. */
 typedef struct {

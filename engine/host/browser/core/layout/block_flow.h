@@ -608,7 +608,9 @@ bool block_flow_drive_deferred(struct LayoutJobDrive *d);
 
 /* THE ELEMENT WHOSE CONTENT EDGE THE STATIC POSITION IS MEASURED DOWN FROM — §10.3.7's "static-position
    containing block", which is §10.1's SECOND case for the hypothetical box: "the content edge of the nearest
-   block container ancestor box". NEVER NULL; an element with no block container ancestor crashes, because
+   block container ancestor box". A child of a flex or grid container has that container instead, the one
+   css-position-3 §3.5.3 makes "the containing block the element would have had" as `position: static`, and
+   core/layout/static_position.h derives its rectangle. NEVER NULL; an element with no block container ancestor crashes, because
    §10.1's first case cannot be reached from here (the root element is a block container in every document
    this engine parses) and answering the initial containing block for a detached subtree would be a rectangle
    no box of this document has.
@@ -619,6 +621,10 @@ bool block_flow_drive_deferred(struct LayoutJobDrive *d);
    the element's parent would be right for a block-container parent and wrong for an inline one, which is the
    case §10.1's second case exists to state. */
 lxb_dom_element_t *block_flow_static_position_containing_block(lxb_dom_element_t *el);
+
+/* Whether `el` generates a flex container (css-flexbox-1 §3) or a grid container (css-grid-1 §5.1), decided
+   from its computed `display`. */
+bool block_flow_is_flex_or_grid_container(lxb_dom_element_t *el);
 
 /* THE HYPOTHETICAL BOX'S TOP MARGIN EDGE, as a distance from that element's TOP CONTENT EDGE — the same frame
    `block_flow_child_top_ask` answers in, and the same frame §10.1's second case states.

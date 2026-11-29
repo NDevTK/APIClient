@@ -250,23 +250,14 @@ static bool fp_cross_margins(lxb_dom_element_t *item, FpAxes a, CssPx line, CssP
     return true;
 }
 
-/* §9.6 steps 13 and 14 for `item` on the one line, whose cross size is `line`: the distance from the line's
-   cross-start edge to the item's border box. `m` and `n` are the container's §9.3 members. */
-static CssPx fp_cross_offset(lxb_dom_element_t *container, const FlexLineMember *m, size_t n,
-                             lxb_dom_element_t *item, FpAxes a, CssPx line)
+/* css-align-3 §6.2's `align-self` position `align` (resolved, not `baseline`) as the share of the line's free
+   cross space before `item`'s margin box: 0 at cross-start, 1 at cross-end. The line's cross-start is the
+   container's block-start (`row`) or inline-start (`column`) side: fp_require_built admits no `wrap-reverse`, so
+   `start` and `flex-start` name one edge. */
+static double fp_cross_share(lxb_dom_element_t *item, CssAlign align, FpAxes a)
 {
-    CssPx mt, mb, outer, diff;
-    CssAlign align;
-    double share = 0.0;
     char nbuf[160];
 
-    if (fp_cross_margins(item, a, line, &mt, &mb)) return mt;
-    outer = css_px_add(used_value_border_edge_px(item, !a.main_vertical), css_px_add(mt, mb));
-    diff = css_px_sub(line, outer);
-    /* Step 14, over css-align-3 §6.2's `align-self`: the margin box is what is aligned. The line's cross-start
-       is the container's block-start (`row`) or inline-start (`column`) side: fp_require_built admits no
-       `wrap-reverse`, so `start` and `flex-start` name one edge. */
-    align = flex_cross_size_resolved_align(container, item);
     switch (align.value) {
     /* css-align-3 §6.2.4 "Flex Items": `normal` "Behaves as stretch". A stretched item's used cross size
        already fills the line (§9.4 step 11), and one that is not stretched takes css-align-3 §4.3's
@@ -275,14 +266,12 @@ static CssPx fp_cross_offset(lxb_dom_element_t *container, const FlexLineMember 
     case CSS_KEYWORD_STRETCH:
     case CSS_KEYWORD_FLEX_START:
     case CSS_KEYWORD_START:
-        break;
+        return 0.0;
     case CSS_KEYWORD_FLEX_END:
     case CSS_KEYWORD_END:
-        share = 1.0;
-        break;
+        return 1.0;
     case CSS_KEYWORD_CENTER:
-        share = 0.5;
-        break;
+        return 0.5;
     /* css-align-3 §4.1: "the edge of the alignment container corresponding to the alignment subject's start
        side in the appropriate axis", the item's own block-start (`row`) or inline-start (`column`) side, which
        its own writing mode and direction map. */
@@ -295,18 +284,34 @@ static CssPx fp_cross_offset(lxb_dom_element_t *container, const FlexLineMember 
                    "own start side in the cross axis; build that side's mapping before placing it",
                    box_subject(item, nbuf, sizeof nbuf), css_keyword_name(align.value));
         self_start = css_logical_partner_of(item, a.main_vertical ? "margin-inline-start" : "margin-block-start");
-        share = (strcmp(self_start, a.cross_start) == 0) == (align.value == CSS_KEYWORD_SELF_START) ? 0.0 : 1.0;
-        break;
+        return (strcmp(self_start, a.cross_start) == 0) == (align.value == CSS_KEYWORD_SELF_START) ? 0.0 : 1.0;
     }
-    /* css-align-3 §9.3 places the item by its baseline-sharing group, fallback alignment included, so the
-       share and the `safe` test below do not apply. */
-    case CSS_KEYWORD_BASELINE:
-        return css_px_add(flex_baseline_margin_offset(container, m, n, item, line), mt);
     default:
         DFAILF("%s: `%s` is no value css-align-3 §6.2's `align-self` or css-align-3 §7.2's `align-items` resolves to",
                box_subject(item, nbuf, sizeof nbuf), css_keyword_name(align.value));
-        break;
+        return 0.0;
     }
+}
+
+/* §9.6 steps 13 and 14 for `item` on the one line, whose cross size is `line`: the distance from the line's
+   cross-start edge to the item's border box. `m` and `n` are the container's §9.3 members. */
+static CssPx fp_cross_offset(lxb_dom_element_t *container, const FlexLineMember *m, size_t n,
+                             lxb_dom_element_t *item, FpAxes a, CssPx line)
+{
+    CssPx mt, mb, outer, diff;
+    CssAlign align;
+    double share;
+
+    if (fp_cross_margins(item, a, line, &mt, &mb)) return mt;
+    outer = css_px_add(used_value_border_edge_px(item, !a.main_vertical), css_px_add(mt, mb));
+    diff = css_px_sub(line, outer);
+    /* Step 14, over css-align-3 §6.2's `align-self`: the margin box is what is aligned. css-align-3 §9.3 places
+       a baseline-aligned item by its baseline-sharing group, fallback alignment included, so the share and the
+       `safe` test below do not apply to it. */
+    align = flex_cross_size_resolved_align(container, item);
+    if (align.value == CSS_KEYWORD_BASELINE)
+        return css_px_add(flex_baseline_margin_offset(container, m, n, item, line), mt);
+    share = fp_cross_share(item, align, a);
     /* css-align-3 §4.4's `safe`: an overflowing subject is aligned "as if the alignment mode were flow-start",
        the cross-start side here. */
     if (align.overflow == CSS_KEYWORD_SAFE && diff.px < 0.0) share = 0.0;
@@ -342,6 +347,42 @@ static FpAxes fp_require_built(lxb_dom_element_t *container, lxb_dom_element_t *
             "%s: a flex item's position was asked against an element that is not its flex container",
             box_subject(item, nbuf, sizeof nbuf));
     return fp_axes(container);
+}
+
+double flex_position_static_share(lxb_dom_element_t *container, lxb_dom_element_t *child, bool vertical)
+{
+    FpAxes a = fp_require_built(container, child);
+    bool main = vertical == a.main_vertical;
+    CssAlign align;
+    double share;
+
+    if (main) {
+        align = css_computed_align(container, "justify-content");
+        /* css-align-3 §5.1.3's `normal` "behaves as stretch", which "behaves as flow-start" in a flex container,
+           as does §4.3's `space-between` fallback; `space-around` and `space-evenly` fall back to `center`. */
+        switch (align.value) {
+        case CSS_KEYWORD_NORMAL:
+        case CSS_KEYWORD_STRETCH:
+        case CSS_KEYWORD_SPACE_BETWEEN:
+            share = 0.0;
+            break;
+        case CSS_KEYWORD_SPACE_AROUND:
+        case CSS_KEYWORD_SPACE_EVENLY:
+            share = 0.5;
+            break;
+        default:
+            share = fp_main_share(container, align.value, a);
+            break;
+        }
+        return flex_margin_is_low(a.main_start) ? share : 1.0 - share;
+    }
+    /* css-align-3 §4.2: "The fallback alignment for first baseline is safe self-start (for self-alignment)",
+       and for last baseline "safe self-end"; a sole item shares no baseline. */
+    align = flex_cross_size_resolved_align(container, child);
+    if (align.value == CSS_KEYWORD_BASELINE)
+        align.value = align.baseline == CSS_KEYWORD_LAST ? CSS_KEYWORD_SELF_END : CSS_KEYWORD_SELF_START;
+    share = fp_cross_share(child, align, a);
+    return flex_margin_is_low(a.cross_start) ? share : 1.0 - share;
 }
 
 /* §9.6 step 15 for every line of `container`: each line's cross size, to a calloc'd `*cross` the caller frees,
