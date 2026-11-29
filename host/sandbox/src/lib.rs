@@ -100,7 +100,8 @@ pub struct Spec<'a> {
     pub program: &'a Path,
     /// The program's arguments, its name first.
     pub args: &'a [&'a OsStr],
-    /// `NAME=value` entries: the program's whole environment.
+    /// `NAME=value` entries: the program's whole environment, except that Windows adds the spawner's own values
+    /// of the system variables Chromium's broker passes every sandboxed child (windows/spawn.rs's `INHERITED`).
     pub env: &'a [&'a OsStr],
     /// The files, or directories and everything beneath, the program reads besides its role's policy: the
     /// list it names to `lockdown`. The spawner grants them where an object's own ACL decides who reads it

@@ -11,6 +11,9 @@ use windows_sys::Win32::Foundation::{
     HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, STILL_ACTIVE, SetHandleInformation,
     WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
+use windows_sys::Win32::Globalization::{
+    CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN, CompareStringOrdinal,
+};
 use windows_sys::Win32::Security::Authorization::{
     NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
@@ -442,15 +445,81 @@ fn command_line(args: &[&std::ffi::OsStr]) -> Vec<u16> {
     out
 }
 
-/// The environment block: each `NAME=value` NUL-terminated, then a final NUL.
-fn environment(env: &[&std::ffi::OsStr]) -> Vec<u16> {
+/// The variables every program takes from the spawner's own environment: broker_services.cc's
+/// CreateFilteredEnvironment keeps "Path", "SystemDrive", "SystemRoot", "TEMP", "TMP" ("Needed for normal
+/// operation and tests") and "LOCALAPPDATA" ("Needed for App Container processes"). Its crash pipe's variable
+/// has no counterpart here.
+const INHERITED: [&str; 6] = [
+    "Path",
+    "SystemDrive",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "LOCALAPPDATA",
+];
+
+/// Windows' order of environment names: case-insensitive, by code unit, without regard to locale.
+fn name_order(a: &[u16], b: &[u16]) -> std::cmp::Ordering {
+    // SAFETY: both slices are live for their lengths, which CompareStringOrdinal reads.
+    let r =
+        unsafe { CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1) };
+    match r {
+        CSTR_LESS_THAN => std::cmp::Ordering::Less,
+        CSTR_EQUAL => std::cmp::Ordering::Equal,
+        CSTR_GREATER_THAN => std::cmp::Ordering::Greater,
+        _ => panic!("CompareStringOrdinal failed: {}", last_error()),
+    }
+}
+
+/// The program's environment entries, each `name=value` as UTF-16: the `INHERITED` variables the spawner holds,
+/// then the spec's entries, which name none of them and no name twice. Sorted by name, as Changing Environment
+/// Variables requires of a block ("All strings in the environment block must be sorted alphabetically by name").
+fn environment(env: &[&std::ffi::OsStr]) -> Vec<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;
+    let mut entries: Vec<Vec<u16>> = INHERITED
+        .iter()
+        .filter_map(|n| {
+            std::env::var_os(n).map(|v| {
+                let mut e = std::ffi::OsString::from(n);
+                e.push("=");
+                e.push(v);
+                e.encode_wide().collect()
+            })
+        })
+        .collect();
+    entries.extend(env.iter().map(|e| e.encode_wide().collect::<Vec<u16>>()));
+    entries.sort_by(|a, b| name_order(entry_name(a), entry_name(b)));
+    for w in entries.windows(2) {
+        assert!(
+            name_order(entry_name(&w[0]), entry_name(&w[1])) != std::cmp::Ordering::Equal,
+            "the spec's environment names {:?} twice, or names a variable the spawner passes on",
+            String::from_utf16_lossy(entry_name(&w[0]))
+        );
+    }
+    entries
+}
+
+/// An environment entry's name: the text before its `=`, which follows at least one character.
+#[track_caller]
+fn entry_name(e: &[u16]) -> &[u16] {
+    let at = e.iter().position(|&c| c == u16::from(b'='));
+    match at {
+        Some(i) if i > 0 => &e[..i],
+        _ => panic!(
+            "environment entry {:?} is not name=value",
+            String::from_utf16_lossy(e)
+        ),
+    }
+}
+
+/// The environment block of `entries`: each NUL-terminated, then a final NUL.
+fn environment_block(entries: &[Vec<u16>]) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
-    for e in env {
-        out.extend(e.encode_wide());
+    for e in entries {
+        out.extend_from_slice(e);
         out.push(0);
     }
-    if env.is_empty() {
+    if entries.is_empty() {
         out.push(0);
     }
     out.push(0);
@@ -542,7 +611,17 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
         handles.push(raw(e));
     }
     let contained = container.as_ref().map(|c| c.creation_attributes());
-    let count = if contained.is_some() { 4 } else { 2 };
+    let attributes: &[&str] = if contained.is_some() {
+        &[
+            "handle list",
+            "mitigation policy",
+            "security capabilities",
+            "all application packages policy",
+        ]
+    } else {
+        &["handle list", "mitigation policy"]
+    };
+    let count = attributes.len() as u32;
     let mut size = 0usize;
     // SAFETY: a size query.
     unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), count, 0, &mut size) };
@@ -617,6 +696,8 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     let app = wide(spec.program.as_os_str());
     let mut cmd = command_line(spec.args);
     let env = environment(spec.env);
+    let block = environment_block(&env);
+    let flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
     let mut pi = PROCESS_INFORMATION::default();
     // SAFETY: every pointer names a live buffer; the process starts suspended, in no job yet.
     let r = unsafe {
@@ -627,16 +708,28 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
             std::ptr::null(),
             std::ptr::null(),
             1,
-            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-            env.as_ptr().cast(),
+            flags,
+            block.as_ptr().cast(),
             std::ptr::null(),
             &si.StartupInfo,
             &mut pi,
         )
     };
+    let failed = (r == 0).then(last_error);
     // SAFETY: the list was initialized above.
     unsafe { DeleteProcThreadAttributeList(list) };
-    check(r, "CreateProcessAsUserW");
+    if let Some(e) = failed {
+        // The call's own inputs, names only: a value may carry a proxy's credentials.
+        let names: Vec<String> = env
+            .iter()
+            .map(|entry| String::from_utf16_lossy(entry_name(entry)))
+            .collect();
+        panic!(
+            "CreateProcessAsUserW failed: {e}; the {:?} role, flags {flags:#x}, {count} creation attributes \
+             {attributes:?}, an environment block naming {names:?}",
+            spec.role
+        );
+    }
     let process = owned(pi.hProcess, "CreateProcessAsUserW's process");
     let thread = owned(pi.hThread, "CreateProcessAsUserW's thread");
     // SAFETY: a suspended process this function created.

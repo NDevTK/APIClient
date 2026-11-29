@@ -262,8 +262,10 @@ impl NetProcess {
     }
 }
 
-/// The proxy configuration curl reads (curl(1) ENVIRONMENT), each case as this process holds it: the network
-/// process's environment is nothing else, and curl reads the lower-case name of each before the upper-case one.
+/// The proxy configuration curl reads (curl(1) ENVIRONMENT), each variable as this process's environment spells
+/// its name: the network process's environment is nothing else, and curl reads the lower-case name of each before
+/// the upper-case one. Matching the spelled names, never looking each name up, passes one entry per variable
+/// where names ignore case (Windows).
 fn proxy_env() -> Vec<OsString> {
     const NAMES: &[&str] = &[
         "http_proxy",
@@ -275,15 +277,12 @@ fn proxy_env() -> Vec<OsString> {
         "no_proxy",
         "NO_PROXY",
     ];
-    NAMES
-        .iter()
-        .filter_map(|n| {
-            std::env::var_os(n).map(|v| {
-                let mut e = OsString::from(n);
-                e.push("=");
-                e.push(v);
-                e
-            })
+    std::env::vars_os()
+        .filter(|(n, _)| NAMES.iter().any(|m| n == m))
+        .map(|(mut e, v)| {
+            e.push("=");
+            e.push(v);
+            e
         })
         .collect()
 }
