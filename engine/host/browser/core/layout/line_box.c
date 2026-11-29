@@ -99,12 +99,10 @@ static void lb_require_horizontal_tb(lxb_dom_element_t *el)
    nobody chose. It is read as its three longhands (css-inline-3 §4.2 "Transverse Box Alignment: the
    vertical-align property": `[ first | last ] || <'alignment-baseline'> || <'baseline-shift'>`): §4.2.2's
    alignment baseline places the box against its parent (`lb_box_shift`) and §4.2.3's baseline-relative shift
-   raises it off that position. This asks the two values the line walk does not build: a `baseline-source`
-   other than `auto`, and a line-relative shift of a box that is not atomic. */
-static void lb_require_baseline_alignment(lxb_dom_element_t *el, bool atomic)
+   raises it off that position. This asks the value the line walk does not build: a `baseline-source` other than
+   `auto`. */
+static void lb_require_baseline_alignment(lxb_dom_element_t *el)
 {
-    CssLength shift;
-
     if (!css_computed_keyword_is(el, "baseline-source", CSS_KEYWORD_AUTO))
         DFAIL("css-inline-3 §4.2.1 \"Alignment Baseline Source: the baseline-source longhand\" gives this "
               "inline-level box a source of `first` or `last`, which selects WHICH of its own baseline sets "
@@ -115,10 +113,11 @@ static void lb_require_baseline_alignment(lxb_dom_element_t *el, bool atomic)
               "which §4.2.1's `Applies to:` line still admits and which makes the source a choice between one "
               "thing. A REPLACED element reaches this check too and has NO baseline set — CSS 2.2 §10.8's "
               "`vertical-align` definition gives a baseline to an `inline-table` and to an `inline-block` and "
-              "to nothing else, which is why `lb_atomic_extent` aligns its BOTTOM MARGIN EDGE to the line — so "
+              "to nothing else, which is why `lb_atomic_aligned_extent` aligns its BOTTOM MARGIN EDGE to the "
+              "line — so "
               "the source selects between none. THE THIRD BOX HERE IS AN ATOMIC INLINE AND IT IS THE ONE THAT "
               "GENUINELY HAS TWO SETS TO CHOOSE FROM. An `inline-block` whose `overflow` computes to `visible` "
-              "and which has in-flow line boxes is measured by `lb_atomic_extent` through §10.8.1's MAIN arm, "
+              "and which has in-flow line boxes is measured by `lb_atomic_aligned_extent` through §10.8.1's MAIN arm, "
               "and a box with several line boxes has one baseline per line — so this longhand now names a real "
               "alternative and not an empty one. §4.2.1's own `auto` is \"last-baseline alignment for "
               "inline-block, first-baseline alignment for everything else\", which is exactly the LAST line box "
@@ -128,21 +127,13 @@ static void lb_require_baseline_alignment(lxb_dom_element_t *el, bool atomic)
               "pair, and core/layout/block_flow.h's `block_flow_first_line_box_baseline` reduces §9.4.1's whole "
               "STACK to the FIRST box on it that has a line box — which is the distinction that made this more "
               "than one field, since a stack's first line is in a different box from its last. WHAT IS STILL "
-              "NOT BUILT IS THE SELECTION: `lb_atomic_extent` reads the LAST-baseline entry unconditionally, so "
+              "NOT BUILT IS THE SELECTION: `lb_atomic_aligned_extent` reads the LAST-baseline entry "
+              "unconditionally, so "
               "§4.2.1's `first` and `last` keywords choose nothing here. READ THIS LONGHAND at that call and "
               "route it to whichever of the two entries it names. An `inline-block` the "
               "exception sends to its bottom margin edge (a scroll container, or one with no in-flow line box) "
               "still has ONE source and is not a set this longhand indexes into. DECIDE which of the four is "
               "here, before reading a source that may select nothing");
-    shift = css_computed_length(el, "baseline-shift");
-    if (shift.kind == CSS_LENGTH_KEYWORD && shift.keyword != CSS_KEYWORD_SUB && shift.keyword != CSS_KEYWORD_SUPER &&
-        !atomic)
-        DFAIL("css-inline-3 §4.2.3 \"Post-Alignment Shift: the baseline-shift longhand\"'s line-relative "
-              "`top`, `center` or `bottom` on a non-atomic inline box, which aligns its aligned subtree: \"the "
-              "layout bounds of that box and the aligned subtrees of all child inline boxes whose computed "
-              "alignment-baseline value is not itself a line-relative shift value\". BUILD the subtree's bounds "
-              "over its descendants' extents, measured from the box's own baseline, beside the atomic arm "
-              "(`lb_line_relative`)");
 }
 
 /* css-inline-3 §4.2.3's line-relative shift values, which align a box's aligned subtree against its line box
@@ -150,7 +141,9 @@ static void lb_require_baseline_alignment(lxb_dom_element_t *el, bool atomic)
    line-over edge of the line box", `center` "the center of the aligned subtree with the center of the line box",
    and `bottom` the line-under edges. CSS 2.2 §10.8 "Line height calculations: the 'line-height' and
    'vertical-align' properties" adds that boxes aligned top or bottom "must be aligned so as to minimize the
-   line box height". An atomic inline's aligned subtree is its margin box. */
+   line box height". An atomic inline's aligned subtree is its margin box. Chrome 155.0.8059.84 aligns a box
+   against its nearest line-relative ancestor rather than the line box (a `bottom` inline-block in a `top` span
+   ends at the span's bottom), and its subtree holds its line-relative descendants (`lb_line_walk_settle`). */
 typedef enum {
     LB_REL_NONE = 0,
     LB_REL_TOP,
@@ -310,7 +303,7 @@ static LbExtent lb_strut_extent(lxb_dom_element_t *el)
    baselines all correspond to its block-end margin edge". So `clip`, which is no scroll container, keeps the
    box's line-box baseline. css-overflow-3 §3.1's pairing makes a box scrollable in one axis scrollable in both,
    so core/layout/scroll_container.h's scroll container is the block-axis one. A computed value, answerable
-   without laying out the box, so `lb_atomic_extent` asks it before flowing the inside for a baseline. */
+   without laying out the box, so `lb_atomic_aligned_extent` asks it before flowing the inside for a baseline. */
 static bool lb_inline_block_overflow_excepts_baseline(lxb_dom_element_t *el)
 {
     return scroll_container_is(el);
@@ -347,8 +340,9 @@ static CssPx lb_content_top_from_margin_edge(lxb_dom_element_t *el)
    whichever box §9.4.1's stack placed last that has one, at an offset only that walk knows. The same walk
    answers "no in-flow line boxes", so the main arm and that disjunct come from one reading, and both shapes
    of container go through the one entry.
-   This is the box's layout bounds from its own baseline, which `lb_atomic_extent` aligns. Neither number has a floor (§8.3 allows negative margins, and a declared `height` below the box's line
-   boxes puts its last baseline under its bottom margin edge, so `below` is negative). `lb_take` is a maximum
+   This is the box's layout bounds from its own baseline, which `lb_line_walk_place` aligns. Neither number has
+   a floor (§8.3 allows negative margins, and a declared `height` below the box's line boxes puts its last
+   baseline under its bottom margin edge, so `below` is negative). `lb_take` is a maximum
    against the line's strut, non-negative for a non-negative `line-height`, so neither can pull a line box
    below zero. */
 static LbExtent lb_atomic_aligned_extent(lxb_dom_element_t *el)
@@ -401,16 +395,7 @@ static LbExtent lb_atomic_aligned_extent(lxb_dom_element_t *el)
     return out;
 }
 
-/* §10.8's step 2 for an atomic inline that is not line-relative: its split aligned in its parent, measured from
-   the parent's baseline. An atomic's aligned subtree is its margin box. */
-static LbExtent lb_atomic_extent(lxb_dom_element_t *el)
-{
-    LbExtent m = lb_atomic_aligned_extent(el);
-
-    return lb_raised(m, lb_box_shift(el, m));
-}
-
-/* The walks `lb_atomic_extent` reads for `el`, asked without a drive: an `inline-block`'s content-based height
+/* The walks `lb_atomic_aligned_extent` reads for `el`, asked without a drive: an `inline-block`'s content-based height
    where its `height` behaves as auto (css-sizing-3 §3.2.1) and, where §10.8.1 gives it a baseline, its last
    line box's. A replaced element reads neither, but its margin box's ratio arm and percentages read §10.1's
    chain of widths, so that read is asked. False ("not yet") when one was deferred. */
@@ -620,7 +605,7 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
     inline_grid = css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
     inline_flex = css_display_spells(d, CSS_KEYWORD_INLINE_FLEX);
     /* Which atomic inline-level boxes this walk collects. §10.8.1's whole sentence (its main arm, its "no
-       in-flow line boxes" disjunct and its `overflow` disjunct) is decided in `lb_atomic_extent`; what is left
+       in-flow line boxes" disjunct and its `overflow` disjunct) is decided in `lb_atomic_aligned_extent`; what is left
        here is whether §10.8's step 1 and a used inline size exist for the box type at all.
        A replaced `inline-block` takes the replaced route: §10.3.9 "'Inline-block', non-replaced elements in
        normal flow" and §10.6.6 "Complicated cases" ("'Inline-block', non-replaced elements. … If 'height' is
@@ -630,7 +615,7 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
        "Inline replaced elements". core/layout/used_value.c reads `replaced_element_of` before `uv_box_kind`,
        so the sizes follow with nothing arranged here. Both halves emit `used_value_margin_edge_px` (§9.4.2:
        "Horizontal margins, borders, and padding are respected between these boxes."); the baseline differs,
-       and `lb_atomic_extent` decides it. The replaced test runs at most once on any path, after the `display`
+       and `lb_atomic_aligned_extent` decides it. The replaced test runs at most once on any path, after the `display`
        test, so replaced_element.c's own crashes never pre-empt the classification crash below. */
     on_the_line = (inline_block || inline_grid || inline_flex) && !replaced_element_of(el).replaced;
     /* The crash is over the `display` alone, so a replaced `inline-block` falls through to the replaced arm
@@ -664,13 +649,13 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
        are measured from its neighbours' baseline) and the walk reaches each box once, while the per-line pass
        reaches it once per item. It is asked of a `br` too: the break is an inline-level box on the line it
        ends, so `lb_line_walk_item` takes its `A'` and `D'` (`<br style="line-height:100px">` makes a 100px line).
-       It is asked of a replaced element before its item is collected, because `lb_atomic_extent` puts that box
+       It is asked of a replaced element before its item is collected, because `lb_atomic_aligned_extent` puts that box
        wholly above the baseline only under `baseline`'s "if the box does not have a baseline, align the bottom
        margin edge with the parent's baseline". */
-    lb_require_baseline_alignment(el, atomic);
+    lb_require_baseline_alignment(el);
     /* CSS 2.2 §9.2.2's atomic inline-level box, collected as the one opaque box it is: css-text-3 §5.5's
        atomic item, a margin-box inline size carrying U+FFFC (class CB), identical to the replaced arm's. Where
-       its baseline sits is asked once, at `lb_atomic_extent`. Its inline size is CSS 2.2 §10.3.9
+       its baseline sits is asked once, at `lb_atomic_aligned_extent`. Its inline size is CSS 2.2 §10.3.9
        "'Inline-block', non-replaced elements in normal flow"'s shrink-to-fit and its block size §10.6.6
        "Complicated cases"' redirection to §10.6.7, both through core/layout/used_value.h; §10.6.6's last
        sentence ("For 'inline-block' elements, the margin box is used when calculating the height of the line
@@ -700,7 +685,7 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
        is core/layout/used_value.h's margin box, which runs §10.3.2 "Inline, replaced elements" over
        core/layout/replaced_element.h's natural dimensions. The walk does not descend and emits no edges: CSS
        2.1 §3.1 puts replaced content "outside the scope of the CSS formatting model", and §9.2.2 makes it "a
-       single opaque box". Its height is read at the line (`lb_atomic_extent`). */
+       single opaque box". Its height is read at the line (`lb_atomic_aligned_extent`). */
     if (replaced_element_of(el).replaced) {
         /* One used width, stated twice, for the `inline-block` arm's reason; css-sizing-3 §5.1 "Intrinsic
            Sizes" would also give a replaced box two equal numbers, but that is not the reason that governs.
@@ -770,7 +755,15 @@ typedef struct {
     lxb_dom_element_t *el;
     size_t   slot;     /* its entry in the fill's `LbShifts` */
     LbExtent m;        /* its layout bounds so far, from its own baseline */
+    LbLineRelative rel;
 } LbFrame;
+
+/* A closed line-relative box waiting for the box it aligns against, `owner`, to close. */
+typedef struct {
+    size_t   slot, owner;   /* `owner` is the aligning frame's slot, or LB_SHIFT_ROOT for the line box */
+    LbExtent m;
+    LbLineRelative rel;
+} LbPending;
 
 /* One inline box on one line: how far its baseline rises above its parent's (`rel`) and above the line's
    (`abs`). Entries are in the order the boxes open, so a parent's precedes its children's. */
@@ -806,8 +799,8 @@ typedef struct {
     lxb_dom_element_t **chain;     /* owned scratch: the boxes holding the current item, innermost first */
     size_t      chain_cap;
     size_t      shift_from;        /* this line's first entry in the fill's `LbShifts` */
-    CssPx       rel[4];            /* per LbLineRelative, the tallest aligned subtree (index 0 unused) */
-    bool        has_rel[4];
+    LbPending  *pend;              /* owned, kept across lines; empty between them */
+    size_t      npend, pend_cap;
 } LbLineWalk;
 
 static size_t lb_line_walk_begin(LbLineWalk *w, lxb_dom_element_t *style, TextRunLine line, const LbShifts *s)
@@ -825,7 +818,7 @@ static size_t lb_line_walk_begin(LbLineWalk *w, lxb_dom_element_t *style, TextRu
     w->exists = false;
     w->depth = 0;
     w->shift_from = s->n;
-    memset(w->has_rel, 0, sizeof w->has_rel);
+    DCHECK(w->npend == 0, "a line box's walk began with line-relative boxes of the previous line still waiting");
     return 1;
 }
 
@@ -834,26 +827,90 @@ static bool lb_line_walk_done(const LbLineWalk *w)
     return w->i == w->line.to;
 }
 
-/* The innermost box's frame closes: its baseline is placed in its parent's and its bounds join the parent's. */
-static void lb_line_walk_close(LbLineWalk *w, LbShifts *s)
+/* The line-relative boxes waiting on `owner` are aligned against its bounds `m`, which they first grow where
+   taller: `top` boxes extend it under, `bottom` boxes over and `center` boxes both by half, so the line box is as
+   short as §10.8 asks; any order of the growth gives the same height. Each is then placed at the edge it names. */
+static void lb_line_walk_settle(LbLineWalk *w, LbShifts *s, size_t owner, LbExtent *m)
 {
-    LbFrame *fr;
-    CssPx rel;
+    static const LbLineRelative ORDER[] = { LB_REL_TOP, LB_REL_BOTTOM, LB_REL_CENTER };
+    size_t k, o, kept = 0;
 
-    DCHECK(w->depth > 0, "CSS 2.2 §10.8's walk closed an inline box on a line with none open");
-    fr = &w->frames[--w->depth];
-    rel = lb_box_shift(fr->el, fr->m);
-    s->v[fr->slot].rel = rel;
-    lb_take(w->depth > 0 ? &w->frames[w->depth - 1].m : &w->out, lb_raised(fr->m, rel));
+    for (o = 0; o < sizeof ORDER / sizeof ORDER[0]; o++)
+        for (k = 0; k < w->npend; k++) {
+            const LbPending *p = &w->pend[k];
+            CssPx h = css_px_add(p->m.above, p->m.below);
+
+            if (p->owner != owner || p->rel != ORDER[o]) continue;
+            if (p->rel == LB_REL_TOP) m->below = css_px_max(m->below, css_px_sub(h, m->above));
+            else if (p->rel == LB_REL_BOTTOM) m->above = css_px_max(m->above, css_px_sub(h, m->below));
+            else {
+                CssPx extra = css_px_sub(h, css_px_add(m->above, m->below));
+
+                if (extra.px > 0.0) {
+                    CssPx half = css_px_scale(extra, 0.5);
+
+                    m->above = css_px_add(m->above, half);
+                    m->below = css_px_add(m->below, css_px_sub(extra, half));
+                }
+            }
+        }
+    for (k = 0; k < w->npend; k++) {
+        const LbPending *p = &w->pend[k];
+
+        if (p->owner != owner) {
+            w->pend[kept++] = *p;
+            continue;
+        }
+        if (p->rel == LB_REL_TOP) s->v[p->slot].rel = css_px_sub(m->above, p->m.above);
+        else if (p->rel == LB_REL_BOTTOM) s->v[p->slot].rel = css_px_sub(p->m.below, m->below);
+        else s->v[p->slot].rel = css_px_scale(css_px_sub(css_px_sub(m->above, m->below),
+                                                         css_px_sub(p->m.above, p->m.below)), 0.5);
+    }
+    w->npend = kept;
 }
 
-static void lb_line_walk_open(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *el)
+/* A box at slot `slot` with bounds `m` is closed: a line-relative one waits for its nearest line-relative ancestor
+   or the line box, and any other is placed in its parent's baseline (`lb_box_shift`) and joins its parent's
+   bounds. */
+static void lb_line_walk_place(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *el, size_t slot, LbExtent m,
+                               LbLineRelative rel)
 {
-    if (w->depth == w->frames_cap) {
-        w->frames_cap = w->frames_cap ? w->frames_cap * 2 : 8;
-        w->frames = lexbor_realloc(w->frames, w->frames_cap * sizeof *w->frames);
-        CHECK(w->frames != NULL, "out of memory holding the inline boxes open on one line box");
+    size_t d = w->depth;
+    CssPx up;
+
+    if (rel != LB_REL_NONE) {
+        while (d > 0 && w->frames[d - 1].rel == LB_REL_NONE) d--;
+        if (w->npend == w->pend_cap) {
+            w->pend_cap = w->pend_cap ? w->pend_cap * 2 : 8;
+            w->pend = lexbor_realloc(w->pend, w->pend_cap * sizeof *w->pend);
+            CHECK(w->pend != NULL, "out of memory holding the line-relative boxes of one line box");
+        }
+        w->pend[w->npend].slot = slot;
+        w->pend[w->npend].owner = d > 0 ? w->frames[d - 1].slot : LB_SHIFT_ROOT;
+        w->pend[w->npend].m = m;
+        w->pend[w->npend].rel = rel;
+        w->npend++;
+        return;
     }
+    up = lb_box_shift(el, m);
+    s->v[slot].rel = up;
+    lb_take(d > 0 ? &w->frames[d - 1].m : &w->out, lb_raised(m, up));
+}
+
+/* The innermost box's frame closes, once the line-relative boxes aligned against it are placed. */
+static void lb_line_walk_close(LbLineWalk *w, LbShifts *s)
+{
+    LbFrame fr;
+
+    DCHECK(w->depth > 0, "CSS 2.2 §10.8's walk closed an inline box on a line with none open");
+    fr = w->frames[--w->depth];
+    lb_line_walk_settle(w, s, fr.slot, &fr.m);
+    lb_line_walk_place(w, s, fr.el, fr.slot, fr.m, fr.rel);
+}
+
+/* A new entry for box `el` on the line, under the innermost open frame. */
+static size_t lb_line_walk_slot(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *el)
+{
     if (s->n == s->cap) {
         s->cap = s->cap ? s->cap * 2 : 16;
         s->v = lexbor_realloc(s->v, s->cap * sizeof *s->v);
@@ -863,9 +920,22 @@ static void lb_line_walk_open(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *el)
     s->v[s->n].parent = w->depth > 0 ? w->frames[w->depth - 1].slot : LB_SHIFT_ROOT;
     s->v[s->n].rel = css_px(0.0);
     s->v[s->n].abs = css_px(0.0);
+    return s->n++;
+}
+
+static void lb_line_walk_open(LbLineWalk *w, LbShifts *s, lxb_dom_element_t *el)
+{
+    size_t slot = lb_line_walk_slot(w, s, el);
+
+    if (w->depth == w->frames_cap) {
+        w->frames_cap = w->frames_cap ? w->frames_cap * 2 : 8;
+        w->frames = lexbor_realloc(w->frames, w->frames_cap * sizeof *w->frames);
+        CHECK(w->frames != NULL, "out of memory holding the inline boxes open on one line box");
+    }
     w->frames[w->depth].el = el;
-    w->frames[w->depth].slot = s->n++;
+    w->frames[w->depth].slot = slot;
     w->frames[w->depth].m = lb_strut_extent(el);
+    w->frames[w->depth].rel = lb_line_relative(el);
     w->depth++;
 }
 
@@ -912,15 +982,9 @@ static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts
        atomic item's box is on the first side and is measured into its parent's frame; every other item's box
        is on the second, its frame's strut. */
     derived += lb_line_walk_enter(w, s, atom ? lb_box_parent(box) : box);
-    if (atom && lb_line_relative(box) != LB_REL_NONE) {
-        LbLineRelative rel = lb_line_relative(box);
-        CssPx h = used_value_margin_edge_px(box, true);
-
-        w->rel[rel] = w->has_rel[rel] ? css_px_max(w->rel[rel], h) : h;
-        w->has_rel[rel] = true;
-        derived++;
-    } else if (atom) {
-        lb_take(w->depth > 0 ? &w->frames[w->depth - 1].m : &w->out, lb_atomic_extent(box));
+    if (atom) {
+        lb_line_walk_place(w, s, box, lb_line_walk_slot(w, s, box), lb_atomic_aligned_extent(box),
+                           lb_line_relative(box));
         derived++;
     }
     /* The box-edges test runs last because `lb_has_nonzero_box_edges` reads used values, which crash for box
@@ -934,41 +998,6 @@ static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts
     return derived;
 }
 
-/* §10.8's step 2 for the line-relative boxes, after the baseline-aligned ones fixed `w->out`: each grows the line
-   only where its subtree is taller, at the edge §4.2.3 leaves free, which is §10.8's "minimize the line box
-   height". `top` boxes extend the line under, `bottom` boxes over and `center` boxes both by half. The order is
-   open, CSS 2.2 §10.8 saying that "there are multiple solutions and CSS 2.2 does not define the position of the
-   line box's baseline", and any order yields the same height, the tallest of the four. */
-static LbExtent lb_line_relative_extent(const LbLineWalk *w)
-{
-    LbExtent out = w->out;
-
-    if (w->has_rel[LB_REL_TOP]) out.below = css_px_max(out.below, css_px_sub(w->rel[LB_REL_TOP], out.above));
-    if (w->has_rel[LB_REL_BOTTOM]) out.above = css_px_max(out.above, css_px_sub(w->rel[LB_REL_BOTTOM], out.below));
-    if (w->has_rel[LB_REL_CENTER]) {
-        CssPx extra = css_px_sub(w->rel[LB_REL_CENTER], css_px_add(out.above, out.below));
-
-        if (extra.px > 0.0) {
-            CssPx half = css_px_scale(extra, 0.5);
-
-            out.above = css_px_add(out.above, half);
-            out.below = css_px_add(out.below, css_px_sub(extra, half));
-        }
-    }
-    return out;
-}
-
-/* Where a line-relative atomic box's bottom margin edge sits below its line's baseline, the line being `e` and the
-   box's margin box `h` tall: `top` hangs it from the line's top edge, `bottom` stands it on the bottom edge, and
-   `center` centres it on the line's centre. */
-static CssPx lb_line_relative_below(LbLineRelative rel, CssPx h, LbExtent e)
-{
-    DCHECK(rel != LB_REL_NONE, "a baseline-aligned box was placed by the line-relative arm");
-    if (rel == LB_REL_TOP) return css_px_sub(h, e.above);
-    if (rel == LB_REL_BOTTOM) return e.below;
-    return css_px_add(css_px_scale(css_px_sub(e.below, e.above), 0.5), css_px_scale(h, 0.5));
-}
-
 /* Closes the line: every open box is aligned, then each box's rise above the line's baseline is its own plus its
    parent's, its parent's entry being earlier. `v` receives the line's extent, whether it exists, and its range of
    entries; its `top` is the caller's. */
@@ -980,6 +1009,8 @@ static void lb_line_walk_end(LbLineWalk *w, const TextRunMeasure *m, LbShifts *s
 
     DCHECK(lb_line_walk_done(w), "CSS 2.2 §10.8's walk over one line box was closed before its last item");
     while (w->depth > 0) lb_line_walk_close(w, s);
+    lb_line_walk_settle(w, s, LB_SHIFT_ROOT, &w->out);
+    DCHECK(w->npend == 0, "a line-relative box on a line box was left unplaced when the line closed");
     for (k = w->shift_from; k < s->n; k++)
         s->v[k].abs = s->v[k].parent == LB_SHIFT_ROOT ? s->v[k].rel
                                                        : css_px_add(s->v[k].rel, s->v[s->v[k].parent].abs);
@@ -995,7 +1026,7 @@ static void lb_line_walk_end(LbLineWalk *w, const TextRunMeasure *m, LbShifts *s
     /* §9.4.2's last conjunct. `last_rendering` is `line.to` exactly when the line holds nothing that renders,
        which is the empty-inline-box case the box-edges test above already answered. */
     if (last_rendering < line.to && text_run_measure_item_is_forced_break(m, last_rendering)) *exists = true;
-    v->e = lb_line_relative_extent(w);
+    v->e = w->out;
 }
 
 /* CSS 2.2 §9.4.2's "The width of a line box is determined by a containing block", stated or derived (see
@@ -1262,6 +1293,9 @@ static void lb_fill_init(LbFill *f, lxb_dom_element_t *style, BlockFlowRun run, 
     f->walk.depth = 0;
     f->walk.chain = NULL;
     f->walk.chain_cap = 0;
+    f->walk.pend = NULL;
+    f->walk.npend = 0;
+    f->walk.pend_cap = 0;
     f->shifts.v = NULL;
     f->shifts.n = 0;
     f->shifts.cap = 0;
@@ -1311,6 +1345,7 @@ static void lb_fill_release(LbFill *f)
     free(f->line_w);
     free(f->walk.frames);
     free(f->walk.chain);
+    free(f->walk.pend);
     free(f->shifts.v);
     text_run_measure_release(&f->m);
     if (f->check != NULL) {
@@ -1990,8 +2025,8 @@ static const LbLineFacts *lb_fill_facts(LbFill *f, lxb_dom_element_t *style)
     return f->facts;
 }
 
-/* How far the baseline `el`'s contents align to rises above line `line`'s baseline: zero for an element that is
-   not an inline box (the container, whose root inline box the line's baseline is), else its entry on that line. */
+/* How far the baseline of inline-level box `el` rises above line `line`'s baseline: zero for the container, whose
+   root inline box the line's baseline is, else its entry on that line. */
 static CssPx lb_line_shift(LbFill *f, size_t line, lxb_dom_element_t *el)
 {
     const LbLineFacts *facts = lb_fill_facts(f, f->style);
@@ -1999,16 +2034,16 @@ static CssPx lb_line_shift(LbFill *f, size_t line, lxb_dom_element_t *el)
     CssPx abs = css_px(0.0);
 
     DCHECK(line < f->n, "a baseline shift was asked of a line box the fill does not have");
-    if (!css_computed_display_is(el, CSS_KEYWORD_INLINE)) return abs;
+    if (el == f->style) return abs;
     for (k = facts[line].shift_from; k < facts[line].shift_to; k++)
         if (f->shifts.v[k].el == el) {
             abs = f->shifts.v[k].abs;
             found++;
         }
     DCHECK(found == 1,
-           "an inline box's baseline shift was asked of a line box it has no frame on, or more than one: CSS 2.2 "
-           "§10.8's walk opens a frame for every inline box holding an item of the line, once, since a box's items "
-           "are contiguous");
+           "an inline-level box's baseline shift was asked of a line box it has no entry on, or more than one: CSS "
+           "2.2 §10.8's walk opens one for every inline box holding an item of the line and every atomic inline on "
+           "it, once, since a box's items are contiguous");
     return abs;
 }
 
@@ -3030,8 +3065,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
     CssPx before = css_px(0.0), after = css_px(0.0), drop = css_px(0.0), extent = css_px(0.0);
     /* §10.8.1's split of this box's margin box at its own baseline, zero for a box the section gives no
        baseline, so the atomic composition below is one arithmetic over both shapes. */
-    CssPx below = css_px(0.0), rel_h = css_px(0.0);
-    LbLineRelative rel = LB_REL_NONE;
+    CssPx below = css_px(0.0);
     size_t n, i, b, nf = 0;
     bool atomic;
 
@@ -3102,10 +3136,10 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
         /* CSS 2.2 §10.8.1's `vertical-align` definition decides an atomic inline's block axis, not §10.6.1: "For
            all other elements, the box used for alignment is the margin box", and `baseline`: "Align the
            baseline of the box with the baseline of the parent box. If the box does not have a baseline, align
-           the bottom margin edge with the parent's baseline." `lb_atomic_extent` returns the margin box split
-           at the box's own baseline and aligned in its parent. A replaced element has none, so under `baseline`
-           `below` is zero and its bottom margin edge is on the parent's baseline; a non-replaced `inline-block` has the one §10.8.1 puts inside it ("The
-           baseline of an 'inline-block' is the baseline of its last line box in the normal flow, unless it has
+           the bottom margin edge with the parent's baseline." `lb_atomic_aligned_extent` returns the margin box
+           split at the box's own baseline, which the line walk aligned. A replaced element has none, so `below`
+           is zero and its bottom margin edge is on its own baseline; a non-replaced `inline-block` has the one
+           §10.8.1 puts inside it ("The baseline of an 'inline-block' is the baseline of its last line box in the normal flow, unless it has
            either no in-flow line boxes or if its 'overflow' property has a computed value other than 'visible',
            in which case the baseline is the bottom margin edge"), so its margin box hangs `below` further down.
            CSS 2.2 writes the `line-height` and `vertical-align` definitions under the §10.8.1 heading, the last
@@ -3118,9 +3152,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
            elements in normal flow and floating replaced elements" for a replaced box, §10.6.6 "Complicated
            cases"' redirection to §10.6.7 for a non-replaced `inline-block`, through core/layout/used_value.h). */
         if (!lb_atomic_ask(el)) return false;
-        rel = lb_line_relative(el);
-        if (rel == LB_REL_NONE) below = lb_atomic_extent(el).below;
-        else rel_h = used_value_margin_edge_px(el, true);
+        below = lb_atomic_aligned_extent(el).below;
         drop = used_value_px(el, "margin-bottom");
         extent = used_value_border_edge_px(el, true);
     } else {
@@ -3218,14 +3250,11 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
                        "non-negative advances and non-negative box edges, so a decreasing prefix is an advance "
                        "measure or an edge that lost its sign");
                 if (atomic) {
-                    /* §10.8's step 2 over this box: its bottom margin edge is `below` beneath its parent's
-                       baseline, which is `lb_line_shift` above the line's, and CSS 2 §8.1 nests the border area
-                       inside it, ending one `margin-bottom` above that edge and beginning one used border-edge
-                       extent further up. A line-relative box is moved by the boxes enclosing it as well, as
-                       Chrome 155.0.8059.84 moves it (a 60px `top` inline-block in a `text-top` span sits 1px below
-                       its line's top). */
-                    CssPx at = rel == LB_REL_NONE ? below : lb_line_relative_below(rel, rel_h, e);
-                    CssPx margin_bottom_edge = css_px_sub(css_px_add(baseline, at), lb_line_shift(f, i, lb_box_parent(el)));
+                    /* §10.8's step 2 over this box: its bottom margin edge is `below` beneath its own baseline,
+                       which is `lb_line_shift` above the line's, and CSS 2 §8.1 nests the border area inside it,
+                       ending one `margin-bottom` above that edge and beginning one used border-edge extent further
+                       up. */
+                    CssPx margin_bottom_edge = css_px_sub(css_px_add(baseline, below), lb_line_shift(f, i, el));
 
                     frags[nf].block_end = css_px_sub(margin_bottom_edge, drop);
                     frags[nf].block_start = css_px_sub(frags[nf].block_end, extent);
