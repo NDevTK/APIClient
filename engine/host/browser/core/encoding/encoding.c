@@ -1955,10 +1955,15 @@ report:
     /* ONE report for both routes — the pair is §7.4's last step and a detached destination reaches it with the
        counters it was initialised with, which IS the pair the loop would have produced over a zero-byte
        window. A second construction here would be a second place for the two names to drift. */
+    /* A TextEncoderEncodeIntoResult reaches the page by Web IDL §3.2.17 Dictionary types, whose members are
+       written by CreateDataPropertyOrThrow: defined, never set through %Object.prototype%. */
     r = JS_NewObject(ctx);
     if (JS_IsException(r)) return r;
-    JS_SetPropertyStr(ctx, r, "read", JS_NewInt64(ctx, (int64_t)read));
-    JS_SetPropertyStr(ctx, r, "written", JS_NewInt64(ctx, (int64_t)w));
+    if (JS_DefinePropertyValueStr(ctx, r, "read", JS_NewInt64(ctx, (int64_t)read), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, r, "written", JS_NewInt64(ctx, (int64_t)w), JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, r);
+        return JS_EXCEPTION;
+    }
     return r;
 }
 
