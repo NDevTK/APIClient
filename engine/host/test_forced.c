@@ -3048,6 +3048,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/shvalue.h"
 #include "fixture/navdest.h"
 #include "fixture/lochashpath.h"
+#include "fixture/pushbase.h"
 #include "fixture/pmident.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idbnamefork.h"
@@ -4085,6 +4086,7 @@ TF_DOCS[] = {
     { "shvalue", HTML_SHVALUE },
     { "navdest", HTML_NAVDEST },
     { "lochashpath", HTML_LOCHASHPATH },
+    { "pushbase", HTML_PUSHBASE },
     { "pmident", HTML_PMIDENT },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
@@ -33331,6 +33333,23 @@ TF_UNIT void probes_lochashpath(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `pushbase` document (fixture/pushbase.h): a relative pushState over an address a hash write
+   derived keeps the members that address's bytes decide, so the pathname after it has one arm. It reads
+   HTML_LOCHASHPATH's record. */
+TF_UNIT void probes_pushbase(const char *js, Probe *tab, int *n) {
+    const char *v_why = NULL; int v_tt = 1;
+    fold_row(&v_tt, &v_why, !!strstr(js, "\"/api/pbsame"),
+             "NOT REACHED: there is no /api/pbsame record, so the pathname read after the relative pushState "
+             "never answered Chrome's `pbsame`");
+    fold_row(&v_tt, &v_why, !strstr(js, "\"/api/pbother"),
+             "there is an /api/pbother record: the relative pushState's base was read by its shape, so the path "
+             "the hash write kept was no longer decided");
+    const Probe rows[] = {
+        { "pushbase", v_tt, "/api/pbsame", SESS_EXPLORE, v_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `seqenumrec` document (fixture/seqenumrec.h): §3.2.21's sequence<KeyUsage> over a reply member
    builds the list importKey normalizes, with Chrome's answer on the observed run's record (the reply's own
    worlds fork the list's length and elements, so other records carry other usages). */
@@ -39933,6 +39952,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_shvalue);
     PROBES_DOC(probes_navdest);
     PROBES_DOC(probes_lochashpath);
+    PROBES_DOC(probes_pushbase);
     PROBES_DOC(probes_pmident);
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_idbnamefork);
