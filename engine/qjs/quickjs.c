@@ -26712,7 +26712,7 @@ typedef struct JSArrayJoin {
     JSValue sep;          /* the separator STRING (owned), or UNDEFINED for the default comma */
     JSValue el;           /* the element, held across its coercion (owned) */
     JSValue result;       /* DONE (owned) */
-    JSValue cb[2];        /* [element, its toLocaleString] */
+    JSValue cb[4];        /* [element, its toLocaleString, locales, options] (owned while the call is out) */
     JSValue acc;          /* R up to the last unknown element, an unknown (owned); UNDEFINED while every element
                              was known, when R is all in `b` */
     StringBuffer b;       /* R since `acc`, or all of it */
@@ -85731,14 +85731,17 @@ static int js_array_join_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
             if (r) return r < 0 ? -1 : r;
             s->cb[0] = s->el;                 /* the receiver: ownership moves into the call buffer */
             s->el = JS_UNDEFINED;
+            /* ECMA-402 §20.5.1 and §20.6.1 supersede ECMA-262's: the element's method is invoked with
+               « locales, options », both present whatever the caller passed. */
+            s->cb[2] = js_dup(s->hdr.argc > 0 ? s->hdr.argv[0] : JS_UNDEFINED);
+            s->cb[3] = js_dup(s->hdr.argc > 1 ? s->hdr.argv[1] : JS_UNDEFINED);
             s->hdr.stage = JOIN_LOCALE_RESULT;
-            *out_cb = s->cb; *out_argc = 0;
+            *out_cb = s->cb; *out_argc = 2;
             return 3;                          /* a non-callable toLocaleString throws HERE, as Invoke does */
         }
         if (s->hdr.stage == JOIN_LOCALE_RESULT) {
             s->el = cb_result; cb_result = JS_UNDEFINED;
-            JS_FreeValue(ctx, s->cb[0]); s->cb[0] = JS_UNDEFINED;
-            JS_FreeValue(ctx, s->cb[1]); s->cb[1] = JS_UNDEFINED;
+            for (int k = 0; k < 4; k++) { JS_FreeValue(ctx, s->cb[k]); s->cb[k] = JS_UNDEFINED; }
             s->hdr.stage = JOIN_STR;
         }
         DCHECK(s->hdr.stage == JOIN_STR, "Array.prototype.join: unknown stage");
@@ -85831,7 +85834,7 @@ static void js_array_join_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->sep);
     v->val(ctx, &s->el);
     v->val(ctx, &s->acc);
-    for (i = 0; i < 2; i++) v->val(ctx, &s->cb[i]);
+    for (i = 0; i < 4; i++) v->val(ctx, &s->cb[i]);
 }
 
 /* The machines holding state a clone must not copy: a link into this flow's own chain, or a collection whose
