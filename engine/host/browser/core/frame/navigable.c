@@ -53,6 +53,14 @@
 #include "solver/reclaim.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 
+/* Element `i` of a list this file owns, written by [[DefineOwnProperty]] (ECMAScript §7.3.6 CreateDataPropertyOrThrow)
+   and never by [[Set]]: the list is an Array of the page's realm, so a [[Set]] past its end consults
+   %Array.prototype%, where a page may have put a setter (test262's testIntl.js taintArray does). Takes `v`. */
+static void nav_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v)
+{
+    CHECK(JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E) >= 0, "navigable: OOM growing a list");
+}
+
 static RealmBuilder g_realm_builder;
 
 /* THE CHILD REALMS THIS AGENT HAS LIVE, and it BORROWS every one of them. A realm is kept alive by its own
@@ -2451,8 +2459,8 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
         res = JS_NewArray(ctx);
         CHECK(!JS_IsException(pb) && !JS_IsException(pt) && !JS_IsException(res),
               "the document-load job's POST resource could not be allocated");
-        JS_SetPropertyUint32(ctx, res, 0, pb);
-        JS_SetPropertyUint32(ctx, res, 1, pt);
+        nav_list_put(ctx, res, 0, pb);
+        nav_list_put(ctx, res, 1, pt);
     } else {
         res = document_resource ? JS_NewString(ctx, document_resource) : JS_NULL;
     }
@@ -3186,11 +3194,11 @@ static JSValue nav_preorder(JSContext *ctx, JSValueConst root)
 
     CHECK(!JS_IsException(out) && !JS_IsException(stack),
           "navigable: OOM walking the navigable tree");
-    JS_SetPropertyUint32(ctx, stack, ntop++, JS_DupValue(ctx, root));
+    nav_list_put(ctx, stack, ntop++, JS_DupValue(ctx, root));
     while (ntop > 0) {
         JSValue proxy = JS_GetPropertyUint32(ctx, stack, --ntop);
 
-        JS_SetPropertyUint32(ctx, stack, ntop, JS_UNDEFINED);
+        nav_list_put(ctx, stack, ntop, JS_UNDEFINED);
         if (!window_proxy_is(proxy) || window_proxy_closed(ctx, proxy)) { JS_FreeValue(ctx, proxy); continue; }
         if (window_proxy_materialized(proxy)) {
             JSContext *realm;
@@ -3206,9 +3214,9 @@ static JSValue nav_preorder(JSContext *ctx, JSValueConst root)
                                   "is what says one is there to answer with");
             n = iframe_child_navigable_count(realm);
             for (i = n - 1; i >= 0; i--)
-                JS_SetPropertyUint32(ctx, stack, ntop++, iframe_child_navigable(realm, i));
+                nav_list_put(ctx, stack, ntop++, iframe_child_navigable(realm, i));
         }
-        JS_SetPropertyUint32(ctx, out, nout++, proxy);   /* the list takes this reference */
+        nav_list_put(ctx, out, nout++, proxy);   /* the list takes this reference */
     }
     JS_FreeValue(ctx, stack);
     return out;
@@ -3261,7 +3269,7 @@ static void nav_append_tree(JSContext *ctx, JSValueConst out, uint32_t *nout, JS
         JSValue proxy = JS_GetPropertyUint32(ctx, all, i);
 
         if (window_proxy_is_remote(proxy) || !window_proxy_materialized(proxy)) JS_FreeValue(ctx, proxy);
-        else JS_SetPropertyUint32(ctx, (JSValue)out, (*nout)++, proxy);   /* the list takes this reference */
+        else nav_list_put(ctx, (JSValue)out, (*nout)++, proxy);   /* the list takes this reference */
     }
     JS_FreeValue(ctx, all);
 }
@@ -3428,7 +3436,7 @@ static void navigable_group_add(JSContext *ctx, JSValueConst proxy)
     len = JS_GetPropertyStr(ctx, g_group, "length");
     JS_ToUint32(ctx, &n, len);
     JS_FreeValue(ctx, len);
-    JS_SetPropertyUint32(ctx, g_group, n, JS_DupValue(ctx, proxy));
+    nav_list_put(ctx, g_group, n, JS_DupValue(ctx, proxy));
 }
 
 /* §7.3.1.7's STEPS 4-6 — the three keywords that answer with an existing navigable, ASCII case-insensitively
@@ -4303,7 +4311,7 @@ void navigable_root_take(JSContext *ctx, JSValueConst proxy)
     len = JS_GetPropertyStr(ctx, g_peer_parented, "length");
     JS_ToUint32(ctx, &n, len);
     JS_FreeValue(ctx, len);
-    JS_SetPropertyUint32(ctx, g_peer_parented, n, JS_DupValue(ctx, proxy));
+    nav_list_put(ctx, g_peer_parented, n, JS_DupValue(ctx, proxy));
 }
 
 /* THE OTHER LINK OF §7.3.1.3 FOR THAT SAME NAVIGABLE — its CONTAINER, which for the navigable an instance is
