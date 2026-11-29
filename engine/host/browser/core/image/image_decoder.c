@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "wuffs.h"
+#include <wuffs.h>   /* the pinned store tree, engine/wuffs.mjs */
 
 #include "check.h"
 #include "core/mime/mime_sniff.h"      /* mime_sniff_image_pattern: MIME Sniffing §6.1 */

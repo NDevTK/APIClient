@@ -5,7 +5,7 @@
 #include "check.h"
 #include "core/compression/deflate.h"
 #include <lexbor/core/base.h>        /* lexbor_realloc: the allocator the engine gives its refusal edge */
-#include "wuffs.h"                   /* the Adler-32 and CRC-32 hashers */
+#include <wuffs.h>                   /* the pinned store tree (engine/wuffs.mjs): the Adler-32 and CRC-32 hashers */
 
 #define DEFLATE_ADLER32(d) ((wuffs_adler32__hasher *)(void *)(d)->check)
 #define DEFLATE_CRC32(d)   ((wuffs_crc32__ieee_hasher *)(void *)(d)->check)
