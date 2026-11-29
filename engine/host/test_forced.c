@@ -38407,9 +38407,13 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         g_sess == SESS_PARK && remoteop_steps.arms[STEP_UNIT_CROSS_AGENT_OP] == 0;
     /* The residue's own candidate fired after the resume: the @S search the park carried for coldOrphanInner's
        `state.note` sink (open only while a drive of that nested body stands) resumed, its payload crossed as hex
-       (park_unhex), its sink class was re-bound by name (solve_resume_candidate), and the witness fired at the sink.
-       One record answers it (s_poc: sink, source and payload in solve.h's order), so a fire of another sink cannot. */
-    int cold_fired = s_poc(js, "eval", "{state}.note", "';" TF_WITNESS "//");
+       (park_unhex), its sink class was re-bound by name (solve_resume_candidate), and its breakout executed at the
+       sink. The sink is reached only by a drive of a body no act calls, so a fire there is counted on the parked
+       record (`firedUnderNoAct`) and is no PoC; that count is this session's, since no park record carries it. */
+    int cold_fired = s_field(js, "eval", "{state}.note", ",\"resumed\":") &&
+                     s_num(js, "eval", "{state}.note", "resumed") > 0 &&
+                     s_field(js, "eval", "{state}.note", ",\"firedUnderNoAct\":") &&
+                     s_num(js, "eval", "{state}.note", "firedUnderNoAct") > 0;
     const char *nwiso_why = NULL;
  int nwiso_iso = 1;
     fold_row(&nwiso_iso, &nwiso_why, !strstr(js, "\"/api/nwiso/t-sees-f\""),
@@ -38589,8 +38593,8 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
           .gate = "resumed-same-build" },
         { "resumed-cand", cold_resumed_cand, "state.code", SESS_RESUME, .gate = "resumed" },
         { "resumed-fired", cold_fired, "state.note", SESS_RESUME,
-          "the residue's `state.note` candidate did not fire after the resume: its @S record's `search` and "
-          "`resumed` say whether the search resumed and where it stands",
+          "the residue's `state.note` candidate did not resume or its breakout did not execute after the resume: "
+          "its @S record's `resumed` and `firedUnderNoAct` say which, and `search` where it stands",
           .gate = "resumed-cand" },
         /* THE 'o' ARM AT BOTH ENDS. Keyed on the uncalled function itself, because a key is a substring of the
            PROGRAM and this row is a statement about that function and nothing else. */
