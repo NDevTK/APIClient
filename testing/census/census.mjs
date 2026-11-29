@@ -1,29 +1,14 @@
-/* The standing real-site census (CLAUDE.md, Build and testing): the shipped host's run of each seed address at
- * one pushed SHA, one seed at a time at the lowest CPU priority, and the crash table, DFAIL sites and gap counts
- * those runs reached, aggregated by construct identity. That table is the capability queue.
- *
- *   node testing/census/census.mjs build <sha> <artifacts-root>
- *   node testing/census/census.mjs run <artifacts-dir> <out-dir> [--seeds <file>] [--only <id,...>]
- *        [--backstop-s <s>] [--cap-mb <MiB>] [--chrome-loads <n>]
- *   node testing/census/census.mjs table <out-dir>
- *
- * `build` freezes the SHA (engine/frozen_snapshot.sh, lane name `census`), builds `native-host` in it and copies
- * the host, the network process and the WASM engine with its stamp into <artifacts-root>/census-<sha8>; an
- * artifacts directory that already holds a stamp of that SHA is reused. `run` drives
- * `apiclient-host --engine ... --seed <url>` per seed under `nice -n 19` and `prlimit --data=<cap>:` (soft limit
- * only), after waiting for the shared cgroup's room (limit - usage + inactive file) to exceed the cap plus
- * 500 MiB. The wall backstop asks the host to stop (SIGTERM, its own park-and-print path) and, if it has not
- * ended GRACE_S later, kills its process group; each is its own terminal event, never DONE. Per seed it writes
- * <out-dir>/<id>.engine.json (the summary the table reads), <id>.result.json.gz (the last `@RESULT`) and
- * <id>.records.jsonl.gz (every record the zone and the engine wrote to stderr), then re-derives the table.
- * Before each seed's engine run, chrome_observe.cjs loads it --chrome-loads times (default 2) into
- * <out-dir>/chrome, and after the last seed oracle.mjs compares the two into <out-dir>/oracle.{json,md}.
- *
- * A crash identity is the construct's file and message, never its line: `@WHY`'s `at` file with its `cond` and
- * `reason`, `@E`'s the same, or a Rust panic's file and message, with digit runs folded to `#` so a composed
- * message's numbers do not split one construct into many. A DFAIL a release build crossed is `_instanceGaps`'s
- * siteFile and message. One run of a live site is not a measurement: the table states which seeds reached a
- * construct at this SHA, and a total is never compared across runs. */
+/* The standing real-site census (CLAUDE.md, Build and testing): the shipped host's run of each seed at one SHA,
+ * one seed at a time under `nice -n 19`, and the crashes and DFAIL sites those runs reached, by construct.
+ *   census.mjs build <sha> <artifacts-root>    freeze and build native-host, copy its artifacts out (or reuse)
+ *   census.mjs run <artifacts-dir> <out-dir> [--seeds f] [--only a,b] [--backstop-s s] [--cap-mb m]
+ *              [--chrome-loads n]                each seed's Chrome loads, its engine run, then the oracle
+ *   census.mjs table <out-dir>                   the crash table again, from the per-seed summaries
+ * Per seed `run` writes <id>.engine.json (the summary), <id>.result.json.gz (the last `@RESULT`) and
+ * <id>.records.jsonl.gz (the stderr records); census.{md,json} is the table and chrome/ holds the oracle's
+ * loads. A crash identity is the construct's file and message, never its line (terminalOf, crashKey); a DFAIL a
+ * release build crossed is `_instanceGaps`'s siteFile and message. One run of a live site is not a
+ * measurement: the table states which seeds reached a construct at this SHA, never a total to compare. */
 
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync } from 'node:fs';
@@ -115,6 +100,9 @@ async function waitForRoom(needMiB, id) {
   }
 }
 
+/* One seed's engine run, started once the cgroup's room exceeds the cap plus 500 MiB, under a soft
+   `prlimit --data` of the cap. At the wall backstop the zone is asked to stop (SIGTERM, its own park-and-print
+   path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. */
 async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const { room, waitedS } = await waitForRoom(capMiB + 500, seed.id);
   const args = ['-n', '19', 'prlimit', `--data=${capMiB * 1048576}:`, join(art, 'apiclient-host'),

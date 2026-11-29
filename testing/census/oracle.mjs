@@ -103,7 +103,7 @@ function compareSeed(id) {
   /* What the engine does not export for its observed world: stated with what Chrome saw. */
   /* Console. Chrome's messages include the ones the browser writes itself (a failed resource load, a policy
      report), which no console.* call makes; they are counted apart and compared with nothing. */
-  const own = (c) => !/^Failed to load resource|^Refused to |^Access to .* blocked by CORS|^\[Report Only\]/.test(c.text);
+  const own = (c) => !/^Failed to load resource|^Refused to |^Access to .* blocked by CORS|^\[Report Only\]|^Error with (Feature|Permissions)-Policy header/.test(c.text);
   const consoleKey = (level, text) => (level === 'warning' ? 'warn' : level) + ' ' + fold(text).slice(0, 160);
   const C = stableOf(loads.map((l) => new Set(l.console.filter(own).map((c) => consoleKey(c.type, c.text)))));
   out.variance.console = { stable: C.stable.size, varying: C.varying.size,
