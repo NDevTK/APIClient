@@ -289,6 +289,41 @@ pub(crate) fn disk_room(path: &std::path::Path) -> u64 {
     (st.f_bavail as u64).saturating_mul(st.f_frsize as u64)
 }
 
+/// open(2) with O_TMPFILE: an inode that never has a name, so there is no instant at which a killed process
+/// leaves one behind.
+pub(crate) fn anonymous_file(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_TMPFILE)
+        .mode(0o600)
+        .open(dir)
+}
+
+/// fallocate(2) punching a hole, keeping the size.
+pub(crate) fn release_range(file: &std::fs::File, off: u64, len: u64) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let (off, len) = (
+        libc::off_t::try_from(off).expect("a spill offset fits off_t"),
+        libc::off_t::try_from(len).expect("a spill length fits off_t"),
+    );
+    // SAFETY: a descriptor `file` owns, and integer arguments.
+    let rc = unsafe {
+        libc::fallocate(
+            file.as_raw_fd(),
+            libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE,
+            off,
+            len,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::process_commit_room;

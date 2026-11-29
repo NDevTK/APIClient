@@ -162,3 +162,72 @@ pub(crate) fn disk_room(path: &std::path::Path) -> u64 {
     );
     avail
 }
+
+/// A file under a fresh random name, opened unshared with FILE_FLAG_DELETE_ON_CLOSE, so the system deletes it
+/// when its last handle closes, which it does for a terminated process too; marked sparse, so release_range can
+/// free its blocks.
+pub(crate) fn anonymous_file(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE,
+    };
+    let mut r = [0u8; 16];
+    fill_random(&mut r);
+    let hex: String = r.iter().map(|x| format!("{x:02x}")).collect();
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .attributes(FILE_ATTRIBUTE_TEMPORARY)
+        .open(dir.join(format!("apiclient-spill-{hex}")))?;
+    fs_control::<()>(
+        &f,
+        windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE,
+        None,
+    )?;
+    Ok(f)
+}
+
+/// FSCTL_SET_ZERO_DATA over a sparse file, which deallocates the whole clusters under the range.
+pub(crate) fn release_range(file: &std::fs::File, off: u64, len: u64) -> std::io::Result<()> {
+    use windows_sys::Win32::System::Ioctl::{FILE_ZERO_DATA_INFORMATION, FSCTL_SET_ZERO_DATA};
+    let z = FILE_ZERO_DATA_INFORMATION {
+        FileOffset: i64::try_from(off).expect("a spill offset fits i64"),
+        BeyondFinalZero: i64::try_from(off + len).expect("a spill extent's end fits i64"),
+    };
+    fs_control(file, FSCTL_SET_ZERO_DATA, Some(&z))
+}
+
+/// DeviceIoControl of `code` on `file`, with `input` as its input buffer and no output.
+fn fs_control<T>(file: &std::fs::File, code: u32, input: Option<&T>) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    let (p, n) = match input {
+        Some(t) => (
+            std::ptr::from_ref(t).cast::<core::ffi::c_void>(),
+            size_of::<T>() as u32,
+        ),
+        None => (std::ptr::null(), 0),
+    };
+    let mut got = 0u32;
+    // SAFETY: a handle `file` owns, an input buffer of `n` live bytes or none, no output buffer, and a writable
+    // count; the call is synchronous, the handle not being overlapped.
+    let ok = unsafe {
+        windows_sys::Win32::System::IO::DeviceIoControl(
+            file.as_raw_handle(),
+            code,
+            p,
+            n,
+            std::ptr::null_mut(),
+            0,
+            &mut got,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(super::last_error())
+    }
+}

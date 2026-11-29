@@ -1,6 +1,6 @@
 //! The OS services host code outside the sandbox reads, behind one portable API so no OS call sits outside
 //! this crate: the monotonic clock, the OS's randomness, the token naming this process to the object store's
-//! protocol, and a file's or directory's last-use time.
+//! protocol, a file's or directory's last-use time, and the nameless files the zone's disk tier keeps.
 
 use crate::backend;
 
@@ -60,4 +60,24 @@ pub(crate) static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// The bytes the file system holding `path` could still take from this process.
 pub fn disk_room(path: &std::path::Path) -> u64 {
     backend::platform::disk_room(path)
+}
+
+/// The granule `release_range` frees in: a block of every file system the host runs on.
+pub const RELEASE_GRANULE: u64 = 4096;
+
+/// A new, empty file on the file system holding the directory `dir`, read and written through its handle alone:
+/// no path names it once this returns, and the OS reclaims it when its last handle closes, however the process
+/// ends. No child process inherits the handle.
+pub fn anonymous_file(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+    backend::platform::anonymous_file(dir)
+}
+
+/// Gives `file`'s file system back the blocks under the `len` bytes at `off`, which read as zeros after; the
+/// file's length is unchanged. `off` and `len` are multiples of RELEASE_GRANULE.
+pub fn release_range(file: &std::fs::File, off: u64, len: u64) -> std::io::Result<()> {
+    debug_assert!(
+        off.is_multiple_of(RELEASE_GRANULE) && len.is_multiple_of(RELEASE_GRANULE),
+        "a release of {len} bytes at {off}, not whole granules"
+    );
+    backend::platform::release_range(file, off, len)
 }

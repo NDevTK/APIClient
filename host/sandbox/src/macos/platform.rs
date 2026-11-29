@@ -139,3 +139,48 @@ pub(crate) fn disk_room(path: &std::path::Path) -> u64 {
     );
     (st.f_bavail as u64).saturating_mul(st.f_frsize as u64)
 }
+
+/// XNU has no O_TMPFILE: a file made under a fresh random name and unlinked at once, so its name lives only from
+/// the open to the unlink.
+pub(crate) fn anonymous_file(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut r = [0u8; 16];
+    fill_random(&mut r);
+    let name = dir.join(format!(".apiclient-spill-{}", hex(&r)));
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&name)?;
+    std::fs::remove_file(&name)?;
+    Ok(f)
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// fcntl(2)'s F_PUNCHHOLE, which APFS answers in whole blocks.
+pub(crate) fn release_range(file: &std::fs::File, off: u64, len: u64) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let arg = libc::fpunchhole_t {
+        fp_flags: 0,
+        reserved: 0,
+        fp_offset: libc::off_t::try_from(off).expect("a spill offset fits off_t"),
+        fp_length: libc::off_t::try_from(len).expect("a spill length fits off_t"),
+    };
+    // SAFETY: a descriptor `file` owns and a live fpunchhole_t the call only reads.
+    let rc = unsafe {
+        libc::fcntl(
+            file.as_raw_fd(),
+            libc::F_PUNCHHOLE,
+            std::ptr::from_ref(&arg),
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}

@@ -132,13 +132,10 @@ impl EngineProcess {
             room: room_share(pump, &peer),
             ceiling,
         };
-        let spill_dir = std::env::temp_dir()
-            .join(format!("apiclient-spill-{}", std::process::id()))
-            .join(peer.id().to_string());
         let p = EngineProcess {
             pump: pump.clone(),
             ceiling,
-            spill: SpillStore::new(spill_dir, limits.spill_share),
+            spill: SpillStore::new(std::env::temp_dir(), limits.spill_share),
             peer: Some(peer),
             frames: frames_from_engine(),
             owed: module.answer_type(),
