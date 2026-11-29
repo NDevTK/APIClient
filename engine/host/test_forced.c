@@ -3022,6 +3022,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/intlcfg.h"
 #include "fixture/arrlenrec.h"
 #include "fixture/lexskip.h"
+#include "fixture/lochashset.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
 #include "fixture/idbstorefork.h"
@@ -4044,6 +4045,7 @@ TF_DOCS[] = {
     { "intlcfg", HTML_INTLCFG },
     { "arrlenrec", HTML_ARRLENREC },
     { "lexskip", HTML_LEXSKIP },
+    { "lochashset", HTML_LOCHASHSET },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -32813,6 +32815,23 @@ TF_UNIT void probes_lexskip(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `lochashset` document (fixture/lochashset.h): HTML §7.2.4's hash setter over a value the page
+   computed from the fragment runs to its navigation, and after a literal write the fragment is the page's. */
+TF_UNIT void probes_lochashset(const char *js, Probe *tab, int *n) {
+    const char *h_why = NULL; int h_tt = 1;
+    fold_row(&h_tt, &h_why, !!strstr(js, "\"/api/lochashset"),
+             "NOT REACHED: there is no /api/lochashset record, so the hash setter over an unknown value aborted");
+    fold_row(&h_tt, &h_why, !!strstr(js, "\"/api/lochashlit"),
+             "there is no /api/lochashlit record, so a read after `location.hash = 'n'` did not answer `#n`");
+    fold_row(&h_tt, &h_why, !strstr(js, "\"/api/lochashother"),
+             "a /api/lochashother record exists: after `location.hash = 'n'` the fragment was read as the "
+             "attacker's component rather than the page's literal");
+    const Probe rows[] = {
+        { "lochashset", h_tt, "/api/lochashset", SESS_EXPLORE, h_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `protoset` document (fixture/protoset.h): after Object.setPrototypeOf over an unknown record,
    its prototype is the one written. */
 TF_UNIT void probes_protoset(const char *js, Probe *tab, int *n) {
@@ -39390,6 +39409,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_intlcfg);
     PROBES_DOC(probes_arrlenrec);
     PROBES_DOC(probes_lexskip);
+    PROBES_DOC(probes_lochashset);
     PROBES_DOC(probes_idbnamefork);
     PROBES_DOC(probes_idbnameorder);
     PROBES_DOC(probes_idbstorefork);
