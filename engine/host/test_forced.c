@@ -11172,6 +11172,16 @@ static int hostreq_answer_all(JSContext *ctx)
                 v = (mlen == 6 && !memcmp(last, "closed", 6)) ? JS_FALSE
                   : (mlen == 6 && !memcmp(last, "length", 6)) ? JS_NewInt32(ctx, 0)
                                                               : JS_NULL;
+            } else if (!strncmp(tab + 1, "navigable.navigate\t", 19) || !strncmp(tab + 1, "navigable.swap\t", 15)) {
+                /* A provision record (core/frame/navigable_notice.h): this fixture seats every one, answering
+                   core/frame/navigable_provision.h's `{"seated": <document>}`, the record's first field. */
+                const char *doc = strchr(tab + 1, '\t') + 1;
+                const char *doc_end = memchr(doc, '\t', (size_t)(end - doc));
+
+                DCHECK(doc_end != NULL, "a provision record carried nothing after its document name");
+                v = JS_NewObject(ctx);
+                JS_DefinePropertyValueStr(ctx, v, "seated", JS_NewStringLen(ctx, doc, (size_t)(doc_end - doc)),
+                                          JS_PROP_C_W_E);
             } else if (!strncmp(tab + 1, "document.fetch\t", 15)) {
                 /* §7.4 STEP 14'S NETWORK HALF — this fixture standing in for it exactly as it stands in for
                    the peer above, so the load's suspend/resume runs end to end. `{url, body, headers}` is ONE

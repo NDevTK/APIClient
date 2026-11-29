@@ -1721,6 +1721,132 @@ async function main() {
      against the writer. `e` is the instance that emitted it, which is what a delivery is STAMPED with —
      SECURITY.md keys authorization on what the trusted zone knows for exactly this reason, and an origin the
      untrusted engine supplied for a foreign message would defeat every `event.origin` check in every bundle. */
+  /* A provision record (navigable_notice.h's, `navigable.swap` or `navigable.navigate`), asked by rendezvous
+     (core/frame/navigable_provision.h): the document seated, answering null, or this zone's refusal in its own
+     words. The engine moves its navigable only on the answer. */
+  async function provisionTopLevel(e, record) {
+    const f = record.split('\t');
+    /* `navigable.swap <new document> <url> <origin> <provenance> <driven> <pinned> <issuer>` — HTML §7.1.3.2 "Browsing context group switches due to
+       opener policy": a navigation whose response's opener policy does not match its navigable's active
+       document's builds that Document in a NEW top-level browsing context in a NEW browsing context group. It
+       is the same provisioning act and a different record because §7.3.2.3 creates that context "with null,
+       null, and group" — a NULL CREATOR, so there is no policy container to clone, no parent, no container
+       element and no ancestor list, and the navigable's own address is its environments' top-level creation
+       URL. A new GROUP is a new instance for the same reason a cross-origin child is: SECURITY.md keys one on
+       `(browsing context group, origin)` and a swap changes the first half. */
+    if (f[0] === 'navigable.swap') {
+      if (f.length !== P.parts || !f[P.document] || !f[P.address] || !f[P.provenance] || !f[P.driven] ||
+          !f[P.pinned] || !f[P.issuer] || !f[P.held] || ZONE.replyClockField(f[P.clock]) === null)
+        throw new Error(`a navigable.swap record was short of its fields: ${record} — the provenance is what the ` +
+                        'navigation that caused the swap is EVIDENCE OF, taken off that navigation\'s own ' +
+                        'load job (core/frame/browsing_context_group.c), and the load below is decided from it');
+      if (noticeNameHeld(e, 'navigable.swap', 'document', f[P.document], f[P.address])) return heldOutcome(e, f);
+      /* The issuing document's record and the navigable's (issuedRecords); a notice naming a document that is
+         not this instance's is refused, as a request is. */
+      const swapFrom = issuedRecords(e, f[P.issuer], f[P.document]);
+      if (swapFrom.refusal) {
+        const why = `navigable.swap ${f[P.document]} — ${askerRefusal(e, swapFrom.refusal)}`;
+        e.ready.push(decline(why));
+        return why;
+      }
+      /* It is the same navigation's word, which keeps a swap from being a door an address this zone declined
+         at `document.fetch` could be fetched through one record later. */
+      createdAddress.set(f[P.document], f[P.address]);
+      const loaded = await provisionLoad(e, f, `navigable.swap ${f[P.document]}`, swapFrom.issuerDoc);
+      if (loaded.declined) { e.ready.push(decline(loaded.declined)); return loaded.declined; }
+      /* Not referenced, the one arm where "an engine named it" is the wrong reading. §7.1.3.2 step 10's note
+         says the old browsing context "will not be used by the new Document that we are about to create", and
+         core/frame/browsing_context_group.c discards it when this zone answers the record, so the page that
+         navigated still holds its handle, and that handle answers about the document it had. Nothing holds a
+         proxy for the swapped-to document, so keeping its timelines open would park its last flow for a
+         question no instance can ask. */
+      /* Under the issuer's and the navigable's records joined with the notice's words (childDoc). */
+      const doc = childDoc(swapFrom.from, f[P.provenance], f[P.driven], f[P.pinned]);
+      await provision({ at: spawnedAt(e), pathOrigin: ZONE.replyPeerOrigin(e.pathOrigin, ZONE.replyClockField(f[P.clock])),
+                        docId: f[P.document], url: loaded.url, origin: principalOf(doc, loaded.url),
+                        headers: loaded.headers, bytes: loaded.bytes,
+                        facts: topLevelFacts(loaded.url, ZONE.docRecordSandbox(doc)), doc,
+                        creator: swapFrom.issuerDoc, group: newGroup(), referenced: 0,
+                        /* §7.3.2.3 creates the swapped-to context with a null opener. */ opener: null });
+      return null;
+    }
+    /* `navigable.navigate <new document> <url> <origin> <provenance> <driven> <pinned> <issuer>` — a TOP-LEVEL traversable navigated to a
+       response whose origin is another agent's, with HTML §7.1.3.2 keeping the browsing context: the incoming
+       Document is built in a peer instance and the emitting instance's navigable becomes a remote one over it
+       (core/frame/navigable.c's nav_navigate_to_peer). The provisioning is the swap's — a top-level document at
+       this address, loaded by this zone under the navigation's word — and the difference is `referenced`: the
+       emitting instance's proxy names this document, so its timelines may not run out under a read. */
+    if (f[0] === 'navigable.navigate') {
+      if (f.length !== P.parts || !f[P.document] || !f[P.address] || !f[P.provenance] || !f[P.driven] ||
+          !f[P.pinned] || !f[P.issuer] || !f[P.opener] || !f[P.held] || ZONE.replyClockField(f[P.clock]) === null)
+        throw new Error(`a navigable.navigate record was short of its fields: ${record} — the engine writes the ` +
+                        'new document\'s name, the address, the origin it computed, the navigation\'s ' +
+                        'provenance, its drive mark, its witness mark and its issuing document ' +
+                        '(core/frame/navigable.c), and the load below is decided from the last four');
+      if (noticeNameHeld(e, 'navigable.navigate', 'document', f[P.document], f[P.address])) return heldOutcome(e, f);
+      /* Every refusal below goes through refuseCreate: the navigating instance already holds a remote navigable
+         over this name, so a read of it is declined with the reason rather than held. */
+      const navFrom = issuedRecords(e, f[P.issuer], f[P.document]);
+      if (navFrom.refusal) {
+        return refuseProvision(e, f[P.document], `navigable.navigate ${f[P.document]} — ${askerRefusal(e, navFrom.refusal)}`);
+      }
+      /* §7.2.2.4's opener survives the navigation, and the peer gets it only as this zone recorded it at the
+         navigable's creation: the engine's claim may name that document or none. */
+      const allowed = ZONE.docRecordOpenerOf(f[P.document], openerLookup(e));
+      const navOpenerRefusal = allowed.refusal || ZONE.docRecordOpenerClaim(f[P.opener], allowed.opener);
+      if (navOpenerRefusal) {
+        return refuseProvision(e, f[P.document], `navigable.navigate ${f[P.document]} — ${askerRefusal(e, navOpenerRefusal)}`);
+      }
+      const navOpener = ZONE.docRecordNavigableIdentity(f[P.opener]) === null ? null : allowed.opener;
+      /* The peer holds a WindowProxy for its opener, a document of this instance, as for a create's opener. */
+      if (navOpener !== null) e.referenced = 1;
+      createdAddress.set(f[P.document], f[P.address]);
+      const loaded = await provisionLoad(e, f, `navigable.navigate ${f[P.document]}`, navFrom.issuerDoc);
+      if (loaded.declined) return refuseProvision(e, f[P.document], loaded.declined);
+      const doc = childDoc(navFrom.from, f[P.provenance], f[P.driven], f[P.pinned]);
+      const navOrigin = principalOf(doc, loaded.url);
+      const navFacts = withOpener(topLevelFacts(loaded.url, ZONE.docRecordSandbox(doc)),
+                                  navOpener === null ? 'N' : f[P.opener]);
+      /* A cluster of this group at that origin already runs (another timeline's navigation of the same
+         navigable, or another navigable's), so the incoming Document joins it, as a create's child does. */
+      const navHolder = clusterOf(e.group, navOrigin);
+      if (navHolder === e) {
+        /* The server chose this origin, so it is refused rather than asserted. */
+        return refuseProvision(e, f[P.document], `navigable.navigate ${f[P.document]} at ${loaded.url} — ` + 'a cross-origin request whose response the server redirected back to this instance\'s own origin — ' +
+                     'its document belongs to the navigable here, which handed the load to a peer, and that ' +
+                     'return is not built (core/frame/navigable.c names it)');
+      }
+      if (navHolder) {
+        if (navHolder.referenced !== 1)
+          throw new Error(`navigable.navigate ${f[P.document]} would join instance [${navHolder.tag}], which ` +
+                          'holds no peer reference');
+        navHolder.docs.push(f[P.document]);
+        recordDocument(f[P.document], createdDoc(doc, loaded.url, navFrom.issuerDoc));
+        recordOpener(f[P.document], f[P.document], navOpener);
+        crossSend(e, navHolder, ['join', loaded.url, f[P.document], b64(fieldLines(loaded.headers)),
+                                 b64(loaded.bytes), ...navFacts, ZONE.docRecordArrival(doc)].join('\t'));
+        retryHeld();
+        flush();
+        return null;
+      }
+      await provision({ at: spawnedAt(e), pathOrigin: ZONE.replyPeerOrigin(e.pathOrigin, ZONE.replyClockField(f[P.clock])),
+                        docId: f[P.document], url: loaded.url, origin: navOrigin,
+                        headers: loaded.headers, bytes: loaded.bytes, facts: navFacts, doc,
+                        creator: navFrom.issuerDoc, group: e.group, referenced: 1, opener: navOpener });
+      return null;
+    }
+    throw new Error(`a provision rendezvous named the verb \`${f[0]}\`: ${record}`);
+  }
+  /* A provision for a name a create or an earlier session already holds: seated where the instance holding it is
+     live at the record's address, and refused otherwise, with noticeNameHeld's words. */
+  const heldOutcome = (e, f) => (holderOf(f[P.document]) && createdAddress.get(f[P.document]) === f[P.address]
+    ? null : `${f[0]} ${f[P.document]} — a document this zone already provisioned at another address or in an ` +
+             'instance no longer live');
+  const refuseProvision = (e, name, reason) => { refuseCreate(e, name, reason); return reason; };
+  /* Each provision this zone has begun, by document name: every arm forked while a rendezvous was out asks again
+     under the same name (solver/engine.c re-issues it at a fork), and is answered from the one provisioning. */
+  const provisions = new Map();
+
   async function onNotice(e, record) {
     const f = record.split('\t');
 
@@ -1835,117 +1961,6 @@ async function main() {
                            notice's alone would let a child of a document this zone chose to open read as one
                            the person navigated to, or shed a mark the creator carries. */
                         doc, creator: creatorDoc, referenced: 1, opener: childOpener });
-      return;
-    }
-    /* `navigable.swap <new document> <url> <origin> <provenance> <driven> <pinned> <issuer>` — HTML §7.1.3.2 "Browsing context group switches due to
-       opener policy": a navigation whose response's opener policy does not match its navigable's active
-       document's builds that Document in a NEW top-level browsing context in a NEW browsing context group. It
-       is the same provisioning act and a different record because §7.3.2.3 creates that context "with null,
-       null, and group" — a NULL CREATOR, so there is no policy container to clone, no parent, no container
-       element and no ancestor list, and the navigable's own address is its environments' top-level creation
-       URL. A new GROUP is a new instance for the same reason a cross-origin child is: SECURITY.md keys one on
-       `(browsing context group, origin)` and a swap changes the first half. */
-    if (f[0] === 'navigable.swap') {
-      if (f.length !== P.parts || !f[P.document] || !f[P.address] || !f[P.provenance] || !f[P.driven] ||
-          !f[P.pinned] || !f[P.issuer] || !f[P.held] || ZONE.replyClockField(f[P.clock]) === null)
-        throw new Error(`a navigable.swap notice was short of its fields: ${record} — the provenance is what the ` +
-                        'navigation that caused the swap is EVIDENCE OF, taken off that navigation\'s own ' +
-                        'load job (core/frame/browsing_context_group.c), and the load below is decided from it');
-      if (noticeNameHeld(e, 'navigable.swap', 'document', f[P.document], f[P.address])) return;
-      /* The issuing document's record and the navigable's (issuedRecords); a notice naming a document that is
-         not this instance's is refused, as a request is. */
-      const swapFrom = issuedRecords(e, f[P.issuer], f[P.document]);
-      if (swapFrom.refusal) {
-        e.ready.push(decline(`navigable.swap ${f[P.document]} — ${askerRefusal(e, swapFrom.refusal)}`));
-        return;
-      }
-      /* AND IT IS THE SAME NAVIGATION'S WORD, which is what keeps a swap from being a door an address this
-         zone declined at `document.fetch` could be fetched through one notice later. */
-      createdAddress.set(f[P.document], f[P.address]);
-      const loaded = await provisionLoad(e, f, `navigable.swap ${f[P.document]}`, swapFrom.issuerDoc);
-      if (loaded.declined) { e.ready.push(decline(loaded.declined)); return; }
-      /* NOT REFERENCED, WHICH IS THE ONE ARM WHERE "AN ENGINE NAMED IT" IS THE WRONG READING. §7.1.3.2 step
-         10's note says the old browsing context "will not be used by the new Document that we are about to
-         create", and core/frame/browsing_context_group.c discards it right after emitting this notice — so the
-         page that navigated still holds its handle, and that handle answers about the document it had, not
-         about this one. Nothing anywhere holds a proxy for the swapped-TO document, so keeping its timelines
-         open would park its last flow for a question no instance can ask. */
-      /* Under the issuer's and the navigable's records joined with the notice's words (childDoc). */
-      const doc = childDoc(swapFrom.from, f[P.provenance], f[P.driven], f[P.pinned]);
-      await provision({ at: spawnedAt(e), pathOrigin: ZONE.replyPeerOrigin(e.pathOrigin, ZONE.replyClockField(f[P.clock])),
-                        docId: f[P.document], url: loaded.url, origin: principalOf(doc, loaded.url),
-                        headers: loaded.headers, bytes: loaded.bytes,
-                        facts: topLevelFacts(loaded.url, ZONE.docRecordSandbox(doc)), doc,
-                        creator: swapFrom.issuerDoc, group: newGroup(), referenced: 0,
-                        /* §7.3.2.3 creates the swapped-to context with a null opener. */ opener: null });
-      return;
-    }
-    /* `navigable.navigate <new document> <url> <origin> <provenance> <driven> <pinned> <issuer>` — a TOP-LEVEL traversable navigated to a
-       response whose origin is another agent's, with HTML §7.1.3.2 keeping the browsing context: the incoming
-       Document is built in a peer instance and the emitting instance's navigable becomes a remote one over it
-       (core/frame/navigable.c's nav_navigate_to_peer). The provisioning is the swap's — a top-level document at
-       this address, loaded by this zone under the navigation's word — and the difference is `referenced`: the
-       emitting instance's proxy names this document, so its timelines may not run out under a read. */
-    if (f[0] === 'navigable.navigate') {
-      if (f.length !== P.parts || !f[P.document] || !f[P.address] || !f[P.provenance] || !f[P.driven] ||
-          !f[P.pinned] || !f[P.issuer] || !f[P.opener] || !f[P.held] || ZONE.replyClockField(f[P.clock]) === null)
-        throw new Error(`a navigable.navigate notice was short of its fields: ${record} — the engine writes the ` +
-                        'new document\'s name, the address, the origin it computed, the navigation\'s ' +
-                        'provenance, its drive mark, its witness mark and its issuing document ' +
-                        '(core/frame/navigable.c), and the load below is decided from the last four');
-      if (noticeNameHeld(e, 'navigable.navigate', 'document', f[P.document], f[P.address])) return;
-      /* Every refusal below goes through refuseCreate: the navigating instance already holds a remote navigable
-         over this name, so a read of it is declined with the reason rather than held. */
-      const navFrom = issuedRecords(e, f[P.issuer], f[P.document]);
-      if (navFrom.refusal) {
-        refuseCreate(e, f[P.document], `navigable.navigate ${f[P.document]} — ${askerRefusal(e, navFrom.refusal)}`);
-        return;
-      }
-      /* §7.2.2.4's opener survives the navigation, and the peer gets it only as this zone recorded it at the
-         navigable's creation: the engine's claim may name that document or none. */
-      const allowed = ZONE.docRecordOpenerOf(f[P.document], openerLookup(e));
-      const navOpenerRefusal = allowed.refusal || ZONE.docRecordOpenerClaim(f[P.opener], allowed.opener);
-      if (navOpenerRefusal) {
-        refuseCreate(e, f[P.document], `navigable.navigate ${f[P.document]} — ${askerRefusal(e, navOpenerRefusal)}`);
-        return;
-      }
-      const navOpener = ZONE.docRecordNavigableIdentity(f[P.opener]) === null ? null : allowed.opener;
-      /* The peer holds a WindowProxy for its opener, a document of this instance, as for a create's opener. */
-      if (navOpener !== null) e.referenced = 1;
-      createdAddress.set(f[P.document], f[P.address]);
-      const loaded = await provisionLoad(e, f, `navigable.navigate ${f[P.document]}`, navFrom.issuerDoc);
-      if (loaded.declined) { refuseCreate(e, f[P.document], loaded.declined); return; }
-      const doc = childDoc(navFrom.from, f[P.provenance], f[P.driven], f[P.pinned]);
-      const navOrigin = principalOf(doc, loaded.url);
-      const navFacts = withOpener(topLevelFacts(loaded.url, ZONE.docRecordSandbox(doc)),
-                                  navOpener === null ? 'N' : f[P.opener]);
-      /* A cluster of this group at that origin already runs (another timeline's navigation of the same
-         navigable, or another navigable's), so the incoming Document joins it, as a create's child does. */
-      const navHolder = clusterOf(e.group, navOrigin);
-      if (navHolder === e) {
-        /* The server chose this origin, so it is refused rather than asserted. */
-        refuseCreate(e, f[P.document], `navigable.navigate ${f[P.document]} at ${loaded.url} — ` + 'a cross-origin request whose response the server redirected back to this instance\'s own origin — ' +
-                     'its document belongs to the navigable here, which handed the load to a peer, and that ' +
-                     'return is not built (core/frame/navigable.c names it)');
-        return;
-      }
-      if (navHolder) {
-        if (navHolder.referenced !== 1)
-          throw new Error(`navigable.navigate ${f[P.document]} would join instance [${navHolder.tag}], which ` +
-                          'holds no peer reference');
-        navHolder.docs.push(f[P.document]);
-        recordDocument(f[P.document], createdDoc(doc, loaded.url, navFrom.issuerDoc));
-        recordOpener(f[P.document], f[P.document], navOpener);
-        crossSend(e, navHolder, ['join', loaded.url, f[P.document], b64(fieldLines(loaded.headers)),
-                                 b64(loaded.bytes), ...navFacts, ZONE.docRecordArrival(doc)].join('\t'));
-        retryHeld();
-        flush();
-        return;
-      }
-      await provision({ at: spawnedAt(e), pathOrigin: ZONE.replyPeerOrigin(e.pathOrigin, ZONE.replyClockField(f[P.clock])),
-                        docId: f[P.document], url: loaded.url, origin: navOrigin,
-                        headers: loaded.headers, bytes: loaded.bytes, facts: navFacts, doc,
-                        creator: navFrom.issuerDoc, group: e.group, referenced: 1, opener: navOpener });
       return;
     }
     /* `document.seed <address> <provenance> <driven> <pinned> <issuer>` — AN ADDRESS THE APPLICATION DECLARED IS A PAGE OF ITSELF, from
@@ -2535,6 +2550,26 @@ async function main() {
                              b64(JSON.stringify({ ...meta, setCookies: [], held })),
                              loaded.reply !== null ? b64(loaded.bytes) : ABSENT].join('\t'));
         })());
+      } else if (op.startsWith('navigable.swap\t') || op.startsWith('navigable.navigate\t')) {
+        /* A provision record: answered `{seated}` once the document is seated, or refused in this zone's words,
+           from the one provisioning of its document name (`provisions`). */
+        const entry = owe(e, key);
+        const f = op.split('\t');
+        const P = NAVIGABLE_NOTICE.provision;
+        let p = provisions.get(f[P.document]);
+        if (p === undefined) {
+          p = { address: f[P.address], outcome: provisionTopLevel(e, op) };
+          provisions.set(f[P.document], p);
+        }
+        const readdressed = p.address === f[P.address] ? null
+          : `${f[0]} ${f[P.document]} at ${f[P.address]} — ${askerRefusal(e,
+              ZONE.docRecordAskerRefusal('document', 'readdressed', f[P.document]))} (${p.address})`;
+        track(e, key, (async () => {
+          const why = readdressed ?? await p.outcome;
+          answerOwed(entry, why === null
+            ? ['answer', String(id), b64(JSON.stringify({ seated: f[P.document] })), '0', ABSENT].join('\t')
+            : declineAnswer(id, why));
+        })());
       } else if (op.startsWith('xhr.send\t')) {
         const send = { controller: new AbortController(), entry: owe(e, key) };
         track(e, key, workXhr(e, id, doc, op.slice('xhr.send\t'.length), send));
@@ -2544,7 +2579,8 @@ async function main() {
            outside is indistinguishable from a page that is merely slow. */
         e.ready.push(declineAnswer(id,
           `\`${op.slice(0, 120)}\` — an operation this zone does not carry. It routes ` +
-          'the `windowproxy.*` operations, the `object.*` internal methods, `document.fetch` and `xhr.send`, ' +
+          'the `windowproxy.*` operations, the `object.*` internal methods, `document.fetch`, the provision ' +
+          'records and `xhr.send`, ' +
           'and an ' +
           'operation outside ' +
           'those is one the engine emits for and nothing performs'));

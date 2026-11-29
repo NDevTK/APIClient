@@ -151,9 +151,9 @@ void browsing_context_group_release(void);
  * draw, and browsing_context_group_create's own DCHECK refuses it. §7.5.1's step 1 says the same thing from the
  * other end: on a swap "the created Window, Document, and agent will not end up being used; because the created
  * Document's origin is opaque, we will end up creating a new agent and Window later in this algorithm" — a NEW
- * AGENT, which in this engine is a new instance. So the new top-level browsing context is announced to the host
- * as `navigable.swap` (its fields are listed at the writer) and provisioned there, the way
- * core/frame/navigable.c already announces a cross-origin child.
+ * AGENT, which in this engine is a new instance. So the new top-level browsing context is asked of the host as
+ * `navigable.swap` (its fields are listed at the writer, the rendezvous is navigable_provision.h's) and
+ * provisioned there.
  *
  * AND THE HOST FETCHES THE RESPONSE AGAIN, WHICH IS THE PRICE OF THE TRUST BOUNDARY AND NOT AN OVERSIGHT. This
  * instance has the response in hand — it had to, or it could not have obtained the opener policy that decided
@@ -193,8 +193,10 @@ void browsing_context_group_release(void);
  * the navigation is, and the zone's `actor` row reads it. `pinned` (PENDING_PINNED_*) too: whether the path
  * chose a witness, which the zone's navigation default reads. `issuer` too: HTML §7.4.2.2's sourceDocument by
  * its world name, off the same job, which the zone judges the navigation by. */
-void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, const char *url, const Origin *origin,
-                                 SandboxFlags final_sandbox_flags, const char *provenance, const char *driven,
-                                 const char *pinned, const char *issuer, const char *held);
+/* `navigation_id` is §7.4.2.2's navigationId of the load that reached the swap: the discard waits on the zone's
+ * answer (navigable_provision.h), and a later navigation of the navigable supersedes it. */
+void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, const char *url,
+                                 const Origin *origin, SandboxFlags final_sandbox_flags, const char *provenance,
+                                 const char *driven, const char *pinned, const char *issuer, const char *held);
 
 #endif

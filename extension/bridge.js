@@ -3559,7 +3559,7 @@ function engineReserve(cluster, docId, msg, referenced) {
                 /* Whether engineRoot has opened this instance's jar to zoneRouteSetCookies. */
                 cookiesOpen: false,
                 _coldLookup: null, _coldOther: null, _bundleId: null, _residueEntry: null, _sendsAtEnd: null,
-                origin: msg.origin, _resolvers: [], _remoteAsked: new Set(),
+                origin: msg.origin, _resolvers: [], _remoteAsked: new Set(), _provisionAsked: new Set(),
                 /* Where this instance's reply clocks start on the cluster's line (lib/reply-schedule.js), which a
                    message posted to it is placed by. */
                 pathOrigin: msg.pathOrigin,
@@ -5587,6 +5587,187 @@ function noticeRefusal(f) {
   }
 }
 /* Refuses the instance whose notice `line` breaks its record, unless the instance is already retired. */
+/* A provision record (navigable_notice.h's, `navigable.swap` or `navigable.navigate`), asked by rendezvous
+   (core/frame/navigable_provision.h): the document seated, answering null, or this zone's refusal token. The
+   engine moves its navigable only on the answer. */
+async function engineProvisionTopLevel(eng, line) {
+  const f = line.split("\t");
+  const P = NAVIGABLE_NOTICE.provision;
+  /* `navigable.swap <new document> <url> <origin> <provenance>` — HTML §7.1.3.2 Browsing context group
+     switches due to opener policy: a navigation whose response's opener policy does not match builds its
+     Document in a new top-level browsing context in a new browsing context group, and the old one is left
+     behind (the emitting instance has recorded that, so the opener's handle answers `closed === true`).
+     It must not join: an instance is (group, origin) and a swap changes the group, so even at an origin this
+     pool runs it is a separate heap. The group id is minted here by a counter, a routing fact that is this
+     zone's alone. The new context has a null creator, so no container or opener is inherited, and its
+     top-level creation URL is its own address. This zone supplies the bytes, from the response it holds for
+     the navigation's `document.fetch` (engineProvisionLoad): an untrusted engine that supplied bytes and a
+     principal could name any origin's document into existence. */
+  if (f[0] === "navigable.swap") {
+    if (noticeNameHeld(eng, "navigable.swap", "document", f[P.document], f[P.address])) return provisionHeldOutcome(f);
+    /* The re-fetch is made under the same decision as the navigation's own load, since the provenance on this
+       record is the load job's (core/frame/browsing_context_group.c takes it from there); a swap cannot fetch
+       an address this zone declined at `document.fetch`. */
+    /* The issuing document's record and the navigable's (issuedRecords) joined with the notice's words; a
+       notice naming a document that is not this instance's is refused, as a request is. */
+    const _swapFrom = issuedRecords(eng, f[P.issuer], f[P.document]);
+    if (_swapFrom.refusal) {
+      console.warn("[bridge] navigable.swap " + f[P.document] + " is refused: " + _swapFrom.refusal.text);
+      return _swapFrom.refusal.token;
+    }
+    const _swapDoc = childDocRecord(_swapFrom.from, f[P.provenance], f[P.driven], f[P.pinned]);
+    _createdAddress.set(f[P.document], f[P.address]);
+    const swapped = await engineProvisionLoad(eng, line, f, P, _swapDoc, _swapFrom.issuerDoc);
+    if (swapped === null) return "blocked-asker:held-response-unknown";
+    /* A declined load provisions nothing, for the create arm's reason. */
+    if (swapped.declined !== null) {
+      noticeDeclined(eng, "navigable.swap " + f[P.document], swapped.declined);
+      return swapped.declined;
+    }
+    DCHECK(swapped && (swapped.bytes === null || swapped.bytes instanceof Uint8Array),
+           "the swapped-to document load answered neither bytes nor the null that means it did not load");
+    DCHECK(swapped.headers && typeof swapped.headers === "object",
+           "the swapped-to document load answered no header list — §7.5.1 creates its Document from the " +
+           "response's headers, and §7.1.3 obtains the opener policy that decides its new group's cross-origin " +
+           "isolation mode out of the same list");
+    /* The response's URL, for the create arm's reason: the instance's principal and `creationURL` are the
+       address the bytes came from. */
+    DCHECK(typeof swapped.url === "string" && swapped.url !== "",
+           "the swapped-to document load answered no RESPONSE URL — §7.1.3.2 provisions a new instance from " +
+           "the address the Document is at, which after a redirect is not the address the swap requested");
+    const swapMsg = { type: "AST_ANALYZE", pageHtml: swapped.bytes === null ? new Uint8Array(0) : swapped.bytes,
+                      sourceUrl: swapped.url, origin: principalOf(_swapDoc, originOf(swapped.url)),
+                      groupId: "swap:" + (_nextSwapGroup++),
+                      provenance: _swapDoc.reach, arrival: docRecordArrival(_swapDoc),
+                      sandbox: docRecordSandbox(_swapDoc),
+                      addressSpace: self.safeFetchDocumentAddressSpace(swapped.url, _swapFrom.issuerDoc),
+                      responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed),
+                      pathOrigin: replyPeerOrigin(eng.pathOrigin, replyClockField(f[P.clock])) };
+    for (const _n of Object.keys(swapped.headers)) swapMsg.responseHeaders[_n] = swapped.headers[_n];
+    /* The load's Set-Cookie fields go to the jars their URLs' origins key in this document's group. */
+    await zoneRouteSetCookies(swapMsg.groupId, swapped.setCookies);
+    /* No inherited policy: a swapped-to Document has no creator to clone a container from (HTML §7.3.2.1 with
+       a null creator), so a response without CSP is a Document under no policy. */
+    DCHECK(hostClusterOf(clusterKeyOf(swapMsg)) === null,
+           "§7.1.3.2's swap minted a browsing-context group this pool already runs an instance for — the group " +
+           "id is a fresh counter, so a hit means two swaps were given one id and the second would JOIN the " +
+           "heap the first built, which is exactly the boundary a group switch exists to draw");
+    /* `null` container: the swapped-to context is created with a null creator, so HTML §7.1.7 has nothing to
+       clone and the Document is judged against its own response. */
+    /* The parent is `u`: HTML §7.1.3.2's swap is reached only for a top-level browsing context (the engine
+       asserts it where the record is written), so the navigable has no parent. The ancestor list (HTML §3.1.3)
+       is `none` for the same reason: a top-level context has no container document. */
+    /* The top-level creation URL is `swapped.url`: the swapped-to navigable is a top-level traversable, so it is
+       its own Document's address after redirects. */
+    /* Not referenced: the old browsing context "will not be used by the new Document" (HTML §7.1.3.2's note)
+       and the emitting engine discards it on this zone's answer, so the opener's handle answers about the
+       document it had (its `closed` is true) and nothing holds a proxy for this one. */
+    await engineCreate("", swapMsg.pageHtml, swapMsg, false, f[P.document], swapped.url, null, "u", "N", "null",
+                       "none", "-,-", swapMsg.sandbox, 0)._readyP;
+    return null;
+  }
+  /* `navigable.navigate <new document> <url> <origin> <provenance>` — a TOP-LEVEL traversable navigated to a
+     response whose origin is another agent's, with HTML §7.1.3.2 keeping the browsing context: the emitting
+     engine's navigable becomes a remote one over this document (core/frame/navigable.c's nav_navigate_to_peer).
+     The browsing context group is kept too, so the document joins the instance of its (group, origin) cluster
+     when one runs and is provisioned one otherwise, as a cross-origin child is. It is a top-level document, so
+     it has no creator container (the empty CSP pair and HTML §7.1.4's new embedder policy), no parent, no
+     container and no ancestor list, and its own address is its top-level creation URL. Referenced, since the
+     emitting engine's proxy names it. This zone supplies the bytes, for the swap arm's reason: the response it
+     holds from the navigation's `document.fetch`, or a load of a cross-origin request the engine never asked
+     for (engineProvisionLoad). */
+  if (f[0] === "navigable.navigate") {
+    if (noticeNameHeld(eng, "navigable.navigate", "document", f[P.document], f[P.address])) return provisionHeldOutcome(f);
+    /* The records, as for a swap. */
+    const _navFrom = issuedRecords(eng, f[P.issuer], f[P.document]);
+    if (_navFrom.refusal) {
+      console.warn("[bridge] navigable.navigate " + f[P.document] + " is refused: " + _navFrom.refusal.text);
+      return _navFrom.refusal.token;
+    }
+    /* HTML §7.2.2.4's opener survives the navigation, and the peer gets it only as this zone recorded it at the
+       navigable's creation: the engine's claim may name that document or none. */
+    const _allowed = docRecordOpenerOf(f[P.document], engineOpenerLookup(eng));
+    const _navOpenerRefusal = _allowed.refusal || docRecordOpenerClaim(f[P.opener], _allowed.opener);
+    if (_navOpenerRefusal) {
+      console.warn("[bridge] navigable.navigate " + f[P.document] + " is refused: " + _navOpenerRefusal.text);
+      engineCountRefusal(eng, _navOpenerRefusal.token);
+      return _navOpenerRefusal.token;
+    }
+    const _navOpener = docRecordNavigableIdentity(f[P.opener]) === null ? "N" : f[P.opener];
+    /* The peer holds a WindowProxy for its opener, a document of this instance, as for a create's opener. */
+    if (_navOpener !== "N") eng.referenced = 1;
+    const _navDoc = childDocRecord(_navFrom.from, f[P.provenance], f[P.driven], f[P.pinned]);
+    /* A load this zone performs (`-`) is of the address the engine stated, so an address in the navigating
+       instance's own agent is one it performs itself and nothing is loaded. A held response is this zone's own
+       record of a load whose response it judged to be another origin's. */
+    if (f[P.held] === "-" && principalOf(_navDoc, originOf(f[P.address])) === eng.origin) {
+      engineRefuseNotice(eng, line, "navigates to a peer at an address in its own agent cluster");
+      return "the record navigates to a peer at an address in its own agent cluster";
+    }
+    _createdAddress.set(f[P.document], f[P.address]);
+    const navd = await engineProvisionLoad(eng, line, f, P, _navDoc, _navFrom.issuerDoc);
+    if (navd === null) return "blocked-asker:held-response-unknown";
+    /* A declined load provisions nothing, for the create arm's reason. */
+    if (navd.declined !== null) {
+      noticeDeclined(eng, "navigable.navigate " + f[P.document], navd.declined);
+      return navd.declined;
+    }
+    DCHECK(navd && (navd.bytes === null || navd.bytes instanceof Uint8Array) &&
+           navd.headers && typeof navd.headers === "object" && typeof navd.url === "string" && navd.url !== "",
+           "the navigated-to document load answered without bytes-or-null, a header list and a response URL — " +
+           "the instance is provisioned from all three");
+    const navMsg = { type: "AST_ANALYZE", pageHtml: navd.bytes === null ? new Uint8Array(0) : navd.bytes,
+                     sourceUrl: navd.url, origin: principalOf(_navDoc, originOf(navd.url)), groupId: eng.groupId,
+                     provenance: _navDoc.reach, arrival: docRecordArrival(_navDoc),
+                     sandbox: docRecordSandbox(_navDoc),
+                     addressSpace: self.safeFetchDocumentAddressSpace(navd.url, _navFrom.issuerDoc),
+                     responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed),
+                     pathOrigin: replyPeerOrigin(eng.pathOrigin, replyClockField(f[P.clock])) };
+    for (const _n of Object.keys(navd.headers)) navMsg.responseHeaders[_n] = navd.headers[_n];
+    /* The load's Set-Cookie fields go to the jars their URLs' origins key in this document's group. */
+    await zoneRouteSetCookies(navMsg.groupId, navd.setCookies);
+    const _nkey = clusterKeyOf(navMsg);
+    /* As for a create: a response in the navigating instance's own cluster is the server's choice. */
+    if (_nkey === eng.cluster) {
+      console.warn("[bridge] navigable.navigate " + f[P.document] + " at " + navd.url + " is refused: " +
+                   "a cross-origin request whose response the server redirected back to this instance's own origin — its " +
+                   "document belongs to the navigable here, which handed the load to a peer, and that return is " +
+                   "not built (core/frame/navigable.c names it)");
+      return "its response " + navd.url + " is of the navigating instance's own agent cluster";
+    }
+    let navHolder = hostClusterOf(_nkey);
+    if (navHolder && navHolder.state === "booting") { await navHolder._readyP; navHolder = hostClusterOf(_nkey); }
+    if (navHolder) {
+      DCHECK(navHolder.referenced === 1,
+             "a top-level navigation into a peer joined an instance that holds no peer reference — the " +
+             "navigating engine's proxy names this document, so that instance may not let its timelines run " +
+             "out, and every instance of a group either was provisioned for a peer's navigable or created one");
+      /* No creator: the join's grammar for that is the empty CSP pair and the new embedder policy, as for a
+         tab's top-level navigation joining its cluster. */
+      await engineJoin(navHolder, navMsg.pageHtml, navMsg, f[P.document], navd.url,
+                       { csp: "", cspReportOnly: "", selfOrigin: "", embedder: NEW_EMBEDDER_POLICY,
+                         referrerPolicy: DEFAULT_REFERRER_POLICY }, "u", _navOpener, "null", "none", "-,-",
+                       navMsg.sandbox);
+      return null;
+    }
+    /* No creator: engineCreate's grammar for that is `null`, as for the swap arm. */
+    await engineCreate("", navMsg.pageHtml, navMsg, false, f[P.document], navd.url, null, "u", _navOpener, "null",
+                       "none", "-,-", navMsg.sandbox, 1)._readyP;
+    return null;
+  }
+  throw new Error("a provision rendezvous named the verb `" + f[0] + "`: " + line);
+}
+/* A provision for a name a create already holds: seated where the instance holding it was provisioned at the
+   record's address, and refused otherwise, as noticeNameHeld counts it. */
+function provisionHeldOutcome(f) {
+  const P = NAVIGABLE_NOTICE.provision;
+  return _createdAddress.get(f[P.document]) === f[P.address] ? null
+    : docRecordAskerRefusal("document", "readdressed", f[P.document]).token;
+}
+/* Each provision this zone has begun, by document name, with the address it named: every arm forked while a
+   rendezvous was out asks again under the same name (solver/engine.c re-issues it at a fork), and is answered
+   from the one provisioning. */
+const _provisions = new Map();
 function engineRefuseNotice(eng, line, why) {
   if (!eng._crashed) engineRefuse(eng, "the engine's notice `" + line.slice(0, 300) + "` " + why);
 }
@@ -5858,162 +6039,6 @@ async function hostNotice(eng, line) {
     await engineCreate("", msg.pageHtml, msg, false, f[C.child], f[C.topLevelUrl], inherited, parentNavigable,
                        openerNavigable, containerPolicy, ancestorOrigins, frameOwner, creationSandboxFlags,
                        1)._readyP;
-    return;
-  }
-  /* `navigable.swap <new document> <url> <origin> <provenance>` — HTML §7.1.3.2 Browsing context group
-     switches due to opener policy: a navigation whose response's opener policy does not match builds its
-     Document in a new top-level browsing context in a new browsing context group, and the old one is left
-     behind (the emitting instance has recorded that, so the opener's handle answers `closed === true`).
-     It must not join: an instance is (group, origin) and a swap changes the group, so even at an origin this
-     pool runs it is a separate heap. The group id is minted here by a counter, a routing fact that is this
-     zone's alone. The new context has a null creator, so no container or opener is inherited, and its
-     top-level creation URL is its own address. This zone supplies the bytes, from the response it holds for
-     the navigation's `document.fetch` (engineProvisionLoad): an untrusted engine that supplied bytes and a
-     principal could name any origin's document into existence. */
-  if (f[0] === "navigable.swap") {
-    if (noticeNameHeld(eng, "navigable.swap", "document", f[P.document], f[P.address])) return;
-    /* The re-fetch is made under the same decision as the navigation's own load, since the provenance on this
-       record is the load job's (core/frame/browsing_context_group.c takes it from there); a swap cannot fetch
-       an address this zone declined at `document.fetch`. */
-    /* The issuing document's record and the navigable's (issuedRecords) joined with the notice's words; a
-       notice naming a document that is not this instance's is refused, as a request is. */
-    const _swapFrom = issuedRecords(eng, f[P.issuer], f[P.document]);
-    if (_swapFrom.refusal) {
-      console.warn("[bridge] navigable.swap " + f[P.document] + " is refused: " + _swapFrom.refusal.text);
-      return;
-    }
-    const _swapDoc = childDocRecord(_swapFrom.from, f[P.provenance], f[P.driven], f[P.pinned]);
-    _createdAddress.set(f[P.document], f[P.address]);
-    const swapped = await engineProvisionLoad(eng, line, f, P, _swapDoc, _swapFrom.issuerDoc);
-    if (swapped === null) return;
-    /* A declined load provisions nothing, for the create arm's reason. */
-    if (swapped.declined !== null) { noticeDeclined(eng, "navigable.swap " + f[P.document], swapped.declined); return; }
-    DCHECK(swapped && (swapped.bytes === null || swapped.bytes instanceof Uint8Array),
-           "the swapped-to document load answered neither bytes nor the null that means it did not load");
-    DCHECK(swapped.headers && typeof swapped.headers === "object",
-           "the swapped-to document load answered no header list — §7.5.1 creates its Document from the " +
-           "response's headers, and §7.1.3 obtains the opener policy that decides its new group's cross-origin " +
-           "isolation mode out of the same list");
-    /* The response's URL, for the create arm's reason: the instance's principal and `creationURL` are the
-       address the bytes came from. */
-    DCHECK(typeof swapped.url === "string" && swapped.url !== "",
-           "the swapped-to document load answered no RESPONSE URL — §7.1.3.2 provisions a new instance from " +
-           "the address the Document is at, which after a redirect is not the address the swap requested");
-    const swapMsg = { type: "AST_ANALYZE", pageHtml: swapped.bytes === null ? new Uint8Array(0) : swapped.bytes,
-                      sourceUrl: swapped.url, origin: principalOf(_swapDoc, originOf(swapped.url)),
-                      groupId: "swap:" + (_nextSwapGroup++),
-                      provenance: _swapDoc.reach, arrival: docRecordArrival(_swapDoc),
-                      sandbox: docRecordSandbox(_swapDoc),
-                      addressSpace: self.safeFetchDocumentAddressSpace(swapped.url, _swapFrom.issuerDoc),
-                      responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed),
-                      pathOrigin: replyPeerOrigin(eng.pathOrigin, replyClockField(f[P.clock])) };
-    for (const _n of Object.keys(swapped.headers)) swapMsg.responseHeaders[_n] = swapped.headers[_n];
-    /* The load's Set-Cookie fields go to the jars their URLs' origins key in this document's group. */
-    await zoneRouteSetCookies(swapMsg.groupId, swapped.setCookies);
-    /* No inherited policy: a swapped-to Document has no creator to clone a container from (HTML §7.3.2.1 with
-       a null creator), so a response without CSP is a Document under no policy. */
-    DCHECK(hostClusterOf(clusterKeyOf(swapMsg)) === null,
-           "§7.1.3.2's swap minted a browsing-context group this pool already runs an instance for — the group " +
-           "id is a fresh counter, so a hit means two swaps were given one id and the second would JOIN the " +
-           "heap the first built, which is exactly the boundary a group switch exists to draw");
-    /* `null` container: the swapped-to context is created with a null creator, so HTML §7.1.7 has nothing to
-       clone and the Document is judged against its own response. */
-    /* The parent is `u`: HTML §7.1.3.2's swap is reached only for a top-level browsing context (the engine
-       asserts it where the record is written), so the navigable has no parent. The ancestor list (HTML §3.1.3)
-       is `none` for the same reason: a top-level context has no container document. */
-    /* The top-level creation URL is `swapped.url`: the swapped-to navigable is a top-level traversable, so it is
-       its own Document's address after redirects. */
-    /* Not referenced: the old browsing context "will not be used by the new Document" (HTML §7.1.3.2's note)
-       and the emitting engine discards it after writing this notice, so the opener's handle answers about the
-       document it had (its `closed` is true) and nothing holds a proxy for this one. */
-    await engineCreate("", swapMsg.pageHtml, swapMsg, false, f[P.document], swapped.url, null, "u", "N", "null",
-                       "none", "-,-", swapMsg.sandbox, 0)._readyP;
-    return;
-  }
-  /* `navigable.navigate <new document> <url> <origin> <provenance>` — a TOP-LEVEL traversable navigated to a
-     response whose origin is another agent's, with HTML §7.1.3.2 keeping the browsing context: the emitting
-     engine's navigable becomes a remote one over this document (core/frame/navigable.c's nav_navigate_to_peer).
-     The browsing context group is kept too, so the document joins the instance of its (group, origin) cluster
-     when one runs and is provisioned one otherwise, as a cross-origin child is. It is a top-level document, so
-     it has no creator container (the empty CSP pair and HTML §7.1.4's new embedder policy), no parent, no
-     container and no ancestor list, and its own address is its top-level creation URL. Referenced, since the
-     emitting engine's proxy names it. This zone supplies the bytes, for the swap arm's reason: the response it
-     holds from the navigation's `document.fetch`, or a load of a cross-origin request the engine never asked
-     for (engineProvisionLoad). */
-  if (f[0] === "navigable.navigate") {
-    if (noticeNameHeld(eng, "navigable.navigate", "document", f[P.document], f[P.address])) return;
-    /* The records, as for a swap. */
-    const _navFrom = issuedRecords(eng, f[P.issuer], f[P.document]);
-    if (_navFrom.refusal) {
-      console.warn("[bridge] navigable.navigate " + f[P.document] + " is refused: " + _navFrom.refusal.text);
-      return;
-    }
-    /* HTML §7.2.2.4's opener survives the navigation, and the peer gets it only as this zone recorded it at the
-       navigable's creation: the engine's claim may name that document or none. */
-    const _allowed = docRecordOpenerOf(f[P.document], engineOpenerLookup(eng));
-    const _navOpenerRefusal = _allowed.refusal || docRecordOpenerClaim(f[P.opener], _allowed.opener);
-    if (_navOpenerRefusal) {
-      console.warn("[bridge] navigable.navigate " + f[P.document] + " is refused: " + _navOpenerRefusal.text);
-      engineCountRefusal(eng, _navOpenerRefusal.token);
-      return;
-    }
-    const _navOpener = docRecordNavigableIdentity(f[P.opener]) === null ? "N" : f[P.opener];
-    /* The peer holds a WindowProxy for its opener, a document of this instance, as for a create's opener. */
-    if (_navOpener !== "N") eng.referenced = 1;
-    const _navDoc = childDocRecord(_navFrom.from, f[P.provenance], f[P.driven], f[P.pinned]);
-    /* A load this zone performs (`-`) is of the address the engine stated, so an address in the navigating
-       instance's own agent is one it performs itself and nothing is loaded. A held response is this zone's own
-       record of a load whose response it judged to be another origin's. */
-    if (f[P.held] === "-" && principalOf(_navDoc, originOf(f[P.address])) === eng.origin) {
-      engineRefuseNotice(eng, line, "navigates to a peer at an address in its own agent cluster");
-      return;
-    }
-    _createdAddress.set(f[P.document], f[P.address]);
-    const navd = await engineProvisionLoad(eng, line, f, P, _navDoc, _navFrom.issuerDoc);
-    if (navd === null) return;
-    /* A declined load provisions nothing, for the create arm's reason. */
-    if (navd.declined !== null) { noticeDeclined(eng, "navigable.navigate " + f[P.document], navd.declined); return; }
-    DCHECK(navd && (navd.bytes === null || navd.bytes instanceof Uint8Array) &&
-           navd.headers && typeof navd.headers === "object" && typeof navd.url === "string" && navd.url !== "",
-           "the navigated-to document load answered without bytes-or-null, a header list and a response URL — " +
-           "the instance is provisioned from all three");
-    const navMsg = { type: "AST_ANALYZE", pageHtml: navd.bytes === null ? new Uint8Array(0) : navd.bytes,
-                     sourceUrl: navd.url, origin: principalOf(_navDoc, originOf(navd.url)), groupId: eng.groupId,
-                     provenance: _navDoc.reach, arrival: docRecordArrival(_navDoc),
-                     sandbox: docRecordSandbox(_navDoc),
-                     addressSpace: self.safeFetchDocumentAddressSpace(navd.url, _navFrom.issuerDoc),
-                     responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed),
-                     pathOrigin: replyPeerOrigin(eng.pathOrigin, replyClockField(f[P.clock])) };
-    for (const _n of Object.keys(navd.headers)) navMsg.responseHeaders[_n] = navd.headers[_n];
-    /* The load's Set-Cookie fields go to the jars their URLs' origins key in this document's group. */
-    await zoneRouteSetCookies(navMsg.groupId, navd.setCookies);
-    const _nkey = clusterKeyOf(navMsg);
-    /* As for a create: a response in the navigating instance's own cluster is the server's choice. */
-    if (_nkey === eng.cluster) {
-      console.warn("[bridge] navigable.navigate " + f[P.document] + " at " + navd.url + " is refused: " +
-                   "a cross-origin request whose response the server redirected back to this instance's own origin — its " +
-                   "document belongs to the navigable here, which handed the load to a peer, and that return is " +
-                   "not built (core/frame/navigable.c names it)");
-      return;
-    }
-    let navHolder = hostClusterOf(_nkey);
-    if (navHolder && navHolder.state === "booting") { await navHolder._readyP; navHolder = hostClusterOf(_nkey); }
-    if (navHolder) {
-      DCHECK(navHolder.referenced === 1,
-             "a top-level navigation into a peer joined an instance that holds no peer reference — the " +
-             "navigating engine's proxy names this document, so that instance may not let its timelines run " +
-             "out, and every instance of a group either was provisioned for a peer's navigable or created one");
-      /* No creator: the join's grammar for that is the empty CSP pair and the new embedder policy, as for a
-         tab's top-level navigation joining its cluster. */
-      await engineJoin(navHolder, navMsg.pageHtml, navMsg, f[P.document], navd.url,
-                       { csp: "", cspReportOnly: "", selfOrigin: "", embedder: NEW_EMBEDDER_POLICY,
-                         referrerPolicy: DEFAULT_REFERRER_POLICY }, "u", _navOpener, "null", "none", "-,-",
-                       navMsg.sandbox);
-      return;
-    }
-    /* No creator: engineCreate's grammar for that is `null`, as for the swap arm. */
-    await engineCreate("", navMsg.pageHtml, navMsg, false, f[P.document], navd.url, null, "u", _navOpener, "null",
-                       "none", "-,-", navMsg.sandbox, 1)._readyP;
     return;
   }
   /* `document.seed <address> <provenance> <driven> <pinned> <issuer>` — an address the application declared is a page of itself, reached
@@ -6340,6 +6365,28 @@ async function engineServiceHostRequests(eng) {
                             : engineReply(eng, id, r.how, askerDoc.reach, r.meta, r.bytes);
         },
         null);
+      continue;
+    }
+    /* A provision record (navigable_notice.h's), read by noticeRefusal's grammar, answered `{seated}` once the
+       document is seated or refused with this zone's token, from the one provisioning of its document name. An
+       unanswered request is re-listed every step, so each id is worked once. */
+    if (op.startsWith("navigable.swap\t") || op.startsWith("navigable.navigate\t")) {
+      if (eng._provisionAsked.has(id)) continue;
+      const _pf = op.split("\t");
+      const _pShape = noticeRefusal(_pf);
+      if (_pShape !== null) { engineRefuse(eng, "the engine's host request `" + op.slice(0, 300) + "` " + _pShape); return; }
+      eng._provisionAsked.add(id);
+      const P = NAVIGABLE_NOTICE.provision;
+      let _p = _provisions.get(_pf[P.document]);
+      if (_p === undefined) {
+        _p = { address: _pf[P.address], outcome: engineProvisionTopLevel(eng, op) };
+        _provisions.set(_pf[P.document], _p);
+      }
+      const _why = _p.address === _pf[P.address] ? await _p.outcome
+        : docRecordAskerRefusal("document", "readdressed", _pf[P.document]).token;
+      if (eng._crashed) return;
+      if (_why === null) await engineAnswer(eng, id, { seated: _pf[P.document] }, null);
+      else await engineDeclineRendezvous(eng, id, _why);
       continue;
     }
     if (!op.startsWith("document.fetch\t")) continue;

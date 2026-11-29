@@ -224,7 +224,13 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
                   [id, cs('answered-locally'), cs('observed'), cs(JSON.stringify(meta)), p, n]); }
     finally { M._free(p); }
   };
+  /* A `null` body is an answer that carries no bytes (a provision's), passed as (NULL, 0). */
   const answer = (id, meta, body) => {
+    if (body === null) {
+      M.ccall('qjs_host_answer', 'void', ['number','number','number','number','number'],
+              [id, cs(JSON.stringify(meta)), 0, 0, 0]);
+      return;
+    }
     const [p, n] = bs(body);
     try { M.ccall('qjs_host_answer', 'void', ['number','number','number','number','number'],
                   [id, cs(JSON.stringify(meta)), 0, p, n]); }
@@ -490,8 +496,8 @@ async function service(e) {
        the zone that FETCHED is exactly what left HTML §8.1.4.2's classic-script decode nothing to decode. */
     e.provide([method, mode, referrerPolicy, referrer, headersKey, bodyKey, occurrence, u], reply, '{}');
   }
-  /* ONE OP IS ANSWERED, exactly as the offscreen answers exactly one: a `document.fetch` is a network fetch this
-     zone can genuinely perform. Every other request is left UNANSWERED — the asking flow stays parked with its
+  /* Two ops are answered, as the offscreen answers them: a `document.fetch` is a network fetch this zone can
+     perform, and a provision record is this zone's own seating of a document. Every other request is left unanswered — the asking flow stays parked with its
      snapshot intact and its siblings keep running — because a host that answers what it cannot compute is how
      `navigable.create` came to be answered with "not created". An unanswered one keeps being reported, which is
      visible in a way a wrong answer is not. */
@@ -547,6 +553,35 @@ async function service(e) {
       continue;
     }
     console.log(`  [${e.docId}] request: ${op.slice(0, 90)}`);
+    /* A top-level document another agent builds — navigable_notice.h's provision record, asked as a rendezvous
+       (core/frame/navigable_provision.h): `navigable.swap` is HTML §7.1.3.2's browsing context group swap, a new
+       instance because a swap changes the group half of SECURITY.md's `(browsing context group, origin)` key;
+       `navigable.navigate` is a top-level traversable navigated into a peer (`a`'s popup), whose §7.2.2.4
+       opener survives. Both have no creator (§7.3.2.3 makes the swapped-to context "with null, null, and
+       group"), so no container to clone, the parent is `u`, §3.1.3's list is `none`, and the top-level creation
+       URL is the address itself. An arm forked while the rendezvous was out asks again under the same document
+       name, answered from the instance already provisioned; at another address it would be two documents
+       claiming one name, which this fixture never asks.
+       The swap is not reached by this fixture: what would drive it is a SAME-ORIGIN `window.open` answered by
+       the `document.fetch` branch below with a `cross-origin-opener-policy: same-origin` field line. */
+    if (op.startsWith('navigable.swap\t') || op.startsWith('navigable.navigate\t')) {
+      const P = NAVIGABLE_NOTICE.provision;
+      const f = op.split('\t');
+      const swap = f[0] === 'navigable.swap';
+      if (f.length !== P.parts || !f[P.document] || !f[P.address] || !f[P.provenance] || !f[P.driven] ||
+          !f[P.pinned] || !f[P.issuer] || !f[P.opener] || !f[P.held])
+        fail(`a ${f[0]} request was short of its fields: ${op}`);
+      const held = holderOf(f[P.document]);
+      if (held && held.docUrl !== f[P.address])
+        fail(`a ${f[0]} named ${f[P.document]}, held at ${held.docUrl}, at another address ${f[P.address]}`);
+      if (!held)
+        engines.push(await makeEngine(HTML_B, f[P.address], f[P.document], '', f[P.address], undefined,
+                                      `${f[P.provenance]},${f[P.driven]},${f[P.pinned]}`, '', '', '',
+                                      ...(swap ? [] : [undefined, undefined, undefined, undefined, undefined, 'u',
+                                                       f[P.opener]])));
+      e.answer(id, { seated: f[P.document] }, null);
+      continue;
+    }
     if (!op.startsWith('document.fetch\t')) continue;
     /* §7.4 step 14's answer is Fetch §2.2.6's response record with the document as BYTES beside it. This driver
        serves one literal document to every address and follows no redirect, so the URL list is the address
@@ -666,53 +701,6 @@ async function drainNotices(e) {
                                          f[C.coepReportOnlyEndpoint], f[C.referrerPolicy], f[C.parent],
                                          f[C.opener], f[C.containerPolicy], f[C.ancestorOrigins], f[C.frameOwner],
                                          f[C.sandboxFlags]));
-    }
-    /* HTML §7.1.3.2's browsing context group swap — `navigable.swap`, navigable_notice.h's provision record.
-       The same act as a create and a different record: §7.3.2.3 makes the new browsing context "with null,
-       null, and group", a null creator, so there is no policy container to clone and no top-level creation URL
-       only the creator could state (a top-level traversable's is its own address). The instance is NEW rather
-       than joined because a swap changes the group, which is half of SECURITY.md's `(browsing context group,
-       origin)` key.
-       Not reached by this fixture, and that is stated rather than left to be discovered: `a`'s cross-origin
-       popup is navigated to a peer by the `navigable.navigate` branch below, and no load job of `a`'s obtains
-       an opener policy that requires a swap. What would drive it is a SAME-ORIGIN `window.open` — the
-       navigable is then built in `a`'s own heap and its load job runs here — answered by the `document.fetch`
-       branch above with a `cross-origin-opener-policy: same-origin` field line, which `a`'s own `unsafe-none`
-       does not match. That is one line in HTML_A and one URL-keyed header in the reply this driver serves. */
-    else if (f[0] === 'navigable.swap') {
-      const P = NAVIGABLE_NOTICE.provision;
-      /* The provenance and the two marks of the navigation that caused the swap are the new instance's
-         arrival. */
-      if (f.length !== P.parts || !f[P.document] || !f[P.address] || !f[P.provenance] || !f[P.driven] ||
-          !f[P.pinned] || !f[P.issuer])
-        fail(`a navigable.swap notice was short of its fields: ${n}`);
-      if (holderOf(f[P.document]))
-        fail(`§7.1.3.2's swap named a document an instance already holds: ${f[P.document]}`);
-      /* NO CREATOR (§7.3.2.3 makes the new browsing context "with null, null, and group"), so no container to
-         clone and no self-origin to state. */
-      /* §7.3.1.3's PARENT DEFAULTS TO `u` HERE AND THAT IS THE SPEC: §7.1.3.2 step 2 returns before the
-         predicate is evaluated for anything that is not a TOP-LEVEL browsing context, which the engine asserts
-         where this record is written, so the navigable a swap provisions has no parent.
-         AND §3.1.3's LIST DEFAULTS TO `none` BY THAT SAME SENTENCE READ ONE ALGORITHM ALONG: its steps 2-3
-         return an empty output for a Document with no CONTAINER DOCUMENT, and a navigable with no parent has
-         none. Both are defaults because both are what the section says, not because nothing was known. */
-      engines.push(await makeEngine(HTML_B, f[P.address], f[P.document], '', f[P.address], undefined,
-                                    `${f[P.provenance]},${f[P.driven]},${f[P.pinned]}`, '', '', ''));
-    }
-    /* A top-level traversable navigated to a document of another origin with §7.1.3.2 keeping its browsing
-       context (core/frame/navigable.c's nav_navigate_to_peer): `a`'s popup, which `window.open` created holding
-       its initial about:blank. The incoming Document is a top-level one at its own address, provisioned in a
-       new instance as for a swap, and its §7.2.2.4 opener survives the navigation: the record states it. */
-    else if (f[0] === 'navigable.navigate') {
-      const P = NAVIGABLE_NOTICE.provision;
-      if (f.length !== P.parts || !f[P.document] || !f[P.address] || !f[P.provenance] || !f[P.driven] ||
-          !f[P.pinned] || !f[P.issuer] || !f[P.opener] || !f[P.held])
-        fail(`a navigable.navigate notice was short of its fields: ${n}`);
-      if (holderOf(f[P.document]))
-        fail(`a navigable.navigate named a document an instance already holds: ${f[P.document]}`);
-      engines.push(await makeEngine(HTML_B, f[P.address], f[P.document], '', f[P.address], undefined,
-                                    `${f[P.provenance]},${f[P.driven]},${f[P.pinned]}`, '', '', '', undefined,
-                                    undefined, undefined, undefined, undefined, 'u', f[P.opener]));
     }
     /* The routed record is the notice before its last field, the posting flow's clock (engine_notice_clock). */
     else if (f[0] === 'windowproxy.post') {

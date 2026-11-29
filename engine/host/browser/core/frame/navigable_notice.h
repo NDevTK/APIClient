@@ -48,7 +48,9 @@
 
 /* `navigable.swap` (HTML §7.1.3.2's browsing context group swap, core/frame/browsing_context_group.c) and
    `navigable.navigate` (a top-level traversable navigated into a peer, core/frame/navigable.c): one record,
-   since both provision a top-level document with no creator-side container. */
+   since both provision a top-level document with no creator-side container. It is asked as a rendezvous, not
+   told (core/frame/navigable_provision.h), and every arm forked while it is out asks again under the same
+   document name, which the zone answers from its one provisioning. */
 #define NAVIGABLE_PROVISION_FIELDS(X)                                                                      \
     X(DOCUMENT, document, TOKEN)               /* the new document's world name */                               \
     X(ADDRESS, address, TOKEN)                 /* the address loaded */                                          \

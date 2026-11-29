@@ -1573,6 +1573,57 @@ static void wpt_spawn_child(const char *name, const char *url, const char *origi
    `N\t`, before its answer: after its boot round (wpt_child_take_unasked) the transport is one question, one
    answer, and without this relay a message it posts would vanish. Routing one may ask another child, which is
    why this is re-entrant on a different child's pipes. */
+/* A provision rendezvous `id` (navigable_notice.h's provision record `op`, `n` bytes): HTML §7.1.3.2's swap
+   (`navigable.swap`) or a top-level traversable navigated into a peer (`navigable.navigate`), both a top-level
+   document with no creator-side container, no parent, no element presenting it and its own address as HTML
+   §8.1.3.1's top-level creation URL. The provenance and both marks are the child's arrival (engine.h's
+   engine_set_arrival) and decide no fetch: this runner judges nothing, so every provision is seated. A new group
+   is a new process for the reason a cross-origin child is (SECURITY.md keys an instance on `(browsing context
+   group, origin)`). An arm forked while the rendezvous was out asks again under the same document name, and
+   wpt_spawn_child serves it from the process already provisioned. */
+static void wpt_provision(JSContext *ctx, uint32_t id, const char *op, size_t n)
+{
+    char *line = strndup(op, n), *f[1 + NAVIGABLE_PROVISION_N], *q;
+    int nf = 0;
+    char arrival[64];
+    JSValue answer;
+
+    CHECK(line != NULL, "wpt: OOM reading a provision record");
+    for (q = line, f[nf++] = q; *q; q++)
+        if (*q == '\t') {
+            CHECK(nf < 1 + NAVIGABLE_PROVISION_N, "wpt: a provision record has more fields than navigable_notice.h's "
+                                                  "table — the engine and this runner were built from different tables");
+            *q = 0;
+            f[nf++] = q + 1;
+        }
+    CHECK(nf == 1 + NAVIGABLE_PROVISION_N, "wpt: a provision record is short of navigable_notice.h's table");
+    DCHECK(strcmp(WPT_PROVISION(METHOD), "POST") != 0,
+           "a POST navigation was sent into a peer, and this host's child loads its address by GET. Hand the "
+           "record's content-type and body to wpt_spawn_child's load, as the zones' provision load sends them");
+    CHECK(snprintf(arrival, sizeof arrival, "%s,%s,%s", WPT_PROVISION(PROVENANCE), WPT_PROVISION(DRIVEN),
+                   WPT_PROVISION(PINNED)) < (int)sizeof arrival,
+          "wpt: a provisioning record's three marks did not fit an arrival word");
+    /* With no creator every container item takes its spec value. The CSP list is empty, and an empty policy
+       resolves no `'self'`, so there is no self-origin. §7.1.4's item is "a new embedder policy": `unsafe-none`
+       with two empty reporting endpoints. §7.3.1.3's parent is `u`. There is no container element, so
+       Permissions Policy §9.7 step 1 is the answer, and §3.1.3's steps 2-3 return an empty list for a Document
+       with no container document. §7.1.5's set is empty: a top-level browsing context's creation sandboxing
+       flags are its popup sandboxing flag set, which only §7.3.1.7's rules for choosing a navigable populate. */
+    wpt_spawn_child(WPT_PROVISION(DOCUMENT), WPT_PROVISION(ADDRESS), WPT_PROVISION(ORIGIN), "", "", "",
+                    WPT_PROVISION(ADDRESS), "unsafe-none", "", "unsafe-none", "",
+                    FETCH_DEFAULT_REFERRER_POLICY, "u",
+                    PERMISSIONS_POLICY_SERIALIZED_NO_CONTAINER,
+                    DOCUMENT_ANCESTOR_ORIGINS_SERIALIZED_NONE,
+                    SANDBOX_FLAGS_SERIALIZED_NONE, "N", arrival, CSS_FRAME_OWNER_MARGINS_NONE);
+    /* The answer navigable_provision.h names: the document seated. */
+    answer = JS_NewObject(ctx);
+    CHECK(!JS_IsException(answer), "wpt: OOM answering a provision");
+    JS_SetPropertyStr(ctx, answer, "seated", JS_NewString(ctx, WPT_PROVISION(DOCUMENT)));
+    engine_host_answer(ctx, id, NULL, NULL, answer, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST);
+    JS_FreeValue(ctx, answer);
+    free(line);
+}
+
 static void wpt_route_notice(JSContext *ctx, char *line, const char *from_origin);
 static JSContext *g_wpt_ctx;   /* the top-level document's realm, for a notice relayed while a read is in flight */
 
@@ -1816,61 +1867,6 @@ static void wpt_route_notice(JSContext *ctx, char *line, const char *from_origin
                         WPT_CREATE(OPENER), arrival, WPT_CREATE(FRAME_OWNER));
         free(policy);
         free(policy_report_only);
-        free(whole);
-        return;
-    }
-    /* `navigable.swap`, navigable_notice.h's provision record: HTML §7.1.3.2's browsing context group swap, the
-       same provisioning act as a create in a different record. There is no creator (§7.3.2.3 creates the new
-       browsing context "with null, null, and group"), so there is no policy container to clone and no opener
-       policy to inherit; and the swapped-to navigable is a top-level traversable, so HTML §8.1.3.1's top-level
-       creation URL is its own address, derived here and passed twice below. The provenance and both marks are
-       the child's arrival (engine.h's engine_set_arrival) and decide no fetch. A new group is a new process here
-       for the reason a cross-origin child is: SECURITY.md keys an instance on `(browsing context group, origin)`,
-       and a swap changes the first half. */
-    if (nf == 1 + NAVIGABLE_PROVISION_N && !strcmp(f[0], "navigable.swap")) {
-        char arrival[64];
-        CHECK(snprintf(arrival, sizeof arrival, "%s,%s,%s", WPT_PROVISION(PROVENANCE), WPT_PROVISION(DRIVEN),
-                       WPT_PROVISION(PINNED)) < (int)sizeof arrival,
-              "wpt: a provisioning record's three marks did not fit an arrival word");
-        /* With no creator every container item takes its spec value. The CSP list is empty, and an empty policy
-           resolves no `'self'`, so there is no self-origin. §7.1.4's item is "a new embedder policy", spelled out
-           because §7.1.7 gives every container one: `unsafe-none` with two empty reporting endpoints. §7.3.1.3's
-           parent is `u`: §7.1.3.2's swap is reached only for a top-level browsing context ("if browsingContext is
-           not a top-level browsing context, then return browsingContext"). There is no container element, so
-           Permissions Policy §9.7 step 1 is the answer, and §3.1.3's steps 2-3 return an empty list for a
-           Document with no container document. */
-        /* §7.1.5's set is empty, in that section's own word: a top-level browsing context's creation sandboxing
-           flags are its popup sandboxing flag set, which §7.1.5 makes empty at creation and only §7.3.1.7's rules
-           for choosing a navigable populate, and no `window.open` reaches a swapped-to context. */
-        wpt_spawn_child(WPT_PROVISION(DOCUMENT), WPT_PROVISION(ADDRESS), WPT_PROVISION(ORIGIN), "", "", "",
-                        WPT_PROVISION(ADDRESS), "unsafe-none", "", "unsafe-none", "",
-                        FETCH_DEFAULT_REFERRER_POLICY, "u",
-                        PERMISSIONS_POLICY_SERIALIZED_NO_CONTAINER,
-                        DOCUMENT_ANCESTOR_ORIGINS_SERIALIZED_NONE,
-                        SANDBOX_FLAGS_SERIALIZED_NONE, "N", arrival, CSS_FRAME_OWNER_MARGINS_NONE);
-        free(whole);
-        return;
-    }
-    /* `navigable.navigate`, the same provision record: a top-level traversable whose navigation response's origin
-       is another agent's, with §7.1.3.2 keeping the browsing context (core/frame/navigable.c's
-       nav_navigate_to_peer). The child is the swap's in every field: a top-level document with no creator-side
-       container, no parent, no element presenting it and its own address as its top-level creation URL. The
-       provenance and both marks are its arrival. */
-    if (nf == 1 + NAVIGABLE_PROVISION_N && !strcmp(f[0], "navigable.navigate")) {
-        char arrival[64];
-
-        DCHECK(strcmp(WPT_PROVISION(METHOD), "POST") != 0,
-               "a POST navigation was sent into a peer, and this host's child loads its address by GET. Hand the "
-               "record's content-type and body to wpt_spawn_child's load, as the zones' provision load sends them");
-        CHECK(snprintf(arrival, sizeof arrival, "%s,%s,%s", WPT_PROVISION(PROVENANCE), WPT_PROVISION(DRIVEN),
-                       WPT_PROVISION(PINNED)) < (int)sizeof arrival,
-              "wpt: a provisioning record's three marks did not fit an arrival word");
-        wpt_spawn_child(WPT_PROVISION(DOCUMENT), WPT_PROVISION(ADDRESS), WPT_PROVISION(ORIGIN), "", "", "",
-                        WPT_PROVISION(ADDRESS), "unsafe-none", "", "unsafe-none", "",
-                        FETCH_DEFAULT_REFERRER_POLICY, "u",
-                        PERMISSIONS_POLICY_SERIALIZED_NO_CONTAINER,
-                        DOCUMENT_ANCESTOR_ORIGINS_SERIALIZED_NONE,
-                        SANDBOX_FLAGS_SERIALIZED_NONE, "N", arrival, CSS_FRAME_OWNER_MARGINS_NONE);
         free(whole);
         return;
     }
@@ -2154,6 +2150,10 @@ static bool wpt_answer_host_requests(JSContext *ctx)
                 answered = true;
             }
         }
+        else if (!strncmp(tab + 1, "navigable.swap\t", 15) || !strncmp(tab + 1, "navigable.navigate\t", 19)) {
+            wpt_provision(ctx, id, tab + 1, n);
+            answered = true;
+        }
         /* XHR §3.5.6's fetch, answered with the same HTTP as every other request. The record crosses as JSON
            because it carries a method, a header list and a body, which a tab-separated line cannot hold. It is
            answered here, not routed: an XMLHttpRequest belongs to the instance that made it, and the zone's job
@@ -2245,11 +2245,11 @@ static bool wpt_answer_host_requests(JSContext *ctx)
         /* An operation this host does not route is a flow parked on an answer nobody can send, so it crashes
            here, naming the verb, instead of a file that reports nothing until the wall backstop. A missing route
            is a capability this host has not built. Every op the engine raises is routed above (windowproxy.*,
-           object.*, document.fetch, xhr.send), so this fires only for the next one added. */
+           object.*, document.fetch, the provision records, xhr.send), so this fires only for the next one added. */
         else {
             DFAIL("a cross-agent operation reached this host under a verb it does not route — the flow that "
                   "asked is parked on an answer nothing in this process will ever produce. Route it beside "
-                  "the four above, or state why this host is not the zone that answers it");
+                  "the routes above, or state why this host is not the zone that answers it");
         }
         p = end + 1;
     }

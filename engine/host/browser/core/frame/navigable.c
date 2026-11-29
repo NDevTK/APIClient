@@ -8,6 +8,7 @@
 #include "quickjs.h"
 #include "core/frame/navigable.h"
 #include "core/frame/navigable_notice.h"   /* the provisioning notices' field tables */
+#include "core/frame/navigable_provision.h"   /* and the rendezvous a provision record is asked by */
 #include "core/frame/document_abort.h"   /* §7.4.2.2 step 24.3's abort of the outgoing document */
 #include "core/frame/window_proxy.h"
 #include "core/frame/policy_container.h"
@@ -537,19 +538,19 @@ static void navigable_announce_open(JSContext *ctx, uint32_t child, JSValueConst
     free(opener_id);
 }
 
-/* A TOP-LEVEL traversable's navigation whose response origin is another agent's, with §7.1.3.2 having kept the
-   browsing context: the incoming Document is created in a peer instance of this browsing context group, and the
-   navigable here becomes a remote one presenting it. The record is `navigable.navigate <new document> <url>
-   <origin> <provenance> <driven> <pinned> <issuer>` — the address, what the load is evidence of, whose act it
-   is, whether its path chose a witness, which document issued it (§7.4.2.2's sourceDocument) and the zone's
-   held-response token, never the bytes: the trusted zone provisions from the response it holds, or loads the
-   address for `-`, and derives the principal from its own load (SECURITY.md). A top-level traversable has no
-   parent, container or ancestor list, and its environments' top-level creation URL is its own address, so the
-   zone derives those rather than being sent them. */
-static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char *url, const Origin *origin,
-                                 SandboxFlags final_sandbox_flags, const char *provenance, const char *driven,
-                                 const char *pinned, const char *issuer, const char *held, const char *method,
-                                 const char *content_type, const char *body)
+/* A TOP-LEVEL traversable's navigation `navigation_id` whose response origin is another agent's, with §7.1.3.2
+   having kept the browsing context: the incoming Document is created in a peer instance of this browsing
+   context group, and once the zone seats it the navigable here becomes a remote one presenting it
+   (navigable_provision.h). The record is navigable_notice.h's provision table under `navigable.navigate` — the
+   address, what the load is evidence of, whose act it is, whether its path chose a witness, which document
+   issued it (§7.4.2.2's sourceDocument) and the zone's held-response token, never the bytes: the trusted zone
+   provisions from the response it holds, or loads the address for `-`, and derives the principal from its own
+   load (SECURITY.md). A top-level traversable has no parent, container or ancestor list, and its environments'
+   top-level creation URL is its own address, so the zone derives those rather than being sent them. */
+static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, const char *url,
+                                 const Origin *origin, SandboxFlags final_sandbox_flags, const char *provenance,
+                                 const char *driven, const char *pinned, const char *issuer, const char *held,
+                                 const char *method, const char *content_type, const char *body)
 {
     uint32_t incoming;
     char *op;
@@ -606,16 +607,8 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char 
         op = engine_notice_build("navigable.navigate", fields, NAVIGABLE_PROVISION_N);
         free(opener_id);
     }
-    engine_host_notify(ctx, op);
+    navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_TO_PEER, op, incoming, url, origin, navigation_id);
     free(op);
-    /* HTML §7.5.10 Destroying documents step 2's abort of the outgoing Document, whose §7.5.11 step 2 cancels
-       the fetches it began since §7.4.2.2 step 24.3's abort: its navigable no longer presents it.
-       Named residual. Not covered: §7.4.6.1's unload of the outgoing Document and §7.5.10's other steps at this
-       move (§7.5.11 step 4's parser abort, step 5's removal of its queued tasks). Next diff runs §7.4.6.1's
-       unload and destroy here. Its absence shows as a task or parser of a Document whose navigable a peer now
-       presents running in this timeline. */
-    flow_abort_document_load(flow_running(), window_proxy_doc(proxy));
-    window_proxy_navigate_to_peer(ctx, proxy, incoming, url, origin);
 }
 
 /* The child's Document, opened: the §7.5 subsection §7.4.5's computed type routes the response to, standing at its
@@ -974,6 +967,17 @@ static bool nav_load_responded(const NavLoadState *s)
     return s->hdr.argc == 1;
 }
 
+/* §7.4.2.2's navigationId the job was enqueued with. */
+static uint32_t nav_load_navigation_id(JSContext *ctx, const NavLoadState *s)
+{
+    uint32_t id = 0;
+
+    CHECK(JS_ToUint32(ctx, &id, nav_load_arg(s, NAV_LOAD_ARG_NAVIGATION_ID)) == 0,
+          "navigable: a document load's navigation ID would not convert");
+    DCHECK(id != 0, "a document load carries no navigation ID — navigable_load_enqueue states one");
+    return id;
+}
+
 static int g_nav_load_stepid = -1;
 
 /* The response task's callee: a fresh closure of this machine over the running job's captures, so the response
@@ -1214,8 +1218,8 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     char *b64 = NULL;
 
     if (!strcmp(held, "-")) nav_post_resource(ctx, s, &ctype, &b64);
-    nav_navigate_to_peer(ctx, proxy, addr, origin, flags, m.provenance, m.driven, m.pinned, iss, held,
-                         strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
+    nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), addr, origin, flags, m.provenance, m.driven,
+                         m.pinned, iss, held, strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
                          strcmp(held, "-") || !b64 ? "-" : b64);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
@@ -1407,16 +1411,9 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        no longer navigationId": a later navigation of the navigable, begun since this one, replaces it. Asked at
        both entries, before the request is asked and when its response arrives, so a superseded load neither
        fetches nor commits. */
-    {
-        uint32_t id = 0;
-
-        CHECK(JS_ToUint32(ctx, &id, nav_load_arg(s, NAV_LOAD_ARG_NAVIGATION_ID)) == 0,
-              "navigable: a document load's navigation ID would not convert");
-        DCHECK(id != 0, "a document load carries no navigation ID — navigable_load_enqueue states one");
-        if (window_proxy_ongoing_navigation(proxy) != id) {
-            JS_FreeCString(ctx, addr);
-            return JS_STEP_DONE;
-        }
+    if (window_proxy_ongoing_navigation(proxy) != nav_load_navigation_id(ctx, s)) {
+        JS_FreeCString(ctx, addr);
+        return JS_STEP_DONE;
     }
     /* IS THERE ANYTHING TO FETCH — one spec fact about the SCHEME, asked where the fetch is. `about:blank` has
        no response and no content, so navigating to it produces a Document from nothing: asking the host for it
@@ -1948,8 +1945,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                 const char *swap_iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
                 CHECK(swap_iss != NULL, "navigable: OOM taking §7.1.3.2's sourceDocument off the load job");
-                browsing_context_group_swap(ctx, proxy, dest_url, origin, final_flags, m.provenance, m.driven,
-                                            m.pinned, swap_iss, held);
+                browsing_context_group_swap(ctx, proxy, nav_load_navigation_id(ctx, s), dest_url, origin,
+                                            final_flags, m.provenance, m.driven, m.pinned, swap_iss, held);
                 JS_FreeCString(ctx, swap_iss);
             }
         }
@@ -4875,6 +4872,7 @@ void navigable_init(JSContext *ctx)
     /* The document-load job, registered with the agent rather than at the first load a flow enqueues. */
     g_nav_load_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_nav_load_def);
     CHECK(g_nav_load_stepid >= 0, "the document-load job could not be registered with this runtime");
+    navigable_provision_declare(ctx);   /* the delivery a cross-agent load's commit waits on */
     document_abort_init_agent(ctx);   /* §7.5.11's descendant task, which step 24.3's abort queues */
     /* THE BROWSING CONTEXT GROUP'S LIST, built at INIT so it belongs to the pre-boot BASELINE: a flow that
        opens a window writes into it, and the COW delta captures that write for that flow alone. An array
@@ -4935,5 +4933,6 @@ void navigable_free(JSContext *ctx)
     g_realms_made = g_realms_peak = 0;
     g_realm_builder = NULL;
     g_nav_load_stepid = -1;   /* an index into this runtime's step table, which goes with it */
+    navigable_provision_forget();
     document_abort_agent_free();
 }

@@ -389,6 +389,9 @@ pub struct Session {
     loading: BTreeMap<String, Vec<HeldPost>>,
     /// The address each document a navigable notice named was announced at, by its name.
     addresses: BTreeMap<String, String>,
+    /// The provision rendezvous waiting on a document's load, by its name: the first ask and each arm forked
+    /// while it was out, every one answered from the one provisioning (`seated_or_refused`).
+    provision_askers: BTreeMap<String, Vec<(InstanceId, u32)>>,
 }
 
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
@@ -596,6 +599,7 @@ impl Session {
             owed_reqs: BTreeSet::new(),
             loading: BTreeMap::new(),
             addresses: BTreeMap::new(),
+            provision_askers: BTreeMap::new(),
         }
     }
 
@@ -948,6 +952,11 @@ impl Session {
             if self.owed_reqs.contains(&(at, split.0)) {
                 continue;
             }
+            if let Some(p) = notice::provision_record(split.2)? {
+                self.owed_reqs.insert((at, split.0));
+                self.provision_top_level(i, split.0, split.1, p)?;
+                continue;
+            }
             match requests::answer(&mut self.net, &mut self.zone, &self.reg, at, split)? {
                 Asked::Now(owed) => {
                     owed.write(&mut self.instances[i].process)?;
@@ -1008,7 +1017,6 @@ impl Session {
             Effect::None => Ok(()),
             Effect::Create(c) => self.provision(i, *c),
             Effect::Open(o) => self.open(i, *o),
-            Effect::Provision(p) => self.provision_top_level(i, *p),
             Effect::Post {
                 record,
                 target,
@@ -1536,14 +1544,24 @@ impl Session {
         Ok(())
     }
 
-    /// A `navigable.navigate` or `navigable.swap` of instance `i`: a top-level traversable's document another
-    /// agent cluster hosts, from the response the zone holds for the load or from the zone's load of its
-    /// address. Its record is the issuing document's (HTML §7.4.2.2's sourceDocument) and the navigable's
-    /// joined with the notice's marks, so it keeps every mark above it; its flags are the navigable's. A
-    /// navigation keeps the browsing context, its group and its opener (HTML §7.2.2.4 Accessing related windows),
-    /// as the zone recorded it, and the navigating instance's proxy names the document; HTML §7.1.3.2 Browsing
-    /// context group switches due to opener policy builds it in a new group with no opener, and nothing names it.
-    fn provision_top_level(&mut self, i: usize, p: Provision) -> Result<(), EngineFailure> {
+    /// A `navigable.navigate` or `navigable.swap` rendezvous `req` of instance `i`'s document `asker`: a
+    /// top-level traversable's document another agent cluster hosts, from the response the zone holds for the
+    /// load or from the zone's load of its address, answered `{"seated": <document>}` once seated or refused in
+    /// the zone's words (core/frame/navigable_provision.h), and the engine moves its navigable only on the
+    /// answer. Its record is the issuing document's (HTML §7.4.2.2's sourceDocument) and the navigable's joined
+    /// with the record's marks, so it keeps every mark above it; its flags are the navigable's. A navigation
+    /// keeps the browsing context, its group and its opener (HTML §7.2.2.4 Accessing related windows), as the
+    /// zone recorded it, and the navigating instance's proxy names the document; HTML §7.1.3.2 Browsing context
+    /// group switches due to opener policy builds it in a new group with no opener, and nothing names it. An arm
+    /// forked while the rendezvous was out asks again under the same document name (solver/engine.c re-issues an
+    /// unanswered rendezvous at a fork), and is answered from the one provisioning.
+    fn provision_top_level(
+        &mut self,
+        i: usize,
+        req: u32,
+        asker: &str,
+        p: Provision,
+    ) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         let verb = if p.swap {
             "navigable.swap"
@@ -1551,23 +1569,49 @@ impl Session {
             "navigable.navigate"
         };
         let what = format!("{verb} {} {}", p.document, p.address);
+        let refused = |why: &str| {
+            declined(&what, why);
+            Err(why.to_owned())
+        };
+        let doc = p.document.as_str();
+        if self.reg.asker(at, asker).is_none() {
+            let r = refused("blocked-asker:asker-unprovisioned");
+            self.answer_provision(at, req, doc, r);
+            return Ok(());
+        }
         let Some(issuer) = self.reg.asker(at, &p.issuer).cloned() else {
-            declined(&what, "blocked-asker:issuer-unprovisioned");
+            let r = refused("blocked-asker:issuer-unprovisioned");
+            self.answer_provision(at, req, doc, r);
             return Ok(());
         };
-        let Some(outgoing) = name_parent(&p.document) else {
-            declined(&what, "blocked-asker:document-not-minted");
+        let Some(outgoing) = name_parent(doc) else {
+            let r = refused("blocked-asker:document-not-minted");
+            self.answer_provision(at, req, doc, r);
             return Ok(());
         };
         if let Some(why) = self.unmade.get(outgoing).cloned() {
-            declined(&what, &why);
+            let r = refused(&why);
+            self.answer_provision(at, req, doc, r);
             return Ok(());
         }
         let Some(nav) = self.reg.asker(at, outgoing).cloned() else {
-            declined(&what, "blocked-asker:navigable-unprovisioned");
+            let r = refused("blocked-asker:navigable-unprovisioned");
+            self.answer_provision(at, req, doc, r);
             return Ok(());
         };
-        if self.name_held(&what, "document", &p.document, &p.address) {
+        if self.name_held(&what, "document", doc, &p.address) {
+            if self.addresses.get(doc) != Some(&p.address) {
+                let r = Err("blocked-asker:document-readdressed".to_owned());
+                self.answer_provision(at, req, doc, r);
+            } else if self.loading.contains_key(doc) {
+                self.provision_askers
+                    .entry(doc.to_owned())
+                    .or_default()
+                    .push((at, req));
+            } else {
+                let outcome = self.provisioned_outcome(doc);
+                self.answer_provision(at, req, doc, outcome);
+            }
             return Ok(());
         }
         let opener = if p.swap {
@@ -1582,6 +1626,7 @@ impl Session {
                 Ok(a) => a,
                 Err(token) => {
                     self.refuse_create(&p.document, &what, token.to_owned());
+                    self.answer_provision(at, req, &p.document, Err(token.to_owned()));
                     return Ok(());
                 }
             };
@@ -1589,6 +1634,7 @@ impl Session {
                 Ok(o) => o,
                 Err(token) => {
                     self.refuse_create(&p.document, &what, token.to_owned());
+                    self.answer_provision(at, req, &p.document, Err(token.to_owned()));
                     return Ok(());
                 }
             }
@@ -1621,6 +1667,10 @@ impl Session {
             what,
         };
         self.loading.insert(p.document.clone(), Vec::new());
+        self.provision_askers
+            .entry(p.document.clone())
+            .or_default()
+            .push((at, req));
         let Some(token) = p.held else {
             // HTML §7.4.2.2's request for a top-level traversable, made from the issuing document under the
             // default referrer policy, its partition the destination's own site.
@@ -1644,13 +1694,12 @@ impl Session {
         // (requests.rs), so that response is the load and no decision is asked again; every arm that shares the
         // send is seated from it.
         let Some(r) = self.held.get(at, &token, &p.address) else {
-            self.loading.remove(&p.document);
             self.refuse_create(
                 &p.document,
                 &t.what,
                 "blocked-asker:held-response-unknown".to_owned(),
             );
-            return Ok(());
+            return self.seated_or_refused(&p.document);
         };
         let load = Load::Loaded {
             url: r.url.clone(),
@@ -1668,8 +1717,8 @@ impl Session {
         self.seated_or_refused(&child)
     }
 
-    /// The posts held for the document `name`, whose load ended, routed; and every instance whose operation
-    /// waited on it asked to list again.
+    /// The posts held for the document `name`, whose load ended, routed; every provision rendezvous that
+    /// named it answered; and every instance whose operation waited on it asked to list again.
     fn seated_or_refused(&mut self, name: &str) -> Result<(), EngineFailure> {
         let held = self
             .loading
@@ -1679,8 +1728,45 @@ impl Session {
             let i = self.index_of(h.from);
             self.route(i, &h.record, name, &h.marks, &h.sender, h.clock)?;
         }
+        for (at, req) in self.provision_askers.remove(name).unwrap_or_default() {
+            let outcome = self.provisioned_outcome(name);
+            self.answer_provision(at, req, name, outcome);
+        }
         self.wake_stalled();
         Ok(())
+    }
+
+    /// How the provisioning of the document `name`, whose load is not out, ended: seated, or the zone's refusal.
+    /// A name no provisioning made is refused: the engine named it, and the engine's statement is input.
+    fn provisioned_outcome(&self, name: &str) -> Result<(), String> {
+        if let Some(why) = self.unmade.get(name) {
+            return Err(why.clone());
+        }
+        if self.reg.seated(name).is_none() {
+            return Err("blocked-asker:document-unprovisioned".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Provision rendezvous `req` of instance `at` answered with `outcome`, written before its next step: the
+    /// `document` seated (core/frame/navigable_provision.h's `{"seated": <document>}`), or the zone's refusal,
+    /// which the engine forks into a waiting arm and a failure arm whose navigable keeps its document.
+    fn answer_provision(
+        &mut self,
+        at: InstanceId,
+        req: u32,
+        document: &str,
+        outcome: Result<(), String>,
+    ) {
+        let owed = match outcome {
+            Ok(()) => Owed::HostAnswer {
+                req,
+                answer: serde_json::json!({ "seated": document }).to_string(),
+            },
+            Err(reason) => Owed::HostDecline { req, reason },
+        };
+        self.owed_reqs.insert((at, req));
+        self.owe(at, owed, Clears::Req(req));
     }
 
     fn seat_child(&mut self, p: Provisioning, load: Load) -> Result<(), EngineFailure> {

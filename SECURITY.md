@@ -319,7 +319,7 @@ fetch skips the browser's own CORS, so `safeFetch` runs Fetch §4.1 "Main fetch"
   method, content-type and body beside its address: `GET` with none, or a form's POST resource (HTML §4.10.22.3
   "Form submission algorithm"'s Submit as entity body) as `POST`, its request content-type and its body in
   base64. A top-level navigation to another origin, which the destination's instance loads from the
-  `navigable.navigate` notice, and a noopener traversable's create (`navigable.create`, a form posted into it)
+  `navigable.navigate` record, and a noopener traversable's create (`navigable.create`, a form posted into it)
   state the same three fields there, and a reload of a document a POST produced re-sends that POST (the entry
   keeps the resource). The zones read them as input
   (`documentPostOf` in `bridge.js`, `documentRequestOf` in `engine/trusted.mjs`): a GET stating a content-type
@@ -662,10 +662,12 @@ its creator is `blocked-asker:child-not-minted`, and a navigation whose new name
 `blocked-asker:document-not-minted`. `<k>` names the history that created the document (solver/world.c), so every
 timeline replaying that history announces the same name and one instance serves them all; a create, swap or
 navigation under a held name at another address is two documents claiming one name,
-`blocked-asker:child-readdressed` or `blocked-asker:document-readdressed`. A provisioning notice is judged the same way by the document that issued
+`blocked-asker:child-readdressed` or `blocked-asker:document-readdressed`. A provisioning record is judged the same way by the document that issued
 it: a create by its creator, a `navigable.swap` or `navigable.navigate` by HTML §7.4.2.2's sourceDocument (whose record the
 new document's joins with that of the navigable's current document, the one its name is minted from), and a
-`document.seed` by the declaring document. An instance has no record of its own. A navigable's HTML §7.2.2.4
+`document.seed` by the declaring document. A `navigable.swap` or `navigable.navigate` is a rendezvous
+(`core/frame/navigable_provision.h`): the engine moves its navigable only when the zone answers that it seated
+the document, so a refused one leaves the navigable on its own document. An instance has no record of its own. A navigable's HTML §7.2.2.4
 opener is judged by the same bound: on a `navigable.create` or `navigable.open` (an auxiliary navigable the
 engine holds) the engine's opener may name only the creating document at the instance's origin, or nothing,
 and the zone records the opener from that; a `navigable.navigate` hands its peer only the opener the record of

@@ -7,6 +7,7 @@
 #include "check.h"
 #include "core/frame/browsing_context_group.h"
 #include "core/frame/navigable_notice.h"   /* the provisioning notices' field tables */
+#include "core/frame/navigable_provision.h"   /* the rendezvous the swap's provision record is asked by */
 #include "core/frame/window_proxy.h"
 #include "solver/engine.h"
 #include "solver/world.h"
@@ -50,9 +51,9 @@ void browsing_context_group_release(void)
     g_mode = BROWSING_CONTEXT_GROUP_ISOLATION_NONE;
 }
 
-void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, const char *url, const Origin *origin,
-                                 SandboxFlags final_sandbox_flags, const char *provenance, const char *driven,
-                                 const char *pinned, const char *issuer, const char *held)
+void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, const char *url,
+                                 const Origin *origin, SandboxFlags final_sandbox_flags, const char *provenance,
+                                 const char *driven, const char *pinned, const char *issuer, const char *held)
 {
     uint32_t swapped;
     char *op;
@@ -137,17 +138,13 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, const char 
                                       "§7.4.2.2's initiator document on every path, and the zone judges the "
                                       "navigation by that document's record");
     op = engine_notice_build("navigable.swap", fields, NAVIGABLE_PROVISION_N);
-    engine_host_notify(ctx, op);
+    /* The old browsing context is discarded once the zone seats the swapped-to Document: step 10's note,
+       "browsingContext will not be used by the new Document that we are about to create", which §7.2.2.1's
+       `closed` getter reads as "this's browsing context is null". Per flow, through the WindowProxy record's
+       capture, so a sibling arm whose response carried no such policy still holds the window open. It is not
+       §7.5.10's destroy, which hands the Window back: step 10's note says only that a user agent "might destroy"
+       it, and a superseded Document stays alive because a flow parked in it resumes there, so a read through the
+       handle answers about that document. */
+    navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_SWAP, op, swapped, url, origin, navigation_id);
     free(op);
-    /* AND THE OLD BROWSING CONTEXT IS DISCARDED — step 10's note, "browsingContext will not be used by the new
-       Document that we are about to create", which is what §7.2.2.1's `closed` getter reads as "this's browsing
-       context is null". PER FLOW, through the WindowProxy record's own COW capture: a sibling arm whose
-       response carried no such policy still holds the window open.
-       IT IS NOT §7.5.10's DESTROY, AND THE TWO ARE DIFFERENT WRITES for that reason. §7.5.10 hands the Window
-       back and nulls the realm; step 10's note says only that a user agent "might destroy" this browsing
-       context, and this engine keeps a superseded Document alive on EVERY navigation because a flow parked
-       inside it resumes there. So the Document behind this handle stays exactly where it was — which is also
-       what makes a read through the handle answer about THAT document rather than about the one the navigation
-       went on to create somewhere else. */
-    window_proxy_discard_browsing_context(ctx, proxy);
 }

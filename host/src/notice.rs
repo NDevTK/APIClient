@@ -1,10 +1,12 @@
 //! The engine's one-way notices (qjs_host_notices), read as untrusted input and handed to the session
 //! (session.rs) as what they ask: a `navigable.create` (a navigable whose document another agent cluster
-//! hosts), a `navigable.open` (an auxiliary navigable the instance holds), a `navigable.navigate` or
-//! `navigable.swap` (core/frame/navigable_notice.h's provision record: a top-level document of another agent
-//! cluster), a `windowproxy.post` (HTML §9.3.3 Posting messages across instances), a `world.gone` and the
-//! performing instance's `remoteop.*`. A load any of them needs is the zone's fetch, which asks the egress
-//! decision as every act does.
+//! hosts), a `navigable.open` (an auxiliary navigable the instance holds), a `windowproxy.post` (HTML §9.3.3
+//! Posting messages across instances), a `world.gone` and the performing instance's `remoteop.*`. A load any of
+//! them needs is the zone's fetch, which asks the egress decision as every act does.
+//!
+//! The provision record (core/frame/navigable_notice.h's, `navigable.navigate` or `navigable.swap`: a
+//! top-level document of another agent cluster) shares their grammar and is asked by rendezvous instead
+//! (core/frame/navigable_provision.h), so it is read here (`provision_record`) and answered by the session.
 
 use apiclient_zone::egress_policy::{Driven, Pinned, Reach};
 
@@ -164,7 +166,7 @@ pub struct Open {
     pub pinned: Pinned,
 }
 
-/// A `navigable.navigate` or `navigable.swap` notice: a top-level traversable's load whose document another
+/// A `navigable.navigate` or `navigable.swap` rendezvous: a top-level traversable's load whose document another
 /// agent cluster hosts (`swap` false), or which HTML §7.1.3.2 Browsing context group switches due to opener
 /// policy builds in a new browsing context group (`swap` true).
 pub struct Provision {
@@ -192,7 +194,6 @@ pub enum Effect {
     None,
     Create(Box<Create>),
     Open(Box<Open>),
-    Provision(Box<Provision>),
     /// `windowproxy.post`: the routed record (the notice up to its clock), the target document, the sending
     /// timeline's marks, the sending document named by the record's world, and the posting flow's clock.
     Post {
@@ -352,8 +353,18 @@ fn parse_open(f: &[&str], line: &str) -> Result<Open, EngineFailure> {
     })
 }
 
+/// A rendezvous op read as the provision record it is, or None for an op of another verb; an Err is a record
+/// outside the engine's grammar.
+pub fn provision_record(op: &str) -> Result<Option<Provision>, EngineFailure> {
+    let f: Vec<&str> = op.split('\t').collect();
+    if f[0] != "navigable.navigate" && f[0] != "navigable.swap" {
+        return Ok(None);
+    }
+    parse_provision(&f, op).map(Some)
+}
+
 fn parse_provision(f: &[&str], line: &str) -> Result<Provision, EngineFailure> {
-    let bad = |what: &str| EngineFailure(format!("a {} notice states {what}: {line:?}", f[0]));
+    let bad = |what: &str| EngineFailure(format!("a {} record states {what}: {line:?}", f[0]));
     if f.len() != PROVISION_PARTS {
         return Err(bad(&format!(
             "{} fields where the record has {PROVISION_PARTS}",
@@ -535,9 +546,6 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
     if verb == "navigable.open" {
         return Ok(Effect::Open(Box::new(parse_open(&f, line)?)));
     }
-    if verb == "navigable.navigate" || verb == "navigable.swap" {
-        return Ok(Effect::Provision(Box::new(parse_provision(&f, line)?)));
-    }
     apiclient_check::dfail!(&format!(
         "the engine posted a `{verb}` notice, which this host does not route; build its arm"
     ));
@@ -610,6 +618,12 @@ mod tests {
         let f: Vec<&str> = l.split('\t').collect();
         let p = parse_provision(&f, &l).unwrap_or_else(|e| panic!("{}", e.0));
         assert!(p.swap && p.held.as_deref() == Some("h3") && p.post.is_none());
+        // A rendezvous op of another verb is no provision record.
+        assert!(matches!(super::provision_record(&l), Ok(Some(_))));
+        assert!(matches!(
+            super::provision_record("document.fetch\tx"),
+            Ok(None)
+        ));
     }
 
     #[test]
