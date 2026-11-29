@@ -7054,14 +7054,16 @@ static Flow *flow_sx_least(int k, const Flow *keep, int64_t *reads, int64_t *fam
 
 #if APICLIENT_DEV
 /* Index `k`'s answer against a walk of the written list in the order's own comparison over the stubs `ok`
-   answers for, at flow_pick's sampled cadence, with every filing checked against the stub's mark and key. */
+   answers for, with every filing checked against the stub's mark and key: at every ask while the list is short,
+   and past 256 stubs once per a quarter of its length in asks, so the walk costs each ask a constant amortized. */
 static void flow_sx_oracle(int k, const Flow *keep, const Flow *least, bool (*ok)(const Flow *m)) {
-    static int64_t asks[SX_N];
+    static int64_t asks[SX_N], due[SX_N];   /* the asks so far, and the one the next long walk is due at */
     Flow *walk = NULL;
     FlowOrderKey wk = { 0 };
     long n = 0;
 
-    if (g_rest_n > 256 && (++asks[k] & 63) != 0) return;
+    if (++asks[k] < due[k] && g_rest_n > 256) return;
+    due[k] = asks[k] + g_rest_n / 4;
     if (k == SX_BYTES) g_spick_oracle_asks++; else if (k == SX_CHAIN) g_cpick_oracle_asks++;
     for (Flow *m = g_rest_head; m; m = m->rest_next) {
         FlowOrderKey key;

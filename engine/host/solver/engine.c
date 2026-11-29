@@ -18999,9 +18999,11 @@ int engine_sched_step(void) {
     gc_rt = JS_GetRuntime(g_sess_ctx);
     collecting = JS_GCOwed(gc_rt);
     /* The host's time, with no flow stepping and no frontier walk open: where RAM pressure sells, as
-       engine_reclaim_at_rest requires. */
+       engine_reclaim_at_rest requires. A requested park is the whole frontier relocating to the cold tier, so
+       pressure sells nothing ahead of it: a member it sold the park writes again, and an episode that keeps the
+       slice would keep the park from engine_sched_slice, where it is taken. */
     engine_ram_limit_read();
-    if (!collecting)
+    if (!collecting && !g_park_req)
         relieving = engine_relocate_under_pressure(gc_rt);
     quantum_begin();
     /* The slice's budget is counted from here: its work on the instance's counter, and the dispatch countdown
