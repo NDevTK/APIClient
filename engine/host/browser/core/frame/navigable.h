@@ -456,6 +456,23 @@ typedef enum {
 JSValue navigable_open(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
                        lxb_dom_node_t *source_element, WindowType *out_window_type, bool *out_at_destination,
                        const PostResource *post, const char *referrer_policy);
+/* The same rules in the order a step machine asks them, since step 8's first option (the popup blocker) asks
+   §6.4.1's transient activation, a fork, and its third consumes user activation (§6.4.2), a step machine:
+   `navigable_open_choose` answers steps 2-7's navigable (owned), or JS_UNDEFINED where step 8 requests a new
+   top-level traversable; `navigable_open_sandboxed` is step 8's second option; and `navigable_open_create` is
+   its third, after the caller found transient activation and consumed it (asserted unsandboxed).
+   `navigable_open` above runs all three for a caller with no machine, and crashes at the question it cannot
+   ask. */
+JSValue navigable_open_choose(JSContext *ctx, const char *target, const WindowFeatures *feat,
+                              lxb_dom_node_t *source_element, WindowType *out_window_type);
+bool    navigable_open_sandboxed(JSContext *ctx);
+/* Whether the user agent "has been configured to not show popups" (step 8's first option): true unless a host
+   configures otherwise before the agent runs. */
+void    navigable_set_popup_blocker(bool enabled);
+bool    navigable_popup_blocker(void);
+JSValue navigable_open_create(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
+                              WindowType *out_window_type, bool *out_at_destination, const PostResource *post,
+                              const char *referrer_policy);
 void navigable_free(JSContext *ctx);
 
 /* HOW MANY CHILD REALMS ARE LIVE — the working set child_document's OOM `CHECK` names, asked of the only

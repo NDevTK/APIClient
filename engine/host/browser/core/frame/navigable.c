@@ -30,6 +30,7 @@
 #include "core/html/html_iframe.h"   /* §7.2.2.2's document-tree child navigables — §7.1's walk descends them */
 #include "core/html/html_parse.h"    /* the ONE place a Document is parsed — that header owns the token bytes */
 #include "core/html/html_script.h"   /* "execute the script element", for the script a load's parse pauses at */
+#include "core/html/user_activation.h"   /* §7.3.1.7 step 8's transient activation and its consumption */
 #include "core/loader/document_load_decode.h"  /* §13.2.3.2: WHICH DECODER a navigated response's bytes need */
 #include "core/loader/document_load_type.h"  /* §7.4.5: a response's COMPUTED TYPE, and which document it loads as */
 #include "core/loader/document_load.h"       /* §7.4.5's load-a-document: the §7.5 subsection that arm runs */
@@ -4391,16 +4392,12 @@ void navigable_root_opener(JSContext *ctx, JSValueConst proxy, const char *opene
  * CLAUDE.md rates worse than none: it reads as authoritative and sends the reader to a clause that does not
  * say this. Only this block and the header's are corrected; a sweep of the file's other citations would be a
  * diff nobody can check. */
-JSValue navigable_open(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
-                       lxb_dom_node_t *source_element, WindowType *out_window_type, bool *out_at_destination,
-                       const PostResource *post, const char *referrer_policy)
+JSValue navigable_open_choose(JSContext *ctx, const char *target, const WindowFeatures *feat,
+                              lxb_dom_node_t *source_element, WindowType *out_window_type)
 {
     const char *name = target ? target : "";
     const bool noopener = feat && feat->noopener;
     JSValue chosen;
-    /* §7.3.1.7 step 8.3.4.1's `noopener`, which these rules set on their OWN copy of the features and never
-       on the caller's — see the clause below for why the caller's variable must keep the page's value. */
-    WindowFeatures coop_severed = { 0 };
 
     DCHECK(out_window_type != NULL,
            "§7.3.1.7's rules for choosing a navigable were applied by a caller that does not read their SECOND "
@@ -4410,9 +4407,6 @@ JSValue navigable_open(JSContext *ctx, const char *url, const char *target, cons
     /* §7.3.1.7 step 2: "Let windowType be `existing or none`." Written before anything can answer, so every
        path out of this function has stated it. */
     *out_window_type = WINDOW_TYPE_EXISTING_OR_NONE;
-    DCHECK(out_at_destination != NULL, "§7.3.1.7's rules were applied by a caller that cannot learn whether "
-                                       "the traversable they created still owes its navigate");
-    *out_at_destination = false;
 
     /* THE ASSERT AT THE CONSUMER, and the question it closes is the one this algorithm structurally cannot ask:
        §7.3.1.7 takes ANY string, so a name carrying smuggled markup is legal here — for `window.open`, which is
@@ -4447,9 +4441,47 @@ JSValue navigable_open(JSContext *ctx, const char *url, const char *target, cons
        the empty url, so neither may be performed here on the other's behalf. */
     if (window_proxy_is(chosen)) return chosen;
     JS_FreeValue(ctx, chosen);
-    /* Step 8's second option: under the sandboxed auxiliary navigation browsing context flag no traversable is
-       created and chosen stays null. The zone refuses the same creation from its own record (navigable.open). */
-    if (document_active_sandbox_flags(ctx) & SANDBOX_AUXILIARY_NAVIGATION) return JS_NULL;
+    return JS_UNDEFINED;
+}
+
+/* Whether this user agent "has been configured to not show popups" (§7.3.1.7 step 8's first option). Chrome's
+   default content setting blocks them, so the product does; a host may configure otherwise. */
+static bool g_popup_blocker = true;
+
+void navigable_set_popup_blocker(bool enabled)
+{
+    g_popup_blocker = enabled;
+}
+
+bool navigable_popup_blocker(void)
+{
+    return g_popup_blocker;
+}
+
+bool navigable_open_sandboxed(JSContext *ctx)
+{
+    return (document_active_sandbox_flags(ctx) & SANDBOX_AUXILIARY_NAVIGATION) != 0;
+}
+
+JSValue navigable_open_create(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
+                              WindowType *out_window_type, bool *out_at_destination, const PostResource *post,
+                              const char *referrer_policy)
+{
+    const char *name = target ? target : "";
+    /* §7.3.1.7 step 8.3.4.1's `noopener`, which these rules set on their OWN copy of the features and never
+       on the caller's — see the clause below for why the caller's variable must keep the page's value. */
+    WindowFeatures coop_severed = { 0 };
+
+    DCHECK(out_window_type != NULL && out_at_destination != NULL,
+           "§7.3.1.7 step 8's create was asked by a caller that cannot read its windowType or learn whether the "
+           "traversable it created still owes its navigate");
+    /* Step 8's second option is the caller's to have asked: under the sandboxed auxiliary navigation browsing
+       context flag no traversable is created and chosen stays null, and the third option's consumption of user
+       activation must not run then. The zone refuses the same creation from its own record (navigable.open). */
+    DCHECK(!navigable_open_sandboxed(ctx),
+           "§7.3.1.7 step 8's third option was reached under the sandboxed auxiliary navigation browsing context "
+           "flag, which its second option answers with null");
+    *out_at_destination = false;
     /* Step 8: nothing answered, so a new top-level traversable is created. "Let targetName be the empty
        string. If name is not an ASCII case-insensitive match for `_blank`, then set targetName to name." —
        so every name that reached step 7 and found nothing NAMES the navigable it creates, `_foo` included,
@@ -4567,6 +4599,25 @@ JSValue navigable_open(JSContext *ctx, const char *url, const char *target, cons
                             referrer_policy);
 }
 
+JSValue navigable_open(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
+                       lxb_dom_node_t *source_element, WindowType *out_window_type, bool *out_at_destination,
+                       const PostResource *post, const char *referrer_policy)
+{
+    JSValue chosen = navigable_open_choose(ctx, target, feat, source_element, out_window_type);
+
+    DCHECK(out_at_destination != NULL, "§7.3.1.7's rules were applied by a caller that cannot learn whether "
+                                       "the traversable they created still owes its navigate");
+    *out_at_destination = false;
+    if (!JS_IsUndefined(chosen)) return chosen;
+    if (navigable_open_sandboxed(ctx)) return JS_NULL;
+    DFAIL("HTML §7.3.1.7 step 8's first option, the popup blocker, asks whether currentNavigable's active window "
+          "has transient activation, and §4.10.22.3's form submission reached it with no step machine to ask in. "
+          "Ask user_activation_transient_run at a stage of the submission's machine and consume user activation "
+          "before navigable_open_create, as window.open's machine and a hyperlink's activation behaviour do");
+    return navigable_open_create(ctx, url, target, feat, out_window_type, out_at_destination, post,
+                                 referrer_policy);
+}
+
 /* URL §4.1's "matches about:blank": scheme `about`, a path of the single string `blank`, empty username and
    password, null host; query and fragment are free. Over the serialization, where that is exactly `about:blank`
    followed by the end, a `?` or a `#`. `url` parses (window open step 4 asked first). */
@@ -4596,20 +4647,28 @@ static bool url_matches_about_blank(JSContext *ctx, const char *url)
  * it reads as authoritative and sends the reader somewhere that does not say this. The steps below are
  * §7.2.2.1's; the choice they delegate is §7.3.1.7's. Only this block is corrected — the rest of this file's
  * §7.4 citations are a separate reading, and a sweep would be a diff nobody can check. */
-/* WHERE THIS MACHINE RESTS. The window open steps are seventeen and the only one that can suspend is the
-   navigate, which the LOAD JOB below owns rather than this member — so open() has one stage today, and the
-   machine exists so that step can become a park without this being rewritten. */
+/* WHERE THIS MACHINE RESTS. The navigate is the LOAD JOB's to suspend, not this member's; what rests here is
+   §7.3.1.7 step 8, whose popup blocker asks §6.4.1's transient activation (a fork) and whose create consumes
+   user activation (§6.4.2), each at a stage of its own. Every entry re-derives the arguments, which the IDL
+   layer has already converted. */
 #define OPEN_STAGES(X) \
     X(OPEN_CHOOSE = IDL_STEP_FIRST, \
       "HTML §7.2.2.1 Opening and closing windows — the window open steps (the features, §7.3.1.7's rules for " \
       "choosing a navigable and their windowType, step 16's navigate-and-link-the-opener arm for an existing " \
-      "navigable, and steps 17-19's three returns)")
+      "navigable, and steps 17-19's three returns)") \
+    X(OPEN_ACTIVATION, \
+      "HTML §7.3.1.7 Navigable target names step 8's first option — does currentNavigable's active window " \
+      "have transient activation (§6.4.1), the popup blocker being enabled") \
+    X(OPEN_CONSUME, \
+      "HTML §7.3.1.7 step 8's third option — consume user activation of currentNavigable's active window " \
+      "(§6.4.2), then create a new top-level traversable")
 enum { OPEN_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const OPEN_STEPS[] = { OPEN_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
     JSValue result;   /* the chosen navigable's proxy (owned) */
     uint8_t noopener; /* §7.2.2.1 step 18 needs it after the navigable is made */
+    uint8_t ua_phase; /* user_activation_transient_run's and _consume_run's sub-sequence */
 } OpenState;
 
 static void open_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -4641,10 +4700,9 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
 
     (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
-    DCHECK(hdr->stage == OPEN_CHOOSE,
-           "window.open resumed, and §7.2.2.1 gives it one stage here — steps 15-16's navigate is the load "
-           "job's, and it is that job that parks");
-    s->result = JS_UNDEFINED;
+    DCHECK(hdr->stage == OPEN_CHOOSE || hdr->stage == OPEN_ACTIVATION || hdr->stage == OPEN_CONSUME,
+           "window.open resumed at a stage OPEN_STAGES does not name");
+    if (hdr->stage == OPEN_CHOOSE) s->result = JS_UNDEFINED;
     /* §7.2.2.1 STEP 4's ENCODING-PARSE IS WHERE THE PAGE'S VALUE BECOMES A DESTINATION, so the question asked
        here is the one §7.2.4's `href` setter asks at its own step 2, and it is asked with the same two calls
        rather than with a second mechanism beside them. What it is NOT is a second detector: solver/solve.h
@@ -4721,7 +4779,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        argument takes the same branch. */
     url_is_null = !url_is_unknown && (url == NULL || *url == '\0');
     /* AND THE ARRIVAL ITSELF, at step 4's condition — see the block above the conversion. */
-    if (argc > 0 && !url_is_null) solve_url_sink(ctx, argv[0]);
+    if (argc > 0 && !url_is_null && hdr->stage == OPEN_CHOOSE) solve_url_sink(ctx, argv[0]);
     /* THE ONE THING THIS MEMBER MUST NOT HAND ON, asserted where it is handed on. §7.3.1.7's rules for choosing
        a navigable do not read the url at all, so an unknown destination changes nothing about WHICH navigable
        this call answers with — what it changes is that there is no address to navigate that navigable TO, and
@@ -4749,8 +4807,45 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     }
     /* §7.2.2.1: "Let referrerPolicy be the empty string. If noreferrer is true, then set noopener to true and
        set referrerPolicy to \"no-referrer\"." Both navigates of the window open steps take it. */
-    s->result = navigable_open(ctx, url, (target && *target) ? target : "_blank", &feat, NULL, &window_type,
-                               &at_destination, /*post*/ NULL, feat.noreferrer ? "no-referrer" : "");
+    /* §7.2.2.1 step 12, §7.3.1.7's rules: steps 2-7 at the first stage, and step 8's options at their own. */
+    window_type = WINDOW_TYPE_EXISTING_OR_NONE;
+    if (hdr->stage == OPEN_CHOOSE) {
+        s->result = navigable_open_choose(ctx, (target && *target) ? target : "_blank", &feat, NULL, &window_type);
+        if (JS_IsUndefined(s->result) && navigable_popup_blocker())
+            STEP_GOTO(hdr->stage, OPEN_ACTIVATION, &s->ua_phase, NULL);
+        else if (JS_IsUndefined(s->result) && navigable_open_sandboxed(ctx))
+            s->result = JS_NULL;
+        else if (JS_IsUndefined(s->result))
+            STEP_GOTO(hdr->stage, OPEN_CONSUME, &s->ua_phase, NULL);
+    }
+    if (hdr->stage == OPEN_ACTIVATION) {
+        bool activated = false;
+        int rc = user_activation_transient_run(ctx, hdr, &s->ua_phase, &activated);
+
+        if (rc) {
+            if (features) JS_FreeCString(ctx, features);
+            if (url) JS_FreeCString(ctx, url);
+            if (target) JS_FreeCString(ctx, target);
+            return rc;
+        }
+        /* Step 8's first option: no transient activation, and this user agent's popup blocker is enabled, as
+           Chrome's is by default; its second: the sandboxed auxiliary navigation browsing context flag. Both
+           leave chosen null, and neither consumes. */
+        if ((!activated && navigable_popup_blocker()) || navigable_open_sandboxed(ctx)) s->result = JS_NULL;
+        else STEP_GOTO(hdr->stage, OPEN_CONSUME, &s->ua_phase, NULL);
+    }
+    if (hdr->stage == OPEN_CONSUME) {
+        int rc = user_activation_consume_run(ctx, hdr, &s->ua_phase);
+
+        if (rc) {
+            if (features) JS_FreeCString(ctx, features);
+            if (url) JS_FreeCString(ctx, url);
+            if (target) JS_FreeCString(ctx, target);
+            return rc;
+        }
+        s->result = navigable_open_create(ctx, url, (target && *target) ? target : "_blank", &feat, &window_type,
+                                          &at_destination, /*post*/ NULL, feat.noreferrer ? "no-referrer" : "");
+    }
     if (features) JS_FreeCString(ctx, features);
     DCHECK(!JS_IsUndefined(s->result), "§7.3.1.7's rules answered no navigable and no null for a URL step 4 "
                                        "already parsed");

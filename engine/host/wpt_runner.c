@@ -2602,6 +2602,9 @@ static void wpt_agent_init(JSContext *ctx, const char *doc_name, const char *ori
        neither header itself: the list goes through §7.4.2.1 "Supporting concepts"' navigation params, created from
        the response by §7.4.5 "Populating a session history entry", as the product host's does. */
     platform_agent_init(ctx, origin, top_level_url, requests_oac, opener_policy);
+    /* wptrunner configures Chrome to show popups (tools/wptrunner/wptrunner/browsers/chrome.py sets the profile's
+       default content setting `popups` to 1), so HTML §7.3.1.7 step 8's popup blocker is off for the corpus. */
+    navigable_set_popup_blocker(false);
 }
 
 /* One document. Runs once per document including the first, so it is the one description of a document of this

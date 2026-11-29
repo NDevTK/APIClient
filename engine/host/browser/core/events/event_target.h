@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "quickjs.h"
+#include "quickjs-step.h"   /* JSStepHdr: the dispatch machine an activation behaviour asks its questions on */
 /* FOR `IDL_SITE`, WHICH THE INSTALL-SITE MACRO BELOW EXPANDS AT ITS CALLER. A macro body is expanded where it
    is USED, so the convention has to be visible to every caller of this header rather than only to this file —
    and spelling `__FILE__, __LINE__` here instead would be a second copy of a convention core/idl_args.h owns.
@@ -528,10 +529,12 @@ void event_target_erase_all(JSContext *ctx, JSValueConst target);
    finished — and its own two words of state on the dispatch machine, which is already a step machine and can
    therefore hold the suspension. A `void` hook could only ever reach a SYNCHRONOUS behaviour, which is the same
    ceiling `window.open` had while it was a plain C body.
+   `h` is the dispatch machine's own header and `ua_phase` its byte for a question over §6.4.1's activation
+   state (user_activation.h), so a behaviour can ask one, which forks, as §7.3.1.7 step 8's popup blocker does.
    ONE CLAIMANT, AND A NULL PAIR GIVES IT BACK — see event_target_set_tree above for why. */
 void event_target_set_activation(bool (*has)(JSContext *ctx, JSValueConst el),
-                                 int (*run)(JSContext *ctx, JSValueConst el, JSValueConst ev,
-                                            uint8_t *phase, uint32_t *req));
+                                 int (*run)(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev,
+                                            uint8_t *phase, uint8_t *ua_phase, uint32_t *req));
 /* The ENGINE firing its own event at `target`, ON A TASK SOURCE. One §2.9 dispatch, and the caller's standard
    is what selects this reach rather than the request one below: it is for a caller whose spec says "QUEUE a
    task … to fire an event named X" and for no other. A fire the standard states as a bare synchronous step —

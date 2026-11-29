@@ -41,6 +41,7 @@
 #include "core/frame/navigable.h"
 #include "core/frame/window_proxy.h"   /* the brand on what §7.3.1.7's rules answer with — see §4.6.5 step 11 */
 #include "core/frame/window_features.h"
+#include "core/html/user_activation.h"   /* §7.3.1.7 step 8's transient activation and its consumption */
 #include "quickjs-step.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -428,7 +429,12 @@ static bool link_has_activation(JSContext *ctx, JSValueConst el)
     return has;
 }
 
-static int link_run_activation(JSContext *ctx, JSValueConst el, JSValueConst ev, uint8_t *phase, uint32_t *req)
+/* link_run_activation's sub-stages in its `phase` byte: §7.3.1.7 steps 2-7, step 8's popup blocker, step 8's
+   create. */
+enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_CONSUME };
+
+static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
+                               uint8_t *ua_phase, uint32_t *req)
 {
     JSValue hrefv = element_attr_get_value(ctx, el, "href");
     /* §4.6.5 step 4's OPERAND, ASKED ONCE AND READ THREE TIMES BELOW. An href a flow computed out of unknown
@@ -477,7 +483,7 @@ static int link_run_activation(JSContext *ctx, JSValueConst el, JSValueConst ev,
        the exploring flow on a guess tears down the Document that flow is exploring for an address the run
        never computed, while the real §7.4.2.2 runs in the CANDIDATE flow over the attacker's real bytes,
        which is §Re-execution discharging the constraint rather than modelling it. */
-    solve_url_sink(ctx, hrefv);
+    if (*phase == LINK_CHOOSE) solve_url_sink(ctx, hrefv);   /* once, at the behaviour's first entry */
     DCHECK(href_is_unknown || JS_IsString(hrefv),
            "a hyperlink with no href was picked as an activation target — link_has_activation is what decides "
            "that, and it reads the same attribute");
@@ -529,8 +535,48 @@ static int link_run_activation(JSContext *ctx, JSValueConst el, JSValueConst ev,
        otherwise the current state of the `referrerpolicy` attribute. */
     referrer_policy = feat.noreferrer ? "no-referrer"
                                       : referrer_policy_attribute_keyword(lxb_dom_interface_element(node_of(el)));
-    r = navigable_open(ctx, href, target, &feat, node_of(el), &window_type, &at_destination, /*post*/ NULL,
-                       referrer_policy);
+    /* §7.3.1.7's rules: steps 2-7 at the first entry, and step 8's popup blocker (a question over §6.4.1's
+       transient activation, which forks) and its create (after consuming user activation, §6.4.2) each at a
+       sub-stage of their own, since one stage holds one outstanding question. */
+    r = JS_UNDEFINED;
+    window_type = WINDOW_TYPE_EXISTING_OR_NONE;
+    if (*phase == LINK_CHOOSE) {
+        r = navigable_open_choose(ctx, target, &feat, node_of(el), &window_type);
+        if (JS_IsUndefined(r)) {
+            if (navigable_popup_blocker()) *phase = LINK_ACTIVATION;
+            else if (navigable_open_sandboxed(ctx)) r = JS_NULL;
+            else *phase = LINK_CONSUME;
+        }
+    }
+    if (*phase == LINK_ACTIVATION) {
+        bool activated = false;
+        int rc = user_activation_transient_run(ctx, h, ua_phase, &activated);
+
+        if (rc) {
+            if (href) JS_FreeCString(ctx, href);
+            JS_FreeValue(ctx, hrefv);
+            free(target);
+            return rc;
+        }
+        /* Step 8's first option (no transient activation, popups blocked) and its second (the sandboxed
+           auxiliary navigation browsing context flag) both leave chosen null and consume nothing. */
+        if (!activated || navigable_open_sandboxed(ctx)) r = JS_NULL;
+        else *phase = LINK_CONSUME;
+    }
+    if (*phase == LINK_CONSUME) {
+        int rc = user_activation_consume_run(ctx, h, ua_phase);
+
+        if (rc) {
+            if (href) JS_FreeCString(ctx, href);
+            JS_FreeValue(ctx, hrefv);
+            free(target);
+            return rc;
+        }
+        r = navigable_open_create(ctx, href, target, &feat, &window_type, &at_destination, /*post*/ NULL,
+                                  referrer_policy);
+    }
+    *phase = LINK_CHOOSE;
+    DCHECK(!JS_IsUndefined(r), "§7.3.1.7's rules answered neither a navigable nor null for a hyperlink");
     /* §4.6.5 STEP 11: "Navigate targetNavigable to urlString using subject's node document, with referrerPolicy
        set to subject's hyperlink referrer policy, userInvolvement set to userInvolvement, and sourceElement set
        to subject." THE NUMBER WAS 9 HERE AND 11 EIGHT LINES ABOVE, IN ONE FUNCTION. Step 9 is "let urlString be
@@ -574,7 +620,7 @@ static int link_run_activation(JSContext *ctx, JSValueConst el, JSValueConst ev,
     if (href) JS_FreeCString(ctx, href);
     JS_FreeValue(ctx, hrefv);
     free(target);
-    (void)phase; (void)req;
+    (void)req;
     /* A URL THAT DOES NOT PARSE IS NOT AN ERROR HERE. §4.6.5 step 4 says to return if the url is failure, and a
        click is not a place a page can catch anything — unlike `window.open()`, whose caller gets the
        SyntaxError. */

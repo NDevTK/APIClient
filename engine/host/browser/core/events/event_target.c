@@ -85,8 +85,8 @@ static int g_ready;
 static const EventTargetTree *g_tree;
 /* DOM §2.9's ACTIVATION BEHAVIOUR, declared by whoever owns the element — see event_target.h. */
 static bool (*g_has_activation)(JSContext *ctx, JSValueConst el);
-static int (*g_run_activation)(JSContext *ctx, JSValueConst el, JSValueConst ev,
-                               uint8_t *phase, uint32_t *req);
+static int (*g_run_activation)(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev,
+                               uint8_t *phase, uint8_t *ua_phase, uint32_t *req);
 /* HTML §6.5 Activation behavior of elements' click() STEP 1's question, declared by whoever owns form controls
    — see event_target_set_click_terms. */
 static bool (*g_is_disabled_form_control)(JSContext *ctx, JSValueConst el);
@@ -472,8 +472,8 @@ bool event_target_implements_window_or_worker_global_scope(JSContext *ctx, JSVal
 }
 
 void event_target_set_activation(bool (*has)(JSContext *ctx, JSValueConst el),
-                                 int (*run)(JSContext *ctx, JSValueConst el, JSValueConst ev,
-                                            uint8_t *phase, uint32_t *req))
+                                 int (*run)(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev,
+                                            uint8_t *phase, uint8_t *ua_phase, uint32_t *req))
 {
     DCHECK((has != NULL) == (run != NULL),
            "half an activation behaviour was registered — a predicate with nothing to perform picks an "
@@ -3341,6 +3341,7 @@ typedef struct JSDispatchState {
        behaviour is a step like everything else that can wait on the host: `aphase` is its resume point and
        `areq` the host request it is waiting on. They live here because the machine that can park is this one. */
     uint8_t   aphase;
+    uint8_t   uaphase;   /* the behaviour's §6.4.1 question sub-sequence (user_activation.h's phase byte) */
     uint32_t  areq;
     /* THE LISTENER'S OWN `passive`, held across the call: §2.9 "inner invoke" RAISES the event's in-passive
        listener flag before the listener runs and lowers it after, so the machine has to remember which way to
@@ -4618,8 +4619,9 @@ activation:
         /* STAGE 2 IS THE RESUME POINT. The behaviour may wait on the host, and when it does the whole dispatch
            parks here — after the walk, with the event already cleaned up — and re-enters at exactly this line
            rather than replaying three legs of listeners. */
-        STEP_GOTO(s->hdr.stage, DISPATCH_ACTIVATION, &s->aphase, &s->cphase, &s->hdr.get_phase, NULL);
-        ar = g_run_activation(ctx, s->act, s->ev, &s->aphase, &s->areq);
+        STEP_GOTO(s->hdr.stage, DISPATCH_ACTIVATION, &s->aphase, &s->uaphase, &s->cphase, &s->hdr.get_phase,
+                  NULL);
+        ar = g_run_activation(ctx, &s->hdr, s->act, s->ev, &s->aphase, &s->uaphase, &s->areq);
         if (ar != JS_STEP_DONE) return ar;
     }
     /* DOM §2.9 dispatch's last step, "Return false if event's canceled flag is set; otherwise true" — which

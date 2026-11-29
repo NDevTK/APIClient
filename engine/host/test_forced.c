@@ -3247,9 +3247,17 @@ static const char *HTML_MIN =
     /* AND ONE ON EACH SIDE OF A FORK. A blocked flow that forks must RE-ISSUE its request under the sibling's
        own world — sharing the id would deliver one answer into two call sites in two contradictory worlds. */
     "fetch('/api/hostreqfork?v=' + hostRead(cfg.admin ? 'hrA' : 'hrP'));"
+    /* HTML §7.3.1.7 step 8's popup blocker leaves a load-time `open()` null, as Chrome's default does, so the
+       popups below open from a person's click (a victim act): its pointerdown notifies user activation (§6.4.2)
+       and window.open consumes it, so each popup has a button of its own. */
+    "function _popButton(id, f) { var b = document.createElement('button'); b.id = id;"
+    " document.body.appendChild(b); b.addEventListener('click', f); }"
+    "_popButton('pop1', function () {"
     /* §7.4: a child navigable. `open()` hands back a WindowProxy for a document in ANOTHER instance AT ITS OWN
        CALL SITE — the child's name is minted here, so there is nothing to ask and nothing to suspend for. */
     "var _w = open(); fetch('/api/navopen?v=' + (_w ? 'proxy' : 'null'));"
+    "});"
+    "_popButton('pop2', function () {"
     /* HTML §7.2.2.1 step 15 navigates the popup after the window open steps return, so the line after `open()`
        reads its initial about:blank, which is SAME origin: `name` is the empty string and `closed` is false.
        The cross-origin filter on the navigated document is peergate's (`offlist`). */
@@ -3265,6 +3273,7 @@ static const char *HTML_MIN =
     " if (e.data === \"late\") fetch(\"/api/blankpost?v=\" + _g.join(\".\")); };<\\/script>';"
     "_sd.onload = function () { _sd.contentWindow.postMessage('late', '*'); };"
     "document.body.appendChild(_sd); _sd.contentWindow.postMessage('early', '*'); _x.postMessage('early', '*');"
+    "});"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
