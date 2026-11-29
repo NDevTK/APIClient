@@ -605,7 +605,7 @@ static void img_queue_fire(JSContext *ctx, JSValueConst el, const char *name)
  * answer a real browser gives for a corrupt image. THE FIRST ARM IS STILL UNREACHABLE and is named at the
  * jump below rather than here — a `multipart/x-mixed-replace` resource is a body part STREAM and this seam is
  * handed one whole body.
- * WHAT THE DIMENSIONS AND THE PIXELS ARE IS TWO QUESTIONS, and only the first decides this switch.
+ * The dimensions and the pixels are two questions, and only the first decides this switch.
  *
  * IT RUNS NONE OF THE PAGE'S CODE, which is why it is a data closure and not a step machine: it writes this
  * element's own image request and ENQUEUES the task above. The page's `onerror` runs when the scheduler
@@ -660,7 +660,7 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
            "fetching, so a reply carrying it is a closure built somewhere other than the issue site");
     JS_FreeCString(ctx, u);
 
-    /* THE THREE-WAY JUMP, ASKED OF THE BYTES. core/image/image_decoder.h answers MIME Sniffing §6.1's "which
+    /* The three-way jump, asked of the bytes. core/image/image_decoder.h answers MIME Sniffing §6.1's "which
        image type is this" and then decodes css-images-3 §4.1's natural width and height out of that format's
        own header. A network error is the JSON `null`, which carries no record and whose body
        `fetch_reply_body` answers as the EMPTY byte sequence — so it matches no §6.1 pattern and leaves through

@@ -1,22 +1,16 @@
-/* The image decoder: one encoded image's bytes to its natural dimensions and its first frame's pixels, as
- * non-premultiplied RGBA8, top row first. It is Blink's ImageDecoder's role over Wuffs (engine/wuffs.mjs), the
- * library Chromium decodes GIF with, whose decoders are coroutines that suspend on a short read: a step reveals
- * one rest unit more of the bytes (solver/rest_unit.h's REST_UNIT_IMAGE_DECODE_BYTES) and resumes the decoder,
- * charged as core/timing/thread_work.h's image decode by the bytes it revealed.
- *
- * Which decoder runs is MIME Sniffing §6.1 "Matching an image type pattern" over the bytes, which is how Blink
- * picks one (the bytes decide, never the reply's type). The bytes are a server's: everything they can be is an
- * answer below, never an assert.
- *
- * Named residual. Not covered: ICO and CUR (a §6.1 row Wuffs has no decoder for), AVIF (Chromium sniffs its
- * `ftyp` box beside §6.1's table), lossy and extended WebP (image_decoder.c says why), the rows of a PNG
- * whose data ends early or breaks (Wuffs decompresses all of its image data before it filters a row), and colour
- * management (PNG's gAMA, cHRM, sRGB and iCCP, a JPEG's or WebP's ICC profile): a sample reaches the bitmap as
- * the file states it. Next diff builds: Chromium's ICO, AVIF and libwebp decoders bound beside Wuffs, a PNG
- * decode that writes each row as its data arrives, and skcms's transform from the image's profile to sRGB.
- * Absence shows as: an ICO, AVIF or lossy WebP `img` firing `error` where Chrome fires `load`, a truncated PNG
- * painting nothing where Chrome paints its top rows, and a profiled image's pixels differing from Chrome's in
- * every channel but alpha. */
+/* The image decoder: an encoded image's bytes to its natural dimensions and its first frame's pixels, as
+ * non-premultiplied RGBA8, top row first: Blink's ImageDecoder over Wuffs (engine/wuffs.mjs), whose decoders
+ * are coroutines that suspend on a short read. A step reveals one rest unit more of the bytes
+ * (REST_UNIT_IMAGE_DECODE_BYTES) and resumes, charged as thread_work.h's image decode by the bytes revealed.
+ * MIME Sniffing §6.1 "Matching an image type pattern" over the bytes picks the decoder, as Blink sniffs, and
+ * everything server bytes can be is an answer below, never an assert. */
+/* Named residual. Not covered: ICO and CUR, AVIF, lossy and extended WebP (image_decoder.c says why), the rows
+ * of a PNG whose data ends early or breaks (Wuffs decompresses all its image data before it filters a row),
+ * and colour management (gAMA, cHRM, sRGB, iCCP, ICC profiles): a sample reaches the bitmap as the file states
+ * it. Next diff builds: Chromium's ICO, AVIF and libwebp decoders beside Wuffs, a PNG decode that writes each
+ * row as its data arrives, and skcms's transform to sRGB. Absence shows as: an ICO, AVIF or lossy WebP `img`
+ * firing `error` where Chrome fires `load`, a truncated PNG painting nothing where Chrome paints its top rows,
+ * and a profiled image's pixels differing from Chrome's in every channel but alpha. */
 #ifndef ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 #define ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODER_H
 
