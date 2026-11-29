@@ -4821,7 +4821,7 @@ int engine_pinned_of_running_path(void)
 }
 
 /* See engine.h. */
-const char *engine_navigation_pinned_token(void)
+const char *engine_path_pinned_token(void)
 {
     const Flow *f = flow_running();
 

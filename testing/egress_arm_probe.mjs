@@ -89,7 +89,7 @@ const SITES = [
              doc: ['observed', 'undriven', 'unpinned', 'none'], credentialed: true, headers: null } },
   { label: '…the same, on a path that PINNED a witness (must REFUSE — the witness conjunct)',
     want: 'REFUSED',
-    grep: 'solver/engine.c engine_navigation_pinned_token — the mark rides the navigation records',
+    grep: 'solver/engine.c engine_path_pinned_token — the mark rides the navigation records',
     facts: { address: 'concrete', bodyClass: 'none', method: 'GET', destination: 'document', actor: 'page', driven: 'undriven', pinned: 'pinned',
              provenance: 'derived',
              doc: ['observed', 'undriven', 'unpinned', 'none'], credentialed: true, headers: null } },

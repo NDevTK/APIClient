@@ -996,11 +996,11 @@ int engine_provenance_of_token(const char *token);
  * composes for a record with no mark; this never spells it. */
 int engine_pinned_of_running_path(void);
 
-/* The witness mark's word for a navigation (`navigable.c`'s load job and create notice, solver/route_seed.c's
- * declaration), read off the running flow. Unlike a page request a navigation may have no flow: a document
- * install creates the markup's child navigables before any flow runs, and an act no code produced chose no
- * witness, so that arm answers `unpinned`, as engine_provenance_of_running_path answers `derived` there. */
-const char *engine_navigation_pinned_token(void);
+/* The witness mark's word for an act of the running path that may have no flow: a navigation (`navigable.c`'s
+ * load job and create notice, solver/route_seed.c's declaration) or a console line (core/console's Printer).
+ * A document install creates the markup's child navigables before any flow runs, and an act no code produced
+ * chose no witness, so that arm answers `unpinned`, as engine_provenance_of_running_path answers `derived`. */
+const char *engine_path_pinned_token(void);
 
 /* The witness mark's wire spelling, shared by every writer of the field so the two words are one vocabulary
  * for the firing decision that reads them. An unknown value is fatal (CHECK), as for engine_provenance_token. */

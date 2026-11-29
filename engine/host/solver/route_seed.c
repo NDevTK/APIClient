@@ -61,7 +61,7 @@ void route_seed_declare(JSContext *ctx, const char *previous, const char *addres
     /* …and whose act the declaration is: a drive of uncalled code declares routes the page may never reach. */
     drv = engine_driven_token(engine_driven_of_running_path());
     /* …and whether its path chose a witness before it composed the address. */
-    pin = engine_navigation_pinned_token();
+    pin = engine_path_pinned_token();
     /* …and which document declared it: the realm's, whose record the zone judges the seed by. */
     issuer = world_doc_name(document_doc(ctx));
 

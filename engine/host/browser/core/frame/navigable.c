@@ -2391,7 +2391,7 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     /* …and whether its path chose a witness, for the same reason. */
     DCHECK(pinned != NULL && (!strcmp(pinned, PENDING_PINNED_YES) || !strcmp(pinned, PENDING_PINNED_NO)),
            "a document load was enqueued with no witness mark — every caller states "
-           "engine_navigation_pinned_token, and the trusted zone's navigation default reads it");
+           "engine_path_pinned_token, and the trusted zone's navigation default reads it");
     pin = JS_NewString(ctx, pinned);
     CHECK(!JS_IsException(pin), "the document-load job's witness mark could not be allocated");
     /* §7.4.2.2's `documentResource`, AND THE ONE ADDRESS IT MAY ARRIVE WITH. §7.4.5 reads a resource in exactly
@@ -2772,7 +2772,7 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
                               the only one that states it and every other navigation states null. */
                            document_resource, post,
                            engine_provenance_token(prov), engine_driven_token(driven),
-                           engine_navigation_pinned_token(), referrer_policy);
+                           engine_path_pinned_token(), referrer_policy);
     free(addr);
     return JS_DupValue(ctx, proxy);
 }
@@ -2992,7 +2992,7 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
                                resource, post.content_type ? &post : NULL,
                                engine_provenance_of_running_path(),
                                engine_driven_token(engine_driven_of_running_path()),
-                               engine_navigation_pinned_token(), entry_policy);
+                               engine_path_pinned_token(), entry_policy);
         free(entry_policy);
         if (resource) JS_FreeCString(ctx, resource);
         if (post.content_type) JS_FreeCString(ctx, post.content_type);
@@ -3018,7 +3018,7 @@ void navigable_open_again_load(JSContext *ctx, const char *addr)
            "a fresh open of the page was enqueued for a realm with no local navigable, or for no fetchable address");
     navigable_load_enqueue(ctx, proxy, addr, origin_agent(), serialized_policy_container_of(document_policy(ctx)),
                            NULL, NULL, /*post*/ NULL, engine_provenance_of_running_path(),
-                           engine_driven_token(engine_driven_of_running_path()), engine_navigation_pinned_token(),
+                           engine_driven_token(engine_driven_of_running_path()), engine_path_pinned_token(),
                            REFERRER_ATTACKER_POLICY);
 }
 
@@ -3526,7 +3526,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
     const int drives = engine_driven_of_running_path();
     const char *provenance = engine_provenance_token(prov);
     const char *driven = engine_driven_token(drives);
-    const char *pinned = engine_navigation_pinned_token();
+    const char *pinned = engine_path_pinned_token();
     char *addr = NULL;
     const Origin *origin = NULL;
     /* §7.4.2.2's scheme dispatch, as child_address answered it — see the assertion below for why a create is

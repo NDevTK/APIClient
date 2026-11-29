@@ -14,6 +14,7 @@
 #include "core/realm.h"
 #include "core/timing/hr_time.h"
 #include "solver/concolic.h"
+#include "solver/engine.h"   /* the running path's provenance and witness mark, which the line states */
 
 /* THE THREE MAPS AND THE THREE INTRINSICS, ON ONE PER-REALM RECORD.
  *
@@ -196,6 +197,12 @@ static void console_printer(JSContext *ctx, const char *level, JSValueConst list
     json_buf_raw(&b, ","); json_buf_key(&b, "group");
     snprintf(depth, sizeof depth, "%d", console_group_depth(ctx));
     json_buf_raw(&b, depth);
+    /* The world that wrote the line, in the two words a request carries (engine.h): a line on a path no fork
+       forced and no witness pinned is the observed world's, the one a browser loading the page would print. */
+    json_buf_raw(&b, ","); json_buf_key(&b, "provenance");
+    json_buf_str(&b, engine_provenance_of_running_path());
+    json_buf_raw(&b, ","); json_buf_key(&b, "pinned");
+    json_buf_str(&b, engine_path_pinned_token());
     json_buf_raw(&b, ","); json_buf_key(&b, "args"); json_buf_raw(&b, "[");
     for (i = 0; i < n; i++) {
         JSValue e = JS_GetPropertyUint32(ctx, list, (uint32_t)i);
