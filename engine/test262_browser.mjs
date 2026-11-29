@@ -1,22 +1,15 @@
 /* test262 in the browser realm: each file runs as a classic script of one document on the native engine.
- *
  *   node engine/test262_browser.mjs <qjs-native binary> <corpus subdir> [--jobs N] [--log out.jsonl]
  *                                   [--test262 <checkout>]
- *   e.g. node engine/test262_browser.mjs engine/host/out/qjs-native-none intl402
- *
- * engine/test262.mjs links run-test262 from engine/qjs alone, so a surface a browser component installs (Intl is
- * one, engine/host/browser/core/intl) is absent there and its corpus cannot be scored by that gate. This runner
- * scores it where the product runs it: a document seated through the `--abi` record (engine/one_document.mjs
- * composes the same record), on the one scheduler, so every run is forced multi-path execution.
- *
- * test262 INTERPRETING.md decides each file's executions: a file flagged none of onlyStrict, noStrict, module and
- * raw runs twice, sloppy and strict; `includes` are prepended after assert.js and sta.js; an async file reports
- * through $DONE, which this host prints with console.log. A run passes when the end marker was logged and the
- * first @RESULT census after it stands no page error; the run is stopped there, because what the frontier does
- * next is orphan driving (functions the test never called, driven with unknown arguments), which is API
- * learning and no part of the file's oracle. An async file is read at its $DONE line instead. test262.conf's
- * [features] skips apply, so a skipped file is counted under the feature that skipped it. A page error a forced
- * arm raised (pageErrorsExplored) is reported beside the verdict, never as it. */
+ * engine/test262.mjs links run-test262 from engine/qjs alone, so a surface a browser component installs (Intl,
+ * engine/host/browser/core/intl) is absent there. This runner scores it where the product runs it: a document
+ * seated through the `--abi` record, on the one scheduler, under forced multi-path execution.
+ * Executions follow test262 INTERPRETING.md: an unflagged file runs sloppy and strict, `includes` follow
+ * assert.js and sta.js, and an async file's $DONE prints with console.log. A run passes when the end marker was
+ * logged and the first @RESULT census after it stands no page error; the run is stopped there, because the
+ * frontier's next work is orphan driving of functions the file never called, which is API learning and no part
+ * of the file's oracle. test262.conf's [features] skips apply. A page error a forced arm raised
+ * (pageErrorsExplored) is reported beside the verdict, never as it. */
 
 import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, statSync, writeFileSync, appendFileSync } from "node:fs";
