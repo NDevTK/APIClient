@@ -8,6 +8,11 @@
 //! egress decision admits into another agent cluster. Next diff builds: notice.rs's provisioning answer
 //! obtaining the cluster's instance here and seating the document in it. Its absence shows as notice.rs's dfail!
 //! site in a run's record for an admitted `navigable.navigate`.
+//!
+//! Named residual. Not covered: a site-keyed cluster (a `?0` opt-out, a non-secure context) holding documents of
+//! two origins, since an engine instance holds one origin's (navigable.c's child_in_this_agent). Next diff
+//! builds the engine's agent keyed by the cluster key the zone states. Its absence shows as two same-site
+//! documents of such a cluster unable to reach each other after both set `document.domain`.
 
 use std::collections::BTreeMap;
 
@@ -18,8 +23,11 @@ use fetch_metadata::Origin;
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_url};
 
 /// HTML §7.5.1 Shared document creation infrastructure's requestsOAC for a response whose header list is
-/// `headers` and whose reserved environment is a secure context when `secure`: true when getting a structured
-/// field value (Fetch §2.2.2 Headers) of `Origin-Agent-Cluster` as an item gives the boolean true.
+/// `headers` and whose reserved environment is a secure context when `secure`, as Chromium answers it: the
+/// standard's is true only where getting a structured field value (Fetch §2.2.2 Headers) of
+/// `Origin-Agent-Cluster` as an item gives the boolean true, and Chrome 155.0.8059.84 keys a secure context's
+/// cluster by origin unless that value is the boolean false (`window.originAgentCluster`: true with no header,
+/// `?1`, `1` and `?0, ?0`; false with `?0`, and false in a non-secure context with no header or `?1`).
 pub fn requests_oac(headers: &[(Vec<u8>, Vec<u8>)], secure: bool) -> bool {
     // Fetch §2.2.2's get: the values of every header of that name, combined with ", ".
     let values: Vec<&[u8]> = headers
@@ -27,14 +35,14 @@ pub fn requests_oac(headers: &[(Vec<u8>, Vec<u8>)], secure: bool) -> bool {
         .filter(|(n, _)| n.eq_ignore_ascii_case(b"origin-agent-cluster"))
         .map(|(_, v)| v.as_slice())
         .collect();
-    if values.is_empty() || !secure {
+    if !secure {
         return false;
     }
     let combined = values.join(&b", "[..]);
-    matches!(
+    !matches!(
         sfv::Parser::new(&combined).parse::<sfv::Item>(),
         Ok(sfv::Item {
-            bare_item: sfv::BareItem::Boolean(true),
+            bare_item: sfv::BareItem::Boolean(false),
             ..
         })
     )
@@ -226,12 +234,14 @@ mod tests {
     #[test]
     fn origin_agent_cluster() {
         let h = |v: &str| vec![(b"Origin-Agent-Cluster".to_vec(), v.as_bytes().to_vec())];
+        // Chrome 155's answers (requests_oac's header).
         assert!(requests_oac(&h("?1"), true));
         assert!(!requests_oac(&h("?1"), false));
         assert!(!requests_oac(&h("?0"), true));
-        assert!(!requests_oac(&h("1"), true));
-        assert!(requests_oac(&h("?1;a=b"), true));
-        assert!(!requests_oac(&h("?1;a=b, ?1"), true));
-        assert!(!requests_oac(&[], true));
+        assert!(!requests_oac(&h("?0;a=b"), true));
+        assert!(requests_oac(&h("1"), true));
+        assert!(requests_oac(&h("?0, ?0"), true));
+        assert!(requests_oac(&[], true));
+        assert!(!requests_oac(&[], false));
     }
 }
