@@ -413,6 +413,12 @@ METRIC(paged_sales, "pagedSales", LIFETIME, "ask", PROCESS, "solver/engine.c", I
 METRIC(paged_reserve, "pagedReserve", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
 METRIC(paged_withdrawn, "pagedWithdrawn", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
 METRIC(paged_raised, "pagedRaised", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
+/* …and the asks a park's member write made with no stub's bytes and no loose segment left to move, its floor. */
+METRIC(paged_park_spent, "pagedParkSpent", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
+/* …and the moves a park's funding made to form its block before the write, no exit of `pagedAsks`: written stubs'
+   bytes and frozen segments (the second also in `chainSpilled`). */
+METRIC(park_moved_stubs, "parkMovedStubs", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
+METRIC(park_moved_segs, "parkMovedSegs", LIFETIME, "segment", PROCESS, "solver/engine.c", INT)
 /* …and the sales RAM pressure made at rest before any refusal (solver/engine.h's engine_set_ram_share), with the
    limit, where it came from, and the share that decided them, the limit as pressure last read it (a memory cgroup's
    headroom moves with the other processes it charges). `ramLimitSource` is a one-arm histogram naming the source (a census row is a count or counts), and its "none" arm is a process with no known

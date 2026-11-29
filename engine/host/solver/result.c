@@ -1846,6 +1846,12 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(paged_reserve, e.paged_reserve);
     METRIC_SET(paged_withdrawn, e.paged_withdrawn);
     METRIC_SET(paged_raised, e.paged_raised);
+    METRIC_SET(paged_park_spent, e.paged_park_spent);
+    DCHECKF(e.park_moved_segs <= e.chain_spilled,
+            "a park's funding moved %ld frozen segments and cow.c counts %ld moved in all — each is one of those",
+            e.park_moved_segs, e.chain_spilled);
+    METRIC_SET(park_moved_stubs, e.park_moved_stubs);
+    METRIC_SET(park_moved_segs, e.park_moved_segs);
     METRIC_SET(pressure_sold, e.pressure_sold);
     METRIC_SET(pressure_collects, e.pressure_collects);
     METRIC_SET(pressure_slices, e.pressure_slices);

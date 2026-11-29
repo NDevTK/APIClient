@@ -501,8 +501,9 @@ void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst pars
 void engine_request_park(void);
 /* One member's write in a park (cold.c), funded at the RAM floor as a sale is: `begin` gives the sale's block back
    for the write, formed first where the floor will not hold it by moving written stubs' bytes and loose frozen
-   segments to the disk tier, and answers whether one was held; `end`, handed that answer, takes the block again
-   out of what is left, sized by the write's span. `census` answers the writes each arm funded, lifetime. */
+   segments to the disk tier, arms the refusal edge for those moves alone, and answers whether a block was held;
+   `end`, handed that answer, disarms the edge and takes the block again out of what is left, sized by the write's
+   span. Between steps, one write at a time (asserted). `census` answers the writes each arm funded, lifetime. */
 int  engine_park_fund_begin(void);
 void engine_park_fund_end(int funded);
 void engine_park_fund_census(long *funded, long *unfunded);
@@ -1487,8 +1488,9 @@ typedef struct {
     long host_terminated;    /* rendezvous a register let go of unanswered: an abort, a terminate, a departure */
     long paged_reqs;         /* synchronous requests a sale took with it */
     /* Whether the allocator's refusal edge reached the pager at all, which a zero `sold` cannot say:
-       `paged_over + paged_unarmed + paged_floor + paged_shed + paged_sales + sold_spilled + chain_spilled +
-       snaps_shed + paged_reserve + paged_withdrawn + paged_raised == paged_asks` and
+       `paged_over + paged_unarmed + paged_floor + paged_shed + paged_sales + sold_spilled + (chain_spilled -
+       park_moved_segs) + snaps_shed + paged_reserve + paged_withdrawn + paged_raised + paged_park_spent ==
+       paged_asks` and
        `paged_sales == sold`,
        asserted at engine_frontier_census. */
     long paged_asks;         /* times the allocator's refusal edge reached this engine (engine_reclaim_tail) */
@@ -1500,6 +1502,10 @@ typedef struct {
     long paged_reserve;      /* …answered by giving the sale's block to the asker, with nothing left to sell */
     long paged_withdrawn;    /* …answered by a sale withdrawn when the allocator refused it inside its block */
     long paged_raised;       /* …answered by an address-space ceiling a fresh read of the limit raised */
+    long paged_park_spent;   /* …refused inside a park's member write with no move left (engine_park_move) */
+    /* The moves a park's funding made to form its block (engine_park_fund_begin), no exit of the asks: written
+       stubs' bytes and frozen segments moved to the disk tier. */
+    long park_moved_stubs, park_moved_segs;
     long sale_unfunded;       /* sales that found no reserve held and ran without their census */
     /* Each sale's one outcome (engine.c), summing to `sold`: written for an in-session restore, or waiting for
        the session's park because it ran unfunded, met a part with no writer, or holds a named reason. */

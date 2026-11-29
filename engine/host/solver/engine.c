@@ -1558,7 +1558,7 @@ static long g_flows_sold_flows, g_flows_sold_cands;
    later without a counter fires there; a sale exit sells one member, so `sales == sold`. Instance totals like
    `g_flows_sold`, never per session: the question is whether the edge has ever fired. */
 static long g_reclaim_asks, g_reclaim_over, g_reclaim_unarmed, g_reclaim_floor, g_reclaim_shed, g_reclaim_sales,
-    g_reclaim_withdrawn, g_reclaim_raised;
+    g_reclaim_withdrawn, g_reclaim_raised, g_reclaim_park_spent;
 /* RAM pressure's policy (engine.h's engine_set_ram_share): the share in permille, the limit it is a share of (0:
    none known, so pressure sells nothing), and the sales it made, a subset of `g_flows_sold`. */
 static unsigned g_ram_share = ENGINE_RAM_SHARE_DEFAULT;
@@ -15855,27 +15855,44 @@ static int engine_chain_spill(const Flow *keep);
    read them back from it. */
 static long g_sold_spilled, g_restored_spilled;
 
+/* The moves that change no record a park writes: a written stub's record is its recipe and a segment's is its
+   entries wherever they lie, so a stub's bytes, then a frozen segment only written stubs stand on, go to the disk
+   tier. One move: 1 for a stub's bytes, 2 for a segment, 0 with neither left. */
+static int engine_park_move(void) {
+    Flow *here = flow_sold_least_resident(NULL);
+
+    if (here && engine_sale_spill(here)) return 1;
+    return engine_chain_spill(NULL) ? 2 : 0;
+}
+
 /* See engine.h. A park's member write runs where no sale can run, so the sale's block funds it as it funds a sale,
-   and the write's span sizes the next block. A block the floor will not hold is formed by the moves that change no
-   record a park writes: a written stub's record is its recipe and a segment's is its entries wherever they lie,
-   so a stub's bytes, then a frozen segment only written stubs stand on, go to the disk tier, one move at a time. */
-static long g_park_funded, g_park_unfunded;
+   and the write's span sizes the next block. A block the floor will not hold is formed by engine_park_move, one
+   move at a time, and the refusal edge is armed across the write for the same moves alone (`g_reclaim_park`), so an
+   allocation past the block is answered as the block was formed. The block's moves are no exit of the edge's asks,
+   so they are counted apart (`parkMovedStubs`, `parkMovedSegs`). */
+static long g_park_funded, g_park_unfunded, g_park_moved_stubs, g_park_moved_segs;
+static int g_reclaim_park;
 int engine_park_fund_begin(void) {
-    int funded = engine_sale_reserve_give();
+    int funded = engine_sale_reserve_give(), moved = 0;
 
-    while (!funded) {
-        Flow *here = flow_sold_least_resident(NULL);
-
-        if (here && engine_sale_spill(here)) g_sold_spilled++;
-        else if (!engine_chain_spill(NULL)) break;
+    DCHECK(!g_reclaim_park && !g_reclaim_allowed && g_in_step == 0 && flow_running() == NULL,
+           "a park's member write opened inside another, inside a flow step, with the edge armed, or with a flow "
+           "switched in — the park writes between steps with every member a snapshot");
+    while (!funded && (moved = engine_park_move()) != 0) {
+        if (moved == 1) g_park_moved_stubs++; else g_park_moved_segs++;
         funded = engine_sale_reserve_give();
     }
     if (funded) g_park_funded++; else g_park_unfunded++;
+    g_reclaim_park = 1;
+    engine_reclaim_set(1);
     return funded;
 }
 
 void engine_park_fund_end(int funded) {
     DCHECKF(funded == 0 || funded == 1, "a park's member write ended with the funding answer %d", funded);
+    DCHECK(g_reclaim_park && g_reclaim_allowed, "a park's member write ended with none open");
+    engine_reclaim_set(0);
+    g_reclaim_park = 0;
     engine_sale_reserve_size(funded);
     engine_sale_reserve_settle();
 }
@@ -16985,6 +17002,15 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     DCHECK(!(g_reclaim_keep && flow_running()),
            "a reclaim found both a flow being switched in and a running flow — a switch-in follows the switch-out, so "
            "one of them is the flow this allocation is for and the other is stale");
+    /* Inside a park's member write the frontier is being walked, so only a move that changes no record it writes
+       answers (engine_park_move); with none left the write is at the floor. */
+    if (g_reclaim_park) {
+        switch (engine_park_move()) {
+        case 1: g_sold_spilled++; return 1;
+        case 2: return 1;
+        default: g_reclaim_park_spent++; return 0;
+        }
+    }
     /* A held snapshot goes before any member's work: it is re-derivable, so shedding it writes nothing. */
     {
         Flow *s = source_cut_next_shed(1, g_reclaim_keep ? g_reclaim_keep : flow_running());
@@ -19226,6 +19252,9 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->paged_reserve      = g_reclaim_reserve;
     out->paged_withdrawn    = g_reclaim_withdrawn;
     out->paged_raised       = g_reclaim_raised;
+    out->paged_park_spent   = g_reclaim_park_spent;
+    out->park_moved_stubs   = g_park_moved_stubs;
+    out->park_moved_segs    = g_park_moved_segs;
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;
     cow_chain_out_stats(&out->chain_out_segs, &out->chain_out_bytes, &out->chain_spilled, &out->chain_filled);
@@ -19373,23 +19402,25 @@ void engine_frontier_census(EngineFrontierCensus *out)
             "%ld at engine_queue_fetched_script) — a door queued a program through a second compile door",
             out->net_prog_fetch_queued, out->net_prog_xhr_queued, out->net_prog_queued);
     /* And the refusal edge's own partition, which makes a zero `sold` readable: every engine_reclaim_tail call
-       leaves by one of eleven exits (a request past the whole limit, declined because the safepoint is unarmed,
+       leaves by one of twelve exits (a request past the whole limit, declined because the safepoint is unarmed,
        answered at the floor, a held snapshot shed, a sale, a written stub's bytes or a chain segment moved to the
-       disk tier, a written stub's snapshot shed, the sale's block given, a sale withdrawn, a ceiling raised), so
-       the arms are the whole of the asks, and this catches a twelfth exit
-       added without a counter. `asks` alone
-       separates "the allocator never refused" from "the pager was consulted and could do nothing". A sale exit
-       sells one flow, and a held snapshot's shed at the edge is one of the sheds `cuts_shed` counts. */
+       disk tier, a written stub's snapshot shed, the sale's block given, a sale withdrawn, a ceiling raised, a park's
+       write with no move left), so the arms are the whole of the asks, and this catches a thirteenth exit added
+       without a counter. cow.c counts every chain segment moved, the moves forming a park's block among them.
+       `asks` alone separates "the allocator never refused" from "the pager was consulted and could do nothing". A
+       sale exit sells one flow, and a held snapshot's shed at the edge is one of the sheds `cuts_shed` counts. */
     DCHECKF(out->paged_over + out->paged_unarmed + out->paged_floor + out->paged_shed + out->paged_sales +
-                out->sold_spilled + out->chain_spilled + out->snaps_shed + out->paged_reserve +
-                out->paged_withdrawn + out->paged_raised == out->paged_asks,
+                out->sold_spilled + (out->chain_spilled - out->park_moved_segs) + out->snaps_shed +
+                out->paged_reserve + out->paged_withdrawn + out->paged_raised + out->paged_park_spent ==
+                out->paged_asks,
             "the census's reclaim rows do not partition the allocator's asks (%ld past the limit + %ld unarmed + %ld "
-            "at the floor + %ld shed + %ld sales + %ld written stubs spilled + %ld chain segments spilled + %ld "
-            "written stubs' snapshots shed + %ld blocks given + %ld sales withdrawn + %ld ceilings "
-            "raised against %ld) — engine_reclaim_tail has eleven exits that each count themselves",
+            "at the floor + %ld shed + %ld sales + %ld written stubs spilled + %ld chain segments spilled less %ld "
+            "a park's block moved + %ld written stubs' snapshots shed + %ld blocks given + %ld sales withdrawn + "
+            "%ld ceilings raised + %ld park writes with no move left against %ld) — engine_reclaim_tail has twelve "
+            "exits that each count themselves",
             out->paged_over, out->paged_unarmed, out->paged_floor, out->paged_shed, out->paged_sales,
-            out->sold_spilled, out->chain_spilled, out->snaps_shed, out->paged_reserve, out->paged_withdrawn,
-            out->paged_raised, out->paged_asks);
+            out->sold_spilled, out->chain_spilled, out->park_moved_segs, out->snaps_shed, out->paged_reserve,
+            out->paged_withdrawn, out->paged_raised, out->paged_park_spent, out->paged_asks);
     DCHECKF(out->paged_sales == out->sold,
             "the census counts %ld sale exits against %ld flows sold — engine_sale_release runs once per sale exit",
             out->paged_sales, out->sold);

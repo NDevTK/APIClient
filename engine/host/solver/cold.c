@@ -392,10 +392,9 @@ static uint64_t park_fnv(uint64_t h, const char *s, size_t n) {
 /* The open block, made once per session. Plain malloc, never the reclaim edge: the session's park writes with its
    walk of the registry open.
    Named residual. Not covered: a member write at the RAM floor once no written stub's bytes and no loose frozen
-   segment are left to move (engine_park_fund_begin, `_parkUnfunded`), and an allocation past the block a write was
-   funded by. Next diff builds: the refusal edge armed through the park's writes for the same moves, so a refused
-   allocation is answered as the block was formed. Absence shows as: an OOM CHECK inside cold_park with
-   `_parkUnfunded` above zero. */
+   segment are left to move (engine_park_fund_begin, `_parkUnfunded`, `pagedParkSpent`). Next diff builds: the release,
+   inside the park, of a member whose record it has written, which no later write reads. Absence shows as:
+   an OOM CHECK inside cold_park with `pagedParkSpent` above zero. */
 static char *park_block_new(void)
 {
     char *b = malloc(PARK_BLOCK_BYTES + 1);
