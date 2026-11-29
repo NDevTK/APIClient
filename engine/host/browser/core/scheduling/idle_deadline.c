@@ -1,10 +1,13 @@
 /* IdleDeadline — Cooperative Scheduling of Background Tasks §4.3 The IdleDeadline interface.
    See idle_deadline.h for why this is its own component and what §4.3's two associated concepts are. */
 #include <stdbool.h>
+#include <stdio.h>
 
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
+#include "core/dom/document.h"
+#include "core/frame/window_proxy.h"
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
 #include "core/realm.h"
@@ -142,36 +145,45 @@ static JSValue js_idle_deadline_did_timeout(JSContext *ctx, JSValueConst this_va
     return t;
 }
 
-JSValue idle_deadline_new_for_idle_period(JSContext *ctx)
+JSValue idle_deadline_for_period(JSContext *ctx, uint32_t period)
 {
-    JSValue obj, rec, deadline, ex;
+    char src[96], shape[sizeof src + 2];
+    JSValue ex, deadline;
+
+    DCHECK(g_ready, "an idle period's deadline was minted before §4.3's interface was declared");
+    DCHECK(period > 0, "an idle period's deadline was minted for no period — the Window counts from 1");
+    /* THE DEADLINE IS UNKNOWN. The standard leaves the number to the user agent (§5.1 takes it as
+       `getDeadline`) and this one has no honest answer — see js_idle_deadline_time_remaining. What it CAN state
+       is the moment the period began, a real reading of its own clock, so that is the EXAMPLE: §4.3 steps 3
+       and 4 over it give a remaining time of zero when the period's first callback starts, the standard's own
+       initial state ("The deadline is initially set to return zero") reached by computing.
+       ZERO IS THE RIGHT EXAMPLE: it marks the arm a page takes when its budget is spent as primary, so the
+       flow the example follows terminates, while the forced sibling explores the work body.
+       ONE PER PERIOD, named by the Window's document and the period: every callback of a period reads one
+       getDeadline, and two periods are two moments. */
+    snprintf(src, sizeof src, "IdleDeadline.deadline, document %u, idle period %u",
+             (unsigned)window_proxy_doc(document_window_proxy(ctx)), (unsigned)period);
+    snprintf(shape, sizeof shape, "{%s}", src);   /* a source's shape is its provenance in braces */
+    ex = hr_time_current(ctx);
+    CHECK(!JS_IsException(ex), "§4.3's deadline example could not be read from the clock");
+    /* The world's: a fact about the host's idle period. A deadline is a DOMHighResTimeStamp, a Number. */
+    deadline = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER, ex);
+    CHECK(!JS_IsException(deadline), "minting §4.3's deadline failed");
+    return deadline;
+}
+
+JSValue idle_deadline_new_for_idle_period(JSContext *ctx, JSValueConst deadline)
+{
+    JSValue obj, rec;
 
     DCHECK(g_ready, "an IdleDeadline was built before §4.3's interface was declared");
+    DCHECK(concolic_is(deadline) || JS_IsNumber(deadline),
+           "an IdleDeadline was built over a deadline that is neither unknown nor a DOMHighResTimeStamp");
     obj = JS_NewObjectClass(ctx, g_class);
     if (JS_IsException(obj)) return obj;
     rec = idl_slots_new(ctx);
     CHECK(!JS_IsException(rec), "§4.3's associated-concept record could not be allocated");
-
-    /* §4.3's `get deadline time`, FOR AN IDLE PERIOD, AS THE ONE UNKNOWN IN THIS FILE. The standard leaves the
-       number to the user agent (§5.1 takes it as `getDeadline`) and this one has no honest answer — see
-       js_idle_deadline_time_remaining for the whole argument. What it CAN state is the moment the period
-       began, which is a real reading of its own clock, so that is the EXAMPLE: §4.3 steps 3 and 4 over it give
-       a remaining time of zero at the instant the callback starts, which is the standard's own initial state
-       ("The deadline is initially set to return zero") reached by computing rather than by choosing.
-       ZERO IS THE RIGHT EXAMPLE AND NOT A PESSIMISM. It marks the arm a page takes when its budget is spent —
-       reschedule, or fall through — as PRIMARY, so the flow the example follows is the one that terminates,
-       while the forced sibling explores the work body. An example naming a large budget would put the
-       SPINNING arm on the primary path, which is the one shape of this member that cannot make progress. */
-    ex = hr_time_current(ctx);
-    CHECK(!JS_IsException(ex), "§4.3's deadline example could not be read from the clock");
-    /* THE WORLD'S, because the deadline is a fact about the HOST'S IDLE PERIOD read off the clock above and
-       no parse of the bytes this engine was served states it — which is exactly the population
-       §What-the-tool-produces' bar exists for. */
-    /* A deadline is a DOMHighResTimeStamp, a Number. */
-    deadline = concolic_new(ctx, "{IdleDeadline.deadline}", "IdleDeadline.deadline",
-                            CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER, ex);
-    CHECK(!JS_IsException(deadline), "minting §4.3's deadline failed");
-    JS_SetProperty(ctx, rec, g_atom_deadline, deadline);
+    JS_SetProperty(ctx, rec, g_atom_deadline, JS_DupValue(ctx, deadline));
     JS_SetProperty(ctx, rec, g_atom_timeout, JS_FALSE);   /* §4.3: "initially false" */
     JS_DefinePropertyValue(ctx, obj, g_atom_state, rec, 0);
     return obj;

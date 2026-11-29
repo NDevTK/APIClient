@@ -38,8 +38,11 @@ void idle_deadline_install(JSContext *ctx, JSValueConst global);
 
 void idle_deadline_free(JSRuntime *rt);
 
-/* §5.2 step 3.2's "a new IdleDeadline whose get deadline time algorithm is getDeadline", for the idle period
-   this engine runs. OWNED, or JS_EXCEPTION. */
-JSValue idle_deadline_new_for_idle_period(JSContext *ctx);
+/* §5.1's getDeadline for the idle period this Window starts as its `period`th on the running path (from 1): the
+   one unknown every IdleDeadline of that period answers, named by the Window's document and the period. OWNED. */
+JSValue idle_deadline_for_period(JSContext *ctx, uint32_t period);
+/* §5.2 step 3.2's "a new IdleDeadline whose get deadline time algorithm is getDeadline", for the open idle
+   period, whose deadline idle_deadline_for_period minted (`deadline`, borrowed). OWNED, or JS_EXCEPTION. */
+JSValue idle_deadline_new_for_idle_period(JSContext *ctx, JSValueConst deadline);
 
 #endif

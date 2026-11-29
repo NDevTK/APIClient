@@ -24,6 +24,8 @@ static JSClassID g_slot = JS_INVALID_CLASS_ID;
 static JSAtom g_atom_pending = JS_ATOM_NULL;    /* §4's "list of idle request callbacks" */
 static JSAtom g_atom_runnable = JS_ATOM_NULL;   /* §4's "list of runnable idle callbacks" */
 static JSAtom g_atom_next = JS_ATOM_NULL;       /* §4's "idle callback identifier" */
+static JSAtom g_atom_deadline = JS_ATOM_NULL;   /* §5.1's getDeadline for the period now open */
+static JSAtom g_atom_periods = JS_ATOM_NULL;    /* how many periods this Window has started on the path */
 static int    g_id_request = -1, g_id_cancel = -1;
 static int    g_ready;
 
@@ -292,6 +294,18 @@ static int idle_start_period(JSContext *ctx)
     for (i = 0; i < n; i++)                                       /* step 4, preserving order */
         ic_push(ctx, run, JS_GetPropertyUint32(ctx, pending, i));
     JS_SetPropertyStr(ctx, pending, "length", JS_NewUint32(ctx, 0));   /* step 5 */
+    {
+        /* Step 6's getDeadline, minted once for the period: every callback §5.2 runs in it reads this one. */
+        JSValue st = ic_store(ctx), nv = JS_GetProperty(ctx, st, g_atom_periods);
+        uint32_t period = 0;
+
+        JS_ToUint32(ctx, &period, nv);
+        JS_FreeValue(ctx, nv);
+        period++;
+        JS_SetProperty(ctx, st, g_atom_periods, JS_NewUint32(ctx, period));
+        JS_SetProperty(ctx, st, g_atom_deadline, idle_deadline_for_period(ctx, period));
+        JS_FreeValue(ctx, st);
+    }
     /* THE RUNG ANSWERS 1, SO IT MUST HAVE CONSUMED SOMETHING. A source that reports progress it did not make
        is a live-lock the scheduler cannot tell from progress — core/dom/document.c's lifecycle step says so in
        those words — and this rung is asked whenever the running flow has nothing else to do, so a repeat costs
@@ -364,7 +378,16 @@ static int idle_invoke_one(JSContext *ctx)
     JS_FreeValue(ctx, entry);
     JS_FreeValue(ctx, run);
 
-    deadline = idle_deadline_new_for_idle_period(ctx);            /* step 3.2 */
+    {
+        JSValue st = ic_store(ctx), get_deadline = JS_GetProperty(ctx, st, g_atom_deadline);
+
+        DCHECK(!JS_IsUndefined(get_deadline),
+               "§5.2 ran a callback with no idle period's getDeadline — the run list is filled only by §5.1, "
+               "which mints it");
+        deadline = idle_deadline_new_for_idle_period(ctx, get_deadline);   /* step 3.2 */
+        JS_FreeValue(ctx, get_deadline);
+        JS_FreeValue(ctx, st);
+    }
     CHECK(!JS_IsException(deadline),
           "idle callbacks: §5.2 step 3.2's IdleDeadline could not be allocated — a dropped one is a callback "
           "the page asked for and never gets");
@@ -454,7 +477,10 @@ void idle_callback_init(JSContext *ctx)
     g_atom_pending = JS_NewAtom(ctx, "idleRequestCallbacks");
     g_atom_runnable = JS_NewAtom(ctx, "runnableIdleCallbacks");
     g_atom_next = JS_NewAtom(ctx, "idleCallbackIdentifier");
-    CHECK(g_atom_pending != JS_ATOM_NULL && g_atom_runnable != JS_ATOM_NULL && g_atom_next != JS_ATOM_NULL,
+    g_atom_deadline = JS_NewAtom(ctx, "idlePeriodDeadline");
+    g_atom_periods = JS_NewAtom(ctx, "idlePeriods");
+    CHECK(g_atom_pending != JS_ATOM_NULL && g_atom_runnable != JS_ATOM_NULL && g_atom_next != JS_ATOM_NULL &&
+          g_atom_deadline != JS_ATOM_NULL && g_atom_periods != JS_ATOM_NULL,
           "idle callbacks: §4's own field names could not be interned");
     g_slot = realm_value_declare(ctx, "§4's list of idle request callbacks, list of runnable idle callbacks "
                                       "and idle callback identifier");
@@ -474,6 +500,8 @@ void idle_callback_init(JSContext *ctx)
     agent_state_atom("idle_callback", &g_atom_runnable,
                      "§4's list-of-runnable-idle-callbacks key on that record");
     agent_state_atom("idle_callback", &g_atom_next, "§4's idle-callback-identifier key on that record");
+    agent_state_atom("idle_callback", &g_atom_deadline, "the open idle period's getDeadline key on that record");
+    agent_state_atom("idle_callback", &g_atom_periods, "the started-period count key on that record");
     agent_state_realm_slot("idle_callback", &g_slot, "the per-realm slot §4's three concepts are held in");
 }
 
@@ -498,6 +526,8 @@ void idle_callback_install_store(JSContext *ctx)
     JS_SetProperty(ctx, st, g_atom_runnable, l);
     /* §4: "An idle callback identifier, which is a number which MUST initially be zero." */
     JS_SetProperty(ctx, st, g_atom_next, JS_NewUint32(ctx, 0));
+    JS_SetProperty(ctx, st, g_atom_periods, JS_NewUint32(ctx, 0));
+    JS_SetProperty(ctx, st, g_atom_deadline, JS_UNDEFINED);   /* no period is open */
     realm_value_set(ctx, g_slot, st);
 }
 
@@ -540,6 +570,8 @@ void idle_callback_free(JSRuntime *rt)
     JS_FreeAtomRT(rt, g_atom_pending);
     JS_FreeAtomRT(rt, g_atom_runnable);
     JS_FreeAtomRT(rt, g_atom_next);
+    JS_FreeAtomRT(rt, g_atom_deadline);
+    JS_FreeAtomRT(rt, g_atom_periods);
     /* EVERY HANDLE THIS ROW DECLARED, GIVEN BACK FROM THE ONE LIST THAT ALREADY NAMES THEM — this file's three
        interned keys, its realm slot, its two member declarations and its latch, AND idle_deadline.c's seven,
        which are declared under this row's name for the reason stated there.
