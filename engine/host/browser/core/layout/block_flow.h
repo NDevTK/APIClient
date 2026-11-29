@@ -521,6 +521,15 @@ bool block_flow_static_box_on_line(lxb_dom_element_t *el);
 bool block_flow_float_is_right(lxb_dom_element_t *f);
 /* CSS 2.2 §9.5.2's sides `el`'s computed `clear` clears, physical: whether it clears any. */
 bool block_flow_clear_sides(lxb_dom_element_t *el, bool *left, bool *right);
+/* CSS 2.2 §8.3.1 "Collapsing margins" at a run of line boxes in `el` that holds an existing line box (§9.4.2): the
+   margins escaping through the top edges of `el` and its ancestors in its block formatting context resolve at the
+   top border edge of the in-flow box holding that line box, which does not collapse through. Records the top
+   content edge of each such box that has none yet: `el`'s own as `run_top` when its walk still escapes at the run
+   (the run's anonymous box has no margins), and each escaping ancestor's at its child's top border edge on the
+   path, which that ancestor's walk records again once the child is placed. False where a box whose margin is in
+   the run has a `clear` other than `none`: §9.5.2's clearance, decided after that box's walk, can separate its
+   margin from its parent's. */
+bool block_flow_escape_resolve_at_line_box(lxb_dom_element_t *el, CssPx run_top);
 /* Whether in-flow block-level `ce` must not overlap the floats of its block formatting context: CSS 2.2 §9.5's
    table, block-level replaced element and box establishing a formatting context, and a flex or grid container
    (css-flexbox-1 §3, css-grid-1 §5.1). */

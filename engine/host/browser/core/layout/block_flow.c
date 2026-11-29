@@ -1782,6 +1782,35 @@ static bool bf_require_floats_placeable(lxb_dom_element_t *el, lxb_dom_element_t
     return true;
 }
 
+bool block_flow_escape_resolve_at_line_box(lxb_dom_element_t *el, CssPx run_top)
+{
+    lxb_dom_element_t *c, *p, *root = block_flow_context_root(el);
+    CssPx frame, edge;
+    bool left, right, ifc = false;
+    char cbuf[160], pbuf[160];
+
+    if (!flow_placement_bfc_frame_peek(el, &frame)) {
+        DCHECKF(!bf_is_context_root(el) && !(flow_placement_inline_context_peek(el, &ifc) && ifc),
+                "%s: a context root's or an inline formatting context's top content edge is recorded at its walk's "
+                "start, and this one had none at its line boxes", box_subject(el, cbuf, sizeof cbuf));
+        flow_placement_bfc_frame_record(el, run_top);
+        frame = run_top;
+    }
+    for (c = el; c != root; c = p) {
+        edge = css_px_sub(frame, bf_content_top_from_border_edge(c));
+        p = block_flow_static_position_containing_block(c);
+        if (flow_placement_bfc_frame_peek(p, &frame)) continue;
+        if (block_flow_clear_sides(c, &left, &right)) return false;
+        DCHECKF(bf_content_top_from_border_edge(p).px == 0.0,
+                "%s has no top content edge while %s's walk runs, so its margins escape through its top edge, and it "
+                "has a top border or padding, which keeps them from escaping",
+                box_subject(p, pbuf, sizeof pbuf), box_subject(c, cbuf, sizeof cbuf));
+        flow_placement_bfc_frame_record(p, edge);
+        frame = edge;
+    }
+    return true;
+}
+
 bool block_flow_clear_sides(lxb_dom_element_t *el, bool *left, bool *right)
 {
     char nbuf[160];

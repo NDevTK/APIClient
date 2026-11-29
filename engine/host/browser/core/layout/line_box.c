@@ -998,6 +998,23 @@ static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts
     return derived;
 }
 
+/* Whether some line box of measured run `m` exists for CSS 2.2 §9.4.2, decided over the content alone: the union
+   over the run of `lb_line_walk_item`'s test and `lb_line_walk_end`'s forced-break conjunct (a forced break ends
+   its line, so it is that line's last rendering item). A float or a placeholder makes no line exist. */
+static bool lb_run_has_line_box(const TextRunMeasure *m)
+{
+    size_t i;
+
+    for (i = 0; i < m->count; i++) {
+        if (text_run_measure_item_is_float(m, i) || text_run_measure_item_is_placeholder(m, i)) continue;
+        if (text_run_measure_item_is_text(m, i) || text_run_measure_item_is_atomic(m, i) ||
+            text_run_measure_item_is_forced_break(m, i) ||
+            lb_has_nonzero_box_edges(text_run_measure_item_style(m, i)))
+            return true;
+    }
+    return false;
+}
+
 /* Closes the line: every open box is aligned, then each box's rise above the line's baseline is its own plus its
    parent's, its parent's entry being earlier. `v` receives the line's extent, whether it exists, and its range of
    entries; its `top` is the caller's. */
@@ -1248,6 +1265,7 @@ typedef struct LbFill {
        content width, and per line the band's left edge (from the content edge) and width. `bands` false is a
        run no float precedes, every line the content box's width. */
     bool           bands, bands_asked;
+    bool           escape_resolved;   /* the bands resolved the margins escaping to this run (block_flow.h) */
     size_t         banded;     /* lines whose band is set: the open line's is set once the line before it closes */
     FlowFloatBox  *bands_v;
     size_t         bands_n, bands_cap;
@@ -1310,6 +1328,7 @@ static void lb_fill_init(LbFill *f, lxb_dom_element_t *style, BlockFlowRun run, 
     f->aligned = NULL;
     f->bands = false;
     f->bands_asked = false;
+    f->escape_resolved = false;
     f->banded = 0;
     f->bands_cap = 0;
     f->float_next = 0;
@@ -1600,9 +1619,16 @@ static bool lb_fill_bands_ask(LbFill *f)
         for (x = sn; x != NULL; x = flat_tree_parent(x))
             if (x == lxb_dom_interface_node(fcb)) open = true;
         if (!open) continue;
-        DFAILF("%s's line boxes follow %s, whose containing block's top content edge is not resolved yet. BUILD the "
-               "float's placement deferred to where that edge resolves", box_subject(f->style, sbuf, sizeof sbuf),
-               box_subject(v[i], fbuf, sizeof fbuf));
+        /* The edge is open because the margins escape to this run; an existing line box resolves them. */
+        if (!f->escape_resolved && lb_run_has_line_box(&f->m) &&
+            block_flow_escape_resolve_at_line_box(f->style, top)) {
+            f->escape_resolved = true;
+            continue;
+        }
+        DFAILF("%s's line boxes follow %s, whose containing block's top content edge is not resolved yet: the run "
+               "holds no existing line box, or a box whose margin escapes to it has a `clear`. BUILD the float's "
+               "placement deferred to where that edge resolves (CSS 2.2 §9.5.2's hypothetical position before "
+               "the box's walk)", box_subject(f->style, sbuf, sizeof sbuf), box_subject(v[i], fbuf, sizeof fbuf));
         free(v);
         f->bands_asked = true;
         return true;
@@ -1822,6 +1848,16 @@ static bool lb_fill_lines_pull(LbFill *f)
             DCHECK(f->extents == f->n, "a banded fill closed with a line box whose extent was not taken");
             f->facts = f->partial;
             f->partial = NULL;
+#if APICLIENT_DEV
+            if (f->escape_resolved) {
+                size_t l;
+                bool any = false;
+
+                for (l = 0; l < f->n; l++) any = any || f->facts[l].exists;
+                DCHECK(any, "a fill resolved the margins escaping to its run at an existing line box, and closed "
+                       "with every line box one CSS 2.2 §9.4.2 treats as not existing");
+            }
+#endif
         }
         DCHECK(f->n == 0 || f->lines != NULL, "CSS 2.2 §9.4.2's fill reported line boxes and handed back none");
         f->phase = APICLIENT_DEV && f->checks ? LB_FILL_CHECK : LB_FILL_LINES;
