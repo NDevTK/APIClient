@@ -15,7 +15,7 @@ mod common {
     use std::io::Write;
     use std::path::Path;
 
-    use apiclient_sandbox::pump::{PeerEvent, Pump};
+    use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
     use apiclient_sandbox::{
         END_GRACE, Exit, Role, Sandboxed, Spec, channel, lockdown, policy_kill,
     };
@@ -77,8 +77,11 @@ mod common {
         }
     }
 
+    /// How long a `silent-exit` peer says nothing before it exits.
+    const SILENT_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
     /// The peer modes: a program that closes its channel and then exits or sleeps, one that never reads or
-    /// writes it, and one that says hello and exits.
+    /// writes it (for an hour, or for SILENT_FOR and then exits), and one that says hello and exits.
     fn peer_main(mode: &str) -> ! {
         let mut locked = lockdown(Role::Engine, &[]);
         let mut chan = locked.channel();
@@ -92,6 +95,10 @@ mod common {
                 std::thread::sleep(std::time::Duration::from_secs(3600));
             }
             "silent" => std::thread::sleep(std::time::Duration::from_secs(3600)),
+            "silent-exit" => {
+                std::thread::sleep(SILENT_FOR);
+                std::process::exit(0);
+            }
             "hello" => {
                 chan.write_all(b"hello").expect("the hello");
                 std::process::exit(0);
@@ -135,6 +142,38 @@ mod common {
             (&armed, silent_end),
             &control,
             armed == want && control == want && silent_end == Exit::Killed,
+        )
+    }
+
+    /// The person's stop wakes a pump whose only peer says nothing, at once; the control is the same wait with
+    /// no stop, which only the peer's own exit ends. It runs last: the stop request stays raised in this
+    /// process.
+    pub fn probe_stop_wakes() -> Row {
+        apiclient_sandbox::platform::arm_stop_request();
+        let wait = |stop: bool| {
+            let pump = Pump::new();
+            let _peer = peer(&pump, "silent-exit");
+            let t = std::time::Instant::now();
+            let raiser = stop.then(|| {
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    apiclient_sandbox::platform::raise_stop_for_test();
+                })
+            });
+            let first = pump.next_any();
+            if let Some(r) = raiser {
+                r.join().expect("the raising thread ended");
+            }
+            (first, t.elapsed() < SILENT_FOR)
+        };
+        let control = wait(false);
+        let armed = wait(true);
+        row(
+            "pump: the person's stop wakes a pump waiting on a silent peer",
+            &armed,
+            &control,
+            armed == (Some(Next::Stop), true)
+                && matches!(control.0, Some(Next::Peer(_, PeerEvent::Closed))),
         )
     }
 
@@ -566,6 +605,7 @@ mod probe {
             control_exit,
             aborted == Exit::Terminated(libc::SIGABRT) && control_exit == Exit::Code(0),
         ));
+        rows.push(common::probe_stop_wakes());
         common::report(&rows);
     }
 }
@@ -1034,6 +1074,7 @@ mod probe {
                 && has(&armed, "packages_after=5")
                 && has(&control, "packages=0"),
         ));
+        rows.push(common::probe_stop_wakes());
         common::report(&rows);
     }
 }
@@ -1367,6 +1408,7 @@ mod probe {
                 && network_exit == Exit::Code(0),
         ));
         drop((listener, udp));
+        rows.push(common::probe_stop_wakes());
         common::report(&rows);
     }
 }

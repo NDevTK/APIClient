@@ -5,7 +5,7 @@
 //! to end itself and is then killed, as Chromium's EnsureProcessTerminated (base/process/kill_posix.cc) does.
 //!
 //! The host's session (host/src/session.rs) sends every running instance its step and takes the answers by
-//! `Pump::next_any`.
+//! `Pump::next_any`, which the person's stop request also wakes, so a stop is seen while every peer is silent.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,6 +22,16 @@ pub enum PeerEvent {
     Closed,
     /// The sandbox ended and is reaped; the peer's last event.
     Ended(Exit),
+}
+
+/// What `Pump::next_any` reports.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    /// One peer's event, with the id its `Peer::id` answers.
+    Peer(u64, PeerEvent),
+    /// The person asked the host to stop (platform::arm_stop_request). Each request wakes each pump once,
+    /// whichever peer it waits on.
+    Stop,
 }
 
 /// One pump per zone thread; every peer handle holds it.
@@ -49,9 +59,10 @@ impl Pump {
         }
     }
 
-    /// The next event of any peer, every peer with an event served in turn, with the id its `Peer::id`
-    /// answers; None when no peer is left to report one. A peer read here is not also read by its handle.
-    pub fn next_any(&self) -> Option<(u64, PeerEvent)> {
+    /// The next event of any peer, every peer with an event served in turn, or the person's stop request
+    /// once it arrives; None when no peer is left to report one. A peer read here is not also read by its
+    /// handle.
+    pub fn next_any(&self) -> Option<Next> {
         self.0.borrow_mut().next_any()
     }
 

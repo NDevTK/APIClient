@@ -30,7 +30,7 @@ use apiclient_net::NetProcess;
 #[cfg(not(target_os = "linux"))]
 #[cfg(target_os = "linux")]
 use apiclient_sandbox::Refused;
-use apiclient_sandbox::pump::Pump;
+use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_zone::egress_policy::{
     Actor, Admission, Body, Bytes, DocRecord, Driven, Pinned, Reach, signal_name, signal_value_name,
 };
@@ -472,10 +472,16 @@ impl Session {
             if out.is_empty() && !self.owes() {
                 return Ok(());
             }
-            let (peer, ev) = self
+            let (peer, ev) = match self
                 .pump
                 .next_any()
-                .expect("a step or a send that is out is a peer the pump holds");
+                .expect("a step or a send that is out is a peer the pump holds")
+            {
+                // The person's stop, while every instance's step and the network's sends may be out: the loop's
+                // head wakes the resting instances, and each instance parks at its next step.
+                Next::Stop => continue,
+                Next::Peer(peer, ev) => (peer, ev),
+            };
             if Some(peer) == self.net.peer_id() {
                 for (send, answer) in self.net.take(ev) {
                     self.zone.on_answer(&mut self.net, send, answer);

@@ -88,7 +88,8 @@ extern "C" fn on_stop(_: libc::c_int) {
     crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// SIGTERM and SIGINT set the stop request; the handler stores one atomic, which is async-signal-safe.
+/// SIGTERM and SIGINT set the stop request; the handler stores one atomic, which is async-signal-safe. Each
+/// pump's kqueue sees the same delivery (pump.rs), which wakes it.
 pub(crate) fn arm_stop_request() {
     for sig in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: a zeroed sigaction with a handler of the C signature, no flags beyond SA_RESTART.
@@ -104,6 +105,13 @@ pub(crate) fn arm_stop_request() {
             std::io::Error::last_os_error()
         );
     }
+}
+
+/// SIGTERM to this process, as a person's `kill` sends it.
+pub(crate) fn raise_stop_for_test() {
+    // SAFETY: integer arguments only.
+    let rc = unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());
 }
 
 /// statvfs(3): the blocks available to an unprivileged process, in bytes.

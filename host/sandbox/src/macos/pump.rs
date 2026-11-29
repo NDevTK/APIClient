@@ -2,7 +2,9 @@
 //! linux/pump.rs is one epoll set over channels and pidfds. Channels are non-blocking; a read takes what has
 //! arrived, a write what the peer's buffer takes, and the rest waits for EVFILT_WRITE. A peer's channel is
 //! drained before its ending is reported, so no byte the program wrote is lost behind its exit. Closing a
-//! descriptor removes its events from the kqueue, so a closed channel needs no deletion.
+//! descriptor removes its events from the kqueue, so a closed channel needs no deletion. The kqueue also
+//! watches SIGTERM and SIGINT (EVFILT_SIGNAL, which records a delivery beside the stop request's handler), so
+//! each request wakes the pump once.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
@@ -10,7 +12,10 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use super::spawn::{Process, kevent_change, new_kqueue, timespec_until};
-use crate::pump::PeerEvent;
+use crate::pump::{Next, PeerEvent};
+
+/// The udata of the stop request's signal events, which no peer's key is: a peer id stays below 2^63 - 1.
+const STOP_KEY: u64 = u64::MAX;
 
 /// The kevent udata of a peer's channel and of its ended queue.
 fn key(id: u64, ended: bool) -> u64 {
@@ -38,6 +43,8 @@ pub(crate) struct Pump {
     next_id: u64,
     /// The peer `next_any` served last, so every peer with an event is served in turn.
     last_served: u64,
+    /// A stop request woke the pump and `next_any` has not reported it.
+    stop_woke: bool,
 }
 
 /// Registers (EV_ADD) or removes (EV_DELETE) `filter` on `fd` with `udata`.
@@ -60,11 +67,16 @@ fn change(kq: &OwnedFd, fd: RawFd, filter: i16, flags: u16, udata: u64) {
 
 impl Pump {
     pub(crate) fn new() -> Pump {
+        let kq = new_kqueue();
+        for sig in [libc::SIGTERM, libc::SIGINT] {
+            change(&kq, sig, libc::EVFILT_SIGNAL, libc::EV_ADD, STOP_KEY);
+        }
         Pump {
-            kq: new_kqueue(),
+            kq,
             peers: BTreeMap::new(),
             next_id: 0,
             last_served: u64::MAX,
+            stop_woke: false,
         }
     }
 
@@ -321,6 +333,10 @@ impl Pump {
                 flags & libc::EV_ERROR == 0,
                 "the pump's kqueue reported an error event on a wait with no changes"
             );
+            if filter == libc::EVFILT_SIGNAL {
+                self.stop_woke |= crate::platform::stop_requested();
+                continue;
+            }
             let (id, ended) = (udata >> 1, udata & 1 == 1);
             if !self.peers.contains_key(&id) {
                 continue;
@@ -357,7 +373,7 @@ impl Pump {
 
     /// The next event of any peer, each peer with an event served in turn; None when the pump holds no peer
     /// that can have one.
-    pub(crate) fn next_any(&mut self) -> Option<(u64, PeerEvent)> {
+    pub(crate) fn next_any(&mut self) -> Option<Next> {
         loop {
             let after = self.peers.range(self.last_served.wrapping_add(1)..);
             let before = self.peers.range(..=self.last_served);
@@ -368,7 +384,7 @@ impl Pump {
             if let Some(id) = ready {
                 self.last_served = id;
                 let ev = self.entry(id).inbox.pop_front().expect("found non-empty");
-                return Some((id, ev));
+                return Some(Next::Peer(id, ev));
             }
             if !self
                 .peers
@@ -376,6 +392,9 @@ impl Pump {
                 .any(|e| !e.abandoned && e.process.is_some())
             {
                 return None;
+            }
+            if std::mem::take(&mut self.stop_woke) {
+                return Some(Next::Stop);
             }
             self.turn(true);
         }

@@ -31,9 +31,16 @@ pub fn commit_room() -> u64 {
 }
 
 /// Arms the person's request to stop the host (SIGTERM or SIGINT on Linux and macOS, a console close or break
-/// on Windows): from then on the request is recorded, for `stop_requested` to read, and ends nothing itself.
+/// on Windows): from then on the request is recorded, for `stop_requested` to read, wakes every pump waiting
+/// in `Pump::next_any`, and ends nothing itself.
 pub fn arm_stop_request() {
     backend::platform::arm_stop_request();
+}
+
+/// Delivers the person's stop request to this process as the OS does (SIGTERM on Linux and macOS, a console
+/// control event on its own thread on Windows), for a probe of what `arm_stop_request` arms.
+pub fn raise_stop_for_test() {
+    backend::platform::raise_stop_for_test();
 }
 
 /// Whether the person asked the host to stop since `arm_stop_request`.

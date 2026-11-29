@@ -167,12 +167,50 @@ pub(crate) fn commit_room() -> u64 {
     room
 }
 
-extern "C" fn on_stop(_: libc::c_int) {
-    crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+/// The stop request's eventfd(2), which every pump's epoll set watches edge-triggered: each write wakes each
+/// pump once, and since nothing reads it a pump made after a request is woken by it at once.
+static STOP_EVENT: std::sync::OnceLock<std::os::fd::OwnedFd> = std::sync::OnceLock::new();
+/// Its descriptor for the signal handler, which may not touch the OnceLock; -1 until it exists.
+static STOP_EVENT_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// The stop request's eventfd, made on first use.
+pub(crate) fn stop_event() -> std::os::fd::RawFd {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    STOP_EVENT
+        .get_or_init(|| {
+            // SAFETY: integer arguments only.
+            let fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
+            assert!(
+                fd >= 0,
+                "eventfd failed: {}",
+                std::io::Error::last_os_error()
+            );
+            STOP_EVENT_FD.store(fd, std::sync::atomic::Ordering::SeqCst);
+            // SAFETY: a new descriptor the process keeps for its lifetime.
+            unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) }
+        })
+        .as_raw_fd()
 }
 
-/// SIGTERM and SIGINT set the stop request; the handler stores one atomic, which is async-signal-safe.
+extern "C" fn on_stop(_: libc::c_int) {
+    crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    let fd = STOP_EVENT_FD.load(std::sync::atomic::Ordering::SeqCst);
+    if fd >= 0 {
+        let one: u64 = 1;
+        // SAFETY: write(2) and errno's location are async-signal-safe; errno is restored for the code the
+        // signal interrupted. A full counter (EAGAIN) still leaves the descriptor readable, so nothing is lost.
+        unsafe {
+            let errno = *libc::__errno_location();
+            libc::write(fd, (&one as *const u64).cast(), 8);
+            *libc::__errno_location() = errno;
+        }
+    }
+}
+
+/// SIGTERM and SIGINT set the stop request and wake the pumps; the handler stores one atomic and writes the
+/// eventfd, both async-signal-safe.
 pub(crate) fn arm_stop_request() {
+    stop_event();
     for sig in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: a zeroed sigaction with a handler of the C signature, no flags beyond SA_RESTART.
         let rc = unsafe {
@@ -187,6 +225,13 @@ pub(crate) fn arm_stop_request() {
             std::io::Error::last_os_error()
         );
     }
+}
+
+/// SIGTERM to this process, as a person's `kill` sends it.
+pub(crate) fn raise_stop_for_test() {
+    // SAFETY: integer arguments only.
+    let rc = unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());
 }
 
 /// statvfs(3): the blocks available to an unprivileged process, in bytes.

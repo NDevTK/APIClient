@@ -3,7 +3,8 @@
 //! JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO to the port when its process ends. An operation's OVERLAPPED and buffer
 //! are boxed in its peer's entry and live until the port reports the operation done, even after the pipe is
 //! closed (which cancels it), so an entry leaves the pump only once nothing of it is outstanding. A peer's
-//! ending is reported after its pipe has closed, so no byte the program wrote is lost behind its exit.
+//! ending is reported after its pipe has closed, so no byte the program wrote is lost behind its exit. The
+//! stop request's console handler posts a completion to every pump's port (platform.rs), which wakes it once.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -26,7 +27,10 @@ use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 
 use super::spawn::Process;
 use super::{Stream, last_error};
-use crate::pump::PeerEvent;
+use crate::pump::{Next, PeerEvent};
+
+/// The completion key of the stop request's wake, which no peer's key is: a peer id stays below 2^63 - 1.
+pub(crate) const STOP_KEY: usize = usize::MAX;
 
 /// A completion key: the peer's id, and whether the completion is its job's message.
 fn key(id: u64, job: bool) -> usize {
@@ -78,6 +82,8 @@ pub(crate) struct Pump {
     peers: BTreeMap<u64, Entry>,
     next_id: u64,
     last_served: u64,
+    /// A stop request woke the pump and `next_any` has not reported it.
+    stop_woke: bool,
 }
 
 impl Pump {
@@ -90,12 +96,14 @@ impl Pump {
             "CreateIoCompletionPort failed: {}",
             last_error()
         );
+        super::platform::add_stop_port(port as usize);
         Pump {
             // SAFETY: a new handle this pump owns.
             port: unsafe { OwnedHandle::from_raw_handle(port) },
             peers: BTreeMap::new(),
             next_id: 0,
             last_served: u64::MAX,
+            stop_woke: false,
         }
     }
 
@@ -319,6 +327,10 @@ impl Pump {
     }
 
     fn completed(&mut self, entry: &OVERLAPPED_ENTRY) {
+        if entry.lpCompletionKey == STOP_KEY {
+            self.stop_woke |= crate::platform::stop_requested();
+            return;
+        }
         let k = entry.lpCompletionKey as u64;
         let (id, job) = (k >> 1, k & 1 == 1);
         if !self.peers.contains_key(&id) {
@@ -427,7 +439,7 @@ impl Pump {
         }
     }
 
-    pub(crate) fn next_any(&mut self) -> Option<(u64, PeerEvent)> {
+    pub(crate) fn next_any(&mut self) -> Option<Next> {
         loop {
             let after = self.peers.range(self.last_served.wrapping_add(1)..);
             let before = self.peers.range(..=self.last_served);
@@ -438,7 +450,7 @@ impl Pump {
             if let Some(id) = ready {
                 self.last_served = id;
                 let ev = self.entry(id).inbox.pop_front().expect("found non-empty");
-                return Some((id, ev));
+                return Some(Next::Peer(id, ev));
             }
             if !self
                 .peers
@@ -446,6 +458,9 @@ impl Pump {
                 .any(|e| !e.abandoned && e.process.is_some())
             {
                 return None;
+            }
+            if std::mem::take(&mut self.stop_woke) {
+                return Some(Next::Stop);
             }
             self.turn(true);
         }
@@ -484,7 +499,8 @@ impl Pump {
 
 impl Drop for Pump {
     /// Every sandbox is killed, then the port is drained until no operation of any entry is outstanding, so
-    /// no OVERLAPPED is freed while the OS holds it.
+    /// no OVERLAPPED is freed while the OS holds it; the port leaves the stop request's list before it closes,
+    /// so no wake is posted to a closed handle.
     fn drop(&mut self) {
         let ids: Vec<u64> = self.peers.keys().copied().collect();
         for id in ids {
@@ -493,5 +509,6 @@ impl Drop for Pump {
         while !self.peers.is_empty() {
             self.turn(true);
         }
+        super::platform::forget_stop_port(self.port() as usize);
     }
 }

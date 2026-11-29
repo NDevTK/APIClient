@@ -62,12 +62,55 @@ pub(crate) fn commit_room() -> u64 {
     m.ullAvailPhys.min(m.ullAvailPageFile)
 }
 
+/// The completion ports of the process's pumps (pump.rs), as handle values, which the stop request wakes.
+static STOP_PORTS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn add_stop_port(port: usize) {
+    STOP_PORTS
+        .lock()
+        .expect("the stop ports' lock is never poisoned")
+        .push(port);
+}
+
+pub(crate) fn forget_stop_port(port: usize) {
+    let mut ports = STOP_PORTS
+        .lock()
+        .expect("the stop ports' lock is never poisoned");
+    let at = ports
+        .iter()
+        .position(|&p| p == port)
+        .expect("a pump's port was added when it was made");
+    ports.swap_remove(at);
+}
+
+/// The console runs this on a thread of its own, so it may take the lock a pump's drop holds while it closes.
 unsafe extern "system" fn on_stop(_: u32) -> windows_sys::core::BOOL {
     crate::platform::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    for &port in STOP_PORTS
+        .lock()
+        .expect("the stop ports' lock is never poisoned")
+        .iter()
+    {
+        // SAFETY: a port in the list is open; a pump removes it under this lock before closing it.
+        let ok = unsafe {
+            windows_sys::Win32::System::IO::PostQueuedCompletionStatus(
+                port as windows_sys::Win32::Foundation::HANDLE,
+                0,
+                super::pump::STOP_KEY,
+                std::ptr::null(),
+            )
+        };
+        assert!(
+            ok != 0,
+            "PostQueuedCompletionStatus failed: {}",
+            std::io::Error::last_os_error()
+        );
+    }
     1
 }
 
-/// A console control event (Ctrl+C, break, close) sets the stop request, on the console's own thread.
+/// A console control event (Ctrl+C, break, close) sets the stop request and wakes every pump, on the
+/// console's own thread.
 pub(crate) fn arm_stop_request() {
     // SAFETY: a handler of the documented signature, which lives for the process.
     let ok =
@@ -77,6 +120,16 @@ pub(crate) fn arm_stop_request() {
         "SetConsoleCtrlHandler failed: {}",
         std::io::Error::last_os_error()
     );
+}
+
+/// A console control event as the console delivers one: the handler, run on a thread of its own.
+pub(crate) fn raise_stop_for_test() {
+    std::thread::spawn(|| {
+        // SAFETY: the handler of the documented signature, called as the console calls it.
+        unsafe { on_stop(windows_sys::Win32::System::Console::CTRL_C_EVENT) };
+    })
+    .join()
+    .expect("the console handler's thread ended");
 }
 
 /// GetDiskFreeSpaceExW: the bytes available to this process's user on the volume holding `path`.

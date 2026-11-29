@@ -1,7 +1,8 @@
 //! The Linux pump: one epoll(7) set over every peer's channel and pidfd. Channels are non-blocking; a read
 //! takes what has arrived, a write what the peer's buffer takes, and the rest waits for EPOLLOUT. A pidfd is
 //! readable once its sandbox's init has ended, and the peer's channel is drained before its ending is
-//! reported, so no byte the program wrote is lost behind its exit.
+//! reported, so no byte the program wrote is lost behind its exit. The stop request's eventfd is in the set
+//! too, edge-triggered (platform.rs), so each request wakes the pump once.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -9,7 +10,10 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use super::spawn::{Process, remaining_ms};
-use crate::pump::PeerEvent;
+use crate::pump::{Next, PeerEvent};
+
+/// The epoll data of the stop request's eventfd, which no peer's key is: a peer id stays below 2^63 - 1.
+const STOP_KEY: u64 = u64::MAX;
 
 /// The epoll data of a peer's channel and of its pidfd.
 fn key(id: u64, pidfd: bool) -> u64 {
@@ -37,6 +41,8 @@ pub(crate) struct Pump {
     next_id: u64,
     /// The peer `next_any` served last, so every peer with an event is served in turn.
     last_served: u64,
+    /// A stop request woke the pump and `next_any` has not reported it.
+    stop_woke: bool,
 }
 
 fn ctl(epoll: &OwnedFd, op: libc::c_int, fd: RawFd, events: u32, data: u64) {
@@ -62,12 +68,21 @@ impl Pump {
             "epoll_create1 failed: {}",
             std::io::Error::last_os_error()
         );
+        // SAFETY: a new descriptor this pump owns.
+        let epoll = unsafe { OwnedFd::from_raw_fd(fd) };
+        ctl(
+            &epoll,
+            libc::EPOLL_CTL_ADD,
+            super::platform::stop_event(),
+            (libc::EPOLLIN | libc::EPOLLET) as u32,
+            STOP_KEY,
+        );
         Pump {
-            // SAFETY: a new descriptor this pump owns.
-            epoll: unsafe { OwnedFd::from_raw_fd(fd) },
+            epoll,
             peers: BTreeMap::new(),
             next_id: 0,
             last_served: u64::MAX,
+            stop_woke: false,
         }
     }
 
@@ -316,6 +331,10 @@ impl Pump {
             );
         }
         for ev in &events[..n.max(0) as usize] {
+            if ev.u64 == STOP_KEY {
+                self.stop_woke |= crate::platform::stop_requested();
+                continue;
+            }
             let (id, pidfd) = (ev.u64 >> 1, ev.u64 & 1 == 1);
             if !self.peers.contains_key(&id) {
                 continue;
@@ -355,7 +374,7 @@ impl Pump {
 
     /// The next event of any peer, each peer with an event served in turn; None when the pump holds no peer
     /// that can have one.
-    pub(crate) fn next_any(&mut self) -> Option<(u64, PeerEvent)> {
+    pub(crate) fn next_any(&mut self) -> Option<Next> {
         loop {
             let after = self.peers.range(self.last_served.wrapping_add(1)..);
             let before = self.peers.range(..=self.last_served);
@@ -366,7 +385,7 @@ impl Pump {
             if let Some(id) = ready {
                 self.last_served = id;
                 let ev = self.entry(id).inbox.pop_front().expect("found non-empty");
-                return Some((id, ev));
+                return Some(Next::Peer(id, ev));
             }
             if !self
                 .peers
@@ -374,6 +393,9 @@ impl Pump {
                 .any(|e| !e.abandoned && e.process.is_some())
             {
                 return None;
+            }
+            if std::mem::take(&mut self.stop_woke) {
+                return Some(Next::Stop);
             }
             self.turn(true);
         }
