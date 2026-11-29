@@ -322,6 +322,16 @@ export function table(outDir) {
   L.push('| seeds | kind | file | cond | message | reached by |', '|---|---|---|---|---|---|');
   for (const c of doc.crashes)
     L.push(`| ${c.seeds.length} | ${c.kind} | ${c.file} | ${(c.cond || '').slice(0, 80)} | ${c.message.slice(0, 220).replace(/\|/g, '\\|')} | ${c.seeds.join(' ')} |`);
+  /* A DFAILF composes its message from what it met, so one site can stand in several rows above; this rollup
+     reads them by file, which is a coarser question and is labelled as one. */
+  const byFile = new Map();
+  for (const c of doc.crashes) {
+    if (!byFile.has(c.file)) byFile.set(c.file, { rows: 0, seeds: new Set() });
+    byFile.get(c.file).rows++; c.seeds.forEach((x) => byFile.get(c.file).seeds.add(x));
+  }
+  L.push('', '### The same rows by file (a coarser question than identity)', '', '| seeds | rows | file |', '|---|---|---|');
+  for (const [f, v] of [...byFile].sort((a, b) => b[1].seeds.size - a[1].seeds.size))
+    L.push(`| ${v.seeds.size} | ${v.rows} | ${f} |`);
   L.push('', '## DFAIL sites crossed (`_instanceGaps`, release builds only)', '');
   if (!doc.gaps.length) L.push(doc.regimes.includes('release') ? 'None.' : 'Not stated: a dev build aborts at its first DFAIL, so its documents carry an empty list.');
   else {
