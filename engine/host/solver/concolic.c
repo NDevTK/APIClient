@@ -64,8 +64,8 @@ typedef struct {
 } UnitClass;
 typedef struct {
     char *shape;        /* @H/@S display form */
-    /* Where `shape` was cut (shape_bounded), the SHA-256 state after its first SHAPE_MID_BYTES; NULL otherwise.
-       Derived from `shape` alone, so a flow graph rebuilds it. */
+    /* The SHA-256 state after `shape`'s first SHAPE_MID_BYTES, where a cut computed it or a lead's shape gave it
+       (shape_bounded_led); NULL otherwise. Derived from `shape` alone, so a flow graph rebuilds it. */
     SecureHash *shape_mid;
     char *src;          /* injection identity: the source an @S candidate substitutes at; NULL where it is
                            the shape (`src_is_shape`). Read through CSRC, never directly */
@@ -10510,25 +10510,36 @@ _Static_assert(SHAPE_MID_BYTES % 64 == 0 && SHAPE_MID_BYTES + 40 + 3 <= CONCOLIC
                "the kept state covers whole SHA-256 blocks of every cut shape's head");
 
 /* shape_bounded's cut, given `lead`, a value whose shape may lead `spelled` (NULL for none), and `mid`, which
-   receives the state after SHAPE_MID_BYTES of a cut spelling (owned, NULL where uncut), or NULL. */
+   receives the state after SHAPE_MID_BYTES of `spelled` where the cut computed it or the lead held it (owned,
+   else NULL), or NULL. An uncut spelling keeps its lead's state so the cut a later derivation makes resumes it:
+   `(x | 0) + i` over a cut `x` cuts at the sum, not at `x | 0`. */
 static char *shape_bounded_led(const char *spelled, const Concolic *lead, SecureHash **mid)
 {
     static const char HEX[] = "0123456789abcdef";
     size_t len = strlen(spelled), head = CONCOLIC_SHAPE_SPELL_MAX - 40;
     uint8_t d[SECURE_HASH_MAX_DIGEST];
     SecureHash h;
+    const SecureHash *from;
     char *out;
     int i;
 
-    if (mid) *mid = NULL;
-    if (len <= CONCOLIC_SHAPE_SPELL_MAX)
-        return reclaim_strdup(spelled);
-    while (head > 0 && ((unsigned char)spelled[head] & 0xC0) == 0x80)
-        head--;
     DCHECK(!lead || !lead->shape_mid || strlen(lead->shape) > SHAPE_MID_BYTES,
            "a value holds the hash state of its shape's first bytes and its shape is shorter than them");
-    if (lead && lead->shape_mid && !memcmp(spelled, lead->shape, SHAPE_MID_BYTES)) {
-        h = *lead->shape_mid;
+    from = lead && lead->shape_mid && len > SHAPE_MID_BYTES && !memcmp(spelled, lead->shape, SHAPE_MID_BYTES)
+               ? lead->shape_mid : NULL;
+    if (mid) *mid = NULL;
+    if (len <= CONCOLIC_SHAPE_SPELL_MAX) {
+        if (mid && from) {
+            *mid = reclaim_malloc(sizeof **mid);
+            CHECK(*mid, "concolic: OOM keeping a shape's hash state");
+            **mid = *from;
+        }
+        return reclaim_strdup(spelled);
+    }
+    while (head > 0 && ((unsigned char)spelled[head] & 0xC0) == 0x80)
+        head--;
+    if (from) {
+        h = *from;
     } else {
         secure_hash_init(&h, SECURE_HASH_SHA256);
         secure_hash_update(&h, (const uint8_t *)spelled, SHAPE_MID_BYTES);
@@ -10563,7 +10574,7 @@ static void *shape_mid_rebuild(const void *r)
     SecureHash *mid;
 
     DCHECK(c->shape && strlen(c->shape) > SHAPE_MID_BYTES,
-           "a value's shape hash state was present over a shape no cut produced");
+           "a value's shape hash state was present over a shape shorter than the bytes it covers");
     mid = reclaim_malloc(sizeof *mid);
     CHECK(mid, "concolic: OOM rebuilding a cut shape's hash state");
     secure_hash_init(mid, SECURE_HASH_SHA256);
@@ -10613,6 +10624,20 @@ void concolic_bound_selftest(void)
         CHECK(!strcmp(plain, led) && !strcmp(plain, wrong),
               "a cut shape's digest resumed from its lead's hash state differs from the whole spelling's");
         free(xa); free(plain); free(led); free(wrong);
+        /* An uncut spelling over `la` (`la.shape` is under the bound by more than "|0") keeps la's state, and a
+           cut over that resumes from it to the same digest. */
+        {
+            Concolic lu = { 0 };
+            lu.shape = shape_bounded_led((xa = shape_cat(la.shape, "|0")), &la, &lu.shape_mid);
+            CHECK(lu.shape && !strcmp(lu.shape, xa) && lu.shape_mid, "an uncut led shape kept no hash state");
+            free(xa);
+            xa = shape_cat(lu.shape, "+123456");
+            plain = shape_bounded(xa);
+            led = shape_bounded_led(xa, &lu, NULL);
+            CHECK(plain && led && !strcmp(plain, led),
+                  "a cut resumed from an uncut lead's kept hash state differs from the whole spelling's");
+            free(xa); free(plain); free(led); free(lu.shape); free(lu.shape_mid);
+        }
         free(la.shape); free(la.shape_mid); free(ly.shape); free(ly.shape_mid);
     }
     free(sa); free(sb); free(ia); free(ib);
