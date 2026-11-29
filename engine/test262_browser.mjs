@@ -6,9 +6,9 @@
  * seated through the `--abi` record, on the one scheduler, under forced multi-path execution.
  * Executions follow test262 INTERPRETING.md: an unflagged file runs sloppy and strict, `includes` follow
  * assert.js and sta.js, and an async file's $DONE prints with console.log. A run passes when the end marker was
- * logged and the first @RESULT census after it stands no page error; the run is stopped there, because the
- * frontier's next work is orphan driving of functions the file never called, which is API learning and no part
- * of the file's oracle. test262.conf's [features] skips apply. A page error a forced arm raised
+ * logged and the first @RESULT census after it stands no page error; the run is stopped there, or at the first
+ * census that stands a page error, because the frontier's next work is orphan driving of functions the file never
+ * called, which is API learning and no part of the file's oracle. test262.conf's [features] skips apply. A page error a forced arm raised
  * (pageErrorsExplored) is reported beside the verdict, never as it. */
 
 import { spawn } from "node:child_process";
@@ -119,7 +119,10 @@ function runOne(text) {
         lines.push(l);
         const verb = /^[a-z]+\t/.test(l) ? l.split("\t")[0] : null;
         if (l.startsWith("@LOG ") && /"(@@T262:END|Test262:Async[A-Za-z]*)/.test(l)) ended = true;
-        if (l.startsWith("@RESULT ") && ended && result === null) { result = l; child.kill("SIGTERM"); }
+        /* The verdict's census: the first after the end marker, or the first that stands a page error, which
+           decides a negative test and fails any other whether or not the marker would ever be logged. */
+        if (l.startsWith("@RESULT ") && result === null && (ended || JSON.parse(l.slice(8)).pageErrors.length))
+          { result = l; child.kill("SIGTERM"); }
         if (l.startsWith("@")) continue;
         if (verb === null) err += l + "\n";
         else if (verb === "poll") child.stdin.write("go\n");
