@@ -5,7 +5,8 @@
  * which the JSPI link wraps in WebAssembly.Suspending, so the stack that asked waits where it asked while the zone
  * stores or reads the bytes, and goes on from the same statement. That needs a promising export beneath it:
  * each one enters `spill_js_suspend_enter` for its duration (they nest: the fixture's main holds `qjs_step`), and a
- * read or write asserts that one has. */
+ * read or write asserts that one has wherever the host states its store suspends (spill_js_suspends); the native
+ * host answers both imports in place, so any of its entries may reach the tier. */
 #ifndef APICLIENT_SOLVER_SPILL_JS_H
 #define APICLIENT_SOLVER_SPILL_JS_H
 

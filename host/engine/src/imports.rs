@@ -443,6 +443,13 @@ pub fn define(l: &mut Linker<Host>) {
         ENV,
         "spill_js_stated",
     );
+    // spill_js.c's spill_js_suspends: this host answers a disk tier write and read in place (spill_write and
+    // spill_read block on the zone's answer), so no entry needs a promising export beneath it.
+    define_or_die(
+        l.func_wrap(ENV, "spill_js_suspends", || 0i32),
+        ENV,
+        "spill_js_suspends",
+    );
     define_or_die(
         l.func_wrap(ENV, "__asyncjs__spill_js_write", spill_write),
         ENV,

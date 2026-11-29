@@ -17,6 +17,11 @@ EM_JS(int, spill_js_stated, (void), {
     return !!s && typeof s.write === "function" && typeof s.read === "function" && typeof s.drop === "function";
 });
 
+/* Whether a write or a read waits on the realm's promise, which a JavaScript realm's store answers with and the
+   JSPI link's Suspending import suspends on. A host that answers the two imports in place (the native host's
+   wasmtime realm, host/engine/src/imports.rs) states 0. */
+EM_JS(int, spill_js_suspends, (void), { return 1; });
+
 /* Pointers and sizes cross as BigInt under Memory64, and the key is a safe integer the zone minted. */
 EM_ASYNC_JS(int, spill_js_write, (const EngineSpillPart *parts, int n, uint64_t *key), {
     var v = new DataView(HEAPU8.buffer), at = Number(parts), bytes = [];
@@ -48,6 +53,7 @@ EM_ASYNC_JS(int, spill_js_read, (uint64_t key, size_t off, uint8_t *const *bufs,
 EM_JS(void, spill_js_drop_import, (uint64_t key, size_t len), { Module.spillStore.drop(Number(key), Number(len)); });
 
 static int g_suspendable;   /* promising entries on this stack */
+static int g_suspends;      /* spill_js_suspends, read when spill_js_store installs the tier */
 
 void spill_js_suspend_enter(void) { g_suspendable++; }
 
@@ -57,15 +63,17 @@ void spill_js_suspend_leave(void) {
 }
 
 static int spill_write(const EngineSpillPart *parts, int n, uint64_t *key) {
-    DCHECK(g_suspendable, "the disk tier was written on a stack no promising export holds — the write suspends, "
-                          "so the entry that reached the floor must be a JSPI export that enters spill_js_suspend_enter");
+    DCHECK(!g_suspends || g_suspendable,
+           "the disk tier was written on a stack no promising export holds — this host's write suspends, so the "
+           "entry that reached the floor must be a JSPI export that enters spill_js_suspend_enter");
     return spill_js_write(parts, n, key);
 }
 
 static int spill_read(uint64_t key, size_t off, uint8_t *const *bufs, const size_t *lens, int n) {
-    DCHECK(g_suspendable, "the disk tier was read on a stack no promising export holds — the read suspends, so the "
-                          "entry that walked a moved segment or picked a moved stub must be a JSPI export that "
-                          "enters spill_js_suspend_enter");
+    DCHECK(!g_suspends || g_suspendable,
+           "the disk tier was read on a stack no promising export holds — this host's read suspends, so the entry "
+           "that walked a moved segment or picked a moved stub must be a JSPI export that enters "
+           "spill_js_suspend_enter");
     return spill_js_read(key, off, bufs, lens, n);
 }
 
@@ -76,6 +84,8 @@ static const EngineSpillStore SPILL_JS = { spill_write, spill_read, spill_drop }
 const EngineSpillStore *spill_js_store(void) {
     CHECK(spill_js_stated(), "the host installed a disk tier whose realm states no Module.spillStore with write, "
                              "read and drop");
+    g_suspends = spill_js_suspends();
+    CHECK(g_suspends == 0 || g_suspends == 1, "the host stated its disk tier's suspension as neither 0 nor 1");
     return &SPILL_JS;
 }
 #endif
