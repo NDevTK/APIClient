@@ -320,7 +320,9 @@ int intl_coerce_options(JSContext *ctx, IntlState *s, JSValueConst options)
 
 /* ---- §9.2.11 GetOption and its number and boolean-or-string forms ------------------------------------------ */
 
-enum { OPT_GET = 0, OPT_CONVERT };
+/* A read's phases: the Get, then the undefined question, then the conversion. The question is a phase of its own
+   because a fork the conversion asks after it must not find the question asked again on its re-entry. */
+enum { OPT_GET = 0, OPT_CONVERT, OPT_SETTLED };
 
 static int read_member_of(JSContext *ctx, IntlState *s, JSValueConst obj, const char *prop, JSValue in,
                           JSValue **out_cb, int *out_argc)
@@ -487,8 +489,11 @@ int intl_get_option(JSContext *ctx, IntlState *s, const IntlOption *o, JSValue i
         in = JS_UNDEFINED;
         s->phase = OPT_CONVERT;
     }
-    r = settle_undefined(ctx, s, o->prop, "§9.2.11 GetOption step 2", in);
-    if (r) return r;
+    if (s->phase == OPT_CONVERT) {
+        r = settle_undefined(ctx, s, o->prop, "§9.2.11 GetOption step 2", in);
+        if (r) return r;
+        s->phase = OPT_SETTLED;
+    }
     if (JS_IsUndefined(s->held)) {                                               /* step 2 */
         JS_FreeValue(ctx, in);
         v = default_of(ctx, o);
@@ -532,8 +537,11 @@ int intl_get_number_option(JSContext *ctx, IntlState *s, const char *prop, doubl
         in = JS_UNDEFINED;
         s->phase = OPT_CONVERT;
     }
-    r = settle_undefined(ctx, s, prop, "§9.2.13 DefaultNumberOption step 1", in);
-    if (r) return r;
+    if (s->phase == OPT_CONVERT) {
+        r = settle_undefined(ctx, s, prop, "§9.2.13 DefaultNumberOption step 1", in);
+        if (r) return r;
+        s->phase = OPT_SETTLED;
+    }
     if (JS_IsUndefined(s->held)) {                                               /* §9.2.13 step 1 */
         JS_FreeValue(ctx, in);
         d = fallback;
@@ -655,10 +663,14 @@ int intl_default_number_option(JSContext *ctx, IntlState *s, const char *prop, d
 {
     JSValue v = JS_IsUndefined(s->raw) ? JS_UNDEFINED : JS_GetPropertyStr(ctx, s->raw, prop);
     double d;
-    bool undef;
-    int r = value_is_undefined(ctx, s, v, prop, "§9.2.13 DefaultNumberOption step 1", &undef);
+    bool undef = false;
+    int r = 0;
 
-    if (r) { JS_FreeValue(ctx, v); JS_FreeValue(ctx, in); return r; }
+    if (s->phase == OPT_GET) {
+        r = value_is_undefined(ctx, s, v, prop, "§9.2.13 DefaultNumberOption step 1", &undef);
+        if (r) { JS_FreeValue(ctx, v); JS_FreeValue(ctx, in); return r; }
+        s->phase = OPT_SETTLED;
+    }
     if (undef) {                                                                 /* step 1 */
         JS_FreeValue(ctx, v);
         v = JS_UNDEFINED;
@@ -693,6 +705,7 @@ int intl_default_number_option(JSContext *ctx, IntlState *s, const char *prop, d
         record_read(ctx, s, prop, rv);
         JS_FreeValue(ctx, rv);
     }
+    s->phase = OPT_GET;
     *pout = d;
     return 0;
 }
@@ -710,8 +723,11 @@ int intl_get_bool_or_string_option(JSContext *ctx, IntlState *s, const char *pro
         in = JS_UNDEFINED;
         s->phase = OPT_CONVERT;
     }
-    r = settle_undefined(ctx, s, prop, "§9.2.12 GetBooleanOrStringNumberFormatOption step 2", in);
-    if (r) return r;
+    if (s->phase == OPT_CONVERT) {
+        r = settle_undefined(ctx, s, prop, "§9.2.12 GetBooleanOrStringNumberFormatOption step 2", in);
+        if (r) return r;
+        s->phase = OPT_SETTLED;
+    }
     if (JS_IsUndefined(s->held)) {                                               /* step 2 */
         JS_FreeValue(ctx, in);
         v = JS_DupValue(ctx, fallback);
