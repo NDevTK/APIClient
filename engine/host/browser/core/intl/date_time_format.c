@@ -447,7 +447,7 @@ static int dtf_format(JSContext *ctx, FormatState *s, JSValueConst dtf, IntlHost
     JS_FreeCString(ctx, l);
     JS_FreeValue(ctx, loc);
     if (JS_IsException(real)) { JS_FreeValue(ctx, slots); JS_FreeValue(ctx, now); return JS_STEP_ABRUPT; }
-    s->result = intl_derive(ctx, algorithm, slots, &date, 1, real);
+    s->result = intl_derive(ctx, algorithm, slots, FORMAT_SLOTS, &date, 1, real);
     JS_FreeValue(ctx, slots);
     JS_FreeValue(ctx, now);
     return JS_STEP_DONE;
@@ -499,8 +499,14 @@ static JSValue js_dtf_format(JSContext *ctx, JSValueConst this_val)
 
 static void resolved(JSContext *ctx, JSValueConst o, JSValueConst slots, const char *prop, JSValue v)
 {
+    char op[96];
+    int wrote;
+
     if (JS_IsUndefined(v)) return;
-    v = intl_derive(ctx, "Intl.DateTimeFormat.prototype.resolvedOptions", slots, NULL, 0, v);
+    wrote = snprintf(op, sizeof op, "Intl.DateTimeFormat.prototype.resolvedOptions().%s", prop);
+    DCHECK(wrote > 0 && (size_t)wrote < sizeof op,
+           "a resolvedOptions member's derivation name was truncated, which would name two members alike");
+    v = intl_derive(ctx, op, slots, FORMAT_SLOTS, NULL, 0, v);
     JS_DefinePropertyValueStr(ctx, o, prop, v, JS_PROP_C_W_E);
 }
 

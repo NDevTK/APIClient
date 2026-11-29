@@ -113,9 +113,11 @@ void intl_slots_attach(JSContext *ctx, JSValueConst obj, JSValue slots);
 /* A member of a slot record, owned. */
 JSValue intl_slot(JSContext *ctx, JSValueConst slots, const char *name);
 /* `real` (consumed), the host's answer over the instance's examples, as the result of `op`: derived from the
-   instance's unknown operands and `inputs` where any is unknown, else `real` itself. */
-JSValue intl_derive(JSContext *ctx, const char *op, JSValueConst slots, const JSValueConst *inputs, int ninputs,
-                    JSValue real);
+   instance's configuration the operation reads (its locale and the slots `keys` names, by value), its unknown
+   operands and `inputs` where any is unknown, else `real` itself. The configuration is an operand because the
+   answer is a function of it: without it two instances would compose one identity over two values. */
+JSValue intl_derive(JSContext *ctx, const char *op, JSValueConst slots, const char *const *keys,
+                    const JSValueConst *inputs, int ninputs, JSValue real);
 /* The instance's unknown operands, from s->deps, into the slot record it is about to carry. */
 void intl_slots_take_deps(JSContext *ctx, IntlState *s, JSValueConst slots);
 

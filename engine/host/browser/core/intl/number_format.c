@@ -753,7 +753,7 @@ static int nf_format(JSContext *ctx, FormatState *s, JSValueConst nf, IntlHostOp
     JS_FreeValue(ctx, loc);
     free(owned);
     if (JS_IsException(real)) { JS_FreeValue(ctx, slots); return JS_STEP_ABRUPT; }
-    s->result = intl_derive(ctx, algorithm, slots, &value, 1, real);
+    s->result = intl_derive(ctx, algorithm, slots, FORMAT_SLOTS, &value, 1, real);
     JS_FreeValue(ctx, slots);
     return JS_STEP_DONE;
 }
@@ -805,6 +805,8 @@ static JSValue js_nf_format(JSContext *ctx, JSValueConst this_val)
 static JSValue js_nf_resolved_options(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     JSValue slots = intl_slots_of(ctx, this_val, g_class), o;
+    char op[96];
+    int wrote;
     int i;
 
     (void)argc; (void)argv;
@@ -817,7 +819,10 @@ static JSValue js_nf_resolved_options(JSContext *ctx, JSValueConst this_val, int
         JSValue v = intl_slot(ctx, slots, RESOLVED[i]);
 
         if (JS_IsUndefined(v)) continue;
-        v = intl_derive(ctx, "Intl.NumberFormat.prototype.resolvedOptions", slots, NULL, 0, v);
+        wrote = snprintf(op, sizeof op, "Intl.NumberFormat.prototype.resolvedOptions().%s", RESOLVED[i]);
+        DCHECK(wrote > 0 && (size_t)wrote < sizeof op,
+               "a resolvedOptions member's derivation name was truncated, which would name two members alike");
+        v = intl_derive(ctx, op, slots, RESOLVED, NULL, 0, v);
         JS_DefinePropertyValueStr(ctx, o, RESOLVED[i], v, JS_PROP_C_W_E);
     }
     JS_FreeValue(ctx, slots);

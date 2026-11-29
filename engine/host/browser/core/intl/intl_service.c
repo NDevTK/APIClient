@@ -930,22 +930,67 @@ void intl_slots_take_deps(JSContext *ctx, IntlState *s, JSValueConst slots)
     s->deps = JS_UNDEFINED;
 }
 
-JSValue intl_derive(JSContext *ctx, const char *op, JSValueConst slots, const JSValueConst *inputs, int ninputs,
-                    JSValue real)
+/* The instance's configuration an operation reads, by value: the locale, then each member of `keys` the slot
+   record holds, as (name, ToString) pairs in the engine's one encoding. A String operand, so a derivation's
+   identity separates two instances whose examples answer differently over one input. Owned. */
+static JSValue intl_configuration_of(JSContext *ctx, JSValueConst slots, const char *const *keys)
 {
-    JSValue deps = JS_GetPropertyStr(ctx, slots, DEPS_MEMBER), d;
+    const char **fields;
+    JSValue *held, r;
+    char *spelled;
+    int nk = 0, nf = 0, nh = 0, i;
+
+    while (keys && keys[nk]) nk++;
+    fields = lexbor_malloc(sizeof(char *) * (size_t)(2 * nk + 2));
+    held = lexbor_malloc(sizeof(JSValue) * (size_t)(nk + 1));
+    CHECK(fields != NULL && held != NULL, "an Intl operation's configuration could not be allocated");
+    for (i = -1; i < nk; i++) {
+        const char *k = i < 0 ? "locale" : keys[i];
+        JSValue v;
+
+        if (i >= 0 && strcmp(k, "locale") == 0) continue;            /* spelled first */
+        v = JS_GetPropertyStr(ctx, slots, k);
+        DCHECKF(JS_IsUndefined(v) || JS_IsString(v) || JS_IsNumber(v) || JS_IsBool(v) || JS_IsNull(v),
+                "an Intl instance's resolved slot `%s` is not a concrete String, Number, Boolean or null — the "
+                "slot record holds the host's answers over examples, and an unknown belongs in its operands", k);
+        if (JS_IsUndefined(v)) continue;
+        fields[nf++] = k;
+        fields[nf] = JS_ToCString(ctx, v);
+        CHECK(fields[nf] != NULL, "an Intl slot's spelling could not be allocated");
+        nf++;
+        held[nh++] = v;
+    }
+    DCHECK(nf >= 2, "an Intl instance carries no resolved locale");
+    spelled = concolic_ident_compose("Intl configuration", fields, nf);
+    CHECK(spelled != NULL, "an Intl operation's configuration could not be spelled");
+    r = JS_NewString(ctx, spelled);
+    CHECK(!JS_IsException(r), "an Intl operation's configuration could not be allocated");
+    free(spelled);
+    for (i = 1; i < nf; i += 2) JS_FreeCString(ctx, fields[i]);
+    for (i = 0; i < nh; i++) JS_FreeValue(ctx, held[i]);
+    free(fields);
+    free(held);
+    return r;
+}
+
+JSValue intl_derive(JSContext *ctx, const char *op, JSValueConst slots, const char *const *keys,
+                    const JSValueConst *inputs, int ninputs, JSValue real)
+{
+    JSValue deps = JS_GetPropertyStr(ctx, slots, DEPS_MEMBER), config, d;
     JSValueConst *ops;
     JSValue *held;
     int64_t nd = 0, i;
     int n = 0;
 
     if (!JS_IsUndefined(deps)) JS_GetLength(ctx, deps, &nd);
-    ops = lexbor_malloc(sizeof(JSValueConst) * (size_t)(nd + ninputs + 1));
+    ops = lexbor_malloc(sizeof(JSValueConst) * (size_t)(nd + ninputs + 2));
     held = lexbor_malloc(sizeof(JSValue) * (size_t)(nd + 1));
     CHECK(ops != NULL && held != NULL, "an Intl derivation's operands could not be allocated");
+    ops[n++] = config = intl_configuration_of(ctx, slots, keys);
     for (i = 0; i < nd; i++) ops[n++] = held[i] = JS_GetPropertyInt64(ctx, deps, i);
     for (i = 0; i < ninputs; i++) ops[n++] = inputs[i];
-    d = n ? concolic_new_derived(ctx, op, ops, n, JS_DupValue(ctx, real)) : JS_UNINITIALIZED;
+    d = concolic_new_derived(ctx, op, ops, n, JS_DupValue(ctx, real));
+    JS_FreeValue(ctx, config);
     for (i = 0; i < nd; i++) JS_FreeValue(ctx, held[i]);
     free(ops);
     free(held);
