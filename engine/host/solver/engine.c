@@ -357,12 +357,14 @@ static int decline_log_find(const Flow *f, int64_t slot)
 static void decline_log_push(Flow *f, int64_t slot, const char *req, const char *why)
 {
     int n = f->decl_log_n + 1;
-    int64_t *s = reclaim_realloc(f->decl_slot, (size_t)n * sizeof *s);
+    int64_t *s;
     char **r, **w;
 
+    /* Asked of the log before it grows: a realloc that moves the block frees the one `f->decl_slot` names. */
     DCHECKF(slot > 0 && decline_log_find(f, slot) < 0 && req != NULL && why != NULL && *why,
             "a refusal of park slot %lld was logged twice, for no park, or with no request or reason — a slot "
             "names one park of the path, and a refusal is logged once, where the path takes it", (long long)slot);
+    s = reclaim_realloc(f->decl_slot, (size_t)n * sizeof *s);
     CHECK(s != NULL, "engine: OOM logging a refusal the path took");
     f->decl_slot = s;
     r = reclaim_realloc(f->decl_req, (size_t)n * sizeof *r);
@@ -10210,13 +10212,15 @@ static int join_names(const Flow *f, uint32_t doc)
 
 static void join_q_push(Flow *f, uint32_t doc, int64_t due)
 {
-    uint32_t *grown = reclaim_realloc(f->join_q, (size_t)(f->join_q_n + 1) * sizeof *grown);
+    uint32_t *grown;
     int64_t *dues;
 
+    /* Asked of the queue before it grows: a realloc that moves the block frees the one `f->join_q` names. */
     DCHECK(doc != 0 && !join_names(f, doc), "a flow was owed a joined document twice, or one naming no document");
     DCHECKF(due > 0 && (f->join_q_n == 0 || f->join_qdue[f->join_q_n - 1] <= due),
             "a join was queued due at reply clock %lld — a due point lies past the clock, which only climbs",
             (long long)due);
+    grown = reclaim_realloc(f->join_q, (size_t)(f->join_q_n + 1) * sizeof *grown);
     CHECK(grown != NULL, "engine: OOM queueing a joined document onto a timeline");
     f->join_q = grown;
     dues = reclaim_realloc(f->join_qdue, (size_t)(f->join_q_n + 1) * sizeof *dues);
