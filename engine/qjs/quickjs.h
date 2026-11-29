@@ -2508,14 +2508,6 @@ JS_EXTERN int64_t JS_FlowStandLeft(void);
 /* The retired-work count standing in the interpreter, unbanked and unchanged: what a budget adds to the work
    already banked to know the running flow's whole work so far. */
 JS_EXTERN uint64_t JS_FlowPeekRetiredWork(void);
-/* Asked inside JSFlowControlHooks.fork: the units of the count above that the clone handed to the hook will retire
-   again on resume, because it resumes at the ask the fork answered and asks it again: a branch fork's OP_if
-   dispatch and branch hook, a machine's step dispatch, its body and its fork question, an inline outcome chain's
-   question. The arm's coordinate is the parent's less these. */
-JS_EXTERN uint64_t JS_FlowForkRedispatchWork(void);
-/* The part of JS_FlowForkRedispatchWork no page frame stood over (JS_FlowFramelessWorkLife's units, births left
-   out): the arm's framed coordinate is the parent's less the rest. */
-JS_EXTERN uint64_t JS_FlowForkRedispatchFramelessWork(void);
 /* Asked by a running step machine that is about to return JS_STEP_YIELD with no progress, only to ask the same
    question again at its next entry (a source read waiting for the snapshot the scheduler takes before it). The
    rest is the scheduler's, so the next entry continues this step: its dispatch is not counted again, and the

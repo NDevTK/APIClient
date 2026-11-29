@@ -7057,14 +7057,46 @@ static void engine_stand_rest(JSContext *ctx) {
    branch. A decision asked with no page frame standing (flow_step's same-origin ask of a declined request, whose
    arm may clone a job's parked continuation and no frame) stands nothing, and its assembly names no place. */
 static int g_fork_stood;
+/* The running member's counters at the forking decision whose assembly comes next (FlowPathCounters' re-ask
+   fields): raised by engine_stand_at_decision, taken and lowered by engine_sibling_assemble. */
+static struct { int armed; int64_t slot, path, framed, share; } g_fork_ask;
+
+/* `f`, an arm whose clone resumed in front of the question its fork asked, consults a slot at or below that question's:
+   what it re-dispatched on the way is no work of its path, so it takes its parent's counters at the ask, the place
+   a replay consuming the slot stands. Its re-ask (the decision cursor reaching `reask_slot`) ends the debt. */
+static void engine_arm_reask(Flow *f) {
+    DCHECKF(decide_cursor() <= f->pc.reask_slot,
+            "an arm consulted slot %d before re-asking the question its fork asked at slot %lld — its clone "
+            "resumed in front of that question, so no decision of its path lies between", decide_cursor(),
+            (long long)f->pc.reask_slot);
+    f->pc.path_work = f->pc.reask_path - engine_step_ran();
+    f->pc.framed_work = f->pc.reask_framed - engine_step_framed();
+    DCHECKF(f->pc.path_work >= 0 && f->pc.framed_work >= 0 && f->pc.framed_work <= f->pc.path_work,
+            "an arm re-asking at path work %lld (framed %lld) re-dispatched %lld units (framed %lld) — more than "
+            "its parent's whole path at the ask", (long long)f->pc.reask_path, (long long)f->pc.reask_framed,
+            (long long)engine_step_ran(), (long long)engine_step_framed());
+    JS_FlowBirthShareLoad((uint32_t)f->pc.reask_share);
+    JS_FlowStandArm(f->pc.stand_next - f->pc.reask_framed);
+    if (decide_cursor() == f->pc.reask_slot) f->pc.reask_slot = 0;
+}
 
 void engine_stand_at_decision(JSContext *ctx, int forked) {
     Flow *f = flow_running();
     uint64_t site;
 
-    DCHECK(f != NULL && g_in_step > 0 && !g_fork_stood && (!forked || g_fork_dec != NULL),
+    DCHECK(f != NULL && g_in_step > 0 && !g_fork_stood && !g_fork_ask.armed && (!forked || g_fork_dec != NULL),
            "a decision stood its member with no member stepping, with an earlier fork's stand unconsumed, or for a "
            "fork that prepared no arm");
+    if (forked) {
+        DCHECK(f->pc.reask_slot == 0, "a member forked before re-asking the question its own fork asked");
+        g_fork_ask.armed = 1;
+        g_fork_ask.slot = decide_cursor();
+        g_fork_ask.path = f->pc.path_work + engine_step_ran();
+        g_fork_ask.framed = f->pc.framed_work + engine_step_framed();
+        g_fork_ask.share = JS_FlowBirthShareRead();
+    } else if (f->pc.reask_slot != 0) {
+        engine_arm_reask(f);
+    }
     if (!JS_RunningSiteHash(ctx, &site)) return;
     engine_stand_running(f, FLOW_SITE_CODE, site);
     g_fork_stood = forked;
@@ -7137,32 +7169,29 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        other: it is an arm of the attacker source the snapshot stands before, which is no assumption and costs
        nothing, so it joins the snapshot's family and ranks as the snapshot does. */
     flow_fork_inherit(sib, parent, marks);
-    /* The arm's coordinate is the parent's at the arm's resume point: its coordinate at the open step's entry,
-       which the inheritance copied, and what that step ran before the fork, its compile work left out as the
-       step's closing charge leaves it out (flow_age_running), less the opcode a branch fork's clone resumes in
-       front of and the branch question it asks again, both of which it retires again; its framed coordinate is
-       less only their framed part, since the clone retires what no page frame stood over as frameless again. So
-       an arm and a replay consuming its slot reach each move at one coordinate. An arm that re-reaches its ask from the top of a step
-       is moved back to the step's opening by its caller (engine_arm_rereaches).
-       A parent not holding the thread rests at its coordinate. */
-    DCHECK(JS_FlowForkRedispatchWork() == 0 ||
-               (parent == flow_running() && g_in_step > 0 && (clone != NULL || parked != NULL)),
-           "a fork whose clone resumes in front of a dispatched opcode was assembled outside the running parent's "
-           "step, or with no clone");
-    if (parent == flow_running() && g_in_step > 0) {
-        const int64_t again = (int64_t)JS_FlowForkRedispatchWork();
-        const int64_t again_framed = again - (int64_t)JS_FlowForkRedispatchFramelessWork();
-
-        sib->pc.path_work += engine_step_ran() - again;
-        sib->pc.framed_work += engine_step_framed() - again_framed;
-        DCHECKF(sib->pc.framed_work >= 0 && sib->pc.framed_work <= sib->pc.path_work,
-                "an arm took framed work %lld at path work %lld off its parent's %lld and %lld, with the open step's "
-                "framed part %lld, all of it %lld, and %lld framed units re-dispatched — the framed part climbs "
-                "from zero and is a part of the path's work", (long long)sib->pc.framed_work,
-                (long long)sib->pc.path_work, (long long)parent->pc.framed_work, (long long)parent->pc.path_work, (long long)engine_step_framed(),
-                (long long)engine_step_ran(), (long long)again_framed);
+    /* The arm's coordinate. A clone resumes in front of the question its fork asked and asks it again, so the arm
+       stands at that ask, its parent's counters there, and owes the re-ask (engine_arm_reask), which places it
+       there again past whatever its clone re-dispatched. An arm with no clone is at its parent's coordinate at the
+       fork: the open step's entry, which the inheritance copied, and what that step ran, its compile work left
+       out as the step's closing charge leaves it out (flow_age_running); one that re-reaches its ask from the top
+       of a step is moved back to the step's opening by its caller (engine_arm_rereaches). A parent not holding
+       the thread rests at its coordinate. */
+    DCHECK(clone == NULL || (parent == flow_running() && g_in_step > 0 && g_fork_ask.armed),
+           "a fork's clone was assembled outside its running parent's step, or with no forking decision's ask "
+           "standing — every clone resumes in front of a question decide_arm asked");
+    if (parent == flow_running() && g_in_step > 0 && clone != NULL) {
+        sib->pc.path_work = sib->pc.reask_path = g_fork_ask.path;
+        sib->pc.framed_work = sib->pc.reask_framed = g_fork_ask.framed;
+        sib->pc.birth_share = sib->pc.reask_share = g_fork_ask.share;
+        sib->pc.reask_slot = g_fork_ask.slot;
+    } else if (parent == flow_running() && g_in_step > 0) {
+        sib->pc.path_work += engine_step_ran();
+        sib->pc.framed_work += engine_step_framed();
+        sib->pc.birth_share = JS_FlowBirthShareRead();
+    } else if (parent == flow_running()) {
+        sib->pc.birth_share = JS_FlowBirthShareRead();
     }
-    if (parent == flow_running()) sib->pc.birth_share = JS_FlowBirthShareRead();
+    g_fork_ask.armed = 0;
     sib->started = 1;                 /* hot: resume from the blobs (and the cloned frame, when there is one) */
     /* The clone is of the parent's selected agent's base, so the arm selects that agent; every other agent's
        base and parks are the parent's state too, cloned onto the arm. */
@@ -11073,6 +11102,10 @@ static void engine_work_bank(JSContext *ctx, uint64_t units) {
             "dispatch, so this is a count that stopped being one", (unsigned long long)units,
             (long long)g_service_work);
     g_service_work += (int64_t)units;
+    DCHECKF(flow_running()->pc.reask_slot == 0 || engine_clock_coord() == flow_running()->pc.reask_path,
+            "an arm banked work at coordinate %lld before re-asking its fork's question at %lld — what its clone "
+            "re-dispatches is no work of its path, so nothing reads its clock there",
+            (long long)engine_clock_coord(), (long long)flow_running()->pc.reask_path);
     event_loop_work_reach(ctx, engine_clock_coord());
     /* …and the selected agent's charge, which flow_select_agent compares between the flow's agents. */
     flow_agent_running(flow_running())->work += units;
