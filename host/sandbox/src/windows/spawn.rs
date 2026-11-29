@@ -60,15 +60,13 @@ const MITIGATIONS: u64 =
     (1 << 12) | (1 << 16) | (1 << 20) | (1 << 24) | (1 << 32) | (1 << 52) | (1 << 56);
 
 /// winbase.h's PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON: no win32k system call,
-/// so no USER or GDI code runs, as Chromium locks down its renderers. Every role but the chrome, which draws.
+/// so no USER or GDI code runs, as Chromium locks down its renderers. Every role: the chrome rasterizes into
+/// pixels the zone presents, so it reaches no desktop.
 const WIN32K_LOCKDOWN: u64 = 1 << 28;
 
 /// The creation mitigation policies of `role`.
-fn mitigations(role: Role) -> u64 {
-    match role {
-        Role::Engine | Role::Network => MITIGATIONS | WIN32K_LOCKDOWN,
-        Role::Chrome => MITIGATIONS,
-    }
+fn mitigations(_role: Role) -> u64 {
+    MITIGATIONS | WIN32K_LOCKDOWN
 }
 
 /// winnt.h's SECURITY_MANDATORY_LOW_RID.
@@ -137,22 +135,18 @@ enum TokenLevel {
     /// USER_RESTRICTED_SAME_ACCESS: nothing removed, and access checked a second time against the user and
     /// every group, so it grants what this process's token grants. The initial token of the engine and chrome.
     RestrictedSameAccess,
-    /// USER_LIMITED: every privilege but traverse removed, every group but Users, Everyone and Interactive
-    /// deny-only, and access checked a second time against Everyone, Users, RESTRICTED and the logon session.
-    Limited,
     /// USER_LOCKDOWN: every privilege removed, the user and every group deny-only, and the second check
     /// against the NULL SID alone, which no object grants.
     Lockdown,
 }
 
-/// The token a role's program holds after its lockdown: the lockdown token for the engine, which touches no
-/// object of its own; the limited one for the chrome, which reaches its desktop; and for the network role,
-/// which reads the files the zone grants its AppContainer, this process's own (appcontainer.rs).
+/// The token a role's program holds after its lockdown: the lockdown token for the engine and the chrome
+/// (an engine instance over the chrome's own document), which touch no object of their own; and for the
+/// network role, which reads the files the zone grants its AppContainer, this process's own (appcontainer.rs).
 fn final_level(role: Role) -> TokenLevel {
     match role {
-        Role::Engine => TokenLevel::Lockdown,
+        Role::Engine | Role::Chrome => TokenLevel::Lockdown,
         Role::Network => TokenLevel::Unprotected,
-        Role::Chrome => TokenLevel::Limited,
     }
 }
 
@@ -180,25 +174,11 @@ fn restricted_token(level: TokenLevel) -> OwnedHandle {
     check(r, "OpenProcessToken");
     let own = owned(own, "OpenProcessToken");
     let groups = token_info(raw(&own), TokenGroups);
-    // SAFETY: GetTokenInformation(TokenGroups) wrote a TOKEN_GROUPS and its array at the buffer's start.
-    let logon: PSID = unsafe {
-        let g = &*(groups.as_ptr() as *const TOKEN_GROUPS);
-        let all = std::slice::from_raw_parts(g.Groups.as_ptr(), g.GroupCount as usize);
-        all.iter()
-            .find(|s| (s.Attributes as i32 & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)
-            .map(|s| s.Sid)
-            .expect("this process's token names its logon session")
-    };
     let user = token_info(raw(&own), TokenUser);
     // SAFETY: GetTokenInformation(TokenUser) wrote a TOKEN_USER at the buffer's start.
     let user_sid = unsafe { (*(user.as_ptr() as *const TOKEN_USER)).User.Sid };
     let mut sids = match level {
         TokenLevel::Unprotected | TokenLevel::RestrictedSameAccess => Vec::new(),
-        TokenLevel::Limited => vec![
-            well_known(WinWorldSid),
-            well_known(WinBuiltinUsersSid),
-            well_known(WinRestrictedCodeSid),
-        ],
         TokenLevel::Lockdown => vec![well_known(WinNullSid)],
     };
     let mut restrict: Vec<SID_AND_ATTRIBUTES> = sids
@@ -210,19 +190,8 @@ fn restricted_token(level: TokenLevel) -> OwnedHandle {
         .collect();
     let privileges = token_info(raw(&own), TokenPrivileges);
     // restricted_token_utils.cc's deny_sids: every group but the integrity label and the logon session
-    // deny-only (restricted_token.cc's BuildDenyOnlySids), but for USER_LIMITED's exceptions (Users,
-    // Everyone, Interactive); USER_LOCKDOWN makes the user deny-only too, USER_RESTRICTED_SAME_ACCESS and
-    // USER_UNPROTECTED none.
-    let exceptions = match level {
-        TokenLevel::Limited => vec![
-            well_known(WinBuiltinUsersSid),
-            well_known(WinWorldSid),
-            well_known(WinInteractiveSid),
-        ],
-        TokenLevel::Unprotected | TokenLevel::RestrictedSameAccess | TokenLevel::Lockdown => {
-            Vec::new()
-        }
-    };
+    // deny-only (restricted_token.cc's BuildDenyOnlySids); USER_LOCKDOWN makes the user deny-only too,
+    // USER_RESTRICTED_SAME_ACCESS and USER_UNPROTECTED none.
     let mut disable: Vec<SID_AND_ATTRIBUTES> = Vec::new();
     // SAFETY: GetTokenInformation wrote a TOKEN_USER, a TOKEN_GROUPS and a TOKEN_PRIVILEGES at the starts of
     // their buffers, which outlive the CreateRestrictedToken call below.
@@ -244,12 +213,7 @@ fn restricted_token(level: TokenLevel) -> OwnedHandle {
                 }
                 continue;
             }
-            let excepted = integrity
-                || logon
-                || exceptions
-                    .iter()
-                    .any(|e| EqualSid(sa.Sid, e.as_ptr().cast_mut().cast()) != 0);
-            if !excepted {
+            if !(integrity || logon) {
                 disable.push(SID_AND_ATTRIBUTES {
                     Sid: sa.Sid,
                     Attributes: 0,
@@ -265,27 +229,19 @@ fn restricted_token(level: TokenLevel) -> OwnedHandle {
                 Sid: user_sid,
                 Attributes: 0,
             }),
-            TokenLevel::Unprotected | TokenLevel::Limited => {}
+            TokenLevel::Unprotected => {}
         }
         let p = &*(privileges.as_ptr() as *const TOKEN_PRIVILEGES);
         std::slice::from_raw_parts(p.Privileges.as_ptr(), p.PrivilegeCount as usize).to_vec()
     };
-    if level == TokenLevel::Limited {
-        restrict.push(SID_AND_ATTRIBUTES {
-            Sid: logon,
-            Attributes: 0,
-        });
-    }
-    // DeleteAllPrivileges: USER_LIMITED keeps the traverse privilege (SeChangeNotify, which
-    // DISABLE_MAX_PRIVILEGE spares); USER_LOCKDOWN loses it too, so every privilege is named.
+    // DeleteAllPrivileges: USER_LOCKDOWN loses every privilege, traverse included, so every one is named.
     let (flags, delete): (u32, &[LUID_AND_ATTRIBUTES]) = match level {
         TokenLevel::Unprotected | TokenLevel::RestrictedSameAccess => (0, &[]),
-        TokenLevel::Limited => (DISABLE_MAX_PRIVILEGE, &[]),
         TokenLevel::Lockdown => (0, &all_privileges),
     };
     let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: every SID and privilege pointer names a live buffer (`sids`, `groups`, `user`, `privileges`,
-    // `exceptions`) for the call.
+    // SAFETY: every SID and privilege pointer names a live buffer (`sids`, `groups`, `user`, `privileges`) for
+    // the call.
     let r = unsafe {
         CreateRestrictedToken(
             raw(&own),

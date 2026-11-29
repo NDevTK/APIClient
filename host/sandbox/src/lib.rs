@@ -44,7 +44,8 @@ pub enum Role {
     Engine,
     /// The network stack: TCP connect, the resolver's configuration and the CA files it is given.
     Network,
-    /// The browser chrome's drawing: no file and no network.
+    /// The browser chrome: one engine instance whose only document is the host's own chrome document,
+    /// under the engine's policy. It is never handed page bytes.
     Chrome,
 }
 

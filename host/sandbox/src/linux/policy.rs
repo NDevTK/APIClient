@@ -120,10 +120,8 @@ fn engine_filter() -> Filter {
 pub(super) fn filter(role: Role) -> Filter {
     match role {
         Role::Network => network_filter(),
-        Role::Engine => engine_filter(),
-        Role::Chrome => panic!(
-            "the chrome process's seccomp policy is unbuilt: trace the chrome process once it draws and state its \
-             allowlist here"
-        ),
+        // The chrome process is an engine instance over the chrome's own document, so it makes the engine's
+        // calls and no other.
+        Role::Engine | Role::Chrome => engine_filter(),
     }
 }
