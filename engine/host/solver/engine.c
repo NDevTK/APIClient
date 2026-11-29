@@ -1645,10 +1645,15 @@ static uint64_t host_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, con
             "coordinate — slots only climb on a path, so the answered send is already behind it",
             (long long)pending_get_int(e, PEND_SLOT));
 #if APICLIENT_DEV
-    /* The identity check, a second derivation a release build does not make, so it is no work of the path. */
+    /* The identity check, a second derivation a release build does not make, so it is no work of the path; the op's
+       record is read inside an analysis span, where its parse and its births retire nothing. */
     APICLIENT_UNPRICED_BLOCK {
+        ThreadWorkAnalysis span;
+
         reply_record_key(reply_record_by_id(id), &k);
+        thread_work_analysis_begin(&span);
         host_send_key(ctx, op, &here);
+        thread_work_analysis_end(&span);
         reply_key_differences(&here, &k, /*with_credentials*/1, diff, sizeof diff);
         DCHECKF(!diff[0],
                 "a replay's send at slot %lld asks `%s %s` where its path's send was answered by record %llu for "
