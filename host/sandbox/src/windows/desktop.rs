@@ -5,6 +5,10 @@
 //!
 //! user32.dll is loaded here at run time, never imported: the engine and network roles are this same binary
 //! under win32k lockdown, where an import of user32 fails the process before main.
+//!
+//! A sandboxed process connects to its station and desktop when user32 initializes, which a role that uses
+//! user32 does under its initial token, as Chromium's targets do through their imports: the final token
+//! holds RESTRICTED among the SIDs of its second check, which the desktop's deny entry names.
 
 use std::sync::OnceLock;
 

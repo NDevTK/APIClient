@@ -598,11 +598,14 @@ mod probe {
     }
 
     /// A chrome-role child (no win32k lockdown) that reports its thread's desktop's name, through a run-time
-    /// load of user32.dll as desktop.rs makes one.
+    /// load of user32.dll as desktop.rs makes one, before its lockdown and after it: user32's initialization
+    /// connects the process to its station and desktop under the initial token, as a static import would.
     fn desktop_child() -> ! {
+        let before = desktop_name();
         let mut locked = lockdown(Role::Chrome, &[]);
+        let after = desktop_name();
         let mut chan = locked.channel();
-        write!(chan, "{}", desktop_name()).expect("the report");
+        write!(chan, "{before}|{after}").expect("the report");
         std::process::exit(0);
     }
 
@@ -648,11 +651,13 @@ mod probe {
         }
     }
 
-    /// A child that loads user32.dll and reports the outcome.
-    fn user32_child() -> ! {
-        let mut locked = lockdown(Role::Engine, &[]);
+    /// A child of `role` that loads user32.dll under its initial token, which reads system DLLs, and reports
+    /// the outcome after its lockdown.
+    fn user32_child(role: Role) -> ! {
+        let code = load_user32();
+        let mut locked = lockdown(role, &[]);
         let mut chan = locked.channel();
-        write!(chan, "{}", load_user32()).expect("the report");
+        write!(chan, "{code}").expect("the report");
         std::process::exit(0);
     }
 
@@ -688,7 +693,10 @@ mod probe {
             open_child(Role::Chrome, &args[2]);
         }
         if args.len() == 2 && args[1] == "--user32" {
-            user32_child();
+            user32_child(Role::Engine);
+        }
+        if args.len() == 2 && args[1] == "--user32-chrome" {
+            user32_child(Role::Chrome);
         }
         if args.len() == 2 && args[1] == "--desktop" {
             desktop_child();
@@ -764,32 +772,40 @@ mod probe {
             (&control, control_exit),
             armed == "5" && control == "0",
         ));
-        // win32k lockdown: user32.dll's initialization fails in the engine role; the probe itself loading it is
-        // the control.
+        // win32k lockdown: user32.dll's initialization fails in the engine role (ERROR_DLL_INIT_FAILED, 1114,
+        // not a refusal to open the file, 5); the control is a chrome-role child, without the mitigation,
+        // loading it under the same initial token on the same desktop.
         let (armed, armed_exit) = report_of(
             &me,
             Role::Engine,
             &[OsStr::new("sandbox_probe"), OsStr::new("--user32")],
         );
-        let control = load_user32();
+        let (control, control_exit) = report_of(
+            &me,
+            Role::Chrome,
+            &[OsStr::new("sandbox_probe"), OsStr::new("--user32-chrome")],
+        );
         rows.push(row(
             "win32k lockdown: user32.dll does not load",
             (&armed, armed_exit),
-            control,
-            armed != "0" && !armed.is_empty() && control == 0,
+            (&control, control_exit),
+            armed == "1114" && control == "0",
         ));
-        // The alternate desktop: a chrome-role child's thread desktop is the sandbox's, not the probe's own.
+        // The alternate desktop: a chrome-role child's thread desktop is the sandbox's before its lockdown and
+        // after it, not the probe's own. A failure before lockdown, under a token with the zone's access, is
+        // the session refusing the desktop; one only after it is the role's final token.
         let (armed, armed_exit) = report_of(
             &me,
             Role::Chrome,
             &[OsStr::new("sandbox_probe"), OsStr::new("--desktop")],
         );
         let control = desktop_name();
+        let (before, after) = armed.split_once('|').unwrap_or((armed.as_str(), ""));
         rows.push(row(
             "alternate desktop",
             (&armed, armed_exit),
             &control,
-            armed.starts_with("sbox_alternate_desktop_") && control != armed,
+            before.starts_with("sbox_alternate_desktop_") && after == before && control != before,
         ));
         common::report(&rows);
     }
