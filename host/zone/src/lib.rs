@@ -2,14 +2,16 @@
 //! `egress_url` reads off its address), the Origin and Referer it speaks with (`request_referrer`), the header
 //! list the followed Chromium sends (`chrome_request`), the CORS protocol over it and its reply (`cors`, with the
 //! CORS-preflight fetch's judgement and cache in `cors_preflight`), and the
-//! engine's statement of what it is owed (`pending`, and `xhr_send` for an XMLHttpRequest's fetch); and the
-//! merged surface of every document and session (`record_store`).
+//! engine's statement of what it is owed (`pending`, and `xhr_send` for an XMLHttpRequest's fetch); the
+//! merged surface of every document and session (`record_store`); and what the person typed into the address
+//! bar (`omnibox`).
 
 pub mod chrome_request;
 pub mod cors;
 pub mod cors_preflight;
 pub mod egress_policy;
 pub mod egress_url;
+pub mod omnibox;
 pub mod pending;
 pub mod record_store;
 pub mod request_referrer;
