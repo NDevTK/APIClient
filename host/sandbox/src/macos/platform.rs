@@ -47,11 +47,41 @@ pub(crate) fn touch(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-/// Unbuilt with the macOS backend (macos/mod.rs's residual), which starts no engine process to grant room to.
-pub(crate) fn commit_room() -> u64 {
-    panic!(
-        "the macOS commit room is unbuilt with the macOS sandbox backend, which starts no engine process"
+/// sysctlbyname(3) of a fixed-size integer `name`.
+fn sysctl<T: Copy + Default>(name: &std::ffi::CStr) -> T {
+    let mut v = T::default();
+    let mut len = size_of::<T>();
+    // SAFETY: a NUL-terminated name and a writable value of the size passed; no new value.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            (&mut v as *mut T).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    assert!(
+        rc == 0 && len == size_of::<T>(),
+        "sysctl {} failed or answered {len} bytes: {}",
+        name.to_string_lossy(),
+        std::io::Error::last_os_error()
     );
+    v
+}
+
+/// The bytes the system could still commit to this host's processes: the kernel's own available-memory figure,
+/// kern.memorystatus_level, which XNU's vm_pressure_response (osfmk/vm/vm_pageout.c) sets to the memorystatus
+/// available pages as a whole percentage of all pages, times hw.memsize. It is the macOS counterpart of Linux's
+/// MemAvailable, read in steps of one percent.
+pub(crate) fn commit_room() -> u64 {
+    let level: u32 = sysctl(c"kern.memorystatus_level");
+    let memsize: u64 = sysctl(c"hw.memsize");
+    assert!(
+        level <= 100,
+        "kern.memorystatus_level is a percentage and reads {level}"
+    );
+    memsize / 100 * u64::from(level)
 }
 
 extern "C" fn on_stop(_: libc::c_int) {
