@@ -10,12 +10,12 @@
  * is a place where twenty of them are written down in full.
  *
  * Why it is the engine's. It decodes a body into an ADDRESS, the one protocol capability whose consumer exists
- * in C. Everything else there (protobuf/JSPB trees,
+ * in C. Every other protocol decoder (protobuf/JSPB trees,
  * gRPC-Web frames, SSE, NDJSON, GraphQL, batchexecute) decodes a body into a SCHEMA, and schema inference is
  * `moat_schema.c`'s, which is not written; this one decodes a body into an ADDRESS, and `solver/endpoint.c`
  * has taken addresses since before this file existed. THE TEST IS THE INPUT, NOT THE LANGUAGE: this decodes a
  * body THE ENGINE'S OWN `fetch()` composed, mid-flow, where the answer must fork per arm and park with the
- * flow. 
+ * flow.
  *
  * WHERE IT IS CALLED FROM. `core/fetch/fetch.c`, on the line that already records the outer request's own
  * endpoint — the one point that holds the request's header list, the extracted body bytes and §5.1's body

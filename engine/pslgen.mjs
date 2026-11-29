@@ -136,4 +136,3 @@ function rsText(N, W, E, version, commit) {
     ...arr("PSL_NORMAL", N), "", ...arr("PSL_WILDCARD", W), "", ...arr("PSL_EXCEPTION", E), "",
   ].join("\n");
 }
-
