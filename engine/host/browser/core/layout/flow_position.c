@@ -109,7 +109,9 @@ static CssPx fp_icb_width(lxb_dom_element_t *el)
    `direction` decides (core/layout/used_value.h, with §10.1's "the 'direction' property of the initial
    containing block is the same as for the root element"). In `ltr` the border box begins one `margin-left` in;
    in `rtl` at the block's width less `margin-right` less the border box's width. Where §10.3.3's equation holds
-   they coincide; an over-constrained `rtl` box differs exactly where the spec says. */
+   they coincide; an over-constrained `rtl` box differs exactly where the spec says. Its operands are the box's
+   size's and its containing block's, which a caller under a resting job asks first
+   (`used_value_offset_operands_ask`): an intrinsic `width` is a layout of the box's content. */
 static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
 {
     FlowFloatAvoid avoid;
@@ -545,7 +547,9 @@ static bool fp_caption_origin(lxb_dom_element_t *el, FlowPoint *out)
     FlowPoint o;
     CssPx top;
 
-    if (!flow_border_box_origin_ask(table, &o) || !block_flow_child_top_ask(el, &top)) return false;
+    if (!flow_border_box_origin_ask(table, &o) || !block_flow_child_top_ask(el, &top) ||
+        !used_value_offset_operands_ask(el, false))
+        return false;
     out->x = css_px_add(o.x, fp_left_offset(el, used_value_containing_block_width(el)));
     out->y = css_px_add(o.y, top);
     return true;
@@ -1007,6 +1011,7 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
        and "margins of the root element's box do not collapse" (§8.3.1 'Collapsing margins'), so the vertical
        distance is its own used `margin-top`. */
     if (fp_is_root(n)) {
+        if (!used_value_offset_operands_ask(el, false)) return false;
         p.x = fp_left_offset(el, fp_icb_width(el));
         /* §9.4.1's vertical rule at the top of the containing block, with §8.3.1's root-element exception. */
         p.y = used_value_px(el, "margin-top");
@@ -1026,7 +1031,9 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
            "not the root. The two tests are the same test (a node whose parent is the Document), so they have "
            "come apart",
            box_subject(el, nbuf, sizeof nbuf), box_subject_node(n->parent, vbuf, sizeof vbuf));
-    if (!flow_border_box_origin_ask(cb, &o) || !block_flow_child_top_ask(el, &top)) return false;
+    if (!flow_border_box_origin_ask(cb, &o) || !block_flow_child_top_ask(el, &top) ||
+        !used_value_offset_operands_ask(el, false))
+        return false;
     p.x = css_px_add(css_px_add(o.x, used_value_leading_edge_px(cb, false)),
                      fp_left_offset(el, used_value_containing_block_width(el)));
     p.y = css_px_add(css_px_add(o.y, used_value_leading_edge_px(cb, true)), top);
