@@ -47,6 +47,18 @@ use crate::{Exit, Role};
 const MITIGATIONS: u64 =
     (1 << 12) | (1 << 16) | (1 << 20) | (1 << 24) | (1 << 32) | (1 << 52) | (1 << 56);
 
+/// winbase.h's PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON: no win32k system call,
+/// so no USER or GDI code runs, as Chromium locks down its renderers. Every role but the chrome, which draws.
+const WIN32K_LOCKDOWN: u64 = 1 << 28;
+
+/// The creation mitigation policies of `role`.
+fn mitigations(role: Role) -> u64 {
+    match role {
+        Role::Engine | Role::Network => MITIGATIONS | WIN32K_LOCKDOWN,
+        Role::Chrome => MITIGATIONS,
+    }
+}
+
 /// winnt.h's SECURITY_MANDATORY_LOW_RID.
 const LOW_RID: u32 = 0x1000;
 
@@ -344,7 +356,7 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
         unsafe { InitializeProcThreadAttributeList(list, 2, 0, &mut size) },
         "InitializeProcThreadAttributeList",
     );
-    let mitigations = MITIGATIONS;
+    let mitigations = mitigations(spec.role);
     // SAFETY: `handles` and `mitigations` outlive CreateProcessAsUserW, which reads them.
     unsafe {
         check(

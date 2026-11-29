@@ -584,6 +584,43 @@ mod probe {
         std::process::exit(0);
     }
 
+    /// LoadLibraryW of user32.dll, whose initialization makes win32k system calls: 0 where it loads, else
+    /// the OS error.
+    fn load_user32() -> i32 {
+        let name: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+        // SAFETY: a NUL-terminated wide name.
+        let h = unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(name.as_ptr()) };
+        if h.is_null() {
+            std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)
+        } else {
+            0
+        }
+    }
+
+    /// A child that loads user32.dll and reports the outcome.
+    fn user32_child() -> ! {
+        let mut locked = lockdown(Role::Engine, &[]);
+        let mut chan = locked.channel();
+        write!(chan, "{}", load_user32()).expect("the report");
+        std::process::exit(0);
+    }
+
+    /// Spawns this binary in the engine role with `args` and reads its one report.
+    fn report_of(me: &std::path::Path, args: &[&OsStr]) -> (String, apiclient_sandbox::Exit) {
+        let (mut zone, child) = channel();
+        let s = Sandboxed::spawn(Spec {
+            role: Role::Engine,
+            program: me,
+            args,
+            env: &[],
+            channel: child,
+        })
+        .unwrap_or_else(|r| panic!("{}", r.0));
+        let mut out = String::new();
+        zone.read_to_string(&mut out).expect("the report");
+        (out, s.end(END_GRACE))
+    }
+
     pub fn main() {
         apiclient_sandbox::enter_reaper_if_requested();
         apiclient_check::install();
@@ -591,6 +628,9 @@ mod probe {
         let args: Vec<String> = std::env::args().collect();
         if args.len() == 3 && args[1] == "--open" {
             open_child(&args[2]);
+        }
+        if args.len() == 2 && args[1] == "--user32" {
+            user32_child();
         }
         let me = std::env::current_exe().expect("this binary's path");
         let mut rows = common::rows(&me);
@@ -626,6 +666,17 @@ mod probe {
             (&out, exit),
             control,
             out == "5" && control == 0,
+        ));
+        // win32k lockdown: user32.dll's initialization fails in the engine role; the probe itself loading it is
+        // the control.
+        let (armed, armed_exit) =
+            report_of(&me, &[OsStr::new("sandbox_probe"), OsStr::new("--user32")]);
+        let control = load_user32();
+        rows.push(row(
+            "win32k lockdown: user32.dll does not load",
+            (&armed, armed_exit),
+            control,
+            armed != "0" && !armed.is_empty() && control == 0,
         ));
         common::report(&rows);
     }
