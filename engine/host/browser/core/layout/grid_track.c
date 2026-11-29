@@ -38,21 +38,23 @@ static void gt_require_initial(lxb_dom_element_t *el, const char *name, const ch
     free(v);
 }
 
-/* The container's side of the residual in grid_track.h: every property that would change its columns other
-   than their explicit track list. */
-static void gt_require_supported_columns(lxb_dom_element_t *c)
+/* The container's side of the residual in grid_track.h: the placement property its placement reads as initial. */
+static void gt_require_supported_flow(lxb_dom_element_t *c)
 {
-    gt_require_initial(c, "grid-auto-columns", "auto",
-                       "css-grid-1 §7.6 \"Implicit Track Sizing\"' sizing functions for the implicit columns");
     gt_require_initial(c, "grid-auto-flow", "row",
                        "css-grid-1 §8.5 \"Grid Item Placement Algorithm\" for column flow and `dense` packing");
 }
 
-/* The container's side for its rows. */
-static void gt_require_supported_rows(lxb_dom_element_t *c)
+/* The sizing functions of track `t` of an axis whose track list `ex` sizes its first tracks, past which css-grid-1 §7.6's `auto_list` (`grid-auto-columns` or
+   `grid-auto-rows`) sizes it: "If multiple track sizes are given, the pattern is repeated as necessary to find
+   the size of the affected tracks. The first track after the last explicitly-sized track receives the first
+   specified size, and so on forwards". Placement adds no track before the explicit grid
+   (core/layout/grid_placement.h), so the backward half of that sentence has no track to size. */
+static const CssGridTrackSize *gt_track_size_of(const GridExplicitTracks *ex, const CssGridTrackList *auto_list,
+                                                size_t t)
 {
-    gt_require_initial(c, "grid-auto-rows", "auto",
-                       "css-grid-1 §7.6 \"Implicit Track Sizing\"' sizing functions for the implicit rows");
+    DCHECK(auto_list->n >= 1, "css-grid-1 §7.6's <track-size>+ reached track sizing with no size in it");
+    return t < ex->list.n ? &ex->list.tracks[t] : &auto_list->tracks[(t - ex->list.n) % auto_list->n];
 }
 
 /* `item`'s number among `container`'s grid items, in order-modified document order. */
@@ -258,18 +260,21 @@ static bool gt_track_occupied(const GridAxisSizing *g, size_t t)
     return false;
 }
 
-/* The axis's tracks: the explicit ones (core/layout/grid_explicit_tracks.h), then the implicit ones §8.5's
-   placement needs, which `grid-auto-rows` and `grid-auto-columns` size, both at their initial `auto` (§7.6).
-   "The auto-fit keyword behaves the same as auto-fill, except that after grid item placement any empty repeated
-   tracks are collapsed", and "a collapsed grid track is treated as having a fixed track sizing function of 0px,
+/* The axis's tracks: the explicit ones (core/layout/grid_explicit_tracks.h), then the ones the track list does
+   not size, which §7.6's `grid-auto-rows` or `grid-auto-columns` sizes: the implicit ones §8.5's placement needs
+   and any explicit one the template's areas add (§7.1 "The Explicit Grid"). css-grid-1 §7.2.3.2 "Repeat-to-fill:
+   auto-fill and auto-fit repetitions": "The auto-fit keyword behaves the same as auto-fill, except that after
+   grid item placement any empty repeated tracks are collapsed", and "a collapsed grid track is treated as having a fixed track sizing function of 0px,
    and the gutters on either side of it ... collapse". */
 static void gt_tracks_init(GridAxisSizing *g)
 {
     GridExplicitTracks ex;
-    CssGridTrackSize implicit, collapsed;
+    CssGridTrackList auto_list;
+    CssGridTrackSize collapsed;
     size_t i, total = g->vertical ? g->placement.rows : g->placement.columns;
 
     (void)grid_explicit_tracks(g->container, g->vertical, g->constraint != GRID_SIZING_AVAILABLE, &ex);
+    css_computed_grid_auto_tracks(g->container, g->vertical ? "grid-auto-rows" : "grid-auto-columns", &auto_list);
     memset(&collapsed, 0, sizeof collapsed);
     collapsed.min.kind = collapsed.max.kind = CSS_GRID_BREADTH_LENGTH;
     collapsed.min.length.kind = collapsed.max.length.kind = CSS_LENGTH_ABSOLUTE;
@@ -279,11 +284,9 @@ static void gt_tracks_init(GridAxisSizing *g)
 
         gt_push(g, collapse ? &collapsed : &ex.list.tracks[i])->collapsed = collapse;
     }
+    while (g->ntracks < total) gt_push(g, gt_track_size_of(&ex, &auto_list, g->ntracks));
     grid_explicit_tracks_free(&ex);
-    memset(&implicit, 0, sizeof implicit);
-    implicit.min.kind = CSS_GRID_BREADTH_AUTO;
-    implicit.max.kind = CSS_GRID_BREADTH_AUTO;
-    while (g->ntracks < total) gt_push(g, &implicit);
+    css_grid_track_list_free(&auto_list);
 }
 
 /* css-grid-1 §10.1 "Gutters: the row-gap, column-gap, and gap properties": "each gutter is treated as an extra,
@@ -328,8 +331,7 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
                 css_computed_display_is(container, CSS_KEYWORD_INLINE_GRID),
             "css-grid-1 §11.3 was begun over %s, which generates no grid container box",
             box_subject(container, buf, sizeof buf));
-    gt_require_supported_columns(container);
-    gt_require_supported_rows(container);
+    gt_require_supported_flow(container);
     g->container = container;
     g->vertical = vertical;
     g->constraint = constraint;
@@ -1343,24 +1345,26 @@ bool grid_container_inline_sizes_ask(lxb_dom_element_t *container, CssPx *min_co
 bool grid_item_track_min_is_auto(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical)
 {
     GridExplicitTracks ex;
+    CssGridTrackList auto_list;
     GridPlacement p;
     size_t k = gt_item_index(container, item), start, span, t;
-    bool any, autoish = false, flex = false;
+    bool autoish = false, flex = false;
 
     grid_track_placement(container, &p);
     DCHECK(k < p.n, "a grid item's tracks were asked for an item its container's placement did not place");
     start = vertical ? p.cells[k].row : p.cells[k].col;
     span = vertical ? p.cells[k].rows : p.cells[k].cols;
     grid_placement_free(&p);
-    any = grid_explicit_tracks(container, vertical, false, &ex);
+    (void)grid_explicit_tracks(container, vertical, false, &ex);
+    css_computed_grid_auto_tracks(container, vertical ? "grid-auto-rows" : "grid-auto-columns", &auto_list);
     for (t = start; t < start + span; t++) {
-        /* An implicit track, and every track of a `none` list, is `auto` (§7.6). */
-        bool listed = any && t < ex.list.n;
+        const CssGridTrackSize *size = gt_track_size_of(&ex, &auto_list, t);
 
-        if (!listed || ex.list.tracks[t].min.kind == CSS_GRID_BREADTH_AUTO) autoish = true;
-        if (listed && ex.list.tracks[t].max.kind == CSS_GRID_BREADTH_FLEX) flex = true;
+        if (size->min.kind == CSS_GRID_BREADTH_AUTO) autoish = true;
+        if (size->max.kind == CSS_GRID_BREADTH_FLEX) flex = true;
     }
     grid_explicit_tracks_free(&ex);
+    css_grid_track_list_free(&auto_list);
     return autoish && !(span > 1 && flex);
 }
 
@@ -1370,6 +1374,6 @@ CssPx grid_item_content_size_suggestion_inline(lxb_dom_element_t *container, lxb
            "a content size suggestion was asked for an element that is not a box-tree child of the grid "
            "container named");
     DCHECK(!scroll_container_is(item), "css-grid-1 §6.6 gives a scroll container no content-based minimum");
-    gt_require_supported_columns(container);
+    gt_require_supported_flow(container);
     return gt_content_size_suggestion(item);
 }

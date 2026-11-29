@@ -2492,6 +2492,41 @@ bool css_computed_grid_track_list(lxb_dom_element_t *el, const char *name, CssGr
     return parsed;
 }
 
+void css_computed_grid_auto_tracks(lxb_dom_element_t *el, const char *name, CssGridTrackList *out)
+{
+    char *cascaded;
+    CssCvFontCtx slot;
+    CssFontMetrics font;
+    lxb_dom_element_t *parent;
+    bool parsed = false;
+
+    DCHECK(el != NULL && out != NULL, "a computed implicit track size was asked for with no element or no out");
+    DCHECKF(strcmp(name, "grid-auto-columns") == 0 || strcmp(name, "grid-auto-rows") == 0,
+            "`%s` is not one of css-grid-1 §7.6's two implicit track sizing properties", name);
+    cascaded = css_cv_cascaded(el, name);
+    font = css_cv_font_metrics(&slot, el, name);
+    switch (css_defaulting_of(name, cascaded)) {
+    case CSS_DEFAULTING_DECLARED:
+        parsed = css_grid_track_sizes_parse(css_cv_realm(el), &font, cascaded, out);
+        break;
+    case CSS_DEFAULTING_INHERITED:
+        /* CSS Cascade 5 §7.2 "Inheritance": the parent's computed value, which the root has none of. */
+        parent = css_parent_element(el);
+        if (parent != NULL) {
+            free(cascaded);
+            css_computed_grid_auto_tracks(parent, name, out);
+            return;
+        }
+        break;
+    case CSS_DEFAULTING_INITIAL:
+        break;
+    }
+    free(cascaded);
+    if (!parsed) parsed = css_grid_track_sizes_parse(css_cv_realm(el), &font, "auto", out);
+    DCHECKF(parsed && out->n >= 1, "`%s`'s initial value `auto` did not parse as css-grid-1 §7.6's <track-size>+",
+            name);
+}
+
 bool css_computed_grid_template_areas(lxb_dom_element_t *el, CssGridTemplateAreas *out)
 {
     char *cascaded;

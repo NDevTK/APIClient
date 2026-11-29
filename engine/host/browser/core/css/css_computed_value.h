@@ -200,6 +200,12 @@ bool css_computed_transform_list(lxb_dom_element_t *el, CssTransformList *out);
    here; the caller refuses them. */
 bool css_computed_grid_track_list(lxb_dom_element_t *el, const char *name, CssGridTrackList *out);
 
+/* css-grid-1 §7.6's computed `<track-size>+` of `name` — `grid-auto-columns` or `grid-auto-rows` — on `el`, with
+   lengths absolutized and percentages kept, as §7.2.5 computes a track listing. At least one track: the initial
+   value `auto`, which an invalid declaration also computes to, is one `auto` track. The caller releases `*out`
+   with `css_grid_track_list_free`. */
+void css_computed_grid_auto_tracks(lxb_dom_element_t *el, const char *name, CssGridTrackList *out);
+
 /* css-grid-1 §7.3's computed `grid-template-areas` on `el`, "the keyword none or a list of string values", as
    the named areas those strings define. False for `none`, which an invalid declaration also computes to. The
    caller releases `*out` with `css_grid_template_areas_free`. */

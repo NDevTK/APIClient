@@ -71,4 +71,10 @@ bool css_grid_track_list_parse(JSContext *realm, const CssFontMetrics *font, con
                                CssGridTrackList *out);
 void css_grid_track_list_free(CssGridTrackList *list);
 
+/* `text` against css-grid-1 §7.6 "Implicit Track Sizing: the grid-auto-rows and grid-auto-columns properties"'
+   `<track-size>+`, lengths absolutized as above, into `out->tracks` with no line names and no `<auto-repeat>`.
+   False for text outside the grammar, with `*out` empty. */
+bool css_grid_track_sizes_parse(JSContext *realm, const CssFontMetrics *font, const char *text,
+                                CssGridTrackList *out);
+
 #endif

@@ -352,3 +352,27 @@ bool css_grid_track_list_parse(JSContext *realm, const CssFontMetrics *font, con
     }
     return true;
 }
+
+bool css_grid_track_sizes_parse(JSContext *realm, const CssFontMetrics *font, const char *text,
+                                CssGridTrackList *out)
+{
+    size_t cap = 0;
+    const char *s = text;
+
+    DCHECK(text != NULL && out != NULL, "a track size list was parsed from nothing or into nothing");
+    memset(out, 0, sizeof *out);
+    while (isspace((unsigned char)*s)) s++;
+    while (*s != '\0') {
+        const char *e = gtl_component_end(s, s + strlen(s));
+        CssGridTrackSize t;
+
+        if (e == NULL || !gtl_track_size(realm, font, s, (size_t)(e - s), &t)) {
+            css_grid_track_list_free(out);
+            return false;
+        }
+        gtl_push(out, &cap, t);
+        s = e;
+        while (isspace((unsigned char)*s)) s++;
+    }
+    return out->n > 0;
+}

@@ -12,12 +12,11 @@
  * `_ask` reader returns "not yet" with the question suspended; the other readers are drives over the ask. */
 /* Named residual. Not covered: a percentage gutter without a definite available grid space, content alignment
  * that moves a track, and every grid property but `display`, the two track lists (core/css/css_grid_track_list.h's
- * residual covers their grammar), `grid-template-areas`, the gaps and the placement properties
- * (core/layout/grid_placement.h's covers them). An explicit track the template's areas add beyond the track list
- * is `auto`, as implicit tracks are, the initial `grid-auto-rows` and `grid-auto-columns` (§7.6 "Implicit Track
- * Sizing"). Next diff builds: a percentage gutter under an intrinsic size, resolved against zero for the
- * contributions and against the content box for the layout (CSS Gaps 1 §2.3). How its absence would show: a
- * page's grid aborting at grid_track.c's refusal of a percentage gap. */
+ * residual covers their grammar), `grid-template-areas`, `grid-auto-rows` and `grid-auto-columns`, the gaps and
+ * the placement properties (core/layout/grid_placement.h's covers them). Next diff builds: a percentage gutter
+ * under an intrinsic size, resolved against zero for the contributions and against the content box for the
+ * layout (CSS Gaps 1 §2.3). How its absence would show: a page's grid aborting at grid_track.c's refusal of a
+ * percentage gap. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_GRID_TRACK_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_GRID_TRACK_H
 
