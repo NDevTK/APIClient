@@ -608,6 +608,38 @@ static JSValue js_request_clone(JSContext *ctx, JSValueConst this_val, int argc,
 
 /* ---- the constructor ------------------------------------------------------------------------------------- */
 
+/* The Request `obj` holds, minted again for the running flow: every member but the body, which the constructor
+   has not written, with the same Headers and signal objects, whose writes ride the delta as any heap object's.
+   §5.4's body stage calls it where a fork since the mint left the record shared baseline for both arms: the
+   body's bytes are a field no capture copies, and no page code holds the Request before the constructor
+   returns, so the new object is unobservable. Answers the new Request, or JS_EXCEPTION. */
+static JSValue request_remint(JSContext *ctx, JSValueConst obj)
+{
+    RequestData *d = request_of(obj), *c;
+    JSValue out, rproto;
+
+    DCHECK(d != NULL && !d->body.has && d->body.bytes == NULL,
+           "§5.4's body stage re-minted a Request whose body is already written — the stage writes the body "
+           "after the re-mint, so a filled one is a write this copy would drop");
+    rproto = JS_GetClassProto(ctx, g_request_class);
+    out = JS_NewObjectProtoClass(ctx, rproto, g_request_class);
+    JS_FreeValue(ctx, rproto);
+    if (JS_IsException(out))
+        return out;
+    c = c_alloc_record(sizeof(*c));
+    c->headers = JS_DupValue(ctx, d->headers);
+    c->signal = JS_DupValue(ctx, d->signal);
+    c->blob_entry = JS_DupValue(ctx, d->blob_entry);
+    c->url_unknown = JS_DupValue(ctx, d->url_unknown);
+    c->url_grounded = d->url_grounded;
+    request_record_init(&c->rec);
+    JS_SetOpaque(out, c);
+    request_record_copy(ctx, &c->rec, &d->rec);
+    c->url = js_strdup(ctx, d->url);
+    if (!c->url) { JS_FreeValue(ctx, out); return JS_EXCEPTION; }
+    return out;
+}
+
 /* Where this machine rests, as §5.4 numbers it. A stage is re-entered at its top when it parks or forks, so
    the stages are the spans between the points that do: step 25.2's method fork, step 32.1's method fork, the
    header fill at step 33 and step 35's method fork. Each label says its span. */
@@ -1449,6 +1481,14 @@ static int js_request_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
                 JS_ThrowTypeError(ctx, "a Request with a GET or HEAD method cannot have a body");
                 return -1;
             }
+        }
+        if ((init_body || input_body) && !cow_gen_is_running_flows(JS_ObjFlowGen(s->result))) {
+            JSValue own = request_remint(ctx, s->result);
+
+            if (JS_IsException(own)) { JS_FreeValue(ctx, bv); return -1; }
+            JS_FreeValue(ctx, s->result);
+            s->result = own;
+            d = request_of(own);
         }
         if (init_body) {                                                   /* step 37 */
             char *mime = NULL;

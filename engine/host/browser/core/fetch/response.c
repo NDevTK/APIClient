@@ -531,28 +531,34 @@ enum { RESP_ENTRY_CTOR = 0, RESP_ENTRY_JSON };
    page's code runs at three of them: json()'s serialization, §5.5 step 5's fill, and nothing else.
    §5.5 step 4's EXTRACTION is performed at the body stage rather than before step 5, which is where the spec
    writes it: nothing between the two can throw or run the page's code, so the two orders are the same
-   execution, and the label says where it actually happens. */
+   execution, and the label says where it actually happens.
+   The response is minted at the body stage, after every stage that runs the page's code, and filled whole in
+   that one step, so every write to its record is the minting flow's own. A record minted before the header
+   fill would be shared baseline for both arms of a fork inside it, and its body's bytes are a field no capture
+   copies. No page code can reach the response before the constructor returns, so the order is unobservable. */
 #define RESP_CTOR_STAGES(X) \
     X(RESP_START = IDL_STEP_FIRST, \
-      "Fetch §5.5 new Response(body, init) steps 1-2 (a new response and its Headers; Web IDL §3.7.1's `new` " \
-      "requirement precedes them, and Response.json() enters at the next step instead)") \
+      "Fetch §5.5 new Response(body, init) (Web IDL §3.7.1's `new` requirement; Response.json() enters at " \
+      "the next step instead)") \
     X(RESP_SERIALIZE, \
       "Fetch §5.5 Response.json(data, init) step 1 (serialize a JavaScript value to JSON bytes — the page's " \
       "toJSON, getters and Proxy traps)") \
     X(RESP_INIT, \
-      "Fetch §5.5 initialize a response steps 1-4 (the status range, the reason-phrase, and the response's " \
-      "status and status message)") \
+      "Fetch §5.5 initialize a response steps 1-2 (the status range and the reason-phrase)") \
     X(RESP_HEADERS, \
       "Fetch §5.5 initialize a response step 5 (fill response's headers with init[\"headers\"])") \
     X(RESP_BODY, \
-      "Fetch §5.5 initialize a response step 6 (§5.5 step 4's extraction, the null-body-status refusal, and " \
-      "the Content-Type the extracted type contributes)")
+      "Fetch §5.5 new Response(body, init) steps 1-2 and initialize a response steps 3-4 and 6 (the new " \
+      "response with its status, status message and the header list step 5 filled, §5.5 step 4's extraction, " \
+      "the null-body-status refusal, and the Content-Type the extracted type contributes)")
 enum { RESP_CTOR_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const RESP_CTOR_STEPS[] = { RESP_CTOR_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
     uint8_t     cphase;    /* json(): the JSON.stringify call's own phase, held across the stage */
+    int         status;    /* §5.5 initialize a response step 3's status, checked at step 1 */
     HeadersFill fill;
+    JSValue     status_text;   /* step 4's init["statusText"], checked at step 2, or JS_UNDEFINED (owned) */
     JSValue     list;      /* §5.5 initialize a response step 5's header list: core/fetch/headers.h's pairs */
     JSValue     result;
     JSValue     json;      /* json(): what the serialization produced (owned) */
@@ -564,6 +570,7 @@ static void js_response_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v)
     JSResponseCtorState *s = st;
     int k;
     headers_fill_visit(ctx, &s->fill, v);
+    v->val(ctx, &s->status_text);
     v->val(ctx, &s->list);
     v->val(ctx, &s->result);
     v->val(ctx, &s->json);
@@ -657,25 +664,10 @@ static int js_response_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
                 JS_ThrowTypeError(ctx, "a Response statusText is not a reason-phrase");
                 return -1;
             }
-            /* §5.5's initialize a response steps 3-4: the response exists now — the constructor's step 1,
-               json()'s step 3 — with its status and its status message. The BODY and
-               the HEADERS are the two things still to come, and both may run the page's code. */
-            s->result = response_alloc(ctx, &d);
-            if (JS_IsException(s->result)) {
-                JS_FreeCString(ctx, t);
-                JS_FreeValue(ctx, v_text);
-                JS_FreeValue(ctx, cb_result);
-                return -1;
-            }
-            /* §5.5's `new Response(body, init)` step 1 creates "a new response", whose URL list is « » — so
-               `url` answers "" (its URL is null) and `redirected` answers false, both computed from the list
-               rather than declared. */
-            r = response_set(ctx, d, JS_UNDEFINED, status, t ? t : "", RESPONSE_TYPE_DEFAULT, NULL, 0, NULL,
-                             HEADERS_GUARD_RESPONSE);
             JS_FreeCString(ctx, t);
-            JS_FreeValue(ctx, v_text);
-            if (r < 0) { JS_FreeValue(ctx, cb_result); return -1; }
         }
+        s->status = status;
+        s->status_text = v_text;
         headers_fill_init(&s->fill);
         s->list = header_pairs_new(ctx);
         STEP_GOTO(hdr->stage, RESP_HEADERS, &s->cphase, NULL);
@@ -692,18 +684,33 @@ static int js_response_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
         if (r > 0) return r;
         if (r < 0) return -1;
         cb_result = JS_UNDEFINED;
-        d = response_of(s->result);
-        DCHECK(d != NULL, "the Response the constructor allocated stopped being one mid-construction");
-        JS_FreeValue(ctx, d->headers);
-        d->headers = headers_new_pairs(ctx, s->list, HEADERS_GUARD_RESPONSE);
-        if (JS_IsException(d->headers)) return -1;
         STEP_GOTO(hdr->stage, RESP_BODY, &s->cphase, NULL);
     }
 
     DCHECK(hdr->stage == RESP_BODY,
            "the Response constructor was re-entered at a stage §5.5 and §5.5 do not have between them");
     JS_FreeValue(ctx, cb_result);
-    d = response_of(s->result);
+    /* §5.5's initialize a response steps 3-5: the response, its status and status message, and its headers
+       filled at the stage before. §5.5's `new Response(body, init)` step 1 creates "a new response", whose URL
+       list is « », so `url` answers "" and `redirected` false, both computed from the list. */
+    {
+        const char *t = NULL;
+        size_t tlen = 0;
+
+        if (!JS_IsUndefined(s->status_text)) {
+            t = JS_ToCStringLen(ctx, &tlen, s->status_text);
+            if (!t) return -1;
+        }
+        s->result = response_alloc(ctx, &d);
+        if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; JS_FreeCString(ctx, t); return -1; }
+        r = response_set(ctx, d, JS_UNDEFINED, s->status, t ? t : "", RESPONSE_TYPE_DEFAULT, NULL, 0, NULL,
+                         HEADERS_GUARD_RESPONSE);
+        JS_FreeCString(ctx, t);
+        if (r < 0) return -1;
+        JS_FreeValue(ctx, d->headers);
+        d->headers = headers_new_pairs(ctx, s->list, HEADERS_GUARD_RESPONSE);
+        if (JS_IsException(d->headers)) { d->headers = JS_UNDEFINED; return -1; }
+    }
     /* §5.5's initialize a response step 6: a non-null body. §5.2's extraction is body.c's — one implementation
        of the union for both including interfaces — so what is left here is the two things step 6 itself
        does: refuse a body on a null-body status, and set Content-Type when the extraction produced one and
