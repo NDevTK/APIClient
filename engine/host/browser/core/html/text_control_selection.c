@@ -729,7 +729,13 @@ static JSValue tcs_splice(JSContext *ctx, JSValueConst value, uint32_t start, ui
     DCHECK(rn <= UINT32_MAX, "§4.10.20's `new length` is wider than the offsets it is added to");
     *new_len = (uint32_t)rn;
     if (!concolic_is(value) && !concolic_is(replacement)) return spliced;
-    return concolic_builtin_hook(ctx, concolic_is(replacement) ? replacement : value, "setRangeText", spliced);
+    {
+        /* The splice reads the relevant value, the replacement and both offsets, so each is an operand, the
+           concrete ones by value: one unknown replacement spliced into two values is two values. */
+        JSValueConst ops[4] = { value, replacement, JS_NewUint32(ctx, start), JS_NewUint32(ctx, end) };
+
+        return concolic_new_derived(ctx, "HTML §4.10.20 setRangeText(replacement, start, end)", ops, 4, spliced);
+    }
 }
 
 /* "Set the element's relevant value" — the write half of the splice, which is NOT the `value` IDL setter:
