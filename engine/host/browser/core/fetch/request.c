@@ -30,6 +30,7 @@
 #include "core/agent_state.h"
 #include "solver/concolic.h"
 #include "solver/c_alloc.h"   /* c_alloc_record: the record arena the record guard watches */
+#include "solver/cow.h"       /* cow_record_set: the constructor's late writes are the running flow's */
 #include "core/dom/abort.h"
 #include "core/fetch/fetch.h"
 #include "core/file/blob.h"
@@ -67,6 +68,12 @@ typedef struct {
     JSValue signal;
 } RequestData;
 
+/* One counted value of a RequestData, captured into the running flow's delta. §5.4's constructor writes this's
+   signal (step 30) and headers (step 33) at stages after the one that minted the Request, and the header fill
+   between them parks per key and can fork, so two arms would write one record. */
+static const uint16_t REQUEST_VALUE_VALS[] = { 0 };
+static const CowRecord REQUEST_VALUE_REC = { sizeof(JSValue), REQUEST_VALUE_VALS, 1 };
+
 static JSClassID g_request_class;
 static JSRuntime *g_request_rt;
 static int       g_request_ctor_stepid = -1;
@@ -80,16 +87,20 @@ static int       g_request_body_handle = -1;
 /* Everything a RequestData owns, and the record itself: the finalizer's, and the constructor's for a record it
    built and never attached to a Request. The record is a component record block (c_alloc_record), so the record
    guard sees a write to it that skips a capture; the blocks it owns are the runtime's. */
-static void request_data_free(JSRuntime *rt, RequestData *d)
+static void request_data_free(JSRuntime *rt, RequestData *rd)
 {
-    JS_FreeValueRT(rt, d->headers);
-    JS_FreeValueRT(rt, d->blob_entry);
-    JS_FreeValueRT(rt, d->signal);
-    JS_FreeValueRT(rt, d->url_unknown);
-    js_free_rt(rt, d->url);
-    request_record_free(rt, &d->rec);
-    body_state_free(rt, &d->body);
-    c_free_record(d);
+    /* Released from a copy, since the two helpers below reset what they free and a finalizer that runs inside a
+       flow writes into no record. */
+    RequestData d = *rd;
+
+    c_free_record(rd);
+    JS_FreeValueRT(rt, d.headers);
+    JS_FreeValueRT(rt, d.blob_entry);
+    JS_FreeValueRT(rt, d.signal);
+    JS_FreeValueRT(rt, d.url_unknown);
+    js_free_rt(rt, d.url);
+    request_record_free(rt, &d.rec);
+    body_state_free(rt, &d.body);
 }
 
 static void request_finalizer(JSRuntime *rt, JSValue val)
@@ -1362,7 +1373,9 @@ static int js_request_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
            nothing is delivered into this stage. */
         DCHECK(JS_IsUndefined(cb_result), "§5.4 step 30's stage was entered carrying a delivery");
         DCHECK(JS_IsUndefined(d->signal), "§5.4 step 30 found this's signal already set");
-        d->signal = abort_signal_dependent_new_list(ctx, s->signals);
+        cow_capture_host_record(s->result, &d->signal, &REQUEST_VALUE_REC);
+        cow_record_set(ctx, s->result, &d->signal, &REQUEST_VALUE_REC, &d->signal,
+                       abort_signal_dependent_new_list(ctx, s->signals));
         hdr->stage = REQ_CTOR_GUARD;
     }
 
@@ -1399,8 +1412,9 @@ static int js_request_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         if (r > 0) return r;
         if (r < 0) return -1;
         cb_result = JS_UNDEFINED;
-        JS_FreeValue(ctx, d->headers);
-        d->headers = headers_new_pairs(ctx, s->list, guard);
+        cow_capture_host_record(s->result, &d->headers, &REQUEST_VALUE_REC);
+        cow_record_set(ctx, s->result, &d->headers, &REQUEST_VALUE_REC, &d->headers,
+                       headers_new_pairs(ctx, s->list, guard));
         if (JS_IsException(d->headers)) return -1;
         hdr->stage = REQ_CTOR_BODY;
     }
