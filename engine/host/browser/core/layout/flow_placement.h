@@ -159,9 +159,11 @@ bool flow_placement_float_box_peek(const lxb_dom_element_t *f, FlowFloatBox *out
 /* Where a box's block formatting context puts it, written by its parent's walk before the box is asked, so the
    box's own walk can place its contents against the context while that parent walk is still open. In the context
    root's content-box frame, the box's top border edge is `base` plus CSS 2.1 §8.3.1's collapse of the run
-   `run_pos`/`run_neg` (the margins met and not yet resolved) with the box's own top run. */
+   `run_pos`/`run_neg` (the margins met and not yet resolved) with the box's own top run. A `cleared`
+   box has CSS 2.2 §9.5.2 clearance: its top border edge is `base`, and its own top run is spent (the run is empty). */
 typedef struct {
     CssPx base, run_pos, run_neg;
+    bool  cleared;
 } FlowBfcEntry;
 void flow_placement_bfc_entry_record(const lxb_dom_element_t *el, FlowBfcEntry e);
 bool flow_placement_bfc_entry_peek(const lxb_dom_element_t *el, FlowBfcEntry *out);

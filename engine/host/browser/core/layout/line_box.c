@@ -1796,7 +1796,9 @@ static bool lb_fill_band_pull(LbFill *f)
     return true;
 }
 
-static bool lb_fill_lines_pull(LbFill *f)
+/* The fill's collection and the measurement's finishing walk, which no float and no width reads: the content the
+   line boxes are filled from. False ("not yet") as `lb_fill_lines_pull`. */
+static bool lb_fill_measure_pull(LbFill *f)
 {
     DCHECK(!f->stepping,
            "an inline formatting context's fill was asked from inside its own collection, so its line boxes are "
@@ -1826,6 +1828,14 @@ static bool lb_fill_lines_pull(LbFill *f)
             text_run_measure_finish_step(&f->m);
             layout_job_line_items_spend(1);
         }
+    }
+    return true;
+}
+
+static bool lb_fill_lines_pull(LbFill *f)
+{
+    if (!lb_fill_measure_pull(f)) return false;
+    if (f->phase == LB_FILL_WALK) {
         if (!lb_fill_bands_ask(f)) return false;
         if (!lb_fill_distribute_begin_ask(&f->dist, &f->m, f->style, f->avail)) return false;
         if (f->bands) {
@@ -2149,6 +2159,19 @@ bool line_box_atomics_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
     }
     /* The item count is the partition's, which `text_run_fill_step` closes at the end of the collection. */
     return lb_fill_atomics_pull(f, f->n == 0 ? 0 : f->lines[f->n - 1].to);
+}
+
+bool line_box_run_has_line_box_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
+                                   bool *out)
+{
+    LbFill *f = lb_fill_of(style, run, avail);
+
+    if (f == NULL || !lb_fill_measure_pull(f)) {
+        METRIC_ADD(fill_rests, 1);
+        return false;
+    }
+    *out = lb_run_has_line_box(&f->m);
+    return true;
 }
 
 bool line_box_extents_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail)

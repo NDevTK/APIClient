@@ -306,6 +306,12 @@ size_t line_box_inline_fragments(lxb_dom_element_t *el, lxb_dom_element_t **esta
    place in the fill too, so no caller keeps a cursor. */
 bool line_box_atomics_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail);
 
+/* Whether some line box of `style`'s run exists for CSS 2.2 §9.4.2, which decides over the content alone whether
+   a box holding only this run collapses through (§8.3.1): the fill's collection, asked without its floats or its
+   line widths. False ("not yet") as `line_box_atomics_ask`, with `*out` unwritten. */
+bool line_box_run_has_line_box_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
+                                   bool *out);
+
 /* CSS 2.2 §10.8's extent of each of the fill's line boxes, which `line_box_content_height`, the block axis of
    `line_box_content_span_ask` and the fragments read, taken one item at a time under a resting drive's line box
    items: false ("not yet") when those were spent, with the extents held part-taken. Asked after

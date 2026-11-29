@@ -1684,26 +1684,49 @@ static bool bf_walk_resume(size_t body, lxb_dom_element_t *el, BfWalk *w, BfBox 
 static CssPx bf_frame_top(lxb_dom_element_t *el, const FlowBfcEntry *e, BfRun inner)
 {
     BfRun r;
+    char nbuf[160];
 
     if (bf_is_context_root(el)) return css_px(0.0);
+    if (e->cleared) {
+        DCHECKF(bf_run_value(inner).px == 0.0 && e->run_pos.px == 0.0 && e->run_neg.px == 0.0,
+                "%s has clearance and a margin run inside its top edge; a cleared box's entry is written before "
+                "its walk only when its top run is its own margin", box_subject(el, nbuf, sizeof nbuf));
+        return css_px_add(e->base, bf_content_top_from_border_edge(el));
+    }
     r.pos = e->run_pos;
     r.neg = e->run_neg;
     r = bf_run_merge(bf_run_merge(r, bf_run_of(used_value_px(el, "margin-top"))), inner);
     return css_px_add(css_px_add(e->base, bf_run_value(r)), bf_content_top_from_border_edge(el));
 }
 
+/* CSS 2.2 §9.5.2's answer for one child, when `decided` before the child's walk: whether it has clearance, and its
+   top border edge `top` in the context root's frame when it has. */
+typedef struct {
+    bool  decided, cleared;
+    CssPx top;
+} BfClear;
+
 /* Write child `ce`'s entry before `el`'s walk asks it: while the run still escapes through `el`'s top edge the
    child's base is `el`'s own and the run carries `el`'s margin and the margins met inside it; after that, the
-   base is `el`'s top content edge plus the running position. */
+   base is `el`'s top content edge plus the running position. A child `clear` decided to have clearance has its
+   cleared top border edge as its base. */
 static void bf_entry_write(lxb_dom_element_t *el, lxb_dom_element_t *ce, const BfWalk *w, const FlowBfcEntry *e,
-                           bool has_frame, CssPx frame_top)
+                           bool has_frame, CssPx frame_top, const BfClear *clear)
 {
     FlowBfcEntry c;
     char nbuf[160];
 
-    if (w->escaping) {
+    c.cleared = clear->decided && clear->cleared;
+    if (c.cleared) {
+        c.base = clear->top;
+        c.run_pos = css_px(0.0);
+        c.run_neg = css_px(0.0);
+    } else if (w->escaping) {
         BfRun r;
 
+        DCHECKF(!e->cleared, "%s has clearance and its walk still escapes through its top edge; a cleared box's "
+                "entry is written before its walk only when its top run is its own margin",
+                box_subject(el, nbuf, sizeof nbuf));
         r.pos = e->run_pos;
         r.neg = e->run_neg;
         r = bf_run_merge(bf_run_merge(r, bf_run_of(used_value_px(el, "margin-top"))), w->run);
@@ -1839,8 +1862,49 @@ bool block_flow_clear_sides(lxb_dom_element_t *el, bool *left, bool *right)
     return *left || *right;
 }
 
+/* CSS 2.1 §8.3.1's conditions on `el`'s own edges and heights for its top and bottom margins to be adjoining:
+   both edges open, zero `min-height`, and a zero or `auto` `height`. The content's half (no in-flow children,
+   no line box) is the caller's. */
+static bool bf_through_ok(lxb_dom_element_t *el)
+{
+    bool closed = bf_no_collapse_through_edges(el);
+
+    return !closed && bf_edge_is_open(el, true) && bf_edge_is_open(el, false) && bf_min_height_is_zero(el) &&
+           (used_value_height_behaves_as_auto(el) || bf_length_is_zero(el, "height"));
+}
+
+/* Child `ce`'s top margin run (CSS 2.1 §8.3.1) before its walk, where it is `ce`'s own margin: `ce` is a block
+   container that establishes no formatting context and either has a closed top edge or establishes an inline
+   formatting context that cannot collapse through, by its edges or because a line box of it exists (§9.4.2).
+   `*known` is false otherwise: a run escaping into `ce`'s children is read from its walk. False ("not yet") when
+   the inline content's classification or collection was deferred. Named residual. Not covered: a box whose
+   top margin escapes into its children, whose run needs its leading children's collapse-through before its
+   walk. Next: that run as an ask over the leading children. How its absence shows: such a box with clearance
+   has its descendants' line boxes shortened by the floats it clears. */
+static bool bf_top_run_before_walk_ask(lxb_dom_element_t *ce, BfRun *out, bool *known)
+{
+    BlockFlowRun whole = { NULL, NULL };
+    bool ifc = false, exists = false;
+
+    *known = false;
+    if (!block_flow_display_is_block_container(css_computed_display(ce)) || bf_no_collapse_through_edges(ce))
+        return true;
+    *out = bf_run_of(used_value_px(ce, "margin-top"));
+    if (!bf_edge_is_open(ce, true)) {
+        *known = true;
+        return true;
+    }
+    if (!block_flow_establishes_inline_context_ask(ce, &ifc)) return false;
+    if (!ifc) return true;
+    if (bf_through_ok(ce) &&
+        !line_box_run_has_line_box_ask(ce, whole, line_box_available_width_derived(), &exists))
+        return false;
+    *known = !bf_through_ok(ce) || exists;
+    return true;
+}
+
 /* CSS 2.2 §9.5.2 "Controlling flow next to floats: the clear property" for child `ce` of `el`'s stack, whose
-   contribution `b` the walk `w` is about to place. `*cleared` is whether `ce` has clearance and `*top` is then
+   top margin run `ce_top` (§8.3.1, its own margin and those escaping into it) the walk `w` is about to place. `*cleared` is whether `ce` has clearance and `*top` is then
    its top border edge in the context root's frame: "the bottom outer edge" of the lowest float it clears. Each
    value clears floats "that resulted from elements earlier in the source document" on its side, in this block
    formatting context. Clearance applies when the box's hypothetical position, its top border edge as if `clear`
@@ -1849,7 +1913,7 @@ bool block_flow_clear_sides(lxb_dom_element_t *el, bool *left, bool *right)
    content edge, which with clearance is resolved before `ce`'s margin and without it would include it; so a
    float `el` holds is beside or below the hypothetical box and always calls for clearance, and that edge is
    recorded here before the floats are placed. False ("not yet") when a search or placement was deferred. */
-static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const BfBox *b, const BfWalk *w,
+static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, BfRun ce_top, const BfWalk *w,
                              const FlowBfcEntry *e, bool *has_frame, CssPx *frame_top, bool *cleared, CssPx *top)
 {
     bool left = false, right = false;
@@ -1863,8 +1927,8 @@ static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     if (!block_flow_clear_sides(ce, &left, &right)) return true;
     if (!block_flow_context_floats_ask(el, &v, &n)) return false;
     frame_clear = w->escaping ? bf_frame_top(el, e, w->run) : *frame_top;
-    hyp = w->escaping ? bf_frame_top(el, e, bf_run_merge(w->run, b->top))
-                      : css_px_add(css_px_add(*frame_top, w->pos), bf_run_value(bf_run_merge(w->run, b->top)));
+    hyp = w->escaping ? bf_frame_top(el, e, bf_run_merge(w->run, ce_top))
+                      : css_px_add(css_px_add(*frame_top, w->pos), bf_run_value(bf_run_merge(w->run, ce_top)));
     /* `last` ends the floats this box clears and every float before them, which placing them places. */
     for (i = 0; i < n && block_flow_node_precedes(lxb_dom_interface_node(v[i]), lxb_dom_interface_node(ce)); i++) {
         if (!(block_flow_float_is_right(v[i]) ? right : left)) continue;
@@ -2106,7 +2170,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
     bool esc_top = open_top;
     bool auto_h = used_value_height_behaves_as_auto(el);
     bool esc_bottom = open_bottom && min0 && auto_h;
-    bool through_ok = open_top && open_bottom && min0 && (auto_h || bf_length_is_zero(el, "height"));
+    bool through_ok = bf_through_ok(el);
     BfWalk w;
     bool resumed;
     /* CSS 2.1 §17.4's wrapper box walks its own children, not the table element's (`bf_wrapper_boxes`). */
@@ -2115,7 +2179,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
     size_t wn = 0;
     BfBox out;
     bool held = flow_placement_is_held(), has_frame = false, has_float_bottom = false;
-    FlowBfcEntry entry = { css_px(0.0), css_px(0.0), css_px(0.0) };
+    FlowBfcEntry entry = { css_px(0.0), css_px(0.0), css_px(0.0), false };
     CssPx frame_top = css_px(0.0), float_bottom = css_px(0.0);
     char nbuf[160];
 
@@ -2284,13 +2348,14 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
         BfBox b;
         bool cleared = false, avoided = false;
         CssPx clear_top = css_px(0.0), avoid_top = css_px(0.0), avoid_h = css_px(0.0);
+        BfClear pre = { false, false, css_px(0.0) };
 
         anon_run.after = w.prev;
         anon_run.end = w.brk;
         if (wrapper) {
             if (w.wi == wn) break;
             ce = wl[w.wi];
-            if (ce != NULL && held) bf_entry_write(el, ce, &w, &entry, has_frame, frame_top);
+            if (ce != NULL && held) bf_entry_write(el, ce, &w, &entry, has_frame, frame_top, &pre);
             if (ce == NULL) {
                 CssPx table_h;
 
@@ -2353,13 +2418,34 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
             if (held &&
                 !bf_avoidance_ask(el, ce, &w, &entry, &has_frame, &frame_top, &avoided, &avoid_top, &avoid_h))
                 return bf_walk_stage(body, el, &w, &out);
-            if (held) bf_entry_write(el, ce, &w, &entry, has_frame, frame_top);
+            /* §9.5.2's clearance moves the box's top border edge, so it is decided before the box's walk places
+               its contents against the context's floats, wherever its top run is known then. */
+            if (held) {
+                BfRun pre_top = bf_run_empty();
+                bool cl = false, cr = false;
+
+                if (block_flow_clear_sides(ce, &cl, &cr) && !bf_top_run_before_walk_ask(ce, &pre_top, &pre.decided))
+                    return bf_walk_stage(body, el, &w, &out);
+                if (pre.decided &&
+                    !bf_clearance_ask(el, ce, pre_top, &w, &entry, &has_frame, &frame_top, &pre.cleared, &pre.top))
+                    return bf_walk_stage(body, el, &w, &out);
+                bf_entry_write(el, ce, &w, &entry, has_frame, frame_top, &pre);
+            }
             if (!bf_box(ce, pass, &b))
                 return bf_walk_stage(body, el, &w, &out);   /* "not yet": a question beneath was deferred */
             if (held && avoid_h.px == 0.0 && !bf_avoidance_verify(el, ce, avoid_top, b.border_h))
                 return bf_walk_stage(body, el, &w, &out);
-            if (held && !bf_clearance_ask(el, ce, &b, &w, &entry, &has_frame, &frame_top, &cleared, &clear_top))
+            if (pre.decided) {
+                DCHECKF(b.top.pos.px == bf_run_of(used_value_px(ce, "margin-top")).pos.px &&
+                            b.top.neg.px == bf_run_of(used_value_px(ce, "margin-top")).neg.px,
+                        "%s: its clearance was decided before its walk over its own top margin, and its walk "
+                        "reported a different top run", box_subject(ce, nbuf, sizeof nbuf));
+                cleared = pre.cleared;
+                clear_top = pre.top;
+            } else if (held &&
+                       !bf_clearance_ask(el, ce, b.top, &w, &entry, &has_frame, &frame_top, &cleared, &clear_top)) {
                 return bf_walk_stage(body, el, &w, &out);
+            }
             if (avoided) {
                 cleared = true;
                 clear_top = avoid_top;

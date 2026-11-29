@@ -593,7 +593,8 @@ void flow_placement_bfc_entry_record(const lxb_dom_element_t *el, FlowBfcEntry b
     if (e == NULL) return;
     DCHECKF(!e->has_bfc_entry || (fp_same_example(e->bfc_entry.base, b.base) &&
                                   fp_same_example(e->bfc_entry.run_pos, b.run_pos) &&
-                                  fp_same_example(e->bfc_entry.run_neg, b.run_neg)),
+                                  fp_same_example(e->bfc_entry.run_neg, b.run_neg) &&
+                                  e->bfc_entry.cleared == b.cleared),
             "one box was put at two places in its formatting context in one job: base %g then %g",
             e->bfc_entry.base.px, b.base.px);
     e->bfc_entry = b;
