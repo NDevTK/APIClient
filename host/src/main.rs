@@ -3,8 +3,8 @@
 //! request paid through the zone; the top-level result printed as `@RESULT <json>`. The same binary is the engine
 //! process when started with `--type=engine`.
 //!
-//!   apiclient-host --engine <qjs.wasm> --store <object store> --net-process <apiclient-net-process>
-//!                  --ca-bundle <pem> (--seed <url> | < one `document` record)
+//!   apiclient-host --engine <qjs.wasm> --store <object store> --user-data-dir <profile root>
+//!                  --net-process <apiclient-net-process> --ca-bundle <pem> (--seed <url> | < one `document` record)
 //!
 //! `--engine-native <qjs-native>` in place of both runs the native engine build as the engine process, unsandboxed
 //! for a debugger: a development vehicle its `@DEVENGINE` record states. The shipped path is the WASM engine.
@@ -18,6 +18,7 @@ mod fetch;
 mod notice;
 mod operations;
 mod pay;
+mod profile;
 mod registry;
 mod requests;
 mod session;
@@ -370,11 +371,14 @@ fn host_main(
     show: Option<Box<dyn FnMut(apiclient_engine::protocol::Picture)>>,
 ) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--spill-share <bytes>] [--window] (--seed <url> | < document-record) | --sandbox-selftest";
+    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--spill-share <bytes>] [--window] (--seed <url> | < document-record) | --sandbox-selftest";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
     apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
+    // What the host keeps across sessions is the profile's (profile.rs).
+    let profile = profile::Profile::open(Path::new(&arg("--user-data-dir")));
+    let store = RecordStore::open(&profile.record_store());
     // The zone's one event loop over its sandboxed processes.
     let pump = Pump::new();
     // The network process, the zone's only route to the network, runs for the host's lifetime.
@@ -418,7 +422,6 @@ fn host_main(
         .map(|w| w[1].clone());
     // The person's top-level traversable opens the registry's one browsing context group, and the instance
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
-    let store = RecordStore::new();
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
     if let Some(show) = show {
         session.show_pages(show);

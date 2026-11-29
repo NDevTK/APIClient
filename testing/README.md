@@ -11,9 +11,11 @@ native-host` builds `engine/host/out/apiclient-host` and `apiclient-net-process`
 
 ```
 engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
-  --net-process engine/host/out/apiclient-net-process --ca-bundle /etc/ssl/certs/ca-certificates.crt \
+  --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process --ca-bundle /etc/ssl/certs/ca-certificates.crt \
   --seed https://example.com/
 ```
+
+`--user-data-dir` is the host's profile; one fresh profile per case, so no case starts from another's product.
 
 `--engine-native <qjs-native program>` in place of `--engine` and `--store` is the development vehicle: the
 native engine build (`node engine/build.mjs native`, `engine/host/out/qjs-native-none`) runs as the engine
@@ -42,7 +44,7 @@ driven by hand: serve the directory and hand the native host a fixture's address
 git ls-files testing/fixtures/                              # the set
 node testing/fixtures_server.cjs &                          # serves the directory; FIX_PORT, default 8765
 engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
-  --net-process engine/host/out/apiclient-net-process --ca-bundle /etc/ssl/certs/ca-certificates.crt \
+  --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process --ca-bundle /etc/ssl/certs/ca-certificates.crt \
   --seed http://127.0.0.1:8765/<name>
 ```
 

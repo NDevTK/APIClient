@@ -61,12 +61,15 @@ const host = [];
 run = host;
 let err = '', code;
 {
+  // The host's profile, fresh for this case (testing/README.md).
+  const userData = mkdtempSync(join(tmpdir(), 'cookie-h2-host-'));
   const h = spawn(args.host, ['--engine', args.engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'),
-                              '--ca-bundle', join(certs, 'cert.pem'), '--store', args.store, '--seed', seed],
+                              '--ca-bundle', join(certs, 'cert.pem'), '--store', args.store, '--user-data-dir', userData, '--seed', seed],
                   { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NO_PROXY: 'localhost', no_proxy: 'localhost' } });
   h.stdout.resume();
   h.stderr.on('data', (d) => { err += d; });
   code = await new Promise((r) => h.on('close', (c, sig) => r(sig || c)));
+  rmSync(userData, { recursive: true, force: true });
 }
 server.close();
 rmSync(certs, { recursive: true, force: true });

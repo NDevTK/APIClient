@@ -9,7 +9,8 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { curlImpersonate } from "./curl_impersonate.mjs";
 import { documentRecord } from "./top_level_facts.mjs";
@@ -84,15 +85,19 @@ const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
 /* One run of the host over the fixture document `html` at `url`. `engine` is `{ wasm }`, the engine module whose
    compiled form the host keeps in the object store `store`, or `{ native }`, the native engine program the host
-   runs as its engine process (`--engine-native`, the development vehicle). Answers the run's captured stdout,
-   stderr and termination. */
+   runs as its engine process (`--engine-native`, the development vehicle), in a fresh profile. Answers the
+   run's captured stdout, stderr and termination. */
 export function runNativeHost(bin, engine, url, html, store) {
   if (!existsSync(CA_BUNDLE)) throw new Error("[native-host] no CA bundle at " + CA_BUNDLE);
   if (("wasm" in engine) === ("native" in engine))
     throw new Error("[native-host] a host run names one engine, a wasm module or a native program");
   const rec = documentRecord(url, "native_host", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
   const eng = "wasm" in engine ? ["--engine", engine.wasm, "--store", store.dir] : ["--engine-native", engine.native];
-  return run(bin, [...eng, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE], { input: rec + "\n" });
+  const userData = mkdtempSync(join(tmpdir(), "native-host-"));
+  const r = run(bin, [...eng, "--user-data-dir", userData, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE],
+                { input: rec + "\n" });
+  rmSync(userData, { recursive: true, force: true });
+  return r;
 }
 
 /* The fixture document the mode runs: inline script only, so no request leaves it and the run needs no egress.

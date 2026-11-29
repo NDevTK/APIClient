@@ -11,6 +11,7 @@ apiclient-view.workspace = true
 url.workspace = true
 base64.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 mime_sniff = { path = "../modules/mime_sniff" }
 
 [dev-dependencies]

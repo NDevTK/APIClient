@@ -976,7 +976,7 @@ impl Session {
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
         // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
         // result is printed as at any end, then the park document (qjs_park_next). Named residual. Not covered:
-        // the zone keeps the park document nowhere. Next diff builds: its write to the host's frontier store and
+        // the zone keeps the park document nowhere. Next diff builds: its write to the profile (profile.rs) and
         // the next run's qjs_begin from it. How its absence would show: a stopped seed's next run starting from
         // the seed.
         if !me.parking && apiclient_sandbox::platform::stop_requested() {

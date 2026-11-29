@@ -16,7 +16,8 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -383,9 +384,11 @@ async function runOne(row, variant, opts) {
   };
   const outReader = lineReader(onLine), errReader = lineReader(onLine);
   const started = Date.now();
+  /* The host's profile, fresh for this case. */
+  const userData = mkdtempSync(join(tmpdir(), 'knownbug-host-'));
   const child = spawn(join(out, 'apiclient-host'),
                       ['--engine-native', opts.bin, '--net-process', join(out, 'apiclient-net-process'),
-                       '--ca-bundle', CA_BUNDLE, '--seed', url],
+                       '--ca-bundle', CA_BUNDLE, '--user-data-dir', userData, '--seed', url],
                       { cwd: opts.root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
@@ -400,6 +403,7 @@ async function runOne(row, variant, opts) {
   outReader.end();
   errReader.end();
   try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+  rmSync(userData, { recursive: true, force: true });
   await page.stop();
   await attacker.stop();
   log.write(`# ---- page origin requests\n${page.log().join('\n')}\n# ---- attacker origin requests\n` +

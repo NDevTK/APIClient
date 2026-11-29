@@ -52,9 +52,12 @@ native-host` builds the host and its network process beside it in `engine/host/o
 
 ```
 engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
-  --net-process engine/host/out/apiclient-net-process --ca-bundle /etc/ssl/certs/ca-certificates.crt \
+  --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process --ca-bundle /etc/ssl/certs/ca-certificates.crt \
   --seed https://example.com/
 ```
+
+`--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions, the record store of
+the product's identities among it, lives there; a run in a fresh one starts from an empty product.
 
 `--engine-native <qjs-native program>` runs the native engine build in place of `--engine`/`--store` (Linux,
 development only). The host writes the result document to stdout as one `@RESULT` line (and `@PARK` for

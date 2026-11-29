@@ -8,8 +8,8 @@
 //!
 //! Named residual. Not covered: `Range` requests (passed through), asynchronous stale-while-revalidate
 //! (validated before use, as Chromium without LOAD_SUPPORT_ASYNC_REVALIDATION), No-Vary-Search, eviction, the
-//! cache lock's timeout, and the store outliving the session. Next diff: the store persisted in the host's
-//! object store. Their absence shows as a send where Chrome answers from its cache (a repeated range request, a
+//! cache lock's timeout, and the store outliving the session. Next diff: the store persisted in the profile
+//! (host/src/profile.rs), never the shared object store, since its entries are one person's responses. Their absence shows as a send where Chrome answers from its cache (a repeated range request, a
 //! stale-while-revalidate resource sent before use, a resource loaded in a new session), and as a request
 //! queued behind a held response staying queued where Chrome's bypasses the entry.
 

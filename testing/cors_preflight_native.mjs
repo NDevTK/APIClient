@@ -72,14 +72,17 @@ if (args.chrome) {
   code = await new Promise((r) => chrome.on('close', (c, sig) => r(sig || c)));
   rmSync(profile, { recursive: true, force: true });
 } else {
+  // The host's profile, fresh for this case (testing/README.md).
+  const userData = mkdtempSync(join(tmpdir(), 'cors-preflight-host-'));
   const host = spawn(args.host, ['--engine', args.engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'),
                                  '--ca-bundle', args['ca-bundle'] || '/etc/ssl/certs/ca-certificates.crt',
-                                 '--store', args.store, '--seed', seed],
+                                 '--store', args.store, '--user-data-dir', userData, '--seed', seed],
                      { stdio: ['ignore', 'pipe', 'pipe'],
                        env: { ...process.env, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' } });
   host.stdout.resume();
   host.stderr.on('data', (d) => { err += d; });
   code = await new Promise((r) => host.on('close', (c, sig) => r(sig || c)));
+  rmSync(userData, { recursive: true, force: true });
 }
 server.close();
 if (args.log) writeFileSync(args.log, err);

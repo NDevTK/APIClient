@@ -1,6 +1,7 @@
 //! The trusted zone's record store: the merged surface of every document and session, the one copy that
 //! novelty against the product (an instance is handed what the product holds and pays only for what it lacks)
-//! and the browser's solver panel both read.
+//! and the browser's solver panel both read. It lives in the profile (the host's `--user-data-dir`) across
+//! sessions and builds, and is never reset.
 //!
 //! Identities are engine/host/solver/novelty.h's, kept per partition and spelling. The partition is the origin
 //! this zone stamped on the emitting instance, never the engine's word: a set an engine could write into another
@@ -8,16 +9,26 @@
 //! and none is dropped. An identity is held once and a counted one holds one total, so a set grows with novel
 //! identities, never with repeats; each change takes a sequence number, so a handover costs what changed.
 //!
-//! Named residual. Not covered: persistence across sessions. Next diff builds: each partition's set in the
-//! host's store, read when an instance of it is seated and appended as it grows. Its absence shows as a second
-//! session's census paying every identity the first held.
+//! Each partition is one append-only file of change lines, compacted to one line per identity once it holds
+//! more than twice that plus a constant, so a partition's disk is under about 160 bytes per novel identity it
+//! ever met, and only the partitions of this session's instances are read into memory.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use apiclient_view::identity::{Identity, Line};
+use sha2::{Digest, Sha256};
 
-/// A reporter of this store, numbered from 1.
+/// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
 type ReporterId = u32;
+const RESTORED: ReporterId = 0;
+
+/// A partition file's first line, before its partition: the format's name and version.
+const MAGIC: &str = "apiclient-record-store/1";
+/// The change lines a partition file may hold beyond twice its identities before it is compacted.
+const SLACK_LINES: u64 = 64;
 
 /// One identity's place in its set.
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +49,92 @@ struct Set {
     at: HashMap<Identity, Entry>,
     /// How many of `at` are plain (not counted): the value identities.
     plain: usize,
+}
+
+impl Set {
+    /// `id` filed at `seq` with `total` (None for a plain identity), first by `by`.
+    fn put(&mut self, id: Identity, total: Option<u64>, by: ReporterId, seq: u64) {
+        match self.at.get(&id) {
+            Some(p) => {
+                let moved = self.order.remove(&p.seq);
+                debug_assert_eq!(
+                    moved,
+                    Some(id),
+                    "an entry's sequence number indexes its identity"
+                );
+            }
+            None if total.is_none() => self.plain += 1,
+            None => {}
+        }
+        let by = self.at.get(&id).map_or(by, |p| p.by);
+        self.at.insert(id, Entry { seq, total, by });
+        self.order.insert(seq, id);
+    }
+}
+
+/// One partition's sets and its file.
+#[derive(Debug)]
+struct Partition {
+    sets: BTreeMap<String, Set>,
+    path: PathBuf,
+    /// The file, open for appending.
+    file: File,
+    /// The change lines the file holds after its first.
+    lines: u64,
+}
+
+impl Partition {
+    fn entries(&self) -> u64 {
+        self.sets.values().map(|s| s.at.len() as u64).sum()
+    }
+
+    /// `text`, `n` change lines, appended to the file.
+    fn append(&mut self, text: &str, n: u64) {
+        self.file
+            .write_all(text.as_bytes())
+            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
+        self.lines += n;
+    }
+
+    /// The file rewritten as one line per identity under `partition`, in the order of their last change, so a
+    /// read restores the handover order; it replaces the old by rename.
+    fn compact(&mut self, partition: &str) {
+        let mut text = format!("{MAGIC}\t{partition}\n");
+        for (spelling, set) in &self.sets {
+            for id in set.order.values() {
+                text.push_str(&change_line(spelling, *id, set.at[id].total));
+            }
+        }
+        let tmp = self
+            .path
+            .with_extension(format!("tmp-{}", std::process::id()));
+        std::fs::write(&tmp, &text)
+            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", tmp.display()));
+        std::fs::rename(&tmp, &self.path).unwrap_or_else(|e| {
+            panic!(
+                "{} cannot replace {}: {e}",
+                tmp.display(),
+                self.path.display()
+            )
+        });
+        self.file = append_to(&self.path);
+        self.lines = self.entries();
+    }
+}
+
+/// A change line: the spelling, a tab, and the identity's set line at the product's total.
+fn change_line(spelling: &str, id: Identity, total: Option<u64>) -> String {
+    match total {
+        None => format!("{spelling}\t{}\n", Line::Plain(id)),
+        Some(n) => format!("{spelling}\t{}\n", Line::Counted(id, n)),
+    }
+}
+
+fn append_to(path: &Path) -> File {
+    OpenOptions::new()
+        .append(true)
+        .open(path)
+        .unwrap_or_else(|e| panic!("{} cannot be opened: {e}", path.display()))
 }
 
 /// One engine instance's account with the store: the partition the zone stamped on it, the sequence number its
@@ -72,10 +169,11 @@ pub struct Absorbed {
     pub refused: Vec<Refusal>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct RecordStore {
-    /// partition origin -> spelling -> set.
-    parts: BTreeMap<String, BTreeMap<String, Set>>,
+    dir: PathBuf,
+    /// The partitions read this session, by origin.
+    parts: BTreeMap<String, Partition>,
     /// The next change's sequence number.
     seq: u64,
     reporters: ReporterId,
@@ -87,20 +185,43 @@ fn spelling_ok(s: &str) -> bool {
 }
 
 impl RecordStore {
-    pub fn new() -> RecordStore {
+    /// The store in directory `dir` of the profile, made if it does not exist. Its files are read when an
+    /// instance of their partition is seated.
+    pub fn open(dir: &Path) -> RecordStore {
+        std::fs::create_dir_all(dir)
+            .unwrap_or_else(|e| panic!("the record store {} cannot be made: {e}", dir.display()));
         RecordStore {
+            dir: dir.to_owned(),
+            parts: BTreeMap::new(),
             seq: 1,
-            ..RecordStore::default()
+            reporters: RESTORED,
         }
     }
 
+    /// `partition`'s sets, read from its file at the first ask. The file's name is a digest of the partition,
+    /// and its first line names the partition, which is asserted: the file is this zone's own write.
+    fn part(&mut self, partition: &str) -> &mut Partition {
+        if !self.parts.contains_key(partition) {
+            let digest = Sha256::digest(partition.as_bytes());
+            let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+            let path = self.dir.join(format!("{name}.set"));
+            let p = load(&path, partition, &mut self.seq);
+            self.parts.insert(partition.to_owned(), p);
+        }
+        self.parts
+            .get_mut(partition)
+            .expect("the partition was just read")
+    }
+
     /// A new instance's account, in the partition `partition` the zone stamped on its cluster (HTML §7.1.1's
-    /// serialization of its origin). Its first handover is every set of the partition.
+    /// serialization of its origin). Its first handover is every set of the partition,
+    /// which is read from the profile if this session has not read it.
     pub fn reporter(&mut self, partition: &str) -> Reporter {
         self.reporters = self
             .reporters
             .checked_add(1)
             .expect("fewer than 2^32 instances report to one store");
+        self.part(partition);
         Reporter {
             id: self.reporters,
             partition: partition.to_owned(),
@@ -114,14 +235,14 @@ impl RecordStore {
     pub fn partition_size(&self, partition: &str) -> usize {
         self.parts
             .get(partition)
-            .map_or(0, |sets| sets.values().map(|s| s.plain).sum())
+            .map_or(0, |p| p.sets.values().map(|s| s.plain).sum())
     }
 
     /// Folds one set text an instance stated (novelty.h's novelty_take: its spelling line, then one
-    /// newline-terminated line per identity it filed) into `r`'s partition. A text with no spelling line or an
-    /// unterminated last line is refused whole; a line outside the set grammar, or a count below the one `r`
-    /// reported before, is refused alone. A counted line adds what `r`'s count rose by since its last report,
-    /// so one drive is counted once however many takes repeat it.
+    /// newline-terminated line per identity it filed) into `r`'s partition and its file. A text with no spelling
+    /// line or an unterminated last line is refused whole; a line outside the set grammar, or a count below the
+    /// one `r` reported before, is refused alone. A counted line adds what `r`'s count rose by since its last
+    /// report, so one drive is counted once however many takes repeat it.
     pub fn absorb(&mut self, r: &mut Reporter, text: &str) -> Absorbed {
         let whole = text
             .strip_suffix('\n')
@@ -139,13 +260,10 @@ impl RecordStore {
                 }],
             };
         };
-        let set = self
-            .parts
-            .entry(r.partition.clone())
-            .or_default()
-            .entry(spelling.to_owned())
-            .or_default();
-        let mut out = Absorbed::default();
+        let mut seq = self.seq;
+        let part = self.part(&r.partition.clone());
+        let set = part.sets.entry(spelling.to_owned()).or_default();
+        let (mut out, mut log) = (Absorbed::default(), String::new());
         for text in body.split('\n').filter(|_| !body.is_empty()) {
             let line = match Line::parse(text) {
                 Ok(l) => l,
@@ -157,12 +275,11 @@ impl RecordStore {
                     continue;
                 }
             };
-            let (id, rise) = match line {
+            let (id, total) = match line {
                 Line::Plain(id) => {
                     if set.at.contains_key(&id) {
                         continue;
                     }
-                    set.plain += 1;
                     (id, None)
                 }
                 Line::Counted(id, n) => {
@@ -181,32 +298,25 @@ impl RecordStore {
                         continue;
                     }
                     r.counted.insert(key, n);
-                    (id, Some(n - last))
+                    let before = set.at.get(&id).and_then(|e| e.total).unwrap_or(0);
+                    let total = before
+                        .checked_add(n - last)
+                        .expect("a drive count below 2^64");
+                    (id, Some(total))
                 }
             };
-            let seq = self.seq;
-            self.seq += 1;
-            let prior = set.at.get(&id).copied();
-            if let Some(p) = prior {
-                let moved = set.order.remove(&p.seq);
-                debug_assert_eq!(
-                    moved,
-                    Some(id),
-                    "an entry's sequence number indexes its identity"
-                );
-            }
-            let total = rise.map(|d| {
-                prior
-                    .and_then(|p| p.total)
-                    .unwrap_or(0)
-                    .checked_add(d)
-                    .expect("a drive count below 2^64")
-            });
-            let by = prior.map_or(r.id, |p| p.by);
-            set.at.insert(id, Entry { seq, total, by });
-            set.order.insert(seq, id);
+            set.put(id, total, r.id, seq);
+            seq += 1;
+            log.push_str(&change_line(spelling, id, total));
             out.added += 1;
         }
+        if out.added > 0 {
+            part.append(&log, out.added as u64);
+            if part.lines > 2 * part.entries() + SLACK_LINES {
+                part.compact(&r.partition);
+            }
+        }
+        self.seq = seq;
         out
     }
 
@@ -218,8 +328,8 @@ impl RecordStore {
     /// again whenever any reporter's count of it rose, at the same value where only `r`'s own did.
     pub fn owed(&self, r: &mut Reporter) -> Vec<String> {
         let mut texts = Vec::new();
-        if let Some(sets) = self.parts.get(&r.partition) {
-            for (spelling, set) in sets {
+        if let Some(p) = self.parts.get(&r.partition) {
+            for (spelling, set) in &p.sets {
                 let mut text = String::new();
                 for (_, id) in set.order.range(r.handed..) {
                     let e = set.at[id];
@@ -253,6 +363,68 @@ impl RecordStore {
     }
 }
 
+/// The partition at `path` read into memory, its changes numbered from `*seq`, or a new file for it. A last line
+/// with no newline is a write the host did not finish, and is cut off; any other line outside the grammar is
+/// this zone's own write gone wrong, which is fatal.
+fn load(path: &Path, partition: &str, seq: &mut u64) -> Partition {
+    let header = format!("{MAGIC}\t{partition}\n");
+    let text = match std::fs::read(path) {
+        Ok(b) => String::from_utf8(b)
+            .unwrap_or_else(|_| panic!("{} is not UTF-8, and this zone writes it", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => panic!("{} cannot be read: {e}", path.display()),
+    };
+    let complete = text.rfind('\n').map_or("", |at| &text[..=at]);
+    if complete.len() < header.len() {
+        std::fs::write(path, &header)
+            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", path.display()));
+    } else if complete.len() < text.len() {
+        append_to(path)
+            .set_len(complete.len() as u64)
+            .unwrap_or_else(|e| panic!("{}'s torn last line cannot be cut: {e}", path.display()));
+    }
+    let mut p = Partition {
+        sets: BTreeMap::new(),
+        path: path.to_owned(),
+        file: append_to(path),
+        lines: 0,
+    };
+    let Some(body) = complete.strip_prefix(header.as_str()) else {
+        assert!(
+            complete.len() < header.len(),
+            "{} does not begin with {header:?}: it is not this partition's file",
+            path.display()
+        );
+        return p;
+    };
+    for l in body.lines() {
+        let parsed = l
+            .split_once('\t')
+            .filter(|(spelling, _)| spelling_ok(spelling))
+            .and_then(|(spelling, line)| Line::parse(line).ok().map(|line| (spelling, line)));
+        let Some((spelling, line)) = parsed else {
+            panic!(
+                "{} holds a line that is not a change line: {l:?}",
+                path.display()
+            )
+        };
+        let set = p.sets.entry(spelling.to_owned()).or_default();
+        let total = match line {
+            Line::Plain(id) if set.at.contains_key(&id) => None,
+            Line::Plain(_) => Some(None),
+            Line::Counted(id, n) => {
+                (set.at.get(&id).and_then(|e| e.total) < Some(n)).then_some(Some(n))
+            }
+        };
+        if let Some(total) = total {
+            set.put(line.identity(), total, RESTORED, *seq);
+            *seq += 1;
+        }
+        p.lines += 1;
+    }
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +433,39 @@ mod tests {
     const B: &str = "endpoint 5a83af37d66c115d2c920bbefe05a03f";
     const H: &str = "header 35d83127707995eb9af9484e840c6cd3";
     const D: &str = "drive 8f1c30432055408df67b4da407278909";
+
+    /// A store in a directory of its own, removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let d = std::env::temp_dir().join(format!(
+                "apiclient-record-store-{}-{name}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&d);
+            Scratch(d)
+        }
+        fn open(&self) -> RecordStore {
+            RecordStore::open(&self.0)
+        }
+        /// The one partition file's path and its lines.
+        fn file(&self) -> (PathBuf, Vec<String>) {
+            let files: Vec<PathBuf> = std::fs::read_dir(&self.0)
+                .expect("the store's directory")
+                .map(|e| e.expect("an entry").path())
+                .collect();
+            assert_eq!(files.len(), 1, "{files:?}");
+            let text = std::fs::read_to_string(&files[0]).expect("the file");
+            (files[0].clone(), text.lines().map(str::to_owned).collect())
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn nov(lines: &[&str]) -> String {
         lines
@@ -272,7 +477,8 @@ mod tests {
     /// first is not handed its own identities back; a repeat changes nothing.
     #[test]
     fn identities_reach_the_partition_only() {
-        let mut s = RecordStore::new();
+        let dir = Scratch::new("identities_reach_the_partition_only");
+        let mut s = dir.open();
         let mut one = s.reporter("https://a.test");
         let got = s.absorb(&mut one, &nov(&[A, H]));
         assert_eq!(
@@ -310,7 +516,8 @@ mod tests {
     /// reporter is handed the total less its own.
     #[test]
     fn counts_add_once_per_rise() {
-        let mut s = RecordStore::new();
+        let dir = Scratch::new("counts_add_once_per_rise");
+        let mut s = dir.open();
         let (mut one, mut two) = (s.reporter("o"), s.reporter("o"));
         s.absorb(&mut one, &nov(&[&format!("{D} 2")]));
         s.absorb(&mut one, &nov(&[&format!("{D} 2")]));
@@ -335,7 +542,8 @@ mod tests {
     /// neither changes the product.
     #[test]
     fn statements_outside_the_grammar_are_refused() {
-        let mut s = RecordStore::new();
+        let dir = Scratch::new("statements_outside_the_grammar_are_refused");
+        let mut s = dir.open();
         let mut r = s.reporter("o");
         for bad in [
             String::new(),
@@ -365,7 +573,8 @@ mod tests {
     /// Two spellings' sets are kept apart and both are handed.
     #[test]
     fn spellings_are_disjoint() {
-        let mut s = RecordStore::new();
+        let dir = Scratch::new("spellings_are_disjoint");
+        let mut s = dir.open();
         let mut one = s.reporter("o");
         s.absorb(&mut one, &nov(&[A]));
         s.absorb(&mut one, &format!("novelty/3\n{A}\n"));
@@ -375,5 +584,91 @@ mod tests {
             s.owed(&mut two),
             vec![format!("novelty/2\n{A}\n"), format!("novelty/3\n{A}\n")]
         );
+    }
+
+    /// A second session's instance is handed what the first filed, under the same partition only, and a
+    /// reporter of an origin nothing was filed under is handed nothing.
+    #[test]
+    fn the_product_outlives_the_session() {
+        let dir = Scratch::new("outlives");
+        {
+            let mut s = dir.open();
+            let mut one = s.reporter("https://a.test");
+            s.absorb(&mut one, &nov(&[A, &format!("{D} 2")]));
+            let mut two = s.reporter("https://a.test");
+            s.absorb(&mut two, &nov(&[&format!("{D} 3")]));
+        }
+        let mut s = dir.open();
+        let mut later = s.reporter("https://a.test");
+        assert_eq!(s.owed(&mut later), vec![format!("novelty/2\n{A}\n{D} 5\n")]);
+        assert_eq!(s.partition_size("https://a.test"), 1);
+        let mut other = s.reporter("https://b.test");
+        assert!(s.owed(&mut other).is_empty());
+        // A restored identity is no growth.
+        assert_eq!(s.absorb(&mut later, &nov(&[A])).added, 0);
+    }
+
+    /// A last line the host did not finish is cut off at the next read, and what was whole survives.
+    #[test]
+    fn a_torn_last_line_is_cut_off() {
+        let dir = Scratch::new("torn");
+        {
+            let mut s = dir.open();
+            let mut one = s.reporter("o");
+            s.absorb(&mut one, &nov(&[A]));
+        }
+        let (path, _) = dir.file();
+        let mut f = append_to(&path);
+        f.write_all(b"novelty/2\tendpoint 5a83")
+            .expect("the torn write");
+        drop(f);
+        let mut s = dir.open();
+        let mut r = s.reporter("o");
+        assert_eq!(s.owed(&mut r), vec![format!("novelty/2\n{A}\n")]);
+        let (_, lines) = dir.file();
+        assert_eq!(
+            lines,
+            vec![format!("{MAGIC}\to"), format!("novelty/2\t{A}")]
+        );
+    }
+
+    /// Repeated rises of one counted identity are compacted, so the file stays within twice its identities
+    /// plus the slack; without compaction it would hold one line per rise.
+    #[test]
+    fn a_file_is_bounded_by_its_identities() {
+        let dir = Scratch::new("bounded");
+        let mut s = dir.open();
+        let mut r = s.reporter("o");
+        s.absorb(&mut r, &nov(&[A, B]));
+        for n in 1..=1000 {
+            s.absorb(&mut r, &nov(&[&format!("{D} {n}")]));
+        }
+        let (_, lines) = dir.file();
+        assert!(
+            lines.len() as u64 <= 1 + 2 * 3 + SLACK_LINES + 1,
+            "{} lines for 3 identities",
+            lines.len()
+        );
+        drop(s);
+        let mut s = dir.open();
+        let mut r = s.reporter("o");
+        assert_eq!(
+            s.owed(&mut r),
+            vec![format!("novelty/2\n{A}\n{B}\n{D} 1000\n")]
+        );
+    }
+
+    /// A file whose first line names another partition is not this partition's, and reading it is fatal.
+    #[test]
+    #[should_panic(expected = "it is not this partition's file")]
+    fn another_partitions_file_is_refused() {
+        let dir = Scratch::new("foreign");
+        {
+            let mut s = dir.open();
+            s.reporter("o");
+        }
+        let (path, _) = dir.file();
+        std::fs::write(&path, format!("{MAGIC}\tp\n")).expect("the forged file");
+        dir.open().reporter("o");
     }
 }

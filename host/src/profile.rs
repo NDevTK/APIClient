@@ -1,0 +1,33 @@
+//! The profile: the directory a person's browser state lives in, named `--user-data-dir` as Chromium names it,
+//! and the one root of what the host keeps across sessions. Chromium's layout is followed: the user data
+//! directory holds a profile directory, `Default`, and each store is a directory of its own inside it.
+//!
+//! The content-digest object store (`--store`: the compiled engine module, bodies stored once by digest) is not
+//! in the profile. It holds nothing a person's session wrote, only what a digest names, so profiles share it.
+//!
+//! The HTTP cache (modules/http_cache) and the park document (session.rs) name their move here at their own
+//! sites. Named residual. Not covered: the cookie jar's persistent cookies, which live no longer than the
+//! session. Next diff builds the jar as a store in the profile directory. Its absence shows as a second session's
+//! request carrying none of the persistent cookies Chrome would send.
+
+use std::path::{Path, PathBuf};
+
+pub struct Profile {
+    /// The profile directory inside the user data directory.
+    dir: PathBuf,
+}
+
+impl Profile {
+    /// The profile `Default` of the user data directory `user_data_dir`, made if it does not exist.
+    pub fn open(user_data_dir: &Path) -> Profile {
+        let dir = user_data_dir.join("Default");
+        std::fs::create_dir_all(&dir)
+            .unwrap_or_else(|e| panic!("the profile {} cannot be made: {e}", dir.display()));
+        Profile { dir }
+    }
+
+    /// The trusted zone's record store (apiclient_zone::record_store).
+    pub fn record_store(&self) -> PathBuf {
+        self.dir.join("Record Store")
+    }
+}

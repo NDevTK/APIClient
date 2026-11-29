@@ -11,7 +11,7 @@
  * measurement: the table states which seeds reached a construct at this SHA, never a total to compare. */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -133,8 +133,10 @@ async function waitForRoom(needMiB, id) {
    path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. */
 async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const { room, waitedS } = await waitForRoom(capMiB + 500, seed.id);
+  /* The host's profile, fresh for each seed, so no seed's run starts from another's product. */
+  const userData = mkdtempSync(join(os.tmpdir(), `census-${seed.id}-`));
   const args = ['-n', '19', 'prlimit', `--data=${capMiB * 1048576}:`, join(art, 'apiclient-host'),
-                '--engine', join(art, 'qjs.wasm'), '--store', STORE,
+                '--engine', join(art, 'qjs.wasm'), '--store', STORE, '--user-data-dir', userData,
                 '--net-process', join(art, 'apiclient-net-process'), '--ca-bundle', CA_BUNDLE, '--seed', seed.url];
   const t0 = Date.now();
   const child = spawn('nice', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -194,6 +196,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     }
   }, 1000);
   const [code, signal] = await new Promise((ok) => child.on('close', (c, sg) => ok([c, sg])));
+  rmSync(userData, { recursive: true, force: true });
   clearInterval(timer);
   const wallS = Math.round((Date.now() - t0) / 1000);
 
