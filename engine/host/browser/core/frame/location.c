@@ -339,15 +339,24 @@ static char *loc_concat(const char *a, const char *b)
    concrete. `search` and `hash` come here only for a component that is not the attacker's
    (loc_attacker_component); the attacker's are its sources, and a derivation over them would be a
    second identity for one datum. Consumes `owned`. §7.2.4's about:blank arm for a null relevant Document is a
-   constant of the standard and returns concrete. */
-static JSValue loc_of_address(JSContext *ctx, char *owned, const char *op)
+   constant of the standard and returns concrete. `member` is the URL_* index the part is, or -1: over the href
+   of a record url.c keeps, a member is url_member_unknown's, concrete where the page's bytes decide it. */
+static JSValue loc_of_address(JSContext *ctx, char *owned, const char *op, int member)
 {
     JSValue computed = loc_string(ctx, owned);
     JSValue addr, derived;
+    const JSValue *rec;
 
     if (loc_document_is_null(ctx)) return computed;
     addr = document_url_value(ctx);
     if (!concolic_is(addr)) { JS_FreeValue(ctx, addr); return computed; }
+    /* The href of a record url.c keeps answers the member url.c derives, concrete where its page bytes decide it. */
+    if (member >= 0 && concolic_kept_operands(addr, "href", &rec) == 1) {
+        JS_FreeValue(ctx, computed);
+        derived = url_member_unknown(ctx, rec[0], member);
+        JS_FreeValue(ctx, addr);
+        return derived;
+    }
     derived = concolic_builtin_hook(ctx, addr, op, computed);   /* consumes `computed` */
     JS_FreeValue(ctx, addr);
     DCHECK(concolic_is(derived),
@@ -544,7 +553,8 @@ static JSValue loc_source(JSContext *ctx, const UrlRecord *rec, bool want_query)
 static JSValue loc_search_or_hash(JSContext *ctx, const UrlRecord *rec, bool want_query)
 {
     if (loc_attacker_component(ctx, rec->scheme, want_query)) return loc_source(ctx, rec, want_query);
-    return loc_of_address(ctx, loc_component(rec, want_query), want_query ? "search" : "hash");
+    return loc_of_address(ctx, loc_component(rec, want_query), want_query ? "search" : "hash",
+                          want_query ? URL_SEARCH : URL_HASH);
 }
 
 /* URL §4.5 "URL serializing"'s step 6 or 7 over the attacker's component: "?" or "#" and the component where it
@@ -592,7 +602,7 @@ static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
     JSValue parts[2], v;
     int observed = 1;
 
-    if (!aq && !ah) return loc_of_address(ctx, url_serialize(rec, /*exclude_fragment*/ false), "href");
+    if (!aq && !ah) return loc_of_address(ctx, url_serialize(rec, /*exclude_fragment*/ false), "href", URL_HREF);
     rec->query = NULL;
     rec->fragment = NULL;
     prefix = url_serialize(rec, /*exclude_fragment*/ true);
@@ -612,11 +622,11 @@ static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
             parts[i] = loc_serialized_component(ctx, parts[i], want_query ? '?' : '#');
         } else {
             parts[i] = loc_of_address(ctx, part ? loc_concat(want_query ? "?" : "#", part) : loc_concat("", ""),
-                                      want_query ? "serialize(query)" : "serialize(fragment)");
+                                      want_query ? "serialize(query)" : "serialize(fragment)", -1);
             observed &= !concolic_is(parts[i]) || concolic_example_present(parts[i]);
         }
     }
-    v = concolic_string_concat(ctx, concolic_string_concat(ctx, loc_of_address(ctx, prefix, "serialize(path)"),
+    v = concolic_string_concat(ctx, concolic_string_concat(ctx, loc_of_address(ctx, prefix, "serialize(path)", -1),
                                                            parts[0]),
                                parts[1]);
 #if APICLIENT_DEV
@@ -676,7 +686,7 @@ static JSValue js_loc_get(JSContext *ctx, JSValueConst this_val, int magic)
     /* §7.2.4's pathname getter steps: "Return the result of URL PATH SERIALIZING this Location object's url"
        (URL §4.5 "URL serializing"). It is the one member of the address a router MOVES, so it is the one this
        whole primitive exists for — see loc_of_address. */
-    case LOC_PATHNAME: v = loc_of_address(ctx, url_serialize_path(&rec), "pathname"); break;
+    case LOC_PATHNAME: v = loc_of_address(ctx, url_serialize_path(&rec), "pathname", URL_PATHNAME); break;
     case LOC_SEARCH:   v = loc_search_or_hash(ctx, &rec, true); break;
     case LOC_HASH:     v = loc_search_or_hash(ctx, &rec, false); break;
     default:
@@ -973,17 +983,26 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, int magic, 
 }
 
 /* §7.2.4's destination as an address value (core/dom/document.h's document_url_value), owned: the serialization of
-   the record the setter's steps computed, derived from the assigned value `val` by the member's setter where the
-   value is unknown external input. Consumes `addr`. */
-static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, char *addr)
+   `dest`, the record the setter's steps computed. `href` parses the whole value, so its destination is derived
+   from `val` alone; a component setter writes into a copy of this Document's address, so its destination is
+   url.c's record derived from both (url_location_set_unknown), where either is unknown. */
+static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, const UrlRecord *dest)
 {
-    JSValue v = loc_string(ctx, addr);
+    JSValue v = loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false)), here, d;
 
-    if (!concolic_is(val)) return v;
-    v = concolic_builtin_hook(ctx, val, LOC_SETTER_OP[magic], v);   /* consumes the serialization */
-    DCHECK(concolic_is(v), "§7.2.4's destination over unknown input answered with something that is not a "
-                           "derivation — the value is unknown, so the address its setter computes is");
-    return v;
+    if (magic == LOC_HREF) {
+        if (!concolic_is(val)) return v;
+        v = concolic_builtin_hook(ctx, val, LOC_SETTER_OP[magic], v);   /* consumes the serialization */
+        DCHECK(concolic_is(v), "§7.2.4's destination over unknown input answered with something that is not a "
+                               "derivation — the value is unknown, so the address its setter computes is");
+        return v;
+    }
+    here = document_url_value(ctx);
+    d = url_location_set_unknown(ctx, LOC_SETTER_OP[magic], here, val, dest);
+    JS_FreeValue(ctx, here);
+    if (JS_IsUninitialized(d)) return v;
+    JS_FreeValue(ctx, v);
+    return d;
 }
 
 /* HTML §2.4.2 "Parsing URLs"'s ENCODING-PARSE A URL, "relative to the entry settings object" — the three
@@ -1143,7 +1162,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
             return JS_STEP_ABRUPT;
         }
         JS_FreeCString(ctx, v);
-        dest = loc_destination(ctx, val, magic, url_serialize(&target, /*exclude_fragment*/ false));
+        dest = loc_destination(ctx, val, magic, &target);
         fragment = loc_navigate_begin(ctx, w, &target, dest, nav, "auto");
         JS_FreeValue(ctx, dest);
         url_record_free(&target);
@@ -1286,7 +1305,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         /* The copy keeps this address's provenance for the components the member did not write. */
         unsigned nav = document_url_nav(ctx) & ~(magic == LOC_SEARCH ? DOCUMENT_URL_NAV_QUERY
                                                  : magic == LOC_HASH ? DOCUMENT_URL_NAV_FRAGMENT : 0u);
-        JSValue dest = loc_destination(ctx, val, magic, url_serialize(&copy, /*exclude_fragment*/ false));
+        JSValue dest = loc_destination(ctx, val, magic, &copy);
 
         fragment = loc_navigate_begin(ctx, w, &copy, dest, nav, "auto");
         JS_FreeValue(ctx, dest);

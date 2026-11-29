@@ -1999,7 +1999,26 @@ static const struct { const char *op; unsigned writes; } URL_SETTER_WRITES[] = {
     { "search=",   1u << URL_SEARCH },
     { "hash=",     1u << URL_HASH },
     { "query=",    1u << URL_SEARCH },
+    /* HTML §7.2.4 "The Location interface"'s component setters (url_location_set_unknown) write what §6.1's do. */
+    { "Location.protocol=", 1u << URL_PROTOCOL | 1u << URL_ORIGIN | 1u << URL_HOST | 1u << URL_PORT },
+    { "Location.host=",     1u << URL_HOST | 1u << URL_HOSTNAME | 1u << URL_PORT | 1u << URL_ORIGIN },
+    { "Location.hostname=", 1u << URL_HOST | 1u << URL_HOSTNAME | 1u << URL_ORIGIN },
+    { "Location.port=",     1u << URL_PORT | 1u << URL_HOST | 1u << URL_ORIGIN },
+    { "Location.pathname=", 1u << URL_PATHNAME },
+    { "Location.search=",   1u << URL_SEARCH },
+    { "Location.hash=",     1u << URL_HASH },
 };
+
+/* Whether `v` is an unknown URL record a derivation url.c keeps minted: the constructor's or a setter's. */
+static bool url_record_kept(JSValueConst v)
+{
+    const JSValue *ops;
+
+    if (concolic_kept_operands(v, "URL", &ops)) return true;
+    for (size_t i = 0; i < sizeof URL_SETTER_WRITES / sizeof *URL_SETTER_WRITES; i++)
+        if (concolic_kept_operands(v, URL_SETTER_WRITES[i].op, &ops) == 2) return true;
+    return false;
+}
 
 /* url_record_page_decided's answer for a record a setter derived: the members the record it ran on decides,
    less those the setter writes, with `page` that record's. A record known before the write was handed to the
@@ -2627,6 +2646,36 @@ JSValue url_construct_unknown(JSContext *ctx, int argc, JSValueConst *argv)
     return concolic_new_derived_kept(ctx, "URL", argv, url_operand_count(argc), real);
 }
 
+JSValue url_location_set_unknown(JSContext *ctx, const char *op, JSValueConst address, JSValueConst value,
+                                 const UrlRecord *example)
+{
+    const JSValue *of;
+    JSValueConst ops[2];
+    JSValue ex = JS_UNDEFINED, rec, href;
+
+    DCHECK(!strncmp(op, "Location.", 9) && op[strlen(op) - 1] == '=',
+           "a Location destination was derived by an operation that names no §7.2.4 setter");
+    ops[0] = concolic_kept_operands(address, "href", &of) == 1 ? of[0] : address;
+    DCHECKF(JS_IsString(ops[0]) || url_record_kept(ops[0]),
+            "a Document's address `%s` is no URL record url.c keeps nor a serialization, so the members its "
+            "page bytes decide cannot be read after %s", concolic_shape_c(ops[0]) ? concolic_shape_c(ops[0]) : "",
+            op);
+    ops[1] = value;
+    if (example) {
+        UrlRecord copy;
+
+        url_record_init(&copy);
+        CHECK(url_record_copy(&copy, example), "url: OOM copying a Location destination's example");
+        ex = url_wrap(ctx, &copy);
+        CHECK(!JS_IsException(ex), "url: OOM wrapping a Location destination's example");
+    }
+    rec = concolic_new_derived_kept(ctx, op, ops, 2, ex);
+    if (JS_IsUninitialized(rec)) return rec;
+    href = url_member_unknown(ctx, rec, URL_HREF);
+    JS_FreeValue(ctx, rec);
+    return href;
+}
+
 /* The record of an unknown base's own page bytes ahead of its first unknown byte, into `b` (initialised by the
    caller), where those bytes already decide the base's scheme and host: the unknown bytes after them reach its
    path, query or fragment and no later byte returns §4.4's machine to the host states. 0 where they do not. */
@@ -2680,14 +2729,17 @@ static int url_input_host_open(JSContext *ctx, JSValueConst input, JSValueConst 
 static int url_record_host_open(JSContext *ctx, JSValueConst rec)
 {
     static const char *const KEEP[] = { "protocol=", "username=", "password=", "port=", "pathname=", "search=",
-                                        "hash=", "query=" };
+                                        "hash=", "query=", "Location.protocol=", "Location.port=",
+                                        "Location.pathname=", "Location.search=", "Location.hash=" };
     const JSValue *ops;
     int n = concolic_kept_operands(rec, "URL", &ops);
 
     if (!concolic_is(rec)) return url_input_host_open(ctx, rec, JS_UNDEFINED);
     if (n) return url_input_host_open(ctx, ops[0], n > 1 ? ops[1] : JS_UNDEFINED);
     if (concolic_kept_operands(rec, "href=", &ops) == 2) return url_input_host_open(ctx, ops[1], JS_UNDEFINED);
-    if (concolic_kept_operands(rec, "host=", &ops) == 2 || concolic_kept_operands(rec, "hostname=", &ops) == 2)
+    if (concolic_kept_operands(rec, "host=", &ops) == 2 || concolic_kept_operands(rec, "hostname=", &ops) == 2 ||
+        concolic_kept_operands(rec, "Location.host=", &ops) == 2 ||
+        concolic_kept_operands(rec, "Location.hostname=", &ops) == 2)
         return concolic_is(ops[1]) || url_record_host_open(ctx, ops[0]);
     for (size_t i = 0; i < sizeof KEEP / sizeof *KEEP; i++)
         if (concolic_kept_operands(rec, KEEP[i], &ops) == 2) return url_record_host_open(ctx, ops[0]);

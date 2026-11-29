@@ -251,14 +251,6 @@ bool history_document_can_have_url_rewritten(JSContext *ctx, const char *target_
  * so `if (hdr->stage == HPR_UPDATE) goto update;` fired on the first entry and jumped past the serialization,
  * the URL parse and both SecurityError refusals into a §7.4.4 work record nobody had begun. The member holds
  * only that work record, which is why the head had nothing of its own to leave behind and the jump was silent. */
-/* THE OPERATION STEP 5 PERFORMS, NAMED ONCE — solver/concolic.h's builtin derivation composes it into the
-   result's SHAPE and into its IDENTITY, so it is what tells this derivation from every other one over the same
-   operand and what a report prints beside the route. It names the standard's own algorithm ("set newURL to the
-   result of ENCODING-PARSING A URL given url, relative to the relevant settings object of history") rather
-   than the member, because §7.4.4's opening sentence is that pushState and replaceState are merely its
-   best-known callers and a caller added later performs the same parse. */
-#define HPR_ENCODING_PARSE "encodingParseURL"
-
 #define HPR_STAGES(X)                                                                                     \
     X(HPR_CHECKS,   "HTML §7.2.5 shared history push/replace state steps 1-6 (the fully-active check, "    \
                     "StructuredSerializeForStorage(data), encoding-parsing url, "                          \
@@ -480,15 +472,22 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
 
         CHECK(!JS_IsException(serialized_url),
               "history: the new address could not be held across the navigate event");
-        if (have_target && concolic_is(argv[2])) {
-            s->new_url = concolic_builtin_hook(ctx, argv[2], HPR_ENCODING_PARSE, serialized_url);
-            DCHECK(concolic_is(s->new_url),
-                   "§7.2.5 step 5's encoding-parse over unknown input answered with something that is not a "
-                   "derivation — the operand is unknown, so the result is, and a plain string here is the "
-                   "collapse to bare-concrete that deletes the arm §7.4.4 step 8 installs this value for");
+        JSValue base = document_url_value(ctx);
+
+        /* The parse is URL §4.4's over [url, base], url.c's own record form, so the members the page's bytes
+           decide stay decided and a base the run computed keeps its dependence. */
+        if (have_target && (concolic_is(argv[2]) || concolic_is(base))) {
+            JSValueConst ops[2] = { argv[2], base };
+            JSValue rec = url_construct_unknown(ctx, 2, ops);
+
+            DCHECK(concolic_is(rec), "§7.2.5 step 5's parse over an unknown operand derived a known record");
+            s->new_url = url_member_unknown(ctx, rec, URL_HREF);
+            JS_FreeValue(ctx, rec);
+            JS_FreeValue(ctx, serialized_url);
         } else {
             s->new_url = serialized_url;
         }
+        JS_FreeValue(ctx, base);
     }
     s->classic = JS_NewArrayBufferCopy(ctx, serialized.data.buf, serialized.data.len);
     CHECK(!JS_IsException(s->classic),
