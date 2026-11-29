@@ -63,6 +63,29 @@ static const char HTML_REPLYCSP[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* `replytimer`: the owing arm asks /api/rr-tm-owed and arms a timer 60 ms on, past the reply's modelled due point
+   (50 ms), so the deadline race at its idle forks an arm whose clock jumps to the timer's moment, past the due
+   point. test_forced.c's provider owes the reply until no member can run without it, then sells every member but
+   the one switched in with the allocator at its floor and answers it, so each owing member is sold unwritten with
+   the reply in flight, answered while cold and rebuilt by replay. Each owing member reports which came first. */
+static const char HTML_REPLYTIMER[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var rrTimer = location.hash === '#owe', rrTmFired = 0;"
+    "if (rrTimer) {"
+    "  fetch('/api/rr-tm-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/rr-tm-done?b=' + t.length + '&f=' + rrTmFired); });"
+    "  setTimeout(function () {"
+    "    rrTmFired = 1;"
+    "  }, 60);"
+    "} else {"
+    "  var rtB = 0; for (var rtJ = 0; rtJ < 200000; rtJ++) rtB += rtJ & 1;"
+    "  fetch('/api/rr-tm-busy?n=' + rtB);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
 static const char HTML_REPLYNONE[] =
     "<!doctype html><html><body>"
     "<script>var rrNone = 1;</script>"
