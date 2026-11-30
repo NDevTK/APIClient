@@ -146,7 +146,9 @@ JSValue cookie_jar_cookie_string(JSContext *ctx, const UrlRecord *uri);
    step 1 asks for in those words: the cookie-string "itself is ignored, but the intermediate cookie-list is
    used in subsequent steps". Same filtering and same order as the string above, because it is the same walk.
 
-   THE SHAPE IS A JS ARRAY OF TWO-ELEMENT ARRAYS, « name, value », in §5.8.3 step 4's order. It is a JS value for
+   The shape is a JS array of « name, value, identity » arrays, in §5.8.3 step 4's order, the identity being the
+   cookie's §5.7 step 23 (name, domain, host-only-flag, path) spelled as its Set-Cookie attributes; it names the
+   cookie for the source a CookieListItem's value is minted under and is no member §7.1 returns. It is a JS value for
    the reason the store itself is one (see above): it crosses no C lifetime, and a flow that parks between
    building it and reading it parks with it. It carries the two fields §7.1's "create a CookieListItem" reads
    and NOT the other fields §5.7 stores, because that algorithm's step 3 returns exactly «[ "name" → name,
@@ -205,8 +207,8 @@ void cookie_jar_set_process_changes(CookieJarProcessChanges run);
  * §5.8.3 walk uses. Expiry is not among those requirements, and must not be tested here: a deleted-by-expiry
  * change filtered out of its own notification would leave §2.2's second condition processing an empty set.
  * The http-only requirement is applied, since every observer of this store is a "non-HTTP" API.
- * Returns a JS array of « name, value, type »: the two strings §7.1's `create a CookieListItem` reads and the
- * `CookieChangeType` choosing the list. OWNED — the caller frees. `uri` is asserted to be this instance's
+ * Returns a JS array of « name, value, identity, type »: the three strings §7.1's `create a CookieListItem` reads
+ * (cookie_jar_cookie_list's) and the `CookieChangeType` choosing the list. OWNED — the caller frees. `uri` is asserted to be this instance's
  * principal: every Window §7.4 step 1 walks here shares one origin. */
 JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri);
 

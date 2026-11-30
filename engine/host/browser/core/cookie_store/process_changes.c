@@ -40,7 +40,7 @@ static uint32_t pc_len(JSContext *ctx, JSValueConst a)
  *   3.3.1. "Set item["value"] to undefined."
  *   3.3.2. "Append item to deletedList."
  *   4. "Return changedList and deletedList."
- * `changes` is core/loader/cookie_jar.h's « name, value, type » list, already filtered to ONE Window's
+ * `changes` is core/loader/cookie_jar.h's « name, value, identity, type » list, already filtered to ONE Window's
  * observable changes. `*out_changed` and `*out_deleted` are OWNED on return.
  *
  * STEP 3.3.1 SETS THE PROPERTY, IT DOES NOT REMOVE IT. "Set item["value"] to undefined" writes an entry into the
@@ -65,8 +65,9 @@ static void pc_prepare_lists(JSContext *ctx, JSValueConst changes, JSValue *out_
         JSValue tv, item;
         int32_t type = 0;
 
-        CHECK(JS_IsArray(change), "a member of §7.4's observable changes is not a « name, value, type » record");
-        tv = JS_GetPropertyUint32(ctx, change, 2);
+        CHECK(JS_IsArray(change), "a member of §7.4's observable changes is not a « name, value, identity, type » "
+                                  "record");
+        tv = JS_GetPropertyUint32(ctx, change, 3);
         CHECK(JS_ToInt32(ctx, &type, tv) >= 0, "a §7.4 observable change carries no type");
         JS_FreeValue(ctx, tv);
         /* STEP 3.1: "let item be the result of running create a CookieListItem from change's cookie" — §7.1's

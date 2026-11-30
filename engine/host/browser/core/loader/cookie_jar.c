@@ -1013,6 +1013,8 @@ typedef struct {
     const char *key, *entry;      /* OWNED — JS_FreeCString */
     const char *name;  size_t nlen;
     const char *value; size_t vlen;
+    const char *dom;   size_t dlen;
+    const char *path;  bool host_only;
     JSValue     val;              /* OWNED — the value as the JS string it was set from */
     size_t      plen;             /* step 4's sort key: the cookie-path's length */
 } CjHit;
@@ -1124,6 +1126,8 @@ static CjHit *cj_collect(JSContext *ctx, const UrlRecord *uri, uint32_t *out_nhi
         hits[nhit].val = val;
         hits[nhit].name = name;   hits[nhit].nlen = nlen;
         hits[nhit].value = value; hits[nhit].vlen = vlen;
+        hits[nhit].dom = dom;     hits[nhit].dlen = dlen;
+        hits[nhit].path = path;   hits[nhit].host_only = host_only;
         hits[nhit].plen = plen;
         nhit++;
     }
@@ -1194,6 +1198,35 @@ JSValue cookie_jar_cookie_string(JSContext *ctx, const UrlRecord *uri)
     return out;
 }
 
+/* A stored cookie's RFC 6265bis-22 §5.7 "Storage Model" step 23 identity (name, domain, host-only-flag, path),
+   spelled as the Set-Cookie attributes that write it: `name; Path=p`, or `name; Domain=d; Path=p` where the
+   host-only-flag is false. A stored name holds no `=` or `;`, and a stored domain or path no `;`, so the spelling
+   is one-to-one. Owned. */
+static JSValue cj_identity(JSContext *ctx, const char *name, size_t nlen, const char *dom, size_t dlen,
+                           bool host_only, const char *path, size_t plen)
+{
+    size_t cap = nlen + dlen + plen + 32, n = 0;
+    char *b = lexbor_malloc(cap);
+    JSValue v;
+
+    CHECK(b != NULL, "OOM spelling a cookie's identity");
+    memcpy(b, name, nlen);
+    n = nlen;
+    if (!host_only) {
+        memcpy(b + n, "; Domain=", 9);
+        memcpy(b + n + 9, dom, dlen);
+        n += 9 + dlen;
+    }
+    memcpy(b + n, "; Path=", 7);
+    memcpy(b + n + 7, path, plen);
+    n += 7 + plen;
+    DCHECK(n < cap, "a cookie's identity outgrew the room measured for it");
+    v = JS_NewStringLen(ctx, b, n);
+    lexbor_free(b);
+    CHECK(!JS_IsException(v), "OOM spelling a cookie's identity");
+    return v;
+}
+
 JSValue cookie_jar_cookie_list(JSContext *ctx, const UrlRecord *uri)
 {
     uint32_t nhit = 0, i;
@@ -1215,8 +1248,12 @@ JSValue cookie_jar_cookie_list(JSContext *ctx, const UrlRecord *uri)
            that decode; the value is the JS string it was set from, which that decode of its bytes is. The
            other five stored fields are deliberately not here — see cookie_jar.h. */
         CHECK(JS_DefinePropertyValueUint32(ctx, pair, 0, name, JS_PROP_C_W_E) >= 0 &&
-              JS_DefinePropertyValueUint32(ctx, pair, 1, value, JS_PROP_C_W_E) >= 0,
-              "a cookie-list entry refused its own name and value");
+              JS_DefinePropertyValueUint32(ctx, pair, 1, value, JS_PROP_C_W_E) >= 0 &&
+              JS_DefinePropertyValueUint32(ctx, pair, 2,
+                                           cj_identity(ctx, hits[i].name, hits[i].nlen, hits[i].dom, hits[i].dlen,
+                                                       hits[i].host_only, hits[i].path, hits[i].plen),
+                                           JS_PROP_C_W_E) >= 0,
+              "a cookie-list entry refused its own name, value and identity");
         CHECK(JS_DefinePropertyValueUint32(ctx, list, i, pair, JS_PROP_C_W_E) >= 0,
               "§5.8.3 step 3's cookie-list refused an entry");
     }
@@ -1284,8 +1321,11 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
               "OOM building an observable change's name and value");
         CHECK(JS_DefinePropertyValueUint32(ctx, pair, 0, nameval, JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 1, valueval, JS_PROP_C_W_E) >= 0 &&
-              JS_DefinePropertyValueUint32(ctx, pair, 2, JS_NewInt32(ctx, type), JS_PROP_C_W_E) >= 0,
-              "an observable change refused its own name, value and type");
+              JS_DefinePropertyValueUint32(ctx, pair, 2,
+                                           cj_identity(ctx, name, nlen, dom, dlen, host_only, path, plen),
+                                           JS_PROP_C_W_E) >= 0 &&
+              JS_DefinePropertyValueUint32(ctx, pair, 3, JS_NewInt32(ctx, type), JS_PROP_C_W_E) >= 0,
+              "an observable change refused its own name, value, identity and type");
         CHECK(JS_DefinePropertyValueUint32(ctx, out, nout++, pair, JS_PROP_C_W_E) >= 0,
               "§7.4's observable changes refused an entry");
         JS_FreeCString(ctx, k);

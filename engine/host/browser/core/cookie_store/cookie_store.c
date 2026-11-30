@@ -53,10 +53,10 @@
 #include "solver/concolic.h"
 
 #define CS_COMPONENT "cookie_store"
-/* THE SOURCE IDENTITY, and it is the member's own name rather than `document.cookie`'s because a candidate run
+/* The source identity's stem, the member's own name rather than `document.cookie`'s because a candidate run
    substitutes BY identity: a PoC that fires through `cookieStore.get(...).value` is delivered and reproduced
-   through this member, and one that fires through `document.cookie` is not. See the declaration in
-   cookie_store_init for the character set, which is the SAME RFC 6265bis-22 fact stated in a second place. */
+   through this member, and one that fires through `document.cookie` is not. Each stored cookie is its own
+   source under it, `cookieStore[<identity>]` (cookie_store_list_item). */
 #define CS_SOURCE "cookieStore"
 
 static JSClassID g_cs_class;
@@ -151,23 +151,18 @@ bool cookie_store_request_uri(JSContext *ctx, UrlRecord *rec)
     return rec->scheme && (strcmp(rec->scheme, "http") == 0 || strcmp(rec->scheme, "https") == 0);
 }
 
-/* §7.1's `create a CookieListItem` — steps 1 to 3, over one « name, value » pair of the jar's cookie-list.
- *
- * IT RETURNS EXACTLY TWO MEMBERS BECAUSE THE DICTIONARY HAS EXACTLY TWO. §7.1's step 3 is «[ "name" → name,
- * "value" → value ]» and §3's IDL is `dictionary CookieListItem { USVString name; USVString value; };`. The
- * `domain`, `path`, `expires`, `secure` and `sameSite` of earlier drafts are GONE, and the standard's own Note
- * beside that step says so: "One implementation is known to expose information beyond _name_ and _value_." A
- * fifth field added here would be this engine becoming that implementation.
- *
- * THE VALUE IS THE SOURCE AND THE NAME IS NOT, which is a claim about which of the two an attacker writes.
- * A cookie's VALUE is attacker-controlled — RFC 6265bis-22 §5.7 step 10 gives a sibling subdomain a write, and a
- * planted cookie is read by a later load — so it is minted through the one seam solver/concolic.h names and
- * the auth gate a bundle writes over it FORKS. The NAME is not left concrete for want of rigour: for `get(n)`
- * and `getAll(n)` §7.1 step 3.2.3 has already CONTINUED past every cookie whose name is not `n`, so the name
- * on every surviving item is a value this run compared and pinned — wrapping it would make `item.name === n`
- * fork a world in which a cookie the filter just matched does not match it. For the unfiltered `getAll()` the
- * name is a jar key this component enumerated out of the store's own property order. Both are values this
- * codebase computed, which is the line §Offensive-programming draws. */
+/* §7.1's `create a CookieListItem` — steps 1 to 3, over one « name, value, identity » entry of the jar's
+ * cookie-list (core/loader/cookie_jar.h), whose identity names the value's source and is no member of the item.
+ * Two members, because §7.1's step 3 is «[ "name" → name, "value" → value ]» and §3's IDL is
+ * `dictionary CookieListItem { USVString name; USVString value; };`; the standard's Note beside that step says
+ * the wider item of earlier drafts is gone ("One implementation is known to expose information beyond _name_
+ * and _value_").
+ * The value is the source and the name is not. A sibling subdomain can write a cookie's value (RFC 6265bis-22
+ * §5.7 step 10), so it is minted through the one seam solver/concolic.h names and a gate over it forks. For
+ * `get(n)` and `getAll(n)` §7.1 step 3.2.3 has already continued past every cookie not named `n`, so the name
+ * is a value this run compared, and wrapping it would fork `item.name === n` into a world the filter excluded;
+ * for the unfiltered `getAll()` it is a jar key this component enumerated. Both are values this codebase
+ * computed. */
 static const IdlDictMember COOKIE_LIST_ITEM_MEMBERS[] = {
     { "name",  IDL_USVSTRING, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
     { "value", IDL_USVSTRING, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
@@ -177,16 +172,48 @@ static const IdlDictDecl COOKIE_LIST_ITEM = {
     (int)(sizeof COOKIE_LIST_ITEM_MEMBERS / sizeof *COOKIE_LIST_ITEM_MEMBERS)
 };
 
+/* The source a stored cookie's value is: one per cookie, named by its RFC 6265bis-22 §5.7 step 23 identity, since
+   two cookies are two values and one identity over both would let a branch over one decide the other. Declared
+   as application state at its first read. */
+static JSValue cs_value_source(JSContext *ctx, JSValueConst identity, JSValue value)
+{
+    const char *id = JS_ToCString(ctx, identity);
+    size_t n;
+    char *src, *shape;
+    JSValue r;
+
+    CHECK(id != NULL, "a cookie-list entry's identity could not be read as a string");
+    n = strlen(CS_SOURCE) + strlen(id) + 3;
+    src = js_malloc(ctx, n);
+    shape = js_malloc(ctx, n + 2);
+    CHECK(src != NULL && shape != NULL, "OOM spelling a cookie's source");
+    snprintf(src, n, CS_SOURCE "[%s]", id);
+    snprintf(shape, n + 2, "{%s}", src);
+    JS_FreeCString(ctx, id);
+    /* Application state, not an attacker source, as core/dom/document_metadata.c states for `document.cookie`:
+       only the application's Set-Cookie or its own script writes the jar. */
+    if (!concolic_source_precondition_declared_by(CS_COMPONENT, src))
+        concolic_declare_source_precondition(CS_COMPONENT, src, SRC_PRE_APPLICATION_STATE);
+    /* A CookieListItem's `value` is a USVString. */
+    r = concolic_source_wrap(ctx, shape, src, CONCOLIC_TYF_STRING, value);
+    js_free(ctx, shape);
+    js_free(ctx, src);
+    return r;
+}
+
 JSValue cookie_store_list_item(JSContext *ctx, JSValueConst pair)
 {
-    JSValue name, value;
+    JSValue name, value, identity;
 
     name = JS_GetPropertyUint32(ctx, pair, 0);
     value = JS_GetPropertyUint32(ctx, pair, 1);
-    CHECK(!JS_IsException(name) && !JS_IsException(value),
-          "a cookie-list entry did not carry the two strings cookie_jar_cookie_list puts on it");
-    /* A CookieListItem's `value` is a USVString. */
-    value = concolic_source_wrap(ctx, "{cookieStore}", CS_SOURCE, CONCOLIC_TYF_STRING, value);
+    identity = JS_GetPropertyUint32(ctx, pair, 2);
+    CHECK(!JS_IsException(name) && !JS_IsException(value) && JS_IsString(identity),
+          "a cookie-list entry did not carry the three strings cookie_jar_cookie_list puts on it");
+    /* A value this flow stored from an unknown is that unknown, as document.cookie reads it (cookie_jar.c's
+       cookie-string); a stored value the observed jar holds is its cookie's own source. */
+    if (!concolic_is(value)) value = cs_value_source(ctx, identity, value);
+    JS_FreeValue(ctx, identity);
     {
         JSValue vals[] = { name, value };
 
@@ -1170,10 +1197,6 @@ void cookie_store_init(JSContext *ctx)
     idl_optional_from(1);
     idl_overload_split_optional_from(2);
     idl_returns_promise();
-
-    /* Application state, not an attacker source, as core/dom/document_metadata.c states for `document.cookie`:
-       only the application's Set-Cookie or its own script writes the jar. */
-    concolic_declare_source_precondition(CS_COMPONENT, CS_SOURCE, SRC_PRE_APPLICATION_STATE);
 
     agent_state_realm_slot(CS_COMPONENT, &g_obj_slot, "§6.1's per-realm CookieStore slot, and the declaration latch");
     agent_state_id(CS_COMPONENT, &g_id_get, "Cookie Store API §3.1's get");

@@ -89,10 +89,11 @@ void cookie_store_free(void);
  * than by a filter. §7.4 step 1 walks "every Window window" and this is how it skips one. */
 bool cookie_store_request_uri(JSContext *ctx, UrlRecord *rec);
 
-/* §7.1 "Query cookies"' `create a CookieListItem`, over one « name, value » pair of the jar's cookie-list — two
- * members and no more, because step 3 returns «[ "name" → name, "value" → value ]» and that standard's own Note
- * records that the wider item of earlier drafts is gone. The VALUE is wrapped at the concolic seam and the name
- * is not; cookie_store.c's own comment at the body says which of the two an attacker writes and why. */
+/* §7.1 "Query cookies"' `create a CookieListItem`, over one « name, value, identity » entry of the jar's
+ * cookie-list — two members and no more, because step 3 returns «[ "name" → name, "value" → value ]» and that
+ * standard's own Note records that the wider item of earlier drafts is gone. The VALUE is minted at the concolic
+ * seam as the source the entry's identity names, unless this flow stored it from an unknown, and the name is
+ * not; cookie_store.c's own comment at the body says why. */
 JSValue cookie_store_list_item(JSContext *ctx, JSValueConst pair);
 
 /* §6.1 "The Window interface"' "A Window has an associated CookieStore, which is a CookieStore" — THIS realm's,
