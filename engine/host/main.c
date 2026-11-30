@@ -2463,7 +2463,12 @@ QJS_EXPORT void qjs_novelty_learn(const char *text)
    this instance reaches every peer at the next step boundary. */
 QJS_EXPORT const char *qjs_novelty_take(void) { return novelty_take(); }
 
-/* The surface rows that changed since the zone's take last reached the end, a page at a time, "" after the last
-   (solver/endpoint.h's endpoint_take). Asked after each step, beside qjs_novelty_take, so the record store's rows
-   follow the surface at the cost of what changed. */
-QJS_EXPORT const char *qjs_record_take(void) { return endpoint_take(); }
+/* The surface rows that changed since the zone's take last reached the end, a page at a time, "" after the last:
+   solver/endpoint.h's endpoint_take until it answers "", then solver/solve.h's solve_take. Asked after each step,
+   beside qjs_novelty_take, so the record store's rows follow the surface at the cost of what changed. */
+QJS_EXPORT const char *qjs_record_take(void)
+{
+    const char *page = endpoint_take();
+
+    return *page ? page : solve_take(g_ctx);
+}

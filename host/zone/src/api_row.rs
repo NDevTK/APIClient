@@ -12,50 +12,7 @@ use apiclient_view::surface::{
 use serde_json::{Map, Value};
 
 use crate::egress_url::EgressUrl;
-
-type Read<T> = Result<T, String>;
-
-fn member<'a>(o: &'a Map<String, Value>, key: &str) -> Read<&'a Value> {
-    o.get(key).ok_or_else(|| format!("no `{key}`"))
-}
-
-fn object<'a>(v: &'a Value, what: &str) -> Read<&'a Map<String, Value>> {
-    v.as_object()
-        .ok_or_else(|| format!("`{what}` is not an object"))
-}
-
-fn array<'a>(v: &'a Value, what: &str) -> Read<&'a Vec<Value>> {
-    v.as_array()
-        .ok_or_else(|| format!("`{what}` is not an array"))
-}
-
-fn text(v: &Value, what: &str) -> Read<String> {
-    v.as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| format!("`{what}` is not a string"))
-}
-
-fn flag(v: &Value, what: &str) -> Read<bool> {
-    v.as_bool()
-        .ok_or_else(|| format!("`{what}` is not a boolean"))
-}
-
-fn str_of(o: &Map<String, Value>, key: &str) -> Read<String> {
-    text(member(o, key)?, key)
-}
-
-fn bool_of(o: &Map<String, Value>, key: &str) -> Read<bool> {
-    flag(member(o, key)?, key)
-}
-
-fn texts(v: &Value, what: &str) -> Read<Vec<String>> {
-    array(v, what)?.iter().map(|x| text(x, what)).collect()
-}
-
-/// An optional list member: absent is the empty list, which the engine's absence states.
-fn texts_if(o: &Map<String, Value>, key: &str) -> Read<Vec<String>> {
-    o.get(key).map_or(Ok(Vec::new()), |v| texts(v, key))
-}
+use crate::row_json::{Read, array, bool_of, flag, member, object, str_of, text, texts, texts_if};
 
 /// The URL-authority signal of `address` of class `class`: egress_url's marker where the address is concrete
 /// and parses, unknown otherwise, since a miss is not a fact in the deny direction.

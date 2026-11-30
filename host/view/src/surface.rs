@@ -3,9 +3,9 @@
 //! only grouping. A row is keyed by what it is, and the feed numbers every change, so a panel re-composes only the
 //! rows that changed since its last revision.
 //!
-//! Named residual. Not covered: the Findings and Entry points rows, keyed by emission identity. Next diff builds
-//! the Findings rows from solve.c's per-record take. Its absence shows as a panel listing only the API, Passive
-//! and Gaps tabs.
+//! Named residual. Not covered: the Entry points rows (message handlers and the other JavaScript entry points),
+//! for which the engine keeps no record yet. Next diff builds the engine's record of each entry point a page
+//! registers and its take. Its absence shows as a panel with no Entry points tab.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -286,6 +286,61 @@ pub struct ApiRow {
     pub witnesses: Vec<Option<Witness>>,
 }
 
+/// How an attacker puts the bytes of a finding's source in front of the victim (solve.c's emit_delivery). A
+/// field the engine wrote nothing for is None.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct FindingDelivery {
+    /// The source's declared browser delivery (`delivery`), and the prefix and key a reproduction writes.
+    pub kind: Option<String>,
+    pub prefix: Option<String>,
+    pub key: Option<String>,
+    /// What a breakout had to survive, and what a run measured arriving.
+    pub source_encodes: Option<String>,
+    pub source_delivers: Option<String>,
+    /// For a cross-document message, the routes the target leaves the attacker page.
+    pub message_routes: Option<Vec<String>>,
+    /// For a referrer, the policy the attacker page is served under.
+    pub attacker_policy: Option<String>,
+    /// State no attacker writes from outside that the finding rests on: a precondition, not an attacker PoC.
+    pub precondition: Option<String>,
+    /// Whether the path pinned an attacker's principal (`none` or `unforgeable`), and its pins as JSON text.
+    pub principal_demand: Option<String>,
+    pub principal_pins: Option<String>,
+    /// The origins a variant run may choose among, as JSON text.
+    pub origin_candidates: Option<String>,
+}
+
+/// A fire-verified finding (solve.h's solve_json_array keys): a SinkFinding, or a RequestFinding for the
+/// request class, whose sink is a request an attacker source sends to an origin it chooses.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FindingRow {
+    pub partition: String,
+    pub identity: Identity,
+    pub class: RecordClass,
+    pub sink: String,
+    /// The injection source the PoC is delivered through.
+    pub source: String,
+    /// The payload that fired.
+    pub poc: String,
+    /// What firing means for the sink's class.
+    pub fires_on: String,
+    /// The page's CSP where it blocks the PoC, and the Trusted Types sink group a policy is required for.
+    pub csp_blocks: Option<String>,
+    pub trusted_types: Option<String>,
+    /// The search's cost in document re-runs, and how many runs its delivery probe reached the sink in.
+    pub searched: u64,
+    pub delivery_probed: Option<u64>,
+    pub delivery: FindingDelivery,
+    /// The attacker sources beside the root the fired run delivered, as JSON text.
+    pub pinned_sources: Option<String>,
+    /// The person's acts the fire was verified under, as JSON text; None for a bare delivery.
+    pub acts: Option<String>,
+    /// The attack (solver/attack.h's JSON text), and the recipe it fired from in hex with its SHA-256.
+    pub attack: String,
+    pub recipe_digest: String,
+    pub recipe: String,
+}
+
 /// How the zone answered one exchange of the person's world.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PassiveOutcome {
@@ -350,6 +405,7 @@ pub enum RowKey {
 pub enum Row {
     Gap(GapRow),
     Api(Box<ApiRow>),
+    Finding(Box<FindingRow>),
     Passive(Box<PassiveRow>),
 }
 
@@ -358,6 +414,7 @@ impl Row {
         match self {
             Row::Gap(g) => RowKey::Gap(g.partition.clone(), g.construct.clone()),
             Row::Api(a) => RowKey::Record(a.partition.clone(), a.identity),
+            Row::Finding(f) => RowKey::Record(f.partition.clone(), f.identity),
             Row::Passive(p) => RowKey::Passive(p.seq),
         }
     }

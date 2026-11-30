@@ -23,7 +23,7 @@ use apiclient_view::surface::{ApiRow, Construct, Feed, GapRow, PassiveRow, Row, 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::api_row;
+use crate::{api_row, finding_row};
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
 type ReporterId = u32;
@@ -31,8 +31,10 @@ const RESTORED: ReporterId = 0;
 
 /// A partition file's first line, before its partition: the format's name and version.
 const MAGIC: &str = "apiclient-record-store/1";
-/// A take page's first line (solver/endpoint.h's ENDPOINT_TAKE_SPELLING).
+/// A take page's first line: solver/endpoint.h's ENDPOINT_TAKE_SPELLING for endpoint rows, solver/solve.h's
+/// SOLVE_TAKE_SPELLING for findings.
 const RECORD_SPELLING: &str = "endpoint-rows/1";
+const FINDING_SPELLING: &str = "finding-rows/1";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
 const SLACK_LINES: u64 = 64;
 
@@ -350,30 +352,42 @@ impl RecordStore {
         out
     }
 
-    /// One page of the surface rows `r`'s instance states changed (solver/endpoint.h's endpoint_take: the line
-    /// RECORD_SPELLING, then one JSON row per line) folded into the API rows of its partition, each upserted by
-    /// its identity, and a record stated an asset removed. A page with another first line is refused whole and a
-    /// row of another shape alone. The rows describe this session's builds, so they are not kept in the profile.
+    /// One page of the surface rows `r`'s instance states changed (qjs_record_take: the line RECORD_SPELLING or
+    /// FINDING_SPELLING, then one JSON row per line) folded into the API or Findings rows of its partition, each
+    /// upserted by its identity, and a record stated an asset removed. A page with another first line is refused
+    /// whole and a row of another shape alone. The rows describe this session's builds, so they are not kept in
+    /// the profile.
     pub fn records(&mut self, r: &Reporter, page: &str) -> Vec<Refusal> {
         let refuse = |line: &str, reason: String| Refusal {
             line: line.chars().take(200).collect(),
             reason,
         };
-        let Some(body) = page
-            .strip_prefix(RECORD_SPELLING)
-            .and_then(|b| b.strip_prefix('\n'))
-            .filter(|b| b.is_empty() || b.ends_with('\n'))
-        else {
-            return vec![refuse(
-                page,
-                format!(
-                    "not a take page: the line {RECORD_SPELLING}, then newline-terminated rows"
-                ),
-            )];
+        let page_of = |spelling: &str| {
+            page.strip_prefix(spelling)
+                .and_then(|b| b.strip_prefix('\n'))
+                .filter(|b| b.is_empty() || b.ends_with('\n'))
+        };
+        let (body, findings) = match (page_of(RECORD_SPELLING), page_of(FINDING_SPELLING)) {
+            (Some(body), _) => (body, false),
+            (None, Some(body)) => (body, true),
+            (None, None) => {
+                return vec![refuse(
+                    page,
+                    format!(
+                        "not a take page: the line {RECORD_SPELLING} or {FINDING_SPELLING}, then \
+                         newline-terminated rows"
+                    ),
+                )];
+            }
         };
         let mut refused = Vec::new();
         for line in body.lines() {
-            match self.record(r, line) {
+            let done = if findings {
+                self.finding(r, line)
+            } else {
+                self.record(r, line)
+            };
+            match done {
                 Ok(()) => {}
                 Err(why) => refused.push(refuse(line, why)),
             }
@@ -424,6 +438,20 @@ impl RecordStore {
                 self.rematch(k);
             }
         }
+        Ok(())
+    }
+
+    /// A finding row folded into the Findings rows of `r`'s partition, upserted by its identity.
+    fn finding(&mut self, r: &Reporter, line: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(line).map_err(|e| format!("not JSON: {e}"))?;
+        let o = v.as_object().ok_or("a row that is not an object")?;
+        let identity = o
+            .get("identity")
+            .and_then(Value::as_str)
+            .and_then(Identity::parse)
+            .ok_or("no `identity` novelty.h spells")?;
+        let row = finding_row::read(&r.partition, identity, o)?;
+        self.feed.upsert(Row::Finding(Box::new(row)));
         Ok(())
     }
 
@@ -887,6 +915,53 @@ mod tests {
         let h = include_str!("../../../engine/host/solver/endpoint.h");
         let line = format!("#define ENDPOINT_TAKE_SPELLING \"{RECORD_SPELLING}\"");
         assert!(h.lines().any(|l| l == line), "{line} is not in endpoint.h");
+    }
+
+    /// The findings take's first line is solve.h's SOLVE_TAKE_SPELLING.
+    #[test]
+    fn finding_spelling_is_the_header() {
+        let h = include_str!("../../../engine/host/solver/solve.h");
+        let line = format!("#define SOLVE_TAKE_SPELLING \"{FINDING_SPELLING}\"");
+        assert!(h.lines().any(|l| l == line), "{line} is not in solve.h");
+    }
+
+    /// A finding row is a SinkFinding, or a RequestFinding for the request class, keyed by its identity; a row
+    /// whose identity is not a finding's is refused.
+    #[test]
+    fn findings_fill_the_findings_rows() {
+        let dir = Scratch::new("findings");
+        let mut s = dir.open();
+        let r = s.reporter("https://a.test");
+        let f = "finding 0123456789abcdef0123456789abcdef";
+        let row = |id: &str, sink: &str| {
+            serde_json::json!({"identity": id, "sink": sink, "source": "location.hash", "poc": "<img src=x>",
+                               "firesOn": "script-run", "searched": 3, "delivery": "url-fragment",
+                               "deliveryPrefix": "#", "attack": {"url": "https://a.test/#x"},
+                               "recipeDigest": "ab", "recipe": "00"})
+            .to_string()
+        };
+        let page = format!(
+            "{FINDING_SPELLING}\n{}\n{}\n",
+            row(f, "html"),
+            row(A, "html")
+        );
+        let got = s.records(&r, &page);
+        assert_eq!(got.len(), 1, "{got:?}");
+        let found = match s.feed().rows().next() {
+            Some(Row::Finding(x)) => x.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(found.class, RecordClass::SinkFinding);
+        assert_eq!(found.delivery.prefix.as_deref(), Some("#"));
+        assert_eq!(found.acts, None);
+        assert!(
+            s.records(&r, &format!("{FINDING_SPELLING}\n{}\n", row(f, "request")))
+                .is_empty()
+        );
+        assert!(
+            matches!(s.feed().rows().next(), Some(Row::Finding(x)) if x.class == RecordClass::RequestFinding)
+        );
+        assert_eq!(s.feed().rows().count(), 1);
     }
 
     /// A row as endpoint.c's endpoint_row_json writes one, attacker-rooted when `marked`.

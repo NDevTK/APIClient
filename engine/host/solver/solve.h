@@ -635,6 +635,13 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
    in the offscreen matching a display shape this engine has never emitted, which is why live verify could not
    build a PoC for any finding it produces. */
 int solve_json_array(JsonBuf *b, JSContext *ctx);   /* written at the end of `b`; 0 when `b` was lost */
+/* The fire-verified findings stored since the take last reached the end, for the trusted zone's record store: the
+   line SOLVE_TAKE_SPELLING, then one line per finding, each a row as solve_json_array writes it with `identity`
+   (solver/novelty.h's spelling of its NOVELTY_FINDING identity) first, the first finding of an identity only. A
+   page holds rows up to a size and at least one; "" once every finding was taken. The page is this file's until
+   the next call. */
+#define SOLVE_TAKE_SPELLING "finding-rows/1"
+const char *solve_take(JSContext *ctx);
 int   solve_count(void);
 
 #endif

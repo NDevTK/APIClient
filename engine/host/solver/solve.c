@@ -394,10 +394,11 @@ static void candidate_measured(void);
 /* `recipe` is the fired world's recipe in solver/recipe.h's format (fired_recipe), `recipe_len` its length and
    `digest` its SHA-256; `marker` the witness marker its payload fired under. */
 /* `left_method` and `left_url` are a request finding's request as its fire observed it leave for the attacker's
-   host (request_parked_at), owned; NULL for every other class. */
+   host (request_parked_at), owned; NULL for every other class. `first` is whether no earlier finding held its
+   NOVELTY_FINDING identity when it was stored: the one the zone's take states for that identity. */
 typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates;
                  char *attack; char *recipe; size_t recipe_len; char digest[65];
-                 char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; char *left_method, *left_url; }
+                 char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; char *left_method, *left_url; int first; }
         Finding;
 /* The request a request class fire observed leaving, held from request_parked_at to the record_sink its
    fire_observed reaches; NULL outside that call. */
@@ -410,6 +411,10 @@ typedef struct { char *reply, *address; } ReplyAddress;
 static ReplyAddress *g_reply_addr = NULL;
 static int g_reply_addr_n = 0;
 static Finding *g_sinks = NULL; static int g_sinks_n = 0, g_sinks_cap = 0;
+/* The findings the zone's take has passed (solve_take), and its last page, owned until the next take. Findings
+   are stored whole and never change, so the take is the stored list's suffix. */
+static int g_sinks_taken;
+static char *g_take_page;
 
 /* Whether the running flow's world asked anything of a declared principal (an origin's pin, or any branch its
    bytes reach): the counts of concolic_principal_pins and concolic_principal_decided. */
@@ -1177,6 +1182,7 @@ void solve_init(JSContext *ctx) {
     g_pending = NULL; g_pending_n = g_pending_cap = 0;
     g_cands_seeded = 0;
     g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
+    g_sinks_taken = 0;
     /* Every row is whole and gets its breakouts from exactly one source: a class with both would derive and then
        also spray its list, and one with neither is seeded nothing and parks forever. `tt` may be -1, since the
        standard makes the URL sink no Trusted Types sink. */
@@ -1983,9 +1989,9 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     /* The flow that proved the exploit is paid for it, as add_pending pays the detection. A candidate flow
        records no endpoints (endpoint_suppress), so without this its reward would rest on the optimism term. A
        finding the product already holds is paid nothing (solver/novelty.h). */
+    f->first = !identity_held_elsewhere(1, cls, f->source, f);
     novelty_credit(NOVELTY_FINDING,
-                   !identity_held_elsewhere(1, cls, f->source, f) &&
-                       novelty_note(NOVELTY_FINDING, sink_identity(NOVELTY_FINDING, cls, f->source)));
+                   f->first && novelty_note(NOVELTY_FINDING, sink_identity(NOVELTY_FINDING, cls, f->source)));
     /* Give back the re-injection point: the blob pins the frozen segment and every segment below it, and a
        solved search seeds nothing further. Clearing it is what closes the search, since search_seeds reads this
        NULL; the probe's other arms keep arriving after a fire and would otherwise be seeded again. */
@@ -4412,98 +4418,133 @@ int solve_refires_json(JsonBuf *b) {
     return 1;
 }
 
+/* One fire-verified finding's row (solve.h's solve_json_array keys), `identity` first: solver/novelty.h's
+   spelling of its NOVELTY_FINDING identity, which keys the row in the trusted zone's store. */
+static void finding_row_json(JsonBuf *b, JSContext *ctx, const Finding *f) {
+    const SinkClass *sc = sink_class(f->cls);
+    const PolicyContainer *pc = document_policy(ctx);
+    char id[NOVELTY_ID_TEXT];
+
+    novelty_id_spell(id, sizeof id, NOVELTY_FINDING, sink_identity(NOVELTY_FINDING, f->cls, f->source));
+    json_buf_raw(b, "{"); json_buf_key(b, "identity"); json_buf_str(b, id);
+    json_buf_raw(b, ","); json_buf_key(b, "sink"); json_buf_str(b, sc->name);
+    json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, f->source);
+    json_buf_raw(b, ","); json_buf_key(b, "poc"); json_buf_str(b, f->poc);
+    /* Every PoC carries its reproduction envelope, starting with what makes it run, from the sink's own fire
+       oracle (see SINKS). */
+    json_buf_raw(b, ","); json_buf_key(b, "firesOn"); json_buf_str(b, sc->fires_on);
+    /* A firing breakout in the model is not yet a working exploit: it must run under the page's actual policy,
+       and an inline `onerror` is dead under `script-src 'self'`. The finding stays and carries what blocks it
+       ("sink real, CSP blocks"). The PoC is the `source` §6.7.3.3 is asked about, with a NULL element because
+       the breakout is inserted nowhere, the shape §4.2.4 uses for a javascript: navigation; that keeps the
+       nonce arm out, as attacker markup cannot carry a nonce the page's policy lists. */
+    {
+        const char *poc = f->poc;
+        /* No reporter: §4.2.3 and §4.4.1 report a violation for content the page ran, and this asks them about
+           a breakout this engine composed and inserted nowhere, so no event belongs in the page's timeline
+           (csp_reporter_none; see core/frame/csp_violation.h). */
+        CspReporter no_report = csp_reporter_none();
+        /* A class with no inline check fired past the policy already: an eval runs only once the engine's
+           HostEnsureCanCompileStrings (core/html/ensure_can_compile_strings.h) has passed CSP §4.4.1 at the
+           sink, so under a policy forbidding string compilation its candidate throws an EvalError, never
+           fires and stays a parked search; a request fires by leaving the engine, past §4.1.2. */
+        int allowed = sc->policy < 0
+                          ? 1
+                          : policy_allows_inline(no_report, pc, (CspInlineType)sc->policy, NULL, poc,
+                                                 poc ? strlen(poc) : 0);
+
+        if (!allowed) {
+            json_buf_raw(b, ","); json_buf_key(b, "cspBlocks");
+            json_buf_str(b, policy_container_csp(pc));
+        }
+    }
+    /* The same rule one algorithm earlier: under `require-trusted-types-for 'script'` an innerHTML assignment
+       throws before the markup is parsed. The value is the sink group the CSP names, which is what a reader
+       adds a policy for. */
+    if (sc->tt >= 0 && trusted_types_required(ctx, (TrustedTypeKind)sc->tt, /*include_report_only*/ false)) {
+        json_buf_raw(b, ","); json_buf_key(b, "trustedTypes");
+        json_buf_str(b, "script");
+    }
+    /* The delivery, including whether this is a two-stage plant-then-load PoC: a `plant` delivery is two-stage
+       and every other is a single load, so no separate `stored` field states the same fact twice.
+       And what the solve cost, because a fired search stops emitting the parked shape and its counts vanish
+       the moment they describe a real exploit. `searched` is `tried`, the whole search's cost in document
+       re-runs, which tells a PoC from the first derived breakout from one that took forty
+       runs. A twin always exists, because record_sink CHECKs it at the store. */
+    {
+        const Cand *tw = search_of(f->source, f->cls);
+        char t[32], dv[64];
+        CHECK(tw != NULL,
+              "solve: a fire-verified @S finding is being emitted with no search behind it — record_sink "
+              "asserts the twin at the moment the PoC is stored, so an absent one here means the pending "
+              "list was rewritten under a finding and the report is about to state a cost it cannot read");
+        json_buf_raw(b, ","); json_buf_key(b, "searched");
+        snprintf(t, sizeof t, "%d", tw->tried); json_buf_raw(b, t);
+        emit_delivery_probed(b, tw);
+        /* And the measured constraint the PoC was built under, which tells anyone reproducing it by hand which
+           bytes the browser would have eaten. */
+        emit_delivery(b, ctx, tw, f->root, cand_delivers(tw, dv, sizeof dv), f->poc,
+                      f->pre);
+    }
+    /* The acts after the delivery they follow: a fire verified under an engine drive of a listener
+       reproduces only when a person performs the act that runs it, so the envelope states each in order. */
+    DCHECK((f->acts != NULL) == (f->under_act != 0),
+           "a fire-verified PoC's acts and whether it was verified under a drive disagree — the envelope would "
+           "claim a bare delivery fires, or state acts it was not verified under");
+    /* The attacker sources beside the root the fired run delivered, each a value the reproduction composes
+       into the same delivery. */
+    if (f->gates) {
+        json_buf_raw(b, ","); json_buf_key(b, "pinnedSources"); json_buf_raw(b, f->gates);
+    }
+    if (f->acts) {
+        json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, f->acts);
+    }
+    json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, f->attack);
+    /* The recipe it fired from (solver/recipe.h), as hex since its fields hold any octet, and its digest. */
+    json_buf_raw(b, ","); json_buf_key(b, "recipeDigest"); json_buf_str(b, f->digest);
+    json_buf_raw(b, ","); json_buf_key(b, "recipe"); json_buf_raw(b, "\"");
+    for (size_t k = 0; k < f->recipe_len; k++) {
+        char hx[3];
+
+        snprintf(hx, sizeof hx, "%02x", (unsigned char)f->recipe[k]);
+        json_buf_raw(b, hx);
+    }
+    json_buf_raw(b, "\"");
+    json_buf_raw(b, "}");
+}
+
+/* A take page's target size: rows are added until the page holds this many bytes, and a page holds at least one
+   row, whatever its size. */
+enum { SOLVE_TAKE_PAGE = 64 * 1024 };
+
+const char *solve_take(JSContext *ctx) {
+    JsonBuf page = { 0 };
+    int rows = 0;
+
+    free(g_take_page);
+    g_take_page = NULL;
+    while (g_sinks_taken < g_sinks_n && !g_sinks[g_sinks_taken].first) g_sinks_taken++;
+    if (g_sinks_taken == g_sinks_n) return "";
+    json_buf_raw(&page, SOLVE_TAKE_SPELLING "\n");
+    while (g_sinks_taken < g_sinks_n && (page.n < SOLVE_TAKE_PAGE || rows == 0)) {
+        const Finding *f = &g_sinks[g_sinks_taken++];
+
+        if (!f->first) continue;
+        finding_row_json(&page, ctx, f);
+        json_buf_raw(&page, "\n");
+        rows++;
+    }
+    g_take_page = json_buf_take(&page);
+    CHECK(g_take_page, "solve: OOM composing the zone's take page");
+    return g_take_page;
+}
+
 int solve_json_array(JsonBuf *b, JSContext *ctx) {
     int n = 0;
     json_buf_raw(b, "[");
     for (int i = 0; i < g_sinks_n; i++) {
-        const SinkClass *sc = sink_class(g_sinks[i].cls);
-        const PolicyContainer *pc = document_policy(ctx);
-
         if (n++) json_buf_raw(b, ",");
-        json_buf_raw(b, "{"); json_buf_key(b, "sink"); json_buf_str(b, sc->name);
-        json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, g_sinks[i].source);
-        json_buf_raw(b, ","); json_buf_key(b, "poc"); json_buf_str(b, g_sinks[i].poc);
-        /* Every PoC carries its reproduction envelope, starting with what makes it run, from the sink's own fire
-           oracle (see SINKS). */
-        json_buf_raw(b, ","); json_buf_key(b, "firesOn"); json_buf_str(b, sc->fires_on);
-        /* A firing breakout in the model is not yet a working exploit: it must run under the page's actual policy,
-           and an inline `onerror` is dead under `script-src 'self'`. The finding stays and carries what blocks it
-           ("sink real, CSP blocks"). The PoC is the `source` §6.7.3.3 is asked about, with a NULL element because
-           the breakout is inserted nowhere, the shape §4.2.4 uses for a javascript: navigation; that keeps the
-           nonce arm out, as attacker markup cannot carry a nonce the page's policy lists. */
-        {
-            const char *poc = g_sinks[i].poc;
-            /* No reporter: §4.2.3 and §4.4.1 report a violation for content the page ran, and this asks them about
-               a breakout this engine composed and inserted nowhere, so no event belongs in the page's timeline
-               (csp_reporter_none; see core/frame/csp_violation.h). */
-            CspReporter no_report = csp_reporter_none();
-            /* A class with no inline check fired past the policy already: an eval runs only once the engine's
-               HostEnsureCanCompileStrings (core/html/ensure_can_compile_strings.h) has passed CSP §4.4.1 at the
-               sink, so under a policy forbidding string compilation its candidate throws an EvalError, never
-               fires and stays a parked search; a request fires by leaving the engine, past §4.1.2. */
-            int allowed = sc->policy < 0
-                              ? 1
-                              : policy_allows_inline(no_report, pc, (CspInlineType)sc->policy, NULL, poc,
-                                                     poc ? strlen(poc) : 0);
-
-            if (!allowed) {
-                json_buf_raw(b, ","); json_buf_key(b, "cspBlocks");
-                json_buf_str(b, policy_container_csp(pc));
-            }
-        }
-        /* The same rule one algorithm earlier: under `require-trusted-types-for 'script'` an innerHTML assignment
-           throws before the markup is parsed. The value is the sink group the CSP names, which is what a reader
-           adds a policy for. */
-        if (sc->tt >= 0 && trusted_types_required(ctx, (TrustedTypeKind)sc->tt, /*include_report_only*/ false)) {
-            json_buf_raw(b, ","); json_buf_key(b, "trustedTypes");
-            json_buf_str(b, "script");
-        }
-        /* The delivery, including whether this is a two-stage plant-then-load PoC: a `plant` delivery is two-stage
-           and every other is a single load, so no separate `stored` field states the same fact twice.
-           And what the solve cost, because a fired search stops emitting the parked shape and its counts vanish
-           the moment they describe a real exploit. `searched` is `tried`, the whole search's cost in document
-           re-runs, which tells a PoC from the first derived breakout from one that took forty
-           runs. A twin always exists, because record_sink CHECKs it at the store. */
-        {
-            const Cand *tw = search_of(g_sinks[i].source, g_sinks[i].cls);
-            char t[32], dv[64];
-            CHECK(tw != NULL,
-                  "solve: a fire-verified @S finding is being emitted with no search behind it — record_sink "
-                  "asserts the twin at the moment the PoC is stored, so an absent one here means the pending "
-                  "list was rewritten under a finding and the report is about to state a cost it cannot read");
-            json_buf_raw(b, ","); json_buf_key(b, "searched");
-            snprintf(t, sizeof t, "%d", tw->tried); json_buf_raw(b, t);
-            emit_delivery_probed(b, tw);
-            /* And the measured constraint the PoC was built under, which tells anyone reproducing it by hand which
-               bytes the browser would have eaten. */
-            emit_delivery(b, ctx, tw, g_sinks[i].root, cand_delivers(tw, dv, sizeof dv), g_sinks[i].poc,
-                          g_sinks[i].pre);
-        }
-        /* The acts after the delivery they follow: a fire verified under an engine drive of a listener
-           reproduces only when a person performs the act that runs it, so the envelope states each in order. */
-        DCHECK((g_sinks[i].acts != NULL) == (g_sinks[i].under_act != 0),
-               "a fire-verified PoC's acts and whether it was verified under a drive disagree — the envelope would "
-               "claim a bare delivery fires, or state acts it was not verified under");
-        /* The attacker sources beside the root the fired run delivered, each a value the reproduction composes
-           into the same delivery. */
-        if (g_sinks[i].gates) {
-            json_buf_raw(b, ","); json_buf_key(b, "pinnedSources"); json_buf_raw(b, g_sinks[i].gates);
-        }
-        if (g_sinks[i].acts) {
-            json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, g_sinks[i].acts);
-        }
-        json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, g_sinks[i].attack);
-        /* The recipe it fired from (solver/recipe.h), as hex since its fields hold any octet, and its digest. */
-        json_buf_raw(b, ","); json_buf_key(b, "recipeDigest"); json_buf_str(b, g_sinks[i].digest);
-        json_buf_raw(b, ","); json_buf_key(b, "recipe"); json_buf_raw(b, "\"");
-        for (size_t k = 0; k < g_sinks[i].recipe_len; k++) {
-            char hx[3];
-
-            snprintf(hx, sizeof hx, "%02x", (unsigned char)g_sinks[i].recipe[k]);
-            json_buf_raw(b, hx);
-        }
-        json_buf_raw(b, "\"");
-        json_buf_raw(b, "}");
+        finding_row_json(b, ctx, &g_sinks[i]);
     }
     /* The drain record's reasons: each search's unserved births, all standing (Cand's `served`), split by
        whether the member is a stub the pager sold, which no pick serves until its restore. */
@@ -4827,6 +4868,8 @@ void solve_free(void) {
         free(g_sinks[i].left_method); free(g_sinks[i].left_url);
     }
     free(g_sinks); g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
+    g_sinks_taken = 0;
+    free(g_take_page); g_take_page = NULL;
     for (int i = 0; i < g_reply_addr_n; i++) { free(g_reply_addr[i].reply); free(g_reply_addr[i].address); }
     free(g_reply_addr); g_reply_addr = NULL; g_reply_addr_n = 0;
     for (int i = 0; i < g_refires_n; i++) {
