@@ -784,10 +784,10 @@ impl Session {
             // every earlier pick's account and the identities a step learns are every earlier step's: the order and
             // what a step is paid are a function of work, never of the host's core count or of which step finished
             // first.
-            // Named residual. Not covered: solving steps run in parallel. Next diff builds steps sent ahead in pick
-            // order, each absorbed and its successor handed what it filed in pick order, with a step re-run from its
-            // snapshot where a predecessor filed an identity it was paid for. Its absence shows as one solving
-            // instance's process busy at a time on a many-core host.
+            // Named residual. Not covered: solving steps run in parallel. Next diff builds a fixed pick lag: pick k
+            // reads the accounts and the identities of the picks before k - L, for a constant L no host sets, each
+            // absorbed in pick order, so up to L + 1 steps are out at once and none is paid by the host's core
+            // count. Its absence shows as one solving instance's process busy at a time on a many-core host.
             loop {
                 let ready = |x: &Instance, i: usize| {
                     x.state == State::Running && !out.values().any(|&k| k == i)
