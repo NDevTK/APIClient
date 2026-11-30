@@ -74,6 +74,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_request_paint_every_world", "()"),
     ("qjs_set_observed_world", "()"),
     ("qjs_set_presented", "()"),
+    ("qjs_set_popups_allowed", "()"),
 ];
 
 pub struct ExportTable {
@@ -572,6 +573,10 @@ impl EngineInstance {
 
     pub fn qjs_set_presented(&mut self) {
         self.call("qjs_set_presented", &[], &mut []);
+    }
+
+    pub fn qjs_set_popups_allowed(&mut self) {
+        self.call("qjs_set_popups_allowed", &[], &mut []);
     }
 
     /// qjs_paint, then the registers it wrote, in main.c's order: the image is rendered first and each entry

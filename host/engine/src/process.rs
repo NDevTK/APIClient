@@ -719,6 +719,11 @@ impl EngineProcess {
         self.unit_call(Call::SetPresented)
     }
 
+    /// The profile's popups content setting allows popups; stated before `qjs_init`.
+    pub fn qjs_set_popups_allowed(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetPopupsAllowed)
+    }
+
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.
     pub fn qjs_paint(&mut self) -> Result<Picture, EngineFailure> {
         match self.call(Call::Paint)? {

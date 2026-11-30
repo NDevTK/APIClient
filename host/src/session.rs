@@ -705,6 +705,11 @@ impl Session {
         if observed {
             process.qjs_set_observed_world()?;
         }
+        // Web-test mode's profile allows popups, as wptrunner's Chrome profile sets the `popups` content setting
+        // (tools/wptrunner/wptrunner/browsers/chrome.py); the product's blocks them, as Chrome's default does.
+        if self.web_test.is_some() {
+            process.qjs_set_popups_allowed()?;
+        }
         Ok(process)
     }
 

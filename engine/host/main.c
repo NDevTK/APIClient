@@ -1287,6 +1287,15 @@ QJS_EXPORT const char *qjs_refire(const char *recipe_hex, const char *marker)
     return ok ? "" : why;
 }
 
+/* The profile's popups content setting allows popups, so the popup blocker HTML §7.3.1.7 step 8 consults
+   (navigable.c) is off for this instance. */
+QJS_EXPORT void qjs_set_popups_allowed(void)
+{
+    DCHECK(g_ctx == NULL && navigable_popup_blocker(),
+           "qjs_set_popups_allowed was stated after qjs_init, or twice");
+    navigable_set_popup_blocker(false);
+}
+
 /* This instance runs the person's own world: the document the person browses, as a browser runs it. Its realm
    reads the spec's values (concolic_declare_browser_only) and its session does not fork (engine_sched_begin's
    `forking` 0), so it executes exactly the observed world and nothing a solving schedule ranks. Stated once,
@@ -1964,6 +1973,7 @@ QJS_EXPORT void qjs_teardown(void)
     g_begun = 0;
     g_done = 0;
     g_observed_world = 0;
+    navigable_set_popup_blocker(true);
 #if defined(__EMSCRIPTEN__)
     spill_js_suspend_leave();
 #endif

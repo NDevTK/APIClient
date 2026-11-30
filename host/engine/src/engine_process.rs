@@ -261,6 +261,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_set_presented();
             Event::Unit
         }
+        Call::SetPopupsAllowed => {
+            inst.qjs_set_popups_allowed();
+            Event::Unit
+        }
         // The engine's answer is held to the shape the zone refuses others by, as main.c's DCHECKs hold it.
         Call::Paint => {
             let p = inst.qjs_paint();
