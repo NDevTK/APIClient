@@ -263,10 +263,22 @@ impl Answer {
     }
 }
 
-/// One exchange of a hop: the act as composed, whether it is the observed world's, the egress decision's
-/// refusal, the HTTP cache key and the network partition it is sent in.
-struct Exchange {
+/// One act: a hop's request as composed from the page's request and the zone's record of its document, before
+/// Fetch §4.6 HTTP-network-or-cache fetch appends what the zone's own state answers when the request is sent (the
+/// `Cookie` header from the one store, the HTTP cache's validators), and whether credentials are included, the
+/// credential-state signal. An observed answer's record answers a request whose act is equal in every field
+/// (CLAUDE.md's "a forced world's request identical to one the unforced run had answered is served from that
+/// answer's record"); a re-execution composes the same act whatever the store holds when it asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Act {
     request: Request,
+    credentialed: bool,
+}
+
+/// One exchange of a hop: its act, whether it is the observed world's, the egress decision's refusal, the HTTP
+/// cache key and the network partition it is sent in.
+struct Exchange {
+    act: Act,
     observed: bool,
     /// A re-execution of an observed-world act (`FetchRequest::replays`): answered from that act's record once
     /// the person's instance performs it, never sent.
@@ -347,32 +359,6 @@ fn refusal_token(d: &Decision, hop: usize) -> Option<String> {
     }
 }
 
-/// Whether two composed requests are one act, which an observed answer's record answers (CLAUDE.md's "a
-/// forced world's request identical to one the unforced run had answered is served from that answer's record"):
-/// every field equal but the `Cookie` header's value. Its presence is compared, since it is the credential state;
-/// its value is the store's state when the request was composed, which a re-execution composed later reads
-/// differently for the same act.
-fn same_act(a: &Request, b: &Request) -> bool {
-    fn fields(r: &Request) -> Vec<(&[u8], &[u8])> {
-        r.headers
-            .iter()
-            .map(|h| {
-                let value: &[u8] = if h.name.eq_ignore_ascii_case(b"cookie") {
-                    b""
-                } else {
-                    &h.value
-                };
-                (h.name.as_slice(), value)
-            })
-            .collect()
-    }
-    a.method == b.method
-        && a.url == b.url
-        && a.body == b.body
-        && a.priority_weight == b.priority_weight
-        && fields(a) == fields(b)
-}
-
 /// A request an observed arm admits, split by whose act it is: the person's instance's own (`observed`, sent),
 /// or a solving instance's re-execution of it (`replay`, answered from its record).
 fn observed_or_replay(own: bool, r: &FetchRequest) -> (bool, bool) {
@@ -432,8 +418,8 @@ struct Hop {
     origin_header: Option<String>,
     referer: Option<String>,
     fetch_metadata: Vec<(&'static str, String)>,
-    cookie: Option<Vec<u8>>,
     same_site: bool,
+    safe_method: bool,
     top_level_navigation: bool,
     body_length: Option<usize>,
     observed: bool,
@@ -473,16 +459,37 @@ impl Fetch {
     }
 
     /// The actual request's fields (Fetch §4.6 HTTP-network-or-cache fetch over Chrome's composition), with the
-    /// HTTP cache's `validators` where its transaction adds them.
-    fn actual_fields(&self, validators: &[Field]) -> Vec<Header> {
-        self.composed(validators)
+    /// `cookie` the store answers at the send and the HTTP cache's `validators` where its transaction adds them;
+    /// the act is composed with neither.
+    fn actual_fields(&self, cookie: Option<&[u8]>, validators: &[Field]) -> Vec<Header> {
+        self.composed(cookie, validators)
             .headers
             .into_iter()
             .map(|(name, value)| Header { name, value })
             .collect()
     }
 
-    fn composed(&self, validators: &[Field]) -> Composed {
+    /// The `Cookie` value Fetch §4.6 HTTP-network-or-cache fetch appends to the hop's actual request ("If
+    /// includeCredentials is true, then: Append a request `Cookie` header"), read from `jar` now, at the send;
+    /// None where credentials are not included or the store has none for it.
+    fn send_cookie(&self, jar: &mut Jar) -> Option<Vec<u8>> {
+        let h = self.hop();
+        h.include_credentials
+            .then(|| {
+                jar.cookie_string(
+                    jar_uri(&h.current),
+                    Retrieval::Http {
+                        same_site: h.same_site,
+                        safe_method: h.safe_method,
+                        top_level_navigation: h.top_level_navigation,
+                    },
+                    now(),
+                )
+            })
+            .filter(|c| !c.is_empty())
+    }
+
+    fn composed(&self, cookie: Option<&[u8]>, validators: &[Field]) -> Composed {
         let h = self.hop();
         compose(&Composition {
             url: h.current.as_str(),
@@ -493,7 +500,7 @@ impl Fetch {
             origin: h.origin_header.as_deref(),
             fetch_metadata: &h.fetch_metadata,
             referer: h.referer.as_deref(),
-            cookie: h.cookie.as_deref(),
+            cookie,
             validators,
         })
     }
@@ -538,7 +545,7 @@ pub struct ZoneFetch {
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
     /// Every request the observed world made, as composed, with the answer it was given.
-    observed: Vec<(Request, Answer)>,
+    observed: Vec<(Act, Answer)>,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
     next: u64,
@@ -698,8 +705,8 @@ impl ZoneFetch {
                 Leg::Preflight => "preflight",
                 Leg::Actual => "actual",
             },
-            method: x.request.method.clone(),
-            url: x.request.url.clone(),
+            method: x.act.request.method.clone(),
+            url: x.act.request.url.clone(),
             destination: f.r.destination.clone(),
             requester: f.r.client.clone(),
             outcome,
@@ -720,7 +727,7 @@ impl ZoneFetch {
                         let key = c.tx.writes().cloned();
                         let response = self.cache.complete(
                             c.tx,
-                            &out.x.request.method,
+                            &out.x.act.request.method,
                             &c.fields,
                             c.request_time,
                             now_micros(),
@@ -742,13 +749,13 @@ impl ZoneFetch {
                     None => Answer::of_reply(&reply),
                 };
                 if out.x.observed {
-                    self.observed.push((out.x.request.clone(), a.clone()));
+                    self.observed.push((out.x.act.clone(), a.clone()));
                     let answered = PassiveOutcome::Answered {
                         status: a.status,
                         from: "network",
                     };
                     self.record_passive(out.fetch, out.leg, &out.x, answered);
-                    self.release_behind(net, &out.x.request);
+                    self.release_behind(net, &out.x.act);
                 }
                 self.answered(net, out.fetch, out.leg, Ok((a, Some(reply))));
             }
@@ -777,7 +784,7 @@ impl ZoneFetch {
                 SendError::Refused(why) | SendError::Network(why) => why.clone(),
             };
             self.record_passive(id, leg, &x, PassiveOutcome::NetworkError(why));
-            self.release_behind(net, &x.request);
+            self.release_behind(net, &x.act);
         }
         let stop = match e {
             SendError::Refused(why) => Stop::NetworkError {
@@ -802,14 +809,14 @@ impl ZoneFetch {
         }
     }
 
-    /// The exchanges the same act as the observed `request` (`same_act`), started again now it was answered or
-    /// failed: forced ones behind its send, and re-executions that waited for the person's instance to perform it.
-    fn release_behind(&mut self, net: &mut NetProcess, request: &Request) {
+    /// The exchanges of the observed `act`, started again now it was answered or failed: forced ones behind its
+    /// send, and re-executions that waited for the person's instance to perform it.
+    fn release_behind(&mut self, net: &mut NetProcess, act: &Act) {
         let mut now = Vec::new();
         for list in [&mut self.behind_observed, &mut self.awaiting_observed] {
             let (these, later): (Vec<Parked>, Vec<Parked>) = std::mem::take(list)
                 .into_iter()
-                .partition(|p| same_act(&p.x.request, request));
+                .partition(|p| p.x.act == *act);
             *list = later;
             now.extend(these);
         }
@@ -848,7 +855,7 @@ impl ZoneFetch {
                 .observed
                 .iter()
                 .rev()
-                .find(|(key, _)| same_act(key, &x.request))
+                .find(|(act, _)| *act == x.act)
                 .map(|(_, a)| a.clone());
             if let Some(a) = recorded {
                 return self.answered(net, id, leg, Ok((a, None)));
@@ -856,7 +863,7 @@ impl ZoneFetch {
             if self
                 .sends
                 .values()
-                .any(|o| o.x.observed && same_act(&o.x.request, &x.request))
+                .any(|o| o.x.observed && o.x.act == x.act)
             {
                 self.behind_observed.push(Parked { fetch: id, leg, x });
                 return;
@@ -878,29 +885,45 @@ impl ZoneFetch {
             }
             return self.answered(net, id, leg, Err(Stop::Declined(token)));
         }
+        // The request that leaves: the act with the `Cookie` the store answers now, where it includes credentials.
+        // A preflight's act is its request, since it includes none.
+        let wire = |zone: &mut ZoneFetch, validators: &[Field]| -> Request {
+            if leg == Leg::Preflight {
+                return x.act.request.clone();
+            }
+            let f = zone
+                .fetches
+                .get(&id)
+                .expect("an exchange starts on a fetch being made");
+            let cookie = f.send_cookie(&mut zone.jar);
+            Request {
+                headers: f.actual_fields(cookie.as_deref(), validators),
+                ..x.act.request.clone()
+            }
+        };
         if !x.observed {
-            let sent = x.request.clone();
+            let sent = wire(self, &[]);
             return self.issue(net, id, leg, x, sent, None);
         }
-        let fields: Vec<Field> = x
-            .request
+        let unconditional = wire(self, &[]);
+        let fields: Vec<Field> = unconditional
             .headers
             .iter()
             .map(|h| (h.name.clone(), h.value.clone()))
             .collect();
         match self
             .cache
-            .plan(x.key.clone(), &x.request.method, &fields, now_micros())
+            .plan(x.key.clone(), &x.act.request.method, &fields, now_micros())
         {
             Plan::Stored(stored) => {
                 let a = Answer::of(stored);
-                self.observed.push((x.request.clone(), a.clone()));
+                self.observed.push((x.act.clone(), a.clone()));
                 let answered = PassiveOutcome::Answered {
                     status: a.status,
                     from: "http-cache",
                 };
                 self.record_passive(id, leg, &x, answered);
-                self.release_behind(net, &x.request);
+                self.release_behind(net, &x.act);
                 self.answered(net, id, leg, Ok((a, None)));
             }
             Plan::Busy(key) => {
@@ -911,21 +934,14 @@ impl ZoneFetch {
             }
             Plan::Send(tx) => {
                 let sent = if tx.validators.is_empty() {
-                    x.request.clone()
+                    unconditional
                 } else {
                     // An OPTIONS request passes through the HTTP cache, which adds no validators to it.
                     debug_assert!(
                         leg == Leg::Actual,
                         "the HTTP cache conditionalized a CORS-preflight request"
                     );
-                    let f = self
-                        .fetches
-                        .get(&id)
-                        .expect("an exchange starts on a fetch being made");
-                    Request {
-                        headers: f.actual_fields(&tx.validators),
-                        ..x.request.clone()
-                    }
+                    wire(self, &tx.validators)
                 };
                 let cached = Cached {
                     tx,
@@ -1041,19 +1057,21 @@ impl ZoneFetch {
             .get(&id)
             .expect("an actual request is made for a fetch being made");
         let h = f.hop();
-        // The act's identity: its fields as composed, before the HTTP cache adds validators.
-        let composed = f.composed(&[]);
+        let composed = f.composed(None, &[]);
         let x = Exchange {
-            request: Request {
-                method: f.method.clone(),
-                url: h.wire.to_string(),
-                headers: composed
-                    .headers
-                    .into_iter()
-                    .map(|(name, value)| Header { name, value })
-                    .collect(),
-                body: f.body.clone(),
-                priority_weight: composed.priority_weight,
+            act: Act {
+                request: Request {
+                    method: f.method.clone(),
+                    url: h.wire.to_string(),
+                    headers: composed
+                        .headers
+                        .into_iter()
+                        .map(|(name, value)| Header { name, value })
+                        .collect(),
+                    body: f.body.clone(),
+                    priority_weight: composed.priority_weight,
+                },
+                credentialed: h.include_credentials,
             },
             observed: h.observed,
             replay: h.replay,
@@ -1067,7 +1085,7 @@ impl ZoneFetch {
 
     /// One hop's facts (Fetch §4.1 Main fetch, asked again on every hop as §4.5's recursive main fetch asks
     /// it): the response tainting, the egress decision, the request's `Origin`, `Referer`, Fetch Metadata and
-    /// `Cookie`, and §4.4 HTTP fetch's CORS-preflight fetch where the CORS-preflight cache does not already
+    /// whether it includes credentials, and §4.4 HTTP fetch's CORS-preflight fetch where the CORS-preflight cache does not already
     /// permit the request, judged by the egress decision as every act is. Err is the network error that ends
     /// the fetch before anything is asked.
     fn hop_facts(&mut self, f: &mut Fetch) -> Result<(Hop, Option<Exchange>), Stop> {
@@ -1177,19 +1195,6 @@ impl ZoneFetch {
             }
         };
         let safe_method = matches!(f.method.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
-        let cookie = include_credentials
-            .then(|| {
-                self.jar.cookie_string(
-                    jar_uri(&current),
-                    Retrieval::Http {
-                        same_site,
-                        safe_method,
-                        top_level_navigation,
-                    },
-                    now(),
-                )
-            })
-            .filter(|c| !c.is_empty());
         let mut wire = current.clone();
         wire.set_fragment(None);
         let partition = f.top_level.clone().unwrap_or_else(|| site_of_url(&current));
@@ -1238,16 +1243,21 @@ impl ZoneFetch {
                     observed_or_replay(self.policy.observed_world(&d.vector), r);
                 preflight_observed = Some(observed);
                 preflight_exchange = Some(Exchange {
-                    request: Request {
-                        method: "OPTIONS".to_owned(),
-                        url: wire.to_string(),
-                        headers: composed
-                            .headers
-                            .into_iter()
-                            .map(|(name, value)| Header { name, value })
-                            .collect(),
-                        body: None,
-                        priority_weight: composed.priority_weight,
+                    act: Act {
+                        request: Request {
+                            method: "OPTIONS".to_owned(),
+                            url: wire.to_string(),
+                            headers: composed
+                                .headers
+                                .into_iter()
+                                .map(|(name, value)| Header { name, value })
+                                .collect(),
+                            body: None,
+                            priority_weight: composed.priority_weight,
+                        },
+                        // Fetch §4.8 CORS-preflight fetch's request has credentials mode "same-origin" and
+                        // response tainting "cors", so it includes none.
+                        credentialed: false,
                     },
                     observed,
                     replay,
@@ -1277,8 +1287,8 @@ impl ZoneFetch {
                 origin_header,
                 referer,
                 fetch_metadata,
-                cookie,
                 same_site,
+                safe_method,
                 top_level_navigation,
                 body_length,
                 observed,
@@ -1590,24 +1600,21 @@ mod tests {
     }
 
     #[test]
-    fn an_act_is_its_fields_but_the_cookie_value() {
-        let before = request(&[("Accept", "*/*"), ("Cookie", "s=1")]);
-        // The store gained a cookie between the observed send and its re-execution.
-        assert!(same_act(
-            &before,
-            &request(&[("Accept", "*/*"), ("Cookie", "s=1; t=2")])
-        ));
-        // The credential state is part of the act: a request with no cookie is another act.
-        assert!(!same_act(&before, &request(&[("Accept", "*/*")])));
-        assert!(!same_act(
-            &before,
-            &request(&[("Accept", "text/css"), ("Cookie", "s=1")])
-        ));
+    fn an_act_is_every_field_and_the_credential_state() {
+        let act = |headers: &[(&str, &str)], credentialed: bool| Act {
+            request: request(headers),
+            credentialed,
+        };
+        let before = act(&[("Accept", "*/*")], true);
+        assert_eq!(before, act(&[("Accept", "*/*")], true));
+        // Whether credentials are included is the act's credential state.
+        assert_ne!(before, act(&[("Accept", "*/*")], false));
+        assert_ne!(before, act(&[("Accept", "text/css")], true));
         let mut other_url = before.clone();
-        other_url.url.push('y');
-        assert!(!same_act(&before, &other_url));
+        other_url.request.url.push('y');
+        assert_ne!(before, other_url);
         let mut posted = before.clone();
-        posted.body = Some(b"a".to_vec());
-        assert!(!same_act(&before, &posted));
+        posted.request.body = Some(b"a".to_vec());
+        assert_ne!(before, posted);
     }
 }
