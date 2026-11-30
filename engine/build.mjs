@@ -8034,7 +8034,7 @@ const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_re
                  "qjs_step",
                  "qjs_result", "qjs_surface", "qjs_result_next", "qjs_park_next", "qjs_teardown",
                  "qjs_pending", "qjs_pending_awaits", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn", "qjs_set_spill_store", "qjs_set_platform_room",
-                 "qjs_request_park", "qjs_emit_partial", "qjs_novelty_learn", "qjs_novelty_take", "qjs_request_dump", "qjs_dumps",
+                 "qjs_request_park", "qjs_emit_partial", "qjs_novelty_learn", "qjs_novelty_take", "qjs_record_take", "qjs_request_dump", "qjs_dumps",
                  "qjs_host_requests", "qjs_host_answer", "qjs_host_reply", "qjs_host_decline", "qjs_host_notices", "qjs_route",
                  "qjs_set_referenced", "qjs_set_arrival", "qjs_set_attacker_site", "qjs_refire", "qjs_adopt_environment", "qjs_receive_cookies", "qjs_referenced", "qjs_perform", "qjs_host_answer_remote", "qjs_host_answers_exhausted", "qjs_world_gone",
                  "qjs_paint", "qjs_paint_bytes",

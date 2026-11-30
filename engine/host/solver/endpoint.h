@@ -286,7 +286,7 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
 
 /* The @H surface as a malloc'd JSON array (caller frees), one object per record not marked an asset; it is an
    array and not a document because result.h composes the document. Record keys:
-     `method`; `url` (the path shape); `bodyMime` with one of `bodyBase64`, `bodyShape` or
+     `identity` (solver/novelty.h's spelling of the record's identity); `method`; `url` (the path shape); `bodyMime` with one of `bodyBase64`, `bodyShape` or
        `bodyExampleBase64` (see EndpointBodyKind); `provenance` (`observed`|`derived`|`forced`); `driven`
        (a boolean: the sighting was minted inside a drive of a function the page never called); `door`;
        `mintedAt` (`pre-program`|`post-program`); `addressClass`; `witnessClass`; `witness`
@@ -321,7 +321,9 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    present, `environment-arm` an arm against an environment unknown's example; `name` the source or root. */
 /* `witness`: one element per distinct sighting witness, never a union of two (it would state a combination no
    flow assumed), never empty. An element is `null` where no flow stood (`witnessClass` `unasked`), else
-   `{assumed, verification}`, `assumed` being the minting flow's assumptions at the act, sorted by kind then
+   `{verification, world, work, acts, assumed}`: `world` the first such sighting's world (solver/world.h's
+   world_name) and `work` its path coordinate there (engine.h's engine_clock_coord), `acts` its flow's acts
+   (solver/act_list.h), and `assumed` the minting flow's assumptions at the act, sorted by kind then
    text: `{source, value, kind}` per pin (the source path, the ToString of the operand its `===` determined,
    that operand's type), whether or not an observation agreed; `{decision, taken}` per branch arm over an
    input another party sets (a root member declaring a precondition or a delivery) that pinned nothing and that
@@ -368,6 +370,14 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
        operand's ToString and its type, since `x == undefined` and `x == "undefined"` differ. A failed loose
        equality proves what a failed `===` does and is filed in `excludes`, so there is no `holds:false` here. */
 int     endpoint_json_array(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
+/* The rows that changed since the take last reached the end, for the trusted zone's record store: the line
+   ENDPOINT_TAKE_SPELLING, then one line per changed record in the order it first changed, each a row as
+   endpoint_json_array writes it, or `{identity, asset: true}` for a record whose address turned out to be a static
+   asset. A page holds rows up to a size and at least one; "" once every change was taken. The zone asks after each
+   step until "", so a take costs the rows that changed, never the surface. The page is this file's until the
+   next call. */
+#define ENDPOINT_TAKE_SPELLING "endpoint-rows/1"
+const char *endpoint_take(void);
 
 /* Marks every record of (`method`, the path shape of `url`) as a static asset. solver/reply_decode.c calls it
    with the pair the reply register was keyed on when the trusted zone's `computedType` says the reply is a

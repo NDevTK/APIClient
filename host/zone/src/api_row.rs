@@ -1,0 +1,380 @@
+//! An endpoint record the engine stated (solver/endpoint.h's record keys, one line of qjs_record_take) read into
+//! the solver panel's API row. The row is input: a member of another shape refuses the whole row with the reason,
+//! and nothing absent is defaulted. The one fact the zone adds is the URL-authority signal, computed by the
+//! egress decision's own reader of an address.
+
+use apiclient_view::identity::{Identity, Kind};
+use apiclient_view::surface::{
+    AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyClaim, Bound, Delivery,
+    Example, LooseEq, Needs, Param, Predicate, Proof, Provenance, RecordClass, UrlAuthority,
+    Verification, Witness,
+};
+use serde_json::{Map, Value};
+
+use crate::egress_url::EgressUrl;
+
+type Read<T> = Result<T, String>;
+
+fn member<'a>(o: &'a Map<String, Value>, key: &str) -> Read<&'a Value> {
+    o.get(key).ok_or_else(|| format!("no `{key}`"))
+}
+
+fn object<'a>(v: &'a Value, what: &str) -> Read<&'a Map<String, Value>> {
+    v.as_object()
+        .ok_or_else(|| format!("`{what}` is not an object"))
+}
+
+fn array<'a>(v: &'a Value, what: &str) -> Read<&'a Vec<Value>> {
+    v.as_array()
+        .ok_or_else(|| format!("`{what}` is not an array"))
+}
+
+fn text(v: &Value, what: &str) -> Read<String> {
+    v.as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("`{what}` is not a string"))
+}
+
+fn flag(v: &Value, what: &str) -> Read<bool> {
+    v.as_bool()
+        .ok_or_else(|| format!("`{what}` is not a boolean"))
+}
+
+fn str_of(o: &Map<String, Value>, key: &str) -> Read<String> {
+    text(member(o, key)?, key)
+}
+
+fn bool_of(o: &Map<String, Value>, key: &str) -> Read<bool> {
+    flag(member(o, key)?, key)
+}
+
+fn texts(v: &Value, what: &str) -> Read<Vec<String>> {
+    array(v, what)?.iter().map(|x| text(x, what)).collect()
+}
+
+/// An optional list member: absent is the empty list, which the engine's absence states.
+fn texts_if(o: &Map<String, Value>, key: &str) -> Read<Vec<String>> {
+    o.get(key).map_or(Ok(Vec::new()), |v| texts(v, key))
+}
+
+/// The URL-authority signal of `address` of class `class`: egress_url's marker where the address is concrete
+/// and parses, unknown otherwise, since a miss is not a fact in the deny direction.
+pub fn url_authority(class: &str, address: &str) -> UrlAuthority {
+    match (class, EgressUrl::read(address)) {
+        ("concrete", Ok(u)) => u
+            .authority
+            .map_or(UrlAuthority::Unknown, |m| UrlAuthority::Found(m.to_owned())),
+        _ => UrlAuthority::Unknown,
+    }
+}
+
+fn address_root(v: &Value) -> Read<AddressRoot> {
+    match v {
+        Value::Null => Ok(AddressRoot::Concrete),
+        Value::Bool(false) => Ok(AddressRoot::Unrooted),
+        Value::String(s) => Ok(AddressRoot::Sources(s.clone())),
+        _ => Err("`addressRoot` is not null, false or a string".to_owned()),
+    }
+}
+
+fn attacker(v: &Value) -> Read<Option<AttackerRoots>> {
+    if *v == Value::Bool(false) {
+        return Ok(None);
+    }
+    let o = object(v, "attackerRooted")?;
+    let headers = match o.get("headers") {
+        None => Vec::new(),
+        Some(h) => object(h, "attackerRooted.headers")?
+            .iter()
+            .map(|(k, r)| Ok((k.clone(), text(r, "attackerRooted.headers")?)))
+            .collect::<Read<_>>()?,
+    };
+    let roots = AttackerRoots {
+        address: o
+            .get("address")
+            .map(|a| text(a, "attackerRooted.address"))
+            .transpose()?,
+        headers,
+        body: texts_if(o, "body")?,
+        victim_act: bool_of(o, "victimAct")?,
+    };
+    if roots.address.is_none() && roots.headers.is_empty() && roots.body.is_empty() {
+        return Err("`attackerRooted` marks no piece".to_owned());
+    }
+    Ok(Some(roots))
+}
+
+fn needs(v: &Value) -> Read<Option<Needs>> {
+    if *v == Value::Bool(false) {
+        return Ok(None);
+    }
+    let o = object(v, "attackerNeeds")?;
+    let deliveries = array(member(o, "deliveries")?, "attackerNeeds.deliveries")?
+        .iter()
+        .map(|d| {
+            let d = object(d, "attackerNeeds.deliveries")?;
+            Ok(Delivery {
+                victim_act: bool_of(d, "victimAct")?,
+                sources: member(d, "sources")?.to_string(),
+            })
+        })
+        .collect::<Read<_>>()?;
+    Ok(Some(Needs {
+        common: bool_of(o, "common")?,
+        deliveries,
+    }))
+}
+
+fn assumes(v: &Value) -> Read<Option<Vec<Vec<Assumption>>>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    array(v, "assumes")?
+        .iter()
+        .map(|set| {
+            array(set, "assumes")?
+                .iter()
+                .map(|a| {
+                    let a = object(a, "assumes")?;
+                    Ok(Assumption {
+                        kind: str_of(a, "kind")?,
+                        name: str_of(a, "name")?,
+                    })
+                })
+                .collect()
+        })
+        .collect::<Read<_>>()
+        .map(Some)
+}
+
+/// One end of `bounds`: at most one of the inclusive and the exclusive keyword.
+fn bound(o: &Map<String, Value>, inclusive: &str, exclusive: &str) -> Read<Option<Bound>> {
+    let at = |key: &str, inclusive: bool| -> Read<Option<Bound>> {
+        o.get(key)
+            .map(|n| match n {
+                Value::Number(n) => Ok(Bound {
+                    value: n.to_string(),
+                    inclusive,
+                }),
+                _ => Err(format!("`bounds.{key}` is not a number")),
+            })
+            .transpose()
+    };
+    match (at(inclusive, true)?, at(exclusive, false)?) {
+        (Some(_), Some(_)) => Err(format!("`bounds` holds both {inclusive} and {exclusive}")),
+        (a, b) => Ok(a.or(b)),
+    }
+}
+
+fn param(v: &Value, provenance: Provenance) -> Read<Param> {
+    let o = object(v, "params")?;
+    let (minimum, maximum) = match o.get("bounds") {
+        None => (None, None),
+        Some(b) => {
+            let b = object(b, "bounds")?;
+            (
+                bound(b, "minimum", "exclusiveMinimum")?,
+                bound(b, "maximum", "exclusiveMaximum")?,
+            )
+        }
+    };
+    let predicates = match o.get("predicates") {
+        None => Vec::new(),
+        Some(p) => array(p, "predicates")?
+            .iter()
+            .map(|p| {
+                let p = object(p, "predicates")?;
+                Ok(Predicate {
+                    method: str_of(p, "method")?,
+                    arguments: texts(member(p, "arguments")?, "predicates.arguments")?,
+                    holds: bool_of(p, "holds")?,
+                })
+            })
+            .collect::<Read<_>>()?,
+    };
+    let loosely_equals = match o.get("looselyEquals") {
+        None => Vec::new(),
+        Some(l) => array(l, "looselyEquals")?
+            .iter()
+            .map(|l| {
+                let l = object(l, "looselyEquals")?;
+                Ok(LooseEq {
+                    value: str_of(l, "value")?,
+                    kind: str_of(l, "type")?,
+                })
+            })
+            .collect::<Read<_>>()?,
+    };
+    Ok(Param {
+        name: str_of(o, "name")?,
+        location: str_of(o, "location")?,
+        value_class: str_of(o, "valueClass")?,
+        examples: texts(member(o, "validValues")?, "validValues")?
+            .into_iter()
+            .map(|text| Example { text, provenance })
+            .collect(),
+        excludes: texts_if(o, "excludes")?,
+        minimum,
+        maximum,
+        predicates,
+        loosely_equals,
+    })
+}
+
+fn body(o: &Map<String, Value>) -> Read<Option<Body>> {
+    let claims = [
+        ("bodyBase64", BodyClaim::Sent as fn(String) -> BodyClaim),
+        ("bodyShape", BodyClaim::Shape),
+        ("bodyExampleBase64", BodyClaim::Example),
+    ];
+    let mut found = None;
+    for (key, make) in claims {
+        if let Some(v) = o.get(key) {
+            if found.is_some() {
+                return Err("more than one body claim".to_owned());
+            }
+            found = Some(make(text(v, key)?));
+        }
+    }
+    let mime = o.get("bodyMime").map(|m| text(m, "bodyMime")).transpose()?;
+    match found {
+        Some(claim) => Ok(Some(Body { mime, claim })),
+        None if mime.is_some() => Err("`bodyMime` with no body".to_owned()),
+        None => Ok(None),
+    }
+}
+
+fn assumed(v: &Value) -> Read<Assumed> {
+    let o = object(v, "assumed")?;
+    if o.contains_key("source") {
+        return Ok(Assumed::Pin {
+            source: str_of(o, "source")?,
+            value: str_of(o, "value")?,
+            kind: str_of(o, "kind")?,
+        });
+    }
+    let decision = str_of(o, "decision")?;
+    match (o.get("taken"), o.get("completion")) {
+        (Some(t), None) => Ok(Assumed::Branch {
+            decision,
+            taken: flag(t, "taken")?,
+        }),
+        (None, Some(c)) => Ok(Assumed::Outcome {
+            decision,
+            completion: c.as_i64().ok_or("`completion` is not an integer")?,
+        }),
+        _ => Err("an assumed decision states neither `taken` nor `completion`".to_owned()),
+    }
+}
+
+fn witness(v: &Value) -> Read<Option<Witness>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let o = object(v, "witness")?;
+    let verification = match str_of(o, "verification")?.as_str() {
+        "no-candidate" => Verification::NoCandidate,
+        "candidate" => Verification::Candidate,
+        "verified" => Verification::Verified,
+        other => {
+            return Err(format!(
+                "`verification` {other:?} is not one of its three words"
+            ));
+        }
+    };
+    let proof = match (o.get("proofRefused"), o.get("attack")) {
+        (Some(r), None) => Some(Proof::Refused(text(r, "proofRefused")?)),
+        (None, Some(a)) => Some(Proof::Proven {
+            attack: a.to_string(),
+            recipe_digest: str_of(o, "recipeDigest")?,
+            recipe: str_of(o, "recipe")?,
+        }),
+        (None, None) => None,
+        (Some(_), Some(_)) => return Err("a witness states a proof and its refusal".to_owned()),
+    };
+    if proof.is_some() != (verification == Verification::Verified) {
+        return Err("a proof on a witness that is not verified, or none on one that is".to_owned());
+    }
+    let acts = member(o, "acts")?;
+    Ok(Some(Witness {
+        verification,
+        world: str_of(o, "world")?,
+        work: member(o, "work")?
+            .as_u64()
+            .ok_or("`work` is not a coordinate")?,
+        acts: match acts {
+            Value::Null => None,
+            Value::Array(_) => Some(acts.to_string()),
+            _ => return Err("`acts` is not null or an array".to_owned()),
+        },
+        assumed: array(member(o, "assumed")?, "assumed")?
+            .iter()
+            .map(assumed)
+            .collect::<Read<_>>()?,
+        proof,
+    }))
+}
+
+/// The record `o` stated, in `partition`; its identity is an endpoint's.
+pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read<ApiRow> {
+    if identity.kind != Kind::Endpoint {
+        return Err("an API row whose identity is not an endpoint's".to_owned());
+    }
+    let provenance = Provenance::of_token(&str_of(o, "provenance")?)
+        .ok_or("`provenance` is not one of its three words")?;
+    let attacker = attacker(member(o, "attackerRooted")?)?;
+    let address = str_of(o, "url")?;
+    let address_class = str_of(o, "addressClass")?;
+    let headers = match o.get("headers") {
+        None => Vec::new(),
+        Some(h) => object(h, "headers")?
+            .iter()
+            .map(|(k, v)| Ok((k.clone(), text(v, "headers")?)))
+            .collect::<Read<_>>()?,
+    };
+    let credentials = array(member(o, "credentials")?, "credentials")?
+        .iter()
+        .map(|c| match c {
+            Value::Null => Ok(None),
+            Value::String(s) => Ok(Some(s.clone())),
+            _ => Err("a `credentials` member is not a string or null".to_owned()),
+        })
+        .collect::<Read<_>>()?;
+    let witnesses = array(member(o, "witness")?, "witness")?
+        .iter()
+        .map(witness)
+        .collect::<Read<Vec<_>>>()?;
+    if witnesses.is_empty() {
+        return Err("a record with no sighting witness".to_owned());
+    }
+    Ok(ApiRow {
+        partition: partition.to_owned(),
+        identity,
+        class: if attacker.is_some() {
+            RecordClass::SecurityApi
+        } else {
+            RecordClass::PlainApi
+        },
+        method: str_of(o, "method")?,
+        url_authority: url_authority(&address_class, &address),
+        address,
+        provenance,
+        driven: bool_of(o, "driven")?,
+        door: str_of(o, "door")?,
+        address_class,
+        witness_class: str_of(o, "witnessClass")?,
+        address_root: address_root(member(o, "addressRoot")?)?,
+        attacker,
+        credentials,
+        destinations: texts(member(o, "destinations")?, "destinations")?,
+        needs: needs(member(o, "attackerNeeds")?)?,
+        assumes: assumes(member(o, "assumes")?)?,
+        params: array(member(o, "params")?, "params")?
+            .iter()
+            .map(|p| param(p, provenance))
+            .collect::<Read<_>>()?,
+        headers,
+        body: body(o)?,
+        witnesses,
+    })
+}

@@ -24,7 +24,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 12
+#define ACEP_VERSION 13
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -43,7 +43,7 @@ enum {
     K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER, K_REQUEST_PARK, K_PARK_NEXT, K_ROUTE, K_WORLD_GONE,
     K_PERFORM, K_HOST_ANSWER_REMOTE, K_HOST_ANSWERS_EXHAUSTED, K_JOIN, K_PAINT, K_REQUEST_PAINT_EVERY_WORLD,
     K_SET_OBSERVED_WORLD,
-    K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE,
+    K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE, K_RECORD_TAKE,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -516,6 +516,7 @@ int engine_process_main(void)
         case K_WORLD_GONE: qjs_world_gone(take_str(&c, "world")); answer_unit(); break;
         case K_NOVELTY_LEARN: qjs_novelty_learn(take_str(&c, "known-identity text")); answer_unit(); break;
         case K_NOVELTY_TAKE: answer_string(qjs_novelty_take(), "qjs_novelty_take"); break;
+        case K_RECORD_TAKE: answer_string(qjs_record_take(), "qjs_record_take"); break;
         case K_PERFORM: {
             char *token = take_str(&c, "rendezvous token"), *record = take_str(&c, "operation record");
 

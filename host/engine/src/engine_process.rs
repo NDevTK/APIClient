@@ -164,6 +164,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::Result => Event::Bytes(inst.qjs_result()),
         Call::Surface => Event::Bytes(inst.qjs_surface()),
         Call::NoveltyTake => Event::Bytes(inst.qjs_novelty_take()),
+        Call::RecordTake => Event::Bytes(inst.qjs_record_take()),
         Call::ResultNext => Event::Bytes(inst.qjs_result_next()),
         Call::ParkNext => Event::Bytes(inst.qjs_park_next()),
         Call::SetAttackerSite(site) => {

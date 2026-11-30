@@ -3,9 +3,10 @@
 //! list the followed Chromium sends (`chrome_request`), the CORS protocol over it and its reply (`cors`, with the
 //! CORS-preflight fetch's judgement and cache in `cors_preflight`), and the
 //! engine's statement of what it is owed (`pending`, and `xhr_send` for an XMLHttpRequest's fetch); the
-//! merged surface of every document and session (`record_store`); and what the person typed into the address
+//! merged surface of every document and session (`record_store`, whose API rows `api_row` reads); and what the person typed into the address
 //! bar (`omnibox`).
 
+pub mod api_row;
 pub mod chrome_request;
 pub mod cors;
 pub mod cors_preflight;

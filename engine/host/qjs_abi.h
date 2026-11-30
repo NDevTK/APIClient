@@ -182,6 +182,8 @@ void qjs_emit_partial_census(const struct ResultCensus *c);
 QJS_EXPORT void qjs_novelty_learn(const char *text);
 /* What this instance filed since the last take reached the end, a page of set text per call, "" after (main.c). */
 QJS_EXPORT const char *qjs_novelty_take(void);
+/* The surface rows that changed since the last take reached the end, a page per call, "" after (main.c). */
+QJS_EXPORT const char *qjs_record_take(void);
 
 /* AN IMAGE OF THE DOCUMENT — the ONLY pair of entries in this ABI that carries BYTES outward, and two
    entries rather than one because linear memory has no length. `qjs_paint` rasterizes the standing world's

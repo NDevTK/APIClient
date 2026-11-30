@@ -276,13 +276,22 @@ void novelty_learn(const char *text) {
 
 /* The set line of own slot `s` into `line`, without its newline: a counted one with this instance's own count.
    Answers its length. */
+int novelty_id_spell(char *out, size_t n, NoveltyKind kind, NoveltyId id) {
+    int w;
+    DCHECK(kind >= 0 && kind < NOVELTY_KIND_N, "an identity was spelled under a kind novelty.h does not list");
+    w = snprintf(out, n, "%s %016llx%016llx", novelty_kind_token[kind], (unsigned long long)id.hi,
+                 (unsigned long long)id.lo);
+    CHECK(w > 0 && (size_t)w < n, "novelty: an identity's spelling did not fit its buffer");
+    return w;
+}
+
 static int own_line(char *line, size_t n, const NoveltySlot *s) {
-    int w = novelty_kind_counted[s->kind]
-        ? snprintf(line, n, "%s %016llx%016llx %u", novelty_kind_token[s->kind], (unsigned long long)s->id.hi,
-                   (unsigned long long)s->id.lo, s->own_n)
-        : snprintf(line, n, "%s %016llx%016llx", novelty_kind_token[s->kind], (unsigned long long)s->id.hi,
-                   (unsigned long long)s->id.lo);
-    CHECK(w > 0 && (size_t)w < n, "novelty: an identity line did not fit its buffer");
+    int w = novelty_id_spell(line, n, (NoveltyKind)s->kind, s->id);
+    if (novelty_kind_counted[s->kind]) {
+        int c = snprintf(line + w, n - (size_t)w, " %u", s->own_n);
+        CHECK(c > 0 && (size_t)c < n - (size_t)w, "novelty: an identity line did not fit its buffer");
+        w += c;
+    }
     return w;
 }
 
@@ -367,10 +376,8 @@ int novelty_json(JsonBuf *b) {
     json_buf_raw(b, ","); json_buf_key(b, "lowered"); json_long(b, g_drives_lowered);
     json_buf_raw(b, ","); json_buf_key(b, "list"); json_buf_raw(b, "[");
     for (long i = 0; i < g_drives_n; i++) {
-        char line[64];
-        int w = snprintf(line, sizeof line, "drive %016llx%016llx", (unsigned long long)DRIVE_AT(i)->id.hi,
-                         (unsigned long long)DRIVE_AT(i)->id.lo);
-        CHECK(w > 0 && (size_t)w < sizeof line, "novelty: a drive line did not fit its buffer");
+        char line[NOVELTY_ID_TEXT];
+        novelty_id_spell(line, sizeof line, NOVELTY_DRIVE, DRIVE_AT(i)->id);
         if (i) json_buf_raw(b, ",");
         json_buf_raw(b, "{"); json_buf_key(b, "identity"); json_buf_str(b, line);
         json_buf_raw(b, ","); json_buf_key(b, "seen"); json_long(b, (long)DRIVE_AT(i)->seen);

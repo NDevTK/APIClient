@@ -1,4 +1,4 @@
-//! The engine process protocol, version 12: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 13: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 12;
+pub const VERSION: u16 = 13;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -86,6 +86,8 @@ pub enum Call {
     NoveltyLearn(Vec<u8>),
     /// qjs_novelty_take: one page of the identities the instance filed since the last take, "" after the last.
     NoveltyTake,
+    /// qjs_record_take: one page of the surface rows that changed since the last take, "" after the last.
+    RecordTake,
     /// qjs_request_park: the frontier is written down at the next step boundary, which answers DONE.
     RequestPark,
     /// The answer to the process's `SpillWrite`: the blob's key, 0 for a write the zone refused.
@@ -190,6 +192,7 @@ impl Call {
             | Call::Result
             | Call::Surface
             | Call::NoveltyTake
+            | Call::RecordTake
             | Call::ResultNext
             | Call::ParkNext
             | Call::Request(_) => AnswerType::Bytes,
@@ -359,6 +362,7 @@ const REQUEST_PAINT_EVERY_WORLD: u8 = 35;
 const SET_OBSERVED_WORLD: u8 = 36;
 const NOVELTY_LEARN: u8 = 40;
 const NOVELTY_TAKE: u8 = 41;
+const RECORD_TAKE: u8 = 42;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -575,6 +579,7 @@ impl Call {
             Call::Result => bare(RESULT),
             Call::Surface => bare(SURFACE),
             Call::NoveltyTake => bare(NOVELTY_TAKE),
+            Call::RecordTake => bare(RECORD_TAKE),
             Call::ResultNext => bare(RESULT_NEXT),
             Call::ParkNext => bare(PARK_NEXT),
             Call::Teardown => bare(TEARDOWN),
@@ -785,6 +790,7 @@ impl Call {
             RESULT => Call::Result,
             SURFACE => Call::Surface,
             NOVELTY_TAKE => Call::NoveltyTake,
+            RECORD_TAKE => Call::RecordTake,
             RESULT_NEXT => Call::ResultNext,
             PARK_NEXT => Call::ParkNext,
             TEARDOWN => Call::Teardown,
@@ -1081,6 +1087,7 @@ mod tests {
             },
             Call::Surface,
             Call::NoveltyTake,
+            Call::RecordTake,
             Call::NoveltyLearn(b"novelty/2\nendpoint 3f3cd10f7581604d87d28e192080bc3b\n".to_vec()),
             Call::RequestPark,
             Call::SpillWritten(9),

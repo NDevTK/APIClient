@@ -22,7 +22,8 @@
 //! Novelty against the product: each instance reports to the record store in its stamp's partition. It is
 //! handed the partition's identities before its document is parsed and before each step, and what it filed
 //! (qjs_novelty_take) is folded in after each step, so what one instance learns reaches its peers at their next
-//! step boundary, whatever the wall clock reads.
+//! step boundary, whatever the wall clock reads; the surface rows that changed (qjs_record_take) are folded into
+//! the store's rows beside it.
 //!
 //! Named residual. Not covered: the Level 1 order, since instances are stepped in turn and qjs_level1_account
 //! has no caller. Next diff: the site and document tree's UCB1 index over pulls of one work quantum. Its absence
@@ -2320,14 +2321,25 @@ fn fold_gaps(store: &mut RecordStore, x: &mut Instance, doc: &[u8]) -> Result<()
     Ok(())
 }
 
-/// What solving instance `x` filed since its last take folded into `store` through its account, each refused
-/// line as `[host] @SURFACEREFUSED <json>`. The person's own world is passive discovery, never the solver's
-/// surface, so it is never absorbed.
+/// What solving instance `x` filed since its last take folded into `store` through its account, and the surface
+/// rows that changed since its last take (qjs_record_take) folded into its rows, each refused line as
+/// `[host] @SURFACEREFUSED <json>`. The person's own world is passive discovery, never the solver's surface, so
+/// it is never absorbed.
 fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure> {
     debug_assert!(
         !x.observed,
         "the person's own world was folded into the solver's surface"
     );
+    for page in x.process.qjs_records_taken()? {
+        let text = String::from_utf8(page)
+            .map_err(|_| EngineFailure("the engine's row take is not UTF-8".to_owned()))?;
+        for r in store.records(&x.reporter, &text) {
+            eprintln!(
+                "[host] @SURFACEREFUSED {}",
+                serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})
+            );
+        }
+    }
     for page in x.process.qjs_novelty_taken()? {
         let text = String::from_utf8(page)
             .map_err(|_| EngineFailure("the engine's identity take is not UTF-8".to_owned()))?;

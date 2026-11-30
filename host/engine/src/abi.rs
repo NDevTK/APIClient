@@ -55,6 +55,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_surface", "i64()"),
     ("qjs_novelty_learn", "(i64)"),
     ("qjs_novelty_take", "i64()"),
+    ("qjs_record_take", "i64()"),
     ("qjs_result_next", "i64()"),
     ("qjs_park_next", "i64()"),
     ("qjs_set_platform_room", "()"),
@@ -521,6 +522,11 @@ impl EngineInstance {
     /// main.c's qjs_novelty_take: a page of the identities filed since the last take, empty after the last.
     pub fn qjs_novelty_take(&mut self) -> Vec<u8> {
         self.string_entry("qjs_novelty_take")
+    }
+
+    /// main.c's qjs_record_take: a page of the surface rows changed since the last take, empty after the last.
+    pub fn qjs_record_take(&mut self) -> Vec<u8> {
+        self.string_entry("qjs_record_take")
     }
 
     /// qjs_novelty_learn: one set text of the product's known identities for this instance's partition.

@@ -3,11 +3,13 @@
 //! only grouping. A row is keyed by what it is, and the feed numbers every change, so a panel re-composes only the
 //! rows that changed since its last revision.
 //!
-//! Named residual. Not covered: the API, Findings, Entry points and Passive rows, keyed by emission identity or
-//! by the zone's record of a send. Next diff builds them from the engine's per-record take. Its absence shows as
-//! a panel listing only the Gaps tab.
+//! Named residual. Not covered: the Findings, Entry points and Passive rows, keyed by emission identity or by the
+//! zone's record of a send. Next diff builds the Findings rows from solve.c's per-record take. Its absence shows
+//! as a panel listing only the API and Gaps tabs.
 
 use std::collections::{BTreeMap, HashMap};
+
+use crate::identity::Identity;
 
 /// How the engine came to know a value (solver/engine.h's engine_provenance_token).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -81,6 +83,209 @@ pub enum RecordClass {
     SinkFinding,
 }
 
+/// Which sources an address's bytes entered through (endpoint.h's `addressRoot`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum AddressRoot {
+    /// The run held no concolic address: its class is `concrete`.
+    Concrete,
+    /// A concolic address whose bytes entered through nothing the engine minted as a source.
+    Unrooted,
+    /// The sources, as solver/concolic.h's `concolic_root_c` spells them, possibly a set.
+    Sources(String),
+}
+
+/// What an attacker source roots on a security-relevant record: each piece's first marking sighting's root.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct AttackerRoots {
+    pub address: Option<String>,
+    /// By header name.
+    pub headers: Vec<(String, String)>,
+    /// Every distinct root the body's pieces carry.
+    pub body: Vec<String>,
+    /// Whether every marking sighting's path needed a victim act.
+    pub victim_act: bool,
+}
+
+/// Whether authority rides in the address (the egress signal, zone/egress_url.rs): a marker found is a fact,
+/// and an address with none found, or one not concrete, is unknown.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum UrlAuthority {
+    Found(String),
+    Unknown,
+}
+
+/// One marking sighting's delivery: whether a victim act stands on its path, and its declared sources as the
+/// engine's JSON text (endpoint.h's `attackerNeeds`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Delivery {
+    pub victim_act: bool,
+    pub sources: String,
+}
+
+/// What the attacker needs to deliver to a security-relevant record.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Needs {
+    /// Whether some marking sighting was rooted in address components alone.
+    pub common: bool,
+    pub deliveries: Vec<Delivery>,
+}
+
+/// One priced decision a sighting's path rested on (solver/flow.h's flow_priced_each): `absent-read`,
+/// `absent-arm` or `environment-arm`, and the source or root it names.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Assumption {
+    pub kind: String,
+    pub name: String,
+}
+
+/// An example value, at the provenance of the record it is on (a record's values share its grade).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Example {
+    pub text: String,
+    pub provenance: Provenance,
+}
+
+/// One end of an interval a param's ordering gates proved, spelled as the page's literal.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Bound {
+    pub value: String,
+    pub inclusive: bool,
+}
+
+/// A method-call gate over a param (`path.startsWith("/api")`) and the arm the run took.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Predicate {
+    pub method: String,
+    pub arguments: Vec<String>,
+    pub holds: bool,
+}
+
+/// A `==` that held over a param: the operand's ToString and its type.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LooseEq {
+    pub value: String,
+    pub kind: String,
+}
+
+/// One param of a request (endpoint.h's param keys). A domain list that is empty states that no claim of its
+/// kind held on every observed path.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Param {
+    pub name: String,
+    /// `path`, `query` or `body`.
+    pub location: String,
+    /// `unknown` or `concrete`.
+    pub value_class: String,
+    pub examples: Vec<Example>,
+    pub excludes: Vec<String>,
+    pub minimum: Option<Bound>,
+    pub maximum: Option<Bound>,
+    pub predicates: Vec<Predicate>,
+    pub loosely_equals: Vec<LooseEq>,
+}
+
+/// What a request's body is known as: bytes it sends (base64), the display shape of a body an unknown source
+/// composes, or an example of a body whose unknown ranges are named params (base64).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum BodyClaim {
+    Sent(String),
+    Shape(String),
+    Example(String),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Body {
+    pub mime: Option<String>,
+    pub claim: BodyClaim,
+}
+
+/// What firing a witness established (solver/witness_verify.h).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verification {
+    NoCandidate,
+    Candidate,
+    Verified,
+}
+
+/// One assumption a witness's flow made at the act.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Assumed {
+    /// A source the path's `===` determined: the value's ToString and its type.
+    Pin {
+        source: String,
+        value: String,
+        kind: String,
+    },
+    /// A branch arm over an input another party sets, as the condition's shape and its ToBoolean.
+    Branch { decision: String, taken: bool },
+    /// A native operation settling on another completion than its machine's real one.
+    Outcome { decision: String, completion: i64 },
+}
+
+/// A verified witness's proof, as a fire-verified PoC states one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Proof {
+    /// The attack (solver/attack.h's JSON text), and the recipe in hex with its SHA-256.
+    Proven {
+        attack: String,
+        recipe_digest: String,
+        recipe: String,
+    },
+    /// Why the verifying run's acts are not a PoC's.
+    Refused(String),
+}
+
+/// One sighting witness of a record, where a flow stood at the sighting.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Witness {
+    pub verification: Verification,
+    /// The first such sighting's world (solver/world.h's world_name) and its path coordinate there, in work.
+    pub world: String,
+    pub work: u64,
+    /// The flow's acts in performance order as the engine's JSON text (solver/act_list.h); None where a called
+    /// member has no act a person performs.
+    pub acts: Option<String>,
+    pub assumed: Vec<Assumed>,
+    pub proof: Option<Proof>,
+}
+
+/// A request the engine learned (endpoint.h's record keys): a PlainApi or SecurityApi record, since a request
+/// whose origin an attacker source chooses is the request class's finding and never an endpoint record. A field
+/// the engine states no value for is None, which a panel shows as unknown.
+///
+/// Named residual. Not covered: the address as spans, each with its own root, and the minimal input class.
+/// Next diff builds the spans from the hole mask endpoint.c keeps on the record. Its absence shows as an address
+/// drawn in one colour whatever its literal parts are.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ApiRow {
+    pub partition: String,
+    pub identity: Identity,
+    pub class: RecordClass,
+    pub method: String,
+    /// The path shape: a concrete address's bytes, or a concolic one's shape with `{hole}` segments.
+    pub address: String,
+    pub provenance: Provenance,
+    /// Whether the sighting was minted in a drive of a function the page never called.
+    pub driven: bool,
+    pub door: String,
+    pub address_class: String,
+    pub witness_class: String,
+    pub address_root: AddressRoot,
+    pub attacker: Option<AttackerRoots>,
+    /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.
+    pub credentials: Vec<Option<String>>,
+    pub destinations: Vec<String>,
+    pub url_authority: UrlAuthority,
+    pub needs: Option<Needs>,
+    /// The minimal assumption sets; None where no flow composed a sighting.
+    pub assumes: Option<Vec<Vec<Assumption>>>,
+    pub params: Vec<Param>,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Body>,
+    /// One per distinct sighting witness; None for a sighting no flow stood at.
+    pub witnesses: Vec<Option<Witness>>,
+}
+
 /// A gap's construct: the DFAIL site's file and its literal message (solver/gap_report.h's identity).
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct Construct {
@@ -103,18 +308,22 @@ pub struct GapRow {
 pub enum RowKey {
     /// A gap, by its partition and construct.
     Gap(String, Construct),
+    /// A record, by its partition and emission identity.
+    Record(String, Identity),
 }
 
 /// A row of a panel.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Row {
     Gap(GapRow),
+    Api(Box<ApiRow>),
 }
 
 impl Row {
     pub fn key(&self) -> RowKey {
         match self {
             Row::Gap(g) => RowKey::Gap(g.partition.clone(), g.construct.clone()),
+            Row::Api(a) => RowKey::Record(a.partition.clone(), a.identity),
         }
     }
 }

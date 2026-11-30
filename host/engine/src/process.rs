@@ -599,6 +599,18 @@ impl EngineProcess {
         }
     }
 
+    /// qjs_record_take: every page of the surface rows that changed since the last take.
+    pub fn qjs_records_taken(&mut self) -> Result<Vec<Vec<u8>>, EngineFailure> {
+        let mut pages = Vec::new();
+        loop {
+            let page = self.bytes_call(Call::RecordTake)?;
+            if page.is_empty() {
+                return Ok(pages);
+            }
+            pages.push(page);
+        }
+    }
+
     /// qjs_surface: the result document's surface rows, every page read.
     pub fn qjs_surface_document(&mut self) -> Result<Vec<u8>, EngineFailure> {
         let mut doc = self.bytes_call(Call::Surface)?;

@@ -19,9 +19,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use apiclient_view::identity::{Identity, Line};
-use apiclient_view::surface::{Construct, Feed, GapRow, Row};
+use apiclient_view::surface::{Construct, Feed, GapRow, Row, RowKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+use crate::api_row;
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
 type ReporterId = u32;
@@ -29,6 +31,8 @@ const RESTORED: ReporterId = 0;
 
 /// A partition file's first line, before its partition: the format's name and version.
 const MAGIC: &str = "apiclient-record-store/1";
+/// A take page's first line (solver/endpoint.h's ENDPOINT_TAKE_SPELLING).
+const RECORD_SPELLING: &str = "endpoint-rows/1";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
 const SLACK_LINES: u64 = 64;
 
@@ -331,6 +335,58 @@ impl RecordStore {
         out
     }
 
+    /// One page of the surface rows `r`'s instance states changed (solver/endpoint.h's endpoint_take: the line
+    /// RECORD_SPELLING, then one JSON row per line) folded into the API rows of its partition, each upserted by
+    /// its identity, and a record stated an asset removed. A page with another first line is refused whole and a
+    /// row of another shape alone. The rows describe this session's builds, so they are not kept in the profile.
+    pub fn records(&mut self, r: &Reporter, page: &str) -> Vec<Refusal> {
+        let refuse = |line: &str, reason: String| Refusal {
+            line: line.chars().take(200).collect(),
+            reason,
+        };
+        let Some(body) = page
+            .strip_prefix(RECORD_SPELLING)
+            .and_then(|b| b.strip_prefix('\n'))
+            .filter(|b| b.is_empty() || b.ends_with('\n'))
+        else {
+            return vec![refuse(
+                page,
+                format!(
+                    "not a take page: the line {RECORD_SPELLING}, then newline-terminated rows"
+                ),
+            )];
+        };
+        let mut refused = Vec::new();
+        for line in body.lines() {
+            match self.record(r, line) {
+                Ok(()) => {}
+                Err(why) => refused.push(refuse(line, why)),
+            }
+        }
+        refused
+    }
+
+    fn record(&mut self, r: &Reporter, line: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(line).map_err(|e| format!("not JSON: {e}"))?;
+        let o = v.as_object().ok_or("a row that is not an object")?;
+        let identity = o
+            .get("identity")
+            .and_then(Value::as_str)
+            .and_then(Identity::parse)
+            .ok_or("no `identity` novelty.h spells")?;
+        if o.get("asset") == Some(&Value::Bool(true)) {
+            if o.len() != 2 {
+                return Err("an asset statement carries other members".to_owned());
+            }
+            self.feed
+                .remove(&RowKey::Record(r.partition.clone(), identity));
+            return Ok(());
+        }
+        let row = api_row::read(&r.partition, identity, o)?;
+        self.feed.upsert(Row::Api(Box::new(row)));
+        Ok(())
+    }
+
     /// The solver panel's rows and their changes.
     pub fn feed(&self) -> &Feed {
         &self.feed
@@ -503,6 +559,7 @@ fn load(path: &Path, partition: &str, seq: &mut u64) -> Partition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_view::surface::{Bound, Change, Proof, Provenance, RecordClass, UrlAuthority};
 
     const A: &str = "endpoint 3f3cd10f7581604d87d28e192080bc3b";
     const B: &str = "endpoint 5a83af37d66c115d2c920bbefe05a03f";
@@ -745,6 +802,106 @@ mod tests {
         let (path, _) = dir.file();
         std::fs::write(&path, format!("{MAGIC}\tp\n")).expect("the forged file");
         dir.open().reporter("o");
+    }
+
+    /// The take's first line is endpoint.h's ENDPOINT_TAKE_SPELLING.
+    #[test]
+    fn take_spelling_is_the_header() {
+        let h = include_str!("../../../engine/host/solver/endpoint.h");
+        let line = format!("#define ENDPOINT_TAKE_SPELLING \"{RECORD_SPELLING}\"");
+        assert!(h.lines().any(|l| l == line), "{line} is not in endpoint.h");
+    }
+
+    /// A row as endpoint.c's endpoint_row_json writes one, attacker-rooted when `marked`.
+    fn api_line(id: &str, marked: bool, verification: &str) -> String {
+        let attacker = if marked {
+            serde_json::json!({"address": "location.hash", "victimAct": false})
+        } else {
+            serde_json::json!(false)
+        };
+        let mut w = serde_json::json!({"verification": verification, "world": "1:0:3", "work": 812,
+                                       "acts": [], "assumed": [{"source": "location.hash", "value": "x",
+                                                                "kind": "string"}]});
+        if verification == "verified" {
+            w["proofRefused"] =
+                serde_json::json!("the run that verified it called a member no person's act calls");
+        }
+        serde_json::json!({
+            "identity": id, "method": "GET", "url": "https://a.test/api?q={location.hash}",
+            "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
+            "addressClass": "unknown", "witnessClass": "may-rest-on", "witness": [null, w],
+            "addressRoot": "location.hash", "attackerRooted": attacker, "credentials": ["include", null],
+            "destinations": ["same-origin"], "attackerNeeds": false, "assumes": [[]],
+            "params": [{"name": "q", "location": "query", "valueClass": "unknown", "validValues": ["abc"],
+                        "bounds": {"exclusiveMinimum": 5}}],
+            "headers": {"Authorization": "{state}.token"}
+        })
+        .to_string()
+    }
+
+    /// A take page upserts each row by its identity, re-classed when a later take marks it; an asset statement
+    /// removes it; a row of another shape is refused alone and a page of another first line whole.
+    #[test]
+    fn records_fill_the_api_rows() {
+        let dir = Scratch::new("records");
+        let mut s = dir.open();
+        let r = s.reporter("https://a.test");
+        let page = |lines: &[String]| {
+            lines
+                .iter()
+                .fold(format!("{RECORD_SPELLING}\n"), |t, l| t + l + "\n")
+        };
+        assert!(
+            s.records(&r, &page(&[api_line(A, false, "candidate")]))
+                .is_empty()
+        );
+        let row = match s.feed().rows().next() {
+            Some(Row::Api(a)) => a.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(row.class, RecordClass::PlainApi);
+        assert_eq!(row.identity, Identity::parse(A).expect("an identity"));
+        assert_eq!(row.url_authority, UrlAuthority::Unknown);
+        assert_eq!(row.credentials, vec![Some("include".to_owned()), None]);
+        assert_eq!(row.params[0].examples[0].provenance, Provenance::Derived);
+        assert_eq!(
+            row.params[0].minimum,
+            Some(Bound {
+                value: "5".to_owned(),
+                inclusive: false
+            })
+        );
+        assert_eq!(row.witnesses[0], None);
+        let w = row.witnesses[1].as_ref().expect("an asked witness");
+        assert_eq!((w.world.as_str(), w.work), ("1:0:3", 812));
+        let rev = s.feed().revision();
+        assert!(
+            s.records(&r, &page(&[api_line(A, false, "candidate")]))
+                .is_empty()
+        );
+        assert_eq!(s.feed().revision(), rev, "an equal row is no change");
+        assert!(
+            s.records(&r, &page(&[api_line(A, true, "verified")]))
+                .is_empty()
+        );
+        let changes = s.feed().changes_since(rev);
+        assert!(
+            matches!(&changes[..], [Change::Upsert(Row::Api(a))] if a.class == RecordClass::SecurityApi
+                && matches!(a.witnesses[1].as_ref().and_then(|w| w.proof.as_ref()), Some(Proof::Refused(_)))),
+            "{changes:?}"
+        );
+        let asset = serde_json::json!({"identity": A, "asset": true}).to_string();
+        let bad = api_line(B, false, "nearly");
+        let got = s.records(&r, &page(&[asset, bad]));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].reason.contains("verification"), "{got:?}");
+        assert_eq!(
+            s.feed().rows().count(),
+            0,
+            "the asset's row is gone and the refused row never came"
+        );
+        assert_eq!(s.records(&r, "novelty/2\n").len(), 1);
+        assert_eq!(s.records(&r, &format!("{RECORD_SPELLING}\n{{}}")).len(), 1);
     }
 
     /// A gap row sums its reporters' latest counts; a re-stated count changes nothing; a falling count and a

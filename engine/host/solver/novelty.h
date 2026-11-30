@@ -12,6 +12,7 @@
 #define ENGINE_HOST_SOLVER_NOVELTY_H
 
 #include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
+#include <stddef.h>
 #include <stdint.h>
 
 /* The emission kinds, each the identity of what one credit site pays for, and one counted kind. The token is the
@@ -50,6 +51,11 @@ void novelty_set_scope(const char *scope);
 /* One identity: `kind`, the scope, then `n` fields, each length-prefixed so that no byte a field holds can
    impersonate a separator. The fields are the kind's own table identity, in that table's order. */
 NoveltyId novelty_id(NoveltyKind kind, const char *const *fields, int n);
+
+/* `id` of `kind` as a set line spells it, `<kind token> <32 lowercase hex digits>`, into `out` of `n` bytes (at
+   least NOVELTY_ID_TEXT); answers its length. The one speller, which every surface naming an identity calls. */
+enum { NOVELTY_ID_TEXT = 48 };
+int novelty_id_spell(char *out, size_t n, NoveltyKind kind, NoveltyId id);
 
 /* Files `id` as one this instance has emitted and answers whether it is novel: absent from the known set. The
    caller's own table has just answered "new" for it, so an identity already filed here means that table's
