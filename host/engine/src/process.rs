@@ -47,6 +47,9 @@ pub struct EngineProcess {
     /// The answer the process owes for the call that is out.
     owed: Option<AnswerType>,
     broken: Option<EngineFailure>,
+    /// The sandbox's pids the process's `@PROCESS` record named, which its `@ENDED` record names again; empty
+    /// before its first Ready.
+    pids: Vec<u32>,
     /// The instance's stderr lines kept for the zone (`tap_console`), and the partial line after them; None in
     /// the product, which only relays the stream.
     console: Option<ConsoleTap>,
@@ -162,6 +165,7 @@ impl EngineProcess {
             frames: frames_from_engine(),
             owed: module.answer_type(),
             broken: None,
+            pids: Vec::new(),
             console: None,
         };
         p.peer
@@ -201,10 +205,23 @@ impl EngineProcess {
             .take()
             .expect("a process that has not failed has its peer")
             .end_and_reap(grace);
+        self.record_end(exit);
         let f = EngineFailure(format!("{why} (the engine process ended: {exit:?})"));
         self.spill.clear();
         self.broken = Some(f.clone());
         f
+    }
+
+    /// The `@ENDED` record pairing the process's `@PROCESS` one, once it is reaped; none for a process that
+    /// ended before its record.
+    fn record_end(&self, exit: Exit) {
+        if !self.pids.is_empty() {
+            apiclient_check::emit(&apiclient_sandbox::ended_record(
+                Role::Engine,
+                &self.pids,
+                exit,
+            ));
+        }
     }
 
     /// The answer the process owes, after every `Output` before it, checked as input.
@@ -235,6 +252,7 @@ impl EngineProcess {
                     Err(e) => format!("the engine process closed its channel: {}", e.0),
                 };
                 if let PeerEvent::Ended(exit) = ev {
+                    self.record_end(exit);
                     let f = EngineFailure(format!("{why} (the engine process ended: {exit:?})"));
                     drop(self.peer.take());
                     self.spill.clear();
@@ -290,9 +308,10 @@ impl EngineProcess {
                     if want == AnswerType::Ready {
                         // The program has run since it sent Ready, so its pid is in its sandbox's list.
                         let peer = self.peer.as_ref().expect("a live process has its peer");
+                        self.pids = peer.pids();
                         apiclient_check::emit(&apiclient_sandbox::process_record(
                             Role::Engine,
-                            &peer.pids(),
+                            &self.pids,
                         ));
                     }
                     return Ok(Some(e));
@@ -719,12 +738,13 @@ impl EngineProcess {
     /// qjs_teardown, then the process's own end, which must be a clean exit within the pump's grace.
     pub fn qjs_teardown(mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::Teardown)?;
-        match self
+        let exit = self
             .peer
             .take()
             .expect("a live process has its peer")
-            .end_and_reap(END_GRACE)
-        {
+            .end_and_reap(END_GRACE);
+        self.record_end(exit);
+        match exit {
             Exit::Code(0) => Ok(()),
             e => Err(EngineFailure(format!(
                 "the engine process ended with {e:?} after its teardown"

@@ -19,7 +19,7 @@ import { spawnSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, mkdtempSync, openSync, readFileSync, readSync,
          statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { tmpdir, cpus, loadavg } from "node:os";
+import { tmpdir, cpus, loadavg, constants as osConstants } from "node:os";
 import { gateRevision, revisionLines, revisionMoved } from "./gate_revision.mjs";
 import { childCpuSeconds, childCpuDelta, cpuText } from "./gate_cpu.mjs";
 import { CA_BUNDLE } from "./native_host.mjs";
@@ -3600,12 +3600,13 @@ for (const { file: f, kind, variant } of runs) {
        the looser pattern: that silent degrade is how the emitter's escaping bug survived on the bridge side,
        and a `@WHY` this gate cannot decompose is a defect in check.h, not a reason for a softer reader. */
     const rec = out.match(/@(WHY|E) (\{[^\n]*\})/);
-    let named = null, at = null;
+    let named = null, at = null, zoneLostEngine = false;
     if (rec) {
       try {
         const o = JSON.parse(rec[2]);
         named = [rec[0], rec[1], String(o.reason ?? "")];
         at = o.at ? String(o.at) : null;
+        zoneLostEngine = rec[1] === "E" && o.phase === "engine" && o.cond === "EngineFailure";
       } catch (e) {
         named = [rec[0], rec[1],
                  `check.h emitted a record this gate could not parse (${e.message}), so the capability this ` +
@@ -3613,6 +3614,22 @@ for (const { file: f, kind, variant } of runs) {
       }
     } else {
       named = out.match(/^@(WHY|E) (.+)$/m);   /* the ENGINE's plain-text emitter carries its own (file:line) */
+    }
+    /* The child is the host, so an engine process the OS ended is not this child's signal: the zone reports the
+       loss as its first record (EngineFailure, with nothing the engine wrote before it), and its `@ENDED` lines
+       (host/sandbox's ended_record) say how each engine process ended. One termination signal among them is
+       the signal the arms below read, as a one-process child's own was, and the zone's record rides the cause. */
+    let signal = r.signal, zoneReport = null;
+    if (zoneLostEngine && !r.signal) {
+      const byNumber = Object.fromEntries(Object.entries(osConstants.signals).map(([k, v]) => [v, k]));
+      const ended = [...out.matchAll(/^@ENDED (\{[^\n]*\})$/gm)].map((m) => JSON.parse(m[1]))
+        .filter((e) => e.role === "engine" && e.exit === "terminated");
+      const sigs = [...new Set(ended.map((e) => byNumber[e.status] ?? `signal ${e.status}`))];
+      if (sigs.length === 1) {
+        signal = sigs[0];
+        zoneReport = `[${at}] ${named[2]}`;
+        named = null;
+      }
     }
     const marker = named ? named[1] : null;
     /* WHOLE, and it is not unbounded: check.h composes the record into one PIPE_BUF buffer and caps the reason
@@ -3634,7 +3651,7 @@ for (const { file: f, kind, variant } of runs) {
        caused it, when the causing thing is right there on the result object. */
     const timedOut = Boolean(r.error) && r.error.code === "ETIMEDOUT";
     const spawnBroke = Boolean(r.error) && !timedOut;
-    const abortedHere = Boolean(named || r.signal || r.error);
+    const abortedHere = Boolean(named || signal || r.error);
     if (abortedHere) {
       /* WHICH KIND, FROM FACTS THIS DRIVER HOLDS. Every arm below is something it KNOWS: whether its own spawn
          failed, whether its own kill timer fired, whether the kernel raised the rlimit IT installed, and how much
@@ -3702,12 +3719,12 @@ for (const { file: f, kind, variant } of runs) {
             otherEnd
           : `wall backstop at ${WALL_BACKSTOP_MS / 1000}s having consumed ${cpuText(cpuUsed)} of CPU, ` +
             `load average ${loadavg()[0].toFixed(1)} on ${cpus().length} cores — starved, not blocked; RE-RUN THIS FILE ALONE`;
-      } else if (r.signal === "SIGXCPU" && (cpuUsed === null || cpuUsed >= CPU_BUDGET_S - 1)) {
+      } else if (signal === "SIGXCPU" && (cpuUsed === null || cpuUsed >= CPU_BUDGET_S - 1)) {
         kind = "killed";
         cause = `exceeded the ${CPU_BUDGET_S}s CPU budget — SIGXCPU is the kernel raising the SOFT rlimit this ` +
                 `driver installed, so it is not wall time and not load: this test consumed ${cpuText(cpuUsed)} ` +
                 "of CPU and really is that expensive";
-      } else if (r.signal === "SIGXCPU") {
+      } else if (signal === "SIGXCPU") {
         /* THE METER AND THE KERNEL DISAGREEING IS A DEFECT IN THIS DRIVER, NOT A FACT ABOUT THE TEST, and it is
            asserted here because the alternative is what stood here before: SIGXCPU means the kernel watched
            this child spend the SOFT rlimit, so a reading materially below the budget is impossible and printing
@@ -3722,11 +3739,11 @@ for (const { file: f, kind, variant } of runs) {
                 "it. Both cannot be true of one process. The signal is the kernel's and the number is derived " +
                 "from /proc/self/stat's cutime/cstime, so the number is the one that is wrong and engine/" +
                 "gate_cpu.mjs is where it is read. Nothing about this test was measured.";
-      } else if (r.signal === "SIGKILL" && cpuUsed !== null && cpuUsed >= CPU_BUDGET_S) {
+      } else if (signal === "SIGKILL" && cpuUsed !== null && cpuUsed >= CPU_BUDGET_S) {
         kind = "killed";
         cause = `exceeded the ${CPU_BUDGET_S}s CPU budget and did not die of SIGXCPU, so the kernel escalated to ` +
                 `SIGKILL at the ${CPU_BUDGET_S + 10}s HARD rlimit — ${cpuText(cpuUsed)} of CPU consumed`;
-      } else if (r.signal === "SIGKILL" && cpuUsed === null) {
+      } else if (signal === "SIGKILL" && cpuUsed === null) {
         /* THE SAME THIRD STATE ONE ARM DOWN. This driver's own hard rlimit and an external kill arrive as the
            SAME signal and are told apart by the CPU alone, so without it the two collapse — and the arm below
            would then assert "NOT a limit this driver installed" about a kill this driver installed. */
@@ -3735,7 +3752,7 @@ for (const { file: f, kind, variant } of runs) {
                 `its OWN ${CPU_BUDGET_S + 10}s HARD rlimit from a kill that came from outside the run (the OOM ` +
                 "killer is the usual one, and dmesg names it). Those are the only two candidates and they ask " +
                 "for opposite work.";
-      } else if (r.signal === "SIGKILL") {
+      } else if (signal === "SIGKILL") {
         /* NOT THE BUDGET, AND SAYING SO IS THE POINT. This used to read `SIGXCPU || SIGKILL` and reported every
            SIGKILL as "this test really is that expensive" — a sentence about the test, asserted for a signal
            that is the OOM killer's usual one. The CPU consumed is the discriminator and this driver has it —
@@ -3748,7 +3765,7 @@ for (const { file: f, kind, variant } of runs) {
                 "the OOM killer is the usual one (dmesg names it)";
       } else {
         kind = "crash";
-        cause = `died on ${r.signal} and named NOTHING — no @WHY, no @E, and no limit this driver installed. ` +
+        cause = `died on ${signal} and named NOTHING — no @WHY, no @E, and no limit this driver installed. ` +
                 "That is a crash to debug at its own frame, not a capability to build";
       }
       /* AND WHAT THE WALK ACTUALLY FOUND, because "the runtime went down holding live objects" without saying
@@ -3768,7 +3785,8 @@ for (const { file: f, kind, variant } of runs) {
          could see that it is a per-FILE boolean over SEVERAL universal leaks, so fixing one of them could not
          move it at all. This is what tells the difference. */
       const census = out.split("\n").filter((l) => /^\[(gcleak|gcroot|stepleak|atomleak)\]/.test(l));
-      abortRun(area, kind, rel, cause + census.map((l) => `\n         ${l}`).join(""));
+      abortRun(area, kind, rel, cause + (zoneReport ? `\n         the host's record: ${zoneReport}` : "") +
+                                census.map((l) => `\n         ${l}`).join(""));
       /* THE ROW IS RECORDED FIRST AND THE RUN STOPS SECOND — a truncation must never cost the report of the
          file it was discovered on, which is the one row that names where the server went. */
       if (g_truncated) break;

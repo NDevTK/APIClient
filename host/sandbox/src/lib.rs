@@ -135,17 +135,46 @@ pub fn policy_kill() -> Exit {
 /// The `@PROCESS` line a spawner writes once a sandboxed process of `role` is running: the spawner's own pid
 /// and the sandbox's `pids` (Peer::pids), so a process the OS kills by pid is attributed to its role.
 pub fn process_record(role: Role, pids: &[u32]) -> String {
-    let role = match role {
+    format!(
+        "@PROCESS {{\"role\":\"{}\",\"zone_pid\":{},\"pids\":[{}]}}\n",
+        role_name(role),
+        std::process::id(),
+        pid_list(pids)
+    )
+}
+
+/// The `@ENDED` line that pairs a `@PROCESS` line once that process is reaped: the same role and `pids`, and
+/// how it ended, so a party that limits the process tree (an rlimit a test driver installs) reads which
+/// process its limit ended. `exit` is `code` with its `status`, `terminated` with the OS's `status` (a
+/// signal's number on Linux and macOS), `killed` or `not-started`.
+pub fn ended_record(role: Role, pids: &[u32], exit: Exit) -> String {
+    let exit = match exit {
+        Exit::Code(c) => format!("\"exit\":\"code\",\"status\":{c}"),
+        Exit::Terminated(s) => format!("\"exit\":\"terminated\",\"status\":{s}"),
+        Exit::Killed => "\"exit\":\"killed\"".to_owned(),
+        Exit::NotStarted => "\"exit\":\"not-started\"".to_owned(),
+    };
+    format!(
+        "@ENDED {{\"role\":\"{}\",\"zone_pid\":{},\"pids\":[{}],{exit}}}\n",
+        role_name(role),
+        std::process::id(),
+        pid_list(pids)
+    )
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
         Role::Engine => "engine",
         Role::Network => "network",
         Role::Chrome => "chrome",
-    };
-    let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
-    format!(
-        "@PROCESS {{\"role\":\"{role}\",\"zone_pid\":{},\"pids\":[{}]}}\n",
-        std::process::id(),
-        pids.join(",")
-    )
+    }
+}
+
+fn pid_list(pids: &[u32]) -> String {
+    pids.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// How a sandboxed program that aborts ends: abort(3)'s SIGABRT on Linux and macOS, the __fastfail that Rust's
