@@ -18,14 +18,13 @@ use windows_sys::Win32::Security::Authorization::{
     NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, DuplicateTokenEx, EqualSid,
-    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, LUID_AND_ATTRIBUTES, PSID,
-    RevertToSelf, SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
-    SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ALL_ACCESS,
-    TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL, TOKEN_PRIVILEGES,
-    TOKEN_QUERY, TOKEN_USER, TokenGroups, TokenImpersonation, TokenImpersonationLevel,
-    TokenIntegrityLevel, TokenPrivileges, TokenUser, WELL_KNOWN_SID_TYPE, WinBuiltinUsersSid,
-    WinInteractiveSid, WinLowLabelSid, WinNullSid, WinRestrictedCodeSid, WinWorldSid,
+    CreateRestrictedToken, CreateWellKnownSid, DuplicateTokenEx, GetSidSubAuthority,
+    GetSidSubAuthorityCount, GetTokenInformation, LUID_AND_ATTRIBUTES, RevertToSelf,
+    SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SecurityImpersonation,
+    SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY,
+    TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    TOKEN_USER, TokenGroups, TokenImpersonation, TokenImpersonationLevel, TokenIntegrityLevel,
+    TokenPrivileges, TokenUser, WELL_KNOWN_SID_TYPE, WinLowLabelSid, WinNullSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
