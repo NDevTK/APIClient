@@ -7,10 +7,11 @@
 //! two lifetime totals. The index's form and terms are heuristics under CLAUDE.md's disposition rule, adopted as
 //! CLAUDE.md's Level 1 policy states them; no real-site sweep has compared them yet.
 //!
-//! Named residual. Not covered: the discount by which value the product has since absorbed stops predicting, and
-//! a document finer than its instance (the documents an instance joins share its account). Next diff builds the
-//! discount over the record store's whole-profile size. Its absence shows as a site that was rich early keeping
-//! its rank after the product holds what it found.
+//! A node's value is discounted by the product's growth since it was paid (Node).
+//!
+//! Named residual. Not covered: a document finer than its instance (the documents an instance joins share its
+//! account). Next diff builds a node per document from the instance's per-document account. Its absence shows as
+//! a site's new document joined to a served instance never ranking as unserved.
 
 use std::collections::BTreeMap;
 
@@ -105,10 +106,30 @@ pub fn index(value: f64, pulls: f64, parent_pulls: f64) -> f64 {
     }
 }
 
-/// The tree: each solving instance's latest account under its site.
+/// One instance's node: its latest lifetime totals, and the sum of its value's increments each weighted by 1
+/// plus the profile's size when it was paid, which divided by 1 plus the size now is the discounted value. So
+/// value the product has since absorbed stops predicting: value paid at size S counts (1 + S) / (1 + S now) of
+/// itself. Pulls are work spent and are not discounted. The form is a heuristic with no real-site evidence yet,
+/// a placeholder for CLAUDE.md's "discounted"; its clock, the whole-profile size, only absorbs move.
+#[derive(Clone, Copy, Debug, Default)]
+struct Node {
+    last: Account,
+    weighted_paid: f64,
+}
+
+impl Node {
+    fn discounted(&self, size: u64) -> Account {
+        Account {
+            paid: self.weighted_paid / (1.0 + size as f64),
+            pulls: self.last.pulls,
+        }
+    }
+}
+
+/// The tree: each solving instance's node under its site.
 #[derive(Default)]
 pub struct Level1 {
-    sites: BTreeMap<String, BTreeMap<InstanceId, Account>>,
+    sites: BTreeMap<String, BTreeMap<InstanceId, Node>>,
 }
 
 impl Level1 {
@@ -118,33 +139,45 @@ impl Level1 {
             .sites
             .entry(site.to_owned())
             .or_default()
-            .insert(id, Account::default());
+            .insert(id, Node::default());
         debug_assert!(prior.is_none(), "an instance was seated in Level 1 twice");
     }
 
-    /// Instance `id`'s account after a step, which replaces its last. Lifetime totals only climb, so a fall is
-    /// the engine breaking its own contract.
-    pub fn account(&mut self, site: &str, id: InstanceId, a: Account) -> Result<(), String> {
-        let last = self
+    /// Instance `id`'s account after a step, which replaces its last, paid while the profile holds `size` value
+    /// identities. Lifetime totals only climb, so a fall is the engine breaking its own contract.
+    pub fn account(
+        &mut self,
+        site: &str,
+        id: InstanceId,
+        a: Account,
+        size: u64,
+    ) -> Result<(), String> {
+        let node = self
             .sites
             .get_mut(site)
             .and_then(|s| s.get_mut(&id))
             .expect("an account is stated by an instance Level 1 seated");
+        let last = node.last;
         if a.paid < last.paid || a.pulls < last.pulls {
             return Err(format!("a Level 1 account fell from {last:?} to {a:?}"));
         }
-        *last = a;
+        node.weighted_paid += (a.paid - last.paid) * (1.0 + size as f64);
+        node.last = a;
         Ok(())
     }
 
-    /// Of `candidates` (each an instance and its site), the one to step next: the site of the highest index
-    /// among those holding a candidate, then its candidate of the highest index; a tie goes to the earlier site
-    /// and instance, an order rather than a weight.
-    pub fn pick(&self, candidates: &[(String, InstanceId)]) -> Option<InstanceId> {
-        let sum = |s: &BTreeMap<InstanceId, Account>| {
-            s.values().fold(Account::default(), |t, a| Account {
-                paid: t.paid + a.paid,
-                pulls: t.pulls + a.pulls,
+    /// Of `candidates` (each an instance and its site), the one to step next while the profile holds `size` value
+    /// identities: the site of the highest index among those holding a candidate, then its candidate of the
+    /// highest index, each over its discounted value; a tie goes to the earlier site and instance, an order
+    /// rather than a weight.
+    pub fn pick(&self, candidates: &[(String, InstanceId)], size: u64) -> Option<InstanceId> {
+        let sum = |s: &BTreeMap<InstanceId, Node>| {
+            s.values().fold(Account::default(), |t, n| {
+                let a = n.discounted(size);
+                Account {
+                    paid: t.paid + a.paid,
+                    pulls: t.pulls + a.pulls,
+                }
             })
         };
         let root = self.sites.values().map(|s| sum(s).pulls).sum::<f64>();
@@ -172,7 +205,8 @@ impl Level1 {
             &mut candidates.iter().filter(|(c, _)| c == site).map(|(_, id)| {
                 let a = s
                     .get(id)
-                    .expect("a candidate is an instance Level 1 seated");
+                    .expect("a candidate is an instance Level 1 seated")
+                    .discounted(size);
                 (index(a.paid, a.pulls, parent), *id)
             }),
         )
@@ -216,6 +250,7 @@ mod tests {
                 paid: 5.0,
                 pulls: 10.0,
             },
+            0,
         )
         .expect("a rising account");
         l.seat("https://a.test", a2);
@@ -225,7 +260,11 @@ mod tests {
             ("https://a.test".to_owned(), a2),
             ("https://b.test".to_owned(), b1),
         ];
-        assert_eq!(l.pick(&all), Some(b1), "the never-served site ranks first");
+        assert_eq!(
+            l.pick(&all, 0),
+            Some(b1),
+            "the never-served site ranks first"
+        );
         l.account(
             "https://b.test",
             b1,
@@ -233,15 +272,16 @@ mod tests {
                 paid: 0.0,
                 pulls: 10.0,
             },
+            0,
         )
         .expect("a rising account");
         assert_eq!(
-            l.pick(&all),
+            l.pick(&all, 0),
             Some(a2),
             "the richer site, then its never-served document"
         );
-        assert_eq!(l.pick(&all[..1]), Some(a1));
-        assert_eq!(l.pick(&[]), None);
+        assert_eq!(l.pick(&all[..1], 0), Some(a1));
+        assert_eq!(l.pick(&[], 0), None);
         assert!(
             l.account(
                 "https://a.test",
@@ -249,10 +289,42 @@ mod tests {
                 Account {
                     paid: 4.0,
                     pulls: 11.0
-                }
+                },
+                0
             )
             .is_err()
         );
+    }
+
+    /// Value the product has since absorbed stops predicting: a site rich before the profile grew ranks behind
+    /// one finding at the same rate since.
+    #[test]
+    fn absorbed_value_is_discounted() {
+        let mut l = Level1::default();
+        let (a, b) = (InstanceId(1), InstanceId(2));
+        let both = [
+            ("https://a.test".to_owned(), a),
+            ("https://b.test".to_owned(), b),
+        ];
+        let at = |paid, pulls| Account { paid, pulls };
+        l.seat("https://a.test", a);
+        l.seat("https://b.test", b);
+        l.account("https://a.test", a, at(9.0, 10.0), 0)
+            .expect("rising");
+        l.account("https://b.test", b, at(4.0, 10.0), 0)
+            .expect("rising");
+        assert_eq!(l.pick(&both, 0), Some(a), "the richer site");
+        l.account("https://b.test", b, at(8.0, 20.0), 1000)
+            .expect("rising");
+        l.account("https://a.test", a, at(9.0, 20.0), 1000)
+            .expect("rising");
+        assert_eq!(
+            l.pick(&both, 1000),
+            Some(b),
+            "a found more in all (9 to 8), but its finds are absorbed and b's are recent"
+        );
+        let n = l.sites["https://a.test"][&a].discounted(1000);
+        assert!((n.paid - 9.0 / 1001.0).abs() < 1e-12 && n.pulls == 20.0);
     }
 
     #[test]

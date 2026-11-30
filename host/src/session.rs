@@ -811,7 +811,9 @@ impl Session {
                             .filter(|(i, x)| !x.observed && ready(x, *i))
                             .map(|(_, x)| (x.site.clone(), x.id))
                             .collect();
-                        self.level1.pick(&candidates).map(|id| self.index_of(id))
+                        self.level1
+                            .pick(&candidates, self.store.profile_size())
+                            .map(|id| self.index_of(id))
                     }
                     None => None,
                 };
@@ -1122,13 +1124,15 @@ impl Session {
             }
         }
         fold_passive(&mut self.store, &self.zone, &mut self.passive_seen);
+        // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
+        let paid_at = self.store.profile_size();
         let me = &mut self.instances[i];
         if !me.observed {
             absorb(&mut self.store, me)?;
             let account = level1::Account::parse(&me.process.qjs_level1_account()?)
                 .map_err(|why| EngineFailure(format!("qjs_level1_account: {why}")))?;
             self.level1
-                .account(&me.site, me.id, account)
+                .account(&me.site, me.id, account, paid_at)
                 .map_err(EngineFailure)?;
         }
         // A real page's frontier rarely drains, so the surface is printed as it grows, every 750 ms: an output

@@ -11,7 +11,8 @@
 //!
 //! Each partition is one append-only file of change lines, compacted to one line per identity once it holds
 //! more than twice that plus a constant, so a partition's disk is under about 160 bytes per novel identity it
-//! ever met, and only the partitions of this session's instances are read into memory.
+//! ever met, and only the partitions of this session's instances are read into memory. The profile's index
+//! file holds each partition's count of value identities, so the whole profile's size is known unread.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
@@ -38,6 +39,9 @@ const FINDING_SPELLING: &str = "finding-rows/1";
 const ENTRY_SPELLING: &str = "entry-rows/1";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
 const SLACK_LINES: u64 = 64;
+/// The index file's name in the store's directory, and its first line.
+const INDEX_FILE: &str = "profile.index";
+const INDEX_MAGIC: &str = "apiclient-record-index/1";
 
 /// One identity's place in its set.
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +89,8 @@ impl Set {
 #[derive(Debug)]
 struct Partition {
     sets: BTreeMap<String, Set>,
+    /// The file's name before its extension, a digest of the partition, which keys it in the index.
+    stem: String,
     path: PathBuf,
     /// The file, open for appending.
     file: File,
@@ -95,6 +101,11 @@ struct Partition {
 impl Partition {
     fn entries(&self) -> u64 {
         self.sets.values().map(|s| s.at.len() as u64).sum()
+    }
+
+    /// How many value identities it holds across its spellings.
+    fn plain(&self) -> u64 {
+        self.sets.values().map(|s| s.plain as u64).sum()
     }
 
     /// `text`, `n` change lines, appended to the file.
@@ -136,6 +147,106 @@ fn change_line(spelling: &str, id: Identity, total: Option<u64>) -> String {
     match total {
         None => format!("{spelling}\t{}\n", Line::Plain(id)),
         Some(n) => format!("{spelling}\t{}\n", Line::Counted(id, n)),
+    }
+}
+
+/// The profile's index: each partition file's count of value identities by its stem, and their sum. Its file is
+/// `stem<TAB>count` lines after INDEX_MAGIC, the last line of a stem standing, compacted as a partition file is.
+/// It is derived from the partition files, which are written first: a partition read whose count differs from
+/// its line (a write cut between the two) states its count again.
+#[derive(Debug)]
+struct Index {
+    counts: HashMap<String, u64>,
+    total: u64,
+    path: PathBuf,
+    file: File,
+    lines: u64,
+}
+
+impl Index {
+    fn load(dir: &Path) -> Index {
+        let path = dir.join(INDEX_FILE);
+        let header = format!("{INDEX_MAGIC}\n");
+        let text = match std::fs::read(&path) {
+            Ok(b) => String::from_utf8(b).unwrap_or_else(|_| {
+                panic!("{} is not UTF-8, and this zone writes it", path.display())
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => panic!("{} cannot be read: {e}", path.display()),
+        };
+        let complete = text.rfind('\n').map_or("", |at| &text[..=at]);
+        if complete.len() < header.len() {
+            std::fs::write(&path, &header)
+                .unwrap_or_else(|e| panic!("{} cannot be written: {e}", path.display()));
+        } else if complete.len() < text.len() {
+            append_to(&path)
+                .set_len(complete.len() as u64)
+                .unwrap_or_else(|e| {
+                    panic!("{}'s torn last line cannot be cut: {e}", path.display())
+                });
+        }
+        let mut counts = HashMap::new();
+        let mut lines = 0;
+        if complete.len() >= header.len() {
+            let body = complete
+                .strip_prefix(header.as_str())
+                .unwrap_or_else(|| panic!("{} does not begin with {header:?}", path.display()));
+            for l in body.lines() {
+                let Some((stem, n)) = l
+                    .split_once('\t')
+                    .and_then(|(stem, n)| n.parse::<u64>().ok().map(|n| (stem, n)))
+                else {
+                    panic!(
+                        "{} holds a line that is not an index line: {l:?}",
+                        path.display()
+                    )
+                };
+                counts.insert(stem.to_owned(), n);
+                lines += 1;
+            }
+        }
+        Index {
+            total: counts.values().sum(),
+            counts,
+            file: append_to(&path),
+            path,
+            lines,
+        }
+    }
+
+    /// Partition file `stem` holds `n` value identities.
+    fn state(&mut self, stem: &str, n: u64) {
+        // A stem with no line holds no identity.
+        let was = self.counts.get(stem).copied().unwrap_or(0);
+        if was == n {
+            return;
+        }
+        self.total = self.total - was + n;
+        self.counts.insert(stem.to_owned(), n);
+        self.file
+            .write_all(format!("{stem}\t{n}\n").as_bytes())
+            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
+        self.lines += 1;
+        if self.lines > 2 * self.counts.len() as u64 + SLACK_LINES {
+            let mut text = format!("{INDEX_MAGIC}\n");
+            for (stem, n) in &self.counts {
+                text.push_str(&format!("{stem}\t{n}\n"));
+            }
+            let tmp = self
+                .path
+                .with_extension(format!("tmp-{}", std::process::id()));
+            std::fs::write(&tmp, &text)
+                .unwrap_or_else(|e| panic!("{} cannot be written: {e}", tmp.display()));
+            std::fs::rename(&tmp, &self.path).unwrap_or_else(|e| {
+                panic!(
+                    "{} cannot replace {}: {e}",
+                    tmp.display(),
+                    self.path.display()
+                )
+            });
+            self.file = append_to(&self.path);
+            self.lines = self.counts.len() as u64;
+        }
     }
 }
 
@@ -185,6 +296,7 @@ pub struct RecordStore {
     dir: PathBuf,
     /// The partitions read this session, by origin.
     parts: BTreeMap<String, Partition>,
+    index: Index,
     /// The next change's sequence number.
     seq: u64,
     reporters: ReporterId,
@@ -221,6 +333,7 @@ impl RecordStore {
         RecordStore {
             dir: dir.to_owned(),
             parts: BTreeMap::new(),
+            index: Index::load(dir),
             seq: 1,
             reporters: RESTORED,
             feed: Feed::default(),
@@ -237,7 +350,8 @@ impl RecordStore {
             let digest = Sha256::digest(partition.as_bytes());
             let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
             let path = self.dir.join(format!("{name}.set"));
-            let p = load(&path, partition, &mut self.seq);
+            let p = load(&path, &name, partition, &mut self.seq);
+            self.index.state(&name, p.plain());
             self.parts.insert(partition.to_owned(), p);
         }
         self.parts
@@ -261,6 +375,11 @@ impl RecordStore {
             counted: HashMap::new(),
             gaps: HashMap::new(),
         }
+    }
+
+    /// How many value identities the whole profile holds, every partition's whether read or not, by the index.
+    pub fn profile_size(&self) -> u64 {
+        self.index.total
     }
 
     /// How many value identities `partition` holds across its spellings. A counted identity is optimism about
@@ -349,6 +468,8 @@ impl RecordStore {
                 part.compact(&r.partition);
             }
         }
+        let (stem, plain) = (part.stem.clone(), part.plain());
+        self.index.state(&stem, plain);
         self.seq = seq;
         out
     }
@@ -618,7 +739,7 @@ impl RecordStore {
 /// The partition at `path` read into memory, its changes numbered from `*seq`, or a new file for it. A last line
 /// with no newline is a write the host did not finish, and is cut off; any other line outside the grammar is
 /// this zone's own write gone wrong, which is fatal.
-fn load(path: &Path, partition: &str, seq: &mut u64) -> Partition {
+fn load(path: &Path, stem: &str, partition: &str, seq: &mut u64) -> Partition {
     let header = format!("{MAGIC}\t{partition}\n");
     let text = match std::fs::read(path) {
         Ok(b) => String::from_utf8(b)
@@ -637,6 +758,7 @@ fn load(path: &Path, partition: &str, seq: &mut u64) -> Partition {
     }
     let mut p = Partition {
         sets: BTreeMap::new(),
+        stem: stem.to_owned(),
         path: path.to_owned(),
         file: append_to(path),
         lines: 0,
@@ -710,6 +832,7 @@ mod tests {
             let files: Vec<PathBuf> = std::fs::read_dir(&self.0)
                 .expect("the store's directory")
                 .map(|e| e.expect("an entry").path())
+                .filter(|p| p.extension().is_some_and(|x| x == "set"))
                 .collect();
             assert_eq!(files.len(), 1, "{files:?}");
             let text = std::fs::read_to_string(&files[0]).expect("the file");
@@ -942,6 +1065,43 @@ mod tests {
         let h = include_str!("../../../engine/host/solver/solve.h");
         let line = format!("#define SOLVE_TAKE_SPELLING \"{FINDING_SPELLING}\"");
         assert!(h.lines().any(|l| l == line), "{line} is not in solve.h");
+    }
+
+    /// The whole profile's size counts a partition this session never read, from the index alone, and a
+    /// partition read whose index line is stale states its count again.
+    #[test]
+    fn the_profile_size_spans_unread_partitions() {
+        let dir = Scratch::new("index");
+        {
+            let mut s = dir.open();
+            let mut a = s.reporter("https://a.test");
+            let mut b = s.reporter("https://b.test");
+            s.absorb(&mut a, &format!("novelty/2\n{A}\n{B}\n"));
+            s.absorb(&mut b, &format!("novelty/2\n{A}\n{D} 3\n"));
+            assert_eq!(
+                s.profile_size(),
+                3,
+                "value identities only, a counted one aside"
+            );
+        }
+        let mut s = dir.open();
+        assert_eq!(s.profile_size(), 3);
+        let mut a = s.reporter("https://a.test");
+        assert_eq!(
+            s.partition_size("https://b.test"),
+            0,
+            "b's partition is not read"
+        );
+        s.absorb(&mut a, &format!("novelty/2\n{H}\n"));
+        assert_eq!(s.profile_size(), 4);
+        let index = dir.0.join(INDEX_FILE);
+        let text = std::fs::read_to_string(&index).expect("the index");
+        std::fs::write(&index, format!("{INDEX_MAGIC}\n")).expect("an emptied index");
+        drop(s);
+        let mut s = dir.open();
+        assert_eq!(s.profile_size(), 0, "{text}");
+        s.reporter("https://a.test");
+        assert_eq!(s.profile_size(), 3, "a's read restates its count");
     }
 
     /// The entry points take's first line is entry_point.h's ENTRY_TAKE_SPELLING.
