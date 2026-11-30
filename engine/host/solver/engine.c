@@ -3737,7 +3737,7 @@ static void flow_install_base(Flow *f, JSContext *realm, JSValue *base)
  * the same rule (flow_perform): its arm is the timeline never asked. */
 static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
                                      void *dec_blob, void *pin_blob, FlowPathMarks marks);
-static void engine_arm_rereaches(Flow *sib, const Flow *parent);
+static void engine_arm_rereaches(Flow *sib, const Flow *parent, bool ahead_of_frame);
 /* What the step names itself (defined with the scheduler below). A refusal is a step that consumed a record and
    delivered nothing, and it says so. */
 static StepUnit g_step_unit;
@@ -3777,7 +3777,7 @@ static FlowCommitArm deliver_fork_arm(JSContext *ctx, Flow *f, const char *vec, 
     if (!mint) return FLOW_COMMIT_ARM_DELIVERY_FORK;
     sib = engine_sibling_assemble(ctx, f, NULL, NULL, decide_fork_same_path(why), concolic_pins_suspend(),
                                   flow_path_marks(f));
-    engine_arm_rereaches(sib, f);
+    engine_arm_rereaches(sib, f, false);
     /* The one thing that makes the arm a different timeline, written after assembly so the arm's inherited
        record is the parent's as of before this delivery. Its other side is `f`, so the arm value is this same
        mechanism: a foreclosed row defers to the parent, and the parent is here. */
@@ -6798,7 +6798,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
             marks.assumed_slot = assumed_slot;
             marks.env_slot = env_slot;
             marks.priced_name = pname;
-            engine_arm_rereaches(engine_sibling_assemble(ctx, f, NULL, NULL, dec_blob, pin_blob, marks), f);
+            engine_arm_rereaches(engine_sibling_assemble(ctx, f, NULL, NULL, dec_blob, pin_blob, marks), f, false);
             return 0;
         }
         /* A C body mid-algorithm has neither: it is inside its own activation, with no machine state to snapshot
@@ -6917,10 +6917,12 @@ static int64_t g_service_work;
 static int64_t g_step_open_work;
 static int64_t g_step_open_compile;   /* …and on quickjs's compile-work counter */
 static int64_t g_step_open_frameless; /* …and on its frameless-work counter */
-/* What the open step's switch-in retired before it opened (a drive's first dispatch), whole and under a page frame,
-   and the running member's birth share once it had: the arm of a fork between tasks resumes there. */
-static int64_t g_step_open_standing, g_step_open_standing_framed;
-static uint32_t g_step_open_share;
+/* Where the open step's current pass began on its own counters (engine_step_ran, engine_step_framed), and the running
+   member's birth share there: the arm of a fork between tasks resumes at the top of a step and runs that pass's
+   rungs again. The first pass begins past what the step's switch-in retired before it opened (a drive's first
+   dispatch); a later one where flow_step's loop continued the turn. */
+static int64_t g_pass_open_ran, g_pass_open_framed;
+static uint32_t g_pass_open_share;
 static int g_in_step;
 /* The compile and frameless counters where the interpreter's retired count was last zeroed between steps (a
    switch-in's discard, a step's closing take). What a switch-in retires before the step opens (a drive's first
@@ -7005,22 +7007,24 @@ int64_t engine_clock_coord(void) {
 static int64_t engine_step_framed(void) {
     return engine_step_ran() - ((int64_t)JS_FlowFramelessWorkLife() - g_step_open_frameless);
 }
-/* `sib`, just assembled off the running `parent` with no clone, resumes at the top of a step and runs the rungs
-   before its ask, and their births, again on its way to it (a delivery-time fork, a restartable fork): it takes the
-   parent's counters where the step opened, past what the parent's switch-in retired, and its birth share there;
-   its birth (`born_work`) is that coordinate. */
-static void engine_arm_rereaches(Flow *sib, const Flow *parent) {
-    DCHECK(parent == flow_running() && g_in_step > 0 && flow_frame(sib) == NULL && sib->born_work == sib->pc.path_work,
+/* `sib`, just assembled off the running `parent`, resumes at the top of a step and runs the rungs before its ask, and
+   their births, again on its way to it (a delivery-time fork, a restartable fork, a declined request's
+   same-origin ask): it takes the parent's counters where the step's current pass began, and its birth share there;
+   its birth (`born_work`) is that coordinate. A frame the arm holds is resumed only past its ask, which a caller
+   states with `ahead_of_frame`: its ask is a fork rung flow_next_unit_pass takes before any resumption. */
+static void engine_arm_rereaches(Flow *sib, const Flow *parent, bool ahead_of_frame) {
+    DCHECK(parent == flow_running() && g_in_step > 0 && (ahead_of_frame || flow_frame(sib) == NULL) &&
+               sib->born_work == sib->pc.path_work,
            "an arm re-reaching its ask from a step's top was assembled outside its running parent's step, holds a "
-           "frame it would resume instead, or has moved since its assembly");
-    sib->pc.path_work = parent->pc.path_work + g_step_open_standing;
+           "frame it would resume before its ask, or has moved since its assembly");
+    sib->pc.path_work = parent->pc.path_work + g_pass_open_ran;
     sib->born_work = sib->pc.path_work;
-    sib->pc.framed_work = parent->pc.framed_work + g_step_open_standing_framed;
+    sib->pc.framed_work = parent->pc.framed_work + g_pass_open_framed;
     DCHECKF(sib->pc.framed_work >= 0 && sib->pc.framed_work <= sib->pc.path_work,
             "an arm re-reaching its ask took framed work %lld at path work %lld off its parent's %lld and %lld — the "
             "framed part climbs from zero and is a part of the path's work", (long long)sib->pc.framed_work,
             (long long)sib->pc.path_work, (long long)parent->pc.framed_work, (long long)parent->pc.path_work);
-    sib->pc.birth_share = g_step_open_share;
+    sib->pc.birth_share = g_pass_open_share;
 }
 /* Banks to the site the running member stands at all the work its open step has retired and not yet banked to a
    site, before the member moves off it, as the step's closing charge reads it (flow_age_running).
@@ -7937,8 +7941,9 @@ static void flow_reply_success_fork(JSContext *ctx, Flow *f, int i) {
  * test is the predicate pending_park_request stored, the one a page's own `new URL(addr, base).origin` comparison
  * mints, so a page that checked first has decided it and the ask replays that arm. A page that checked some
  * other way (`addr.startsWith('/')`) asked a different question, and both answers stay: `//host/x` passes that
- * guard and is another origin. The sibling takes the other answer and re-asks at its first step, where its
- * recorded arm replays. A session that does not fork takes this origin, whose arms take no reply no server sent.
+ * guard and is another origin. The sibling takes the other answer and re-asks at its first step, from the step's
+ * top (engine_arm_rereaches), where its recorded arm replays. A session that does not fork takes this origin, whose
+ * arms take no reply no server sent.
  * Returns 1 for same origin. */
 static int flow_unaddressed_same_origin(JSContext *ctx, Flow *f, JSValueConst e, int in_program, int in_job) {
     JSValue cond = pending_get(e, PEND_SAME_ORIGIN);
@@ -7961,7 +7966,7 @@ static int flow_unaddressed_same_origin(JSContext *ctx, Flow *f, JSValueConst e,
         flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "an unaddressed request's other origin");
         dec = g_fork_dec; g_fork_dec = NULL;
         pins = g_fork_pins; g_fork_pins = NULL;
-        engine_sibling_assemble(ctx, f, clone, parked, dec, pins, g_fork_marks);
+        engine_arm_rereaches(engine_sibling_assemble(ctx, f, clone, parked, dec, pins, g_fork_marks), f, true);
     }
     return SOLVER_ARM(r);
 }
@@ -13044,6 +13049,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
     }
     const int framed_at_entry = (flow_frame(f) != NULL);
     for (int pass = 0;; pass++) {
+        /* A later pass continues the turn past a task this step performed, which an arm forked on it holds. */
+        if (pass > 0) {
+            g_pass_open_ran = engine_step_ran();
+            g_pass_open_framed = engine_step_framed();
+            g_pass_open_share = JS_FlowBirthShareRead();
+        }
         /* The rung this pass takes, read before it performs anything (flow_next_unit_pass); the entry's answer is
            the one read above unless the agent choice moved. Every arm below is guarded by it. */
         if (pass > 0) pending_land_due(f->pending, engine_reply_clock(f), flow_work_seq_next);
@@ -18297,9 +18308,9 @@ static int engine_sched_slice(void) {
             g_step_open_work = step_work0;
             g_step_open_compile = step_compile0;
             g_step_open_frameless = step_frameless0;
-            g_step_open_standing = standing - ((int64_t)JS_FlowCompileWorkLife() - step_compile0);
-            g_step_open_standing_framed = standing_framed;
-            g_step_open_share = JS_FlowBirthShareRead();
+            g_pass_open_ran = standing - ((int64_t)JS_FlowCompileWorkLife() - step_compile0);
+            g_pass_open_framed = standing_framed;
+            g_pass_open_share = JS_FlowBirthShareRead();
             /* The stand's count from the same opening: the step's charge reads everything banked from here, and
                the framed part of what already stands in the interpreter has not counted the rest down. */
             JS_FlowStandArm(cur->pc.stand_next - cur->pc.framed_work - standing_framed);
