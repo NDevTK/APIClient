@@ -34,6 +34,9 @@
 #define MESSAGE_ORIGIN_SRC   "message.origin"
 void window_message_delivery_sources(const char *record, const char *sequence, const char *sender, char *data_src,
                                      char *origin_src, size_t cap);
+/* The pair's names alone, declaring neither: what a reader states about a delivery not yet made. */
+void window_message_delivery_source_names(const char *record, const char *sender, char *data_src, char *origin_src,
+                                          size_t cap);
 /* A routed record's identity: FNV-1a 64 over its whole text, as 16 hex digits and a NUL. The receiver names a
    delivery's sources by it and the sender its routed-post index record (solver/post_index.h). */
 void window_message_record_id(const char *record, char out[17]);

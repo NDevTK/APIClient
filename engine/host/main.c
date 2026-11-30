@@ -96,6 +96,7 @@
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include "solver/endpoint.h"
+#include "solver/entry_point.h"
 #include "solver/env_record.h"   /* the environment qjs_adopt_environment states */
 #include "solver/novelty.h"
 #include "solver/reply_body.h"
@@ -2478,11 +2479,13 @@ QJS_EXPORT void qjs_novelty_learn(const char *text)
 QJS_EXPORT const char *qjs_novelty_take(void) { return novelty_take(); }
 
 /* The surface rows that changed since the zone's take last reached the end, a page at a time, "" after the last:
-   solver/endpoint.h's endpoint_take until it answers "", then solver/solve.h's solve_take. Asked after each step,
-   beside qjs_novelty_take, so the record store's rows follow the surface at the cost of what changed. */
+   solver/endpoint.h's endpoint_take until it answers "", then solver/solve.h's solve_take, then
+   solver/entry_point.h's entry_point_take. Asked after each step, beside qjs_novelty_take, so the record store's
+   rows follow the surface at the cost of what changed. */
 QJS_EXPORT const char *qjs_record_take(void)
 {
     const char *page = endpoint_take();
 
-    return *page ? page : solve_take(g_ctx);
+    if (!*page) page = solve_take(g_ctx);
+    return *page ? page : entry_point_take();
 }

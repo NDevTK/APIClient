@@ -24,6 +24,7 @@
     X(NOVELTY_SINK,     "sink",     0)   /* solver/solve.c's search identity: sink class and injection source */ \
     X(NOVELTY_FINDING,  "finding",  0)   /* a fire-verified PoC for that same (class, source) */                 \
     X(NOVELTY_SENDER,   "sender",   0)   /* a sender row a pinned detection demands of that search */            \
+    X(NOVELTY_ENTRY,    "entry",    0)   /* solver/entry_point.c's identity: an act and the listener it runs */  \
     X(NOVELTY_DRIVE,    "drive",    1)   /* a drive of uncalled code: quickjs's content locator of the body */
 typedef enum {
 #define NOVELTY_KIND_ENUM(id, token, counted) id,

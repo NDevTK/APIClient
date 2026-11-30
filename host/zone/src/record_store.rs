@@ -23,7 +23,7 @@ use apiclient_view::surface::{ApiRow, Construct, Feed, GapRow, PassiveRow, Row, 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{api_row, finding_row};
+use crate::{api_row, entry_row, finding_row};
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
 type ReporterId = u32;
@@ -35,6 +35,7 @@ const MAGIC: &str = "apiclient-record-store/1";
 /// SOLVE_TAKE_SPELLING for findings.
 const RECORD_SPELLING: &str = "endpoint-rows/1";
 const FINDING_SPELLING: &str = "finding-rows/1";
+const ENTRY_SPELLING: &str = "entry-rows/1";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
 const SLACK_LINES: u64 = 64;
 
@@ -352,8 +353,9 @@ impl RecordStore {
         out
     }
 
-    /// One page of the surface rows `r`'s instance states changed (qjs_record_take: the line RECORD_SPELLING or
-    /// FINDING_SPELLING, then one JSON row per line) folded into the API or Findings rows of its partition, each
+    /// One page of the surface rows `r`'s instance states changed (qjs_record_take: the line RECORD_SPELLING,
+    /// FINDING_SPELLING or ENTRY_SPELLING, then one JSON row per line) folded into the API, Findings or Entry
+    /// points rows of its partition, each
     /// upserted by its identity, and a record stated an asset removed. A page with another first line is refused
     /// whole and a row of another shape alone. The rows describe this session's builds, so they are not kept in
     /// the profile.
@@ -367,26 +369,28 @@ impl RecordStore {
                 .and_then(|b| b.strip_prefix('\n'))
                 .filter(|b| b.is_empty() || b.ends_with('\n'))
         };
-        let (body, findings) = match (page_of(RECORD_SPELLING), page_of(FINDING_SPELLING)) {
-            (Some(body), _) => (body, false),
-            (None, Some(body)) => (body, true),
-            (None, None) => {
-                return vec![refuse(
-                    page,
-                    format!(
-                        "not a take page: the line {RECORD_SPELLING} or {FINDING_SPELLING}, then \
-                         newline-terminated rows"
-                    ),
-                )];
-            }
+        let fold: fn(&mut Self, &Reporter, &str) -> Result<(), String>;
+        let body = if let Some(body) = page_of(RECORD_SPELLING) {
+            fold = Self::record;
+            body
+        } else if let Some(body) = page_of(FINDING_SPELLING) {
+            fold = Self::finding;
+            body
+        } else if let Some(body) = page_of(ENTRY_SPELLING) {
+            fold = Self::entry;
+            body
+        } else {
+            return vec![refuse(
+                page,
+                format!(
+                    "not a take page: the line {RECORD_SPELLING}, {FINDING_SPELLING} or {ENTRY_SPELLING}, \
+                     then newline-terminated rows"
+                ),
+            )];
         };
         let mut refused = Vec::new();
         for line in body.lines() {
-            let done = if findings {
-                self.finding(r, line)
-            } else {
-                self.record(r, line)
-            };
+            let done = fold(self, r, line);
             match done {
                 Ok(()) => {}
                 Err(why) => refused.push(refuse(line, why)),
@@ -452,6 +456,20 @@ impl RecordStore {
             .ok_or("no `identity` novelty.h spells")?;
         let row = finding_row::read(&r.partition, identity, o)?;
         self.feed.upsert(Row::Finding(Box::new(row)));
+        Ok(())
+    }
+
+    /// An entry point row folded into the Entry points rows of `r`'s partition, upserted by its identity.
+    fn entry(&mut self, r: &Reporter, line: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(line).map_err(|e| format!("not JSON: {e}"))?;
+        let o = v.as_object().ok_or("a row that is not an object")?;
+        let identity = o
+            .get("identity")
+            .and_then(Value::as_str)
+            .and_then(Identity::parse)
+            .ok_or("no `identity` novelty.h spells")?;
+        let row = entry_row::read(&r.partition, identity, o)?;
+        self.feed.upsert(Row::Entry(Box::new(row)));
         Ok(())
     }
 
@@ -663,7 +681,8 @@ fn load(path: &Path, partition: &str, seq: &mut u64) -> Partition {
 mod tests {
     use super::*;
     use apiclient_view::surface::{
-        Bound, Change, PassiveOutcome, Proof, Provenance, RecordClass, UrlAuthority,
+        Bound, Change, EntryRow, EntryValue, PassiveOutcome, Performer, Proof, Provenance,
+        RecordClass, UrlAuthority,
     };
 
     const A: &str = "endpoint 3f3cd10f7581604d87d28e192080bc3b";
@@ -923,6 +942,77 @@ mod tests {
         let h = include_str!("../../../engine/host/solver/solve.h");
         let line = format!("#define SOLVE_TAKE_SPELLING \"{FINDING_SPELLING}\"");
         assert!(h.lines().any(|l| l == line), "{line} is not in solve.h");
+    }
+
+    /// The entry points take's first line is entry_point.h's ENTRY_TAKE_SPELLING.
+    #[test]
+    fn entry_spelling_is_the_header() {
+        let h = include_str!("../../../engine/host/solver/entry_point.h");
+        let line = format!("#define ENTRY_TAKE_SPELLING \"{ENTRY_SPELLING}\"");
+        assert!(
+            h.lines().any(|l| l == line),
+            "{line} is not in entry_point.h"
+        );
+    }
+
+    /// An entry point row is a SecurityApi row where its act hands the listener a source and a PlainApi row
+    /// where it hands none; a performer, route or source the act does not admit refuses the row.
+    #[test]
+    fn entries_fill_the_entry_rows() {
+        let dir = Scratch::new("entries");
+        let mut s = dir.open();
+        let r = s.reporter("https://a.test");
+        let (m, c) = (
+            "entry 0123456789abcdef0123456789abcdef",
+            "entry 00000000000000000000000000000001",
+        );
+        let message = serde_json::json!({"identity": m, "act": {"kind": "message", "target": "window",
+            "type": "message", "route": "opener", "handler": "onMsg"}, "listener": "00112233445566ff",
+            "origin": "https://a.test", "by": "attacker", "sources": [
+                {"name": "message.data:0011223344556677", "value": "js", "types": ["string", "object"]},
+                {"name": "message.origin:8899aabbccddeeff", "value": "js", "types": ["string"]}]});
+        let click = serde_json::json!({"identity": c, "act": {"kind": "click", "target": "#go", "type": "click"},
+            "listener": "00112233445566ff", "origin": "https://a.test", "by": "victim", "sources": []});
+        let mut wrong = click.clone();
+        wrong["by"] = "attacker".into();
+        let mut bytes = click.clone();
+        bytes["sources"] =
+            serde_json::json!([{"name": "file:drop-x.bin", "value": "bytes", "types": []}]);
+        let page = format!(
+            "{ENTRY_SPELLING}\n{message}\n{click}\n{wrong}\n{bytes}\n{}\n",
+            serde_json::json!({"identity": A})
+        );
+        let got = s.records(&r, &page);
+        assert_eq!(got.len(), 3, "{got:?}");
+        let rows: Vec<EntryRow> = s
+            .feed()
+            .rows()
+            .map(|x| match x {
+                Row::Entry(e) => (**e).clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(rows.len(), 2);
+        let msg = rows
+            .iter()
+            .find(|e| e.act == "message")
+            .expect("the message row");
+        assert_eq!(msg.class, RecordClass::SecurityApi);
+        assert_eq!(msg.by, Performer::Attacker);
+        assert_eq!(msg.route.as_deref(), Some("opener"));
+        assert_eq!(msg.handler.as_deref(), Some("onMsg"));
+        assert_eq!(
+            msg.sources[1].value,
+            EntryValue::Js(vec!["string".to_owned()])
+        );
+        let go = rows
+            .iter()
+            .find(|e| e.act == "click")
+            .expect("the click row");
+        assert_eq!(
+            (go.class, go.by, go.route.clone()),
+            (RecordClass::PlainApi, Performer::Victim, None)
+        );
     }
 
     /// A finding row is a SinkFinding, or a RequestFinding for the request class, keyed by its identity; a row

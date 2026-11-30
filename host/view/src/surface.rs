@@ -2,10 +2,6 @@
 //! computed facts and never a rank. A panel filters and sorts by the columns; the four record classes are the
 //! only grouping. A row is keyed by what it is, and the feed numbers every change, so a panel re-composes only the
 //! rows that changed since its last revision.
-//!
-//! Named residual. Not covered: the Entry points rows (message handlers and the other JavaScript entry points),
-//! for which the engine keeps no record yet. Next diff builds the engine's record of each entry point a page
-//! registers and its take. Its absence shows as a panel with no Entry points tab.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -341,6 +337,58 @@ pub struct FindingRow {
     pub recipe: String,
 }
 
+/// Who performs the act that reaches an entry point (solver/entry_point.h's EntryBy).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Performer {
+    /// The attacker's own document.
+    Attacker,
+    /// The victim, whose ordinary interaction the attacker induces.
+    Victim,
+}
+
+/// What an attacker source hands an entry point's listener.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum EntryValue {
+    /// A JS value of these language types, as typeof spells them with null apart.
+    Js(Vec<String>),
+    /// A byte sequence (a dropped file's).
+    Bytes,
+}
+
+/// One attacker source an entry point's act hands its listener, by its declared name.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct EntrySource {
+    pub name: String,
+    pub value: EntryValue,
+}
+
+/// A JavaScript entry point a page registers (solver/entry_point.h's row): a listener an act another party
+/// performs reaches, with the sources the act hands it. A SecurityApi row when a source is handed, else a
+/// PlainApi row.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct EntryRow {
+    pub partition: String,
+    pub identity: Identity,
+    pub class: RecordClass,
+    /// The act's kind (core/events/listener_act.h): `message`, `click`, `dispatch`, `input` or `drop`.
+    pub act: String,
+    /// The event type the act dispatches, and the locator of the target it is dispatched at.
+    pub event_type: String,
+    pub target: String,
+    /// The listener's own name, where it has one.
+    pub handler: Option<String>,
+    /// The listener body's cross-session name, 16 lower-case hex digits.
+    pub listener: String,
+    /// The serialized origin of the listener's document.
+    pub origin: String,
+    pub by: Performer,
+    /// A message act's attacker route to the Window (`opener`, `frame` or `none`), and at `none` what refuses
+    /// both; None for a victim's act.
+    pub route: Option<String>,
+    pub route_refused: Option<String>,
+    pub sources: Vec<EntrySource>,
+}
+
 /// How the zone answered one exchange of the person's world.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PassiveOutcome {
@@ -406,6 +454,7 @@ pub enum Row {
     Gap(GapRow),
     Api(Box<ApiRow>),
     Finding(Box<FindingRow>),
+    Entry(Box<EntryRow>),
     Passive(Box<PassiveRow>),
 }
 
@@ -415,6 +464,7 @@ impl Row {
             Row::Gap(g) => RowKey::Gap(g.partition.clone(), g.construct.clone()),
             Row::Api(a) => RowKey::Record(a.partition.clone(), a.identity),
             Row::Finding(f) => RowKey::Record(f.partition.clone(), f.identity),
+            Row::Entry(e) => RowKey::Record(e.partition.clone(), e.identity),
             Row::Passive(p) => RowKey::Passive(p.seq),
         }
     }

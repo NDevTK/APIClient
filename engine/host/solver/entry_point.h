@@ -1,0 +1,43 @@
+/* The JavaScript entry points a page registers, which the surface states beside its requests: each listener an
+   act another party performs reaches (the attacker's postMessage to the Window, the victim's click, typing or
+   drop; core/events/listener_act.h), with the attacker sources the act hands it and how it is reached. The table
+   is the surface's, not a flow's: it is not COW-captured, and a sighting in any world is the record's. See
+   entry_point.c. */
+#ifndef ENGINE_HOST_SOLVER_ENTRY_POINT_H
+#define ENGINE_HOST_SOLVER_ENTRY_POINT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Who performs the act that reaches an entry point: the attacker's own document, or the victim, whose ordinary
+   interaction the attacker induces. */
+typedef enum { ENTRY_BY_ATTACKER, ENTRY_BY_VICTIM } EntryBy;
+
+/* One attacker source the act hands the listener, by its declared name: a JS value whose type facet is `types`
+   (CONCOLIC_TYF_* bits), or, with `bytes`, a byte sequence (a dropped file's). Borrowed. */
+typedef struct {
+    const char *name;
+    bool bytes;
+    int types;
+} EntrySource;
+
+/* The entry point listener_act_of's `act` reaches in a document of serialized origin `origin`, whose listener is
+   the body of cross-session name `listener` (quickjs's JS_OrphanHash), performed `by`, handing the listener the
+   `n` sources `src`. A `dispatched` act (a click) is one event dispatched along its path, so its entry point is
+   the act at its target, whichever listener the walk met first; any other act calls its one listener, which is
+   part of what the entry point is. A new entry point is filed and its NOVELTY_ENTRY identity credited to the
+   running flow; a known one is a known-unpaid ask. Borrows every argument. */
+void entry_point_note(const char *act, uint64_t listener, bool dispatched, const char *origin, EntryBy by,
+                      const EntrySource *src, int n);
+
+/* The entry point rows filed since the zone's take last reached the end, one page of the line ENTRY_TAKE_SPELLING
+   and then one JSON row per line, `identity` first (solver/novelty.h's spelling), or "" once every row was taken.
+   An entry point's row never changes once filed, so the take is the table's suffix. The page is this file's
+   until the next call. */
+#define ENTRY_TAKE_SPELLING "entry-rows/1"
+const char *entry_point_take(void);
+
+/* Releases the table; the agent's release column calls it beside endpoint_free, before novelty_free. */
+void entry_point_free(void);
+
+#endif

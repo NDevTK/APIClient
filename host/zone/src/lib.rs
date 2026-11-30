@@ -12,6 +12,7 @@ pub mod cors;
 pub mod cors_preflight;
 pub mod egress_policy;
 pub mod egress_url;
+pub mod entry_row;
 pub mod finding_row;
 pub mod omnibox;
 pub mod pending;

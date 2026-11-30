@@ -61,6 +61,8 @@
 #include "core/loader/import_map.h"   /* HTML §8.1.4.2's resolve a module integrity metadata */
 #include "core/loader/document_scripts.h"   /* §4.12.1.1's schedule, for engine_run's caller that states none */
 #include "core/frame/window_message.h"   /* the receiving half of a routed `windowproxy.post` */
+#include "core/frame/policy_container.h"
+#include "core/url/origin.h"
 #include "core/events/message_event.h"   /* the event an attacker post hands a driven `message` listener */
 #include "core/frame/remote_op.h"        /* the receiving half of a cross-agent operation: what performs it */
 #include "core/frame/remote_object.h"    /* …and the grammar its completion crosses back in */
@@ -80,6 +82,7 @@
 #include "solver/pending_index.h" /* which records a reply answers, without walking the frontier to find out */
 #include "solver/reply_record.h"  /* the answered sends, and the trail of them a flow's path has taken */
 #include "solver/endpoint.h"    /* the @H surface, and one of the three tables no leak walk in this runtime can see */
+#include "solver/entry_point.h"
 #include "solver/novelty.h"     /* the identity set novelty_free gives back beside the @H surface */
 #include "solver/attr_shadow.h" /* …and the taint shadow, whose entries are GC objects and are leaked by two hosts */
 #include "solver/metrics.h"     /* the agent's metrics block, released with the agent */
@@ -8702,6 +8705,35 @@ void engine_orphan_message_sources(const Flow *f, int k, char *data, char *origi
     engine_attacker_post_sources(f->orphan_chain[k], orphan_chain_position(f, k), data, origin, cap);
 }
 
+/* A message's data crossed HTML §2.7.4 StructuredSerializeInternal, which throws for a Symbol and for a callable;
+   MessageEvent's origin is a USVString. */
+#define ENGINE_MESSAGE_DATA_TYF (CONCOLIC_TYF_ALL & ~(CONCOLIC_TYF_SYMBOL | CONCOLIC_TYF_FUNCTION))
+
+/* The entry point the listener act `act` reaches (solver/entry_point.h), with the sources its drive's first call
+   hands the listener `hash`, as engine_attacker_message_event, engine_orphan_type and engine_attacker_drop_event
+   name them at chain position 0, named here without being declared. */
+static void engine_entry_note(JSContext *ctx, uint64_t hash, const char *act, bool dispatched) {
+    char a[64], b[64], record[64];
+    EntrySource src[2];
+    int n = 0;
+    bool message = strstr(act, "\"kind\":\"message\"") != NULL;
+
+    if (message) {
+        engine_attacker_post_record(hash, 0, record, sizeof record);
+        window_message_delivery_source_names(record, ENGINE_ATTACKER_SENDER, a, b, sizeof a);
+        src[n++] = (EntrySource){ a, false, ENGINE_MESSAGE_DATA_TYF };
+        src[n++] = (EntrySource){ b, false, CONCOLIC_TYF_STRING };
+    } else if (strstr(act, "\"kind\":\"input\"")) {
+        snprintf(a, sizeof a, "user-input:%016llx", (unsigned long long)hash);
+        src[n++] = (EntrySource){ a, false, CONCOLIC_TYF_STRING };
+    } else if (strstr(act, "\"kind\":\"drop\"")) {
+        snprintf(a, sizeof a, "file:drop-%016llx.bin", (unsigned long long)hash);
+        src[n++] = (EntrySource){ a, true, 0 };
+    }
+    entry_point_note(act, hash, dispatched, origin_serialized(policy_container_self_origin(document_policy(ctx))),
+                     message ? ENTRY_BY_ATTACKER : ENTRY_BY_VICTIM, src, n);
+}
+
 /* The event an attacker document's postMessage hands a driven Window `message` listener (§9.3.3 step 8.4):
    a MessageEvent whose data and origin are the delivery's attacker sources, named after the drive's chain
    position so each event is its own delivery, with no lastEventId, no source and no ports. Owned. */
@@ -8712,10 +8744,7 @@ static JSValue engine_attacker_message_event(JSContext *ctx, uint64_t hash, int 
     engine_attacker_post_sources(hash, pos, dsrc, osrc, sizeof dsrc);
     snprintf(dshape, sizeof dshape, "{%s}", dsrc);
     snprintf(oshape, sizeof oshape, "{%s}", osrc);
-    /* A message's data crossed HTML §2.7.4 StructuredSerializeInternal, which throws for a Symbol and for a
-       callable; MessageEvent's origin is a USVString. */
-    data = concolic_new(ctx, dshape, dsrc, CONCOLIC_WHOSE_WORLD,
-                        CONCOLIC_TYF_ALL & ~(CONCOLIC_TYF_SYMBOL | CONCOLIC_TYF_FUNCTION), JS_UNDEFINED);
+    data = concolic_new(ctx, dshape, dsrc, CONCOLIC_WHOSE_WORLD, ENGINE_MESSAGE_DATA_TYF, JS_UNDEFINED);
     origin = concolic_new(ctx, oshape, osrc, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_STRING, JS_UNDEFINED);
     ports = JS_NewArray(ctx);
     CHECK(!JS_IsException(ports), "engine: OOM building an attacker message's ports");
@@ -9522,6 +9551,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
            "a listener act's walk keyed a click per listener, or an act that calls one listener per target — "
            "engine_orphan_call dispatches exactly the click acts along their path");
     hash = JS_OrphanHash(ctx, fn);
+    engine_entry_note(ctx, hash, act, dispatched != NULL);
     /* before the fork, so both arms stand in the answer */
     flow_act_asked_push(f, listener_act_key(document_doc(ctx), hash, act, dispatched));
     free(dispatched);
@@ -19864,6 +19894,7 @@ void solver_agent_free(JSContext *ctx)
     g_park_refused = 0;
     attr_shadow_free(ctx);
     endpoint_free();
+    entry_point_free();
     /* And the identity set with the tables whose credit sites filed it: an identity left standing would assert
        against the next agent's first mint of the same record. */
     novelty_free();

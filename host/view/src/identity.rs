@@ -20,17 +20,20 @@ pub enum Kind {
     Finding,
     /// A sender row a pinned detection demands of that search.
     Sender,
+    /// solver/entry_point.c's entry point: an act and the listener it runs.
+    Entry,
     /// A drive of uncalled code; the one counted kind, whose line carries how many drives of it were made.
     Drive,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 7] = [
         Kind::Endpoint,
         Kind::Header,
         Kind::Sink,
         Kind::Finding,
         Kind::Sender,
+        Kind::Entry,
         Kind::Drive,
     ];
 
@@ -42,6 +45,7 @@ impl Kind {
             Kind::Sink => "sink",
             Kind::Finding => "finding",
             Kind::Sender => "sender",
+            Kind::Entry => "entry",
             Kind::Drive => "drive",
         }
     }

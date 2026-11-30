@@ -694,10 +694,10 @@ void window_message_record_id(const char *record, char out[17])
     snprintf(out, 17, "%016llx", (unsigned long long)h);
 }
 
-void window_message_delivery_sources(const char *record, const char *sequence, const char *sender, char *data_src,
-                                     char *origin_src, size_t cap)
+void window_message_delivery_source_names(const char *record, const char *sender, char *data_src, char *origin_src,
+                                          size_t cap)
 {
-    char id[17], sid[17], qid[17], event[sizeof MESSAGE_DATA_SRC + 18];
+    char id[17], sid[17];
     int nd, no;
 
     DCHECK(record != NULL && *record && sender != NULL && *sender && data_src != NULL && origin_src != NULL,
@@ -708,6 +708,14 @@ void window_message_delivery_sources(const char *record, const char *sequence, c
     no = snprintf(origin_src, cap, MESSAGE_ORIGIN_SRC ":%s", sid);
     CHECK(nd > 0 && (size_t)nd < cap && no > 0 && (size_t)no < cap,
           "window message: a delivery's source names did not fit their room");
+}
+
+void window_message_delivery_sources(const char *record, const char *sequence, const char *sender, char *data_src,
+                                     char *origin_src, size_t cap)
+{
+    char qid[17], event[sizeof MESSAGE_DATA_SRC + 18];
+
+    window_message_delivery_source_names(record, sender, data_src, origin_src, cap);
     if (!concolic_source_declared_by(WM_COMPONENT, data_src)) {
         concolic_declare_source(WM_COMPONENT, data_src, "", 0, SRC_DELIVER_CROSS_DOCUMENT_MESSAGE);
         if (sequence) {
