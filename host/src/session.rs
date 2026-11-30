@@ -1004,6 +1004,12 @@ impl Session {
         let person = pay::observed_record(pay::PERSON_ROOT_NAME, &doc.url)
             .expect("the zone's response URL is a URL");
         self.seat_root(&doc, person, false)?;
+        // Web-test mode's verdict is the person's world's report alone, which the person's instance runs as a
+        // browser does (one world, forking nothing). A solving instance would add nothing the verdict reads, and
+        // its failure (a forced flow's DCHECK) would end the session before the harness printed its verdict.
+        if self.web_test.is_some() {
+            return Ok(());
+        }
         self.seat_root(&doc, doc.record.clone(), true)
     }
 

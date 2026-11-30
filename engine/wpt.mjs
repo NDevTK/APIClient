@@ -17,7 +17,7 @@
  */
 import { spawnSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, mkdtempSync, openSync, readFileSync, readSync,
-         statSync, writeFileSync } from "node:fs";
+         rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { tmpdir, cpus, loadavg, constants as osConstants } from "node:os";
 import { gateRevision, revisionLines, revisionMoved } from "./gate_revision.mjs";
@@ -3550,13 +3550,16 @@ for (const { file: f, kind, variant } of runs) {
        them. Its absence shows as an `.any.js` file's worker arms never running. */
     const served = kind === "script" ? path.split(sep).join("/").replace(/\.js$/, ".html")
                                      : path.split(sep).join("/");
+    /* One fresh profile per test, as wptrunner starts each browser with one. */
+    const profile = mkdtempSync(join(SCRATCH, "profile-"));
     const r = spawnSync("/bin/sh",
                         ["-c", `ulimit -H -t ${CPU_BUDGET_S + 10} 2>/dev/null; ulimit -S -t ${CPU_BUDGET_S}; exec "$@"`, "sh", HOST,
-                         "--run-web-tests", "--engine-native", ENGINE_BIN, "--net-process", NET,
+                         "--run-web-tests", "--engine-native", ENGINE_BIN, "--user-data-dir", profile, "--net-process", NET,
                          "--ca-bundle", CA_BUNDLE, "--host-resolver-rules", "MAP * 127.0.0.1",
                          "--seed", `${hosted.origin}/${served}${variant}`],
                         { encoding: "utf8", maxBuffer: 1 << 28, timeout: WALL_BACKSTOP_MS, env: HOST_ENV });
     const cpuUsed = childCpuDelta(cpu0, childCpuSeconds());
+    rmSync(profile, { recursive: true });
     /* THE TRAFFIC THIS FILE GENERATED, taken here because `spawnSync` has just reaped the only process that
        could have generated any. See `corpusTrafficSince` for why the window is exact and what its one straggler
        is. `null` is the log saying it cannot vouch for the slice, and every reader below treats that as "no
