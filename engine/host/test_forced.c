@@ -3051,6 +3051,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/navdest.h"
 #include "fixture/lochashpath.h"
 #include "fixture/pushbase.h"
+#include "fixture/csident.h"
 #include "fixture/pmident.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idbnamefork.h"
@@ -4101,6 +4102,7 @@ TF_DOCS[] = {
     { "navdest", HTML_NAVDEST },
     { "lochashpath", HTML_LOCHASHPATH },
     { "pushbase", HTML_PUSHBASE },
+    { "csident", HTML_CSIDENT },
     { "pmident", HTML_PMIDENT },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idbnamefork", HTML_IDBNAMEFORK },
@@ -33399,6 +33401,23 @@ TF_UNIT void probes_shvalue(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `csident` document (fixture/csident.h): getAll's two cookie values are two sources, so the
+   observed run answers Chrome's csone and cstwo and each value's other world is its own. */
+TF_UNIT void probes_csident(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, !!strstr(js, "\"/api/csident\""),
+             "NOT REACHED: there is no /api/csident record, so getAll over two stored cookies aborted or never "
+             "settled");
+    fold_row(&tt, &why, !!strstr(js, "\"csone\"") && !!strstr(js, "\"cstwo\""),
+             "the /api/csident record does not carry Chrome's csone and cstwo: a cookie's value did not answer "
+             "its own observed example");
+    fold_row(&tt, &why, !!strstr(js, "\"csother\""),
+             "the /api/csident record has no csother world: a stored cookie's value is not application state "
+             "the page's branch forks over");
+    const Probe rows[] = { { "csident", tt, "'csa=1'", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `pmident` document (fixture/pmident.h): a posted JSON.stringify of the page's address arrives as
    that derivation, so the observed run reads Chrome's n=1 out of it. */
 TF_UNIT void probes_pmident(const char *js, Probe *tab, int *n) {
@@ -40083,6 +40102,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_navdest);
     PROBES_DOC(probes_lochashpath);
     PROBES_DOC(probes_pushbase);
+    PROBES_DOC(probes_csident);
     PROBES_DOC(probes_pmident);
     PROBES_DOC(probes_seqenumrec);
     PROBES_DOC(probes_idbnamefork);
