@@ -54104,8 +54104,8 @@ TF_UNIT int abi_main(int argc, char **argv)
        Permissions Policy for a navigable" is given "null or an element (container) and an origin", and both
        of those belong to the creating instance — it holds the element and it computed the child's origin. So
        §9.5 runs once there and this is its result; `null` is that grammar's own word for "there is no
-       container", which is what a top-level traversable states. Without it the engine takes §9.7 step 1, "if
-       container is null, return `Enabled`", for a navigable that HAS one. */
+       container", which is what a top-level traversable states. Without it the engine takes Permissions Policy
+       §9.7 step 1, "if container is null, return `Enabled`", for a navigable that HAS one. */
     container_policy = abi_take(&p, "container permissions policy");
     CHECK(*container_policy != '\0',
           "the document record carries no §9.5 answer for this navigable's CONTAINER — the algorithm answers "

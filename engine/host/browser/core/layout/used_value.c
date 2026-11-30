@@ -1094,8 +1094,8 @@ static CssPx uv_table_row_used_height(lxb_dom_element_t *el)
 
 /* A ROW GROUP box's block-axis extent: CSS 2.1 §17.5 Visual layout of table contents' rule 2, "A row group
    occupies the same grid cells as the rows it contains", read through core/layout/table_height.h's
-   `table_row_group_used_extent`. It is a placement and never a used `height` ("CSS 2 does not define the
-   meaning of height on row groups"), so only the edge queries below ask it. */
+   `table_row_group_used_extent`. It is a placement and never a used `height` (§17.5.3 Table height algorithms:
+   "CSS 2.1 does not define the meaning of 'height' on row groups"), so only the edge queries below ask it. */
 static CssPx uv_table_row_group_extent(lxb_dom_element_t *el)
 {
     lxb_dom_element_t *table = table_box_table_of(el);
