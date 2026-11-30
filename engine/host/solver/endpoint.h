@@ -286,7 +286,8 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
 
 /* The @H surface as a malloc'd JSON array (caller frees), one object per record not marked an asset; it is an
    array and not a document because result.h composes the document. Record keys:
-     `identity` (solver/novelty.h's spelling of the record's identity); `method`; `url` (the path shape); `bodyMime` with one of `bodyBase64`, `bodyShape` or
+     `identity` (solver/novelty.h's spelling of the record's identity); `method`; `url` (the path shape);
+       `addressSpans` (`url` as spans, a hole's with its root); `bodyMime` with one of `bodyBase64`, `bodyShape` or
        `bodyExampleBase64` (see EndpointBodyKind); `provenance` (`observed`|`derived`|`forced`); `driven`
        (a boolean: the sighting was minted inside a drive of a function the page never called); `door`;
        `mintedAt` (`pre-program`|`post-program`); `addressClass`; `witnessClass`; `witness`

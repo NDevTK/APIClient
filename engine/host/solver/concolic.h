@@ -164,6 +164,10 @@ unsigned char *concolic_shape_hole_mask(JSValueConst v);
    concatenation's hole by the reference it keeps to the unknown spelled there, any other value's whole shape by
    its own identity. NULL where those bytes are no one hole, or the unknown there has no identity. Borrowed. */
 const char *concolic_hole_ident(JSValueConst v, size_t start, size_t end);
+/* The delivery root (concolic_root_c's spelling, a set where several) of the unknowns whose holes meet the bytes
+   `[start, end)` of `v`'s display shape, malloc'd: a concatenation's by the references it keeps, any other
+   value's whole shape by its own root. NULL where no unknown there entered through a minted source. */
+char *concolic_shape_root(JSValueConst v, size_t start, size_t end);
 const char *concolic_src_c(JSValueConst v);           /* INJECTION IDENTITY: which source (NULL if not concolic) */
 
 /* THE DELIVERY ROOT — WHICH SOURCE'S COMPONENT PHYSICALLY CARRIED THESE BYTES IN, and the third fact this

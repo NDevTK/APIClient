@@ -6,8 +6,8 @@
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyClaim, Bound, Delivery,
-    Example, LooseEq, Needs, Param, Predicate, Proof, Provenance, RecordClass, UrlAuthority,
-    Verification, Witness,
+    Example, LooseEq, Needs, Param, Predicate, Proof, Provenance, RecordClass, Root, Segment,
+    UrlAuthority, Verification, Witness,
 };
 use serde_json::{Map, Value};
 
@@ -272,6 +272,40 @@ fn witness(v: &Value) -> Read<Option<Witness>> {
     }))
 }
 
+/// endpoint.c's `addressSpans`, at the record's `provenance`, refused unless their texts spell `address`.
+fn spans(v: &Value, address: &str, provenance: Provenance) -> Read<Vec<Segment>> {
+    let spans = array(v, "addressSpans")?
+        .iter()
+        .map(|s| {
+            let o = object(s, "addressSpans")?;
+            let text = str_of(o, "text")?;
+            let root = match o.get("root") {
+                None if o.len() == 1 => Root::Literal,
+                None => return Err("a literal address span carries other members".to_owned()),
+                Some(Value::Bool(false)) if !bool_of(o, "attackerSource")? => Root::Unsourced,
+                Some(Value::Bool(false)) => {
+                    return Err("an unsourced address span names an attacker source".to_owned());
+                }
+                Some(r) if bool_of(o, "attackerSource")? => Root::Attacker(text_root(r)?),
+                Some(r) => Root::Other(text_root(r)?),
+            };
+            Ok(Segment {
+                text,
+                provenance,
+                root,
+            })
+        })
+        .collect::<Read<Vec<_>>>()?;
+    if spans.iter().map(|s| s.text.as_str()).collect::<String>() != address {
+        return Err("`addressSpans` do not spell `url`".to_owned());
+    }
+    Ok(spans)
+}
+
+fn text_root(v: &Value) -> Read<String> {
+    text(v, "addressSpans.root")
+}
+
 /// The record `o` stated, in `partition`; its identity is an endpoint's.
 pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read<ApiRow> {
     if identity.kind != Kind::Endpoint {
@@ -314,6 +348,7 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         },
         method: str_of(o, "method")?,
         url_authority: url_authority(&address_class, &address),
+        address_spans: spans(member(o, "addressSpans")?, &address, provenance)?,
         address,
         provenance,
         driven: bool_of(o, "driven")?,

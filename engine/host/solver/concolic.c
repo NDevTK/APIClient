@@ -12823,6 +12823,29 @@ const char *concolic_hole_ident(JSValueConst v, size_t start, size_t end)
     return NULL;
 }
 
+char *concolic_shape_root(JSValueConst v, size_t start, size_t end)
+{
+    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    JSValueConst *met;
+    char *out;
+    int i, n = 0;
+
+    DCHECK(c != NULL && start < end && end <= strlen(c->shape),
+           "a shape's root was asked of a value that is not concolic, or of bytes outside its display shape");
+    if (!c->hole_span) {
+        out = c->root ? reclaim_strdup(c->root) : NULL;
+        CHECK(!c->root || out, "concolic: OOM copying a shape's root");
+        return out;
+    }
+    met = reclaim_malloc((size_t)(c->hole_n ? c->hole_n : 1) * sizeof *met);
+    CHECK(met, "concolic: OOM collecting the holes a shape's bytes meet");
+    for (i = 0; i < c->hole_n; i++)
+        if ((size_t)c->hole_span[2 * i] < end && start < (size_t)c->hole_span[2 * i + 1]) met[n++] = c->hole_ref[i];
+    out = derived_root_join(met, n);
+    free(met);
+    return out;
+}
+
 unsigned char *concolic_shape_hole_mask(JSValueConst v)
 {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;

@@ -36,6 +36,8 @@ pub enum Root {
     Attacker(String),
     /// A source no attacker sets (a server's bytes, app state), by its name.
     Other(String),
+    /// An unknown whose bytes entered through no source this engine minted (a drive's own argument).
+    Unsourced,
 }
 
 /// One span of a displayed value.
@@ -249,9 +251,9 @@ pub struct Witness {
 /// whose origin an attacker source chooses is the request class's finding and never an endpoint record. A field
 /// the engine states no value for is None, which a panel shows as unknown.
 ///
-/// Named residual. Not covered: the address as spans, each with its own root, and the minimal input class.
-/// Next diff builds the spans from the hole mask endpoint.c keeps on the record. Its absence shows as an address
-/// drawn in one colour whatever its literal parts are.
+/// Named residual. Not covered: the minimal input class. Next diff builds it from the attacker roots and the
+/// witnesses' acts the record states. Its absence shows as a panel that cannot sort records by what input
+/// reaches them.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ApiRow {
     pub partition: String,
@@ -260,6 +262,9 @@ pub struct ApiRow {
     pub method: String,
     /// The path shape: a concrete address's bytes, or a concolic one's shape with `{hole}` segments.
     pub address: String,
+    /// The same address as spans whose texts concatenate to it: the page's bytes as literals at the record's
+    /// provenance, and each hole with the root of the unknowns it spells.
+    pub address_spans: Vec<Segment>,
     pub provenance: Provenance,
     /// Whether the sighting was minted in a drive of a function the page never called.
     pub driven: bool,

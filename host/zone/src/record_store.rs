@@ -682,7 +682,7 @@ mod tests {
     use super::*;
     use apiclient_view::surface::{
         Bound, Change, EntryRow, EntryValue, PassiveOutcome, Performer, Proof, Provenance,
-        RecordClass, UrlAuthority,
+        RecordClass, Root, UrlAuthority,
     };
 
     const A: &str = "endpoint 3f3cd10f7581604d87d28e192080bc3b";
@@ -1069,7 +1069,9 @@ mod tests {
                 serde_json::json!("the run that verified it called a member no person's act calls");
         }
         serde_json::json!({
-            "identity": id, "method": "GET", "url": "https://a.test/api?q={location.hash}",
+            "identity": id, "method": "GET", "url": "https://a.test/u/{location.hash}",
+            "addressSpans": [{"text": "https://a.test/u/"},
+                             {"text": "{location.hash}", "root": "location.hash", "attackerSource": true}],
             "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
             "addressClass": "unknown", "witnessClass": "may-rest-on", "witness": [null, w],
             "addressRoot": "location.hash", "attackerRooted": attacker, "credentials": ["include", null],
@@ -1113,6 +1115,21 @@ mod tests {
                 inclusive: false
             })
         );
+        assert_eq!(
+            row.address_spans
+                .iter()
+                .map(|x| x.root.clone())
+                .collect::<Vec<_>>(),
+            vec![Root::Literal, Root::Attacker("location.hash".to_owned())]
+        );
+        let mut torn: Value =
+            serde_json::from_str(&api_line(B, false, "candidate")).expect("a row");
+        torn["addressSpans"][0]["text"] = Value::from("https://b.test/u/");
+        assert_eq!(
+            s.records(&r, &page(&[torn.to_string()])).len(),
+            1,
+            "spans that do not spell the url"
+        );
         assert_eq!(row.witnesses[0], None);
         let w = row.witnesses[1].as_ref().expect("an asked witness");
         assert_eq!((w.world.as_str(), w.work), ("1:0:3", 812));
@@ -1150,6 +1167,7 @@ mod tests {
     fn concrete_line(id: &str, url: &str) -> String {
         let mut v: Value = serde_json::from_str(&api_line(id, false, "candidate")).expect("a row");
         v["url"] = Value::from(url);
+        v["addressSpans"] = serde_json::json!([{ "text": url }]);
         v["addressClass"] = Value::from("concrete");
         v["addressRoot"] = Value::Null;
         v.to_string()

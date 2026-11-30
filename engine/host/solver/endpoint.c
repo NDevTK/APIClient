@@ -97,6 +97,47 @@ typedef struct { int asked; WitEntry *e; int n, cap; WitVerify verify; char *can
    `engine_any_program_started`). A property of the mint, not of the address: a later sighting of a recorded
    address teaches the surface no new endpoint, so the question is whether the sighting that created the record
    needed the page's code to run, and a flag re-armed on every merge would answer it about the last sighting. */
+/* One span of an address's path: the page's own bytes (`hole` 0), or a hole this engine spelled with the delivery
+   root of the unknowns there, NULL where none entered through a minted source. Both strings owned. */
+typedef struct { char *text; char *root; int hole; } EpSpan;
+typedef struct { EpSpan *s; int n, cap; } EpSpans;
+
+/* `text` (of `n` bytes, borrowed) appended to `sp`: a page span joins the page span before it, a hole is its own.
+   `root` is taken. */
+static void spans_add(EpSpans *sp, const char *text, size_t n, int hole, char *root) {
+    DCHECK(hole || !root, "a span of the page's own bytes was given a root");
+    if (!hole && sp->n && !sp->s[sp->n - 1].hole) {
+        EpSpan *last = &sp->s[sp->n - 1];
+        size_t had = strlen(last->text);
+        char *grown = realloc(last->text, had + n + 1);
+
+        CHECK(grown, "endpoint: OOM growing an address span");
+        memcpy(grown + had, text, n);
+        grown[had + n] = 0;
+        last->text = grown;
+        return;
+    }
+    if (sp->n == sp->cap) {
+        int cap = sp->cap ? 2 * sp->cap : 4;
+        EpSpan *grown = realloc(sp->s, (size_t)cap * sizeof *grown);
+
+        CHECK(grown, "endpoint: OOM growing an address's spans");
+        sp->s = grown;
+        sp->cap = cap;
+    }
+    sp->s[sp->n].text = reclaim_strndup(text, n);
+    CHECK(sp->s[sp->n].text, "endpoint: OOM copying an address span");
+    sp->s[sp->n].root = root;
+    sp->s[sp->n].hole = hole;
+    sp->n++;
+}
+
+static void spans_free(EpSpans *sp) {
+    for (int i = 0; i < sp->n; i++) { free(sp->s[i].text); free(sp->s[i].root); }
+    free(sp->s);
+    *sp = (EpSpans){ 0 };
+}
+
 typedef struct { char *method; char *path; Param *params; int np, pcap;
                  EpHeader *hdrs; int nh, hcap; int is_asset; int prov; int pre_program; int door;
                  /* Every display spelling of the address this record was recorded under, owned: the string the
@@ -132,6 +173,10 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                     `addr_class == EPA_CONCRETE` and the second is not, so the class on the same row tells them
                     apart, which is why the emit spells NULL in two JSON types. */
                  char *addr_root;
+                 /* The address `path` as spans in its order, whose texts concatenate to it: the page's bytes, and
+                    each re-spelled hole with the root of the unknowns it spells (concolic_shape_root). Written
+                    with `addr_root`, by the same sighting, so the two agree. Owned. */
+                 EpSpans spans;
                  /* What makes the record security-relevant, per piece: the delivery root of the first sighting
                     whose address or a header (by name) an attacker source roots on a path an attacker reaches,
                     and every distinct root the body's pieces (its shape unknown, its spans) carry; NULL, or no
@@ -1662,8 +1707,9 @@ static char *path_param_name(const char *seg) {
    template is always a hole. An unnameable hole (`{}`) mints nothing and keeps its shape, as lib/learn.js's
    reconcile refuses the same segment. `owner` is the address whose shape `shape` begins, and a param's domain is
    read under the identity of the unknown it holds the reference to over those bytes. Returns the re-spelled path,
-   malloc'd. */
-static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, const char *ex, JSValueConst owner) {
+   malloc'd, and, where `spans` is non-NULL, the same path as spans into it, each hole with its root. */
+static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, const char *ex, JSValueConst owner,
+                       EpSpans *spans) {
     int nseg = 0, i = 0;
     /* NULL for both ways there is nothing to align against (no example, or no unique reading), one answer to this
        walk: it has no bytes to attribute to a hole. `path_align`'s banner tells them apart. */
@@ -1704,11 +1750,23 @@ static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, 
         if (!name) {
             /* A literal segment, whose braces are the page's data, or a `{}` this surface cannot name, which keeps
                its shape. */
-            for (k = 0; k < an; k++) {
-                char one[2] = { seg[k], 0 };
+            char *lit = reclaim_malloc(3 * an + 1);
+            size_t ln = 0;
 
-                json_buf_raw(&p, holed || (seg[k] != '{' && seg[k] != '}') ? one : seg[k] == '{' ? "%7B" : "%7D");
+            CHECK(lit, "endpoint: OOM spelling a literal path segment");
+            for (k = 0; k < an; k++) {
+                const char *put = holed || (seg[k] != '{' && seg[k] != '}') ? NULL : seg[k] == '{' ? "%7B" : "%7D";
+
+                if (put) { memcpy(lit + ln, put, 3); ln += 3; }
+                else lit[ln++] = seg[k];
             }
+            lit[ln] = 0;
+            json_buf_raw(&p, lit);
+            if (spans)
+                spans_add(spans, lit, ln, holed,
+                          holed && an ? concolic_shape_root(owner, (size_t)(a - shape), (size_t)(a - shape) + an)
+                                      : NULL);
+            free(lit);
         } else {
             nlen = strlen(name);
             /* The grammar the consumer substitutes by, asserted at the mint: the speller strips every brace, and
@@ -1718,6 +1776,14 @@ static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, 
                    "/\\{([^{}]+)\\}/ against the path, so a name outside that grammar names a hole no substitution "
                    "can find");
             json_buf_raw(&p, "{"); json_buf_raw(&p, name); json_buf_raw(&p, "}");
+            if (spans) {
+                char *hole = composef("{%s}", name);
+
+                CHECK(hole, "endpoint: OOM spelling a path hole's span");
+                spans_add(spans, hole, strlen(hole), 1,
+                          concolic_shape_root(owner, (size_t)(a - shape), (size_t)(a - shape) + an));
+                free(hole);
+            }
             /* The value is the concrete example aligned out of the URL; it may carry a `/`, because a hole stands
                over the run of example segments its value occupied. */
             kv_add(out, name, nlen, span ? b : "", span ? bn : 0, EP_PATH, 1,
@@ -1727,6 +1793,7 @@ static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, 
         i++;
         if (!ae) break;
         json_buf_raw(&p, "/");
+        if (spans) spans_add(spans, "/", 1, 0, NULL);
         a = ae + 1;
         if (span) b = be + 1;
     }
@@ -2211,9 +2278,9 @@ static int endpoint_note_headers(const Endpoint *e, int from) {
 }
 
 /* The address's path, re-spelled by path_scan, and its path and query params into `kvb`: the one speller of a
-   request's address for the record and for a verification's observation. Returns the path, owned, and the display
-   spelling into `*disp_out` (owned) when it is non-NULL. */
-static char *address_scan(JSContext *ctx, JSValueConst url, KvBuf *kvb, char **disp_out) {
+   request's address for the record and for a verification's observation. Returns the path, owned, the display
+   spelling into `*disp_out` (owned) when it is non-NULL, and the path's spans into `spans` when it is. */
+static char *address_scan(JSContext *ctx, JSValueConst url, KvBuf *kvb, char **disp_out, EpSpans *spans) {
     char *disp = url_display(ctx, url);
     char *ex = url_example(ctx, url);
     /* The shape's own `/`, `?` and `&` are the page's bytes only: a hole this engine spelled (an operator, a joint's
@@ -2231,7 +2298,7 @@ static char *address_scan(JSContext *ctx, JSValueConst url, KvBuf *kvb, char **d
        its absence shows: a path param whose example stops at a `?` its computed value carries on past. */
     char *expath = !ex ? NULL : *dq ? url_path_of(ex) : reclaim_strdup(ex);
     CHECK(dhm && shape_path && (!ex || expath), "endpoint: OOM copying an address's path half");
-    char *path = path_scan(kvb, shape_path, dhm, expath, url);
+    char *path = path_scan(kvb, shape_path, dhm, expath, url, spans);
     { const char *eq = ex ? strchr(ex, '?') : NULL;
       if (*dq && dq[1])
           kv_pairs(kvb, dq + 1, dhm ? dhm + (dq + 1 - disp) : NULL, (eq && eq[1]) ? eq + 1 : NULL, EP_QUERY, url,
@@ -2361,7 +2428,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
 
     witness_verify_key_split(key, &vm, &vp, &vc);
     if (strcmp(vm, method)) { free(vm); free(vp); free(vc); return; }
-    path = address_scan(ctx, url, &kvb, NULL);
+    path = address_scan(ctx, url, &kvb, NULL, NULL);
     kv_free(&kvb);
     own = witness_now();
     DCHECK(own.asked, "a witness verification observed a request with no flow standing");
@@ -2973,7 +3040,8 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
        (body_params' residual has what is still missing). */
     KvBuf kvb = { 0 };
     char *disp = NULL;
-    char *path = address_scan(ctx, url, &kvb, &disp);
+    EpSpans spans = { 0 };
+    char *path = address_scan(ctx, url, &kvb, &disp, &spans);
     /* Named fields first; the raw bytes only where there are none: a body this engine reads is better described by
        its fields, and both would put one fact on the record twice. */
     int body_named = body_params(ctx, &kvb, body);
@@ -3027,6 +3095,9 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                 free(g_eps[i].addr_root);
                 g_eps[i].addr_root = aroot;   /* ownership transferred; the `done:` arm frees what is left */
                 aroot = NULL;
+                spans_free(&g_eps[i].spans);
+                g_eps[i].spans = spans;
+                spans = (EpSpans){ 0 };
             }
             /* The same max over the witness, ordered by how much is claimed: a sighting that could ask outranks one
                that could not, and a path that had chosen a witness is not taken back by one that had not.
@@ -3074,6 +3145,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                                            body_roots, atk_body ? nbody : 0, victim_act);
     endpoint_sight_merge(e, &sight);
     e->addr_root = aroot; aroot = NULL;
+    e->spans = spans; spans = (EpSpans){ 0 };
     /* And what the composing path had chosen, written unconditionally: the max's identity element only because
        `EPW_UNASKED` happens to be zero, and the list's order is a later diff's to change. */
     e->witness_class = wcls;
@@ -3120,6 +3192,7 @@ done:
     /* The root this call copied and no record took: a merge that did not raise the class. Both arms that keep it
        NULL the local on the same line. */
     free(aroot);
+    spans_free(&spans);
     free(hdr_atk);
     free(body_roots);
     free(mroots);
@@ -3773,6 +3846,31 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
     json_buf_raw(b, "{"); json_buf_key(b, "identity"); json_buf_str(b, id);
     json_buf_raw(b, ","); json_buf_key(b, "method"); json_buf_str(b, e->method);
     json_buf_raw(b, ","); json_buf_key(b, "url"); json_buf_str(b, e->path);
+    /* And the same path as its spans, a hole's carrying the root of the unknowns it spells (a string, or `false`
+       where none entered through a minted source) and whether an attacker source is among them. */
+    json_buf_raw(b, ","); json_buf_key(b, "addressSpans"); json_buf_raw(b, "[");
+    {
+        size_t at = 0;
+
+        for (int j = 0; j < e->spans.n; j++) {
+            const EpSpan *sp = &e->spans.s[j];
+            size_t n = strlen(sp->text);
+
+            DCHECK(!strncmp(e->path + at, sp->text, n),
+                   "an address's spans do not spell its path — path_scan writes both from one walk");
+            at += n;
+            json_buf_raw(b, j ? ",{" : "{"); json_buf_key(b, "text"); json_buf_str(b, sp->text);
+            if (sp->hole) {
+                json_buf_raw(b, ","); json_buf_key(b, "root");
+                if (sp->root) json_buf_str(b, sp->root); else json_buf_raw(b, "false");
+                json_buf_raw(b, ","); json_buf_key(b, "attackerSource");
+                json_buf_raw(b, concolic_root_delivered_any(sp->root) ? "true" : "false");
+            }
+            json_buf_raw(b, "}");
+        }
+        DCHECK(e->path[at] == 0, "an address's spans stop short of its path — path_scan writes both from one walk");
+    }
+    json_buf_raw(b, "]");
     /* And the body this engine could not name, as bytes plus the type that decides how to read them. A
        consumer reads their presence as the positive statement "this request sends a body this engine has no
        reader for", never as a hole to default past. */
@@ -3833,8 +3931,8 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
        engine minted as a source, else a string naming the sources. The types discriminate, not a token, since a
        root may be composed from a name the page chose. No verdict reads this string: the class reads whose
        through `concolic_root_whose_any`.
-       Named residual. Not covered: the root is that of the sighting whose class the record carries, so a second
-       sighting's different root at the same class is recorded nowhere. Next diff builds: the union of roots,
+       Named residual. Not covered: the root, and each span's, is that of the sighting whose class the record
+       carries, so a second sighting's different root at the same class is recorded nowhere. Next diff builds: the union of roots,
        spelled in solver/concolic.c beside `derived_root_join`. Absence shows as: this column moving between two
        runs of one artifact over one document. */
     json_buf_raw(b, ","); json_buf_key(b, "addressRoot");
@@ -4124,6 +4222,7 @@ void endpoint_free(void) {
         free(g_eps[i].body_mime); free(g_eps[i].body_b64); free(g_eps[i].body_shape);
         free(g_eps[i].body_example_b64);
         free(g_eps[i].addr_root);
+        spans_free(&g_eps[i].spans);
         free(g_eps[i].atk_addr_root);
         for (int j = 0; j < g_eps[i].natk_body; j++) free(g_eps[i].atk_body_roots[j]);
         free(g_eps[i].atk_body_roots);
