@@ -2777,14 +2777,19 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
         return true;
     }
     if (!bf_height_needs_content(el)) {
-        if (pass == BF_BASELINE_NONE) {
+        /* §8.3.1's first adjoining pair, a box's top margin and its first in-flow child's, does not read the
+           box's height, so where the margins escape through its top edge the run is the walk's. */
+        bool escapes = !bf_is_flex_or_grid_item(el) && !bf_is_absolutely_positioned(el) &&
+                       !bf_no_collapse_through_edges(el) && bf_edge_is_open(el, true);
+
+        if (pass == BF_BASELINE_NONE && !escapes) {
             b.border_h = used_value_border_edge_px(el, true);
             *result = b;
             return true;
         }
-        /* The SIZE is settled and the LINE BOXES are not, so the walk runs for the baseline alone: everything
-           else it answers is about a height this box does not take from its content, and taking any of it would
-           be §10.6.3's rule running for a box §10.6.2 already sized. */
+        /* The SIZE is settled and the LINE BOXES and the top run are not, so the walk runs for those alone:
+           everything else it answers is about a height this box does not take from its content, and taking any
+           of it would be §10.6.3's rule running for a box §10.6.2 already sized. */
         b.border_h = used_value_border_edge_px(el, true);
         {
             BfBox inner;
@@ -2800,8 +2805,11 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
                    "for it one line above. The walk nevertheless reported it collapsing through, so the "
                    "note's conjunct and css-sizing-3 §3.2.1's behaves-as-auto have come apart, and the run "
                    "this box would have merged is one every sibling below it is placed against");
-            b.baseline = inner.baseline;
-            b.has_line_box = inner.has_line_box;
+            if (escapes) b.top = inner.top;
+            if (pass != BF_BASELINE_NONE) {
+                b.baseline = inner.baseline;
+                b.has_line_box = inner.has_line_box;
+            }
         }
         *result = b;
         return true;
