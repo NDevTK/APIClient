@@ -1198,6 +1198,15 @@ int64_t engine_park_parser_script(JSContext *ctx, const char *url, lxb_dom_eleme
    agent hosts, it survives every session boundary. It is read by flow_step (a timeline that may not finish), by
    the slice (a frontier that may not be declared exhausted) and by the ABI (engine_referenced). */
 static int g_referenced;
+/* A window presents this instance's top-level traversable to the person (engine.h's engine_set_presented). It
+   belongs to the instance, as the reference does. */
+static int g_presented;
+
+/* Whether a party outside the frontier can still hand a timeline work once its task sources drain: a peer that
+   holds a reference into the document, or the person, while a window presents it. Every site that decides whether
+   the last timeline may finish or the frontier may close asks this one question; the resting step's unit names
+   which of the two the timeline waits for. */
+int engine_held_open(void) { return g_referenced || g_presented; }
 
 /* The browser layer's document-load lifecycle, asked when a flow has run everything the document gave it. */
 static int (*g_docdone_hook)(JSContext *ctx);
@@ -13827,6 +13836,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     return 0;
                 }
                 if (g_referenced) { g_step_unit = STEP_UNIT_AWAIT_PEER; return FLOW_STEP_OWED; }
+                /* The person's world while its window is open: HTML §8.1.7.3's event loop "must continually run
+                   through the following steps for as long as it exists", and the person can still act in the
+                   document, so the timeline waits on the host for the next act (engine_set_presented). */
+                if (g_presented) { g_step_unit = STEP_UNIT_AWAIT_PERSON; return FLOW_STEP_OWED; }
                 /* A resumed drive that never got its body back is counted on its way out. The seed is its own rung
                    above this exit and its gate answered GATE_NONE on this pass (asserted below), so reaching the exit
                    means the seed's rung answered 0: the heap holds no untaken orphan at this instant. The orphan set is not final (a live flow creates function
@@ -17957,6 +17970,16 @@ void engine_set_referenced(int referenced) {
 
 int engine_referenced(void) { return g_referenced; }
 
+void engine_set_presented(void) {
+    /* Raised once, before the frontier is seeded, since it decides whether the last timeline finishes. The window
+       closing ends the session with a park, so nothing lowers it. */
+    DCHECK(!g_presented, "a window was said to present this instance's top-level traversable twice — the host "
+                         "opens one window per traversable");
+    DCHECK(!g_sess_live, "a window's presentation was stated after the frontier was seeded — the last timeline "
+                         "may already have finished under the opposite answer");
+    g_presented = 1;
+}
+
 /* Whether the scheduler could hand this frontier the thread now (engine.h). The pick is the scheduler's own, so the
    answer is "a member can convert a slice into work": flow_best would answer over members that have told the
    scheduler they cannot run, and a frontier whose every member is host-owed burns no CPU. */
@@ -17977,7 +18000,7 @@ int engine_runnable(void) {
        frontier may mix the three, so each member is asked for its own. A mark resting on answered entries
        satisfies none, because `pend_owed` is false for an answered entry. */
 #if APICLIENT_DEV
-    if (b == NULL && !engine_host_owes() && !g_referenced) {
+    if (b == NULL && !engine_host_owes() && !engine_held_open()) {
         const Flow *u = engine_frontier_unrested();
 
         DCHECKF(u == NULL,
@@ -18766,16 +18789,16 @@ static int engine_sched_slice(void) {
                  * The mark is a claim about the host, asserted where it is made: a marked flow leaves the pick
                  * until a host event clears it, so it must rest on something, and there are three things it can
                  * rest on. An entry the host can still answer (pending_host_outstanding; the joins select the
-                 * unanswered and not declined); a peer that can still ask this timeline something (g_referenced);
-                 * a refusal this engine has recorded and accounts for (pending_declined_outstanding), a flow that
-                 * can convert no slice into work and that the session's tail writes to the cold tier before it
-                 * closes. A register whose every entry has been answered satisfies none of them (`pend_owed` is
-                 * false for an answered entry): no host event can clear that mark, and the flow would leave the
+                 * unanswered and not declined); a peer or the person that can still hand it something
+                 * (engine_held_open); a refusal this engine has recorded (pending_declined_outstanding), a flow
+                 * that can convert no slice into work and that the session's tail writes to the cold tier. A
+                 * register whose every entry has been answered satisfies none of them (`pend_owed` is false for an
+                 * answered entry): no host event can clear that mark, and the flow would leave the
                  * run queue for good while `live`, `blocked` and `owed` still report it waiting. The
                  * frontier-wide stall check below cannot see one such flow while its siblings keep the loop busy,
                  * so this is asked per flow, when the mark is made. */
                 DCHECK(pending_host_outstanding(cur->pending) ||
-                       pending_declined_outstanding(cur->pending) || g_referenced,
+                       pending_declined_outstanding(cur->pending) || engine_held_open(),
                        "a flow was marked host-owed while every entry on its register is answered — no host event "
                        "can clear the mark; find why the delivery arm above did not take the answered entry (a "
                        "refused entry is a different, legal state)");
@@ -18817,12 +18840,12 @@ static int engine_sched_slice(void) {
        owed hands the host the thread once, as a yield with the session live, before the frontier is declared
        exhausted. Not a stall, which bills the host and which a host that pays nothing ends on. A host that adds
        nothing leaves the next step to exhaust it: one return per emptying, never a wait. */
-    if (!engine_host_owes() && !g_referenced && !g_drain_offered) {
+    if (!engine_host_owes() && !engine_held_open() && !g_drain_offered) {
         g_drain_offered = 1;
         g_sess_cur = cur;
         return ENGINE_STEP_YIELD;
     }
-    if (!engine_host_owes() && !g_referenced) engine_shed_cuts(ctx, 1);
+    if (!engine_host_owes() && !engine_held_open()) engine_shed_cuts(ctx, 1);
     /* The stall claim, checked of every member: the other half of the host-owed mark. The mark's own assert says a
        mark rests on something; nothing else says a mark was never laid on a flow that could still progress, a
        failure that stops exploration early and reports a frontier "waiting on the host" the host owes nothing.
@@ -18842,7 +18865,7 @@ static int engine_sched_slice(void) {
            entries are still outstanding to their flows. What this walk catches is a member holding nothing at all,
            a mark laid on a flow that could still progress, which the mark's own assert cannot see. */
         /* A stub carries no mark: it is out of the pick because it is cold, and the park below writes it. */
-        DCHECK(pending_outstanding(flow_at(i)->pending) || g_referenced || flow_held(flow_at(i)) ||
+        DCHECK(pending_outstanding(flow_at(i)->pending) || engine_held_open() || flow_held(flow_at(i)) ||
                    flow_cold(flow_at(i)),
                "the frontier reported a stall while a member waits on nothing — every entry on its register is "
                "answered and delivered, so its mark was laid while it still had work");
@@ -18855,10 +18878,11 @@ static int engine_sched_slice(void) {
     /* No seeding here: the @S search is seeded at the pick above, where a candidate becomes a member the moment its
        sink exists; seeding where the frontier drained would serve only documents that drain. */
     /* And the other reason a frontier is not exhausted, a question the host has not yet been asked: a document
-       another instance holds a reference into can be asked something at any moment, so its timelines are parked
-       (flow_step returns OWED for them) and the session stays live. Closing here would leave the next operation
-       no timeline to answer in, which engine_perform's assert names from the other end. */
-    if (g_referenced)
+       another instance holds a reference into can be asked something at any moment, and a presented one can be
+       acted in by the person, so its timelines are parked (flow_step returns OWED for them) and the session stays
+       live. Closing here would leave the next operation or act no timeline to answer in, which engine_perform's
+       assert names from the other end. */
+    if (engine_held_open())
         return ENGINE_STEP_STALLED;
     /* Every reaction routes to its enqueuing flow's queue through the enqueue hook, so a job on quickjs's global
        list was enqueued outside a flow and nothing will run it. */

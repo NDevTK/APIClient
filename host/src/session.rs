@@ -790,7 +790,7 @@ impl Session {
                 self.settle()?;
                 continue;
             }
-            if out.is_empty() && !self.owes() {
+            if out.is_empty() && !self.owes() && !self.presenting() {
                 return Ok(());
             }
             let (peer, ev) = match self
@@ -833,6 +833,15 @@ impl Session {
                 self.named(i, |s| s.after_step(i, step))?;
             }
         }
+    }
+
+    /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so
+    /// the session waits for that or for the stop.
+    fn presenting(&self) -> bool {
+        self.view
+            .as_ref()
+            .and_then(|v| v.root)
+            .is_some_and(|r| self.instances[self.index_of(r)].state != State::Done)
     }
 
     /// Whether a fetch that is out answers the seed, a load, or an instance that has not finished.
@@ -932,6 +941,10 @@ impl Session {
         replays: bool,
     ) -> Result<(), EngineFailure> {
         let mut process = self.spawn(!replays)?;
+        // The window presents the person's top-level traversable, whose world then lives while it is open.
+        if !replays && self.view.is_some() {
+            process.qjs_set_presented()?;
+        }
         let facts = top_level_facts(
             doc.url.as_bytes(),
             record.name.as_bytes(),
@@ -1049,12 +1062,12 @@ impl Session {
             && v.root == Some(at)
         {
             // The person's own instance runs one world and forks nothing, so its picture is never of a forced
-            // path. Named residual. Not covered: frames paced by the window's redraw requests at HTML §8.1.7.3's
-            // update the rendering, with damage, and a person's world that lives while its window is open; a
-            // picture is read after every step, and the world ends when no task source holds work, with no
-            // rendering opportunity after its last task. Next diff builds the window's frame request carried to
-            // the engine's rendering opportunity. How its absence would show: the window showing a document as
-            // it stood before its last script's writes.
+            // path; it lives while the window is open, so its last frame is read with its timeline standing.
+            // Named residual. Not covered: frames paced by the window's redraw requests at HTML §8.1.7.3's
+            // update the rendering, with damage; the engine's rendering opportunities fall on its own clock, and
+            // a picture is read after every step. Next diff builds the window's frame request carried to the
+            // engine as the rendering opportunity, on the person's clock. How its absence would show: a page's
+            // requestAnimationFrame loop running as fast as the engine steps rather than at the display's rate.
             let p = self.instances[i].process.qjs_paint()?;
             refuse_unless(
                 p.grade != Grade::Forced,

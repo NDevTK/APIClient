@@ -64,14 +64,28 @@ pub trait Shell {
     fn closed(&mut self);
 }
 
+/// What another thread hands the event loop.
+enum Wake {
+    /// The shell has something to take (`Shell::woken`).
+    Shell,
+    /// The zone ended: the window closes and the loop ends, as a browser closes its windows when it quits.
+    Close,
+}
+
 /// Wakes the event loop from any thread: the shell's `woken` runs on the loop's thread.
 #[derive(Clone)]
-pub struct Waker(EventLoopProxy<()>);
+pub struct Waker(EventLoopProxy<Wake>);
 
 impl Waker {
     /// False once the loop has ended, when nothing is woken.
     pub fn wake(&self) -> bool {
-        self.0.send_event(()).is_ok()
+        self.0.send_event(Wake::Shell).is_ok()
+    }
+
+    /// Closes the window and ends its loop, whose `run` then returns; the shell's `closed` is not called, since
+    /// the person did not close it. False once the loop has ended.
+    pub fn close(&self) -> bool {
+        self.0.send_event(Wake::Close).is_ok()
     }
 }
 
@@ -86,7 +100,7 @@ struct App<S: Shell> {
     open: Option<Open>,
 }
 
-impl<S: Shell> ApplicationHandler<()> for App<S> {
+impl<S: Shell> ApplicationHandler<Wake> for App<S> {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.open.is_some() {
             return;
@@ -105,11 +119,19 @@ impl<S: Shell> ApplicationHandler<()> for App<S> {
         self.open = Some(Open { window, surface });
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
-        if self.shell.woken()
-            && let Some(o) = &self.open
-        {
-            o.window.request_redraw();
+    fn user_event(&mut self, el: &ActiveEventLoop, wake: Wake) {
+        match wake {
+            Wake::Shell => {
+                if self.shell.woken()
+                    && let Some(o) = &self.open
+                {
+                    o.window.request_redraw();
+                }
+            }
+            Wake::Close => {
+                self.open = None;
+                el.exit();
+            }
         }
     }
 
@@ -210,7 +232,7 @@ fn named_key(n: winit::keyboard::NamedKey) -> Option<&'static str> {
 /// Opens the window `spec` names and runs its event loop on this thread until the person closes it. `make`
 /// is given the loop's `Waker` and answers the shell.
 pub fn run<S: Shell>(spec: Spec, make: impl FnOnce(Waker) -> S) {
-    let el = EventLoop::<()>::with_user_event()
+    let el = EventLoop::<Wake>::with_user_event()
         .build()
         .unwrap_or_else(|e| panic!("the platform refused the host an event loop: {e}"));
     let shell = make(Waker(el.create_proxy()));

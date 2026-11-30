@@ -645,6 +645,12 @@ impl EngineProcess {
         self.unit_call(Call::SetObservedWorld)
     }
 
+    /// A window presents this instance's world to the person, so it lives while the window is open; stated
+    /// after `qjs_set_observed_world` and before `qjs_begin`.
+    pub fn qjs_set_presented(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetPresented)
+    }
+
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.
     pub fn qjs_paint(&mut self) -> Result<Picture, EngineFailure> {
         match self.call(Call::Paint)? {

@@ -24,7 +24,7 @@
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 13
+#define ACEP_VERSION 14
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -42,7 +42,7 @@ enum {
     K_RECEIVE_COOKIES, K_REQUEST, K_PROVIDE, K_DECLINE, K_SURFACE, K_SPILL_WRITTEN, K_SPILL_BYTES,
     K_HOST_REPLY, K_HOST_DECLINE, K_HOST_ANSWER, K_REQUEST_PARK, K_PARK_NEXT, K_ROUTE, K_WORLD_GONE,
     K_PERFORM, K_HOST_ANSWER_REMOTE, K_HOST_ANSWERS_EXHAUSTED, K_JOIN, K_PAINT, K_REQUEST_PAINT_EVERY_WORLD,
-    K_SET_OBSERVED_WORLD,
+    K_SET_OBSERVED_WORLD, K_SET_PRESENTED,
     K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE, K_RECORD_TAKE,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
@@ -504,6 +504,7 @@ int engine_process_main(void)
         case K_PAINT: answer_picture(); break;
         case K_REQUEST_PAINT_EVERY_WORLD: qjs_request_paint_every_world(); answer_unit(); break;
         case K_SET_OBSERVED_WORLD: qjs_set_observed_world(); answer_unit(); break;
+        case K_SET_PRESENTED: qjs_set_presented(); answer_unit(); break;
         case K_ROUTE: {
             char *record = take_str(&c, "routed record"), *sender = take_str(&c, "sender origin");
             char due[24];

@@ -389,6 +389,13 @@ struct Flow *engine_frontier_unrested(void);
 void engine_set_referenced(int referenced);
 /* The flag above, for the ABI's readers. It is the one copy. */
 int  engine_referenced(void);
+/* Mark this instance's top-level traversable as presented in a window the person acts in, so its timeline may
+   not run out while the window is open: like a referenced document's, the last timeline reports itself host-owed
+   instead of finishing, and the person's next act or the host's stop resumes it. Stated by the host before
+   qjs_begin, for the person's own world only. */
+void engine_set_presented(void);
+/* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
+int  engine_held_open(void);
 struct SourceCutLog;
 /* An arm forked off held snapshot `standby` (solver/source_cut.h), standing on frozen path `path` (borrowed;
    decide_blob_on_path) at the snapshot's cursor, assembled while the standby is switched in and returned with no

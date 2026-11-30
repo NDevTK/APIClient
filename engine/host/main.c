@@ -1298,6 +1298,18 @@ QJS_EXPORT void qjs_set_observed_world(void)
     g_observed_world = 1;
 }
 
+/* A window presents the person's world to the person (solver/engine.h's engine_set_presented): its timeline lives
+   while the window is open, waiting on the host for the person's next act when its task sources drain, and the
+   window closing is the host's stop. Stated after qjs_set_observed_world and before qjs_begin, since it decides
+   whether the last timeline finishes. */
+QJS_EXPORT void qjs_set_presented(void)
+{
+    DCHECK(g_observed_world, "a window was said to present an instance that does not run the person's world — "
+                             "only the person's own world is shown to them");
+    DCHECK(!g_begun, "a window's presentation was stated after the frontier was seeded");
+    engine_set_presented();
+}
+
 /* Set-Cookie fields of responses the trusted zone fetched for documents of this agent's origin, as a JSON array
    of [URL, field] pairs, received into the agent's jar (cookie_jar_receive_http_pairs) on the host's time, so
    every timeline reads them. The zone hands an instance its root document's fields after qjs_init and before
@@ -1452,19 +1464,21 @@ QJS_EXPORT int qjs_step(void)
            "YIELD and STALLED, so a fourth value reaches it as whichever branch happens to be the fallback");
     /* A stall is a bill, so it names what is owed: the two registers this ABI's host can read. There are two stall
        causes. engine_sched_step stalls for engine_host_owes (both registers' union; its dev walk asserts every
-       outstanding entry is tellable through one) and for a referenced document, whose last timeline waits for a
-       question arriving through qjs_perform or qjs_route and owes no register entry. The third disjunct is the
-       engine's reference flag, raised by qjs_set_referenced or by the engine when this document created a
-       navigable another agent hosts. The fourth is a streamed body still open: the zone that streamed its head
-       owes every later record (solver/reply_body.h), so a flow parked on its next piece is owed without a line.
-       An unreferenced instance stalling with all of them empty is the failure named. */
-    DCHECK(r != ENGINE_STEP_STALLED || engine_referenced() || reply_body_open_count() > 0 ||
+       outstanding entry is tellable through one) and for a document held open, whose last timeline waits for a
+       question arriving through qjs_perform or qjs_route, or for the person's act in a presented window, and owes
+       no register entry. The third disjunct is that (engine_held_open: the reference flag, raised by
+       qjs_set_referenced or by the engine when this document created a navigable another agent hosts, or the
+       presentation, raised by qjs_set_presented). The fourth is a streamed body still open: the zone that
+       streamed its head owes every later record (solver/reply_body.h), so a flow parked on its next piece is
+       owed without a line. An instance held open by neither, stalling with all of them empty, is the failure
+       named. */
+    DCHECK(r != ENGINE_STEP_STALLED || engine_held_open() || reply_body_open_count() > 0 ||
            *engine_pending_fetches() != '\0' || *engine_host_requests() != '\0',
            "the scheduler asked this host to PAY and named nothing owed — a stall reaches the host as a bill "
            "over qjs_pending and qjs_host_requests, and with both empty there is no record to answer, so every "
-           "flow parked here waits for the rest of the session on a payment nothing identifies. This instance "
-           "declared no peer reference, so it is not the referenced case either: nothing is waiting to be "
-           "asked a question here, and nothing is owed a reply");
+           "flow parked here waits for the rest of the session on a payment nothing identifies. No peer "
+           "references this instance and no window presents it, so nothing is waiting to be asked a question "
+           "or acted in here, and nothing is owed a reply");
     g_done = (r == ENGINE_STEP_DONE);
     return r;
 }

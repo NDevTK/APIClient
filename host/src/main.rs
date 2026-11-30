@@ -287,8 +287,9 @@ fn engine_failed(f: &EngineFailure) -> ! {
 
 /// `--window`: the session shown in the host's window. The window's event loop keeps this thread, as macOS
 /// requires of its first thread; the session runs on the zone's thread, handing each frame of the person's
-/// world to the UI (ui.rs). The host ends when the person has closed the window and the session has
-/// printed its result.
+/// world to the UI (ui.rs). The person's world lives while the window is open, so the session ends at the
+/// person's stop: closing the window, or the OS's stop request, after which the zone closes the window. The
+/// host ends when both have ended.
 fn window_main() -> ! {
     let (to_ui, pages) = std::sync::mpsc::channel();
     let mut zone = None;
@@ -299,6 +300,7 @@ fn window_main() -> ! {
             height: ui::PAGE_HEIGHT,
         },
         |waker| {
+            let closer = waker.clone();
             let show = move |p: apiclient_engine::protocol::Picture| {
                 let f = apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
                     .expect("a picture the protocol admitted is a frame");
@@ -309,7 +311,13 @@ fn window_main() -> ! {
             zone = Some(
                 std::thread::Builder::new()
                     .name("zone".to_owned())
-                    .spawn(move || host_main(Some(Box::new(show))))
+                    .spawn(move || {
+                        let ended = host_main(Some(Box::new(show)));
+                        // The session has ended, whether the person closed the window or the OS asked the
+                        // host to stop; a window still open closes with it.
+                        closer.close();
+                        ended
+                    })
                     .expect("the OS refused the zone's thread"),
             );
             ui::Ui::new(pages)
