@@ -12546,6 +12546,12 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
                                               : a->frame != NULL && JS_FlowAtCheckpoint(a->frame));
 
     DCHECK(f->cur_agent != 0 && a->realm != NULL, "the agent step ran for the window agent or an agent with no realm");
+    /* An unanswered synchronous request holds every agent of the flow, as the window ladder's NEXT_HOST_BLOCKED
+       does: a step taken while it waits retires nothing. */
+    if (flow_blocked(f)) {
+        g_step_unit = STEP_UNIT_HOST_BLOCKED;
+        return FLOW_STEP_OWED;
+    }
     if (JS_HasRunnableParkedFlow(rt) && !at_ckpt) {
         g_step_unit = STEP_UNIT_AGENT_RESUME_PARKED;
         JS_ResumeParkedFlow(rt, &cv);
@@ -12690,6 +12696,7 @@ typedef enum {
     NEXT_LEAVE_STANDBY,
     NEXT_FORK_DECLINED,
     NEXT_FORK_REPLY_SUCCESS,
+    NEXT_HOST_BLOCKED,          /* a synchronous request this flow asked is unanswered */
     NEXT_AWAIT_PARSER_SCRIPT,   /* a document.write's parse waits, inside its program, on a parsing-blocking reply */
     NEXT_RESUME_PARKED,
     NEXT_RESUME_PROGRAM,
@@ -12710,7 +12717,6 @@ typedef enum {
     NEXT_PARSE_SPIN,
     NEXT_START_PROGRAM,
     NEXT_RUN_TASK,
-    NEXT_HOST_BLOCKED,
     NEXT_IDLE                   /* the rungs below run-a-task */
 } NextArm;
 
@@ -12771,7 +12777,8 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     /* NO FORK RUNG WHILE THE SELECTED AGENT STANDS INSIDE AN ATOMIC OPERATION: the flow resumes it, and each such
        operation ends within its own work (flow_agent_atomic says where), after which the rung is due again. */
     if (flow_agent_atomic(ctx, f)) {
-        if (JS_HasRunnableParkedFlow(JS_GetRuntime(ctx))) nu.arm = NEXT_RESUME_PARKED;
+        if (flow_blocked(f)) nu.arm = NEXT_HOST_BLOCKED;
+        else if (JS_HasRunnableParkedFlow(JS_GetRuntime(ctx))) nu.arm = NEXT_RESUME_PARKED;
         else nu.arm = NEXT_RESUME_PROGRAM;
     }
     else if (source_cut_due(f)) nu.arm = NEXT_LEAVE_SOURCE_CUT;
@@ -12779,6 +12786,12 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     else if ((nu.index = flow_answer_standby_at(f)) >= 0) nu.arm = NEXT_LEAVE_STANDBY;
     else if ((nu.index = flow_decline_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_DECLINED;
     else if ((nu.index = flow_reply_success_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_REPLY_SUCCESS;
+    /* A flow holding an unanswered synchronous request is suspended at the read that asked it, and nothing else of
+       its own runs until the answer lands. The fork rungs above copy that suspension and run while it waits; every
+       rung below resumes or begins work, and resuming the asker before its answer re-enters the wait and retires a
+       machine step. Whether a step is taken while the flow waits depends on when the host answered, so such a step
+       must retire nothing: a recording and its replay then resume the asker at the same coordinate. */
+    else if (flow_blocked(f)) nu.arm = NEXT_HOST_BLOCKED;
     /* A load's parse waiting on its pending parsing-blocking script spins the event loop (HTML §13.2.7's execute
        the pending parsing-blocking scripts): it stays parked (JS_STEP_SPIN), the pump passes over it, and the
        rungs below run this flow's other tasks until NEXT_SPIN_END continues it. A document.write's parse suspended
@@ -12855,7 +12868,7 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     }
     if (deliv_seq != 0 && !flow_task_precedes(f, deliv_seq) && !flow_reply_held(f)) {
         nu.arm = engine_timer_turn_due(f, timer_seq, deliv_seq) ? NEXT_TIMER_ARRIVED
-               : !flow_blocked(f) && g_deadline_pending_hook && g_deadline_pending_hook(ctx) ? NEXT_DEADLINE_RACE
+               : g_deadline_pending_hook && g_deadline_pending_hook(ctx) ? NEXT_DEADLINE_RACE
                : NEXT_DELIVER_REPLY;
         nu.reply_next = nu.arm == NEXT_TIMER_ARRIVED;
         return nu;
@@ -12886,7 +12899,6 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
         }
         return nu;
     }
-    if (flow_blocked(f)) { nu.arm = NEXT_HOST_BLOCKED; return nu; }
     nu.due = HOOK_UNDECIDED;
     return nu;
 }
@@ -12976,6 +12988,9 @@ void engine_pick_fresh(long out[5][2]) {
 static int flow_resume_parked(JSContext *ctx, Flow *f) {
     JSValue pcv = JS_UNDEFINED;
 
+    DCHECK(!flow_blocked(f), "a parked continuation was resumed while its flow waits on a synchronous answer — the "
+                             "ladder answers NEXT_HOST_BLOCKED first, since the resume re-enters the wait and "
+                             "retires a step whose taking depends on when the host answered");
     if (JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv)) {
         engine_take_suspension(ctx, f);
         if (JS_IsException(pcv)) {
@@ -13064,8 +13079,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
         if (pass == 0 && nu.arm != NEXT_RESUME_PARKED && nu.arm != NEXT_RESUME_PROGRAM && nu.arm != NEXT_RETIRE &&
             nu.arm != NEXT_COMPOSE_DELIVERY &&
             nu.arm != NEXT_LEAVE_SOURCE_CUT && nu.arm != NEXT_FORK_PEER_ANSWER && nu.arm != NEXT_LEAVE_STANDBY &&
-            nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS && nu.arm != NEXT_AWAIT_PARSER_SCRIPT &&
-            nu.arm != NEXT_MODULE_LOAD)
+            nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS && nu.arm != NEXT_HOST_BLOCKED &&
+            nu.arm != NEXT_AWAIT_PARSER_SCRIPT && nu.arm != NEXT_MODULE_LOAD)
             f->unit_seq = flow_work_seq_next();
         /* One arm per distinct answer, before anything else this flow could do: everything else consumes what the
            arm is made of. The arm clones the frame this flow is suspended in, and the first resume below takes the
@@ -13107,6 +13122,13 @@ static int flow_step(JSContext *ctx, Flow *f) {
         /* …and the success arm of a reply whose status is not ok, before that reply is delivered. */
         if (!turn_task_done) g_step_unit = STEP_UNIT_FORK_REPLY_SUCCESS;
         if (nu.arm == NEXT_FORK_REPLY_SUCCESS) { flow_reply_success_fork(ctx, f, nu.index); return 0; }
+        /* The flow waits at the synchronous read that asked: no rung below runs, so a `load` listener, a timer
+           callback or a reply's task cannot interleave with the suspended program point, and the asker is not
+           re-entered before its answer. OWED, because only the host can change it (engine_host_answer). */
+        if (nu.arm == NEXT_HOST_BLOCKED) {
+            if (!turn_task_done) g_step_unit = STEP_UNIT_HOST_BLOCKED;
+            return FLOW_STEP_OWED;
+        }
         /* A document.write's parse awaiting its script inside the program: its clock moves to the reply's due point,
            and past it the flow waits on the host, which lands the reply at a later step's entry. */
         if (nu.arm == NEXT_AWAIT_PARSER_SCRIPT) {
@@ -13134,12 +13156,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
                "`turn_task_done` is written only by the reply-delivery arm and §13.2.7 step 4's arm, each on the "
                "line after it names the step, so any other name here is an assignment that ran on a pass created "
                "by this function's own `continue` and the step is about to be reported as an arm it never took");
-        /* Resuming a parked continuation is progress only if the flow can still get somewhere: a flow blocked on
-           the host resumes into the same wait. Its completion is taken here, the one place it can be: a parked
-           continuation is the late half of a job (a step machine offers a park at every re-entry, so most jobs
-           park), and an uncaught throw from it must be recorded as this page's error (§8.1.4.6 Runtime script
-           errors' "report an exception", the hook scripts and jobs use) and taken out of the per-runtime
-           `rt->current_exception` before another flow's evaluation finds it. */
+        /* A blocked flow took the rung above, so the continuation resumed here has its answer, if it asked one.
+           Its completion is taken here, the one place it can be: a parked continuation is the late half of a job
+           (a step machine offers a park at every re-entry, so most jobs park), and an uncaught throw from it must
+           be recorded as this page's error (§8.1.4.6 Runtime script errors' "report an exception", the hook scripts
+           and jobs use) and taken out of the per-runtime `rt->current_exception` before another flow's evaluation
+           finds it. */
         DCHECK(!f->in_compile || !flow_task_parked(ctx),
                "a flow stands inside its row's compile and holds a parked continuation — no job runs inside a "
                "compile (flow_run_one_job), so the continuation parked before the compile began, when the compile "
@@ -13560,8 +13582,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                                          ? (f->spin_row != f->dyn_id[f->script_i] &&
                                             flow_row_parse_rank(f, f->script_i) == 1 ? NEXT_PARSE_SPIN
                                                                                      : NEXT_START_PROGRAM)
-                                     : jobs_here > 0 ? NEXT_RUN_TASK
-                                     : flow_blocked(f) ? NEXT_HOST_BLOCKED : NEXT_IDLE);
+                                     : jobs_here > 0 ? NEXT_RUN_TASK : NEXT_IDLE);
             if (nu.arm == NEXT_PARSE_SPIN || nu.arm == NEXT_START_PROGRAM) {
                 /* No work here: this arm's work is the compile below, and its body only declines every arm beneath
                    so control reaches that one compile. The one statement is a report (`g_task_held_seq`): the arrival
@@ -13653,15 +13674,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
              * finished (no handler will be attached to a rejection), which an outstanding reply can still
              * falsify, so it gates only them. The seed's claim, that nothing called a function, is gated by
              * engine_outstanding_runs_page_code instead, which asks whether outstanding work can run page code. */
-            /* A flow suspended mid-expression runs nothing else of its own, asked once here for every arm below.
-               flow_blocked is an unanswered synchronous cross-instance read: the flow is parked at that operand, and
-               running a `load` listener, rendering opportunity or timer callback now would interleave two program
-               points of one flow. Stated positively so an arm added below inherits it. OWED, because only the host
-               can change it (engine_host_answer). */
-            else if (nu.arm == NEXT_HOST_BLOCKED) {
-                g_step_unit = STEP_UNIT_HOST_BLOCKED;   /* suspended mid-expression on a synchronous request */
-                return FLOW_STEP_OWED;
-            }
             /* A document finished loading, in this flow's world: DOMContentLoaded across the agent's documents in
              * tree order, then `load` innermost-first, one per turn. Before the clock-driven sources, because a
              * finished parse is already due and everything due runs before the clock may move (a parse-time
