@@ -236,14 +236,14 @@ typedef struct {
  * READER. The member to land FIRST is the one no residual in this engine names, because it has a consumer
  * already: a door that can carry a body whose arrival outlives one round. It is a live defect reached with no
  * EventSource in the picture — an ordinary `fetch()` or `send()` to an endpoint that holds its body open
- * freezes that document's frontier — and `engine/host/wpt_runner.c` drives this same ABI with the shape it
- * needs, a `g_inflight` table that issues without blocking its step loop and will not re-issue a
+ * freezes that document's frontier — and the shape it
+ * needs is an in-flight table that issues without blocking its step loop and will not re-issue a
  * `(method, url)` still in flight. That second half is why the engine owes no third state on its own join.
  * AND THAT ROUND NO LONGER AWAITS THE BODY, WHICH RETIRES THE HALF OF THIS RECORD THAT IS ABOUT THE TRUSTED
  * ZONE'S DOOR AND NOT THE HALF ABOUT THIS ENGINE — the retired reasoning is kept above verbatim because it is
  * what a lane re-derives from the scheduler's own promises, and every clause of it was true when written.
  * The trusted zone ISSUES every park through an in-flight table (host/src/fetch.rs's zone fetches) and
- * DELIVERS it on a later round, which is `wpt_runner.c`'s `g_inflight` shape: the three doors inside a service round — the pending seam, `xhr.send` and `document.fetch` — return at
+ * DELIVERS it on a later round: the three doors inside a service round — the pending seam, `xhr.send` and `document.fetch` — return at
  * once, so an instance stays rankable while a server holds a reply open and its other flows keep being stepped.
  * WHAT IS STILL AWAITED IS ONE LEVEL UP AND IS NAMED AT ITS OWN SITE RATHER THAN HERE: `hostSchedule`'s own
  * `ops.admit()` awaits a SEED's `navigationLoad`, so a seeded address that holds its body open freezes the

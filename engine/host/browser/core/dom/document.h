@@ -167,7 +167,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
    `<link rel=stylesheet href=relative>` resolves the link against that base. */
 void document_parsed(JSContext *ctx, lxb_html_document_t *dom);
 /* The same for a tree whose parse ran no insertion steps — a host parsed it before the realm existed
-   (wpt_runner.c's document with no response) or privately (a child's initial about:blank) — so HTML §4.2.5.3's
+   or privately (a child's initial about:blank) — so HTML §4.2.5.3's
    and HTML §4.2.5.1's `<meta>` steps and §4.8.5's iframe post-connection steps
    run here too, in their place among the others. */
 void document_parsed_unstepped(JSContext *ctx, lxb_html_document_t *dom);

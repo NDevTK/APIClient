@@ -2283,8 +2283,7 @@ SandboxFlags window_proxy_creation_sandbox_flags(JSValueConst proxy)
     /* A remote proxy has no set to give, and answering the empty set would be worse than crashing: an empty set
        means "not sandboxed", so a cross-origin `<iframe sandbox>` would report itself unsandboxed.
        The peer has the set: navigable.c writes §7.1.5's serialized set on the `navigable.create` notice and both
-       hosts take it off (wpt_runner.c hands it to the re-executed child, qjs_abi.h declares it on both rooting
-       entries). What is missing is this instance's own record of it, which splits by where the proxy came from.
+       hosts take it off (qjs_abi.h declares it on both rooting entries). What is missing is this instance's own record of it, which splits by where the proxy came from.
        A remote proxy this instance created is minted on navigable.c's create arm, which ran §7.1.5 just before
        (its inputs, the `<iframe sandbox>` element and this document's active set, do not cross), and the value
        is dropped because window_proxy_new_remote takes no such argument. A remote proxy decoded from a peer's

@@ -672,7 +672,7 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
                                   engine_flow_timeline_continues, engine_flow_timeline_chain);
     concolic_install_hooks();
     /* A solving instance makes attacker-controlled values symbolic sources; the person's own world reads the
-       spec's values, as the conformance host does (wpt_runner.c), so it runs one concrete path. */
+       spec's values, as a browser does, so it runs one concrete path. */
     if (g_observed_world) concolic_declare_browser_only();
     else concolic_install_source_overlay();
 
@@ -1210,7 +1210,7 @@ QJS_EXPORT unsigned qjs_bundle_id(void)
  * so the trusted zone states it; without it a cross-origin child's frontier drains and its creator's first
  * `otherW.length` arrives at a document with no timeline (engine_perform's count assert and engine_route's
  * drained-instance assert name that from the far side). It is stated before the frontier is seeded, since it
- * decides whether the last timeline finishes; wpt_runner.c's child host places it the same way. It is not a
+ * decides whether the last timeline finishes. It is not a
  * session fact: a parked instance resumes into the same provisioning (the routing name is stable across a park,
  * solver/world.h), so it survives qjs_teardown. */
 QJS_EXPORT void qjs_set_referenced(int referenced)

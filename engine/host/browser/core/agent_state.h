@@ -285,8 +285,7 @@ void agent_state_zeroed_at(const char *component, const void *slot, size_t size,
  * somebody who has already decided to build it, so a wrong one is not caught — it is executed. It framed the
  * check as an EQUALITY between this registry and `the allocator that handed them out`, and an absolute
  * identity of that shape is between a BROWSER registry and a PROCESS counter. This process has non-browser
- * mints: solver/concolic.c's `concolic_init` mints one, and wpt_runner.c's `wpt_agent_init` reaches
- * it BEFORE platform_agent_init in the same straight-line function. That mint cannot be closed by declaring — a declaration naming no row on
+ * mints: solver/concolic.c's `concolic_init` mints one. That mint cannot be closed by declaring — a declaration naming no row on
  * core/platform.c's list aborts in that file's own registry walk — so the absolute form would have demanded
  * a repair another check forbids, and stood permanently red for a reason no browser diff could ever drain,
  * which is furniture rather than a forcing function. What was built instead is the identity over the WINDOW

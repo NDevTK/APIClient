@@ -3223,7 +3223,7 @@ wait:
            that is not in this list: a door that can carry a body whose arrival outlives one round. It is a
            live defect on its own, reached with no EventSource anywhere — an ordinary `fetch()` or a `send()`
            to an endpoint that holds its body open freezes that document's frontier — and the shape it needs
-           is `engine/host/wpt_runner.c`, already driving this same ABI: a `g_inflight` table that
+           is an in-flight table that
            ISSUES without blocking the step loop and refuses to re-issue a `(method, url)` still in flight.
            THAT SECOND HALF IS WHY THE ENGINE OWES NO THIRD STATE ON ITS JOIN. `engine_pending_fetches` skips
            an entry only once it carries a value or a refusal, so a request whose bytes are still arriving is
@@ -3235,7 +3235,7 @@ wait:
            TRUSTED ZONE'S DOOR AND NOT THE HALF ABOUT THIS ENGINE — the retired reasoning is kept above
            verbatim because it is what a lane re-derives, and every clause of it was true when written.
            The trusted zone ISSUES every park through an in-flight table (host/src/fetch.rs's zone fetches) and
-           DELIVERS it on a later round, which is `wpt_runner.c`'s `g_inflight` shape: the three doors inside a service round — the pending seam, `xhr.send` and
+           DELIVERS it on a later round: the three doors inside a service round — the pending seam, `xhr.send` and
            `document.fetch` — return at once, so an instance stays rankable while a server holds a reply open.
            WHAT IS STILL AWAITED IS ONE LEVEL UP AND IS NAMED AT ITS OWN SITE: `hostSchedule`'s `ops.admit()`
            awaits a SEED's `navigationLoad`, so a seeded address that holds its body open freezes the LEVEL-1

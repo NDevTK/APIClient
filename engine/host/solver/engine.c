@@ -1415,7 +1415,7 @@ static JSTaskHandle g_root_parse_handle;
    `body` is always set (engine_sched_begin asserts it); `url` is NULL for a `<script>` without an address. Both
    set is an external script whose response the host already handed over; dropping its
    address would compile it under the document's name, which for a module is the module map key. The rows are a
-   host's synthesized program list, which no `script` element produced (wpt_runner.c's script arm): a document's
+   host's synthesized program list, which no `script` element produced: a document's
    own scripts run as its parse task reaches them. The strings are owned: built in engine_sched_begin, freed in
    engine_session_close. */
 typedef struct RootScript {
@@ -17815,7 +17815,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     flow_set_seed_hook(engine_seed_root_flow);
     g_parked = 0;
     /* What a sale left behind belongs to the instance, so it is asserted rather than zeroed. Every host opens one
-       session per instance (main.c, wpt_runner.c's two entries, test_forced.c's engine_run), so a second session
+       session per instance (main.c, test_forced.c's engine_run), so a second session
        on one instance crashes here rather than dropping the count it must carry. */
     DCHECK(g_paged_reqs == 0 && g_flows_sold == 0,
            "a session began on an instance whose sold-flow debt is not zero — the debt crosses sessions with the "

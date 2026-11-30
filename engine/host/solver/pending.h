@@ -597,7 +597,7 @@ JSValueConst pending_owed_register(int i);
    step, so a stall-only host could not meet it — and a per-slice host CAN, which is why the predicate had to
    ask the kind BEFORE the seam could move, not why the seam had to stay put. Both halves landed; solver/
    engine.h's `engine_set_provider` and solver/engine.c's payment say so from the other side, and
-   host/test_forced.c and host/wpt_runner.c pay on that schedule too.
+   host/test_forced.c pays on that schedule too.
    WHAT WOULD SHOW THIS GOING BACKWARDS, since a retired argument is worth no more than the observation that
    retires it: an answered HOSTREQ reaching flow_deliver_one_reply. Its answer is TAKEN at the call site that
    asked, so a delivery that swap-removes it leaves the asking flow parked for ever — the state the paragraph

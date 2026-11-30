@@ -1347,8 +1347,7 @@ static JSValue fetch_reply_with_list(JSContext *ctx, int status, const char *sta
        `fetch_reply_status_text`'s own argument about this record ("continuing means answering
        `response.statusText` with a phrase no producer wrote") arriving at the field where the fabrication is
        CORB-adjacent. IT FIRES FOR NOBODY TODAY: every producer passes a literal, a CHECKed essence, or its own
-       deliberate "" — wpt_runner.c's `wpt_computed_type` mallocs an empty string rather than answering NULL —
-       so this makes an already impossible state unspellable rather than reporting a live one.
+       deliberate "", so this makes an already impossible state unspellable rather than reporting a live one.
        NAMED RESIDUAL — ONE VALUE STILL CARRIES TWO FACTS, AND THE SECOND HAS NO PRODUCER.
          NOT COVERED: the sniff is an algorithm over a WHOLE resource, so a head built before its body is complete has
          no computed type at all, and that is a different fact from the sniff having run and answered an undefined

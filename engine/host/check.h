@@ -82,8 +82,8 @@
  * decomposes into a location from one assert and a reason from another is a plausible datum assembled out of
  * two true ones. This was `flockfile` (POSIX.1-2001, the mechanism stdio defines for exactly this), reasoned
  * about THREADS — run-test262 drives the corpus on several of them — and it is correct for threads and
- * STRUCTURALLY UNABLE to help here, because the other writer is not a thread. wpt_runner.c forks a CHILD
- * PROCESS for a peer instance, parent and child share this file descriptor, and `flockfile` locks a FILE in
+ * STRUCTURALLY UNABLE to help here, because the other writer can be another process: a forked child
+ * shares this file descriptor with its parent, and `flockfile` locks a FILE in
  * one address space: it has no visibility of the other process at all. It was not that the lock missed this
  * emitter or that some path bypassed it — the lock covered it and could not work.
  * So the record is COMPOSED into a stack buffer and emitted with ONE `write(2)`. That is atomic against every
