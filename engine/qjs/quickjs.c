@@ -94057,6 +94057,13 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
          * stage needs no re-entry shape of its own to reason about. */
         if (js_value_is_concolic(resolution)) {
             JSValue ex;
+            /* Step 2.e over what the value can be: an unknown whose type set on this flow holds no Object (a body's
+               text() narrowed by a `typeof` arm) fulfils without a `then` read, example or not. */
+            DCHECK(g_concolic.lang_types(resolution) != 0,
+                   "a promise was resolved with an unknown whose type set on the running flow is empty — a flow "
+                   "whose arms excluded every type is one the solver prunes before the value is read");
+            if (!(g_concolic.lang_types(resolution) & (JS_LANG_TYPE_OBJECT | JS_LANG_TYPE_FUNCTION)))
+                return js_promise_resolvefn_settle(ctx, s, resolution, false);
             ex = g_concolic.example(ctx, resolution);
             if (JS_IsUndefined(ex)) {
                 /* A JSON value's `then` is a JSON value or its type's chain's, so the host can often state 2.i's
