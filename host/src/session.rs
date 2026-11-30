@@ -1045,9 +1045,11 @@ impl Session {
         {
             // The person's own instance runs one world and forks nothing, so its picture is never of a forced
             // path. Named residual. Not covered: frames paced by the window's redraw requests at HTML §8.1.7.3's
-            // update the rendering, with damage; a picture is read after every step. Next diff builds the
-            // window's frame request carried to the engine's rendering opportunity. How its absence would show:
-            // a whole-window repaint per step while nothing on the page changed.
+            // update the rendering, with damage, and a person's world that lives while its window is open; a
+            // picture is read after every step, and the world ends when no task source holds work, with no
+            // rendering opportunity after its last task. Next diff builds the window's frame request carried to
+            // the engine's rendering opportunity. How its absence would show: the window showing a document as
+            // it stood before its last script's writes.
             let p = self.instances[i].process.qjs_paint()?;
             refuse_unless(
                 p.grade != Grade::Forced,

@@ -785,6 +785,12 @@ impl ZoneFetch {
                 self.behind_observed.push(Parked { fetch: id, leg, x });
                 return;
             }
+            // Named residual. Not covered: the trunk's other nondeterministic inputs answered from the person's
+            // instance's record (its environment record, the person's acts, peer messages), so a trunk that read
+            // its own clock asks an act the person's instance never performs. Next diff builds the environment
+            // record handed from the person's instance to the solving one, and a DCHECK at the first input
+            // where the trunk's record and the person's differ. How its absence would show: `replay-unobserved`
+            // declines in a solving instance's census for a page whose request carries its own clock.
             if x.replay {
                 self.awaiting_observed.push(Parked { fetch: id, leg, x });
                 return;
