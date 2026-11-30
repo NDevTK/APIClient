@@ -15,6 +15,7 @@
 //! seated from one statement of the document and its facts. Fields are tab-separated; bytes cross base64'd.
 
 mod fetch;
+mod level1;
 mod notice;
 mod operations;
 mod pay;

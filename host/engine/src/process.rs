@@ -599,6 +599,11 @@ impl EngineProcess {
         }
     }
 
+    /// qjs_level1_account: the instance's Level 1 account record (main.c's spelling).
+    pub fn qjs_level1_account(&mut self) -> Result<Vec<u8>, EngineFailure> {
+        self.bytes_call(Call::Level1Account)
+    }
+
     /// qjs_record_take: every page of the surface rows that changed since the last take.
     pub fn qjs_records_taken(&mut self) -> Result<Vec<Vec<u8>>, EngineFailure> {
         let mut pages = Vec::new();

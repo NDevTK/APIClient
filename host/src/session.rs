@@ -25,9 +25,8 @@
 //! step boundary, whatever the wall clock reads; the surface rows that changed (qjs_record_take) are folded into
 //! the store's rows beside it.
 //!
-//! Named residual. Not covered: the Level 1 order, since instances are stepped in turn and qjs_level1_account
-//! has no caller. Next diff: the site and document tree's UCB1 index over pulls of one work quantum. Its absence
-//! shows as a site whose documents keep arriving spending the share of every other site.
+//! Solving instances are stepped in Level 1's order (level1.rs), one step at a time, each one's account read
+//! after its step; the person's world is stepped apart from that order.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -55,6 +54,7 @@ use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Outcome, PassiveOutcome, ZoneFetch, header_block,
     origin_of_url, site_of_url,
 };
+use crate::level1::{self, Level1};
 use crate::notice::{
     self, Create, Effect, Open, Provision, declined, marks_ok, navigable_identity, sandbox_word,
 };
@@ -379,6 +379,8 @@ struct Instance {
     inbox: Vec<Delivery>,
     /// Its account with the record store, in the partition of its stamp.
     reporter: Reporter,
+    /// Its origin's site (HTML §7.1.1.1 Sites), the Level 1 tree's node above it.
+    site: String,
 }
 
 /// Where the person's world is shown: the window's sink for its pictures, and the instance holding the
@@ -402,6 +404,8 @@ pub struct Session {
     store: RecordStore,
     /// How many of the zone's passive records (ZoneFetch::passive_since) the store holds.
     passive_seen: usize,
+    /// The order solving instances are stepped in, one step at a time.
+    level1: Level1,
     held: Held,
     instances: Vec<Instance>,
     /// The documents the zone refused to make, by name, with the refusal: a post naming one is declined with it.
@@ -634,6 +638,7 @@ impl Session {
             reg: Registry::new(),
             store,
             passive_seen: 0,
+            level1: Level1::default(),
             held: Held::default(),
             instances: Vec::new(),
             unmade: BTreeMap::new(),
@@ -739,6 +744,10 @@ impl Session {
             stamp,
             "an instance reports in its own stamp's partition"
         );
+        let site = level1::site(&seated.record.origin);
+        if !observed {
+            self.level1.seat(&site, id);
+        }
         self.instances.push(Instance {
             id,
             process,
@@ -751,6 +760,7 @@ impl Session {
             parking: false,
             last_partial: Instant::now(),
             inbox: Vec::new(),
+            site,
         });
         self.reg.seat(id, seated);
         Ok(())
@@ -769,14 +779,48 @@ impl Session {
                 // The person's stop: a resting instance is stepped so it writes its frontier down.
                 self.wake_stalled();
             }
-            for i in 0..self.instances.len() {
-                if self.instances[i].state == State::Running && !out.values().any(|&k| k == i) {
-                    self.named(i, |s| s.send_step(i))?;
-                    let peer = self.instances[i].process.peer_id().ok_or_else(|| {
-                        EngineFailure(format!("instance {} ended", self.instances[i].id.0))
-                    })?;
-                    out.insert(peer, i);
-                }
+            // The person's world is served apart and never ranked: each of its instances is stepped as soon as its
+            // last turn finished. One solving step is out at a time, picked in Level 1's order, so each pick reads
+            // every earlier pick's account and the identities a step learns are every earlier step's: the order and
+            // what a step is paid are a function of work, never of the host's core count or of which step finished
+            // first.
+            // Named residual. Not covered: solving steps run in parallel. Next diff builds steps sent ahead in pick
+            // order, each absorbed and its successor handed what it filed in pick order, with a step re-run from its
+            // snapshot where a predecessor filed an identity it was paid for. Its absence shows as one solving
+            // instance's process busy at a time on a many-core host.
+            loop {
+                let ready = |x: &Instance, i: usize| {
+                    x.state == State::Running && !out.values().any(|&k| k == i)
+                };
+                let solving_out = out
+                    .values()
+                    .filter(|&&k| !self.instances[k].observed)
+                    .count();
+                let next = match self
+                    .instances
+                    .iter()
+                    .enumerate()
+                    .find(|(i, x)| x.observed && ready(x, *i))
+                {
+                    Some((i, _)) => Some(i),
+                    None if solving_out == 0 => {
+                        let candidates: Vec<(String, InstanceId)> = self
+                            .instances
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, x)| !x.observed && ready(x, *i))
+                            .map(|(_, x)| (x.site.clone(), x.id))
+                            .collect();
+                        self.level1.pick(&candidates).map(|id| self.index_of(id))
+                    }
+                    None => None,
+                };
+                let Some(i) = next else { break };
+                self.named(i, |s| s.send_step(i))?;
+                let peer = self.instances[i].process.peer_id().ok_or_else(|| {
+                    EngineFailure(format!("instance {} ended", self.instances[i].id.0))
+                })?;
+                out.insert(peer, i);
             }
             // A re-execution waits for the act the person's instance performs; once no instance of the person's
             // world runs, every act still awaited is one it never performed.
@@ -1081,6 +1125,11 @@ impl Session {
         let me = &mut self.instances[i];
         if !me.observed {
             absorb(&mut self.store, me)?;
+            let account = level1::Account::parse(&me.process.qjs_level1_account()?)
+                .map_err(|why| EngineFailure(format!("qjs_level1_account: {why}")))?;
+            self.level1
+                .account(&me.site, me.id, account)
+                .map_err(EngineFailure)?;
         }
         // A real page's frontier rarely drains, so the surface is printed as it grows, every 750 ms: an output
         // cadence, which orders nothing the scheduler runs.
@@ -2208,6 +2257,10 @@ impl Session {
         self.reg
             .add_instance(id, d.group, d.cluster, origin.clone());
         self.reg.seat(id, d.seated);
+        let site = level1::site(&origin);
+        if !observed {
+            self.level1.seat(&site, id);
+        }
         let path_origin = self.instances[self.index_of(d.by)]
             .path_origin
             .checked_add(d.clock)
@@ -2232,6 +2285,7 @@ impl Session {
             parking: false,
             last_partial: Instant::now(),
             inbox: Vec::new(),
+            site,
         });
         Ok(())
     }
