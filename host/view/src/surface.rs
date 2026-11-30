@@ -3,9 +3,9 @@
 //! only grouping. A row is keyed by what it is, and the feed numbers every change, so a panel re-composes only the
 //! rows that changed since its last revision.
 //!
-//! Named residual. Not covered: the Findings, Entry points and Passive rows, keyed by emission identity or by the
-//! zone's record of a send. Next diff builds the Findings rows from solve.c's per-record take. Its absence shows
-//! as a panel listing only the API and Gaps tabs.
+//! Named residual. Not covered: the Findings and Entry points rows, keyed by emission identity. Next diff builds
+//! the Findings rows from solve.c's per-record take. Its absence shows as a panel listing only the API, Passive
+//! and Gaps tabs.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -286,6 +286,37 @@ pub struct ApiRow {
     pub witnesses: Vec<Option<Witness>>,
 }
 
+/// How the zone answered one exchange of the person's world.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum PassiveOutcome {
+    /// A response, from the network or the HTTP cache.
+    Answered { status: u16, from_cache: bool },
+    /// Fetch's network error, with why.
+    NetworkError(String),
+    /// The egress decision's refusal token.
+    Declined(String),
+}
+
+/// One exchange of the person's world (Passive discovery), as the zone's egress recorded it: shown beside the
+/// solver's rows, never merged into them.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PassiveRow {
+    /// The zone's order of the exchange, which keys the row.
+    pub seq: u64,
+    /// The zone's number of the fetch it is an exchange of, which its redirects' hops and its preflight share.
+    pub fetch: u64,
+    /// `preflight` or `actual`.
+    pub leg: String,
+    pub method: String,
+    pub url: String,
+    pub destination: String,
+    /// The requesting document's URL and origin; None for a navigation the person typed.
+    pub requester: Option<(String, String)>,
+    pub outcome: PassiveOutcome,
+    /// The API rows the store's solver_match heuristic names for it, by partition and identity.
+    pub solver_match: Vec<(String, Identity)>,
+}
+
 /// A gap's construct: the DFAIL site's file and its literal message (solver/gap_report.h's identity).
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct Construct {
@@ -310,6 +341,8 @@ pub enum RowKey {
     Gap(String, Construct),
     /// A record, by its partition and emission identity.
     Record(String, Identity),
+    /// An exchange of the person's world, by the zone's order.
+    Passive(u64),
 }
 
 /// A row of a panel.
@@ -317,6 +350,7 @@ pub enum RowKey {
 pub enum Row {
     Gap(GapRow),
     Api(Box<ApiRow>),
+    Passive(Box<PassiveRow>),
 }
 
 impl Row {
@@ -324,6 +358,7 @@ impl Row {
         match self {
             Row::Gap(g) => RowKey::Gap(g.partition.clone(), g.construct.clone()),
             Row::Api(a) => RowKey::Record(a.partition.clone(), a.identity),
+            Row::Passive(p) => RowKey::Passive(p.seq),
         }
     }
 }
@@ -390,6 +425,11 @@ impl Feed {
                 None => Change::Removed(key.clone()),
             })
             .collect()
+    }
+
+    /// The row of `key` now, if it has one.
+    pub fn get(&self, key: &RowKey) -> Option<&Row> {
+        self.rows.get(key).and_then(|(_, r)| r.as_ref())
     }
 
     /// The rows now, which every change since revision 0 folds to.

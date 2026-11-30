@@ -379,9 +379,44 @@ fn observed_or_replay(own: bool, r: &FetchRequest) -> (bool, bool) {
     (own && !r.replays, own && r.replays)
 }
 
+/// One exchange of the person's world as the zone recorded it: Passive discovery, shown beside the solver's
+/// rows and never merged into them.
+#[derive(Clone, Debug)]
+pub struct PassiveSend {
+    pub fetch: FetchId,
+    /// `preflight` for Fetch §4.8's CORS-preflight request, `actual` for the request itself.
+    pub leg: &'static str,
+    /// The request as composed, before the HTTP cache's validators.
+    pub method: String,
+    pub url: String,
+    /// Fetch §2.2.5 Requests' destination.
+    pub destination: String,
+    /// The zone's record of the requesting document; None for a navigation the person typed.
+    pub requester: Option<DocumentRecord>,
+    pub outcome: PassiveOutcome,
+}
+
+/// How the zone answered one exchange of the person's world.
+#[derive(Clone, Debug)]
+pub enum PassiveOutcome {
+    /// A response, from the network (`network`) or the HTTP cache (`http-cache`).
+    Answered { status: u16, from: &'static str },
+    /// Fetch's network error.
+    NetworkError(String),
+    /// The egress decision's refusal token.
+    Declined(String),
+}
+
 /// One fetch the zone is making, named by the id `ZoneFetch::begin` answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FetchId(u64);
+
+impl FetchId {
+    /// The fetch's number, in the order the zone began them.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
 
 /// One hop's facts, computed at its start (Fetch §4.1 Main fetch's steps, which §4.5 HTTP-redirect fetch's
 /// recursive main fetch asks again) and held while its preflight or its actual request is out.
@@ -504,6 +539,8 @@ pub struct ZoneFetch {
     preflights: PreflightCache,
     /// Every request the observed world made, as composed, with the answer it was given.
     observed: Vec<(Request, Answer)>,
+    /// Every exchange of the observed world, answered or not, in the order it ended.
+    passive: Vec<PassiveSend>,
     next: u64,
     fetches: BTreeMap<FetchId, Fetch>,
     /// The sends out, by the network process's id.
@@ -529,6 +566,7 @@ impl ZoneFetch {
             cache: HttpCache::new(),
             preflights: PreflightCache::new(),
             observed: Vec::new(),
+            passive: Vec::new(),
             next: 1,
             fetches: BTreeMap::new(),
             sends: HashMap::new(),
@@ -639,6 +677,35 @@ impl ZoneFetch {
         std::mem::take(&mut self.finished)
     }
 
+    /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
+    pub fn passive_since(&self, n: usize) -> &[PassiveSend] {
+        &self.passive[n.min(self.passive.len())..]
+    }
+
+    /// Exchange `x` of fetch `id`, the observed world's, recorded as answered by `outcome`.
+    fn record_passive(&mut self, id: FetchId, leg: Leg, x: &Exchange, outcome: PassiveOutcome) {
+        debug_assert!(
+            x.observed,
+            "a passive record of an exchange no observed act made"
+        );
+        let f = self
+            .fetches
+            .get(&id)
+            .expect("an exchange is answered while its fetch is being made");
+        self.passive.push(PassiveSend {
+            fetch: id,
+            leg: match leg {
+                Leg::Preflight => "preflight",
+                Leg::Actual => "actual",
+            },
+            method: x.request.method.clone(),
+            url: x.request.url.clone(),
+            destination: f.r.destination.clone(),
+            requester: f.r.client.clone(),
+            outcome,
+        });
+    }
+
     /// The network process's answer to its send `send` (apiclient_net's `take`), which advances the fetch that
     /// sent it and every exchange waiting on it.
     pub fn on_answer(&mut self, net: &mut NetProcess, send: u64, answer: apiclient_net::Answer) {
@@ -676,6 +743,11 @@ impl ZoneFetch {
                 };
                 if out.x.observed {
                     self.observed.push((out.x.request.clone(), a.clone()));
+                    let answered = PassiveOutcome::Answered {
+                        status: a.status,
+                        from: "network",
+                    };
+                    self.record_passive(out.fetch, out.leg, &out.x, answered);
                     self.release_behind(net, &out.x.request);
                 }
                 self.answered(net, out.fetch, out.leg, Ok((a, Some(reply))));
@@ -701,6 +773,10 @@ impl ZoneFetch {
             self.release(net, key);
         }
         if x.observed {
+            let why = match &e {
+                SendError::Refused(why) | SendError::Network(why) => why.clone(),
+            };
+            self.record_passive(id, leg, &x, PassiveOutcome::NetworkError(why));
             self.release_behind(net, &x.request);
         }
         let stop = match e {
@@ -797,6 +873,9 @@ impl ZoneFetch {
             }
         }
         if let Some(token) = x.refusal.clone() {
+            if x.observed {
+                self.record_passive(id, leg, &x, PassiveOutcome::Declined(token.clone()));
+            }
             return self.answered(net, id, leg, Err(Stop::Declined(token)));
         }
         if !x.observed {
@@ -816,6 +895,11 @@ impl ZoneFetch {
             Plan::Stored(stored) => {
                 let a = Answer::of(stored);
                 self.observed.push((x.request.clone(), a.clone()));
+                let answered = PassiveOutcome::Answered {
+                    status: a.status,
+                    from: "http-cache",
+                };
+                self.record_passive(id, leg, &x, answered);
                 self.release_behind(net, &x.request);
                 self.answered(net, id, leg, Ok((a, None)));
             }

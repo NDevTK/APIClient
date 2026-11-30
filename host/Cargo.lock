@@ -90,6 +90,7 @@ dependencies = [
  "apiclient-engine",
  "apiclient-net",
  "apiclient-sandbox",
+ "apiclient-view",
  "apiclient-window",
  "apiclient-zone",
  "base64 0.22.1",

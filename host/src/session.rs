@@ -52,8 +52,8 @@ use apiclient_zone::egress_policy::{
 use apiclient_zone::request_referrer::ReferrerPolicy;
 
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Outcome, ZoneFetch, header_block, origin_of_url,
-    site_of_url,
+    DocumentRecord, FetchId, FetchRequest, Outcome, PassiveOutcome, ZoneFetch, header_block,
+    origin_of_url, site_of_url,
 };
 use crate::notice::{
     self, Create, Effect, Open, Provision, declined, marks_ok, navigable_identity, sandbox_word,
@@ -66,6 +66,7 @@ use crate::registry::{
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::{pay, secure_context};
+use apiclient_view::surface::{PassiveOutcome as ViewOutcome, PassiveRow};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
 
@@ -399,6 +400,8 @@ pub struct Session {
     pub reg: Registry,
     /// The merged surface of every document and session, which each instance's result grows.
     store: RecordStore,
+    /// How many of the zone's passive records (ZoneFetch::passive_since) the store holds.
+    passive_seen: usize,
     held: Held,
     instances: Vec<Instance>,
     /// The documents the zone refused to make, by name, with the refusal: a post naming one is declined with it.
@@ -630,6 +633,7 @@ impl Session {
             zone,
             reg: Registry::new(),
             store,
+            passive_seen: 0,
             held: Held::default(),
             instances: Vec::new(),
             unmade: BTreeMap::new(),
@@ -1060,6 +1064,7 @@ impl Session {
                 (v.show)(p);
             }
         }
+        fold_passive(&mut self.store, &self.zone, &mut self.passive_seen);
         let me = &mut self.instances[i];
         if !me.observed {
             absorb(&mut self.store, me)?;
@@ -2240,6 +2245,8 @@ impl Session {
         }
         let mut first = true;
         let mut store = self.store;
+        let mut seen = self.passive_seen;
+        fold_passive(&mut store, &self.zone, &mut seen);
         for mut x in self.instances {
             if !x.observed {
                 absorb(&mut store, &mut x)?;
@@ -2319,6 +2326,35 @@ fn fold_gaps(store: &mut RecordStore, x: &mut Instance, doc: &[u8]) -> Result<()
         );
     }
     Ok(())
+}
+
+/// The person's world's exchanges the zone recorded since `*seen` (fetch.rs's PassiveSend) added to `store`'s
+/// Passive rows, beside the solver's rows and never absorbed into them.
+fn fold_passive(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut usize) {
+    for s in zone.passive_since(*seen) {
+        store.passive(PassiveRow {
+            seq: *seen as u64,
+            fetch: s.fetch.number(),
+            leg: s.leg.to_owned(),
+            method: s.method.clone(),
+            url: s.url.clone(),
+            destination: s.destination.clone(),
+            requester: s
+                .requester
+                .as_ref()
+                .map(|d| (d.url.clone(), serialized_origin(&d.origin))),
+            outcome: match &s.outcome {
+                PassiveOutcome::Answered { status, from } => ViewOutcome::Answered {
+                    status: *status,
+                    from_cache: *from == "http-cache",
+                },
+                PassiveOutcome::NetworkError(why) => ViewOutcome::NetworkError(why.clone()),
+                PassiveOutcome::Declined(token) => ViewOutcome::Declined(token.clone()),
+            },
+            solver_match: Vec::new(),
+        });
+        *seen += 1;
+    }
 }
 
 /// What solving instance `x` filed since its last take folded into `store` through its account, and the surface
