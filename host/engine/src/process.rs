@@ -18,16 +18,26 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::SWITCH;
 use super::protocol::{AnswerType, Call, Event, IDENTITY, Picture, frames_from_engine};
-use super::spill_store::SpillStore;
+use super::spill_store::{DiskTier, SpillStore};
 
-/// Test inputs bounding one instance below what the zone computes, so pressure can be observed on a machine
-/// with more; the default, none, in the product.
-#[derive(Clone, Copy, Debug, Default)]
+/// What bounds one instance: a test input below what the zone computes, so pressure can be observed on a
+/// machine with more, and the zone's disk tier its spill blobs count against. Cloning shares the tier.
+#[derive(Clone, Debug)]
 pub struct Limits {
-    /// The most the instance's linear memory may hold.
+    /// The most the instance's linear memory may hold; none in the product.
     pub ram_ceiling: Option<u64>,
-    /// The most the instance's disk tier may hold.
-    pub spill_share: Option<u64>,
+    /// The zone's disk tier.
+    pub tier: DiskTier,
+}
+
+impl Default for Limits {
+    /// No RAM ceiling, and a tier of its own at its default budget on the temporary directory's file system.
+    fn default() -> Limits {
+        Limits {
+            ram_ceiling: None,
+            tier: DiskTier::new(None, std::env::temp_dir()),
+        }
+    }
 }
 
 /// Why an engine process can answer nothing more: it broke the protocol or ended. The process is gone.
@@ -77,7 +87,7 @@ impl ConsoleTap {
 impl EngineProcess {
     /// Starts an engine process of this binary in `pump` and sends it `compiled` (module_cache::compiled's
     /// answer). It returns at once; the first call takes the process's `Ready` before its own answer, so
-    /// several processes load their modules together. `limits` are test inputs, the default in the product.
+    /// several processes load their modules together. `limits` bound the instance (Limits).
     pub fn spawn(pump: &Pump, compiled: &[u8], limits: Limits) -> Result<EngineProcess, Refused> {
         let me = std::env::current_exe().unwrap_or_else(|e| {
             panic!("this binary's path, which an engine process runs, is unknown: {e}")
@@ -160,7 +170,7 @@ impl EngineProcess {
         let p = EngineProcess {
             pump: pump.clone(),
             ceiling,
-            spill: SpillStore::new(std::env::temp_dir(), limits.spill_share),
+            spill: SpillStore::new(limits.tier),
             peer: Some(peer),
             frames: frames_from_engine(),
             owed: module.answer_type(),

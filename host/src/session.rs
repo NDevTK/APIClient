@@ -725,11 +725,13 @@ impl Session {
 
     fn spawn_process(&self) -> EngineProcess {
         match &self.engine {
-            EngineBinary::Wasm(compiled) => EngineProcess::spawn(&self.pump, compiled, self.limits)
-                .unwrap_or_else(|r| crate::refused(&r)),
+            EngineBinary::Wasm(compiled) => {
+                EngineProcess::spawn(&self.pump, compiled, self.limits.clone())
+                    .unwrap_or_else(|r| crate::refused(&r))
+            }
             #[cfg(target_os = "linux")]
             EngineBinary::Native(program) => {
-                EngineProcess::spawn_native_for_dev(&self.pump, program, self.limits)
+                EngineProcess::spawn_native_for_dev(&self.pump, program, self.limits.clone())
             }
         }
     }

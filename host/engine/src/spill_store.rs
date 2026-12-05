@@ -1,24 +1,119 @@
-//! The zone's disk tier for one engine instance: the blobs its spill_js.c writes, reads and drops. A blob is
-//! opaque bytes the zone never parses, kept as one extent of the instance's own backing file and named by a key
-//! the zone mints, so an instance can name only its own blobs; a key it was not given is refused. Each write is
-//! held to the instance's disk share: an equal part, among the live engine instances, of what the file system
-//! could still take, read at the write, or the share a test states, whichever is less. Every refusal is an answer
-//! (key 0, no bytes), never a panic of the zone.
+//! The zone's disk tier: the blobs each engine instance's spill_js.c writes, reads and drops. A blob is opaque
+//! bytes the zone never parses, kept as one extent of the instance's own backing file and named by a key the zone
+//! mints, so an instance can name only its own blobs; a key it was not given is refused. Every refusal is an
+//! answer (key 0, no bytes), never a panic of the zone.
+//!
+//! The tier is bounded by its budget (DiskTier): what every instance's blobs hold together never exceeds it, and
+//! one instance's never exceeds an equal part of it among the live instances, nor an equal part of what the file
+//! system could still take, read at the write. A refused write leaves its bytes where they were; the engine then
+//! sheds a snapshot its recipe rebuilds, so the budget prices re-execution, never loses work.
 //!
 //! What the tier holds lives no longer than the instance's process: a sold flow's stub, frozen heap and path
 //! constraint segments, and the park document's blocks until the zone reads them out (qjs_park_next). So the
 //! backing file is one no path names (platform::anonymous_file), which the OS reclaims however the zone ends.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use apiclient_sandbox::platform::{self, RELEASE_GRANULE};
 
-pub struct SpillStore {
-    /// A directory of the file system the backing file is made on.
+/// The zone's disk tier budget, shared by every instance's store: the most their blobs may hold together, and
+/// what they hold now. Cloning shares it.
+#[derive(Clone, Debug)]
+pub struct DiskTier(Rc<TierState>);
+
+#[derive(Debug)]
+struct TierState {
+    /// The file system directory the backing files are made on.
     dir: PathBuf,
+    budget: u64,
+    from_setting: bool,
+    held: Cell<u64>,
+}
+
+/// The default budget given `available` bytes free: the followed Chromium's own default for its HTTP disk cache,
+/// also a store whose every entry can be derived again, at 155.0.8059.84 (net/disk_cache/cache_util.cc's
+/// PreferredCacheSize for DISK_CACHE off Windows, at its 400 percent): 80% of a small disk, then 80 MiB, 10%,
+/// 200 MiB and 1% of what is free as it grows, scaled by four up to a fifth of it, and never past 1280 MiB.
+/// A heuristic placeholder, not fitted to any measurement: the person's own setting replaces it (DiskTier::new).
+pub fn default_tier_size(available: u64) -> u64 {
+    const MIB: u64 = 1 << 20;
+    const DEFAULT: u64 = 80 * MIB;
+    const PERCENT: u64 = 400;
+    let preferred = if available < DEFAULT * 10 / 8 {
+        available * 8 / 10
+    } else if available < DEFAULT * 10 {
+        DEFAULT
+    } else if available < DEFAULT * 25 {
+        available / 10
+    } else if available < DEFAULT * 250 {
+        DEFAULT * 5 / 2
+    } else {
+        available / 100
+    };
+    let scaled = if preferred < available / 5 {
+        (preferred.saturating_mul(PERCENT) / 100).min(available / 5)
+    } else {
+        preferred
+    };
+    scaled.min(DEFAULT * PERCENT / 100 * 4)
+}
+
+impl DiskTier {
+    /// The tier whose backing files are made on the file system holding `dir`, its budget the person's `setting`
+    /// in bytes, or default_tier_size of what that file system has free now.
+    pub fn new(setting: Option<u64>, dir: PathBuf) -> DiskTier {
+        let budget = setting.unwrap_or_else(|| default_tier_size(platform::disk_room(&dir)));
+        DiskTier(Rc::new(TierState {
+            dir,
+            budget,
+            from_setting: setting.is_some(),
+            held: Cell::new(0),
+        }))
+    }
+
+    /// The most every instance's blobs may hold together.
+    pub fn budget(&self) -> u64 {
+        self.0.budget
+    }
+
+    /// Whether the budget is the person's setting rather than default_tier_size.
+    pub fn from_setting(&self) -> bool {
+        self.0.from_setting
+    }
+
+    /// What every instance's blobs hold now.
+    pub fn held(&self) -> u64 {
+        self.0.held.get()
+    }
+
+    fn take(&self, len: u64) {
+        let now = self.0.held.get() + len;
+        debug_assert!(
+            now <= self.0.budget,
+            "the disk tier holds {now} bytes over its budget {}",
+            self.0.budget
+        );
+        self.0.held.set(now);
+    }
+
+    fn give(&self, len: u64) {
+        let had = self.0.held.get();
+        debug_assert!(
+            len <= had,
+            "a store gave back {len} bytes of the {had} the tier holds"
+        );
+        self.0.held.set(had - len);
+    }
+}
+
+pub struct SpillStore {
+    /// The zone's tier this store's blobs count against.
+    tier: DiskTier,
     /// The backing file, made at the first write that needs bytes on disk.
     file: Option<File>,
     /// Each blob's extent, (offset, length), in the backing file.
@@ -31,15 +126,13 @@ pub struct SpillStore {
     end: u64,
     next_key: u64,
     held: u64,
-    /// A test input: the most this instance's blobs may hold together, None in the product.
-    share: Option<u64>,
 }
 
 impl SpillStore {
-    /// The store of one instance, whose backing file is made on the file system holding `dir`.
-    pub fn new(dir: PathBuf, share: Option<u64>) -> SpillStore {
+    /// The store of one instance, its blobs counted against `tier`, whose directory its backing file is made in.
+    pub fn new(tier: DiskTier) -> SpillStore {
         SpillStore {
-            dir,
+            tier,
             file: None,
             blobs: HashMap::new(),
             free_at: BTreeMap::new(),
@@ -47,7 +140,6 @@ impl SpillStore {
             end: 0,
             next_key: 1,
             held: 0,
-            share,
         }
     }
 
@@ -56,18 +148,21 @@ impl SpillStore {
         self.held
     }
 
-    /// Stores `blob` and answers its key, or 0 where the instance's share or the disk refuses it. `live` is how
-    /// many engine instances share the disk.
+    /// Stores `blob` and answers its key, or 0 where the tier's budget, the instance's part of it or the disk
+    /// refuses it. `live` is how many engine instances share the tier.
     pub fn write(&mut self, blob: &[u8], live: usize) -> u64 {
         let len = blob.len() as u64;
-        if self.share.is_some_and(|s| self.held + len > s) {
+        let live = live.max(1) as u64;
+        if self.tier.held() + len > self.tier.budget()
+            || self.held + len > self.tier.budget() / live
+        {
             return 0;
         }
         let off = if len == 0 {
             0
         } else {
             // A free extent's granules were given back, so a write into one takes blocks as an append does.
-            if len > platform::disk_room(&self.dir) / live.max(1) as u64 {
+            if len > platform::disk_room(&self.tier.0.dir) / live {
                 return 0;
             }
             let off = match self.free_by_len.range((len, 0)..).next().copied() {
@@ -99,6 +194,7 @@ impl SpillStore {
         self.next_key += 1;
         self.blobs.insert(key, (off, len));
         self.held += len;
+        self.tier.take(len);
         key
     }
 
@@ -128,6 +224,7 @@ impl SpillStore {
             Some(&(off, l)) if l == len => {
                 self.blobs.remove(&key);
                 self.held -= len;
+                self.tier.give(len);
                 if len > 0 {
                     self.free(off, len);
                 }
@@ -137,13 +234,14 @@ impl SpillStore {
         }
     }
 
-    /// Forgets every blob and closes the backing file, which the OS then reclaims.
+    /// Forgets every blob and closes the backing file, which the OS then reclaims; the store being replaced gives
+    /// its bytes back to the tier as it drops.
     pub fn clear(&mut self) {
-        *self = SpillStore::new(std::mem::take(&mut self.dir), self.share);
+        *self = SpillStore::new(self.tier.clone());
     }
 
     fn file(&mut self) -> &File {
-        let dir = &self.dir;
+        let dir: &Path = &self.tier.0.dir;
         self.file.get_or_insert_with(|| {
             platform::anonymous_file(dir).unwrap_or_else(|e| {
                 panic!(
@@ -214,9 +312,15 @@ impl SpillStore {
     }
 }
 
+impl Drop for SpillStore {
+    fn drop(&mut self) {
+        self.tier.give(self.held);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::SpillStore;
+    use super::{DiskTier, SpillStore, default_tier_size};
     use std::path::PathBuf;
 
     /// A new, empty directory of this test's own under the system's temporary directory.
@@ -234,7 +338,7 @@ mod tests {
     #[test]
     fn extents_are_reused_joined_and_cut() {
         let dir = fresh_dir("extents");
-        let mut s = SpillStore::new(dir.clone(), None);
+        let mut s = SpillStore::new(DiskTier::new(Some(u64::MAX), dir.clone()));
         let blob = |n: usize, b: u8| vec![b; n];
         let a = s.write(&blob(10_000, 1), 1);
         let b = s.write(&blob(20_000, 2), 1);
@@ -283,7 +387,7 @@ mod tests {
     #[test]
     fn blobs_read_back_through_reuse_and_release() {
         let dir = fresh_dir("model");
-        let mut s = SpillStore::new(dir.clone(), None);
+        let mut s = SpillStore::new(DiskTier::new(Some(u64::MAX), dir.clone()));
         let mut live: Vec<(u64, Vec<u8>)> = Vec::new();
         let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = || {
@@ -328,6 +432,85 @@ mod tests {
         std::fs::remove_dir(&dir).expect("the store named nothing in its directory");
     }
 
+    /// Two instances' stores over one tier: each is held to its part of the budget among the live instances, the
+    /// two together to the budget when the count of live instances moves, and a dropped store gives its bytes back.
+    #[test]
+    fn the_tier_bounds_every_store_together() {
+        let dir = fresh_dir("tier");
+        let tier = DiskTier::new(Some(100_000), dir.clone());
+        let mut a = SpillStore::new(tier.clone());
+        let mut b = SpillStore::new(tier.clone());
+        assert_ne!(
+            a.write(&[1; 90_000], 1),
+            0,
+            "alone, an instance may take the whole budget"
+        );
+        assert_eq!(
+            a.write(&[1; 20_000], 1),
+            0,
+            "past the budget, the write is refused"
+        );
+        assert_eq!(
+            b.write(&[2; 20_000], 2),
+            0,
+            "the tier holds 90 000 of 100 000: a 20 000-byte write is refused"
+        );
+        assert_ne!(
+            b.write(&[2; 10_000], 2),
+            0,
+            "the rest of the budget is within the second instance's part"
+        );
+        assert_eq!(tier.held(), 100_000);
+        let c = SpillStore::new(tier.clone());
+        drop(c);
+        drop(a);
+        assert_eq!(tier.held(), 10_000, "a dropped store gives its bytes back");
+        assert_eq!(
+            b.write(&[2; 45_000], 2),
+            0,
+            "an instance's part of the budget is half among two"
+        );
+        assert_ne!(b.write(&[2; 40_000], 2), 0);
+        b.clear();
+        assert_eq!(tier.held(), 0, "a cleared store gives its bytes back");
+        assert!(tier.from_setting() && tier.budget() == 100_000);
+        drop(b);
+        std::fs::remove_dir(&dir).expect("the store named nothing in its directory");
+    }
+
+    /// The default budget over the bands of the followed Chromium's disk cache sizing, and its cap.
+    #[test]
+    fn the_default_budget_is_bounded() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(default_tier_size(50 * MIB), 40 * MIB, "80% of a small disk");
+        assert_eq!(
+            default_tier_size(200 * MIB),
+            80 * MIB,
+            "the default where four times it exceeds a fifth"
+        );
+        assert_eq!(
+            default_tier_size(500 * MIB),
+            100 * MIB,
+            "four times the default, up to a fifth"
+        );
+        assert_eq!(
+            default_tier_size(1000 * MIB),
+            200 * MIB,
+            "a fifth, where four times a tenth exceeds it"
+        );
+        assert_eq!(
+            default_tier_size(10_000 * MIB),
+            800 * MIB,
+            "four times 2.5 of the default"
+        );
+        assert_eq!(
+            default_tier_size(u64::MAX / 1000),
+            1280 * MIB,
+            "never past four times the scaled default"
+        );
+        assert_eq!(default_tier_size(u64::MAX), 1280 * MIB);
+    }
+
     /// Set in the child this test starts: the directory its store's file is made on.
     const CHILD: &str = "APICLIENT_SPILL_KILL_CHILD";
 
@@ -337,7 +520,7 @@ mod tests {
     fn killed_holder_leaves_nothing() {
         if let Some(dir) = std::env::var_os(CHILD) {
             let dir = PathBuf::from(dir);
-            let mut s = SpillStore::new(dir.clone(), None);
+            let mut s = SpillStore::new(DiskTier::new(Some(u64::MAX), dir.clone()));
             for b in 0..3u8 {
                 assert_ne!(s.write(&vec![b; 1 << 20], 1), 0);
             }

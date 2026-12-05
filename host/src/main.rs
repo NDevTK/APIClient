@@ -37,6 +37,7 @@ use apiclient_engine::abi::InitFacts;
 use apiclient_engine::engine_process;
 use apiclient_engine::module_cache;
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
+use apiclient_engine::spill_store::DiskTier;
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
@@ -387,7 +388,7 @@ fn host_main(
     window: Option<(Box<dyn FnMut(apiclient_engine::protocol::Picture)>, String)>,
 ) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--spill-share <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] (--seed <url> | < document-record) | --sandbox-selftest";
+    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] (--seed <url> | < document-record) | --sandbox-selftest";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
@@ -411,8 +412,9 @@ fn host_main(
         ),
     }
     .unwrap_or_else(|r| refused(&r));
-    // Test inputs, stated in the run's output: a ceiling on the instance's memory and a share of disk for its
-    // spill tier below what the zone computes, so pressure can be observed on a machine with more.
+    // A test input, stated in the run's output: a ceiling on the instance's memory below what the zone computes,
+    // so pressure can be observed on a machine with more. And the person's setting, `--disk-tier-size`, as
+    // Chromium's `--disk-cache-size` sets its cache: the budget of the zone's disk tier, else its default.
     let number = |name: &str| {
         args.windows(2).find(|w| w[0] == name).map(|w| {
             w[1].parse::<u64>()
@@ -421,14 +423,20 @@ fn host_main(
     };
     let limits = Limits {
         ram_ceiling: number("--room-cap"),
-        spill_share: number("--spill-share"),
+        tier: DiskTier::new(number("--disk-tier-size"), std::env::temp_dir()),
     };
     if let Some(cap) = limits.ram_ceiling {
         apiclient_check::emit(&format!("@ROOMCAP {{\"bytes\":{cap}}}\n"));
     }
-    if let Some(share) = limits.spill_share {
-        apiclient_check::emit(&format!("@SPILLSHARE {{\"bytes\":{share}}}\n"));
-    }
+    apiclient_check::emit(&format!(
+        "@DISKTIER {{\"bytes\":{},\"source\":\"{}\"}}\n",
+        limits.tier.budget(),
+        if limits.tier.from_setting() {
+            "setting"
+        } else {
+            "default"
+        }
+    ));
     // The engine every instance runs, and the zone's statement of which engine that is.
     let (engine, digest) = match (opt("--engine"), opt("--engine-native")) {
         (Some(wasm), None) => {
