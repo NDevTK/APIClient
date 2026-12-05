@@ -12,7 +12,9 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_property_applies.h"
+#include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/flow_placement.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
@@ -297,10 +299,30 @@ static TwColumnSums tw_column_sums(const TableColumnWidth *head, size_t n, CssPx
     return s;
 }
 
-/* ---- §17.5.2.2 Automatic table layout's final rules ---------------------------------------------------------
-   The two rules under "Column and caption widths influence the final table width as follows", over MIN and
-   MAX; the four steps are core/layout/table_column_width.h's. */
-static void tw_auto_layout(lxb_dom_element_t *table, const TableGrid *grid, CssPx spacing,
+/* The content width an `auto` table may take: css-tables-3 §3.9.1's "the table's containing block width" as
+   Chrome for Testing 155.0.8059.84 measures it, the space the wrapper's margin box has less its non-`auto`
+   margins, compared with the table box's border box (so less `edges`); beside floats, the band CSS 2.2 §9.5
+   leaves, which its parent's walk recorded with those margins already out (core/layout/flow_placement.h).
+   Named residual. Not covered: an absolutely positioned table, whose available width also loses its insets
+   (CSS 2.1 §10.3.7). Next: the insets subtracted. How its absence shows: such a table wider than the space
+   between its `left` and `right`. */
+static CssPx tw_available_content_width(lxb_dom_element_t *table, CssPx edges)
+{
+    FlowFloatAvoid band;
+    CssPx avail;
+
+    if (flow_placement_float_avoid_peek(table, &band)) avail = band.width;
+    else
+        avail = css_px_sub(css_px_sub(used_value_containing_block_width(table),
+                                      block_flow_band_margin_px(table, "margin-left")),
+                           block_flow_band_margin_px(table, "margin-right"));
+    return css_px_max(css_px_sub(avail, edges), css_px(0.0));
+}
+
+/* ---- css-tables-3 §3.9.1 "Computing the table width"'s used width -------------------------------------------
+   Over GRIDMIN and GRIDMAX (CSS 2.1 §17.5.2.2's MIN and MAX) and CAPMIN; the columns are
+   core/layout/table_column_width.h's. */
+static void tw_auto_layout(lxb_dom_element_t *table, const TableGrid *grid, CssPx spacing, CssPx edges,
                            bool has_declared, CssPx declared, TableUsedWidths *out)
 {
     TableColumnWidth *head = NULL;
@@ -319,24 +341,19 @@ static void tw_auto_layout(lxb_dom_element_t *table, const TableGrid *grid, CssP
     min_sum = sums.min;
     max_sum = sums.max;
     capmin = tw_capmin(table);
+    /* "The used min-width of a table is the greater of the resolved min-width, CAPMIN, and GRIDMIN".
+       Named residual. Not covered: the resolved `min-width` term. Next: the table's `min-width` resolved and
+       taken into that maximum. How its absence shows: a table narrower than a `min-width` it declares. */
     if (has_declared) {
-        /* Rule 1: "If the 'table' or 'inline-table' element's 'width' property has a computed value (W) other
-           than 'auto', the used width is the greater of W, CAPMIN, and the minimum width required by all the
-           columns plus cell spacing or borders (MIN)." */
+        /* "If the table-root's width property has a computed value (resolving to resolved-table-width) other
+           than auto, the used width is the greater of resolved-table-width, and the used min-width of the
+           table." */
         used = css_px_max(css_px_max(declared, capmin), min_sum);
     } else {
-        /* Rule 2: "If the 'table' or 'inline-table' element has 'width: auto', the used width is the greater of
-           the table's containing block width, CAPMIN, and MIN. However, if either CAPMIN or the maximum width
-           required by the columns plus cell spacing or borders (MAX) is less than that of the containing
-           block, use max(MAX, CAPMIN)."
-           The "However" is read literally as a disjunction: a table whose MAX exceeds its containing block
-           while CAPMIN does not still gets max(MAX, CAPMIN), wider than its containing block. A shrink-to-fit
-           reading is equally conforming (the section is non-normative and a UA "can use any other algorithm
-           even if it results in different behavior"); this one is recorded rather than crashed on. */
-        CssPx cb = used_value_containing_block_width(table);
-
-        if (capmin.px < cb.px || max_sum.px < cb.px) used = css_px_max(max_sum, capmin);
-        else used = css_px_max(css_px_max(cb, capmin), min_sum);
+        /* "If the table-root has 'width: auto', the used width is the greater of min(GRIDMAX, the table's
+           containing block width), the used min-width of the table." */
+        used = css_px_max(css_px_min(max_sum, tw_available_content_width(table, edges)),
+                          css_px_max(capmin, min_sum));
     }
     out->ncols = n;
     out->columns = NULL;
@@ -554,7 +571,7 @@ static void tw_widths(lxb_dom_element_t *table, const TableGrid *grid, bool assi
        layout algorithm is selected"), but §17.5.2.1 hands a `width: auto` table to the automatic one, which
        has no table space for step 3 otherwise. See table_width.h for the declined §10.3.3 arm. */
     if (fixed && has_declared) tw_fixed_layout(table, grid, used_spacing, width, out);
-    else tw_auto_layout(table, grid, used_spacing, has_width, width, out);
+    else tw_auto_layout(table, grid, used_spacing, edges, has_width, width, out);
     /* The spacing is stored from the one read the layout ran under, past both algorithms (see table_width.h). */
     out->spacing = used_spacing;
     DCHECK(out->ncols == grid->ncols && (out->columns != NULL || out->ncols == 0),
@@ -637,9 +654,10 @@ IntrinsicInlineSizes table_intrinsic_inline_sizes(lxb_dom_element_t *table, cons
            "over holds — that entry answers `grid->ncols` and nothing else, so the two have come apart");
     sums = tw_column_sums(head, n, tw_spacing_total(tw_used_spacing(spacing.horizontal, collapsing), n));
     free(head);
-    /* CAPMIN is a term of both sizes: §17.5.2.2's rule holds it at both containing blocks, max(CAPMIN, MIN) at
-       zero and max(MAX, CAPMIN) at infinity. The caption is the wrapper's (§17.4), but §17.5.2.2 floors the
-       table's own width by CAPMIN and the wrapper takes its width from that, here as in `table_widths`. */
+    /* CAPMIN is a term of both sizes: css-tables-3 §3.9.1's rule holds it at both containing blocks,
+       max(CAPMIN, MIN) at zero and max(MAX, CAPMIN) at infinity. The caption is the wrapper's (§17.4), but
+       §3.9.1 floors the table's own width by CAPMIN and the wrapper takes its width from that, here as in
+       `table_widths`. */
     capmin = tw_capmin(table);
     out.min_content = css_px_max(sums.min, capmin);
     out.max_content = css_px_max(sums.max, capmin);

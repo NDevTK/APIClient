@@ -2,9 +2,9 @@
  * each of its columns. §17.4 sizes the wrapper from it ("the border-edge width of the table box inside it, as
  * described by section 17.5.2") and §17.5.3 Table height algorithms measures cells over it.
  *
- * core/layout/table_column_width.h answers §17.5.2.2's per-column pair from the cells' content; this is the
- * rest: the choice between the two algorithms, CAPMIN from the wrapper's captions, §17.6.1's cell spacing, the
- * comparison against the table's `width` and containing block, and the distribution back over the columns.
+ * core/layout/table_column_width.h answers §17.5.2.2's per-column pair; this is the rest: the choice of
+ * algorithm, CAPMIN, §17.6.1's cell spacing, css-tables-3 §3.9.1 "Computing the table width" (which the editors
+ * maintain in place of §17.5.2.2's final rules), and the distribution back over the columns.
  * §17.5.2.1 Fixed table layout reads no cell outside the first row, so it must not depend on that measurement.
  *
  * Only the fixed algorithm is normative ("except when the fixed layout algorithm is selected"); §17.5.2.2 says
@@ -76,11 +76,9 @@ void table_widths_unassigned(lxb_dom_element_t *table, const TableGrid *grid, Ta
 /* css-sizing-3 §5.1 "Intrinsic Sizes"' pair for a table box over `table` and its own `grid`: a producer of
    `IntrinsicInlineSizes` beside core/layout/intrinsic_size.h and core/layout/flex_intrinsic_size.h. `table`
    must generate a table box, as for `table_widths`.
-   It is §17.5.2.2's `width: auto` rule evaluated at §5.1's two containing blocks: "the used width is the
-   greater of the table's containing block width, CAPMIN, and MIN. However, if either CAPMIN or the maximum
-   width required by the columns plus cell spacing or borders (MAX) is less than that of the containing block,
-   use max(MAX, CAPMIN)." At zero the "However" cannot fire, giving max(CAPMIN, MIN); at infinity it always
-   fires, giving max(MAX, CAPMIN). §17.5.2.1 Fixed table layout has no arm: §5.1 assumes "an auto preferred
+   It is css-tables-3 §3.9.1's `width: auto` rule evaluated at §5.1's two containing blocks: "the used width
+   is the greater of min(GRIDMAX, the table's containing block width), the used min-width of the table", which
+   is max(CAPMIN, GRIDMIN) at zero and max(GRIDMAX, CAPMIN) at infinity. §17.5.2.1 Fixed table layout has no arm: §5.1 assumes "an auto preferred
    size", and the fixed algorithm hands a `width: auto` table to the automatic one.
    It must not read the containing block, so it is not `table_widths` read out: inside a float or inline-block,
    CSS 2.2 §10.3.5's shrink-to-fit asks the ancestor's `intrinsic_inline_sizes`, which asks this table again

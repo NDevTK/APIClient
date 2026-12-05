@@ -21,6 +21,7 @@
 #include "core/layout/flex_container_baseline.h"
 #include "core/layout/flex_cross_size.h"
 #include "core/layout/flex_intrinsic_size.h"
+#include "core/layout/intrinsic_size.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
@@ -2018,9 +2019,7 @@ static CssPx bf_declared_margin_px(lxb_dom_element_t *ce, const char *name)
     return css_length_resolve_pct(len, used_value_containing_block_width(ce));
 }
 
-/* One horizontal margin of `ce` as the band beside the floats is measured: an `auto` one is zero, since CSS 2.1
-   §10.3.3 resolves it within the band (core/layout/flow_position.c), not before. */
-static CssPx bf_band_margin_px(lxb_dom_element_t *ce, const char *name)
+CssPx block_flow_band_margin_px(lxb_dom_element_t *ce, const char *name)
 {
     return css_computed_length_is(ce, name, CSS_KEYWORD_AUTO) ? css_px(0.0) : bf_declared_margin_px(ce, name);
 }
@@ -2061,20 +2060,27 @@ typedef struct {
     bool  fill;
 } BfFit;
 
-static void bf_fit_inputs(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_element_t *root, BfFit *f)
+static void bf_fit_inputs(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_element_t *root, bool table, BfFit *f)
 {
     bool auto_w;
 
     f->cb_left = float_placement_content_left(el, root);
-    f->lo = css_px_add(f->cb_left, bf_band_margin_px(ce, "margin-left"));
+    f->lo = css_px_add(f->cb_left, block_flow_band_margin_px(ce, "margin-left"));
     f->hi = css_px_sub(css_px_add(f->cb_left, used_value_content_px(el, false)),
-                       bf_band_margin_px(ce, "margin-right"));
+                       block_flow_band_margin_px(ce, "margin-right"));
     /* A replaced element's used size is CSS 2.1 §10.3.4's and §10.6.2's whatever the band, its percentages
        resolving against the containing block, so it fits by its whole border box as a definite size does (Chrome
-       for Testing 155.0.8059.84, fixture/floatreplaced.h rows w, p and r). */
+       for Testing 155.0.8059.84, fixture/floatreplaced.h rows w, p and r). An `auto` table shrinks to the band
+       down to its min-content width (css-tables-3 §3.9.1, core/layout/table_width.c), so it fits by that border
+       box; any other `auto` width fills the band. */
     auto_w = css_computed_length_is(ce, "width", CSS_KEYWORD_AUTO) && !replaced_element_is(ce);
     f->border_w = css_px(0.0);
-    if (!auto_w) f->border_w = used_value_border_edge_px(ce, false);
+    if (auto_w && table) {
+        f->border_w = used_value_border_edge_from_content_px(ce, intrinsic_inline_sizes(ce).min_content, false);
+        auto_w = false;
+    } else if (!auto_w) {
+        f->border_w = used_value_border_edge_px(ce, false);
+    }
     f->fill = auto_w;
     f->h0 = used_value_height_behaves_as_auto(ce) && !replaced_element_is(ce) ? css_px(0.0)
                                                                               : used_value_border_edge_px(ce, true);
@@ -2101,10 +2107,9 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     BfFit fit;
     CssPx mt, hyp, y, left, right, next = css_px(0.0);
     CssPx clear_bottom = css_px(0.0);
-    bool clears, clear_left = false, clear_right = false, any = false, held_float = false;
+    bool table, clears, clear_left = false, clear_right = false, any = false, held_float = false;
     bool any_cleared = false, held_cleared = false, cleared;
     size_t n, i, last = 0;
-    char cbuf[160];
 
     *moved = false;
     *band_h = css_px(0.0);
@@ -2120,14 +2125,10 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
         free(v);
         return true;
     }
-    /* Named residual. Not covered: a table, whose `auto` width is CSS 2.1 §17.5.2's shrink-to-fit over the space
-       available to it. Next: that width algorithm run over the band. How its absence shows: this refusal firing for
-       a table after a float. */
-    if (table_wrapper_generates(css_computed_display(ce))) {
-        DFAILF("%s follows a float in its block formatting context and must not overlap it (CSS 2.2 §9.5). BUILD "
-               "its placement beside the floats for a table", box_subject(ce, cbuf, sizeof cbuf));
+    table = table_wrapper_generates(css_computed_display(ce));
+    if (table && !intrinsic_inline_sizes_ask(ce)) {
         free(v);
-        return true;
+        return false;
     }
     root = block_flow_context_root(el);
     mt = used_value_px(ce, "margin-top");
@@ -2156,7 +2157,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
                 free(v);
                 return false;
             }
-            bf_fit_inputs(el, ce, root, &fit);
+            bf_fit_inputs(el, ce, root, table, &fit);
             fits = bf_band_fits(boxes, last, with_edge, fit.h0, fit.lo, fit.hi, fit.fill, fit.border_w, &left, &right,
                                 &next, &any);
             free(boxes);
@@ -2189,7 +2190,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
         }
     }
     free(v);
-    bf_fit_inputs(el, ce, root, &fit);
+    bf_fit_inputs(el, ce, root, table, &fit);
     hyp = w->escaping ? bf_frame_top(el, e, bf_run_merge(w->run, bf_run_of(mt)))
                       : css_px_add(css_px_add(*frame_top, w->pos), bf_run_value(bf_run_merge(w->run, bf_run_of(mt))));
     cleared = any_cleared && (held_cleared || hyp.px < clear_bottom.px);
@@ -2231,9 +2232,9 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
     if (!block_flow_context_floats_ask(el, &v, &n)) return false;
     root = block_flow_context_root(el);
     cb_left = float_placement_content_left(el, root);
-    left = css_px_add(cb_left, bf_band_margin_px(ce, "margin-left"));
+    left = css_px_add(cb_left, block_flow_band_margin_px(ce, "margin-left"));
     right = css_px_sub(css_px_add(cb_left, used_value_content_px(el, false)),
-                       bf_band_margin_px(ce, "margin-right"));
+                       block_flow_band_margin_px(ce, "margin-right"));
     for (i = 0; i < n && block_flow_node_precedes(lxb_dom_interface_node(v[i]), lxb_dom_interface_node(ce)); i++) {
         FlowFloatBox fb;
 

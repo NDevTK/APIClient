@@ -534,6 +534,10 @@ bool block_flow_escape_resolve_at_line_box(lxb_dom_element_t *el, CssPx run_top)
    table, block-level replaced element and box establishing a formatting context, and a flex or grid container
    (css-flexbox-1 §3, css-grid-1 §5.1). */
 bool block_flow_avoids_floats(lxb_dom_element_t *ce);
+/* One horizontal margin `name` of `ce` as the band beside the floats is measured, resolved against its containing
+   block's width: an `auto` one is zero, since CSS 2.1 §10.3.3 resolves it within the band
+   (core/layout/flow_position.c), not before. */
+CssPx block_flow_band_margin_px(lxb_dom_element_t *ce, const char *name);
 
 /* The distance from `table`'s table wrapper box's top content edge to its table box's top border edge: CSS 2.1
    §17.4's wrapper stack, past the captions §17.4.1's `caption-side: top` puts above the table box. Zero with
