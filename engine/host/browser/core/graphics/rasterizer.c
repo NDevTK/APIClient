@@ -1,6 +1,7 @@
 /* THE SCANLINE FILL. See rasterizer.h for why one accumulation serves both of HTML §4.12.5.1's fill rules,
    why the requirement is determinism rather than agreement with another engine's pixels, and why a span is
    the seam. This file holds the derivation the header points at. */
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -114,7 +115,7 @@ static int raster_clamp_int(double d, int lo, int hi)
     return (int)d;
 }
 
-size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int width, int height,
+size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int left, int top, int width, int height,
                    RasterSpanFn sink, void *user)
 {
     double minx, maxx, miny, maxy, *acc, *rowmass;
@@ -147,10 +148,12 @@ size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int width, int
        difference of two neighbouring L's and the leftmost edge of the ink can therefore write one column to
        its left; the extra column at the right end is the slot everything beyond the region folds into, which
        is what keeps the mass conserved and the residual check below an identity. */
-    bx0 = raster_clamp_int(floor(minx) - 1.0, 0, width);
-    bx1 = raster_clamp_int(ceil(maxx) + 1.0, 0, width);
-    by0 = raster_clamp_int(floor(miny), 0, height);
-    by1 = raster_clamp_int(ceil(maxy), 0, height);
+    DCHECKF(left <= INT_MAX - width && top <= INT_MAX - height,
+            "a fill region at device (%d, %d) of %dx%d ends past an int's range", left, top, width, height);
+    bx0 = raster_clamp_int(floor(minx) - 1.0, left, left + width);
+    bx1 = raster_clamp_int(ceil(maxx) + 1.0, left, left + width);
+    by0 = raster_clamp_int(floor(miny), top, top + height);
+    by1 = raster_clamp_int(ceil(maxy), top, top + height);
     if (bx1 < bx0) bx1 = bx0;
     rows = by1 - by0;
     bw = bx1 - bx0 + 1;
@@ -233,7 +236,7 @@ size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int width, int
         double prefix = 0.0, run_cov = 0.0, resid;
         int run_start = bx0, emitted = 0, skipped = 0;
 
-        /* THE PIXELS ARE bx0 .. bx1-1 AND THE SLOT AT bx1 IS NOT ONE. `bx1` is at most `width`, so it is
+        /* THE PIXELS ARE bx0 .. bx1-1 AND THE SLOT AT bx1 IS NOT ONE. `bx1` is at most `left + width`, so it is
            either the first column outside the region or the first column the ink cannot reach; either way
            the running total there is zero by the identity below, so a pixel at it would be a span of no
            coverage. The residual read after the loop is what that slot is for. */

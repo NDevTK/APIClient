@@ -254,7 +254,8 @@ typedef enum {
                                     per run */
     DISPLAY_MARK_GROUP_BEGIN,    /* the marks up to the matching GROUP_END are painted into an offscreen image
                                     that is composited at `opacity` (css-color-4 §3.3 "Transparency: the opacity
-                                    property"); groups nest and every one is closed */
+                                    property"); groups nest and every one is closed. `rect` is the union of the
+                                    visual rects of the marks it holds, which the list computes on append */
     DISPLAY_MARK_GROUP_END,
     DISPLAY_MARK_PATH,           /* one SVG shape's fill or stroke (SVG 2 §13 "Painting"): the list's path
                                     `path` names, painted in `color` and clipped to `rect` */
@@ -447,6 +448,10 @@ typedef struct {
     DisplayPx         radii[4][2];
     /* The GROUP_BEGIN kind's opacity, in [0, 1). */
     double            opacity;
+    /* The GROUP_BEGIN kind's bounds beside `rect`, written by the list: whether a mark it holds is the canvas,
+       whose area is infinite, and the index + 1 of the group enclosing it (0 for none). */
+    uint32_t          group_parent;
+    uint8_t           group_unbounded;
     /* The PATH kind's index into the list's own paths. */
     uint32_t          path;
     /* The GRADIENT kind's index into the list's own gradients. */
@@ -475,6 +480,9 @@ typedef struct {
     DisplayGradient *grad;
     size_t         grad_n;
     size_t         grad_cap;
+    /* The index + 1 of the innermost GROUP_BEGIN not yet closed, 0 for none: the group an appended mark's
+       visual rect is united into. */
+    size_t         open_group;
 } DisplayList;
 
 void display_list_init(DisplayList *dl);
@@ -488,7 +496,10 @@ void display_list_free(DisplayList *dl);
 void display_list_seal(DisplayList *dl);
 
 /* APPENDS A COPY of `mark` to the end — which is the ONLY way ink enters a list, so the sequence a list holds
-   is the sequence its builder produced and there is no second road for a mark to arrive out of order. */
+   is the sequence its builder produced and there is no second road for a mark to arrive out of order. A
+   GROUP_BEGIN arrives with a zero `rect` and no group fields; the list grows its bounds as marks arrive, as
+   Blink's paint chunks carry the union of their items' visual rects, so a rasterizer bounds the group's
+   offscreen image by what it holds (Skia's saveLayer bounds). */
 void display_list_append(DisplayList *dl, const DisplayMark *mark);
 
 /* TAKES A COPY of `w` by `h` non-premultiplied RGBA8 pixels into the list and answers the INDEX a

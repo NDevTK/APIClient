@@ -77,7 +77,7 @@ static void dlr_fill(const RasterPath *p, const CssColor *color, RasterSurface *
        bounds `CHECK` on every span an identity rather than a hope: the fill discards what falls outside the
        region it was given, so a region larger than the surface would be a run composited past the end of the
        allocation. */
-    nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->width, surface->height,
+    nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->x, surface->y, surface->width, surface->height,
                          raster_paint_span, &paint);
     /* TWO COUNTERS IN TWO COMPONENTS, HELD TO EACH OTHER. core/graphics/raster_surface.h states why the sink
        keeps its own: "a fill that emitted runs nobody received and a fill that emitted none are the same
@@ -856,14 +856,23 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
  * that this file applies the ONE transform in the road, and core/css/font_metrics.h states the other side of
  * the same seam — its `em_px` is "how many of the destination's own pixels one em is", so "the ratio arrives
  * multiplied in, or it does not arrive". An empty outline (U+0020's) fills nothing. */
-static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface,
+static bool dlr_ink_within(const double b[4], const RasterSurface *target, const RasterSurface *layer);
+
+static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface, const RasterSurface *target,
                       DisplayListRasterCount *count)
 {
     RasterPath p;
+    double b[4];
 
     raster_path_init(&p);
     font_metrics_glyph_outline(m->glyph.face, m->glyph.glyph, m->glyph.em.px * s, m->glyph.origin_x.px * s,
                                m->glyph.origin_y.px * s, &p);
+    /* A glyph is the one kind whose visual rect is not its `rect`: display_list.c bounds it by the outline's
+       control points, and a group's surface (`surface`, composited into `target`) holds that bound. */
+    DCHECKF(target == NULL || !raster_path_control_bounds(&p, b) || dlr_ink_within(b, target, surface),
+            "glyph %u's outline reaches outside the %dx%d group surface at (%d, %d) it is drawn into; the "
+            "group's bounds are the list's union of its marks' visual rects", (unsigned)m->glyph.glyph,
+            surface->width, surface->height, surface->x, surface->y);
     dlr_fill(&p, &m->color, surface, count);
     raster_path_free(&p);
 }
@@ -925,9 +934,9 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
        because a coverage out of range is a wrong PIXEL and not a wrong ADDRESS. Neither operand is a
        document's: both are numbers core/graphics/rasterizer.c computed from a region this codebase
        allocated. */
-    CHECKF(y >= 0 && y < s->height && x >= 0 && len >= 1 && x <= s->width - len,
+    CHECKF(y >= s->y && y - s->y < s->height && x >= s->x && len >= 1 && x - s->x <= s->width - len,
            "an image span outside the surface it is being composited into — row %d, columns %d..%d of a %dx%d "
-           "surface", y, x, x + len - 1, s->width, s->height);
+           "surface at (%d, %d)", y, x, x + len - 1, s->width, s->height, s->x, s->y);
     DCHECKF(coverage > 0.0 && coverage <= 1.0,
             "an image span of coverage %g — a run of zero coverage is ink nothing downstream could tell from "
             "its absence and is not emitted, and a coverage above one is a fold that did not saturate",
@@ -937,7 +946,7 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
     p->spans++;
     p->pixels += (size_t)len;
 
-    row = s->px + ((size_t)y * (size_t)s->width + (size_t)x) * 4;
+    row = raster_surface_at(s, x, y);
     for (i = 0; i < len; i++) {
         uint8_t *q = row + (size_t)i * 4;
         const uint8_t *src;
@@ -1082,8 +1091,8 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
     clip.y0 = m->rect[1].px * s;
     clip.x1 = (m->rect[0].px + m->rect[2].px) * s;
     clip.y1 = (m->rect[1].px + m->rect[3].px) * s;
-    raster_fill(&e, p->stroke ? RASTER_FILL_NONZERO : (RasterFillRule)p->fill_rule, surface->width,
-                surface->height, dlr_clip_span, &clip);
+    raster_fill(&e, p->stroke ? RASTER_FILL_NONZERO : (RasterFillRule)p->fill_rule, surface->x, surface->y,
+                surface->width, surface->height, dlr_clip_span, &clip);
     raster_edges_free(&e);
     count->spans += paint.spans;
     count->pixels += paint.pixels;
@@ -1115,7 +1124,8 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
     raster_path_rect(&p, paint.dx, paint.dy, paint.dw, paint.dh);
     raster_edges_init(&e);
     raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
-    nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->width, surface->height, dlr_image_span, &paint);
+    nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->x, surface->y, surface->width, surface->height,
+                         dlr_image_span, &paint);
     /* TWO COUNTERS HELD TO EACH OTHER, which is `dlr_fill`'s own identity one kind over: a fill that emitted
        runs nobody received and a fill that emitted none are the same number at the caller, and two counts
        that must agree are not. A run this sink DROPPED for a transparent source still arrives here, because
@@ -1174,9 +1184,9 @@ static void dlr_gradient_span(void *user, int y, int x, int len, double coverage
     uint8_t *q;
     int i, k;
 
-    CHECKF(y >= 0 && y < s->height && x >= 0 && len >= 1 && x <= s->width - len,
-           "a gradient span outside its surface: row %d, columns %d..%d of %dx%d", y, x, x + len - 1, s->width,
-           s->height);
+    CHECKF(y >= s->y && y - s->y < s->height && x >= s->x && len >= 1 && x - s->x <= s->width - len,
+           "a gradient span outside its surface: row %d, columns %d..%d of %dx%d at (%d, %d)", y, x, x + len - 1,
+           s->width, s->height, s->x, s->y);
     DCHECKF(coverage > 0.0 && coverage <= 1.0, "a gradient span of coverage %g", coverage);
     p->spans++;
     p->pixels += (size_t)len;
@@ -1196,7 +1206,7 @@ static void dlr_gradient_span(void *user, int y, int x, int len, double coverage
         }
         as = a * coverage;
         if (as <= 0.0) continue;
-        q = s->px + ((size_t)y * (size_t)s->width + (size_t)(x + i)) * 4;
+        q = raster_surface_at(s, x + i, y);
         ad = (double)q[3] / 255.0;
         keep = ad * (1.0 - as);
         ao = as + keep;
@@ -1221,7 +1231,8 @@ static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, 
     else dlr_rrect_contour(&p, &b);
     raster_edges_init(&e);
     raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
-    nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->width, surface->height, dlr_gradient_span, &paint);
+    nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->x, surface->y, surface->width, surface->height,
+                         dlr_gradient_span, &paint);
     DCHECKF(nspans == paint.spans, "a gradient fill emitted %zu runs and the sampler received %zu", nspans,
             paint.spans);
     raster_edges_free(&e);
@@ -1230,11 +1241,51 @@ static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, 
     count->pixels += paint.pixels;
 }
 
+/* Whether device box `b` (x0, y0, x1, y1), clipped to `target`, lies on `layer`. */
+static bool dlr_ink_within(const double b[4], const RasterSurface *target, const RasterSurface *layer)
+{
+    double x0 = fmax(floor(b[0]), (double)target->x), y0 = fmax(floor(b[1]), (double)target->y);
+    double x1 = fmin(ceil(b[2]), (double)target->x + target->width);
+    double y1 = fmin(ceil(b[3]), (double)target->y + target->height);
+
+    if (!(x1 > x0 && y1 > y0)) return true;
+    return x0 >= (double)layer->x && y0 >= (double)layer->y && x1 <= (double)layer->x + layer->width &&
+           y1 <= (double)layer->y + layer->height;
+}
+
+/* The pixels by which a group's surface overhangs its device bounds: the fill reads one column left of its ink,
+   and a glyph outline drawn at device scale can differ from its CSS-pixel bound times the scale in the last
+   bits. With it, every pixel the group holds has the coverage an unbounded surface would give it. */
+#define DLR_GROUP_MARGIN_PX 2.0
+
+/* A group's offscreen image, as Skia's saveLayer bounds a layer by its bounds intersected with the clip: the
+   list's union of the group's visual rects in device pixels, within `target`, so memory scales with what the
+   group holds rather than with the target. A group holding the canvas covers `target`. */
+static void dlr_group_surface(const DisplayMark *m, double s, const RasterSurface *target, RasterSurface *out)
+{
+    double x0, y0, x1, y1;
+
+    if (m->group_unbounded) {
+        raster_surface_init_at(out, target->x, target->y, target->width, target->height);
+        return;
+    }
+    x0 = fmax(floor(m->rect[0].px * s) - DLR_GROUP_MARGIN_PX, (double)target->x);
+    y0 = fmax(floor(m->rect[1].px * s) - DLR_GROUP_MARGIN_PX, (double)target->y);
+    x1 = fmin(ceil((m->rect[0].px + m->rect[2].px) * s) + DLR_GROUP_MARGIN_PX, (double)target->x + target->width);
+    y1 = fmin(ceil((m->rect[1].px + m->rect[3].px) * s) + DLR_GROUP_MARGIN_PX, (double)target->y + target->height);
+    if (!(m->rect[2].px > 0.0 && m->rect[3].px > 0.0) || !(x1 > x0 && y1 > y0)) {
+        raster_surface_init_at(out, target->x, target->y, 0, 0);
+        return;
+    }
+    raster_surface_init_at(out, (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
+}
+
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
-    /* css-color-4 §3.3's offscreen images, one per open group, innermost last. A mark draws into the innermost
-       open group, else into `base`; the array moves as it grows, so no pointer into it is kept across marks. */
+    /* css-color-4 §3.3's offscreen images, one per open group, innermost last, each bounded by its group's
+       bounds within the surface it composites into. A mark draws into the innermost open group, else into
+       `base`; the array moves as it grows, so no pointer into it is kept across marks. */
     RasterSurface *const base = surface;
     RasterSurface *group = NULL;
     double *group_opacity = NULL;
@@ -1269,7 +1320,7 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
                 group_opacity = realloc(group_opacity, cap * sizeof *group_opacity);
                 CHECK(group != NULL && group_opacity != NULL, "out of memory growing the open paint groups");
             }
-            raster_surface_init(&group[depth], base->width, base->height);
+            dlr_group_surface(m, s, dst, &group[depth]);
             group_opacity[depth] = m->opacity;
             depth++;
             count->marks++;
@@ -1292,7 +1343,7 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
            intersection with a finite surface is the whole of that surface whatever region this user agent
            established. */
         case DISPLAY_MARK_FILL_CANVAS:
-            dlr_fill_rect(0.0, 0.0, (double)dst->width, (double)dst->height,
+            dlr_fill_rect((double)dst->x, (double)dst->y, (double)dst->width, (double)dst->height,
                           &m->color, dst, count);
             count->marks++;
             break;
@@ -1310,7 +1361,7 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
            PROCESSED, so a U+0020 is a mark here that contributes to neither `spans` nor `pixels`, and those
            two beside it are what say how much of the text was drawn. */
         case DISPLAY_MARK_GLYPH:
-            dlr_glyph(m, s, dst, count);
+            dlr_glyph(m, s, dst, depth == 0 ? NULL : depth == 1 ? base : &group[depth - 2], count);
             count->marks++;
             break;
         /* THE ONE ARM THAT NEEDS THE LIST AND NOT JUST THE MARK, which is `DisplayImage`'s ownership answer

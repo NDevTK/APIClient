@@ -205,6 +205,33 @@ void raster_path_rect(RasterPath *p, double x, double y, double w, double h)
     rp_open_subpath(p, x, y);
 }
 
+bool raster_path_control_bounds(const RasterPath *p, double out[4])
+{
+    size_t i = 0;
+    bool any = false;
+
+    while (i < p->n) {
+        CanvasPathOp op = (CanvasPathOp)(int)p->v[i];
+        int w = canvas_path_op_width(op);
+
+        DCHECK(op != CANVAS_PATH_OP_ARC, "control bounds were asked of a path holding an arc, whose operands are a "
+                                         "centre, radii and angles rather than points");
+        DCHECKF(w >= 1 && i + (size_t)w <= p->n, "a path op of width %d at %zu overruns its %zu-slot stream", w, i,
+                p->n);
+        for (int k = 1; k + 1 < w; k += 2) {
+            double x = p->v[i + (size_t)k], y = p->v[i + (size_t)k + 1];
+
+            if (!any || x < out[0]) out[0] = x;
+            if (!any || y < out[1]) out[1] = y;
+            if (!any || x > out[2]) out[2] = x;
+            if (!any || y > out[3]) out[3] = y;
+            any = true;
+        }
+        i += (size_t)w;
+    }
+    return any;
+}
+
 /* ---- the edge list --------------------------------------------------------------------------------------- */
 
 void raster_edges_init(RasterEdges *e) { e->v = NULL; e->n = 0; e->cap = 0; }

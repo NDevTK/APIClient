@@ -47094,7 +47094,7 @@ static size_t tf_raster_fill_count(const RasterPath *p, RasterFillRule rule, int
     raster_path_flatten(p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     if (edges_out) *edges_out = e.n;
     tf_raster_count_init(c);
-    spans = raster_fill(&e, rule, w, h, tf_raster_count, c);
+    spans = raster_fill(&e, rule, 0, 0, w, h, tf_raster_count, c);
     raster_edges_free(&e);
     return spans;
 }
@@ -47111,7 +47111,7 @@ static uint64_t tf_raster_paint_checksum(const RasterPath *p, RasterFillRule rul
     raster_path_flatten(p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     raster_surface_init(&s, w, h);
     raster_paint_init(&paint, &s, 1.0, 0.0, 0.0, 1.0);   /* opaque red */
-    raster_fill(&e, rule, w, h, raster_paint_span, &paint);
+    raster_fill(&e, rule, 0, 0, w, h, raster_paint_span, &paint);
     sum = raster_surface_checksum(&s);
     /* The counters travel and the SURFACE does not: `s` is this function's own and a copied pointer to it
        would outlive it, which is a dangling field a reader would eventually dereference. */
@@ -47298,7 +47298,7 @@ TF_UNIT void raster_stroke_selftest(void)
     raster_edges_init(&e);
     raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     raster_paint_init(&paint, &s, 1, 1, 1, 1);
-    raster_fill(&e, RASTER_FILL_NONZERO, 400, 300, raster_paint_span, &paint);
+    raster_fill(&e, RASTER_FILL_NONZERO, 0, 0, 400, 300, raster_paint_span, &paint);
     raster_edges_free(&e);
     raster_path_free(&p);
 #define TF_STROKE(build, w, cap, join, ml, dash, dn)                                                               \
@@ -47309,7 +47309,7 @@ TF_UNIT void raster_stroke_selftest(void)
         raster_edges_init(&e);                                                                                   \
         raster_path_stroke(&p, ID, &st, RASTER_FLATTEN_TOLERANCE_PX, &e);                                        \
         raster_paint_init(&paint, &s, 0, 0, 0, 1);                                                               \
-        raster_fill(&e, RASTER_FILL_NONZERO, 400, 300, raster_paint_span, &paint);                               \
+        raster_fill(&e, RASTER_FILL_NONZERO, 0, 0, 400, 300, raster_paint_span, &paint);                               \
         raster_edges_free(&e);                                                                                   \
         raster_path_free(&p);                                                                                    \
     } while (0)
@@ -47414,7 +47414,7 @@ TF_UNIT void raster_selftest(void)
     raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     raster_surface_init(&s, 8, 8);
     raster_paint_init(&paint, &s, 1.0, 0.0, 0.0, 1.0);
-    raster_fill(&e, RASTER_FILL_NONZERO, 8, 8, raster_paint_span, &paint);
+    raster_fill(&e, RASTER_FILL_NONZERO, 0, 0, 8, 8, raster_paint_span, &paint);
     raster_surface_get(&s, 2, 2, px);
     CHECKF(px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255,
            "an interior pixel of an opaque red fill is (%u, %u, %u, %u) — source-over of an opaque source is "
@@ -47450,7 +47450,7 @@ TF_UNIT void raster_selftest(void)
     raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     raster_surface_init(&s, 8, 8);
     raster_paint_init(&paint, &s, 1.0, 0.0, 0.0, 1.0);
-    raster_fill(&e, RASTER_FILL_NONZERO, 8, 8, raster_paint_span, &paint);
+    raster_fill(&e, RASTER_FILL_NONZERO, 0, 0, 8, 8, raster_paint_span, &paint);
     raster_surface_get(&s, 2, 2, px);
     CHECKF(px[0] == 255 && px[3] == 128,
            "a half-covered pixel of an opaque red fill is (%u, ., ., %u) where non-premultiplied source-over "
@@ -47539,7 +47539,7 @@ TF_UNIT void raster_selftest(void)
     raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     raster_surface_init(&s, 32, 32);
     raster_paint_init(&paint, &s, 1.0, 0.0, 0.0, 1.0);
-    raster_fill(&e, RASTER_FILL_NONZERO, 32, 32, raster_paint_span, &paint);
+    raster_fill(&e, RASTER_FILL_NONZERO, 0, 0, 32, 32, raster_paint_span, &paint);
     raster_surface_get(&s, 16, 16, px);
     CHECKF(px[3] == 255, "the centre pixel of a filled circle has an alpha of %u — the inscribed polygon of a "
                          "23-sided approximation of radius 10 contains a circle of radius 9.9, so the centre "
@@ -47665,7 +47665,7 @@ TF_UNIT void raster_bytes_selftest(void)
     raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     sum_before = raster_surface_checksum(&s);
     raster_paint_init(&paint, &s, 1.0, 0.0, 0.0, 1.0);   /* opaque red: green and blue quantize to 0 */
-    raster_fill(&e, RASTER_FILL_NONZERO, s.width, s.height, raster_paint_span, &paint);
+    raster_fill(&e, RASTER_FILL_NONZERO, 0, 0, s.width, s.height, raster_paint_span, &paint);
     sum_after = raster_surface_checksum(&s);
     raster_edges_free(&e);
     raster_path_free(&p);

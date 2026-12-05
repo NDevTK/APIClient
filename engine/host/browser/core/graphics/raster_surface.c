@@ -1,6 +1,7 @@
 /* THE DESTINATION — an RGBA bitmap and one source-over composite. See raster_surface.h for why the components
    are non-premultiplied, why the clamp and the quantization belong here rather than to the cascade, and why
    the rounding is stated. */
+#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -14,14 +15,23 @@
 
 void raster_surface_init(RasterSurface *s, int width, int height)
 {
+    raster_surface_init_at(s, 0, 0, width, height);
+}
+
+void raster_surface_init_at(RasterSurface *s, int x, int y, int width, int height)
+{
     size_t bytes;
 
     /* A NEGATIVE DIMENSION IS THIS CODEBASE'S OWN CONVERSION AND NOT A PAGE'S NUMBER. HTML's `width` and
        `height` content attributes are `unsigned long`, so whatever a page writes arrives non-negative; an int
        below zero here is the conversion that produced it having gone wrong. */
     DCHECK(width >= 0 && height >= 0, "a raster surface with a negative dimension");
+    DCHECKF(x <= INT_MAX - width && y <= INT_MAX - height,
+            "a %dx%d surface at device (%d, %d) ends past an int's range", width, height, x, y);
     s->width = width;
     s->height = height;
+    s->x = x;
+    s->y = y;
     s->px = NULL;
     if (width <= 0 || height <= 0) return;
     CHECK((size_t)width <= SIZE_MAX / 4 / (size_t)height,
@@ -38,6 +48,8 @@ void raster_surface_free(RasterSurface *s)
     s->px = NULL;
     s->width = 0;
     s->height = 0;
+    s->x = 0;
+    s->y = 0;
 }
 
 /* TOTAL, AND NaN GOES TO ZERO RATHER THAN THROUGH. `!(v > 0)` rather than `v < 0` is what makes it total: a
@@ -95,9 +107,9 @@ void raster_paint_span(void *user, int y, int x, int len, double coverage)
        is a wrong PIXEL and not a wrong ADDRESS, so it stays where an assertion about this engine's own logic
        belongs. Neither operand is anybody's page input: a span is a number core/graphics/rasterizer.c
        computed from a region this codebase allocated. */
-    CHECKF(y >= 0 && y < s->height && x >= 0 && len >= 1 && x <= s->width - len,
+    CHECKF(y >= s->y && y - s->y < s->height && x >= s->x && len >= 1 && x - s->x <= s->width - len,
            "a span outside the surface it is being composited into — row %d, columns %d..%d of a %dx%d "
-           "surface", y, x, x + len - 1, s->width, s->height);
+           "surface at (%d, %d)", y, x, x + len - 1, s->width, s->height, s->x, s->y);
     DCHECKF(coverage > 0.0 && coverage <= 1.0,
             "a span of coverage %g — a run of zero coverage is ink nothing downstream could tell from its "
             "absence and is not emitted, and a coverage above one is a fold that did not saturate", coverage);
@@ -116,7 +128,7 @@ void raster_paint_span(void *user, int y, int x, int len, double coverage)
     as = rs_clamp01(p->a) * coverage;
     if (as <= 0.0) return;      /* a fully transparent paint changes no byte, whatever the coverage */
 
-    row = s->px + ((size_t)y * (size_t)s->width + (size_t)x) * 4;
+    row = raster_surface_at(s, x, y);
     for (i = 0; i < len; i++) {
         uint8_t *q = row + (size_t)i * 4;
         double ad = (double)q[3] / 255.0;
@@ -136,37 +148,43 @@ void raster_paint_span(void *user, int y, int x, int len, double coverage)
 
 void raster_surface_composite(RasterSurface *dst, const RasterSurface *src, double alpha)
 {
-    size_t n, i;
+    int r, c;
 
-    DCHECKF(dst != NULL && src != NULL && dst->width == src->width && dst->height == src->height,
-            "a surface was composited onto one of another size (%dx%d onto %dx%d)", src ? src->width : -1,
-            src ? src->height : -1, dst ? dst->width : -1, dst ? dst->height : -1);
+    DCHECKF(dst != NULL && src != NULL, "a surface composite from or onto nothing");
+    DCHECKF(src->width == 0 || src->height == 0 ||
+            (src->x >= dst->x && src->y >= dst->y && src->x - dst->x <= dst->width - src->width &&
+             src->y - dst->y <= dst->height - src->height),
+            "a %dx%d surface at (%d, %d) was composited onto a %dx%d one at (%d, %d) that does not hold it; a "
+            "layer's bounds are intersected with its target's", src->width, src->height, src->x, src->y,
+            dst->width, dst->height, dst->x, dst->y);
     DCHECKF(alpha >= 0.0 && alpha <= 1.0, "a surface was composited at alpha %g", alpha);
     if (dst->px == NULL || src->px == NULL) return;
-    n = (size_t)dst->width * (size_t)dst->height;
-    for (i = 0; i < n; i++) {
-        const uint8_t *p = src->px + i * 4;
-        uint8_t *q = dst->px + i * 4;
-        double as = ((double)p[3] / 255.0) * alpha, ad, keep, ao;
+    for (r = 0; r < src->height; r++) {
+        const uint8_t *p = src->px + (size_t)r * (size_t)src->width * 4;
+        uint8_t *q = raster_surface_at(dst, src->x, src->y + r);
 
-        if (as <= 0.0) continue;
-        ad = (double)q[3] / 255.0;
-        keep = ad * (1.0 - as);
-        ao = as + keep;
-        q[0] = raster_surface_quantize((((double)p[0] / 255.0) * as + ((double)q[0] / 255.0) * keep) / ao);
-        q[1] = raster_surface_quantize((((double)p[1] / 255.0) * as + ((double)q[1] / 255.0) * keep) / ao);
-        q[2] = raster_surface_quantize((((double)p[2] / 255.0) * as + ((double)q[2] / 255.0) * keep) / ao);
-        q[3] = raster_surface_quantize(ao);
+        for (c = 0; c < src->width; c++, p += 4, q += 4) {
+            double as = ((double)p[3] / 255.0) * alpha, ad, keep, ao;
+
+            if (as <= 0.0) continue;
+            ad = (double)q[3] / 255.0;
+            keep = ad * (1.0 - as);
+            ao = as + keep;
+            q[0] = raster_surface_quantize((((double)p[0] / 255.0) * as + ((double)q[0] / 255.0) * keep) / ao);
+            q[1] = raster_surface_quantize((((double)p[1] / 255.0) * as + ((double)q[1] / 255.0) * keep) / ao);
+            q[2] = raster_surface_quantize((((double)p[2] / 255.0) * as + ((double)q[2] / 255.0) * keep) / ao);
+            q[3] = raster_surface_quantize(ao);
+        }
     }
 }
 
 void raster_surface_get(const RasterSurface *s, int x, int y, uint8_t rgba[4])
 {
-    DCHECKF(x >= 0 && x < s->width && y >= 0 && y < s->height,
-            "a read outside a %dx%d surface at (%d, %d) — a coordinate handed to this entry is an index this "
-            "codebase composed", s->width, s->height, x, y);
+    DCHECKF(x >= s->x && x - s->x < s->width && y >= s->y && y - s->y < s->height,
+            "a read outside a %dx%d surface at (%d, %d) of device (%d, %d) — a coordinate handed to this entry "
+            "is an index this codebase composed", s->width, s->height, s->x, s->y, x, y);
     if (s->px == NULL) { rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0; return; }
-    memcpy(rgba, s->px + ((size_t)y * (size_t)s->width + (size_t)x) * 4, 4);
+    memcpy(rgba, raster_surface_at(s, x, y), 4);
 }
 
 size_t raster_surface_bytes(const RasterSurface *s)

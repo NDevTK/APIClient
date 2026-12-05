@@ -153,4 +153,9 @@ typedef struct {
 
 void raster_path_walk(const RasterPath *p, double tolerance_px, const RasterPathSink *sink, void *user);
 
+/* The bounding box of `p`'s points, control points included, as x0, y0, x1, y1: a quadratic or cubic Bézier
+   lies in its control points' convex hull, so every pixel the path's fill can touch is inside it. False for a
+   path with no point. An ARC op's operands are not points, and no caller asks this of a path that holds one. */
+bool raster_path_control_bounds(const RasterPath *p, double out[4]);
+
 #endif /* ENGINE_HOST_BROWSER_CORE_GRAPHICS_RASTER_PATH_H */

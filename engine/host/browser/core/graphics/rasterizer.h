@@ -65,8 +65,9 @@ typedef enum {
    absence, which is the rule core/paint/display_list.h already applies to an alpha of zero. */
 typedef void (*RasterSpanFn)(void *user, int y, int x, int len, double coverage);
 
-/* Fill `edges` into a `width` x `height` device region under `rule`, calling `sink` for every run of nonzero
-   coverage, and return the number of runs. Nothing is allocated that outlives the call.
+/* Fill `edges` into the device region [left, left + width) x [top, top + height) under `rule`, calling `sink` for every
+   run of nonzero coverage in device coordinates, and return the number of runs. The coverage of a pixel does
+   not depend on the region, only whether it is reported. Nothing is allocated that outlives the call.
    THE REGION IS THE FILL'S AND NOT A SURFACE'S, so a caller may fill into a coverage mask, a counter or a
    bitmap without this component knowing which. Pixels outside it are never reported, which is
    §4.12.5.1.22 "Drawing model"'s own last step — "When compositing onto the output bitmap, pixels that would
@@ -77,7 +78,7 @@ typedef void (*RasterSpanFn)(void *user, int y, int x, int len, double coverage)
    filled" requires of a fill. The
    arithmetic rests on it: within any horizontal band the signed vertical extents of a closed chain sum to
    zero, so every row's accumulation must return to zero, and this asserts per row that it does. */
-size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int width, int height,
+size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int left, int top, int width, int height,
                    RasterSpanFn sink, void *user);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_GRAPHICS_RASTERIZER_H */

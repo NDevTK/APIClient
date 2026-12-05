@@ -39,16 +39,29 @@
 
 /* `px` is four bytes per pixel, R G B A, row-major, `4 * width * height` of them. A zero-area surface holds
    NULL rather than an empty allocation, which is a state rather than an absence: `width` and `height` say
-   which, and HTML admits a canvas of either dimension zero. */
+   which, and HTML admits a canvas of either dimension zero.
+   The surface covers device pixels [x, x + width) x [y, y + height): a fill reports spans and a reader asks
+   pixels in device coordinates, so a layer smaller than the target it composites into (Skia's saveLayer
+   bounds) is addressed in the target's own space. */
 typedef struct {
     uint8_t *px;
     int      width;
     int      height;
+    int      x;
+    int      y;
 } RasterSurface;
 
 /* §4.12.5.1.22 "Drawing model"'s own starting bitmap — "Render the shape or image onto an infinite
-   transparent black bitmap" — so a new surface is transparent black and not opaque white. */
+   transparent black bitmap" — so a new surface is transparent black and not opaque white. `raster_surface_init`
+   places it at the device origin. */
 void raster_surface_init(RasterSurface *s, int width, int height);
+void raster_surface_init_at(RasterSurface *s, int x, int y, int width, int height);
+
+/* The first byte of device pixel (x, y), which the caller has checked lies on `s` and that `s` holds pixels. */
+static inline uint8_t *raster_surface_at(const RasterSurface *s, int x, int y)
+{
+    return s->px + ((size_t)(y - s->y) * (size_t)s->width + (size_t)(x - s->x)) * 4;
+}
 void raster_surface_free(RasterSurface *s);
 
 /* ONE SOLID PAINT OVER ONE SURFACE, and the counters that make a fill through it checkable. `r`, `g`, `b` are
@@ -70,13 +83,13 @@ void raster_paint_init(RasterPaint *p, RasterSurface *s, double r, double g, dou
    that pretends otherwise. */
 void raster_paint_span(void *user, int y, int x, int len, double coverage);
 
-/* One pixel's four components, for a fixture or a comparison. Out-of-range coordinates are this codebase's
-   own indexing error and are asserted. */
+/* One pixel's four components at device (x, y), for a fixture or a comparison. Out-of-range coordinates are
+   this codebase's own indexing error and are asserted. */
 void raster_surface_get(const RasterSurface *s, int x, int y, uint8_t rgba[4]);
 
-/* `src` composited onto `dst` of the same size with every source alpha scaled by `alpha`, source-over as
-   raster_paint_span composites: the step css-color-4 §3.3 "Transparency: the opacity property" describes, an
-   offscreen rendering blended "into the current composite rendering". */
+/* `src` composited onto the pixels of `dst` it covers, with every source alpha scaled by `alpha`, source-over
+   as raster_paint_span composites: the step css-color-4 §3.3 "Transparency: the opacity property" describes,
+   an offscreen rendering blended "into the current composite rendering". `src` lies inside `dst`. */
 void raster_surface_composite(RasterSurface *dst, const RasterSurface *src, double alpha);
 
 /* THE ONE QUANTIZATION — a component in [0, 1] to the byte this surface stores, clamped and rounded half up.

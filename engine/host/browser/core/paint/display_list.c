@@ -11,6 +11,8 @@
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
 #include "core/canvas/canvas_path.h"      /* the op stream a path mark's geometry is spelled in */
+#include "core/css/font_metrics.h"        /* a glyph's outline, whose control points bound its ink */
+#include "core/graphics/raster_path.h"
 #include "core/graphics/rasterizer.h"     /* RasterFillRule */
 #include "core/graphics/raster_stroke.h"  /* RasterLineCap, RasterLineJoin */
 #include "core/paint/display_list.h"
@@ -275,6 +277,8 @@ static bool dl_rect_extents_are_non_negative(const DisplayMark *m)
 void display_list_seal(DisplayList *dl)
 {
     DCHECK(dl != NULL, "a display list was sealed through no list");
+    DCHECKF(dl->open_group == 0, "a display list was sealed with the group opened at mark %zu still open",
+            dl->open_group - 1);
     if (dl->n < dl->cap) {
         DisplayMark *v = dl->n ? lexbor_realloc(dl->v, dl->n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->n == 0, "a display list could not give back its spare capacity");
@@ -316,6 +320,7 @@ void display_list_init(DisplayList *dl)
     dl->path_n = dl->path_cap = 0;
     dl->grad = NULL;
     dl->grad_n = dl->grad_cap = 0;
+    dl->open_group = 0;
 }
 
 /* RELEASES BOTH ARRAYS — the marks and the PIXELS THE LIST OWNS. display_list.h's ownership paragraph says
@@ -343,6 +348,7 @@ void display_list_free(DisplayList *dl)
     free(dl->v);
     dl->v = NULL;
     dl->n = dl->cap = 0;
+    dl->open_group = 0;
 }
 
 uint32_t display_list_add_bitmap(DisplayList *dl, const uint8_t *rgba, uint32_t w, uint32_t h, size_t n)
@@ -539,6 +545,112 @@ size_t display_list_bitmap_count(const DisplayList *dl)
     return dl->img_n;
 }
 
+/* A mark's visual rect (Blink's DisplayItem::VisualRect): the CSS-pixel box x0, y0, x1, y1 its ink lies in, and
+   the facts its lengths came from. False for a mark that inks nothing measurable; `unbounded` for the canvas,
+   whose area is infinite (CSS 2.1 §2.3.1 "The canvas"). The rect kinds draw inside `rect`: a border inward from
+   its border box, a path clipped to it. A glyph is bounded by its outline's control points. */
+static bool dl_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env, bool *unbounded)
+{
+    RasterPath p;
+    bool any;
+
+    *unbounded = false;
+    *env = CSS_ENV_NONE;
+    switch (m->kind) {
+    case DISPLAY_MARK_FILL_CANVAS:
+        *unbounded = true;
+        return false;
+    case DISPLAY_MARK_FILL_RECT:
+    case DISPLAY_MARK_BORDER:
+    case DISPLAY_MARK_IMAGE:
+    case DISPLAY_MARK_GRADIENT:
+    case DISPLAY_MARK_PATH:
+        for (int k = 0; k < 4; k++) *env |= m->rect[k].env;
+        r[0] = m->rect[0].px;
+        r[1] = m->rect[1].px;
+        r[2] = m->rect[0].px + m->rect[2].px;
+        r[3] = m->rect[1].px + m->rect[3].px;
+        return m->rect[2].px > 0.0 && m->rect[3].px > 0.0;
+    case DISPLAY_MARK_GLYPH:
+        if (!(m->glyph.em.px > 0.0)) return false;
+        *env = m->glyph.origin_x.env | m->glyph.origin_y.env | m->glyph.em.env;
+        raster_path_init(&p);
+        font_metrics_glyph_outline(m->glyph.face, m->glyph.glyph, m->glyph.em.px, m->glyph.origin_x.px,
+                                   m->glyph.origin_y.px, &p);
+        any = raster_path_control_bounds(&p, r);
+        raster_path_free(&p);
+        return any;
+    case DISPLAY_MARK_GROUP_BEGIN:
+    case DISPLAY_MARK_GROUP_END:
+        return false;
+    }
+    return false;
+}
+
+/* Unites x0, y0, x1, y1 (and `env`) into group mark `g`'s bounds; a zero-area `rect` holds nothing yet. */
+static void dl_group_unite(DisplayMark *g, const double r[4], CssEnvSet env)
+{
+    double x0 = r[0], y0 = r[1], x1 = r[2], y1 = r[3];
+
+    DCHECKF(isfinite(x0) && isfinite(y0) && isfinite(x1) && isfinite(y1) && x0 <= x1 && y0 <= y1,
+            "a visual rect (%g, %g)-(%g, %g) is not a finite box", x0, y0, x1, y1);
+    if (g->rect[2].px > 0.0 && g->rect[3].px > 0.0) {
+        x0 = fmin(x0, g->rect[0].px);
+        y0 = fmin(y0, g->rect[1].px);
+        x1 = fmax(x1, g->rect[0].px + g->rect[2].px);
+        y1 = fmax(y1, g->rect[1].px + g->rect[3].px);
+        env |= g->rect[0].env;
+    }
+    g->rect[0] = (DisplayPx){ x0, env };
+    g->rect[1] = (DisplayPx){ y0, env };
+    g->rect[2] = (DisplayPx){ x1 - x0, env };
+    g->rect[3] = (DisplayPx){ y1 - y0, env };
+}
+
+/* The group bookkeeping of one append at index `at`: a GROUP_BEGIN opens, a GROUP_END closes the innermost
+   open group and unites its bounds into its parent's, and any other mark unites its visual rect into the
+   innermost open group. */
+static void dl_track_groups(DisplayList *dl, size_t at)
+{
+    DisplayMark *m = &dl->v[at], *g;
+    double r[4];
+    CssEnvSet env;
+    bool unbounded;
+
+    switch (m->kind) {
+    case DISPLAY_MARK_GROUP_BEGIN:
+        CHECK(at < UINT32_MAX, "a display list holds more marks than a group's parent index can name");
+        m->group_parent = (uint32_t)dl->open_group;
+        dl->open_group = at + 1;
+        return;
+    case DISPLAY_MARK_GROUP_END:
+        DCHECKF(dl->open_group > 0, "display mark %zu closes a paint group none opened", at);
+        g = &dl->v[dl->open_group - 1];
+        dl->open_group = g->group_parent;
+        if (dl->open_group == 0) return;
+        if (g->group_unbounded) dl->v[dl->open_group - 1].group_unbounded = 1;
+        if (!(g->rect[2].px > 0.0 && g->rect[3].px > 0.0)) return;
+        r[0] = g->rect[0].px;
+        r[1] = g->rect[1].px;
+        r[2] = g->rect[0].px + g->rect[2].px;
+        r[3] = g->rect[1].px + g->rect[3].px;
+        dl_group_unite(&dl->v[dl->open_group - 1], r, g->rect[0].env);
+        return;
+    case DISPLAY_MARK_FILL_RECT:
+    case DISPLAY_MARK_FILL_CANVAS:
+    case DISPLAY_MARK_BORDER:
+    case DISPLAY_MARK_GLYPH:
+    case DISPLAY_MARK_PATH:
+    case DISPLAY_MARK_GRADIENT:
+    case DISPLAY_MARK_IMAGE:
+        break;
+    }
+    if (dl->open_group == 0) return;
+    g = &dl->v[dl->open_group - 1];
+    if (dl_visual_rect(m, r, &env, &unbounded)) dl_group_unite(g, r, env);
+    if (unbounded) g->group_unbounded = 1;
+}
+
 void display_list_append(DisplayList *dl, const DisplayMark *mark)
 {
     DCHECK(dl != NULL, "a mark was appended to no display list");
@@ -670,7 +782,14 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
         dl->v = v;
         dl->cap = cap;
     }
+    DCHECKF(mark->kind != DISPLAY_MARK_GROUP_BEGIN ||
+            (mark->rect[0].px == 0.0 && mark->rect[1].px == 0.0 && mark->rect[2].px == 0.0 &&
+             mark->rect[3].px == 0.0 && mark->group_parent == 0 && mark->group_unbounded == 0),
+            "a group mark arrived with bounds (%g, %g, %g, %g), parent %u or unbounded %d; the list computes "
+            "them from the marks the group holds", mark->rect[0].px, mark->rect[1].px, mark->rect[2].px,
+            mark->rect[3].px, mark->group_parent, mark->group_unbounded);
     dl->v[dl->n++] = *mark;
+    dl_track_groups(dl, dl->n - 1);
 }
 
 CssEnvSet display_list_env(const DisplayList *dl)
