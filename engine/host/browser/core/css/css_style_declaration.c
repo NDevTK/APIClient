@@ -299,41 +299,6 @@ static JSValue cssd_parent_rule(JSContext *ctx, JSValueConst block)
 /* ---- the parser, and the declaration list of a chunk of CSS text ---------------------------------------- */
 static lxb_css_parser_t *g_parser;
 
-/* THE PARSER'S SELECTOR-PARSE STATE, AND WHY THIS ENGINE OWNS IT RATHER THAN LETTING LEXBOR PICK ONE.
- *
- * `lxb_css_stylesheet_parse` declares `lxb_css_selectors_t selectors;` ON ITS OWN STACK, installs it when the
- * parser has none (`parser->selectors = &selectors`), and on the way out runs
- * `parser->selectors = lxb_css_selectors_destroy(&selectors, false)` — which with `self_destroy == false`
- * RETURNS ITS ARGUMENT. So a parser that arrives with no selector state leaves every stylesheet parse holding a
- * pointer INTO A DEAD STACK FRAME, and the NEXT parse takes the other branch: it CLEANS that address (seven
- * field writes) and then uses it as the live selector state for the whole parse.
- *
- * That is a write through a dangling pointer, and for a while it was invisible for the worst possible reason:
- * the author collection was reached from ONE call chain, so the stale address was re-materialised as the same
- * slot of the same frame at the same depth every time — self-consistent by accident. The moment the computed
- * value gained a second and a third caller at different depths (element_view.c's ancestor walk for `display`,
- * and css_computed_value.c's own walk to the box parent), the stale address pointed at a LIVE frame instead,
- * and the second element of a walk segfaulted inside `lxb_css_stylesheet_destroy` reading a `sst` that the
- * clean had overwritten.
- *
- * `lxb_css_parser_init` does not initialise `selectors` (the field is NULL only because the parser is
- * calloc'd), and `lxb_css_parser_destroy` does not free it — so lexbor's own pair for owning one,
- * `lxb_css_parser_selectors_init` / `_destroy`, is what this uses. With a record of the AGENT's lifetime
- * installed, the stack-local branch above is unreachable and there is nothing left to dangle. */
-static lxb_css_selectors_t *g_selectors;
-
-/* Asserted after every parse rather than trusted: the record is what keeps the branch unreachable, so a parse
-   that hands it back changed is the one thing that could put the stack local back. */
-static void cssd_selectors_intact(void)
-{
-    DCHECK(g_selectors != NULL && lxb_css_parser_selectors(g_parser) == g_selectors,
-           "the CSS parser came out of a parse holding selector state that is not this component's. Lexbor's "
-           "`lxb_css_stylesheet_parse` installs a STACK-LOCAL selectors record when the parser has none and "
-           "leaves the parser pointing at it after the frame is dead, so a parser with no record of its own "
-           "writes through a dangling pointer on its very next parse — cssom_init installs one for exactly "
-           "that reason, and it must survive every parse");
-}
-
 /* Parse `text` as a declaration BLOCK (the contents of a style="" attribute). The returned list owns a memory
    arena that the caller destroys — one arena per parse, so nothing outlives the read that asked for it, which
    is what keeps this free of state the flow machinery would have to swap. */
@@ -354,7 +319,6 @@ static lxb_css_rule_declaration_list_t *cssd_parse_block(const char *text, size_
     lxb_css_parser_memory_set(g_parser, mem);
     list = lxb_css_declaration_list_parse(g_parser, (const lxb_char_t *)text, len);
     lxb_css_parser_memory_set(g_parser, NULL);
-    cssd_selectors_intact();
     *pmem = mem;
     return list;
 }
@@ -6575,13 +6539,6 @@ void cssom_init(JSContext *ctx)
     g_parser = lxb_css_parser_create();
     CHECK(g_parser != NULL && lxb_css_parser_init(g_parser, NULL) == LXB_STATUS_OK,
           "the CSS parser could not be created");
-    /* THE PARSER'S OWN SELECTOR STATE, installed here and never NULL again — see g_selectors above for the
-       dangling stack frame this exists to make unreachable. `lxb_css_parser_init` leaves the field alone (it is
-       NULL only because the parser is calloc'd), so this is the step that gives the parser one. */
-    CHECK(lxb_css_parser_selectors_init(g_parser) == LXB_STATUS_OK,
-          "the CSS parser's selector state could not be allocated");
-    g_selectors = lxb_css_parser_selectors(g_parser);
-    CHECK(g_selectors != NULL, "the CSS parser accepted its selector state and then reported none");
     g_decl_key = JS_NewPrivateSymbol(ctx, "cssDeclarationBlock");
     g_inline_key = JS_NewPrivateSymbol(ctx, "elementInlineStyle");
     CHECK(!JS_IsException(g_decl_key) && !JS_IsException(g_inline_key),
@@ -6858,8 +6815,6 @@ void cssom_free(JSRuntime *rt)
        buffer, log and tokenizer and does NOT touch `selectors`, so the record installed in cssom_init is this
        component's to free — and freeing it after the parser would read a pointer out of freed memory. */
     if (g_parser) {
-        lxb_css_parser_selectors_destroy(g_parser);
-        g_selectors = NULL;
         lxb_css_parser_destroy(g_parser, true);
         g_parser = NULL;
     }

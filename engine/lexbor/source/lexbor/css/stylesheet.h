@@ -61,11 +61,8 @@ lxb_css_stylesheet_destroy(lxb_css_stylesheet_t *sst, bool destroy_memory);
  * such as the inability to allocate memory for objects. Any broken CSS will
  * not cause an error.
  *
- * Selectors note:
- *   If the provided parser does not have an initialized selectors module, one
- *   will be created temporarily for this call. For better performance when
- *   parsing multiple stylesheets, initialize the selectors module in
- *   the parser once:
+ * The parser must own a selectors module (LXB_STATUS_ERROR_WRONG_ARGS
+ * otherwise):
  *
  *     lxb_css_parser_t *parser = lxb_css_parser_create();
  *     lxb_css_parser_init(parser, NULL);

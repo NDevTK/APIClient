@@ -69,41 +69,20 @@ lxb_status_t
 lxb_css_stylesheet_parse(lxb_css_stylesheet_t *sst, lxb_css_parser_t *parser,
                          const lxb_char_t *data, size_t length)
 {
-    lxb_status_t status;
     lxb_css_rule_list_t *list;
-    lxb_css_selectors_t selectors;
 
-    if (sst == NULL || parser == NULL) {
+    /* The selector-parse state is the caller's (lxb_css_parser_selectors_init), because a run that can suspend
+       outlives this frame and every run is one that can. */
+    if (sst == NULL || parser == NULL || parser->selectors == NULL) {
         return LXB_STATUS_ERROR_WRONG_ARGS;
     }
 
-    if (parser->selectors == NULL) {
-        /* A run that can suspend outlives this frame, so its selectors are the caller's. */
-        if (parser->yield != NULL) {
-            return LXB_STATUS_ERROR_WRONG_ARGS;
-        }
-
-        status = lxb_css_selectors_init(&selectors);
-        if (status != LXB_STATUS_OK) {
-            return status;
-        }
-
-        parser->selectors = &selectors;
-    }
-    else {
-        lxb_css_selectors_clean(parser->selectors);
-    }
-
+    lxb_css_selectors_clean(parser->selectors);
     parser->memory = sst->memory;
 
     list = lxb_css_syntax_parse_list_rules(parser,
                                            lxb_css_state_cb_list_rules(),
                                            data, length);
-
-    if (parser->selectors == &selectors) {
-        lxb_css_selectors_destroy(&selectors, false);
-        parser->selectors = NULL;
-    }
 
     if (list == NULL) {
         sst->root = NULL;
