@@ -229,7 +229,10 @@ static double svg_size(lxb_dom_element_t *el, const char *name, const SvgFrame *
     CssLength len;
 
     /* `width` and `height` are length-valued rows, read through the length entry so a viewport-relative value
-       is resolved where its environment fact is carried. */
+       is resolved where its environment fact is carried.
+       Named residual: the answer is a double, so SVG geometry loses a viewport-relative length's domain here.
+       The next diff carries DisplayPx through svg_size and DisplayPath. Its absence shows as an SVG size that
+       forks on the viewport taking no arms. */
     if (css_computed_length_is(el, name, CSS_KEYWORD_AUTO)) return dflt_pct / 100.0 * basis;
     len = css_computed_length(el, name);
     switch (len.kind) {
