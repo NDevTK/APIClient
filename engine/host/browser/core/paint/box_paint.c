@@ -1,6 +1,7 @@
 /* THE PAINTER — CSS 2.1 §E.2 "Painting order"'s offers turned into core/paint/display_list.h's marks. See
    box_paint.h for the seam, for why the offer count is an answer rather than an instrument, and for the two
    residuals that name the steps this file counts and does not paint. */
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -14,6 +15,9 @@
 #include "core/css/css_color.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/css/font_metrics.h"   /* a face's underline position, from its 'post' table */
+#include "core/fonts/installed_font.h"
+#include "core/fonts/open_type_metrics.h"
 #include "core/dom/document.h"       /* document_active_realm_of — CSS 2.1 §10.1's initial containing block is
                                         the ELEMENT's document's, never the running realm's */
 #include "core/dom/element.h"        /* element_wrap — HTML §4.12.5's bitmap is a JS value on the element's own
@@ -763,12 +767,6 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
        its own crash at the site says which absence that is. It is the same read `bp_border` makes for each of
        CSS 2.1 §8.5's four, one property over. */
     if (!css_used_color(g->style, "color", &mark.color)) return false;
-    /* Named residual: css-text-decor-3 §2 "Line Decoration: Underline, Overline, and Strike-Through" is not
-       painted; a decorating box's computed `text-decoration-line` reaches no mark. The next diff lays each
-       decorating box's underline and overline before its glyphs on each line and its line-through after them
-       (CSS 2.1 §E.2's step 7.2.1 item 4), at the face's 'post' underline position and thickness, which
-       engine/fontsubset.mjs must then keep. Its absence shows as a link, or any `text-decoration: underline`
-       text, painted with no line under it. */
     display_list_append(st->out, &mark);
     return true;
 }
@@ -861,6 +859,118 @@ typedef struct {
     CssPx origin_x, origin_y;  /* the CONTENT BOX ORIGIN of the box holding this context, in CLIENT coords */
 } BpRun;
 
+/* Whether the glyph after `a` stands on another line: a later line's pen starts no further right, or on another
+   baseline. */
+static bool bp_new_line(const LineBoxGlyph *a, const LineBoxGlyph *b)
+{
+    return b->baseline_y.px != a->baseline_y.px || b->origin_x.px <= a->origin_x.px;
+}
+
+static bool bp_is_space_glyph(const LineBoxGlyph *g)
+{
+    return g->glyph == open_type_metrics_glyph_id(installed_font_metrics(g->face), 0x20);
+}
+
+/* css-text-decor-3 §2 "Line Decoration: Underline, Overline, and Strike-Through": decorating box `a`'s underline
+   under glyphs [from, to) of the run, one rectangle per line, "drawn across all text ... except spacing ... at
+   the beginning and end of a line". Chrome for Testing 155.0.8059.84 places it at the face's 'post'
+   underlinePosition below the baseline, rounded to a whole pixel, and makes it floor(font-size / 10) thick, at
+   least one pixel (measured over DejaVu Sans at 16px and 32px: 1 pixel at offset 1, 3 pixels at offset 2). */
+static bool bp_underline(BpState *st, const BpRun *r, lxb_dom_element_t *a, size_t from, size_t to)
+{
+    InstalledFont face = css_first_available_font(a);
+    double em = css_font_size_px(a).px, off, th;
+    CssColor color;
+    char *style;
+    size_t i = from;
+
+    if (!font_metrics_underline_em(face, &off, &th)) {
+        DFAIL("a decorating box's first available face has no 'post' table to place its underline by. BUILD "
+              "Blink's fallback for a face with no underline metrics");
+        return true;
+    }
+    style = css_computed_value(a, "text-decoration-style");
+    if (style != NULL && strcmp(style, "solid") != 0)
+        DFAILF("`text-decoration-style: %s`, of css-text-decor-3 §2.2, is drawn solid. BUILD its line pattern",
+               style);
+    free(style);
+    if (!css_used_color(a, "text-decoration-color", &color)) return false;
+    if (color.a == 0.0) return true;
+    th = em / 10.0 < 1.0 ? 1.0 : floor(em / 10.0);
+    off = round(off * em);
+    while (i < to) {
+        size_t first = i, last = i, k;
+        DisplayMark mark;
+        CssPx x0, x1;
+
+        while (last + 1 < to && !bp_new_line(&r->g[last], &r->g[last + 1])) last++;
+        i = last + 1;
+        while (first <= last && bp_is_space_glyph(&r->g[first])) first++;
+        if (first > last) continue;
+        k = last;
+        while (k > first && bp_is_space_glyph(&r->g[k])) k--;
+        x0 = r->g[first].origin_x;
+        if (k + 1 < r->n && !bp_new_line(&r->g[k], &r->g[k + 1])) {
+            x1 = r->g[k + 1].origin_x;
+        } else {
+            const OpenTypeMetrics *m = installed_font_metrics(r->g[k].face);
+            double adv = (double)open_type_metrics_advance_width(m, r->g[k].glyph) / m->units_per_em;
+
+            x1 = css_px_add(r->g[k].origin_x, css_px_scale(css_font_size_px(r->g[k].style), adv));
+        }
+        memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
+        mark.kind = DISPLAY_MARK_FILL_RECT;
+        mark.rect[0] = display_px(css_px_add(r->origin_x, x0));
+        mark.rect[1] = display_px(css_px_add(css_px_add(r->origin_y, r->g[first].baseline_y), css_px(off)));
+        mark.rect[2] = display_px(css_px_max(css_px_sub(x1, x0), css_px(0.0)));
+        mark.rect[3] = display_px(css_px(th));
+        mark.color = color;
+        display_list_append(st->out, &mark);
+    }
+    return true;
+}
+
+/* Whether decorations stop propagating at `a`: css-text-decor-3 §2's "text decorations are not propagated to any
+   out-of-flow descendants, nor to the contents of atomic inline-level descendants". `a`'s own still apply. */
+static bool bp_decorations_stop_at(lxb_dom_element_t *a)
+{
+    CssKeyword p = css_computed_keyword(a, "position");
+    char *f = css_computed_value(a, "float");
+    bool floated = f != NULL && strcmp(f, "none") != 0;
+
+    free(f);
+    return floated || p == CSS_KEYWORD_ABSOLUTE || p == CSS_KEYWORD_FIXED ||
+           paint_order_inline_kind(a) == PAINT_INLINE_ATOMIC;
+}
+
+/* The decorations every decorating box of `el` lays under glyphs [from, to), its text: `el`'s own and those
+   propagated to it from its ancestors. CSS 2.1 §E.2's step 7.2.1 item 4 paints underlines before the text.
+   Overline and line-through are not built and crash by name. */
+static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, size_t from, size_t to)
+{
+    lxb_dom_element_t *a;
+
+    if (from == to) return true;
+    for (a = el; a != NULL; a = css_parent_element(a)) {
+        char *line;
+
+        /* css-display-3 §2.5: an element with `display: contents` generates no box, so it decorates nothing and
+           the walk goes on to the box its contents are in. */
+        if (css_display_is_box(css_computed_display(a), CSS_KEYWORD_CONTENTS)) continue;
+        line = css_computed_value(a, "text-decoration-line");
+        bool under = line != NULL && strstr(line, "underline") != NULL;
+
+        if (line != NULL && (strstr(line, "overline") != NULL || strstr(line, "line-through") != NULL))
+            DFAILF("`text-decoration-line: %s`: css-text-decor-3 §2's overline and line-through are not drawn. "
+                   "BUILD them beside bp_underline: the overline before the text and the line-through after it",
+                   line);
+        free(line);
+        if (under && !bp_underline(st, r, a, from, to)) return false;
+        if (bp_decorations_stop_at(a)) break;
+    }
+    return true;
+}
+
 /* CSS 2.1 §E.2's STEP 7.2.1, OVER THE BOXES THAT ARE CHILDREN OF `parent` IN THIS FORMATTING CONTEXT — "For
  * each box that is a child of that element, in that line box, in tree order:" and, for an inline box, its own
  * item 4 recursion, which §E.2 spells "Otherwise, jump to 7.2.1 for that element."
@@ -949,6 +1059,10 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
         child = member.node;
         /* A text node and HTML §15.5.12's label are both runs of text whose box is `parent`. */
         if (box_tree_child_is_label(member) || child->type == LXB_DOM_NODE_TYPE_TEXT) {
+            size_t to = r->cursor;
+
+            while (to < r->n && r->g[to].style == parent) to++;
+            if (!bp_decorations(st, r, parent, r->cursor, to)) return false;
             while (r->cursor < r->n && r->g[r->cursor].style == parent) {
                 if (!bp_glyph(st, &r->g[r->cursor], r->origin_x, r->origin_y)) return false;
                 r->cursor++;

@@ -238,6 +238,9 @@ double font_metrics_ascent_em(InstalledFont font);
 double font_metrics_descent_em(InstalledFont font);
 /* `font`'s 'hhea'.lineGap as a fraction of the em, the value of its line-gap environment fact. */
 double font_metrics_line_gap_em(InstalledFont font);
+/* `font`'s underline, from its 'post' table, as fractions of the em: `*offset` the distance from the baseline
+   down to the line's top edge, `*thickness` its thickness. False for a face with no 'post'. */
+bool font_metrics_underline_em(InstalledFont font, double *offset, double *thickness);
 
 /* `font`'s line spacing at `font_size`, in CSS pixels: the rounded `A` and `D` below plus the face's rounded line
    gap, which is real Chrome's choice (font_metrics.c cites it). It is CSS 2.1 §10.8's used value for

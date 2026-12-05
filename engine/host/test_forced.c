@@ -49718,7 +49718,8 @@ static size_t tf_bitmap_red(const DisplayList *dl)
     return red;
 }
 /* A paint of the fixture's active document with absolutely positioned, border-box `div`s appended to its body,
-   each `<div style=STYLE>` nested in the box before it when its style starts with `>`; the first box is a white
+   each `<div style=STYLE>` nested in the box before it when its style starts with `>`, and holding the text
+   after a `|` in it, inside an `<a href>` when that text starts with `a:`; the first box is a white
    backdrop over 400x300 CSS pixels, so a sample reads the boxes over white as Chrome's screenshot of the same
    boxes does. Rasterized at one device pixel per CSS pixel into `out`, 400x300; the boxes are removed again. */
 static void tf_paint_boxes(JSContext *ctx, lxb_html_document_t *dom, const char *const *style, size_t n,
@@ -49746,10 +49747,30 @@ static void tf_paint_boxes(JSContext *ctx, lxb_html_document_t *dom, const char 
         bool nested = style[i][0] == '>';
 
         CHECK(!nested || i > 0, "a paint selftest nested its first box in nothing");
-        snprintf(css, sizeof css, "position:absolute;box-sizing:border-box;%s", style[i] + nested);
+        const char *bar = strchr(style[i], '|');
+        int len = bar != NULL ? (int)(bar - style[i]) - nested : (int)strlen(style[i] + nested);
+
+        snprintf(css, sizeof css, "position:absolute;box-sizing:border-box;%.*s", len, style[i] + nested);
         box[i] = document_create_element_html(d, "div", 3);
         lxb_dom_element_set_attribute(box[i], (const lxb_char_t *)"style", 5, (const lxb_char_t *)css, strlen(css));
         dom_cow_append_baseline(lxb_dom_interface_node(nested ? box[i - 1] : body), lxb_dom_interface_node(box[i]));
+        if (bar != NULL) {
+            bool link = strncmp(bar + 1, "a:", 2) == 0;
+            const char *text = bar + 1 + (link ? 2 : 0);
+            lxb_dom_node_t *holder = lxb_dom_interface_node(box[i]);
+            lxb_dom_text_t *t = lxb_dom_document_create_text_node(d, (const lxb_char_t *)text, strlen(text));
+
+            CHECK(t != NULL, "a paint selftest's text node was not created");
+            if (link) {
+                lxb_dom_element_t *a = document_create_element_html(d, "a", 1);
+
+                lxb_dom_element_set_attribute(a, (const lxb_char_t *)"href", 4,
+                                              (const lxb_char_t *)"https://example.com/", 20);
+                dom_cow_append_baseline(holder, lxb_dom_interface_node(a));
+                holder = lxb_dom_interface_node(a);
+            }
+            dom_cow_append_baseline(holder, lxb_dom_interface_node(t));
+        }
     }
     display_list_init(&dl);
     ok = tf_box_paint(ctx, root, &dl, &census);
@@ -49858,6 +49879,32 @@ TF_UNIT void box_paint_opacity_selftest(JSContext *ctx, lxb_html_document_t *dom
 
     tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
     tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "OPACITY");
+    raster_surface_free(&s);
+}
+
+/* css-text-decor-3 §2's underline under a link, from HTML §15.3.4's `:any-link { text-decoration: underline; }` and
+   `:link { color: LinkText; }`. Chrome for Testing 155.0.8059.84 gives every sample (paint1-chrome/underline.html
+   in the lane scratchpad): over DejaVu Sans, a 16px line's underline is the one pixel row 26 and a 32px line's
+   the three rows 103 to 105, each under glyphs whose last row is 24 and 100. */
+TF_UNIT void box_paint_underline_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;width:300px;height:20px;font:16px \"DejaVu Sans\";line-height:20px|a:mmmmmmmm",
+        "left:10px;top:70px;width:300px;height:40px;font:32px \"DejaVu Sans\";line-height:40px|a:mmmm",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 30, 25, 0xffffff, "css-text-decor-3 §2: the underline is not a whole pixel below the baseline" },
+        { 30, 26, 0x0000ee, "HTML §15.3.4: a link's underline is not drawn in LinkText one pixel under the text" },
+        { 30, 27, 0xffffff, "Chrome: a 16px underline is not one pixel thick" },
+        { 40, 102, 0xffffff, "css-text-decor-3 §2: a 32px underline is not two pixels below the baseline" },
+        { 40, 103, 0x0000ee, "Chrome: a 32px underline does not start two pixels under the baseline" },
+        { 40, 105, 0x0000ee, "Chrome: a 32px underline is not floor(32 / 10) = 3 pixels thick" },
+        { 40, 106, 0xffffff, "Chrome: a 32px underline is thicker than three pixels" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "UNDERLINE");
     raster_surface_free(&s);
 }
 
@@ -55868,6 +55915,7 @@ int main(int argc, char **argv) {
     box_paint_selftest(ctx, dom);
     box_paint_radius_selftest(ctx, dom);
     box_paint_opacity_selftest(ctx, dom);
+    box_paint_underline_selftest(ctx, dom);
     painted_frame_graph_selftest(ctx, dom);
     /* AND THE SAME ENTRY OVER TWO DOCUMENTS THIS FILE WRITES — the half that reaches
        `display_list_append`. It needs a RECORD on the element's document and no navigable at all; see the

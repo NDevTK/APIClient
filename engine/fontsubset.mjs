@@ -77,7 +77,7 @@
  * which core/fonts/glyph_outline.c reads past by name. And 'OS/2'
  * (sTypoAscender/sTypoDescender, which CSS 2.1 §10.8.1's note recommends for `A` and `D` —
  * core/css/font_metrics.c still PICKS those two numbers, and the day it reads them off a face this list grows
- * a table), 'name'/'post'/'FFTM' (identification).
+ * a table), 'name'/'FFTM' (identification); 'post' is kept for the underline position (css-text-decor-3 §2).
  *
  * WHAT THIS EDIT COSTS IS NOT STATED HERE, IT IS DERIVED. A size written into a comment is a number nobody
  * can re-run; the generator PRINTS the kept tables and their lengths on every run and the generated file's own
@@ -156,7 +156,7 @@ const FACES = {
    of that form with no outline table is not a face with outlines somewhere else, it is a broken one. A face
    whose outlines are CFF would have to be pinned separately and would need a second decoder, so refusing it
    here is the honest arm and not a narrowing. */
-const REQUIRED = ["cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp"];
+const REQUIRED = ["cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "post"];
 const OPTIONAL = ["GDEF", "GPOS", "GSUB", "kern", "vhea", "vmtx"];
 
 const FACE = FACES[process.argv[2]];

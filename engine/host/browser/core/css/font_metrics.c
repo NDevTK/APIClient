@@ -198,6 +198,17 @@ double font_metrics_typical_advance_measure_em(InstalledFont font, uint32_t code
    viewport.h's test is whether the model picked one point out of a range the environment leaves free, and it
    did: what is picked is the FACE, and a reader with a different face for the family reads a different `1cap`
    against the same `fontSize`. */
+bool font_metrics_underline_em(InstalledFont font, double *offset, double *thickness)
+{
+    const OpenTypeMetrics *face = installed_font_metrics(font);
+
+    DCHECK(offset != NULL && thickness != NULL, "a face's underline was asked with nowhere to put it");
+    if (!face->has_post) return false;
+    *offset = -(double)face->underline_position / face->units_per_em;
+    *thickness = (double)face->underline_thickness / face->units_per_em;
+    return true;
+}
+
 double font_metrics_ascent_em(InstalledFont font)
 {
     const OpenTypeMetrics *face = installed_font_metrics(font);

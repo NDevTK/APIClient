@@ -3140,6 +3140,11 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     }
     case CSS_PROPERTY_OPACITY:
         return css_cv_opacity(el, spec);
+    /* css-text-decor-3 §2.1 and §2.2: `Computed value: as specified` and `specified keyword`, over grammars
+       lexbor's registry rows parse and serialize canonically. */
+    case CSS_PROPERTY_TEXT_DECORATION_LINE:
+    case CSS_PROPERTY_TEXT_DECORATION_STYLE:
+        return spec;
     /* filter-effects-1 §5 and filter-effects-2 §2, `Computed value: as specified`, which §6.2 "Computed Values
        of Filter Functions" refines for the functions. */
     case CSS_PROPERTY_FILTER:

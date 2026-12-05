@@ -365,7 +365,7 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
     uint16_t num_tables, i;
     uint32_t prev_tag = 0;
     bool first_tag = true;
-    OtTable head, maxp, hhea, hmtx, cmap, vhea, vmtx, os2, glyf, loca;
+    OtTable head, maxp, hhea, hmtx, cmap, vhea, vmtx, os2, glyf, loca, post;
 
     DCHECK(m != NULL && sfnt != NULL,
            "a face was read out of a NULL pointer. The bytes are BORROWED by OpenTypeMetrics and must outlive "
@@ -440,6 +440,7 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
     glyf = ot_find(m, num_tables, OT_TAG('g', 'l', 'y', 'f'));
     loca = ot_find(m, num_tables, OT_TAG('l', 'o', 'c', 'a'));
     m->has_os2 = os2.found;
+    post = ot_find(m, num_tables, OT_TAG('p', 'o', 's', 't'));
 
     if (!head.found || !maxp.found || !hhea.found || !hmtx.found || !cmap.found)
         OT_REJECT(m, "the face is missing a table the measurement needs. 'head' — Font Header Table carries "
@@ -497,6 +498,16 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
                      "defines it as \"set to 1\" and describes no other layout");
     /* FWORDs — signed, and the descender is negative for every ordinary face. They are read as unsigned and
        cast because that is what a big-endian FWORD is: the two's-complement bit pattern in the file. */
+    /* 'post': version (Version16Dot16), italicAngle (Fixed), then underlinePosition and underlineThickness (FWORD),
+       the twelve bytes every version of the table begins with. */
+    if (post.found && post.len < 12)
+        OT_REJECT(m, "the 'post' — PostScript Table is shorter than the 12 bytes every version of it begins with "
+                     "(version, italicAngle, underlinePosition, underlineThickness)");
+    m->has_post = post.found;
+    if (post.found) {
+        m->underline_position = (int16_t)ot_u16(m, post.off + 8);
+        m->underline_thickness = (int16_t)ot_u16(m, post.off + 10);
+    }
     m->hhea_ascender = (int16_t)ot_u16(m, hhea.off + 4);
     m->hhea_descender = (int16_t)ot_u16(m, hhea.off + 6);
     m->hhea_line_gap = (int16_t)ot_u16(m, hhea.off + 8);

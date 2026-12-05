@@ -78,6 +78,13 @@ typedef struct {
        builds `normal` from. */
     int16_t  hhea_line_gap;
 
+    /* 'post' — PostScript Table's underlinePosition (the top of the underline, in font units above the baseline,
+       so negative below it) and underlineThickness, read only where `has_post`: OpenType requires the table of
+       a TrueType face, but a web font may omit it. */
+    bool     has_post;
+    int16_t  underline_position;
+    int16_t  underline_thickness;
+
     /* DOES THIS FACE CARRY 'OS/2' — OS/2 and Windows Metrics Table. It is the one table this component notices
        and does not read, and the asymmetry is deliberate: a reader of the pair above is taking §10.8.1's note's
        FALLBACK, and it may only do that "in the absence of these metrics". A face that has 'OS/2' therefore
