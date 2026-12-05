@@ -212,7 +212,7 @@ static bool js_publish_document_member(JSContext *ctx, JSObject ***work, int *n,
         *cap = ncap;
     }
     c->doc_namespace = true;
-    g_concolic.publish(ctx, JS_MKPTR(JS_TAG_OBJECT, parent), name, v);
+    g_concolic.publish(ctx, js_object_value(parent), name, v);
     (*work)[(*n)++] = c;
     return true;
 }

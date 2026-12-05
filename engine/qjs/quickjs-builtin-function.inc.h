@@ -1527,7 +1527,7 @@ static int js_instanceof_walk(JSContext *ctx, JSInstanceOf *s)
         if (!nxt) { s->result = JS_FALSE; return 1; }          /* step 6.b */
         if (nxt == proto) { s->result = JS_TRUE; return 1; }   /* step 6.c */
         JS_FreeValue(ctx, s->val);
-        s->val = js_dup(JS_MKPTR(JS_TAG_OBJECT, nxt));
+        s->val = js_dup(js_object_value(nxt));
     }
     s->result = JS_FALSE;
     return 1;

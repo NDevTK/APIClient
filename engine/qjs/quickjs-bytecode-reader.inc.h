@@ -1319,7 +1319,7 @@ static JSValue bcr_read_one(BCReaderState *s)
                 return JS_ThrowSyntaxError(ctx, "invalid object reference (%u >= %u)",
                                            val, s->objects_count);
             }
-            obj = js_dup(JS_MKPTR(JS_TAG_OBJECT, s->objects[val]));
+            obj = js_dup(js_object_value(s->objects[val]));
         }
         break;
     case BC_TAG_TRANSFER_REFERENCE:

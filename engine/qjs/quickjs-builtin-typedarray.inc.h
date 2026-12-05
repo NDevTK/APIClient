@@ -89,7 +89,7 @@ static JSValue js_typed_array_get_buffer(JSContext *ctx, JSValueConst this_val)
     if (!p)
         return JS_EXCEPTION;
     ta = p->u.typed_array;
-    return js_dup(JS_MKPTR(JS_TAG_OBJECT, ta->buffer));
+    return js_dup(js_object_value(ta->buffer));
 }
 
 static JSValue js_typed_array_get_byteLength(JSContext *ctx, JSValueConst this_val)
@@ -284,7 +284,7 @@ static int js_ab_unknown_pieces(JSContext *ctx, const JSArrayBuffer *abuf, JSObj
             u->unknown = js_dup(s->unknown);
             u->example = false;
         } else {
-            u->unknown = g_concolic.key_read(ctx, JS_MKPTR(JS_TAG_OBJECT, bufobj), s->index);
+            u->unknown = g_concolic.key_read(ctx, js_object_value(bufobj), s->index);
             DCHECK(!JS_IsUninitialized(u->unknown), "an ANY span's unknown offset derived no unknown element");
             u->example = false;
         }
@@ -456,7 +456,7 @@ JSValue JS_GetArrayBufferView(JSContext *ctx, JSValueConst obj, size_t *pbyte_of
     if (pbyte_offset) *pbyte_offset = ta->offset;
     /* §10.4.5.12 / §25.3.1.3 rather than the [[ByteLength]] slot — see js_buffer_view_byte_length. */
     if (pbyte_length) *pbyte_length = js_buffer_view_byte_length(p);
-    return js_dup(JS_MKPTR(JS_TAG_OBJECT, ta->buffer));
+    return js_dup(js_object_value(ta->buffer));
 }
 
 /* Return the buffer associated to the typed array or an exception if
@@ -485,7 +485,7 @@ JSValue JS_GetTypedArrayBuffer(JSContext *ctx, JSValueConst obj,
     if (pbytes_per_element) {
         *pbytes_per_element = 1 << typed_array_size_log2(p->class_id);
     }
-    return js_dup(JS_MKPTR(JS_TAG_OBJECT, ta->buffer));
+    return js_dup(js_object_value(ta->buffer));
 }
 
 /* return NULL if exception. WARNING: any JS call can detach the
@@ -1642,7 +1642,7 @@ static int js_ta_store_element(JSContext *ctx, JSObject *p, int64_t k, JSValue v
     JSValue ex, at;
 
     if (!js_value_is_concolic(v))
-        return JS_SetPropertyValue(ctx, JS_MKPTR(JS_TAG_OBJECT, p), js_int64(k), v, JS_PROP_THROW) < 0 ? -1 : 0;
+        return JS_SetPropertyValue(ctx, js_object_value(p), js_int64(k), v, JS_PROP_THROW) < 0 ? -1 : 0;
     if (typed_array_is_immutable(p) || typed_array_is_oob(p) || k >= p->u.array.count) {
         JS_FreeValue(ctx, v);                   /* step 3 skips the store */
         return 0;
@@ -1657,7 +1657,7 @@ static int js_ta_store_element(JSContext *ctx, JSObject *p, int64_t k, JSValue v
     ex = js_concolic_held(v) ? js_concolic_operand(ctx, v) : JS_UNDEFINED;
     DCHECK(!js_value_is_concolic(ex), "an unknown's example is another unknown");
     if (!JS_IsUndefined(ex) &&
-        JS_SetPropertyValue(ctx, JS_MKPTR(JS_TAG_OBJECT, p), js_int64(k), ex, JS_PROP_THROW) < 0) {
+        JS_SetPropertyValue(ctx, js_object_value(p), js_int64(k), ex, JS_PROP_THROW) < 0) {
         JS_FreeValue(ctx, v);
         return -1;
     }
@@ -3440,7 +3440,7 @@ static void js_typed_array_finalizer(JSRuntime *rt, JSValueConst val)
         if (ta->link.next) {
             list_del(&ta->link);
         }
-        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, ta->buffer));
+        JS_FreeValueRT(rt, js_object_value(ta->buffer));
         JS_FreeValueRT(rt, ta->length_unknown);
         JS_FreeValueRT(rt, ta->offset_unknown);
         js_free_rt(rt, ta);
@@ -3453,7 +3453,7 @@ static void js_typed_array_mark(JSRuntime *rt, JSValueConst val,
     JSObject *p = JS_VALUE_GET_OBJ(val);
     JSTypedArray *ta = p->u.typed_array;
     if (ta) {
-        JS_MarkValue(rt, JS_MKPTR(JS_TAG_OBJECT, ta->buffer), mark_func);
+        JS_MarkValue(rt, js_object_value(ta->buffer), mark_func);
         JS_MarkValue(rt, ta->length_unknown, mark_func);
         JS_MarkValue(rt, ta->offset_unknown, mark_func);
     }

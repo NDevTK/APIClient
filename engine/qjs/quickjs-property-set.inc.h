@@ -92,7 +92,7 @@ static void array_dense_truncate(JSContext *ctx, JSObject *p, uint32_t len, bool
            this is the two arms of one operation agreeing rather than a new rule. Captured per index, since that
            is what a slot is. */
         if (!as_slot)
-            cow_capture(ctx, JS_MKPTR(JS_TAG_OBJECT, p), __JS_AtomFromUInt32(i));
+            cow_capture(ctx, js_object_value(p), __JS_AtomFromUInt32(i));
         JS_FreeValue(ctx, p->u.array.u.values[i]);
         p->u.array.u.values[i] = JS_UNDEFINED;
     }
@@ -289,7 +289,7 @@ static int add_fast_array_element(JSContext *ctx, JSObject *p,
        that index (set_array_length), not JS_DeleteProperty. cow_capture skips a flow_local (freshly-built,
        unshared) array — a literal build pays only the cheap skip; only a genuinely shared array is captured.
        O(1) append capture (known-new slot: no dedup scan / baseline lookup). */
-    cow_capture_append(ctx, JS_MKPTR(JS_TAG_OBJECT, p), __JS_AtomFromUInt32(p->u.array.count));
+    cow_capture_append(ctx, js_object_value(p), __JS_AtomFromUInt32(p->u.array.count));
     /* update the length if necessary. We assume that if the length is
        not an integer, then if it >= 2^31.  */
     if (likely(JS_VALUE_GET_TAG(p->prop[0].u.value) == JS_TAG_INT)) {
@@ -337,7 +337,7 @@ static void set_fast_array_element(JSContext *ctx, JSObject *p, uint32_t idx, JS
            "a dense-element store on a class whose u.array holds something that is not a JSValue array");
     DCHECK(p->fast_array, "a dense-element store on an array already converted to slow properties");
     DCHECK(idx < p->u.array.count, "a dense-element store outside the array's dense part");
-    cow_capture(ctx, JS_MKPTR(JS_TAG_OBJECT, p), __JS_AtomFromUInt32(idx));
+    cow_capture(ctx, js_object_value(p), __JS_AtomFromUInt32(idx));
     set_value(ctx, &p->u.array.u.values[idx], val);
 }
 
@@ -568,7 +568,7 @@ retry:
                             js_write_reached_page_code(ctx, "a Proxy's [[Set]]", this_obj, prop, p1, file, line);
 #endif
                         /* set_property can free the prototype */
-                        obj1 = js_dup(JS_MKPTR(JS_TAG_OBJECT, p1));
+                        obj1 = js_dup(js_object_value(p1));
                         ret = em->set_property(ctx, obj1, prop,
                                                val, this_obj, flags);
                         JS_FreeValue(ctx, obj1);
@@ -577,7 +577,7 @@ retry:
                     }
                     if (em->get_own_property && !em->set_ignores_named_properties) {
                         /* get_own_property can free the prototype */
-                        obj1 = js_dup(JS_MKPTR(JS_TAG_OBJECT, p1));
+                        obj1 = js_dup(js_object_value(p1));
                         ret = em->get_own_property(ctx, &desc,
                                                    obj1, prop);
                         JS_FreeValue(ctx, obj1);

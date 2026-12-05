@@ -404,7 +404,7 @@ static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *p
                with the buffer as the base. Reaching for it rather than minting something new is why an unknown
                offset needs no new value-side mechanism at all. */
             {
-                JSValue kv = g_concolic.key_read(ctx, JS_MKPTR(JS_TAG_OBJECT, bufobj), s->index);
+                JSValue kv = g_concolic.key_read(ctx, js_object_value(bufobj), s->index);
 
                 if (!JS_IsUninitialized(kv)) {
                     *pval = kv;
@@ -1078,7 +1078,7 @@ void JS_BufferStateFree(JSRuntime *rt, void *blob)
     if (!st)
         return;
     for (i = 0; i < st->n_view; i++)
-        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, st->view[i].obj));
+        JS_FreeValueRT(rt, js_object_value(st->view[i].obj));
     for (i = 0; i < st->n_span; i++) {
         js_ab_span_free_values(rt, &st->span[i]);
     }
@@ -1152,7 +1152,7 @@ void *JS_BufferStateSave(JSContext *ctx, JSValueConst obj)
             DCHECK(i < n, "a buffer's view list grew between the count and the walk");
             st->view[i].obj = ta->obj;
             st->view[i].length = ta->length;
-            (void)js_dup(JS_MKPTR(JS_TAG_OBJECT, ta->obj));
+            (void)js_dup(js_object_value(ta->obj));
             /* PUBLISHED PER ENTRY, not after the loop: the count is what the free walks, so a bail-out that
                left it at 0 would drop every reference this loop had already taken. */
             st->n_view = ++i;

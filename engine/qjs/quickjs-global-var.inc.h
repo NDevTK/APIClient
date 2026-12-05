@@ -79,7 +79,7 @@ static int JS_DefineGlobalVar(JSContext *ctx, JSAtom prop, int def_flags)
        switches out — else the creation leaks into snapshot-forked siblings, whose own re-definition then hits
        the redeclaration check (JS_CheckDefineGlobalVar) and throws SyntaxError, killing the sibling and every
        downstream fork it would have produced. The PUT/init path already captures; the DEFINE path must too. */
-    cow_capture(ctx, JS_MKPTR(JS_TAG_OBJECT, p), prop);
+    cow_capture(ctx, js_object_value(p), prop);
     pr = add_property(ctx, p, prop, flags);
     if (unlikely(!pr))
         return -1;

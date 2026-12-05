@@ -2540,6 +2540,15 @@ static inline bool js_value_is_concolic(JSValueConst v)
     return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(v)->class_id == JS_CLASS_CONCOLIC;
 }
 
+/* The value naming object cell `p`, the one way the engine turns a JSObject * back into a JSValue. A value's tag
+   is a function of its cell's class, so a cell reached through a pointer (a prototype link, a getter, a home
+   object, a graph walk) is re-wrapped with the tag it was minted under. Every class has the object tag today;
+   giving JS_CLASS_CONCOLIC a tag of its own changes this function and no caller. */
+static inline JSValue js_object_value(JSObject *p)
+{
+    return JS_MKPTR(JS_TAG_OBJECT, p);
+}
+
 /* THE PLAIN-OBJECT CREATION NAME COSTS THIS HEAP NOTHING, MEASURED AND NOT INFERRED — which is the check
    JSRegExp's own creation_ord note says is missing there, in its own words: "That is INFERRED FROM THE DECLARED
    ORDER and not measured; `_Static_assert` on `sizeof(JSObject)` is what would measure it, and the stale
@@ -8344,7 +8353,7 @@ static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
     JS_REF_COUNT(sh) = 1;
     add_gc_object(rt, &sh->header, JS_GC_OBJ_TYPE_SHAPE);
     if (proto)
-        js_dup(JS_MKPTR(JS_TAG_OBJECT, proto));
+        js_dup(js_object_value(proto));
     sh->proto = proto;
     /* prop_hash_mask must be set before prop_hash_end(sh) is used, as the hash
        location depends on it in the merged-header layout. */
@@ -8443,7 +8452,7 @@ static JSShape *js_clone_shape(JSContext *ctx, JSShape *sh1)
     add_gc_object(ctx->rt, &sh->header, JS_GC_OBJ_TYPE_SHAPE);
     sh->is_hashed = false;
     if (sh->proto) {
-        js_dup(JS_MKPTR(JS_TAG_OBJECT, sh->proto));
+        js_dup(js_object_value(sh->proto));
     }
     {
         /* @ATOMOWNER a clone takes one reference on EVERY key the shape already holds, so it moves the armed
@@ -8473,7 +8482,7 @@ static void js_free_shape0(JSRuntime *rt, JSShape *sh)
     if (sh->is_hashed)
         js_shape_hash_unlink(rt, sh);
     if (sh->proto != NULL) {
-        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, sh->proto));
+        JS_FreeValueRT(rt, js_object_value(sh->proto));
     }
     {
         /* @ATOMOWNER a DEBIT, and a real one during a define: add_property's hashed-transition arm swaps the
@@ -9078,7 +9087,7 @@ static void cow_capture_bytes(JSContext *ctx, JSObject *p)
     DCHECK(p->u.typed_array != NULL,
            "a byte write on a view with no JSTypedArray record: the buffer it writes into cannot be named, so "
            "the capture would silently record nothing");
-    g_time_travel.buf_state(ctx, JS_MKPTR(JS_TAG_OBJECT, p->u.typed_array->buffer));
+    g_time_travel.buf_state(ctx, js_object_value(p->u.typed_array->buffer));
 }
 /* A write to the bytes or the span list of the ArrayBuffer object `bufobj`, named by the buffer because no view
    carries it: ArrayBuffer.prototype.slice's copy into what @@species answered, and a span recorded where no byte
@@ -9087,7 +9096,7 @@ static void cow_capture_bytes(JSContext *ctx, JSObject *p)
 static void cow_capture_buffer_bytes(JSContext *ctx, JSObject *bufobj)
 {
     if (g_time_travel.buf_state)
-        g_time_travel.buf_state(ctx, JS_MKPTR(JS_TAG_OBJECT, bufobj));
+        g_time_travel.buf_state(ctx, js_object_value(bufobj));
 }
 /* THE ONE PLACE A BUFFER'S STORAGE IS DECLARED ABOUT TO MOVE — resize/grow, transfer, detach. `abuf` is the
    ArrayBuffer/SharedArrayBuffer OBJECT, the same name cow_capture_bytes uses, and it raises the SAME hook,
@@ -9350,7 +9359,7 @@ static inline bool js_class_has_object_data(JSClassID class_id) {
 static inline void cow_capture_obj(JSContext *ctx, JSObject *p) {
     ctx->rt->gc_mut_epoch++;   /* a prototype or internal-slot write */
     if (g_time_travel.obj_state)
-        g_time_travel.obj_state(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+        g_time_travel.obj_state(ctx, js_object_value(p));
 }
 
 /* Time-travel capture for an ITERATION RECORD: an iterator's cursor lives in the class opaque, which is neither
@@ -9361,7 +9370,7 @@ static inline void cow_capture_obj(JSContext *ctx, JSObject *p) {
 static inline void cow_capture_iter(JSContext *ctx, JSObject *p) {
     ctx->rt->gc_mut_epoch++;
     if (g_time_travel.iter_state)
-        g_time_travel.iter_state(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+        g_time_travel.iter_state(ctx, js_object_value(p));
 }
 
 /* Time-travel capture for a CLOSURE CELL: a captured local is a shared JSVarRef, not a property, so a write to
@@ -9551,7 +9560,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
         for(i = 0; i < sh->prop_count; i++)
             p->prop[i] = props[i];
     }
-    return JS_MKPTR(JS_TAG_OBJECT, p);
+    return js_object_value(p);
 }
 
 /* WARNING: proto must be an object or JS_NULL */
@@ -9793,7 +9802,7 @@ static void js_method_set_home_object(JSContext *ctx, JSValue func_obj,
     if (b->need_home_object) {
         p1 = p->u.func.home_object;
         if (p1) {
-            JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, p1));
+            JS_FreeValue(ctx, js_object_value(p1));
         }
         if (JS_VALUE_GET_TAG(home_obj) == JS_TAG_OBJECT)
             p1 = JS_VALUE_GET_OBJ(js_dup(home_obj));
@@ -10322,9 +10331,9 @@ static void free_property(JSRuntime *rt, JSProperty *pr, int prop_flags)
     if (unlikely(prop_flags & JS_PROP_TMASK)) {
         if ((prop_flags & JS_PROP_TMASK) == JS_PROP_GETSET) {
             if (pr->u.getset.getter)
-                JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.getter));
+                JS_FreeValueRT(rt, js_object_value(pr->u.getset.getter));
             if (pr->u.getset.setter)
-                JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.setter));
+                JS_FreeValueRT(rt, js_object_value(pr->u.getset.setter));
         } else if ((prop_flags & JS_PROP_TMASK) == JS_PROP_VARREF) {
             free_var_ref(rt, pr->u.var_ref);
         } else if ((prop_flags & JS_PROP_TMASK) == JS_PROP_AUTOINIT) {
@@ -10395,7 +10404,7 @@ static void js_release_coro(JSRuntime *rt, JSGCObjectHeader *coro)
         js_async_function_free(rt, (JSAsyncFunctionData *)coro);
         break;
     case JS_GC_OBJ_TYPE_JS_OBJECT: /* a generator or async generator object: it owns the state, the state the frame */
-        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, (JSObject *)coro));
+        JS_FreeValueRT(rt, js_object_value((JSObject *)coro));
         break;
     default:
         DFAIL("a frame recorded an owner that is neither an async activation nor a generator object — only "
@@ -10502,7 +10511,7 @@ static void js_bytecode_function_finalizer(JSRuntime *rt, JSValueConst val)
 
     p1 = p->u.func.home_object;
     if (p1) {
-        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, p1));
+        JS_FreeValueRT(rt, js_object_value(p1));
     }
     b = p->u.func.function_bytecode;
     if (b) {
@@ -10526,7 +10535,7 @@ static void js_bytecode_function_mark(JSRuntime *rt, JSValueConst val,
     int i;
 
     if (p->u.func.home_object) {
-        JS_MarkValue(rt, JS_MKPTR(JS_TAG_OBJECT, p->u.func.home_object),
+        JS_MarkValue(rt, js_object_value(p->u.func.home_object),
                      mark_func);
     }
     if (b) {
@@ -10622,11 +10631,11 @@ static void free_object(JSRuntime *rt, JSObject *p)
 
     finalizer = rt->class_array[p->class_id].finalizer;
     if (finalizer)
-        (*finalizer)(rt, JS_MKPTR(JS_TAG_OBJECT, p));
+        (*finalizer)(rt, js_object_value(p));
     if (rt->class_array[p->class_id].record && p->u.opaque) {
         const JSRecordLayout *l = js_record_concrete(rt->class_array[p->class_id].record, p->u.opaque);
         if (rt->class_array[p->class_id].record->index_owner)
-            rt->class_array[p->class_id].record->index_owner(JS_MKPTR(JS_TAG_OBJECT, p), false);
+            rt->class_array[p->class_id].record->index_owner(js_object_value(p), false);
         js_record_release(rt, p->u.opaque, l);
         js_record_free_self(rt, l, p->u.opaque);
     }
@@ -10921,7 +10930,7 @@ static void mark_children(JSRuntime *rt, JSGCObjectHeader *gp,
                 JSClassGCMark *gc_mark;
                 gc_mark = rt->class_array[p->class_id].gc_mark;
                 if (gc_mark)
-                    gc_mark(rt, JS_MKPTR(JS_TAG_OBJECT, p), mark_func);
+                    gc_mark(rt, js_object_value(p), mark_func);
                 if (rt->class_array[p->class_id].record && p->u.opaque)
                     js_record_mark(rt, p->u.opaque,
                                    js_record_concrete(rt->class_array[p->class_id].record, p->u.opaque), mark_func);
@@ -11670,7 +11679,7 @@ static void gc_scope_ref_back(JSRuntime *rt, JSGCObjectHeader *p)
            "the verdict — the trial counted a holder that does not exist");
     switch (JS_GC_TYPE(p)) {
     case JS_GC_OBJ_TYPE_JS_OBJECT:
-        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, p));
+        JS_FreeValueRT(rt, js_object_value((JSObject *)p));
         return;
     case JS_GC_OBJ_TYPE_FUNCTION_BYTECODE:
         JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, p));
@@ -17097,7 +17106,7 @@ static __maybe_unused void JS_DumpObject(JSRuntime *rt, JSObject *p)
             }
             if (p->u.func.home_object) {
                 printf(" HomeObject: ");
-                JS_DumpValue(rt, JS_MKPTR(JS_TAG_OBJECT, p->u.func.home_object));
+                JS_DumpValue(rt, js_object_value(p->u.func.home_object));
             }
         }
     }
@@ -19358,7 +19367,7 @@ static void js_for_in_deliver(JSContext *ctx, JSValue *sp, JSValueConst obj, JSA
         for (JSObject *p = JS_VALUE_GET_OBJ(obj); p && p->class_id != JS_CLASS_PROXY; p = p->shape->proto) {
             JSProperty *pr;
 
-            if (find_own_property(&pr, p, prop)) { holder = JS_MKPTR(JS_TAG_OBJECT, p); break; }
+            if (find_own_property(&pr, p, prop)) { holder = js_object_value(p); break; }
         }
     }
     sp[0] = js_enum_key_value(ctx, holder, prop);
@@ -19949,7 +19958,7 @@ static JSValue js_instantiate_prototype(JSContext *ctx, JSObject *p, JSAtom atom
     JSValue obj, this_val;
     int ret;
 
-    this_val = JS_MKPTR(JS_TAG_OBJECT, p);
+    this_val = js_object_value(p);
     obj = JS_NewObject(ctx);
     if (JS_IsException(obj))
         return JS_EXCEPTION;
@@ -24986,7 +24995,7 @@ static bool tramp_ownkeys_step(JSContext *ctx, JSObject *p) {
     if (!p->is_exotic) return false;
     em = ctx->rt->class_array[p->class_id].exotic;
     if (!em || !em->get_own_property_names_step) return false;
-    f = em->get_own_property_names_step(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+    f = em->get_own_property_names_step(ctx, js_object_value(p));
     step = JS_VALUE_GET_TAG(f) == JS_TAG_OBJECT;
     DCHECK(step || JS_IsUndefined(f), "a step [[OwnPropertyKeys]] answered neither a function nor undefined");
     JS_FreeValue(ctx, f);
@@ -25001,7 +25010,7 @@ static bool tramp_step_exotic(JSContext *ctx, JSObject *p, JSAtom atom) {
     if (!p->is_exotic) return false;
     em = ctx->rt->class_array[p->class_id].exotic;
     if (!em || !em->get_own_property_step) return false;
-    f = em->get_own_property_step(ctx, JS_MKPTR(JS_TAG_OBJECT, p), atom);
+    f = em->get_own_property_step(ctx, js_object_value(p), atom);
     step = JS_VALUE_GET_TAG(f) == JS_TAG_OBJECT;
     DCHECK(step || JS_IsUndefined(f), "a step [[GetOwnProperty]] answered neither a function nor undefined");
     JS_FreeValue(ctx, f);
@@ -25436,7 +25445,7 @@ static void js_iter_consume_clone_view(JSContext *ctx, const JSIterConsume *os, 
 {
     if (js_ta_view_unattached(os)) {
         JSObject *vp = JS_VALUE_GET_OBJ(os->ta_target);
-        JSValueConst proto = vp->shape->proto ? JS_MKPTR(JS_TAG_OBJECT, vp->shape->proto) : JS_NULL;
+        JSValueConst proto = vp->shape->proto ? js_object_value(vp->shape->proto) : JS_NULL;
 
         DCHECK(os->ta_classid == vp->class_id,
                "an unattached TypedArray view whose class is not the one its consume will attach a buffer for");
@@ -28566,7 +28575,7 @@ static int js_key_partition_keys(JSContext *ctx, JSValueConst base, JSValueConst
 
                 if (JS_IsException(name)) { js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
                 minted = g_concolic.key_value(ctx, name);
-                if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, JS_MKPTR(JS_TAG_OBJECT, p), a);
+                if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, js_object_value(p), a);
                 if (JS_IsException(minted)) {
                     JS_FreeValue(ctx, name); js_free_prop_enum(ctx, tab, len); ret = -1; goto done;
                 }
@@ -28620,7 +28629,7 @@ static JSValue js_key_partition_ask(JSContext *ctx, JSValueConst skey, JSAtom a,
     pair[1] = JS_AtomToString(ctx, a);
     if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
     minted = g_concolic.key_value(ctx, pair[1]);
-    if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, JS_MKPTR(JS_TAG_OBJECT, holder), a);
+    if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, js_object_value(holder), a);
     if (JS_IsException(minted)) { JS_FreeValue(ctx, pair[1]); JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
     if (!JS_IsUninitialized(minted)) {
         JS_FreeValue(ctx, pair[1]);
@@ -30077,7 +30086,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(!ok)) { JS_ThrowOutOfMemory(ctx); JUMP(exception); }
                     CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 1; ok->push = 1;
                     ok->op = (uint8_t)opcode;
-                    ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom;
+                    ir.gp_obj = js_object_value(ir.tramp_px); ir.gp_atom = ok->atom;
                     ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                     ir.gp_recv = obj; ir.gp_no_throw = 0;   /* the RECEIVER stays the original base */
                     ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
@@ -30105,7 +30114,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             break;
                         }
                         if (unlikely(p->is_exotic)) {
-                            obj = JS_MKPTR(JS_TAG_OBJECT, p);
+                            obj = js_object_value(p);
                             JUMP(get_length_slow_path);
                         }
                         p = p->shape->proto;
@@ -30122,7 +30131,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     {
                         JSObject *g = tramp_accessor_getter(ctx, sp[-1], atom);
                         if (g) {   /* a bytecode `get length()` -> 0-arg method call on THIS chain */
-                            *sp++ = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));   /* stack: [receiver][getter] */
+                            *sp++ = js_dup(js_object_value(g));   /* stack: [receiver][getter] */
                             ir.call_argv = sp; ir.call_argc = 0;
                             ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             JUMP(do_generic_callee);
@@ -30222,7 +30231,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(!p1))
                             *sp++ = JS_UNDEFINED;
                         else
-                            *sp++ = js_dup(JS_MKPTR(JS_TAG_OBJECT, p1));
+                            *sp++ = js_dup(js_object_value(p1));
                     }
                     break;
                 case OP_SPECIAL_OBJECT_VAR_OBJECT:
@@ -35693,7 +35702,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     {
                         JSTrapGet *ktg = js_mallocz(ctx, sizeof(*ktg));
                         if (unlikely(!ktg)) { JS_ThrowOutOfMemory(ctx); JUMP(getprop_throw); }
-                        CONT_OWN_SET(ctx, &ktg->obj, JS_MKPTR(JS_TAG_OBJECT, klink));
+                        CONT_OWN_SET(ctx, &ktg->obj, js_object_value(klink));
                         CONT_OWN_SET(ctx, &ktg->val, ir.gp_val);
                         CONT_OWN_SET(ctx, &ktg->recv, gp_recv_r);
                         CONT_OWN_MOVE(&ktg->method, JS_UNINITIALIZED);
@@ -35833,14 +35842,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            JS_GetPropertyInternal / JS_SetPropertyInternal2 below and reached the trap from C with
                            no flow base. The two answers are mutually exclusive by construction: the proxy is
                            exotic and carries no own slot, so a walk that reaches it found no accessor first. */
-                        ir.tramp_px = ir.gp_op == GP_GET ? tramp_proto_keyed_read(ctx, JS_MKPTR(JS_TAG_OBJECT, po), ir.gp_atom)
-                                                   : tramp_proto_keyed_write(ctx, JS_MKPTR(JS_TAG_OBJECT, po), ir.gp_atom);
+                        ir.tramp_px = ir.gp_op == GP_GET ? tramp_proto_keyed_read(ctx, js_object_value(po), ir.gp_atom)
+                                                   : tramp_proto_keyed_write(ctx, js_object_value(po), ir.gp_atom);
                         if (ir.tramp_px == po) {
                             /* this object's own [[GetOwnProperty]] forks over the key, so its step function
                                answers the read from here on (JSClassExoticMethods.get_own_property_step) */
                             step_gop = true;
                         } else if (ir.tramp_px) {
-                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px);
+                            ir.gp_obj = js_object_value(ir.tramp_px);
                             ir.gp_recv = gp_recv_r; ir.gp_no_throw = gp_nothrow_r;
                             if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
                             JUMP(do_getprop_tramp);
@@ -35848,8 +35857,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* a HasProperty never invokes a getter, which is why GP_HAS is not in this arm */
                         if (!step_gop)
                             accessor = ir.gp_op == GP_GET
-                                       ? tramp_accessor_getter(ctx, JS_MKPTR(JS_TAG_OBJECT, po), ir.gp_atom)
-                                       : tramp_accessor_setter(ctx, JS_MKPTR(JS_TAG_OBJECT, po), ir.gp_atom);
+                                       ? tramp_accessor_getter(ctx, js_object_value(po), ir.gp_atom)
+                                       : tramp_accessor_setter(ctx, js_object_value(po), ir.gp_atom);
                     } else if ((ir.gp_op == GP_HAS || ir.gp_op == GP_GETOWNPROP) && !find_own_property1(po, ir.gp_atom) &&
                                tramp_step_exotic(ctx, po, ir.gp_atom)) {
                         /* §10.1.7.1 OrdinaryHasProperty step 1's [[GetOwnProperty]], or the internal method
@@ -35874,7 +35883,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         ir.tramp_px = ir.gp_op == GP_GET ? tramp_proto_keyed_read(ctx, ir.gp_obj, ir.gp_atom)
                                                    : tramp_proto_keyed_write(ctx, ir.gp_obj, ir.gp_atom);
                         if (ir.tramp_px) {
-                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px);
+                            ir.gp_obj = js_object_value(ir.tramp_px);
                             ir.gp_recv = gp_recv_r; ir.gp_no_throw = gp_nothrow_r;
                             if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
                             JUMP(do_getprop_tramp);
@@ -35973,7 +35982,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             /* the next link as every ordinary walk takes it (js_walk_proto): a WindowProxy's
                                is its class's (HTML §7.2.3.1 [[GetPrototypeOf]] ( ), W's prototype), not its
                                stored one */
-                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, hnext);
+                            ir.gp_obj = js_object_value(hnext);
                             ir.gp_recv = gp_recv_r; ir.gp_no_throw = gp_nothrow_r;
                             if (ir.gp_trapst) { js_trapget_free(ctx, ir.gp_trapst); ir.gp_trapst = NULL; }
                             JUMP(do_getprop_tramp);
@@ -36006,7 +36015,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            a PROTOTYPE of the object the request named (10.1.9.2 step 3). The coercion's re-issue
                            has to target IT: re-issuing against the original object would run 10.4.5.5 step i
                            with that object as the receiver, fail SameValue, and skip the store. */
-                        ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.gp_ta_site);
+                        ir.gp_obj = js_object_value(ir.gp_ta_site);
                         ir.gp_al_phase = AL_TA_PRIM;
                         JUMP(do_array_len_start);
                     } else if (arr_len_write_needs_toprim(ctx, fwd ? gp_fwd : ir.gp_obj, ir.gp_atom, ir.gp_val)
@@ -36394,7 +36403,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                          ? JS_UNINITIALIZED : js_dup(gp_recv_r));
                 if (accessor) {
                     gp->cb[0] = js_dup(gp_recv_r);                           /* this = the receiver */
-                    gp->cb[1] = js_dup(JS_MKPTR(JS_TAG_OBJECT, accessor));   /* the accessor */
+                    gp->cb[1] = js_dup(js_object_value(accessor));   /* the accessor */
                     if (ir.gp_op == GP_SET) {
                         gp->cb[2] = js_dup(ir.gp_val);                          /* set x(v): one argument */
                         gp->nargs = 1;
@@ -36872,7 +36881,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             tf->proto = JS_UNDEFINED;
                             if (!fs->ta_isfrom) {
                                 JSObject *vp = JS_VALUE_GET_OBJ(fs->ta_target);
-                                tf->proto = vp->shape->proto ? js_dup(JS_MKPTR(JS_TAG_OBJECT, vp->shape->proto))
+                                tf->proto = vp->shape->proto ? js_dup(js_object_value(vp->shape->proto))
                                                              : JS_NULL;
                             }
                             tf->ctor = fs->ta_isfrom ? fs->adder : JS_UNDEFINED;
@@ -39994,7 +40003,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                call alone. agen_await_is_await picks which attach; everything else is identical, which is why
                there is one label and not two. */
             {
-                JSValue arfn = js_new_agen_await_ret(ctx, JS_MKPTR(JS_TAG_OBJECT, ir.agen_s->generator),
+                JSValue arfn = js_new_agen_await_ret(ctx, js_object_value(ir.agen_s->generator),
                                                      ir.agen_await_is_await != 0);
                 JSValueConst ar_arg = ir.agen_await_val;
                 JSAgenSettle *ars;
@@ -40721,7 +40730,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            again. The new link is held before the old one is released. */
                         {
                             JSValue gstep = CONT_OWN_TAKE(&tg->obj);
-                            CONT_OWN_SET(ctx, &tg->obj, JS_MKPTR(JS_TAG_OBJECT, gproto));
+                            CONT_OWN_SET(ctx, &tg->obj, js_object_value(gproto));
                             JS_FreeValue(ctx, gstep);
                         }
                         ir.gp_obj = tg->obj;
@@ -43323,7 +43332,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(!ok)) {  JS_ThrowOutOfMemory(ctx); JUMP(exception); }
                         CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 1; ok->push = 1;
                         ok->op = (uint8_t)opcode;
-                        ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_obj = js_object_value(ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                         ir.gp_recv = obj; ir.gp_no_throw = 0;   /* the RECEIVER stays the original object */
                         ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         JUMP(do_getprop_tramp);
@@ -43358,7 +43367,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             /* XXX: should avoid the slow path for arrays
                                and typed arrays by ensuring that 'prop' is
                                not numeric */
-                            obj = JS_MKPTR(JS_TAG_OBJECT, p);
+                            obj = js_object_value(p);
                             JUMP(get_field_slow_path);
                         }
                         p = p->shape->proto;
@@ -43388,7 +43397,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     {
                         JSObject *g = tramp_accessor_getter(ctx, sp[-1], atom);
                         if (g) {
-                            *sp++ = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));
+                            *sp++ = js_dup(js_object_value(g));
                             ir.call_argv = sp; ir.call_argc = 0;
                             ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             JUMP(do_generic_callee);
@@ -43430,7 +43439,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(!ok)) {  JS_ThrowOutOfMemory(ctx); JUMP(exception); }
                         CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 0; ok->push = 1;
                         ok->op = (uint8_t)opcode;
-                        ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                        ir.gp_obj = js_object_value(ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                         ir.gp_recv = obj; ir.gp_no_throw = 0;   /* the RECEIVER stays the original object */
                         ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         JUMP(do_getprop_tramp);
@@ -43455,7 +43464,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             /* XXX: should avoid the slow path for arrays
                                and typed arrays by ensuring that 'prop' is
                                not numeric */
-                            obj = JS_MKPTR(JS_TAG_OBJECT, p);
+                            obj = js_object_value(p);
                             JUMP(get_field2_slow_path);
                         }
                         p = p->shape->proto;
@@ -43493,7 +43502,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                rule about: correct at -O0, silently wrong somewhere else. */
                             JSValue recv = sp[-1];
                             *sp++ = js_dup(recv);   /* `this` copy on top of the retained receiver */
-                            *sp++ = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));   /* stack: [receiver][this][getter] */
+                            *sp++ = js_dup(js_object_value(g));   /* stack: [receiver][this][getter] */
                             ir.call_argv = sp; ir.call_argc = 0;
                             ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             JUMP(do_generic_callee);   /* do_return pops this+getter, pushes value -> [receiver][value] */
@@ -43548,7 +43557,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(!ok)) { JS_ThrowOutOfMemory(ctx); JUMP(exception); }
                     CONT_OWN_SET_ATOM(ctx, &ok->atom, atom); ok->pop = 2; ok->push = 0;
                     ok->op = (uint8_t)opcode;
-                    ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
+                    ir.gp_obj = js_object_value(ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
                     ir.gp_recv = obj; ir.gp_no_throw = !sf->is_strict_mode;   /* the RECEIVER stays the original object */
                     ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                     JUMP(do_getprop_tramp);
@@ -43579,7 +43588,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JSObject *st = tramp_accessor_setter(ctx, obj, atom);
                         if (st) {   /* bytecode setter -> 1-arg method call [receiver, setter, value] on THIS chain */
                             JSValue v = sp[-1];                      /* the value being written */
-                            sp[-1] = js_dup(JS_MKPTR(JS_TAG_OBJECT, st));   /* stack: [receiver][setter] */
+                            sp[-1] = js_dup(js_object_value(st));   /* stack: [receiver][setter] */
                             *sp++ = v;                               /* stack: [receiver][setter][value] */
                             ir.call_argc = 1; ir.call_argv = sp - ir.call_argc;   /* call_argv[0]=value, [-1]=setter, [-2]=receiver */
                             ir.tramp_first = -2; ir.tramp_is_tail = 0;
@@ -44019,7 +44028,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             if (unlikely(!ok)) { JS_FreeAtom(ctx, katom); JS_ThrowOutOfMemory(ctx); JUMP(exception); }
                             CONT_OWN_MOVE_ATOM(&ok->atom, katom); ok->pop = 2; ok->push = 1;
                             ok->op = (uint8_t)opcode;
-                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                            ir.gp_obj = js_object_value(ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                             ir.gp_recv = sp[-2]; ir.gp_no_throw = 0;   /* the RECEIVER stays the original object */
                             ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                             JUMP(do_getprop_tramp);
@@ -44029,7 +44038,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JS_FreeAtom(ctx, katom);
                         if (g) {   /* obj[key] resolves to a bytecode getter -> 0-arg method call on THIS chain */
                             JS_FreeValue(ctx, sp[-1]);   /* the key is consumed */
-                            sp[-1] = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));   /* stack: [receiver][getter] */
+                            sp[-1] = js_dup(js_object_value(g));   /* stack: [receiver][getter] */
                             ir.call_argv = sp; ir.call_argc = 0;
                             ir.tramp_first = -2; ir.tramp_is_tail = 0;
                             JUMP(do_generic_callee);   /* do_return pops receiver+getter, pushes value -> [value] */
@@ -44114,7 +44123,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             if (unlikely(!ok)) { JS_FreeAtom(ctx, katom); JS_ThrowOutOfMemory(ctx); JUMP(exception); }
                             CONT_OWN_MOVE_ATOM(&ok->atom, katom); ok->pop = 1; ok->push = 1;
                             ok->op = (uint8_t)opcode;
-                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                            ir.gp_obj = js_object_value(ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                             ir.gp_recv = sp[-2]; ir.gp_no_throw = 0;   /* the RECEIVER stays the original object */
                             ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                             JUMP(do_getprop_tramp);
@@ -44127,7 +44136,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                    "getter drive: operand reshape exceeds the frame's compiled stack_size");
                             JS_FreeValue(ctx, sp[-1]);
                             sp[-1] = js_dup(sp[-2]);                        /* receiver */
-                            sp[0] = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));     /* the getter */
+                            sp[0] = js_dup(js_object_value(g));     /* the getter */
                             sp++;
                             ir.call_argv = sp; ir.call_argc = 0;
                             ir.tramp_first = -2; ir.tramp_is_tail = 0;
@@ -44200,7 +44209,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             if (unlikely(!ok)) { JS_FreeAtom(ctx, atom); JS_ThrowOutOfMemory(ctx); JUMP(exception); }
                             CONT_OWN_MOVE_ATOM(&ok->atom, atom); ok->pop = 3; ok->push = 1;
                             ok->op = (uint8_t)opcode;
-                            ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
+                            ir.gp_obj = js_object_value(ir.tramp_px); ir.gp_atom = ok->atom; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                             ir.gp_recv = sp[-3]; ir.gp_no_throw = 0;   /* super's RECEIVER is unchanged either way */
                             ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                             JUMP(do_getprop_tramp);
@@ -44211,7 +44220,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JS_FreeAtom(ctx, atom);
                             JS_FreeValue(ctx, sp[-1]);
                             JS_FreeValue(ctx, sp[-2]);
-                            sp[-2] = js_dup(JS_MKPTR(JS_TAG_OBJECT, g));   /* [receiver=this][getter] */
+                            sp[-2] = js_dup(js_object_value(g));   /* [receiver=this][getter] */
                             sp--;
                             ir.call_argv = sp; ir.call_argc = 0;
                             ir.tramp_first = -2; ir.tramp_is_tail = 0;
@@ -44370,7 +44379,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         if (unlikely(!ok)) { JS_FreeAtom(ctx, katom); JS_ThrowOutOfMemory(ctx); JUMP(exception); }
                         CONT_OWN_MOVE_ATOM(&ok->atom, katom); ok->pop = 3; ok->push = 0;
                         ok->op = (uint8_t)opcode;
-                        ir.gp_obj = JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px); ir.gp_atom = katom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
+                        ir.gp_obj = js_object_value(ir.tramp_px); ir.gp_atom = katom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
                         ir.gp_recv = sp[-3]; ir.gp_no_throw = !sf->is_strict_mode;   /* the RECEIVER stays the original object */
                         ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                         JUMP(do_getprop_tramp);
@@ -44379,7 +44388,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JS_FreeAtom(ctx, katom);
                     if (st) {
                         JS_FreeValue(ctx, sp[-2]);                       /* the key is consumed */
-                        sp[-2] = js_dup(JS_MKPTR(JS_TAG_OBJECT, st));    /* stack: [receiver][setter][value] */
+                        sp[-2] = js_dup(js_object_value(st));    /* stack: [receiver][setter][value] */
                         ir.call_argc = 1; ir.call_argv = sp - ir.call_argc;
                         ir.tramp_first = -2; ir.tramp_is_tail = 0;
                         ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_SETTER;
@@ -44478,7 +44487,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JS_FreeAtom(ctx, atom);
                         JS_FreeValue(ctx, sp[-2]);                      /* the key */
                         JS_FreeValue(ctx, sp[-3]);                      /* the home object's prototype */
-                        sp[-3] = js_dup(JS_MKPTR(JS_TAG_OBJECT, st));
+                        sp[-3] = js_dup(js_object_value(st));
                         sp[-2] = v;
                         sp--;                                           /* [receiver=this][setter][value] */
                         ir.call_argc = 1; ir.call_argv = sp - ir.call_argc;
@@ -44502,7 +44511,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (unlikely(!ok)) { JS_FreeAtom(ctx, atom); JS_ThrowOutOfMemory(ctx); JUMP(exception); }
                     CONT_OWN_MOVE_ATOM(&ok->atom, atom); ok->pop = 4; ok->push = 0;
                     ok->op = (uint8_t)opcode;
-                    ir.gp_obj = ir.tramp_px ? JS_MKPTR(JS_TAG_OBJECT, ir.tramp_px) : sp[-3];
+                    ir.gp_obj = ir.tramp_px ? js_object_value(ir.tramp_px) : sp[-3];
                     ir.gp_atom = ok->atom; ir.gp_op = GP_SET; ir.gp_val = sp[-1];
                     ir.gp_recv = sp[-4]; ir.gp_no_throw = !sf->is_strict_mode;
                     ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
@@ -50784,7 +50793,7 @@ static void fg_props(FGWriter *w, FGBuf *out, JSObject *p, int from)
             JSObject *gs[2] = { p->prop[i].u.getset.getter, p->prop[i].u.getset.setter };
             fg_u8(out, 'G');
             for (int k = 0; k < 2; k++)
-                if (gs[k]) fg_value(w, out, JS_MKPTR(JS_TAG_OBJECT, gs[k])); else fg_u8(out, 'U');
+                if (gs[k]) fg_value(w, out, js_object_value(gs[k])); else fg_u8(out, 'U');
         } else if (lazy_proto) {
             fg_u8(out, 'L');
             fg_u32(out, fg_realm(w, js_autoinit_get_realm(&p->prop[i])));
@@ -50993,7 +51002,7 @@ static void fg_closure(FGWriter *w, FGBuf *out, JSObject *p)
 
     DCHECK(b != NULL, "flow graph: a bytecode function object holds no body");
     fg_value(w, out, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b));
-    if (p->u.func.home_object) fg_value(w, out, JS_MKPTR(JS_TAG_OBJECT, p->u.func.home_object));
+    if (p->u.func.home_object) fg_value(w, out, js_object_value(p->u.func.home_object));
     else fg_u8(out, 'N');
     fg_u32(out, p->u.func.creation_ord);
     fg_u32(out, w->cross ? fg_timeline_name(w, p->u.func.timeline) : p->u.func.timeline);
@@ -51255,7 +51264,7 @@ static void fg_body(FGWriter *w, FGBuf *out, uint32_t id)
                "object would not be the one its collection or reference names — give weak identity a writer");
         FG_NO_WRITER();
     }
-    if (sh->proto) fg_value(w, out, JS_MKPTR(JS_TAG_OBJECT, sh->proto)); else fg_u8(out, 'N');
+    if (sh->proto) fg_value(w, out, js_object_value(sh->proto)); else fg_u8(out, 'N');
     fg_u8(out, p->extensible);
     if (w->kinds[id] == FG_ARRAY) {
         DCHECK(sh->prop_count >= 1 && prs[0].atom == JS_ATOM_length && (prs[0].flags & JS_PROP_LENGTH),
@@ -51371,7 +51380,7 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
     fg_put(&g->bytes, w->abuf.b, w->abuf.len);
     if (w->bbuf.len) fg_put(&g->bytes, w->bbuf.b, w->bbuf.len);
     if (x && x->built && !survey)
-        for (uint32_t i = 0; i < w->n_order; i++) x->built(JS_MKPTR(JS_TAG_OBJECT, w->order[i]), x->opaque);
+        for (uint32_t i = 0; i < w->n_order; i++) x->built(js_object_value(w->order[i]), x->opaque);
     if (x && x->defines_shared && x->cell_built && !survey && w->n_priv_cells) {
         JSVarRef **by = fg_grow(NULL, sizeof *by * w->n_priv_cells);
 
@@ -51616,7 +51625,7 @@ int JS_FlowGraphCrossReadCells(JSContext *ctx, const uint8_t *bytes, size_t len,
             uint32_t shape;
             FGX_U32(shape);
             if ((gp = bl_thing_at(rt, v, JS_GC_OBJ_TYPE_JS_OBJECT)) != NULL)
-                a = js_dup(JS_MKPTR(JS_TAG_OBJECT, gp));
+                a = js_dup(js_object_value((JSObject *)gp));
             else if ((gp = bl_thing_at(rt, v, JS_GC_OBJ_TYPE_FUNCTION_BYTECODE)) != NULL)
                 a = js_dup(JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, gp));
             if (!JS_IsUndefined(a) && fg_cross_shape(a) != shape) { JS_FreeValue(ctx, a); a = JS_UNDEFINED; }
@@ -51868,7 +51877,7 @@ uint32_t JS_FlowGraphSettle(JSContext *ctx, JSFlowGraph *g)
     (free)(st.ix.s); (free)(st.h); (free)(st.in); (free)(st.held); (free)(st.named); (free)(st.work);
     g->holding = false;
     for (i = 0; i < g->n_objs; i++)
-        if (!g->named_objs[i]) JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, g->held_objs[i]));
+        if (!g->named_objs[i]) JS_FreeValueRT(rt, js_object_value(g->held_objs[i]));
     for (i = 0; i < g->n_held_cells; i++)
         if (!g->named_cells[i]) free_var_ref(rt, g->held_cells[i]);
     for (i = 0; i < g->n_acts; i++)
@@ -52415,7 +52424,7 @@ static void fg_rrecord_into(FGReader *r, void *rec, size_t sz, const JSRecordLay
         }
         if (f->kind == JS_REC_OWNER) {
             CHECK(r->rec_owner != NULL, "flow graph: a record names its owner where no object owns it");
-            *(JSValue *)(b + f->off) = JS_MKPTR(JS_TAG_OBJECT, r->rec_owner);
+            *(JSValue *)(b + f->off) = js_object_value(r->rec_owner);
             continue;
         }
         if (f->kind == JS_REC_INTERNED) {
@@ -53252,7 +53261,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
                   "flow graph: OOM rebuilding a Map's or Set's [[MapData]]");
         if (scratch && g->named_objs[i]) {
             scratch[i] = r.objs[i];
-            r.objs[i] = js_dup(JS_MKPTR(JS_TAG_OBJECT, g->named_objs[i]));
+            r.objs[i] = js_dup(js_object_value(g->named_objs[i]));
         }
     }
     CHECK(n_host == g->n_hosts, "flow graph: a cross-session header resolved host objects the graph names none of");
@@ -53712,10 +53721,10 @@ void JS_FlowGraphFreeHeldOut(JSContext *ctx, JSFlowGraph *g, JSFlowGraphHeldRead
 {
     gc_absent(ctx->rt, -(int64_t)g->absent);
     fg_release_shared(ctx, g);
-    for (uint32_t i = 0; g->holding && i < g->n_objs; i++) JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, g->held_objs[i]));
+    for (uint32_t i = 0; g->holding && i < g->n_objs; i++) JS_FreeValue(ctx, js_object_value(g->held_objs[i]));
     for (uint32_t i = 0; g->holding && i < g->n_held_cells; i++) free_var_ref(ctx->rt, g->held_cells[i]);
     for (uint32_t i = 0; g->named_objs && i < g->n_objs; i++)
-        if (g->named_objs[i]) JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, g->named_objs[i]));
+        if (g->named_objs[i]) JS_FreeValue(ctx, js_object_value(g->named_objs[i]));
     for (uint32_t i = 0; g->named_cells && i < g->n_held_cells; i++)
         if (g->named_cells[i]) free_var_ref(ctx->rt, g->named_cells[i]);
     for (uint32_t i = 0; g->holding && i < g->n_acts; i++) js_async_function_free(ctx->rt, g->acts[i]);
@@ -55642,7 +55651,7 @@ static int js_async_generator_await_finish(JSContext *ctx, JSAsyncPost *p, JSAsy
     int i, res;
 
     p->await_promise = JS_UNDEFINED;
-    if (js_async_generator_resolve_function_create(ctx, JS_MKPTR(JS_TAG_OBJECT, s->generator),
+    if (js_async_generator_resolve_function_create(ctx, js_object_value(s->generator),
                                                    resolving_funcs, false)) {
         JS_FreeValue(ctx, promise);
         return -1;
@@ -78717,7 +78726,7 @@ static int js_ta_store_run(JSContext *ctx, JSObject *p, int64_t lo, int64_t hi, 
 static JSValue js_ta_moved_value(JSContext *ctx, JSObject *p, JSValueConst index)
 {
     JSUnknownPiece *u = NULL;
-    int n = JS_BufferSourceUnknowns(ctx, JS_MKPTR(JS_TAG_OBJECT, p), &u);
+    int n = JS_BufferSourceUnknowns(ctx, js_object_value(p), &u);
     JSValue *ops, r;
 
     if (n == 0) { JS_FreeBufferUnknowns(ctx, u, n); return JS_UNINITIALIZED; }
@@ -90636,7 +90645,7 @@ static void fg_frame_mark(JSRuntime *rt, JSGCObjectHeader *gp)
     uint32_t seen;
 
     switch ((JSGCObjectTypeEnum)JS_GC_TYPE(gp)) {
-    case JS_GC_OBJ_TYPE_JS_OBJECT: fg_value(w, &w->fvals, JS_MKPTR(JS_TAG_OBJECT, gp)); return;
+    case JS_GC_OBJ_TYPE_JS_OBJECT: fg_value(w, &w->fvals, js_object_value((JSObject *)gp)); return;
     case JS_GC_OBJ_TYPE_FUNCTION_BYTECODE: fg_value(w, &w->fvals, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, gp)); return;
     case JS_GC_OBJ_TYPE_ASYNC_FUNCTION:
         /* a coroutine body on a chain, or an async call's base: its frame and its capability, once */
@@ -92464,7 +92473,7 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         if (!orphan_candidate(&nd->p->header, &p, &b, w->epoch)) {
             if (!w->best[0] && nd->p->u.func.function_bytecode->mark.entered == JS_BODY_RAN &&
                 nd->p->u.func.function_bytecode->cpool_count > 0 &&
-                JS_FlowMarkReached(w->reach, JS_MKPTR(JS_TAG_OBJECT, nd->p))) {
+                JS_FlowMarkReached(w->reach, js_object_value(nd->p))) {
                 uint64_t k = orphan_walk_nest(rt, w, nd, &freed);
 
                 n_read += k;
@@ -92472,7 +92481,7 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
             }
             continue;
         }
-        if (!JS_FlowMarkReached(w->reach, JS_MKPTR(JS_TAG_OBJECT, p))) continue;
+        if (!JS_FlowMarkReached(w->reach, js_object_value(p))) continue;
         w->candidates++;
         t = orphan_walk_takes_of(w, b->filename);
         for (s = 0; s < 2; s++) {
@@ -92526,7 +92535,7 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         bb = bp->u.func.function_bytecode;
         if (s) rt->orphan_preferred_takes++;
         js_body_mark_entered(ctx, bb, JS_BODY_TAKEN, w->epoch);   /* a second closure of it here is no orphan */
-        visit(ctx, JS_MKPTR(JS_TAG_OBJECT, bp), -1, bb->arg_count, opaque);
+        visit(ctx, js_object_value(bp), -1, bb->arg_count, opaque);
         orphan_script_take_record(rt, js_timeline_handle(), bb->filename);
         took = 1;
     }
@@ -92545,7 +92554,7 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         if (s) rt->orphan_preferred_takes++;
         rt->orphan_nest_takes++;
         js_body_mark_entered(ctx, nb, JS_BODY_TAKEN, w->epoch);
-        visit(ctx, JS_MKPTR(JS_TAG_OBJECT, ep), w->nest_at[s], nb->arg_count, opaque);
+        visit(ctx, js_object_value(ep), w->nest_at[s], nb->arg_count, opaque);
         orphan_script_take_record(rt, js_timeline_handle(), nb->filename);
         took = 1;
     }

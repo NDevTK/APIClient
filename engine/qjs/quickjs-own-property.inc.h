@@ -107,13 +107,13 @@ static int __exception JS_GetOwnPropertyNamesInternal(JSContext *ctx,
             }
         } else if (p->class_id == JS_CLASS_STRING) {
             if (flags & JS_GPN_STRING_MASK) {
-                num_keys_count += js_string_obj_get_length(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+                num_keys_count += js_string_obj_get_length(ctx, js_object_value(p));
             }
         } else {
             const JSClassExoticMethods *em = ctx->rt->class_array[p->class_id].exotic;
             if (em && em->get_own_property_names && !(flags & JS_GPN_NO_EXOTIC)) {
                 if (em->get_own_property_names(ctx, &tab_exotic, &exotic_count,
-                                               JS_MKPTR(JS_TAG_OBJECT, p)))
+                                               js_object_value(p)))
                     return -1;
                 for(i = 0; i < exotic_count; i++) {
                     atom = tab_exotic[i].atom;
@@ -189,7 +189,7 @@ static int __exception JS_GetOwnPropertyNamesInternal(JSContext *ctx,
             }
         } else if (p->class_id == JS_CLASS_STRING) {
             if (flags & JS_GPN_STRING_MASK) {
-                len = js_string_obj_get_length(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+                len = js_string_obj_get_length(ctx, js_object_value(p));
             add_array_keys:
                 for(i = 0; i < len; i++) {
                     tab_atom[num_index].atom = __JS_AtomFromUInt32(i);
@@ -295,9 +295,9 @@ retry:
                 if ((prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET) {
                     desc->flags |= JS_PROP_GETSET;
                     if (pr->u.getset.getter)
-                        desc->getter = js_dup(JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.getter));
+                        desc->getter = js_dup(js_object_value(pr->u.getset.getter));
                     if (pr->u.getset.setter)
-                        desc->setter = js_dup(JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.setter));
+                        desc->setter = js_dup(js_object_value(pr->u.getset.setter));
                 } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_VARREF) {
                     JSValue val = *pr->u.var_ref->pvalue;
                     /* THE TDZ CHECK IS THE OPERATION'S, NOT THE SLOT'S — the same distinction `as_slot` draws
@@ -377,7 +377,7 @@ retry:
                        dup+free overhead is negligible. */
                     JSPropertyDescriptor d;
                     int ret = em->get_own_property(ctx, &d,
-                                                   JS_MKPTR(JS_TAG_OBJECT, p), prop);
+                                                   js_object_value(p), prop);
                     if (ret > 0) {
                         *pflags = d.flags;
                         js_free_desc(ctx, &d);
@@ -385,7 +385,7 @@ retry:
                     return ret;
                 }
                 return em->get_own_property(ctx, desc,
-                                            JS_MKPTR(JS_TAG_OBJECT, p), prop);
+                                            js_object_value(p), prop);
             }
         }
     }
@@ -551,9 +551,9 @@ int JS_GetOwnSlot(JSContext *ctx, JSValue *pval, JSValueConst obj, JSAtom prop)
 static void js_set_own_slot_getset(JSContext *ctx, JSProperty *pr, JSPropertyDescriptor *pd)
 {
     if (pr->u.getset.getter)
-        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.getter));
+        JS_FreeValue(ctx, js_object_value(pr->u.getset.getter));
     if (pr->u.getset.setter)
-        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.setter));
+        JS_FreeValue(ctx, js_object_value(pr->u.getset.setter));
     pr->u.getset.getter = JS_IsObject(pd->getter) ? JS_VALUE_GET_OBJ(pd->getter) : NULL;
     pr->u.getset.setter = JS_IsObject(pd->setter) ? JS_VALUE_GET_OBJ(pd->setter) : NULL;
     pd->getter = JS_UNDEFINED;   /* the descriptor's references have transferred into the shape */
@@ -629,9 +629,9 @@ void JS_SetOwnSlotDesc(JSContext *ctx, JSValueConst obj, JSAtom prop, JSProperty
                 if (js_shape_prepare_update(ctx, p, &prs))
                     CHECK_FAIL("a COW slot restore could not reshape an accessor slot back into a data slot");
                 if (pr->u.getset.getter)
-                    JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.getter));
+                    JS_FreeValue(ctx, js_object_value(pr->u.getset.getter));
                 if (pr->u.getset.setter)
-                    JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.setter));
+                    JS_FreeValue(ctx, js_object_value(pr->u.getset.setter));
                 prs->flags &= ~(JS_PROP_TMASK | JS_PROP_WRITABLE);
                 pr->u.value = pd->value;
                 pd->value = JS_UNDEFINED;
@@ -877,7 +877,7 @@ int JS_HasProperty(JSContext *ctx, JSValueConst obj, JSAtom prop)
             const JSClassExoticMethods *em = ctx->rt->class_array[p->class_id].exotic;
             if (em && em->has_property) {
                 /* has_property can free the prototype */
-                obj1 = js_dup(JS_MKPTR(JS_TAG_OBJECT, p));
+                obj1 = js_dup(js_object_value(p));
                 ret = em->has_property(ctx, obj1, prop);
                 JS_FreeValue(ctx, obj1);
                 return ret;
@@ -918,9 +918,9 @@ int JS_HasProperty(JSContext *ctx, JSValueConst obj, JSAtom prop)
         }
 #endif
         /* JS_GetOwnPropertyInternal can free the prototype */
-        js_dup(JS_MKPTR(JS_TAG_OBJECT, p));
+        js_dup(js_object_value(p));
         ret = JS_GetOwnPropertyInternal(ctx, NULL, p, prop);
-        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+        JS_FreeValue(ctx, js_object_value(p));
         if (ret != 0)
             return ret;
         if (is_typed_array(p->class_id)) {

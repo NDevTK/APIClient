@@ -923,7 +923,7 @@ static int JS_WriteTypedArray(BCWriterState *s, JSValueConst obj)
     bc_put_leb128(s, p->class_id == JS_CLASS_DATAVIEW ? ta->length : p->u.array.count);
     DCHECK_TA_WINDOW_STATED(ta, 1, "the structured serialization of a typed array");
     bc_put_leb128(s, ta->offset);
-    if (bcw_push(s, bcw_val(JS_MKPTR(JS_TAG_OBJECT, ta->buffer), false)))
+    if (bcw_push(s, bcw_val(js_object_value(ta->buffer), false)))
         return -1;
     return 0;
 }

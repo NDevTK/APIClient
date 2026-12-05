@@ -196,7 +196,7 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
                                "a declared no-user-code getter is not dispatched by js_call_c_function — the "
                                "declaration asserts a C-FUNCTION callee, so a different call hook here means "
                                "the class table and JS_DeclareCFunctionNoUserCode disagree about what it is");
-                        return js_call_c_function(ctx, JS_MKPTR(JS_TAG_OBJECT, g), this_obj, 0, NULL, 0);
+                        return js_call_c_function(ctx, js_object_value(g), this_obj, 0, NULL, 0);
                     } else {
                         /* THE GETTER RUNS PAGE CODE, and running it from here would run it in a C activation
                            with no flow base — a loop in the body drives to completion instead of parking. The
@@ -302,7 +302,7 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
                    reference and `obj` holds `p`, and the hook allocates but runs none of the page's code, so
                    nothing can drop either. */
                 if (unlikely(js_present_ask(ctx, p, prop, pr->u.value))) {
-                    JSValue s = g_concolic.present(ctx, JS_MKPTR(JS_TAG_OBJECT, p), prop, pr->u.value);
+                    JSValue s = g_concolic.present(ctx, js_object_value(p), prop, pr->u.value);
                     if (!JS_IsUninitialized(s))
                         return s;
                 }
@@ -349,7 +349,7 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
                         /* XXX: should pass throw_ref_error */
                         /* Note: if 'p' is a prototype, it can be
                            freed in the called function */
-                        obj1 = js_dup(JS_MKPTR(JS_TAG_OBJECT, p));
+                        obj1 = js_dup(js_object_value(p));
                         retval = em->get_property(ctx, obj1, prop, this_obj);
                         JS_FreeValue(ctx, obj1);
                         return retval;
@@ -361,7 +361,7 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
 
                         /* Note: if 'p' is a prototype, it can be
                            freed in the called function */
-                        obj1 = js_dup(JS_MKPTR(JS_TAG_OBJECT, p));
+                        obj1 = js_dup(js_object_value(p));
                         ret = em->get_own_property(ctx, &desc, obj1, prop);
                         JS_FreeValue(ctx, obj1);
                         if (ret < 0)

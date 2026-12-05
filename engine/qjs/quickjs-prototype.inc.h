@@ -12,7 +12,7 @@ static JSObject *js_walk_proto(JSContext *ctx, JSObject *p)
 
     if (likely(!em) || !em->get_prototype_walkable)
         return p->shape->proto;
-    v = em->get_prototype(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+    v = em->get_prototype(ctx, js_object_value(p));
     CHECK(!JS_IsException(v),
           "a class's [[GetPrototypeOf]] threw inside an ordinary lookup walk — the hook is declared to run none of "
           "the page's code, so the walk has no completion to hand the throw to");
@@ -148,7 +148,7 @@ static int JS_SetPrototypeInternal(JSContext *ctx, JSValueConst obj,
         return -1;
     sh = p->shape;
     if (sh->proto)
-        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, sh->proto));
+        JS_FreeValue(ctx, js_object_value(sh->proto));
     sh->proto = proto;
     if (proto)
         proto->is_prototype = true;
@@ -193,7 +193,7 @@ void *JS_ObjStateSave(JSContext *ctx, JSValueConst obj)
     st->extensible = p->extensible;
     st->proto = p->shape->proto;
     if (st->proto)
-        js_dup(JS_MKPTR(JS_TAG_OBJECT, st->proto));
+        js_dup(js_object_value(st->proto));
     st->has_data = js_class_has_object_data(p->class_id);
     st->object_data = st->has_data ? js_dup(p->u.object_data) : JS_UNDEFINED;
     return st;
@@ -209,8 +209,8 @@ static int js_proto_slot_write(JSContext *ctx, JSObject *p, JSObject *proto)
     if (p->shape->proto == proto) return 0;
     if (js_shape_prepare_update(ctx, p, NULL)) return -1;
     sh = p->shape;
-    if (proto) js_dup(JS_MKPTR(JS_TAG_OBJECT, proto));
-    if (sh->proto) JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, sh->proto));
+    if (proto) js_dup(js_object_value(proto));
+    if (sh->proto) JS_FreeValue(ctx, js_object_value(sh->proto));
     sh->proto = proto;
     if (proto) proto->is_prototype = true;
     return 0;
@@ -241,7 +241,7 @@ void JS_ObjStateFree(JSRuntime *rt, void *blob)
     if (!st)
         return;
     if (st->proto)
-        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_OBJECT, st->proto));
+        JS_FreeValueRT(rt, js_object_value(st->proto));
     JS_FreeValueRT(rt, st->object_data);
     js_free_rt(rt, st);
 }
@@ -468,7 +468,7 @@ JSValue JS_GetPrototypeSlot(JSContext *ctx, JSValueConst obj)
 
     DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT, "a prototype slot was asked of a value that is not an object");
     proto = JS_VALUE_GET_OBJ(obj)->shape->proto;
-    return proto ? js_dup(JS_MKPTR(JS_TAG_OBJECT, proto)) : JS_NULL;
+    return proto ? js_dup(js_object_value(proto)) : JS_NULL;
 }
 
 /* Web IDL §3.9.7 named property visibility algorithm step 4's walk: whether an object of `obj`'s prototype chain,
@@ -518,7 +518,7 @@ JSValue JS_GetPrototype(JSContext *ctx, JSValueConst obj)
             if (!p)
                 val = JS_NULL;
             else
-                val = js_dup(JS_MKPTR(JS_TAG_OBJECT, p));
+                val = js_dup(js_object_value(p));
         }
     } else {
         val = js_dup(JS_GetPrototypePrimitive(ctx, obj));

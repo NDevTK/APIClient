@@ -75,7 +75,7 @@ static int js_key_domain_walk(JSContext *ctx, JSObject **plink, JSValueConst key
                "a class answers an unknown key's domain both in place and by a step");
         if (em->key_domain_step) { *plink = p; r = JS_CHAIN_KEYS_STEP; break; }
         if (!em->key_domain) { r = JS_CHAIN_KEYS_COMPOSED; break; }
-        h = em->key_domain(ctx, JS_MKPTR(JS_TAG_OBJECT, p), key, &stand);
+        h = em->key_domain(ctx, js_object_value(p), key, &stand);
         if (h < 0) { r = JS_CHAIN_KEYS_COMPOSED; break; }
         if (h > 0) { r = JS_CHAIN_KEYS_STOPPED; break; }
         if (!JS_IsUninitialized(stand)) {

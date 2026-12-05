@@ -163,7 +163,7 @@ static JSValue js_dataview_get_buffer(JSContext *ctx, JSValueConst this_val)
     if (!p)
         return JS_EXCEPTION;
     ta = p->u.typed_array;
-    return js_dup(JS_MKPTR(JS_TAG_OBJECT, ta->buffer));
+    return js_dup(js_object_value(ta->buffer));
 }
 
 static JSValue js_dataview_get_byteLength(JSContext *ctx, JSValueConst this_val)

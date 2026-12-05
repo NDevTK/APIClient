@@ -131,7 +131,7 @@ static int delete_property(JSContext *ctx, JSObject *p, JSAtom atom, bool as_slo
        absent-side record is what keeps apply from inventing a property out of it. Gated by the hook
        (flow-local + not-installed skip). */
     if (!as_slot)
-        cow_capture(ctx, JS_MKPTR(JS_TAG_OBJECT, p), atom);
+        cow_capture(ctx, js_object_value(p), atom);
 
  redo:
     sh = p->shape;
@@ -206,7 +206,7 @@ static int delete_property(JSContext *ctx, JSObject *p, JSAtom atom, bool as_slo
                named, mid-context-switch, with no flow base to run it on. */
             const JSClassExoticMethods *em = ctx->rt->class_array[p->class_id].exotic;
             if (em && em->delete_property)
-                return em->delete_property(ctx, JS_MKPTR(JS_TAG_OBJECT, p), atom);
+                return em->delete_property(ctx, js_object_value(p), atom);
         }
     }
     /* not found */

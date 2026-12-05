@@ -26,7 +26,7 @@ static int JS_CreateProperty(JSContext *ctx, JSObject *p,
        and creates the slot on `receiver`, so the entry described an object the write never touched. Captured on
        the object the slot lands on. Reached from JS_DefineProperty the slot is already in the delta and this
        dedups in O(1); it is not folded into that caller because this is the one arm the caller cannot see. */
-    cow_capture(ctx, JS_MKPTR(JS_TAG_OBJECT, p), prop);
+    cow_capture(ctx, js_object_value(p), prop);
 
     /* add a new property or modify an existing exotic one */
     if (p->is_exotic) {
@@ -77,7 +77,7 @@ static int JS_CreateProperty(JSContext *ctx, JSObject *p,
                        side effect of removing the created index; it removes the index as the ordinary property
                        it is now, so the length is captured as the slot it is — same as add_fast_array_element's
                        and js_array_push_step's. */
-                    cow_capture(ctx, JS_MKPTR(JS_TAG_OBJECT, p), JS_ATOM_length);
+                    cow_capture(ctx, js_object_value(p), JS_ATOM_length);
                     /* RE-FOUND ACROSS THE CAPTURE, for the reason JS_SetOwnSlotDesc re-finds `prs` across its
                        payload write: a capture may grow the host's delta, a growth may release a parked flow,
                        and a release walks the heap — so a JSProperty pointer taken before it is a pointer into
@@ -105,11 +105,11 @@ static int JS_CreateProperty(JSContext *ctx, JSObject *p,
                     return -1;
                 }
                 if (em->define_own_property) {
-                    return em->define_own_property(ctx, JS_MKPTR(JS_TAG_OBJECT, p),
+                    return em->define_own_property(ctx, js_object_value(p),
                                                    prop, val, getter, setter, flags);
                 }
                 if (JS_AtomGetKind(ctx, prop) != JS_ATOM_KIND_PRIVATE) {
-                    ret = JS_IsExtensible(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+                    ret = JS_IsExtensible(ctx, js_object_value(p));
                     if (ret < 0)
                         return -1;
                     if (!ret)
@@ -349,14 +349,14 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
                 }
                 if (flags & JS_PROP_HAS_GET) {
                     if (pr->u.getset.getter)
-                        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.getter));
+                        JS_FreeValue(ctx, js_object_value(pr->u.getset.getter));
                     if (new_getter)
                         js_dup(getter);
                     pr->u.getset.getter = new_getter;
                 }
                 if (flags & JS_PROP_HAS_SET) {
                     if (pr->u.getset.setter)
-                        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.setter));
+                        JS_FreeValue(ctx, js_object_value(pr->u.getset.setter));
                     if (new_setter)
                         js_dup(setter);
                     pr->u.getset.setter = new_setter;
@@ -367,9 +367,9 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
                     if (js_shape_prepare_update(ctx, p, &prs))
                         return -1;
                     if (pr->u.getset.getter)
-                        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.getter));
+                        JS_FreeValue(ctx, js_object_value(pr->u.getset.getter));
                     if (pr->u.getset.setter)
-                        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.setter));
+                        JS_FreeValue(ctx, js_object_value(pr->u.getset.setter));
                     prs->flags &= ~(JS_PROP_TMASK | JS_PROP_WRITABLE);
                     pr->u.value = JS_UNDEFINED;
                 } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_VARREF) {
