@@ -267,23 +267,6 @@ static bool sh_length_component(const char *w, size_t n, bool percentage_too)
     return css_length_is_length_unit(w + k, n - k);
 }
 
-/* A KEYWORD row of core/css/css_property_id.h's table that lexbor's registry does not parse: its declarations
-   reach the cascade as raw `__CUSTOM` tokens, and its `Value:` line is one keyword of the row's set, so this
-   component owns the parse over that set, and CSS Syntax drops what the set does not admit. These are
-   `caption-side`, `table-layout`, `border-collapse`, `pointer-events`, `font-kerning` and the four
-   `border-*-style` longhands (lexbor carries `border`, the `border-<side>` shorthands and `border-*-color`, and no other border
-   property, which is also why `<line-width>` is parsed here). */
-static bool sh_keyword_row(const char *longhand, CssKeywordSet *set)
-{
-    CssPropertyId id = css_property_id_of(longhand);
-
-    if (id == CSS_PROPERTY_INVALID || css_property_shape(id) != CSS_COMPUTED_SHAPE_KEYWORD ||
-        css_property_lexbor_parses(id))
-        return false;
-    *set = css_property_keywords(id);
-    return true;
-}
-
 /* CSS 2.1 §8.3 and §8.4's FOUR-SIDE ROTATION, which `margin` and `padding` state in identical words: "If there
    is only one component value, it applies to all sides. If there are two values, the top and bottom … are set
    to the first value and the right and left … to the second. If there are three values, the top is set to the
@@ -1261,11 +1244,9 @@ static char *table_longhand_value(const char *longhand, const char *value)
 bool css_shorthand_validates_longhand(const char *longhand)
 {
     int side, part;
-    CssKeywordSet set;
 
     DCHECK(longhand != NULL, "the longhand-grammar question was asked about a NULL property name");
-    /* The keyword rows lexbor does not parse, and `border-spacing`, whose registry gap is the same. */
-    if (sh_keyword_row(longhand, &set)) return true;
+    /* CSS 2.1 §17.6.1's `border-spacing`, which lexbor's registry does not carry. */
     if (strcmp(longhand, "border-spacing") == 0) return true;
     /* css-contain-2 §2's `contain`, which lexbor's registry does not carry; core/css/css_contain.h owns its
        grammar. */
@@ -1298,10 +1279,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (css_grid_template_validates_longhand(longhand)) return true;
     part = border_part_index(longhand, &side);
     (void)side;
-    /* The four widths and the four styles. The four `border-*-color` longhands ARE in lexbor's registry — it
-       carries them and no other border longhand — so their declarations are typed, validated and serialized
-       by its own parser, and second-guessing that here would be a second `<color>` grammar. */
-    return part == 0 || part == 1;
+    /* The four widths. The `border-*-style` and `border-*-color` longhands are lexbor registry rows. */
+    return part == 0;
 }
 
 char *css_shorthand_longhand_value(const char *longhand, const char *value)
@@ -1310,7 +1289,6 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     size_t wl[1];
     int side, part = border_part_index(longhand, &side);
     int n;
-    CssKeywordSet set;
 
     (void)side;
     DCHECK(value != NULL, "a longhand declaration was validated with no value");
@@ -1331,12 +1309,6 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     /* CSS Cascade §7.3's keywords are a value for EVERY property, so they precede the property's own grammar
        and are handed on for §7's DEFAULTING step to resolve (css_computed_value.h says where that crashes). */
     if (css_wide_keyword(value)) return css_sh_strdup(value);
-    /* A keyword row: one component value and no multiplier, so a second is an invalid declaration. */
-    if (sh_keyword_row(longhand, &set)) {
-        if (css_shorthand_components(value, w, wl, 1) != 1) return NULL;
-        kw = css_sh_keyword_in(set, w[0], wl[0]);
-        return kw ? css_sh_strdup(kw) : NULL;
-    }
     if (strcmp(longhand, "border-spacing") == 0) return table_longhand_value(longhand, value);
     if (strcmp(longhand, "contain") == 0) {
         unsigned bits;
@@ -1357,8 +1329,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     if (list_style_owns(longhand)) return list_style_longhand_value(longhand, value);
     if (css_grid_template_validates_longhand(longhand)) return css_grid_template_longhand_value(longhand, value);
     /* `<line-width>` is ONE component value — no multiplier — so a second one is an invalid declaration, which
-       the split reports by refusing to write past `max`. The four `<line-style>` longhands are keyword rows
-       and left above. */
+       the split reports by refusing to write past `max`. */
     DCHECK(part == 0, "a border longhand other than a `border-*-width` reached the `<line-width>` grammar");
     n = css_shorthand_components(value, w, wl, 1);
     if (n != 1) return NULL;

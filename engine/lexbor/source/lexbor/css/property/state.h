@@ -15,6 +15,9 @@ extern "C" {
 
 
 LXB_API bool
+lxb_css_property_state__keyword(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
 lxb_css_property_state__undef(lxb_css_parser_t *parser,
                               const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool

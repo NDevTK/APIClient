@@ -101,6 +101,9 @@ typedef struct {
     size_t                    longhands_length;
     lxb_css_style_longhand_f  longhand;
     lxb_css_style_compose_f   compose;
+    /* A keyword row's `Value:` line, one keyword of these value ids; NULL, 0 for any other row. */
+    const uintptr_t           *keywords;
+    size_t                    keywords_length;
 }
 lxb_css_entry_data_t;
 

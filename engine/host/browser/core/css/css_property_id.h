@@ -95,19 +95,19 @@ typedef enum {
     X(DIRECTION,           "direction",           LXB_CSS_PROPERTY_DIRECTION,      KEYWORD, ALL, DIRECTION)       \
     X(WRITING_MODE,        "writing-mode",        LXB_CSS_PROPERTY_WRITING_MODE,   KEYWORD, ALL, WRITING_MODE)    \
     X(TEXT_ORIENTATION,    "text-orientation",    LXB_CSS_PROPERTY_TEXT_ORIENTATION, KEYWORD, ALL, TEXT_ORIENTATION) \
-    X(CAPTION_SIDE,        "caption-side",        LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, CAPTION_SIDE)    \
-    X(TABLE_LAYOUT,        "table-layout",        LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, TABLE_LAYOUT)    \
-    X(BORDER_COLLAPSE,     "border-collapse",     LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, BORDER_COLLAPSE) \
+    X(CAPTION_SIDE,        "caption-side",        LXB_CSS_PROPERTY_CAPTION_SIDE,   KEYWORD, ALL, CAPTION_SIDE)    \
+    X(TABLE_LAYOUT,        "table-layout",        LXB_CSS_PROPERTY_TABLE_LAYOUT,   KEYWORD, ALL, TABLE_LAYOUT)    \
+    X(BORDER_COLLAPSE,     "border-collapse",     LXB_CSS_PROPERTY_BORDER_COLLAPSE, KEYWORD, ALL, BORDER_COLLAPSE) \
     X(VISIBILITY,          "visibility",          LXB_CSS_PROPERTY_VISIBILITY,     KEYWORD, ALL, VISIBILITY)      \
-    X(BORDER_TOP_STYLE,    "border-top-style",    LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, LINE_STYLE)      \
-    X(BORDER_RIGHT_STYLE,  "border-right-style",  LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, LINE_STYLE)      \
-    X(BORDER_BOTTOM_STYLE, "border-bottom-style", LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, LINE_STYLE)      \
-    X(BORDER_LEFT_STYLE,   "border-left-style",   LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, LINE_STYLE)      \
-    X(POINTER_EVENTS,      "pointer-events",      LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, POINTER_EVENTS)  \
+    X(BORDER_TOP_STYLE,    "border-top-style",    LXB_CSS_PROPERTY_BORDER_TOP_STYLE, KEYWORD, ALL, LINE_STYLE)    \
+    X(BORDER_RIGHT_STYLE,  "border-right-style",  LXB_CSS_PROPERTY_BORDER_RIGHT_STYLE, KEYWORD, ALL, LINE_STYLE)  \
+    X(BORDER_BOTTOM_STYLE, "border-bottom-style", LXB_CSS_PROPERTY_BORDER_BOTTOM_STYLE, KEYWORD, ALL, LINE_STYLE) \
+    X(BORDER_LEFT_STYLE,   "border-left-style",   LXB_CSS_PROPERTY_BORDER_LEFT_STYLE, KEYWORD, ALL, LINE_STYLE)   \
+    X(POINTER_EVENTS,      "pointer-events",      LXB_CSS_PROPERTY_POINTER_EVENTS, KEYWORD, ALL, POINTER_EVENTS)  \
     X(LIST_STYLE_POSITION, "list-style-position", LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, LIST_STYLE_POSITION) \
     X(ALIGNMENT_BASELINE,  "alignment-baseline",  LXB_CSS_PROPERTY_ALIGNMENT_BASELINE, KEYWORD, ALL, ALIGNMENT_BASELINE)\
     X(BASELINE_SOURCE,     "baseline-source",     LXB_CSS_PROPERTY_BASELINE_SOURCE, KEYWORD, ALL, BASELINE_SOURCE) \
-    X(FONT_KERNING,        "font-kerning",        LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, FONT_KERNING)    \
+    X(FONT_KERNING,        "font-kerning",        LXB_CSS_PROPERTY_FONT_KERNING,   KEYWORD, ALL, FONT_KERNING)    \
     X(OVERFLOW_X,          "overflow-x",          LXB_CSS_PROPERTY_OVERFLOW_X,     KEYWORD, ALL, OVERFLOW)        \
     X(OVERFLOW_Y,          "overflow-y",          LXB_CSS_PROPERTY_OVERFLOW_Y,     KEYWORD, ALL, OVERFLOW)        \
     X(ALIGN_CONTENT,       "align-content",       LXB_CSS_PROPERTY_ALIGN_CONTENT,  ALIGN, ALL, NONE)              \
@@ -116,9 +116,9 @@ typedef enum {
     X(JUSTIFY_ITEMS,       "justify-items",       LXB_CSS_PROPERTY_JUSTIFY_ITEMS,  ALIGN, ALL, NONE)              \
     X(ALIGN_SELF,          "align-self",          LXB_CSS_PROPERTY_ALIGN_SELF,     ALIGN, ALL, NONE)              \
     X(JUSTIFY_SELF,        "justify-self",        LXB_CSS_PROPERTY_JUSTIFY_SELF,   ALIGN, ALL, NONE)              \
-    X(MIX_BLEND_MODE,      "mix-blend-mode",      LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, MIX_BLEND_MODE)  \
-    X(ISOLATION,           "isolation",           LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, ISOLATION)       \
-    X(IMAGE_ORIENTATION,   "image-orientation",   LXB_CSS_PROPERTY__UNDEF,         KEYWORD, ALL, IMAGE_ORIENTATION) \
+    X(MIX_BLEND_MODE,      "mix-blend-mode",      LXB_CSS_PROPERTY_MIX_BLEND_MODE, KEYWORD, ALL, MIX_BLEND_MODE)  \
+    X(ISOLATION,           "isolation",           LXB_CSS_PROPERTY_ISOLATION,      KEYWORD, ALL, ISOLATION)       \
+    X(IMAGE_ORIENTATION,   "image-orientation",   LXB_CSS_PROPERTY_IMAGE_ORIENTATION, KEYWORD, ALL, IMAGE_ORIENTATION) \
     CSS_PROPERTY_TEXT_LIST(X)
 
 /* The text-shaped rows. Which `Computed value:` line each derives, and which algorithm reads it, is stated at

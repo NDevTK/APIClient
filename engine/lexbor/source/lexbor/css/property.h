@@ -19,6 +19,12 @@ extern "C" {
 #include "lexbor/css/property/const.h"
 
 
+/* A keyword row's value: one keyword of the row's entry `keywords`, or a CSS-wide keyword. */
+typedef struct {
+    lxb_css_value_type_t type;
+}
+lxb_css_property__keyword_t;
+
 typedef struct {
     lxb_css_property_type_t type;
     lexbor_str_t            value;
@@ -472,6 +478,19 @@ lxb_css_property_serialize_name(const void *style, lxb_css_property_type_t type,
 LXB_API lxb_status_t
 lxb_css_property_serialize_name_str(const void *style, lxb_css_property_type_t type,
                                     lexbor_mraw_t *mraw, lexbor_str_t *str);
+
+/* A keyword row. */
+
+LXB_API void *
+lxb_css_property__keyword_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property__keyword_destroy(lxb_css_memory_t *memory,
+                                  void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property__keyword_serialize(const void *style,
+                                    lexbor_serialize_cb_f cb, void *ctx);
 
 /* _undef. */
 

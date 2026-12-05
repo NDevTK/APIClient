@@ -225,6 +225,26 @@ styles = {
     "wrap-flow": {"values": ["auto", "both", "start", "end", "minimum", "maximum", "clear"], "initial": "&(lxb_css_property_wrap_flow_t) {.type = LXB_CSS_WRAP_FLOW_AUTO}"},
     "wrap-through": {"values": ["wrap", "none"], "initial": "&(lxb_css_property_wrap_through_t) {.type = LXB_CSS_WRAP_THROUGH_WRAP}"},
 
+    # Keyword rows: each `Value:` line is one keyword; they share lxb_css_property_state__keyword.
+    # css-backgrounds-3 §3.2 "Line Patterns: the border-style properties": <line-style>.
+    "border-top-style": {"values": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
+    "border-right-style": {"values": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
+    "border-bottom-style": {"values": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
+    "border-left-style": {"values": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
+    # css-tables-3 §3.5.3, §3.5.1 and §3.5.2.
+    "caption-side": {"values": ["top", "bottom"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_TOP}"},
+    "table-layout": {"values": ["auto", "fixed"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "border-collapse": {"values": ["separate", "collapse"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_SEPARATE}"},
+    # css-ui-4 §6.2 "Exclusion from Hit-testing: the pointer-events property".
+    "pointer-events": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    # css-fonts-4 §6.3 "Kerning: the font-kerning property".
+    "font-kerning": {"values": ["auto", "normal", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    # compositing-2 §3.4.1 "The mix-blend-mode property" and §3.4.2 "The isolation property".
+    "mix-blend-mode": {"values": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "isolation": {"values": ["auto", "isolate"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    # css-images-3 §5.1: `from-image | none | [ <angle> || flip ]`; Chrome 155 parses only the two keywords.
+    "image-orientation": {"values": ["from-image", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_FROM_IMAGE}"},
+
     # https://drafts.csswg.org/css-flexbox/
 
     "flex-direction": {"values": ["row", "row-reverse", "column", "column-reverse"], "initial": "&(lxb_css_property_flex_direction_t) {.type = LXB_CSS_FLEX_DIRECTION_ROW}"},
@@ -394,12 +414,27 @@ class Pseudo:
 
             create = "lxb_css_{}_{}_create".format(prefix, name)
             destroy = "lxb_css_{}_{}_destroy".format(prefix, name)
+            serialize = "lxb_css_{}_{}_serialize".format(prefix, name)
+            # A keyword row ("keyword": True) is one keyword of its "values"; it shares one state and one value
+            # type, lxb_css_property__keyword_t, and its entry lists the keywords' value ids.
+            keyword = not is_at_rule and origin in values and values[origin].get("keyword", False)
+            keyword_c = ", NULL, 0"
+            if keyword:
+                func_name = "lxb_css_{}_state__keyword".format(prefix)
+                create = "lxb_css_{}__keyword_create".format(prefix)
+                destroy = "lxb_css_{}__keyword_destroy".format(prefix)
+                serialize = "lxb_css_{}__keyword_serialize".format(prefix)
+                kw = values[origin]["values"]
+                arr_name = "lxb_css_{}_{}_keywords".format(prefix, name)
+                longhand_arrays.append("static const uintptr_t {}[{}] = {{\n    {}\n}};\n".format(
+                    arr_name, len(kw), ",\n    ".join(self.make_enum_name("value", v) for v in kw)))
+                keyword_c = ",\n     {}, {}".format(arr_name, len(kw))
             # An at-rule entry (lxb_css_entry_at_rule_data_t) has no serialize callback; a property entry
             # (lxb_css_entry_data_t) does. A shorthand also names its longhands and the callbacks between its
             # value and theirs.
             callbacks_c = "{}, {}".format(create, destroy)
             if not is_at_rule:
-                callbacks_c += ", lxb_css_{}_{}_serialize".format(prefix, name)
+                callbacks_c += ", {}".format(serialize)
 
             shorthand_c = ""
             if not is_at_rule:
@@ -413,6 +448,7 @@ class Pseudo:
                         arr_name, len(longhands), prefix, name, prefix, name)
                 else:
                     shorthand_c = ", NULL, 0, NULL, NULL"
+                shorthand_c += keyword_c
 
             if name == "_undef":
                 res.append("{{(lxb_char_t *) \"#undef\", 6, {}, {},\n"

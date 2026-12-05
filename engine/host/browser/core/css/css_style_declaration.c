@@ -3249,17 +3249,12 @@ static void cssd_ua_table_check(void)
 /* THE INITIAL VALUES LEXBOR'S REGISTRY DOES NOT CARRY. An initial value is a fact about the PROPERTY, stated
    on its own `Initial:` line, and it exists whether or not the vendored parser has a generated entry for it —
    so a property lexbor does not know still has one, and answering NULL for it is not "undeclared", it is a
-   cascade that stopped a layer early. Lexbor carries the `border` and `border-<side>` SHORTHANDS and the four
-   `border-*-color` longhands and nothing else of the border, so the eight below have no entry: the four widths
-   are `medium` (css-backgrounds-3 §3.3) and the four styles are `none` (css-backgrounds-3 §3.2), which together are why the
-   spec's own note says "although the initial width is medium, the initial style is none; therefore the used
-   initial width is 0". The registry is still asked FIRST for every property, and a name here that lexbor DOES
+   cascade that stopped a layer early. Lexbor carries no `border-*-width` longhand, so the four below have no
+   entry: they are `medium` (css-backgrounds-3 §3.3). The registry is still asked FIRST for every property, and a name here that lexbor DOES
    carry would be one fact with two sources — asserted below rather than assumed. */
 static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNREGISTERED[] = {
     { "border-top-width", "medium" }, { "border-right-width", "medium" },
     { "border-bottom-width", "medium" }, { "border-left-width", "medium" },
-    { "border-top-style", "none" }, { "border-right-style", "none" },
-    { "border-bottom-style", "none" }, { "border-left-style", "none" },
     /* css-fonts-4 §2.7's RESET IMPLICITLY group, plus the `font-variant-caps` its `<font-variant-css2>` term
        sets. Lexbor's registry carries six font properties (`font-family`, `font-size`, `font-stretch`,
        `font-style`, `font-weight`) and `line-height`, and none of these — yet css-fonts-4 §2.7 states that "all
@@ -3282,11 +3277,10 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
          css-fonts-4 §8.1  Optical sizing control: the font-optical-sizing property          -> auto
          css-fonts-4 §8.2  Low-level font variation settings control: the font-variation-settings property -> normal
          css-fonts-4 §9.3  Selecting the text presentation style: The font-variant-emoji property -> normal
-       TWO OF THE THIRTEEN ARE `auto` AND ELEVEN ARE NOT, which is the only thing about this table a reader has
-       to get right: css-fonts-4 §6.3's `font-kerning` and css-fonts-4 §8.1's `font-optical-sizing` are the two,
-       and every other row is its property's own stated word (css-fonts-4 §2.6's `none`, and `normal` for the
-       rest). */
-    { "font-feature-settings", "normal" }, { "font-kerning", "auto" },
+       css-fonts-4 §8.1's `font-optical-sizing` is `auto`, and every other row is its property's own stated word
+       (css-fonts-4 §2.6's `none`, and `normal` for the rest). css-fonts-4 §6.3's `font-kerning` is a registry
+       row. */
+    { "font-feature-settings", "normal" },
     { "font-language-override", "normal" }, { "font-optical-sizing", "auto" },
     { "font-size-adjust", "none" }, { "font-variant-alternates", "normal" },
     { "font-variant-caps", "normal" }, { "font-variant-east-asian", "normal" },
@@ -3326,47 +3320,15 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     /* css-transforms-2 §7 "The transform-style Property", `Initial: flat`; lexbor's registry carries none. */
     { "transform-style", "flat" },
     /* filter-effects-1 §5 "Graphic filters: the filter property" and filter-effects-2 §2 "Backdrop filters: the
-       backdrop-filter property", each `Initial: none`; compositing-2 §3.4.1 "The mix-blend-mode property",
-       `Initial: normal`, and §3.4.2 "The isolation property", `Initial: auto`. Lexbor's registry carries none. */
-    { "filter", "none" }, { "backdrop-filter", "none" }, { "mix-blend-mode", "normal" }, { "isolation", "auto" },
-    /* css-images-3 §5.1 "Orienting an Image on the Page: the image-orientation property": `Initial: from-image`,
-       `Inherited: yes` (core/css/css_defaulting.c carries the name). */
-    { "image-orientation", "from-image" },
+       backdrop-filter property", each `Initial: none`; lexbor's registry carries neither. */
+    { "filter", "none" }, { "backdrop-filter", "none" },
     /* css-masking-1 §5.1 "Clipping Shape: the clip-path property", `Initial: none`; lexbor's registry has none. */
     { "clip-path", "none" },
-    /* CSS 2.1 §17 Tables' four, each straight off its own `Initial:` line: §17.4.1 Caption position and
-       alignment gives `caption-side` `top`, §17.5.2 Table width algorithms: the 'table-layout' property gives
-       `table-layout` `auto`, §17.6 Borders gives `border-collapse` `separate`, and §17.6.1 The separated
-       borders model gives `border-spacing` `0`.
-       THE ROWS ARE WHAT MAKE THESE PROPERTIES ANSWERABLE AT ALL, exactly as `transform`'s does one line up and
-       for the identical reason: lexbor's registry carries none of the four, so with no row here css-cascade-5
-       §7.1 has no initial value to fall to and the cascade answers NULL for every element that does not
-       declare one — which is every element on almost every page. That is not `separate`, and a §17.6 consumer
-       asking which of the two border models a table is in would get an answer it could not read. THREE OF THE
-       FOUR ARE ALSO INHERITED (core/css/css_defaulting.c carries `caption-side`, `border-collapse` and
-       `border-spacing` on their `Inherited: yes` lines; `table-layout`'s line is `Inherited: no`), and §7.2
-       answers the ROOT element with the initial value — so without these rows the inherited three had no base
-       case either and the whole chain answered NULL from the root down.
-       `border-spacing`'s `0` IS A LENGTH WITH NO UNIT AND THAT IS THE SPEC'S OWN TEXT — css-values-4 §6
-       "Distance Units: the <length> type" states "For zero lengths the unit identifier is optional" — and
-       core/css/css_computed_value.h's entry is what turns it into the two absolute lengths §17.6.1's
-       `Computed value:` line asks for. */
-    { "caption-side", "top" }, { "table-layout", "auto" },
-    { "border-collapse", "separate" }, { "border-spacing", "0" },
-    /* css-ui-4 §6.2 "Exclusion from Hit-testing: the pointer-events property", whose `Initial:` line is
-       `auto`. THE ROW IS WHAT MAKES "HIT-TESTABLE" A COMPUTED VALUE RATHER THAN A SILENCE, which is the
-       `transform` argument above word for word: lexbor's registry carries no `pointer-events` entry — 107
-       properties and this is not one of them — so with no row here css-cascade-5 §7.1 has no initial value to
-       fall to and the cascade answers NULL for every element that does not declare one, which is every
-       element on almost every page. A DECLARED `pointer-events` reaches the cascade already, by the same
-       `__CUSTOM` route the `transform` row names, so this row completes the pair rather than standing in for
-       it.
-       ITS `Inherited:` LINE IS `yes` AND core/css/css_defaulting.c ALREADY CARRIES IT, so unlike
-       `justify-items` above this one needs no companion row there — css-cascade-5 §7.2's base case is this value, and the
-       row that supplies it is the one being added here. The two tables were already half agreed: the
-       inheritance half has listed this property since before anything could ask for it, which is why the
-       absence read as a modelled property rather than as an unmodelled one. */
-    { "pointer-events", "auto" },
+    /* CSS 2.1 §17.6.1 The separated borders model gives `border-spacing` `0`, a length whose unit css-values-4
+       §6 "Distance Units: the <length> type" makes optional ("For zero lengths the unit identifier is
+       optional"); core/css/css_computed_value.h's entry turns it into the two absolute lengths §17.6.1's
+       `Computed value:` line asks for. Lexbor's registry carries no `border-spacing`. */
+    { "border-spacing", "0" },
     /* css-lists-3 §3.4 "Text-based Markers: the list-style-type property", whose `Initial:` line is `disc`,
        css-lists-3 §3.3 "Image Markers: the list-style-image property", whose `Initial:` line is `none`, and
        css-lists-3 §3.5 "Positioning Markers: The list-style-position property", whose `Initial:` line is

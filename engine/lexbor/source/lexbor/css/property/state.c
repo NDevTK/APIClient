@@ -1336,6 +1336,43 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
     return true;
 }
 
+/* A keyword row's value: one keyword of its entry's `keywords` (the property's `Value:` line), or a CSS-wide
+   keyword. */
+bool
+lxb_css_property_state__keyword(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    size_t i;
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    const lxb_css_entry_data_t *entry = lxb_css_property_by_id(declar->type);
+
+    if (!lxb_css_property_state_global(token, &type)) {
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length);
+
+        for (i = 0; i < entry->keywords_length; i++) {
+            if (entry->keywords[i] == type) {
+                break;
+            }
+        }
+
+        if (i == entry->keywords_length) {
+            return lxb_css_parser_failed(parser);
+        }
+    }
+
+    ((lxb_css_property__keyword_t *) declar->u.user)->type = type;
+
+    lxb_css_syntax_parser_consume(parser);
+
+    return lxb_css_parser_success(parser);
+}
+
 bool
 lxb_css_property_state__undef(lxb_css_parser_t *parser,
                               const lxb_css_syntax_token_t *token, void *ctx)
