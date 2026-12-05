@@ -182,6 +182,12 @@ static const uintptr_t lxb_css_property_text_align_last_keywords[7] = {
     LXB_CSS_VALUE_JUSTIFY
 };
 
+static const uintptr_t lxb_css_property_text_decoration_longhands[3] = {
+    LXB_CSS_PROPERTY_TEXT_DECORATION_LINE,
+    LXB_CSS_PROPERTY_TEXT_DECORATION_STYLE,
+    LXB_CSS_PROPERTY_TEXT_DECORATION_COLOR
+};
+
 static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_ENTRY] = 
 {
     {(lxb_char_t *) "#undef", 6, LXB_CSS_PROPERTY__UNDEF, lxb_css_property_state__undef,
@@ -513,7 +519,8 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      &(lxb_css_property_text_combine_upright_t) {.type = LXB_CSS_TEXT_COMBINE_UPRIGHT_NONE}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "text-decoration", 15, LXB_CSS_PROPERTY_TEXT_DECORATION, lxb_css_property_state_text_decoration,
      lxb_css_property_text_decoration_create, lxb_css_property_text_decoration_destroy, lxb_css_property_text_decoration_serialize,
-     &(lxb_css_property_text_decoration_t) {.line = {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}, .style = {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}, .color = {.type = LXB_CSS_COLOR_CURRENTCOLOR}}, NULL, 0, NULL, NULL, NULL, 0},
+     &(lxb_css_property_text_decoration_t) {.line = {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}, .style = {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}, .color = {.type = LXB_CSS_COLOR_CURRENTCOLOR}},
+     lxb_css_property_text_decoration_longhands, 3, lxb_css_property_text_decoration_longhand, lxb_css_property_text_decoration_compose, NULL, 0},
     {(lxb_char_t *) "text-decoration-color", 21, LXB_CSS_PROPERTY_TEXT_DECORATION_COLOR, lxb_css_property_state_text_decoration_color,
      lxb_css_property_text_decoration_color_create, lxb_css_property_text_decoration_color_destroy, lxb_css_property_text_decoration_color_serialize,
      &(lxb_css_property_text_decoration_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}, NULL, 0, NULL, NULL, NULL, 0},

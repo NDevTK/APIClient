@@ -1937,6 +1937,14 @@ LXB_API lxb_status_t
 lxb_css_property_text_decoration_serialize(const void *style,
                                            lexbor_serialize_cb_f cb, void *ctx);
 
+LXB_API void *
+lxb_css_property_text_decoration_longhand(lxb_css_memory_t *memory, const void *style,
+                                          size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_text_decoration_compose(lxb_css_memory_t *memory,
+                                         const void *const *values, void **out);
+
 
 #ifdef __cplusplus
 } /* extern "C" */

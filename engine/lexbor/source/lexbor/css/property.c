@@ -3805,3 +3805,110 @@ lxb_css_property_text_decoration_serialize(const void *style,
 
     return LXB_STATUS_OK;
 }
+
+/* css-text-decor-3 §2.4 "Text Decoration Shorthand: the text-decoration property" sets
+   text-decoration-line, text-decoration-style and text-decoration-color; "omitted values are set to their
+   initial values". A CSS-wide keyword, held in `line.type`, sets all three. */
+LXB_API void *
+lxb_css_property_text_decoration_longhand(lxb_css_memory_t *memory, const void *style,
+                                          size_t index)
+{
+    const lxb_css_property_text_decoration_t *td = style;
+    bool wide = lxb_css_property_value_is_wide(td->line.type);
+    lxb_css_property_text_decoration_line_t *line;
+    lxb_css_property_text_decoration_style_t *st;
+    lxb_css_property_text_decoration_color_t *color;
+
+    if (index == 0) {
+        line = lxb_css_property_text_decoration_line_create(memory);
+        if (line == NULL) {
+            return NULL;
+        }
+
+        *line = td->line;
+        if (line->type == LXB_CSS_VALUE__UNDEF && line->underline == LXB_CSS_VALUE__UNDEF
+            && line->overline == LXB_CSS_VALUE__UNDEF && line->line_through == LXB_CSS_VALUE__UNDEF
+            && line->blink == LXB_CSS_VALUE__UNDEF)
+        {
+            line->type = LXB_CSS_TEXT_DECORATION_LINE_NONE;
+        }
+
+        return line;
+    }
+
+    if (index == 1) {
+        st = lxb_css_property_text_decoration_style_create(memory);
+        if (st != NULL) {
+            st->type = wide ? td->line.type
+                       : td->style.type == LXB_CSS_VALUE__UNDEF ? LXB_CSS_TEXT_DECORATION_STYLE_SOLID
+                       : td->style.type;
+        }
+
+        return st;
+    }
+
+    color = lxb_css_property_text_decoration_color_create(memory);
+    if (color != NULL) {
+        *color = td->color;
+        if (wide) {
+            color->type = td->line.type;
+        }
+        else if (color->type == LXB_CSS_VALUE__UNDEF) {
+            color->type = LXB_CSS_COLOR_CURRENTCOLOR;
+        }
+    }
+
+    return color;
+}
+
+/* The shorthand holding the three longhands' values, each omitted where it holds its initial value, which the
+   shorthand would set it to; `none` when all three do. A CSS-wide keyword composes only when all three hold
+   the same one. */
+LXB_API lxb_status_t
+lxb_css_property_text_decoration_compose(lxb_css_memory_t *memory,
+                                         const void *const *values, void **out)
+{
+    const lxb_css_property_text_decoration_line_t *line = values[0];
+    const lxb_css_property_text_decoration_style_t *st = values[1];
+    const lxb_css_property_text_decoration_color_t *color = values[2];
+    lxb_css_property_text_decoration_t *td;
+
+    *out = NULL;
+
+    if (lxb_css_property_value_is_wide(line->type) || lxb_css_property_value_is_wide(st->type)
+        || lxb_css_property_value_is_wide(color->type))
+    {
+        if (line->type != st->type || line->type != color->type) {
+            return LXB_STATUS_OK;
+        }
+    }
+
+    td = lxb_css_property_text_decoration_create(memory);
+    if (td == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    td->line = *line;
+    td->style.type = LXB_CSS_VALUE__UNDEF;
+    td->color.type = LXB_CSS_VALUE__UNDEF;
+
+    if (!lxb_css_property_value_is_wide(line->type)) {
+        if (st->type != LXB_CSS_TEXT_DECORATION_STYLE_SOLID) {
+            td->style = *st;
+        }
+
+        if (color->type != LXB_CSS_COLOR_CURRENTCOLOR) {
+            td->color = *color;
+        }
+
+        if (line->type == LXB_CSS_TEXT_DECORATION_LINE_NONE
+            && (td->style.type != LXB_CSS_VALUE__UNDEF || td->color.type != LXB_CSS_VALUE__UNDEF))
+        {
+            td->line.type = LXB_CSS_VALUE__UNDEF;
+        }
+    }
+
+    *out = td;
+
+    return LXB_STATUS_OK;
+}
