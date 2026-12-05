@@ -195,6 +195,10 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                  int atk_common, asm_asked;
                  char **atk_deliveries; int natk_deliveries;
                  struct EpAssumeSet *asets; int nasm;
+                 /* The minimal input class (endpoint.h's `inputClass`): per attacker source some asked sighting
+                    depended on, sorted by source, the weakest class any asked sighting's path needed of it (one
+                    that did not depend on it needed `any`), over `inp_asked` asked sightings. */
+                 struct EpInput *inp; int ninp, inp_asked;
                  /* The body this engine had no field reader for (endpoint.h): set only where `body_params` named
                     nothing, so never a second spelling of `params`' fields, and never overwritten, since a request
                     body is one example. Exactly one of two fields is set: `body_b64` is bytes the request sends, a
@@ -2537,8 +2541,13 @@ typedef enum { EPDST_NONE = 0, EPDST_SAME_ORIGIN, EPDST_CROSS_ORIGIN, EPDST_UNKN
 static const char *const ep_dest_token[] = { NULL, "same-origin", "cross-origin", "unknown" };
 /* One sighting's assumption set: entries `kind \x1f name`, sorted and distinct. */
 typedef struct EpAssumeSet { char **e; int n; } EpAssumeSet;
-/* `delivery` is a marking sighting's `{victimAct, sources}` as owned JSON, NULL for one that marks nothing. */
-typedef struct { int creds, dest, common, asked; char *delivery; EpAssumeSet as; } EpSight;
+/* One attacker source's minimal input class (concolic.h's ConcolicInputClass); `src` owned. */
+typedef struct EpInput { char *src; int cls; } EpInput;
+static const char *const ep_input_token[] = { "any", "type", "domain", "exact" };
+/* `delivery` is a marking sighting's `{victimAct, sources}` as owned JSON, NULL for one that marks nothing. `in`
+   is an asked sighting's input classes, sorted by source: every source rooting a marking piece and every
+   attacker source its path constrained. */
+typedef struct { int creds, dest, common, asked; char *delivery; EpAssumeSet as; EpInput *in; int nin; } EpSight;
 
 static const char *const ep_priced_token[] = { "absent-read", "absent-arm", "environment-arm" };
 
@@ -2657,6 +2666,23 @@ static void sight_source_visit(void *ud, const char *p, size_t n) {
     free(m);
 }
 
+static void sight_input_add(EpSight *sg, const char *src, int cls) {
+    EpInput *g;
+
+    for (int i = 0; i < sg->nin; i++)
+        if (!strcmp(sg->in[i].src, src)) return;
+    g = realloc(sg->in, (size_t)(sg->nin + 1) * sizeof *g);
+    CHECK(g, "endpoint: OOM recording a sighting's input classes");
+    sg->in = g;
+    sg->in[sg->nin].src = reclaim_strdup(src);
+    CHECK(sg->in[sg->nin].src, "endpoint: OOM recording a sighting's input classes");
+    sg->in[sg->nin++].cls = cls;
+}
+static void sight_input_visit(void *ud, const char *src, ConcolicInputClass cls) { sight_input_add(ud, src, cls); }
+static int sight_input_cmp(const void *x, const void *y) {
+    return strcmp(((const EpInput *)x)->src, ((const EpInput *)y)->src);
+}
+
 /* Reads one sighting's facts at the act: the producer's credentials mode, the destination, where the sighting
    marks the record (the `n` roots `roots` of the pieces that mark it) its delivery (their declared sources and
    whether a victim act stands on its path, flow_path_victim_act), and the priced decisions of the flow that
@@ -2675,13 +2701,20 @@ static void endpoint_sight_now(JSContext *ctx, EpSight *sg, JSValueConst url, co
         json_buf_raw(&st.out, "]}");
         DCHECK(st.nout > 0, "a marking sighting's roots have no declared delivery — the mark asks "
                             "concolic_root_delivered_any of each piece's root");
-        for (int i = 0; i < st.nseen; i++) free(st.seen[i]);
+        for (int i = 0; i < st.nseen; i++) {
+            if (asked) sight_input_add(sg, st.seen[i], (int)concolic_input_class(st.seen[i]));
+            free(st.seen[i]);
+        }
         free(st.seen);
         sg->common = st.all_address;
         sg->delivery = json_buf_take(&st.out);
         CHECK(sg->delivery, "endpoint: OOM spelling a marking sighting's delivery");
     }
     sg->asked = asked;
+    if (asked) {
+        concolic_input_constrained_each(sight_input_visit, sg);
+        if (sg->nin > 1) qsort(sg->in, (size_t)sg->nin, sizeof *sg->in, sight_input_cmp);
+    }
     if (asked) {
         const Flow *f = flow_running();
         int n = flow_priced_each(f, sight_assume_visit, &sg->as), u, i;
@@ -2697,8 +2730,45 @@ static void endpoint_sight_now(JSContext *ctx, EpSight *sg, JSValueConst url, co
 
 /* Merges a sighting into its record (see the struct for each rule); takes the sighting's owned fields. */
 /* Answers whether the record's sighting facts changed. */
+/* Merges an asked sighting's input classes into the record (see the struct); takes them. Answers whether the
+   record's classes changed. */
+static int endpoint_input_merge(Endpoint *e, EpSight *sg) {
+    int changed = 0, i = 0, j = 0, n = 0;
+    EpInput *out = (e->ninp + sg->nin) ? malloc((size_t)(e->ninp + sg->nin) * sizeof *out) : NULL;
+
+    CHECK(!(e->ninp + sg->nin) || out, "endpoint: OOM merging a sighting's input classes");
+    while (i < e->ninp || j < sg->nin) {
+        int c = i == e->ninp ? 1 : j == sg->nin ? -1 : strcmp(e->inp[i].src, sg->in[j].src);
+
+        if (c < 0) {   /* a source this sighting did not depend on: it needed nothing of it */
+            changed |= e->inp[i].cls != CONCOLIC_INPUT_ANY;
+            out[n] = e->inp[i++];
+            out[n++].cls = CONCOLIC_INPUT_ANY;
+        } else if (c > 0) {   /* …and one the earlier sightings did not */
+            changed = 1;
+            out[n] = sg->in[j++];
+            if (e->inp_asked) out[n].cls = CONCOLIC_INPUT_ANY;
+            n++;
+        } else {
+            int m = sg->in[j].cls < e->inp[i].cls ? sg->in[j].cls : e->inp[i].cls;
+
+            changed |= m != e->inp[i].cls;
+            out[n] = e->inp[i++];
+            out[n++].cls = m;
+            free(sg->in[j++].src);
+        }
+    }
+    free(e->inp);
+    free(sg->in);
+    sg->in = NULL; sg->nin = 0;
+    e->inp = out; e->ninp = n;
+    changed |= e->inp_asked == 0;
+    e->inp_asked++;
+    return changed;
+}
+
 static int endpoint_sight_merge(Endpoint *e, EpSight *sg) {
-    int k, w;
+    int k, w, inp_moved;
     const unsigned creds = e->creds_seen, dest = e->dest_seen;
     const int common = e->atk_common, ndel = e->natk_deliveries, asked = e->asm_asked;
     DCHECK(sg->dest > EPDST_NONE && sg->dest <= EPDST_UNKNOWN, "a sighting determined no destination word");
@@ -2718,9 +2788,10 @@ static int endpoint_sight_merge(Endpoint *e, EpSight *sg) {
         }
         sg->delivery = NULL;
     }
+    inp_moved = sg->asked ? endpoint_input_merge(e, sg) : 0;
     {
         const int moved = creds != e->creds_seen || dest != e->dest_seen || common != e->atk_common ||
-                          ndel != e->natk_deliveries;
+                          ndel != e->natk_deliveries || inp_moved;
         if (!sg->asked) return moved;
         e->asm_asked = 1;
         for (k = 0; k < e->nasm; k++)
@@ -3944,6 +4015,22 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
         }
         json_buf_raw(b, "]}");
     }
+    json_buf_raw(b, ","); json_buf_key(b, "inputClass");
+    if (!e->inp_asked) json_buf_raw(b, "null");
+    else {
+        json_buf_raw(b, "[");
+        for (int k = 0; k < e->ninp; k++) {
+            CHECK(e->inp[k].cls >= CONCOLIC_INPUT_ANY && e->inp[k].cls <= CONCOLIC_INPUT_EXACT,
+                  "endpoint: a record states an input class outside concolic.h's four");
+            DCHECK(k == 0 || strcmp(e->inp[k - 1].src, e->inp[k].src) < 0,
+                   "a record's input classes are not sorted by source, or name one source twice");
+            if (k) json_buf_raw(b, ",");
+            json_buf_raw(b, "{"); json_buf_key(b, "source"); json_buf_str(b, e->inp[k].src);
+            json_buf_raw(b, ","); json_buf_key(b, "class"); json_buf_str(b, ep_input_token[e->inp[k].cls]);
+            json_buf_raw(b, "}");
+        }
+        json_buf_raw(b, "]");
+    }
     json_buf_raw(b, ","); json_buf_key(b, "assumes");
     if (!e->asm_asked) json_buf_raw(b, "null");
     else {
@@ -4181,6 +4268,8 @@ void endpoint_free(void) {
         free(g_eps[i].atk_deliveries);
         for (int k = 0; k < g_eps[i].nasm; k++) assume_set_free(&g_eps[i].asets[k]);
         free(g_eps[i].asets);
+        for (int k = 0; k < g_eps[i].ninp; k++) free(g_eps[i].inp[k].src);
+        free(g_eps[i].inp);
         for (int j = 0; j < g_eps[i].np; j++) {
             free(g_eps[i].params[j].name);
             for (int k = 0; k < g_eps[i].params[j].nvals; k++) free(g_eps[i].params[j].vals[k]);

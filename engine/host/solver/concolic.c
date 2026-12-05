@@ -5396,6 +5396,75 @@ int concolic_path_gates(const char *root,
     return found;
 }
 
+/* Whether the domain row of class `tag` about the value whose identity is `ident` states anything. An uncharged
+   read: the input class is bookkeeping a record takes, not the flow's work. */
+static int domain_row_states(const char *tag, const char *ident)
+{
+    char *key = DOMAIN_KEY(tag, ident);
+    const Cons *c = cons_find(key);
+
+    free(key);
+    return c && (c->nexcl || c->nleq || c->bnd || c->npred || c->nsub || c->nrx);
+}
+
+/* The class of the read of row `row`'s own source on the running flow's path (see concolic.h). */
+static ConcolicInputClass row_input_class(int row)
+{
+    ConcolicInputClass cls = CONCOLIC_INPUT_ANY;
+    const int rows[2] = { row, facet_row(row) };
+
+    for (int k = 0; k < 2 && (k == 0 || rows[1] != rows[0]); k++) {
+        const char *f[1] = { g_srcs[rows[k]].src };
+        char *ident = concolic_ident_compose("s", f, 1), *tkey = concolic_ident_compose("tuple", f, 1);
+        const Cons *e = cons_find(f[0]), *t;
+
+        CHECK(ident && tkey, "concolic: OOM naming a source's read");
+        t = cons_find(ident);
+        if ((e && e->val) || (t && t->tostr)) cls = CONCOLIC_INPUT_EXACT;
+        else if (cls < CONCOLIC_INPUT_DOMAIN &&
+                 ((e && (e->lang_in || e->lang_out)) || domain_row_states("excl", ident) ||
+                  domain_row_states("looseeq", ident) || domain_row_states("bound", ident) ||
+                  domain_row_states("strpred", ident) || domain_row_states("substr", ident) ||
+                  ((t = cons_find(tkey)) && t->nsub)))
+            cls = CONCOLIC_INPUT_DOMAIN;
+        else if (cls < CONCOLIC_INPUT_TYPE && e && e->types_out)
+            cls = CONCOLIC_INPUT_TYPE;
+        free(ident);
+        free(tkey);
+    }
+    return cls;
+}
+
+/* Named residual. Not covered: a constraint over a derivation of the source (`location.hash.slice(1) === x`),
+   filed under the derivation's identity, which reads as `any` here; and an arm the observed example takes, which
+   reads as a constraint though the witness needed nothing of the attacker there. Next diff builds the derivation's
+   facets mapped back through its operation, as concolic_path_gates' residual maps an equality's, and a facet's
+   arm marked as the example's. Absence shows as: a record reached only behind a check on a derived read whose
+   class reads `any`, or one the observed load reaches whose class reads stronger than `any`. */
+ConcolicInputClass concolic_input_class(const char *src)
+{
+    int row = src_row(src, strlen(src));
+
+    DCHECKF(row >= 0, "the input class of `%s` was asked, which no component declares", src);
+    if (row >= 0 && g_srcs[row].getter) row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
+    return row >= 0 ? row_input_class(row) : CONCOLIC_INPUT_ANY;
+}
+
+int concolic_input_constrained_each(void (*cb)(void *ud, const char *src, ConcolicInputClass cls), void *ud)
+{
+    int found = 0;
+
+    for (int i = 0; i < g_srcs_n; i++) {
+        ConcolicInputClass cls;
+
+        if (g_srcs[i].principal || g_srcs[i].getter) continue;   /* a getter row is its base's read */
+        if ((cls = row_input_class(i)) == CONCOLIC_INPUT_ANY) continue;
+        found++;
+        cb(ud, g_srcs[facet_row(i)].src, cls);   /* named as the record names it: the getter the page read */
+    }
+    return found;
+}
+
 /* Whether `row` is a base row a co-source may name: one whose whole value a gate can carry (concolic_set_gates'
    own precondition), so the pin its read makes becomes a delivery the PoC states. */
 static int cobase_row(int row)

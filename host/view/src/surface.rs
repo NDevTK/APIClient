@@ -128,6 +128,39 @@ pub struct Needs {
     pub deliveries: Vec<Delivery>,
 }
 
+/// The weakest constraint a record's sightings needed of one attacker source (concolic.h's ConcolicInputClass),
+/// ordered weakest first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum InputClass {
+    /// Any value.
+    Any,
+    /// A type alone.
+    Type,
+    /// A string or value domain: a substring, regexp, exclusion, bound or call predicate.
+    Domain,
+    /// One exact value.
+    Exact,
+}
+
+impl InputClass {
+    pub fn from_token(t: &str) -> Option<InputClass> {
+        match t {
+            "any" => Some(InputClass::Any),
+            "type" => Some(InputClass::Type),
+            "domain" => Some(InputClass::Domain),
+            "exact" => Some(InputClass::Exact),
+            _ => None,
+        }
+    }
+}
+
+/// One attacker source a record depends on, by the declared source name its spans' roots spell, and its class.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SourceInput {
+    pub source: String,
+    pub class: InputClass,
+}
+
 /// One priced decision a sighting's path rested on (solver/flow.h's flow_priced_each): `absent-read`,
 /// `absent-arm` or `environment-arm`, and the source or root it names.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -250,10 +283,6 @@ pub struct Witness {
 /// A request the engine learned (endpoint.h's record keys): a PlainApi or SecurityApi record, since a request
 /// whose origin an attacker source chooses is the request class's finding and never an endpoint record. A field
 /// the engine states no value for is None, which a panel shows as unknown.
-///
-/// Named residual. Not covered: the minimal input class. Next diff builds it from the attacker roots and the
-/// witnesses' acts the record states. Its absence shows as a panel that cannot sort records by what input
-/// reaches them.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ApiRow {
     pub partition: String,
@@ -280,6 +309,9 @@ pub struct ApiRow {
     pub needs: Option<Needs>,
     /// The minimal assumption sets; None where no flow composed a sighting.
     pub assumes: Option<Vec<Vec<Assumption>>>,
+    /// The minimal input class per attacker source, sorted by source bytewise; None where no flow composed a
+    /// sighting, empty where some path reached the record depending on no attacker source.
+    pub input_class: Option<Vec<SourceInput>>,
     pub params: Vec<Param>,
     pub headers: Vec<(String, String)>,
     pub body: Option<Body>,

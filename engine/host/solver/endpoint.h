@@ -315,6 +315,11 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    declared sources as `{source, delivery, deliveryPrefix}`, a message's with the `messageRoutes`
    document_message_routes leaves the attacker page (empty where COOP and framing refuse both). `common` is
    whether some marking sighting was rooted in address components alone. */
+/* `inputClass`: null where no flow composed a sighting, else the minimal input class per attacker source, sorted by
+   source bytewise: `{source, class}` for every source that roots a marking piece of an asked sighting or that its
+   path constrained (concolic_input_constrained_each), `class` the weakest constraint any asked sighting's path
+   needed of it (concolic.h's ConcolicInputClass: `any`, `type`, `domain`, `exact`), `any` where a sighting
+   depended on it not at all. `[]` is a record some path reached depending on no attacker source. */
 /* `assumes`: null where no flow composed a sighting, else the minimal sets of priced decisions its sightings'
    paths rested on (solver/flow.h's flow_priced_each), none a subset of another: `[[]]` is a record some path
    reached assuming nothing. An entry is `{kind, name}`: `absent-read` an absent global or member read past its

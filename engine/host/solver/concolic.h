@@ -656,6 +656,18 @@ int         concolic_path_gates(const char *root,
    the values are gates as a pin is. */
 int         concolic_path_heads(const char *root, void (*cb)(void *ud, const char *src, ConcolicCompose *c),
                                 void *ud);
+/* The minimal input class of one attacker source on the running flow's path: the weakest constraint the path holds
+   over the source's own read, in strength order. EXACT is a pin or a held ToString determination; DOMAIN a string
+   or value domain (an exclusion, a loose equality, a bound, a call predicate, a substring, regexp or tuple facet,
+   a language); TYPE a type facet alone; ANY none. A base row and its getter row (the getter the page reads) are
+   one source, named by the getter. */
+typedef enum { CONCOLIC_INPUT_ANY = 0, CONCOLIC_INPUT_TYPE, CONCOLIC_INPUT_DOMAIN, CONCOLIC_INPUT_EXACT }
+    ConcolicInputClass;
+/* The class of the declared source `src` (asserted declared), its base's for a getter row. */
+ConcolicInputClass concolic_input_class(const char *src);
+/* Every declared attacker source (a principal and a getter row aside) whose class is not ANY, handed to `cb`
+   with it; answers how many. */
+int         concolic_input_constrained_each(void (*cb)(void *ud, const char *src, ConcolicInputClass cls), void *ud);
 /* The precondition token of the first declared precondition source (concolic_declare_source_precondition, an
    observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or
    NULL: a path that took the arm where app state holds a value. */

@@ -6,8 +6,8 @@
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyClaim, Bound, Delivery,
-    Example, LooseEq, Needs, Param, Predicate, Proof, Provenance, RecordClass, Root, Segment,
-    UrlAuthority, Verification, Witness,
+    Example, InputClass, LooseEq, Needs, Param, Predicate, Proof, Provenance, RecordClass, Root,
+    Segment, SourceInput, UrlAuthority, Verification, Witness,
 };
 use serde_json::{Map, Value};
 
@@ -102,6 +102,29 @@ fn assumes(v: &Value) -> Read<Option<Vec<Vec<Assumption>>>> {
         })
         .collect::<Read<_>>()
         .map(Some)
+}
+
+/// endpoint.h's `inputClass`, refused unless sorted by source bytewise with no source twice.
+fn input_class(v: &Value) -> Read<Option<Vec<SourceInput>>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let rows = array(v, "inputClass")?
+        .iter()
+        .map(|r| {
+            let r = object(r, "inputClass")?;
+            let class = str_of(r, "class")?;
+            Ok(SourceInput {
+                source: str_of(r, "source")?,
+                class: InputClass::from_token(&class)
+                    .ok_or_else(|| format!("`inputClass.class` `{class}` is none of the four"))?,
+            })
+        })
+        .collect::<Read<Vec<_>>>()?;
+    if rows.windows(2).any(|w| w[0].source >= w[1].source) {
+        return Err("`inputClass` is not sorted by source or names one twice".to_owned());
+    }
+    Ok(Some(rows))
 }
 
 /// One end of `bounds`: at most one of the inclusive and the exclusive keyword.
@@ -361,6 +384,7 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         destinations: texts(member(o, "destinations")?, "destinations")?,
         needs: needs(member(o, "attackerNeeds")?)?,
         assumes: assumes(member(o, "assumes")?)?,
+        input_class: input_class(member(o, "inputClass")?)?,
         params: array(member(o, "params")?, "params")?
             .iter()
             .map(|p| param(p, provenance))

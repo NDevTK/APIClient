@@ -803,8 +803,8 @@ fn load(path: &Path, stem: &str, partition: &str, seq: &mut u64) -> Partition {
 mod tests {
     use super::*;
     use apiclient_view::surface::{
-        Bound, Change, EntryRow, EntryValue, PassiveOutcome, Performer, Proof, Provenance,
-        RecordClass, Root, UrlAuthority,
+        Bound, Change, EntryRow, EntryValue, InputClass, PassiveOutcome, Performer, Proof,
+        Provenance, RecordClass, Root, SourceInput, UrlAuthority,
     };
 
     const A: &str = "endpoint 3f3cd10f7581604d87d28e192080bc3b";
@@ -1236,6 +1236,7 @@ mod tests {
             "addressClass": "unknown", "witnessClass": "may-rest-on", "witness": [null, w],
             "addressRoot": "location.hash", "attackerRooted": attacker, "credentials": ["include", null],
             "destinations": ["same-origin"], "attackerNeeds": false, "assumes": [[]],
+            "inputClass": [{"source": "location.hash", "class": "exact"}],
             "params": [{"name": "q", "location": "query", "valueClass": "unknown", "validValues": ["abc"],
                         "bounds": {"exclusiveMinimum": 5}}],
             "headers": {"Authorization": "{state}.token"}
@@ -1289,6 +1290,22 @@ mod tests {
             s.records(&r, &page(&[torn.to_string()])).len(),
             1,
             "spans that do not spell the url"
+        );
+        let mut unsorted: Value =
+            serde_json::from_str(&api_line(B, false, "candidate")).expect("a row");
+        unsorted["inputClass"] = serde_json::json!([{"source": "window.name", "class": "any"},
+                                                    {"source": "location.hash", "class": "type"}]);
+        assert_eq!(
+            s.records(&r, &page(&[unsorted.to_string()])).len(),
+            1,
+            "input classes out of source order"
+        );
+        assert_eq!(
+            row.input_class,
+            Some(vec![SourceInput {
+                source: "location.hash".to_owned(),
+                class: InputClass::Exact
+            }])
         );
         assert_eq!(row.witnesses[0], None);
         let w = row.witnesses[1].as_ref().expect("an asked witness");

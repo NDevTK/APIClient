@@ -3021,6 +3021,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gaevents.h"
 #include "fixture/bodystream.h"
 #include "fixture/witdepth.h"
+#include "fixture/inputclass.h"
 #include "fixture/cyclicreplaced.h"
 #include "fixture/paintroot.h"
 #include "fixture/gridnames.h"
@@ -4080,6 +4081,7 @@ TF_DOCS[] = {
     { "gaevents", HTML_GAEVENTS },
     { "bodystream", HTML_BODYSTREAM },
     { "witdepth", HTML_WITDEPTH },
+    { "inputclass", HTML_INPUTCLASS },
     { "cyclicreplaced", HTML_CYCLICREPLACED },
     { "paintroot", HTML_PAINTROOT },
     { "gridnames", HTML_GRIDNAMES },
@@ -32427,6 +32429,27 @@ TF_UNIT void probes_witdepth(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `inputclass` document (fixture/inputclass.h): each record's minimal input class for the
+   fragment, read by the getter the page read. */
+TF_UNIT void probes_inputclass(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *url, *cls; } want[] = {
+        { "input-class-any", "/api/icany", "{\"source\":\"location.hash\",\"class\":\"any\"}" },
+        { "input-class-domain", "/api/icdomain", "{\"source\":\"location.hash\",\"class\":\"domain\"}" },
+        { "input-class-exact", "/api/icexact", "{\"source\":\"location.hash\",\"class\":\"exact\"}" },
+    };
+    Probe rows[3];
+
+    for (int i = 0; i < 3; i++) {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, emitted_record_has(js, want[i].url, "\"inputClass\""),
+                 "NOT REACHED: the record is absent or states no input class");
+        fold_row(&tt, &why, emitted_record_has(js, want[i].url, want[i].cls),
+                 "the record's input class for location.hash is not the class its gate states");
+        rows[i] = (Probe){ want[i].row, tt, want[i].url, SESS_EXPLORE, why };
+    }
+    probes_append(tab, n, rows, 3);
+}
+
 /* The rows of the `bodystream` document (fixture/bodystream.h): the stream of a body that is an unknown. */
 TF_UNIT void probes_bodystream(const char *js, Probe *tab, int *n) {
     const char *rd_why = NULL; int rd_tt = 1;
@@ -40286,6 +40309,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_gaevents);
     PROBES_DOC(probes_bodystream);
     PROBES_DOC(probes_witdepth);
+    PROBES_DOC(probes_inputclass);
     PROBES_DOC(probes_cyclicreplaced);
     PROBES_DOC(probes_paintroot);
     PROBES_DOC(probes_gridnames);
