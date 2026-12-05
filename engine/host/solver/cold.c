@@ -2197,6 +2197,38 @@ static uint32_t park_blob(const uint8_t *bytes, size_t len)
     return g_park_blob_n;
 }
 
+/* The reply store's buffer `buf` (reply_bytes_holds), named in the born table by its 'b=<blob>' record: its bytes are a
+   blob, written once per document, and every graph that reaches it names it. */
+static void park_blob_buffer_name(JSValueConst buf)
+{
+    uint32_t have = 0;
+    const uint8_t *p;
+    char head[24];
+
+    if (park_born_name(buf, &g_park_born)) return;
+    p = JS_GetBufferBytes(buf, &have);
+    snprintf(head, sizeof head, "b=%u", park_blob(p, have));
+    park_open_rec();
+    park_str(head);
+    park_born_built(buf, &g_park_born);
+    g_parked_census.born++;
+}
+/* A survey's born_name that names what the born table names and gathers, into `opaque` (a ParkVals), each reply store
+   buffer it meets unnamed, which park_blob_buffer_name then names. */
+static uint32_t park_blob_buffer_find(JSValueConst v, void *opaque)
+{
+    uint32_t n = park_born_name(v, &g_park_born);
+
+    if (!n && reply_bytes_holds(v)) {
+        ParkVals *bufs = opaque;
+
+        for (int i = 0; i < bufs->n; i++)
+            if (JS_VALUE_GET_PTR(bufs->v[i]) == JS_VALUE_GET_PTR(v)) return 0;
+        park_vals_put(bufs, JS_DupValue(pending_ctx(), v));
+    }
+    return n;
+}
+
 /* Name every object the seal does not hold that `pv` reaches as an anchor at `floor` and the born table does not
    name, whatever its generation (a host-made object born after the seal is at generation 0): each one's 'b' record
    writes it, and everything it reaches by content that an earlier one did not, once. Each is written on its own,
@@ -2232,18 +2264,19 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
         uint8_t *b;
 
         if (park_born_name(fresh.v[i], &g_park_born)) continue;   /* an earlier one's record wrote it */
-        if (reply_bytes_holds(fresh.v[i])) {
-            /* The reply store's buffer: its bytes are a blob, and the record names it, once per document. */
-            uint32_t have = 0;
-            const uint8_t *p = JS_GetBufferBytes(fresh.v[i], &have);
-            char head[24];
+        /* The reply store's buffers it reaches, the object itself among them, are named first by their blobs, so
+           its record names each and never holds its bytes. */
+        {
+            ParkVals bufs = { 0 };
+            const JSFlowGraphCross find = { park_blob_buffer_find, NULL, NULL, &bufs, true, park_script_name, NULL,
+                                            park_host_name, NULL, park_timeline_name, NULL, park_born_cell_name,
+                                            NULL, NULL };
 
-            snprintf(head, sizeof head, "b=%u", park_blob(p, have));
-            park_open_rec();
-            park_str(head);
-            park_born_built(fresh.v[i], &g_park_born);
-            g_parked_census.born++;
-            continue;
+            if (reply_bytes_holds(fresh.v[i])) park_vals_put(&bufs, JS_DupValue(ctx, fresh.v[i]));
+            else JS_FlowGraphFree(ctx, JS_FlowGraphCrossSurvey(ctx, &fresh.v[i], 1, 0, &find));
+            for (int j = 0; j < bufs.n; j++) park_blob_buffer_name(bufs.v[j]);
+            park_vals_free(&bufs);
+            if (park_born_name(fresh.v[i], &g_park_born)) continue;
         }
         s = JS_FlowGraphCrossSurvey(ctx, &fresh.v[i], 1, 0, &x);
         if (park_cross_survey_gaps(s, "heap slot born", k)) {
