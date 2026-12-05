@@ -3619,7 +3619,7 @@ typedef struct JSConcolicHooks {
     X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
     X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(get_value_base) X(key_owner)          \
-    X(key_environment)
+    X(key_environment) X(lang_types) X(chain_holds)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
 JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);

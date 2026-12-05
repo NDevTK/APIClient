@@ -2847,7 +2847,7 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         bool string = g_concolic.string_domain(ctx, step_arg(&s->hdr, 0), &pre, ascii, &wide);
 
         JS_FreeValue(ctx, pre);
-        if (!string && g_concolic.lang_types)
+        if (!string)
             string = g_concolic.lang_types(step_arg(&s->hdr, 0)) == JS_LANG_TYPE_STRING;
         if (string) {
             JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;

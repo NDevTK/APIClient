@@ -1546,7 +1546,7 @@ static bool js_hasown_partitions(JSContext *ctx, JSValueConst key)
 {
     unsigned ty;
 
-    if (!js_value_is_concolic(key) || !g_concolic.key_environment(ctx, key) || !g_concolic.lang_types) return false;
+    if (!js_value_is_concolic(key) || !g_concolic.key_environment(ctx, key)) return false;
     ty = g_concolic.lang_types(key);
     return ty != 0 && !(ty & ~(unsigned)(JS_LANG_TYPE_STRING | JS_LANG_TYPE_NUMBER));
 }
