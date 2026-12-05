@@ -2,7 +2,8 @@
  *
  * The values a delivery sets come from the string domain's searches over the facets a flow filed (concolic.h's
  * ConcolicCompose): captured where those facets are, and composed by the flow that delivers them before it runs
- * any page code, each unit charged and followed by a rest offer. A DeliveryCompose is that flow's ordered list of
+ * any page code, each unit charged to the instance and to no clock of the path (engine.c's engine_compose_delivery)
+ * and followed by a rest offer. A DeliveryCompose is that flow's ordered list of
  * compositions (Flow `compose`), one slot each, which its consumer reads by position and by the label it gave a
  * slot: a witness verification's (solver/witness_verify.c) and an @S candidate's (solver/solve.c). Its state is
  * bytes, so a sale parks it and a rebuild by re-execution composes again from its recipe, the state before its

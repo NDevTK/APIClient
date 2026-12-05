@@ -3251,21 +3251,21 @@ int flow_path_peer_pinned(const Flow *f) {
    No `if (g_running)` guard: the one caller charges between a switch-in and a finish, so a charge with nothing
    running means the scheduler lost track of which flow burned the time, and discarding it would stop a monopolizer
    aging. */
-int flow_age_running(int64_t us, int64_t compile, int64_t frameless) {
+int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t frameless) {
     DCHECK(g_running != NULL,
            "work was charged with no flow running — the scheduler charges the flow it just stepped");
-    DCHECK(compile >= 0 && compile <= us,
-           "a step's compile work is negative or exceeds the step's work — both are differences of counters the "
-           "one step bracket reads");
-    DCHECKF(frameless >= 0 && frameless <= us - compile,
-            "a step's frameless work (%lld) is negative or exceeds what it ran apart from its compile (%lld) — the "
-            "two are raised at disjoint retire sites of the counter the step's work is a difference of",
-            (long long)frameless, (long long)(us - compile));
-    /* What the step ran, apart from what it compiled: the path's coordinate and the stand's clock. Its service is
-       all of `us`, the compile included, because a member's rank is credited at the site it stands at and its
+    DCHECK(compile >= 0 && composed >= 0 && compile + composed <= us,
+           "a step's compile or composition work is negative or the two exceed the step's work — each is a "
+           "difference of a counter the one step bracket reads");
+    DCHECKF(frameless >= 0 && frameless <= us - compile - composed,
+            "a step's frameless work (%lld) is negative or exceeds what it ran apart from its compile and its "
+            "composition (%lld) — they are raised at disjoint retire sites of the counter the step's work is a "
+            "difference of", (long long)frameless, (long long)(us - compile - composed));
+    /* What the step ran, apart from what it compiled and composed: the path's coordinate and the stand's clock. Its
+       service is all of `us`, the compile and the composition included, because a member's rank is credited at the site it stands at and its
        debit must land on the same account; a share left on the family alone is a common offset among its members,
        so a member receiving it would hold the thread with its rank unmoved. */
-    const int64_t ran = us - compile;
+    const int64_t ran = us - compile - composed;
     /* The scheduler's clock is monotonic, asserted where its reading arrives. A negative charge raises the flow's
        weight, so a flow burning the thread would climb to the top and stay; only a non-monotonic or wrapping clock
        at the call site produces one. */

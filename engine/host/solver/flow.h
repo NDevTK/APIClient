@@ -2531,13 +2531,14 @@ int   flow_path_victim_act(const Flow *f);
    the step and by the scheduler alone, which holds both ends of the interval. Never a step count (see `work`).
    All of `us` is service: to the member's turn, its family's work, and the site it stands at, less what the step
    banked mid-step to sites it moved off and to act sites. `compile` is the part of `us` that was a compile's
-   (JS_FlowCompileWorkLife's rise over the step, asserted within `us`), left out of the path's coordinate.
-   `frameless` is the part that ran with no page frame standing (JS_FlowFramelessWorkLife's rise, disjoint from
-   `compile`), what the step banked to act sites included, left out of the stand's clock.
+   (JS_FlowCompileWorkLife's rise over the step, asserted within `us`), left out of the path's coordinate, and
+   `composed` the part that composed the member's delivery (engine.c's engine_compose_delivery), left out too.
+   `frameless` is the rest of `us` that ran with no page frame standing (JS_FlowFramelessWorkLife's rise less
+   `composed`), what the step banked to act sites included, left out of the stand's clock.
    A step a rebuilt member begins below its recorded coordinate (`resume_pc.path_work`) is re-execution: it moves
    the path's counters and charges no account or site, counted apart (flow_prefix_work_lifetime). Answers whether
    the step was charged. */
-int   flow_age_running(int64_t us, int64_t compile, int64_t frameless);
+int   flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t frameless);
 /* Lifetime: the work of re-execution steps below a rebuilt member's recorded coordinate, charged to nothing, and
    its share run standing at compile sites. */
 int64_t flow_prefix_work_lifetime(void);

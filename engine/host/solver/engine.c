@@ -6925,6 +6925,12 @@ static int64_t g_service_work;
 static int64_t g_step_open_work;
 static int64_t g_step_open_compile;   /* …and on quickjs's compile-work counter */
 static int64_t g_step_open_frameless; /* …and on its frameless-work counter */
+/* The work the running members retired composing their deliveries (engine_compose_delivery), lifetime, and where
+   the open step started on it. A delivery is composed before it reaches the page, so its work is the instance's
+   and no work of the path: a member's clock, and the event loop's, stand still while it composes. */
+static int64_t g_compose_work;
+static int64_t g_step_open_compose;
+static int g_composing;
 /* Where the open step's current pass began on its own counters (engine_step_ran, engine_step_framed), and the running
    member's birth share there: the arm of a fork between tasks resumes at the top of a step and runs that pass's
    rungs again. The first pass begins past what the step's switch-in retired before it opened (a drive's first
@@ -6942,13 +6948,12 @@ static void engine_retired_zeroed(void) {
     g_zeroed_frameless = (int64_t)JS_FlowFramelessWorkLife();
 }
 
+static int64_t engine_step_ran(void);
 /* See engine.h. The open step's part is the fork's coordinate at a branch (engine_sibling_assemble). */
 int64_t engine_reply_clock(const Flow *f) {
     int64_t at = f->pc.path_work + f->pc.reply_skip;
 
-    if (f == flow_running() && g_in_step > 0)
-        at += g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
-              - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile);
+    if (f == flow_running() && g_in_step > 0) at += engine_step_ran();
     DCHECKF(at >= 0 && f->pc.reply_skip >= 0, "a flow's reply clock is %lld (skip %lld) — both parts only climb",
             (long long)at, (long long)f->pc.reply_skip);
     return at;
@@ -6994,10 +6999,10 @@ void engine_reply_wait(Flow *f, int64_t work) {
     f->pc.reply_skip += work;
 }
 
-/* What the open step has retired with its compile left out: the path's coordinate. */
+/* What the open step has retired with its compile and its delivery's composition left out: the path's coordinate. */
 static int64_t engine_step_ran(void) {
     return g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
-           - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile);
+           - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile) - (g_compose_work - g_step_open_compose);
 }
 /* See engine.h. */
 int64_t engine_clock_coord(void) {
@@ -7013,7 +7018,8 @@ int64_t engine_clock_coord(void) {
 /* What the open step has retired under a page frame, its compile and frameless work left out: the stand's clock,
    which a fork's arm takes at the branch. */
 static int64_t engine_step_framed(void) {
-    return engine_step_ran() - ((int64_t)JS_FlowFramelessWorkLife() - g_step_open_frameless);
+    return engine_step_ran() - ((int64_t)JS_FlowFramelessWorkLife() - g_step_open_frameless)
+           + (g_compose_work - g_step_open_compose);
 }
 /* `sib`, just assembled off the running `parent`, resumes at the top of a step and runs the rungs before its ask, and
    their births, again on its way to it (a delivery-time fork, a restartable fork, a declined request's
@@ -11259,8 +11265,9 @@ static void engine_work_bank(JSContext *ctx, uint64_t units) {
             (long long)g_service_work);
     g_service_work += (int64_t)units;
     /* What an arm's clone re-dispatches before its re-ask is the instance's work and no work of its path: its clock
-       and its agent's charge stand at the ask, where engine_arm_reask places them. */
-    if (flow_running()->pc.reask_slot != 0) return;
+       and its agent's charge stand at the ask, where engine_arm_reask places them. A delivery's composition is the
+       instance's work too (g_compose_work). */
+    if (flow_running()->pc.reask_slot != 0 || g_composing) return;
     event_loop_work_reach(ctx, engine_clock_coord());
     /* …and the selected agent's charge, which flow_select_agent compares between the flow's agents. */
     flow_agent_running(flow_running())->work += units;
@@ -13098,6 +13105,28 @@ static int flow_resume_parked(JSContext *ctx, Flow *f) {
     return 0;
 }
 
+/* `f`, switched in, composes its delivery's next units, and installs it once composed (solve_flow_composed):
+   1 when installed, 0 when the policy took the thread first. The work is charged to the instance, its service and
+   its slice, and to no clock of the path (g_compose_work), since the delivery is composed before the page it is
+   delivered to runs: a composition's length moves no reply's due point, no timer and no event loop moment, and a
+   replay that holds the composed delivery from its recipe stands where the recording stood. */
+static int engine_compose_delivery(JSContext *ctx, Flow *f) {
+    const int64_t at = g_service_work + (int64_t)JS_FlowPeekRetiredWork();
+    uint64_t left;
+    int done;
+
+    DCHECK(f == flow_running() && g_in_step > 0 && f->compose != NULL && !g_composing,
+           "a delivery was composed for a member that is not stepping, composes none, or is composing already");
+    g_composing = 1;
+    done = delivery_compose_step(f->compose);
+    if (done) solve_flow_composed(f);
+    left = JS_FlowTakeRetiredWork();
+    if (left != 0) engine_work_bank(ctx, left);
+    g_composing = 0;
+    g_compose_work += g_service_work - at;
+    return done;
+}
+
 /* The programs are the flow's own rows (`f->dyn`), so this takes no inventory. */
 static int flow_step(JSContext *ctx, Flow *f) {
     g_drain_offered = 0;
@@ -13188,15 +13217,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
                                                    : STEP_UNIT_RETIRE_EXHAUSTED_ASK;
             return FLOW_STEP_RETIRED;
         }
-        /* The delivery is the flow's input, so its composition is its first work: charged, resting between units,
-           and installed (solve_flow_composed) before the step after runs page code. */
+        /* The delivery is the flow's input, so its composition is its first work, resting between units and
+           installed (solve_flow_composed) before the step after runs page code. */
         if (nu.arm == NEXT_COMPOSE_DELIVERY) {
-            if (!delivery_compose_step(f->compose)) {
-                g_step_unit = STEP_UNIT_COMPOSE_DELIVERY_RESTED;
-                return 0;
-            }
-            solve_flow_composed(f);
-            g_step_unit = STEP_UNIT_COMPOSE_DELIVERY;
+            g_step_unit = engine_compose_delivery(ctx, f) ? STEP_UNIT_COMPOSE_DELIVERY
+                                                          : STEP_UNIT_COMPOSE_DELIVERY_RESTED;
             return 0;
         }
         if (!turn_task_done) g_step_unit = STEP_UNIT_LEAVE_SOURCE_CUT;
@@ -18441,6 +18466,7 @@ static int engine_sched_slice(void) {
             g_step_open_work = step_work0;
             g_step_open_compile = step_compile0;
             g_step_open_frameless = step_frameless0;
+            g_step_open_compose = g_compose_work;
             g_pass_open_ran = standing - ((int64_t)JS_FlowCompileWorkLife() - step_compile0);
             g_pass_open_framed = standing_framed;
             g_pass_open_share = JS_FlowBirthShareRead();
@@ -18763,8 +18789,10 @@ static int engine_sched_slice(void) {
             g_step_work += step_work;
             {
                 const int64_t frameless = (int64_t)JS_FlowFramelessWorkLife() - step_frameless0;
+                const int64_t composed = g_compose_work - g_step_open_compose;
 
-                charged = flow_age_running(step_work, (int64_t)JS_FlowCompileWorkLife() - step_compile0, frameless);
+                charged = flow_age_running(step_work, (int64_t)JS_FlowCompileWorkLife() - step_compile0, composed,
+                                           frameless - composed);
             }
             /* The stand's count and the coordinate are one quantity read two ways: quickjs counts down what the
                path retired under a page frame and the charge above added it. */
