@@ -26422,6 +26422,8 @@ TF_UNIT void probes_floattable(const char *js, Probe *tab, int *n) {
         { "p", "400x30@0_600", "css-tables-3 §3.9.1: an `auto` table's padding and border widen it past the block" },
         { "f", "300x30@100_700", "CSS 2.2 §9.5: a table's margin beside a float narrows the band past the float" },
         { "g", "100x10@200_800", "CSS 2.2 §9.5: `auto` margins do not centre a table in the band" },
+        { "w", "300x30@0_900", "CSS 2.2 §9.4.2: a 300px cell does not break five inline-blocks two to a line" },
+        { "k", "300x30@0_1000", "CSS 2.2 §9.4.2: a 300px block does not break five inline-blocks two to a line" },
     };
     const char *ft_why = NULL; int ft_tt = !!strstr(js, "\"/api/floattable\"");
     unsigned i;
