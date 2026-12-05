@@ -26264,8 +26264,6 @@ TF_UNIT void probes_uichromeedit(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `flexgap` document (fixture/flexgap.h): a box's border box and offset in the viewport,
-   WxH@X_Y, or its width or left edge alone; Chrome for Testing 155.0.8059.84 gives every value they expect. */
 /* The rows of the `dirattr` document (fixture/dirattr.h): an inline-block's left edge, and `direction_unicodeBidi`
    from getComputedStyle; Chrome for Testing 155.0.8059.84 gives every value they expect. */
 TF_UNIT void probes_dirattr(const char *js, Probe *tab, int *n) {
@@ -26294,6 +26292,8 @@ TF_UNIT void probes_dirattr(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `flexgap` document (fixture/flexgap.h): a box's border box and offset in the viewport,
+   WxH@X_Y, or its width or left edge alone; Chrome for Testing 155.0.8059.84 gives every value they expect. */
 TF_UNIT void probes_flexgap(const char *js, Probe *tab, int *n) {
     static const struct { const char *key, *want, *why; } ROWS[] = {
         { "a3", "50x10@120_0", "CSS Gaps §2.1: a `column-gap` does not separate fixed flex items" },
