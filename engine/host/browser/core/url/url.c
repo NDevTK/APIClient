@@ -1984,29 +1984,47 @@ static unsigned url_prefix_decided(UrlPrefixState s, const UrlRecord *page)
 
 static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page);
 
-/* The members a setter derivation (url_set_unknown) writes, as bits: URL §6.1 URL class's setter steps, and §6.2
-   URLSearchParams class's update steps for `query=`. `protocol=` can drop a default port, so it writes the host
-   and port too; `host=` parses a port when its value carries one. A blob URL's origin, which `pathname=` would
-   write, is never decided (url_prefix_decided). The href always changes. */
-static const struct { const char *op; unsigned writes; } URL_SETTER_WRITES[] = {
-    { "protocol=", 1u << URL_PROTOCOL | 1u << URL_ORIGIN | 1u << URL_HOST | 1u << URL_PORT },
-    { "username=", 1u << URL_USERNAME },
-    { "password=", 1u << URL_PASSWORD },
-    { "host=",     1u << URL_HOST | 1u << URL_HOSTNAME | 1u << URL_PORT | 1u << URL_ORIGIN },
-    { "hostname=", 1u << URL_HOST | 1u << URL_HOSTNAME | 1u << URL_ORIGIN },
-    { "port=",     1u << URL_PORT | 1u << URL_HOST | 1u << URL_ORIGIN },
-    { "pathname=", 1u << URL_PATHNAME },
-    { "search=",   1u << URL_SEARCH },
-    { "hash=",     1u << URL_HASH },
-    { "query=",    1u << URL_SEARCH },
-    /* HTML §7.2.4 "The Location interface"'s component setters (url_location_set_unknown) write what §6.1's do. */
-    { "Location.protocol=", 1u << URL_PROTOCOL | 1u << URL_ORIGIN | 1u << URL_HOST | 1u << URL_PORT },
-    { "Location.host=",     1u << URL_HOST | 1u << URL_HOSTNAME | 1u << URL_PORT | 1u << URL_ORIGIN },
-    { "Location.hostname=", 1u << URL_HOST | 1u << URL_HOSTNAME | 1u << URL_ORIGIN },
-    { "Location.port=",     1u << URL_PORT | 1u << URL_HOST | 1u << URL_ORIGIN },
-    { "Location.pathname=", 1u << URL_PATHNAME },
-    { "Location.search=",   1u << URL_SEARCH },
-    { "Location.hash=",     1u << URL_HASH },
+/* The members a setter derivation (url_set_unknown) writes and reads, as bits, and the steps it runs: URL §6.1
+   URL class's setter steps, and §6.2 URLSearchParams class's update steps for `query=`. `protocol=` can drop a
+   default port, so it writes the host and port too; `host=` parses a port when its value carries one. A blob
+   URL's origin, which `pathname=` would write, is never decided (url_prefix_decided). The href always changes.
+   `reads` is what the steps branch on besides the value: the scheme start state's file, credential and port
+   tests, cannot have a username/password/port (scheme and host), an opaque path, the host and hostname
+   states' credential and port tests, and the special-ness the path and query states read off the scheme. */
+static int url_query_set(UrlRecord *u, int member, const char *v, size_t vlen);
+static int url_location_hash_set(UrlRecord *u, int member, const char *v, size_t vlen);
+#define URL_BIT(m) (1u << (m))
+static const struct {
+    const char *op;
+    int member;
+    unsigned writes, reads;
+    int (*apply)(UrlRecord *u, int member, const char *v, size_t vlen);
+} URL_SETTER_WRITES[] = {
+#define URL_SETTERS_OF(P, HASH_APPLY)                                                                         \
+    { P "protocol=", URL_PROTOCOL, URL_BIT(URL_PROTOCOL) | URL_BIT(URL_ORIGIN) | URL_BIT(URL_HOST) |          \
+                                   URL_BIT(URL_PORT),                                                        \
+      URL_BIT(URL_PROTOCOL) | URL_BIT(URL_USERNAME) | URL_BIT(URL_PASSWORD) | URL_BIT(URL_HOST) |              \
+      URL_BIT(URL_PORT), url_member_set },                                                                    \
+    { P "host=", URL_HOST, URL_BIT(URL_HOST) | URL_BIT(URL_HOSTNAME) | URL_BIT(URL_PORT) | URL_BIT(URL_ORIGIN), \
+      URL_BIT(URL_PROTOCOL) | URL_BIT(URL_USERNAME) | URL_BIT(URL_PASSWORD) | URL_BIT(URL_PORT) |              \
+      URL_BIT(URL_PATHNAME), url_member_set },                                                                \
+    { P "hostname=", URL_HOSTNAME, URL_BIT(URL_HOST) | URL_BIT(URL_HOSTNAME) | URL_BIT(URL_ORIGIN),           \
+      URL_BIT(URL_PROTOCOL) | URL_BIT(URL_USERNAME) | URL_BIT(URL_PASSWORD) | URL_BIT(URL_PORT) |              \
+      URL_BIT(URL_PATHNAME), url_member_set },                                                                \
+    { P "port=", URL_PORT, URL_BIT(URL_PORT) | URL_BIT(URL_HOST) | URL_BIT(URL_ORIGIN),                       \
+      URL_BIT(URL_PROTOCOL) | URL_BIT(URL_HOST), url_member_set },                                            \
+    { P "pathname=", URL_PATHNAME, URL_BIT(URL_PATHNAME), URL_BIT(URL_PROTOCOL) | URL_BIT(URL_PATHNAME),     \
+      url_member_set },                                                                                       \
+    { P "search=", URL_SEARCH, URL_BIT(URL_SEARCH), URL_BIT(URL_PROTOCOL), url_member_set },                  \
+    { P "hash=", URL_HASH, URL_BIT(URL_HASH), 0, HASH_APPLY }
+    URL_SETTERS_OF("", url_member_set),
+    { "username=", URL_USERNAME, URL_BIT(URL_USERNAME), URL_BIT(URL_PROTOCOL) | URL_BIT(URL_HOST), url_member_set },
+    { "password=", URL_PASSWORD, URL_BIT(URL_PASSWORD), URL_BIT(URL_PROTOCOL) | URL_BIT(URL_HOST), url_member_set },
+    { "query=", URL_SEARCH, URL_BIT(URL_SEARCH), 0, url_query_set },
+    /* HTML §7.2.4 "The Location interface"'s component setters (url_location_set_unknown) run §6.1's steps on a
+       copy of the address, except that its hash setter does not special-case the empty string. */
+    URL_SETTERS_OF("Location.", url_location_hash_set),
+#undef URL_SETTERS_OF
 };
 
 /* Whether `v` is an unknown URL record a derivation url.c keeps minted: the constructor's or a setter's. */
@@ -2050,6 +2068,19 @@ static unsigned url_setter_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
             JS_FreeCString(ctx, ser);
             DCHECK(m == 0 || page->scheme, "a URL serialization parsed back with no scheme");
             if (m && !strcmp(page->scheme, "blob")) m &= ~(1u << URL_ORIGIN);   /* §4.7 reads a blob's off its path */
+        }
+        /* A known value decides what the steps write wherever what they read is decided: they run on the
+           decided members alone, so every world computes the same result. */
+        if (JS_IsString(ops[1]) && (m & URL_SETTER_WRITES[i].reads) == URL_SETTER_WRITES[i].reads) {
+            size_t vlen;
+            const char *v = JS_ToCStringLen(ctx, &vlen, ops[1]);
+
+            CHECK(v != NULL, "url: OOM reading a setter's known value");
+            URL_SETTER_WRITES[i].apply(page, URL_SETTER_WRITES[i].member, v, vlen);
+            JS_FreeCString(ctx, v);
+            m |= URL_SETTER_WRITES[i].writes;
+            if (page->scheme && !strcmp(page->scheme, "blob")) m &= ~URL_BIT(URL_ORIGIN);
+            return m & ~URL_BIT(URL_HREF);
         }
         return m & ~(URL_SETTER_WRITES[i].writes | 1u << URL_HREF);
     }
@@ -2942,6 +2973,20 @@ static int url_query_set(UrlRecord *u, int member, const char *v, size_t vlen)
     (void)member;
     free(u->query);
     u->query = vlen ? url_encoded_strdup(v, vlen) : NULL;
+    return 0;
+}
+
+/* HTML §7.2.4's hash setter steps 5-7 on `u`: the given value with a single leading "#" removed, parsed into an
+   emptied fragment in fragment state. Unlike §6.1's, the empty string writes the empty fragment. */
+static int url_location_hash_set(UrlRecord *u, int member, const char *v, size_t vlen)
+{
+    const char *in = vlen && v[0] == '#' ? v + 1 : v;
+    size_t n = vlen && v[0] == '#' ? vlen - 1 : vlen;
+
+    DCHECK(member == URL_HASH, "§7.2.4's hash setter steps were run for another member");
+    free(u->fragment);
+    u->fragment = xstrdup("");
+    url_parse_override(u, in, n, URL_OVERRIDE_FRAGMENT);
     return 0;
 }
 
