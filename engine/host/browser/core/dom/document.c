@@ -3474,15 +3474,16 @@ static lxb_dom_node_t *doc_first_child_ns(lxb_dom_node_t *parent, lxb_ns_id_t ns
 /* §3.1.7's `title` getter's remaining steps: DOM §4.11 "Interface Text"'s child text content ("the concatenation of
    the data of all the Text node children of node, in tree order", children, not descendants) and Infra's strip and
    collapse ASCII whitespace (each run of TAB/LF/FF/CR/SPACE becomes one U+0020, leading and trailing ones dropped),
-   into one buffer. Returns an owned JS string; `el` NULL is "or the empty string if the title element is null". */
-static JSValue doc_child_text_stripped(JSContext *ctx, lxb_dom_node_t *el)
+   into one buffer. Answers an owned NUL-terminated buffer of `*len` bytes, in the bytes DOM text holds; `el` NULL
+   is "or the empty string if the title element is null". */
+static char *doc_child_text_stripped(lxb_dom_node_t *el, size_t *len)
 {
     lxb_dom_node_t *n;
-    char *acc = NULL;
-    size_t len = 0;
+    char *acc = lexbor_malloc(1);
     bool pending_space = false, any = false;
-    JSValue out;
 
+    CHECK(acc != NULL, "document.title: OOM collapsing the title's text");
+    *len = 0;
     for (n = el ? el->first_child : NULL; n; n = n->next) {
         const lxb_dom_character_data_t *cd = (const lxb_dom_character_data_t *)n;
         size_t dn, i;
@@ -3498,19 +3499,29 @@ static JSValue doc_child_text_stripped(JSContext *ctx, lxb_dom_node_t *el)
                 continue;
             }
             {
-                char *grown = lexbor_realloc(acc, len + 2);
+                char *grown = lexbor_realloc(acc, *len + 3);
                 CHECK(grown != NULL, "document.title: OOM collapsing the title's text");
                 acc = grown;
             }
-            if (pending_space) { acc[len++] = ' '; pending_space = false; }
-            acc[len++] = c;
+            if (pending_space) { acc[(*len)++] = ' '; pending_space = false; }
+            acc[(*len)++] = c;
             any = true;
         }
     }
-    out = JS_NewStringLen(ctx, acc ? acc : "", len);
-    free(acc);
-    CHECK(!JS_IsException(out), "document.title: the title could not be allocated");
-    return out;
+    acc[*len] = '\0';
+    return acc;
+}
+
+char *document_title(lxb_dom_node_t *doc, size_t *len)
+{
+    lxb_dom_node_t *de;
+
+    DCHECK(doc != NULL && doc->type == LXB_DOM_NODE_TYPE_DOCUMENT, "a title was asked of a node that is no document");
+    de = document_document_element_of(doc);
+    /* §3.1.7 step 1: an SVG document element answers from the first SVG `title` that is a child of it. */
+    if (de && de->ns == LXB_NS_SVG) return doc_child_text_stripped(doc_first_child_ns(de, LXB_NS_SVG, "title"), len);
+    /* Step 2: otherwise the title element, the first `title` in the document in tree order. */
+    return doc_child_text_stripped(doc_first_in_tree(doc, LXB_NS_HTML, "title"), len);
 }
 
 /* magic 0 = title, 1 = dir, 2 = defaultView. */
@@ -3553,11 +3564,15 @@ static JSValue js_doc_html_members(JSContext *ctx, JSValueConst this_val, int ma
         return JS_NewStringLen(ctx, "", 0);
     }
     DCHECK(magic == DOC_TITLE, "a Document HTML-member getter was declared with a magic this table does not name");
-    /* §3.1.7 step 1: an SVG document element answers from the first SVG `title` that is a child of it. */
-    if (de && de->ns == LXB_NS_SVG)
-        return doc_child_text_stripped(ctx, doc_first_child_ns(de, LXB_NS_SVG, "title"));
-    /* Step 2: otherwise the title element, the first `title` in the document in tree order. */
-    return doc_child_text_stripped(ctx, doc_first_in_tree(doc, LXB_NS_HTML, "title"));
+    {
+        size_t len;
+        char *t = document_title(doc, &len);
+        JSValue out = JS_NewStringLen(ctx, t, len);
+
+        free(t);
+        CHECK(!JS_IsException(out), "document.title: the title could not be allocated");
+        return out;
+    }
 }
 
 /* §3.2.6.4's `dir` setter: "If there is no such element, then the attribute must return the empty string and do

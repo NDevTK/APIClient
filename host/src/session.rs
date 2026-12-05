@@ -429,11 +429,10 @@ struct PageView {
 
 impl PageView {
     /// The chrome's state for a top-level traversable at `address`, loading or not, handed to the chrome
-    /// thread; an edit of the omnibox ends. Named residual. Not covered: the active document's title (HTML
-    /// §4.2.2 The title element), and the session history's entries before and after the current one; the tab
-    /// shows its address and both history buttons are off. Next diff builds the engine's notice of a top-level
-    /// document's title and its traversal's entries. How its absence would show: a tab titled with its address
-    /// on a page with a title.
+    /// thread; an edit of the omnibox ends, and the tab is titled with the address until the document's first
+    /// whole picture states its title. Named residual. Not covered: the session history's entries before and
+    /// after the current one; both history buttons are off. Next diff builds the zone's session history of the
+    /// person's traversable. How its absence would show: both buttons off after a second navigation.
     fn state(&mut self, address: &str, loading: bool) {
         self.shown = ChromeState {
             title: address.to_owned(),
@@ -1719,9 +1718,16 @@ impl Session {
             // diff builds the engine's notice of the top-level document's load. How its absence would show: a
             // tab at rest while a page's subresources are still loading.
             if p.framed && p.complete {
+                let title = (!p.title.is_empty()).then(|| p.title.clone());
                 (v.show)(Some(p));
                 if v.shown.loading {
                     v.state(&self.instances[i].url, false);
+                }
+                // The tab shows the document's title, or its address where it has none.
+                let title = title.unwrap_or_else(|| v.shown.address.clone());
+                if v.shown.title != title {
+                    v.shown.title = title;
+                    v.show_state();
                 }
             }
         }

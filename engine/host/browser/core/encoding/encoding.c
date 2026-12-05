@@ -1674,6 +1674,33 @@ bool encoding_is_scalar_value_string(const char *p, size_t n)
     return r == 0;
 }
 
+char *encoding_scalar_value_string(const char *p, size_t n, size_t *out_n)
+{
+    const unsigned char *u = (const unsigned char *)p;
+    char *o = lexbor_malloc(n + 1);
+    size_t i = 0, k = 0;
+
+    CHECK(o != NULL, "OOM converting a string into a scalar value string");
+    while (i < n) {
+        /* A surrogate code point's three bytes and U+FFFD's three bytes (EF BF BD): the length never grows. */
+        if (n - i >= 3 && u[i] == 0xED && u[i + 1] >= 0xA0 && u[i + 1] <= 0xBF && (u[i + 2] & 0xC0) == 0x80) {
+            o[k++] = (char)0xEF;
+            o[k++] = (char)0xBF;
+            o[k++] = (char)0xBD;
+            i += 3;
+            continue;
+        }
+        o[k++] = p[i++];
+    }
+    o[k] = '\0';
+    DCHECKF(encoding_is_scalar_value_string(o, k),
+            "a string's C form of %zu bytes holds a malformed sequence other than a surrogate's: the engine's "
+            "strings are UTF-8 apart from QuickJS's unpaired surrogates", n);
+    thread_work_charge(THREAD_WORK_DECODE, n);
+    *out_n = k;
+    return o;
+}
+
 /* §7.2's constructor. `label` resolving to `replacement` is a RangeError as much as an unknown label is — the
    replacement encoding exists to make a hostile label decode to one error rather than to something scriptable,
    and the standard refuses to let a page name it.

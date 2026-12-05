@@ -171,6 +171,12 @@ static char                *g_paint_world;
  * one world by construction. */
 static const char          *g_paint_forced;
 
+/* The title of the document that image is of, as its frame captured it (core/paint/document_paint.h's
+ * document_paint_title): a copy, since the frame is borrowed only until the next publish, owned here and freed on
+ * the image's terms; a scalar value string of `g_paint_title_n` bytes, empty where no frame was painted. */
+static char                *g_paint_title;
+static size_t               g_paint_title_n;
+
 /* The documents that joined this agent after it was rooted (`qjs_join`'s realms and trees), held because this
  * host gives them back: `qjs_teardown` frees exactly what `qjs_*` allocated. It answers no question about the
  * agent; the world registry names documents and navigable.c owns the §7.4 child realms. An unfreed joined realm is
@@ -1663,8 +1669,9 @@ QJS_EXPORT const uint8_t *qjs_paint(void)
     /* The previous image, released before a new one, as in `qjs_result`. A zero-area surface frees nothing, so this
        is correct on the first call too. */
     raster_surface_free(&g_paint);
-    /* The previous image's world with it: the two are one artifact. */
+    /* The previous image's world and title with it: the three are one artifact. */
     free(g_paint_world);
+    free(g_paint_title);
     /* The running-flow stamp, read once, because two facts about this render are written off it and must be about
        one world (`paint_world_name` says why this register). The membership claim is stated with the read: a flow
        that has left the frontier had its world's death announced (solver/world.h's world_flow_gone), and
@@ -1680,6 +1687,19 @@ QJS_EXPORT const uint8_t *qjs_paint(void)
     g_paint_forced = paint_forced_word(f);
     frame = painted_frame_last(g_ctx);
     g_paint_framed = frame != NULL;
+    {
+        size_t n = 0;
+        const char *t = frame != NULL ? document_paint_title(frame, &n) : "";
+
+        g_paint_title = malloc(n + 1);
+        CHECK(g_paint_title != NULL, "OOM copying a picture's title");
+        memcpy(g_paint_title, t, n);
+        g_paint_title[n] = '\0';
+        g_paint_title_n = n;
+        DCHECKF(encoding_is_scalar_value_string(g_paint_title, n),
+                "the title of %zu bytes a frame captured is not a scalar value string, which "
+                "core/paint/document_paint.c's capture converts it to", n);
+    }
     if (frame != NULL) {
         region = document_paint_raster(frame, &g_paint, &g_paint_count);
     } else {
@@ -1856,6 +1876,24 @@ QJS_EXPORT unsigned qjs_paint_elements(void)
     return g_paint_count.elements;
 }
 
+/* The title of the document that picture is of, as its frame captured it, and its length: two entries, as the run
+   and its extent are, since a title may hold U+0000. A scalar value string, asserted at the render; the host checks
+   it again as input. Valid until the next `qjs_paint` or `qjs_teardown`. */
+QJS_EXPORT const char *qjs_paint_title(void)
+{
+    DCHECK(g_painted && g_paint_title != NULL,
+           "a picture's title was asked before one was rendered — `qjs_paint` writes it beside the image");
+    return g_paint_title;
+}
+
+QJS_EXPORT unsigned qjs_paint_title_bytes(void)
+{
+    DCHECK(g_painted && g_paint_title != NULL,
+           "a picture's title's length was asked before one was rendered — `qjs_paint` writes it beside the image");
+    CHECKF(g_paint_title_n <= (size_t)UINT_MAX, "a title of %zu bytes is past this ABI's lengths", g_paint_title_n);
+    return (unsigned)g_paint_title_n;
+}
+
 /* Which world that picture is of: solver/world.h's `doc:session:serial`, or `baseline` for the document as no flow
    wrote it (see `paint_world_name`). It asserts a render happened, as its neighbours do, and because a NULL would
    read like the baseline arm to a consumer testing for absence. It answers for the render `qjs_paint` last
@@ -1992,9 +2030,12 @@ QJS_EXPORT void qjs_teardown(void)
        after the realm because the surface outlives the objects the paint read. `g_painted` goes with it, so a
        resumed session that painted nothing does not answer a length from the previous one's register. */
     raster_surface_free(&g_paint);
-    /* The name of the world it was taken in, released with the pixels it describes. */
+    /* The name of the world it was taken in and its document's title, released with the pixels they describe. */
     free(g_paint_world);
     g_paint_world = NULL;
+    free(g_paint_title);
+    g_paint_title = NULL;
+    g_paint_title_n = 0;
     /* The grade of that image's path is a constant, so it is cleared rather than freed; the entry reading it
        asserts non-NULL, so a surviving register would answer about the previous session's render. */
     g_paint_forced = NULL;

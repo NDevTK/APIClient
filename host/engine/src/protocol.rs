@@ -291,11 +291,15 @@ pub enum Grade {
 /// An image of an engine instance's document (main.c's qjs_paint and its registers): core/graphics's
 /// non-premultiplied RGBA8, row-major. `decode` refuses one whose shape is not a picture's, so a held
 /// `Picture` satisfies `Picture::check`: `rgba` is `4 * width * height` bytes, a world no rendering
-/// opportunity painted (`framed` false) is zero by zero, and a `complete` walk laid a non-empty region.
+/// opportunity painted (`framed` false) is zero by zero, and a `complete` walk laid a non-empty region. Its
+/// `title` is UTF-8 by its type, which `decode` refuses bytes that are not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
     /// The timeline the ink is of: solver/world.h's `doc:session:serial`, or `baseline`.
     pub world: Vec<u8>,
+    /// The title of the document the picture is of, as its frame captured it (HTML §3.1.7's getter steps): a
+    /// scalar value string, empty for none.
+    pub title: String,
     pub grade: Grade,
     pub framed: bool,
     /// False for a painter that stopped: a partial picture, never presented as the page.
@@ -996,6 +1000,7 @@ impl Event {
             Event::Picture(p) => {
                 let mut w = Writer::new(PICTURE);
                 w.bytes(&p.world);
+                w.bytes(p.title.as_bytes());
                 w.u8(match p.grade {
                     Grade::Baseline => 0,
                     Grade::Unforced => 1,
@@ -1042,6 +1047,9 @@ impl Event {
             },
             PICTURE => {
                 let world = r.bytes()?;
+                // The page's text: bytes that are not UTF-8 are refused, never repaired here.
+                let title = String::from_utf8(r.bytes()?)
+                    .map_err(|e| Malformed(format!("a picture's title that is not UTF-8: {e}")))?;
                 let grade = match r.u8()? {
                     0 => Grade::Baseline,
                     1 => Grade::Unforced,
@@ -1063,6 +1071,7 @@ impl Event {
                 let height = side(&mut r)?;
                 let p = Picture {
                     world,
+                    title,
                     grade,
                     framed,
                     complete,
@@ -1244,6 +1253,7 @@ mod tests {
             Event::Picture(picture()),
             Event::Picture(Picture {
                 world: b"baseline".to_vec(),
+                title: String::new(),
                 grade: Grade::Baseline,
                 framed: false,
                 complete: false,
@@ -1261,6 +1271,7 @@ mod tests {
     fn picture() -> Picture {
         Picture {
             world: b"d1:1:2".to_vec(),
+            title: "T\u{0}\u{FFFD}".to_owned(),
             grade: Grade::Forced,
             framed: true,
             complete: true,
@@ -1308,9 +1319,13 @@ mod tests {
             world: vec![],
             ..picture()
         });
-        // A side past u32 and a grade or flag outside its closed set, which no `Picture` can hold.
+        // A side past u32, a grade or flag outside its closed set and a title that is not UTF-8, which no
+        // `Picture` can hold. The title's five bytes follow the world's six.
         let good = payload(&Event::Picture(picture()).encode());
-        let at = 7 + 8 + 6;
+        let mut surrogate = good.clone();
+        surrogate[7 + 8 + 6 + 8 + 2..][..3].copy_from_slice(&[0xED, 0xA0, 0x80]);
+        assert!(Event::decode(&surrogate).is_err());
+        let at = 7 + 8 + 6 + 8 + 5;
         for (i, b) in [(at, 3u8), (at + 1, 2), (at + 2, 2)] {
             let mut bad = good.clone();
             bad[i] = b;

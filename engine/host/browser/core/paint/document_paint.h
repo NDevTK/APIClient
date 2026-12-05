@@ -94,6 +94,10 @@ void document_paint_frame_free(DocumentPaintFrame *f);
 /* A finished frame's record layout, which the object that publishes it is declared with. */
 extern const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT;
 
+/* The document's title when `f` was painted (HTML §3.1.7's getter steps), a scalar value string of `*n` bytes
+   borrowed for the frame's lifetime, which may hold U+0000. */
+const char *document_paint_title(const DocumentPaintFrame *f, size_t *n);
+
 /* A finished frame's display list, borrowed for the frame's lifetime: CSS 2.1 §E.2's marks and the bitmaps they
    index, whatever part of them the rendered region shows. */
 const DisplayList *document_paint_list(const DocumentPaintFrame *f);

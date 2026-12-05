@@ -208,6 +208,10 @@ QJS_EXPORT unsigned qjs_paint_bytes(void);
    the standing world (core/paint/painted_frame.h), and a world no rendering opportunity painted has none: a NULL
    image is that, or a frame with no rendered region, and this entry is the bit that tells the two apart. */
 QJS_EXPORT int qjs_paint_framed(void);
+/* The title of the document the picture is of, as its painted frame captured it (HTML §3.1.7's getter steps), which
+   the host's tab shows: a scalar value string, a pointer and a length because it may hold U+0000. */
+QJS_EXPORT const char *qjs_paint_title(void);
+QJS_EXPORT unsigned qjs_paint_title_bytes(void);
 
 /* AND THE FACTS THAT MAKE THOSE BYTES AN IMAGE RATHER THAN A BAG OF PIXELS. `qjs_paint_width` and
    `qjs_paint_height` are the SHAPE, which the extent does not determine — `4 * w * h` has many factorisations,

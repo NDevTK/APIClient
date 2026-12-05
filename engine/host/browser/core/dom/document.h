@@ -88,6 +88,10 @@ typedef enum {
 /* THE AGENT'S HALF: Document.prototype, its members and its mixins. A member is declared once per agent; a
    second realm installs `document` from the same declarations. */
 void document_init(JSContext *ctx);
+
+/* HTML §3.1.7 DOM tree accessors' `title` getter steps over the document node `doc`: an owned NUL-terminated
+   buffer of `*len` bytes, in the bytes DOM text holds (a JS string's C form), empty where there is no title. */
+char *document_title(lxb_dom_node_t *doc, size_t *len);
 /* §3.1.1's prototype for ONE realm — declared into core/realm.h's list. */
 void document_install_proto(JSContext *ctx);
 

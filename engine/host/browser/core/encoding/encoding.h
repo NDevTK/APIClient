@@ -172,4 +172,10 @@ char *encoding_encode(int enc, const char *p, size_t n, EncodeErrorMode mode, si
    buffer and frees it, and touches nothing the program can observe. */
 bool encoding_is_scalar_value_string(const char *p, size_t n);
 
+/* Infra's "convert a string into a scalar value string" ("replacing any surrogates with U+FFFD") over a JS
+   string's C form `p[0 .. n)`, whose unpaired surrogates are each three bytes ED A0-BF 80-BF (QuickJS keeps them).
+   Malloc'd, NUL-terminated, a scalar value string; `*out_n` is its length, never more than `n`. Charged as decode
+   work by `n`. */
+char *encoding_scalar_value_string(const char *p, size_t n, size_t *out_n);
+
 #endif
