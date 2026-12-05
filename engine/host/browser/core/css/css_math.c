@@ -1071,7 +1071,8 @@ static void mth_key(MthBuf *b, const MthVal *v)
     mth_buf_printf(b, "h%d;", v->type.hint);
     if (v->node == NULL) {
         DCHECK(v->unit[0] == '\0', "a calculation tree with a relative-unit term was interned as a computed value");
-        mth_buf_printf(b, "%a,%u,%p,%p,%a,%d%d}", v->num.px, (unsigned)v->num.env, (void *)v->num.realm,
+        mth_buf_printf(b, "%a,%llx:%llx,%p,%p,%a,%d%d}", v->num.px, (unsigned long long)(v->num.env >> 64),
+                       (unsigned long long)v->num.env, (void *)v->num.realm,
                        (const void *)v->num.form, v->pct, v->pct_term, v->num_term);
         return;
     }
