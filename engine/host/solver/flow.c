@@ -2748,6 +2748,12 @@ void flow_mark_forced_arm(FlowForcedBy by) {
     DCHECK(by > FLOW_FORCED_NONE && by < FLOW_FORCED_BY_N && (g_running->path_forced == 0) ==
                (g_running->forced_by == FLOW_FORCED_NONE),
            "a forced arm was marked with no producer, or a flow's first producer disagrees with its forced mark");
+    /* A session that does not fork runs the person's own world (main.c's qjs_set_observed_world): every value it
+       reads is observed, so no arm it takes can contradict its example, and the window would show a world nobody
+       observed. */
+    DCHECKF(engine_session_forks(),
+            "the person's own world took an arm its example contradicts (producer %d, solver/flow.h's FlowForcedBy) "
+            "— that producer is reachable in a session that explores nothing; make it unreachable there", (int)by);
     if (!g_running->path_forced) g_running->forced_by = by;
     g_running->path_forced = 1;
     if (g_running->obs_in) flow_obs_unlink(g_running);
@@ -2758,6 +2764,9 @@ void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     DCHECK((m.forced == 0 || m.forced == 1) && (m.pinned == 0 || m.pinned == 1) && (m.driven == 0 || m.driven == 1),
            "another instance's flow's marks are not three bits — engine.c composes them from the wire's three "
            "words");
+    DCHECK(!m.forced || engine_session_forks(),
+           "the person's own world took a forced flow's act from another instance — a forced world's navigation, "
+           "delivery or operation reached a timeline of the world the window shows");
     if (m.forced && !f->path_forced) f->forced_by = FLOW_FORCED_PEER;
     f->path_forced |= m.forced;
     if (f->obs_in && f->path_forced) flow_obs_unlink(f);
