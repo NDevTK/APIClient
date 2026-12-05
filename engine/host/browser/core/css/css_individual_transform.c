@@ -129,7 +129,7 @@ char *css_individual_transform_serialize(const char *name, const CssTransformFun
         last = !it_zero(&fn->length[2]) ? 2 : !it_zero(&fn->length[1]) ? 1 : 0;
         for (k = 0; k <= last; k++) {
             if (k > 0) json_buf_raw(&b, " ");
-            it_raw_owned(&b, css_transform_length_serialize(&fn->length[k]));
+            it_raw_owned(&b, css_length_serialize(&fn->length[k]));
         }
     } else if (strcmp(name, "scale") == 0) {
         DCHECK(fn->kind == CSS_TF_SCALE3D, "a computed scale is not its scale3d()");

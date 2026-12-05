@@ -140,8 +140,8 @@ char *css_transform_origin_serialize(const CssTransformOrigin *o)
     size_t n;
 
     DCHECK(o != NULL, "a transform-origin was serialized through a NULL handle");
-    x = css_transform_length_serialize(&o->x);
-    y = css_transform_length_serialize(&o->y);
+    x = css_length_serialize(&o->x);
+    y = css_length_serialize(&o->y);
     if (o->z.env != CSS_ENV_NONE || o->z.px != 0.0) z = css_length_serialize_px(o->z.px);
     n = strlen(x) + strlen(y) + (z ? strlen(z) + 1 : 0) + 2;
     out = reclaim_malloc(n);

@@ -620,4 +620,9 @@ char *css_length_serialize_number(double v, const char *unit);
    OWNED: the caller frees. */
 char *css_length_serialize_calc(double pct, double px);
 
+/* One computed `<length-percentage>` as CSSOM §6.7.2 writes it, through the three entries above; a calc()
+   residue is css-values-4 §10.13's, which keeps both terms ("calc(20px + 0%) would serialize as calc(0% +
+   20px)"). A keyword is not a length and is asserted against. OWNED. */
+char *css_length_serialize(const CssLength *len);
+
 #endif

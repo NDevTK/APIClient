@@ -526,32 +526,6 @@ void css_transform_list_free(CssTransformList *list)
     list->n = 0;
 }
 
-/* One `<length-percentage>` argument as CSSOM §6.7.2 "Serializing CSS Values" writes it, through the three
-   entries core/css/css_length.h already states over the same sentence. The CALCULATED arm is §3.1's "avoiding
-   <calc()> expressions where possible" read against css-values-4 §10.13 "Serialization", which keeps BOTH
-   terms of the residue — "A value like calc(20px + 0%) would serialize as calc(0% + 20px), maintaining both
-   terms in the serialized value" — so a calc() that survives here is one no serialization may avoid. */
-char *css_transform_length_serialize(const CssLength *len)
-{
-    switch (len->kind) {
-    case CSS_LENGTH_ABSOLUTE:   return css_length_serialize_px(len->px.px);
-    case CSS_LENGTH_PERCENTAGE: return css_length_serialize_pct(len->pct);
-    case CSS_LENGTH_CALCULATED:
-        return len->tree != NULL ? css_math_tree_serialize(len->tree) : css_length_serialize_calc(len->pct, len->px.px);
-    case CSS_LENGTH_KEYWORD:    break;
-    }
-    /* UNREACHABLE BY CONSTRUCTION, and this arm is a GUARD rather than a capability this file owes. The only
-       producer of these values REFUSES a keyword outright (see `css_tf_length`), so no `CssTransformList` can
-       hold one — which is why the message states its own unreachability proof instead of naming something to
-       build. The release arm returns the empty string: the state cannot arise, and a defined string is what
-       keeps a build with the assert compiled out from dereferencing a NULL here. */
-    DFAIL("a `<length-percentage>` argument of a transform function is a KEYWORD, and css-transforms-1 §7.1 "
-          "\"2D Transform Functions\" writes no keyword in any translation's grammar. `css_tf_length` refuses "
-          "one at the parse rather than only asserting against it, so no list this component builds can carry "
-          "one — reaching this arm is that refusal and this switch having come apart");
-    return reclaim_strdup("");
-}
-
 char *css_transform_list_serialize(const CssTransformList *list)
 {
     JsonBuf b;
@@ -587,10 +561,10 @@ char *css_transform_list_serialize(const CssTransformList *list)
                 break;
             case CSS_TF_ARG_LENGTH_PERCENTAGE:
             case CSS_TF_ARG_LENGTH:
-                t = css_transform_length_serialize(&fn->length[n_len++]);
+                t = css_length_serialize(&fn->length[n_len++]);
                 break;
             case CSS_TF_ARG_PERSPECTIVE:
-                t = fn->perspective_none ? reclaim_strdup("none") : css_transform_length_serialize(&fn->length[n_len++]);
+                t = fn->perspective_none ? reclaim_strdup("none") : css_length_serialize(&fn->length[n_len++]);
                 CHECK(t != NULL, "css-transforms-2 §12.2: OOM serializing perspective()");
                 break;
             case CSS_TF_ARG_ANGLE:

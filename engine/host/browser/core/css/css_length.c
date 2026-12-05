@@ -1703,6 +1703,21 @@ char *css_length_serialize_calc(double pct, double px)
     return out;
 }
 
+char *css_length_serialize(const CssLength *len)
+{
+    DCHECK(len != NULL, "a <length-percentage> was serialized through a NULL handle");
+    switch (len->kind) {
+    case CSS_LENGTH_ABSOLUTE:   return css_length_serialize_px(len->px.px);
+    case CSS_LENGTH_PERCENTAGE: return css_length_serialize_pct(len->pct);
+    case CSS_LENGTH_CALCULATED:
+        return len->tree != NULL ? css_math_tree_serialize(len->tree) : css_length_serialize_calc(len->pct, len->px.px);
+    case CSS_LENGTH_KEYWORD:    break;
+    }
+    DFAIL("a keyword reached the <length-percentage> serialization; every producer of a computed length that admits "
+          "a keyword serializes the keyword itself");
+    return reclaim_strdup("");
+}
+
 /* ---- css-values-4 §10.11 "Computed Value"'s USED-VALUE-TIME SIMPLIFICATION (see css_length.h) ------------- */
 
 CssPx css_length_resolve_pct_at(CssLength len, CssPx basis, const char *file, int line)
