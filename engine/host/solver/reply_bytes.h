@@ -15,6 +15,10 @@
    that byte sequence, or a copy stored now. `bytes` is borrowed. JS_EXCEPTION when the copy could not be funded. */
 JSValue reply_bytes_intern(JSContext *ctx, const uint8_t *bytes, size_t n);
 
+/* Whether `v` is a buffer the store holds: the one reply_bytes_intern answers for its bytes, never a buffer of equal
+   bytes made elsewhere. */
+int reply_bytes_holds(JSValueConst v);
+
 /* The bytes the store holds (one per distinct body) and the deliveries it answered with a stored buffer. */
 size_t reply_bytes_held(void);
 long   reply_bytes_shared(void);

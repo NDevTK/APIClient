@@ -1201,13 +1201,13 @@ static void park_doc_agrees(void)
                g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
                g_parked_census.replies + g_parked_census.chains + g_parked_census.trails +
                g_parked_census.performed + g_parked_census.joins + g_parked_census.declines +
-               g_parked_census.dom_blocks + g_parked_census.dom_vals;
+               g_parked_census.dom_blocks + g_parked_census.dom_vals + g_parked_census.blobs;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
             "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, D %ld, N %ld, "
-            "O %ld. A record kind was written without counting itself, so every host "
+            "O %ld, B %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1218,7 +1218,8 @@ static void park_doc_agrees(void)
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
             g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
             g_parked_census.replies, g_parked_census.chains, g_parked_census.trails, g_parked_census.performed,
-            g_parked_census.joins, g_parked_census.declines, g_parked_census.dom_blocks, g_parked_census.dom_vals);
+            g_parked_census.joins, g_parked_census.declines, g_parked_census.dom_blocks, g_parked_census.dom_vals,
+            g_parked_census.blobs);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -2146,6 +2147,49 @@ static uint32_t park_cross_survey_gaps(JSFlowGraph *g, const char *prefix, ParkC
     return n;
 }
 
+/* The document's byte blobs: a recorded input's bytes (a program's text, a decoding program's reply, a reply's body
+   buffer), each written once by content as `B<hex>` and named by blob ordinal, in written order, by every record
+   that holds those bytes ('y', 'Y', and a born object that is the reply store's buffer, `b=<blob>`). Found by their
+   SHA-256 and confirmed by length and the whole digest, so no two byte sequences are ever taken for one. */
+typedef struct { uint64_t len; uint8_t sha[32]; } ParkBlob;
+static ParkPtrMap g_park_blobs;   /* the digest's first eight bytes -> blob ordinal */
+static ParkBlob *g_park_blob;
+static uint32_t g_park_blob_n, g_park_blob_cap;
+
+/* The ordinal of the blob holding the `len` bytes at `bytes`, its 'B' record written first where the document holds
+   none. Called before the caller opens its own record. */
+static uint32_t park_blob(const uint8_t *bytes, size_t len)
+{
+    ParkBlob t = { len, { 0 } };
+    SecureHash h;
+    uint64_t key = 0;
+    uint32_t at;
+
+    secure_hash_init(&h, SECURE_HASH_SHA256);
+    secure_hash_update(&h, bytes, len);
+    secure_hash_finish(&h, t.sha, sizeof t.sha);
+    for (int i = 0; i < 8; i++) key = key << 8 | t.sha[i];
+    key |= 1;   /* the map's empty key is 0 */
+    for (at = park_map_get(&g_park_blobs, PARK_SERIAL_KEY(key)); at; at = 0) {
+        const ParkBlob *e = &g_park_blob[at - 1];
+
+        if (e->len == t.len && !memcmp(e->sha, t.sha, sizeof t.sha)) return at;
+        key = 0;   /* two byte sequences under one key: the later is a blob of its own, found by no lookup */
+    }
+    if (g_park_blob_n == g_park_blob_cap) {
+        g_park_blob_cap = g_park_blob_cap ? 2 * g_park_blob_cap : 16;
+        g_park_blob = realloc(g_park_blob, sizeof *g_park_blob * g_park_blob_cap);
+        CHECK(g_park_blob != NULL, "cold: OOM naming a park document's blobs");
+    }
+    g_park_blob[g_park_blob_n++] = t;
+    if (key) park_map_put(&g_park_blobs, PARK_SERIAL_KEY(key), g_park_blob_n);
+    park_open_rec();
+    park_str("B");
+    park_hex_bytes(bytes, len);
+    g_parked_census.blobs++;
+    return g_park_blob_n;
+}
+
 /* Name every object the seal does not hold that `pv` reaches as an anchor at `floor` and the born table does not
    name, whatever its generation (a host-made object born after the seal is at generation 0): each one's 'b' record
    writes it, and everything it reaches by content that an earlier one did not, once. Each is written on its own,
@@ -2181,6 +2225,19 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
         uint8_t *b;
 
         if (park_born_name(fresh.v[i], &g_park_born)) continue;   /* an earlier one's record wrote it */
+        if (reply_bytes_holds(fresh.v[i])) {
+            /* The reply store's buffer: its bytes are a blob, and the record names it, once per document. */
+            uint32_t have = 0;
+            const uint8_t *p = JS_GetBufferBytes(fresh.v[i], &have);
+            char head[24];
+
+            snprintf(head, sizeof head, "b=%u", park_blob(p, have));
+            park_open_rec();
+            park_str(head);
+            park_born_built(fresh.v[i], &g_park_born);
+            g_parked_census.born++;
+            continue;
+        }
         s = JS_FlowGraphCrossSurvey(ctx, &fresh.v[i], 1, 0, &x);
         if (park_cross_survey_gaps(s, "heap slot born", k)) {
             JS_FlowGraphFree(ctx, s);
@@ -2611,26 +2668,17 @@ static void park_pins(Flow *f)
 }
 
 /* A member's program sequence (flow.h's `dyn` table and cursor) and its read sources (solver/source_cut.h), in the
-   cross-session form. Each body and each cut is written once per document, before the first member's record that
-   names it, keyed by its serial (a freed one's address is a later one's): `y<digest>,<decode record>,<text hex>`
-   (the record of the reply decode that wrote the text, 0 for none), or for a body whose reply is still decoding
-   (HTML §8.1.4.2 Fetching scripts' decode, dyn_body_read_reply) `Y<hook>,<fallback label hex|->,<record>,<reply
-   hex>`, either one's hex `=<ordinal>` where an earlier 'y' or 'Y' record holds the same bytes
-   (park_body_text_same), and a parser-executed script's body as its 'K' record (park_nested_shared), the three in
-   one ordinal sequence, and `z<served>,<n>,<source hex>...`. A member's 'l', 'H' and 't' records follow its 'a'
-   and name them by document ordinal. Every name resolves in the resuming instance: a document by its name, a
-   realm and an element by the seal's names, a body by its digest. A row the form cannot name is a gap of the
-   member and writes no 'l'. */
+   cross-session form. Each body and each cut is written once per document, before the first member's record that names
+   it, keyed by its serial (a freed one's address is a later one's): `y<digest>,<decode record>,<text blob>` (the record
+   of the reply decode that wrote the text, 0 for none), or for a body whose reply is still decoding (HTML §8.1.4.2
+   Fetching scripts' decode, dyn_body_read_reply) `Y<hook>,<fallback label hex|->,<record>,<reply blob>`, either one's
+   bytes by blob ordinal (park_blob), and a parser-executed script's body as its 'K' record (park_nested_shared), the
+   three in one ordinal sequence, and `z<served>,<n>,<source hex>...`. A member's 'l', 'H' and 't' records follow its
+   'a' and name them by document ordinal. Every name resolves in the resuming instance: a document by its name, a realm
+   and an element by the seal's names, a body by its digest. A row the form cannot name is a gap of the member and
+   writes no 'l'. */
 static ParkPtrMap g_park_bodies, g_park_cuts;
 static uint32_t g_park_body_n, g_park_cut_n;
-/* The bytes this document holds whole, by content: a decoded body's text ('y') and a decoding body's reply ('Y').
-   A 'y' or 'Y' record whose bytes equal one of these names its ordinal (`=<ordinal>` in place of the hex), since
-   equal bytes are one recorded input however many bodies hold them, as text or as a reply. Found by their SHA-256
-   and confirmed by length and the whole digest, so no two byte sequences are ever taken for one. */
-typedef struct { uint64_t len; uint32_t ordinal; uint8_t sha[32]; } ParkBodyText;
-static ParkPtrMap g_park_body_texts;   /* the digest's first eight bytes -> index + 1 in g_park_body_text */
-static ParkBodyText *g_park_body_text;
-static uint32_t g_park_body_text_n, g_park_body_text_cap;
 
 /* One program row, by the names the record states: the body's ordinal, the document's name (NULL for none), the
    realm's and the element's seal names (0 for none), the row's id and arrival stamp, its address (NULL inline). */
@@ -2729,37 +2777,6 @@ static JSContext *park_realm_of_serial(uint64_t serial)
     return NULL;
 }
 
-/* The ordinal of a body record this document already wrote whole with the `len` bytes at `bytes`, else 0, with these
-   bytes then recorded under the ordinal the caller has just given its record (g_park_body_n). */
-static uint32_t park_body_text_same(const uint8_t *bytes, size_t len)
-{
-    ParkBodyText t = { len, g_park_body_n, { 0 } };
-    SecureHash h;
-    uint64_t key = 0;
-    uint32_t at;
-
-    secure_hash_init(&h, SECURE_HASH_SHA256);
-    secure_hash_update(&h, bytes, len);
-    secure_hash_finish(&h, t.sha, sizeof t.sha);
-    for (int i = 0; i < 8; i++) key = key << 8 | t.sha[i];
-    at = key ? park_map_get(&g_park_body_texts, PARK_SERIAL_KEY(key)) : 0;
-    if (at) {
-        const ParkBodyText *e = &g_park_body_text[at - 1];
-
-        if (e->len == t.len && !memcmp(e->sha, t.sha, sizeof t.sha)) return e->ordinal;
-        return 0;   /* two byte sequences under one key: the later is written whole */
-    }
-    if (!key) return 0;
-    if (g_park_body_text_n == g_park_body_text_cap) {
-        g_park_body_text_cap = g_park_body_text_cap ? 2 * g_park_body_text_cap : 16;
-        g_park_body_text = realloc(g_park_body_text, sizeof *g_park_body_text * g_park_body_text_cap);
-        CHECK(g_park_body_text != NULL, "cold: OOM naming a park document's body texts");
-    }
-    g_park_body_text[g_park_body_text_n++] = t;
-    park_map_put(&g_park_body_texts, PARK_SERIAL_KEY(key), g_park_body_text_n);
-    return 0;
-}
-
 /* A body whose reply is still decoding, as its 'Y' record: the reply's bytes, the hook and fallback its decode
    began with (the fallback by its Encoding §4.2 Names and labels label, read only by the legacy hook) and the
    decode's record, which a reader drives a body over the same bytes to (park_body_reply_read). */
@@ -2769,22 +2786,16 @@ static void park_body_reply_rec(const DynBody *b)
     EncHook hook;
     int fallback;
     const char *raw = dyn_body_reply(b, &n, &hook, &fallback);
+    const uint32_t blob = park_blob((const uint8_t *)raw, n);
     char head[48];
-    uint32_t same;
 
+    park_open_rec();
     snprintf(head, sizeof head, "Y%d", (int)hook);
     park_str(head);
     if (hook == ENC_HOOK_DECODE) park_put_hex(park_put_doc, NULL, encoding_name_ascii_lowercased(fallback));
     else park_str(",-");
-    snprintf(head, sizeof head, ",%llu,", (unsigned long long)dyn_body_decode_done(b));
+    snprintf(head, sizeof head, ",%llu,%u", (unsigned long long)dyn_body_decode_done(b), blob);
     park_str(head);
-    if ((same = park_body_text_same((const uint8_t *)raw, n)) != 0) {
-        snprintf(head, sizeof head, "=%u", same);
-        park_str(head);
-        g_parked_census.program_bodies_same++;
-    } else {
-        park_hex_bytes((const uint8_t *)raw, n);
-    }
 }
 
 /* The bodies of `f`'s parser-executed scripts (Flow's `nested`) this document does not hold yet, each as a 'K'
@@ -2854,7 +2865,6 @@ static void park_rec_nested(const Flow *f, ParkBuf *out)
 }
 
 /* The bodies and cuts `f` names that this document does not hold yet, written before its record. */
-
 static void park_rows_shared(const Flow *f)
 {
     for (int i = 0; i < f->dyn_n; i++) {
@@ -2862,21 +2872,14 @@ static void park_rows_shared(const Flow *f)
 
         if (park_map_get(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(b)))) continue;
         park_map_put(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(b)), ++g_park_body_n);
-        park_open_rec();
         if (dyn_body_decoded(b)) {
             char head[64];
-            const uint32_t same = park_body_text_same((const uint8_t *)dyn_body_text(b), dyn_body_len(b));
+            const uint32_t blob = park_blob((const uint8_t *)dyn_body_text(b), dyn_body_len(b));
 
-            snprintf(head, sizeof head, "y%016llx,%llu,", (unsigned long long)dyn_body_digest(b),
-                     (unsigned long long)dyn_body_decode_done(b));
+            park_open_rec();
+            snprintf(head, sizeof head, "y%016llx,%llu,%u", (unsigned long long)dyn_body_digest(b),
+                     (unsigned long long)dyn_body_decode_done(b), blob);
             park_str(head);
-            if (same) {
-                snprintf(head, sizeof head, "=%u", same);
-                park_str(head);
-                g_parked_census.program_bodies_same++;
-            } else {
-                park_hex_bytes((const uint8_t *)dyn_body_text(b), dyn_body_len(b));
-            }
         } else {
             park_body_reply_rec(b);
         }
@@ -3008,10 +3011,6 @@ static void park_reply_render(ParkPut put, void *arg, uint64_t id, const ReplyRe
     w = snprintf(b, sizeof b, ",%d,%d,%d,%d", reach, prov, driven, how);
     put(b, (size_t)w, arg);
 }
-/* Named residual. Not covered: a reply's body crosses inside the reply's graph, as a born object's bytes, so a body
-   that is also a program's text ('y') is in the document twice. Next diff builds: the graph naming a reply buffer
-   by its content (reply_bytes.h stores it once by content) where a 'y' or 'Y' record holds the same bytes. Its
-   absence shows as a 'b' record as long as a 'y' record's text beside it. */
 static void park_rec_reply(uint64_t id, ParkCrossKinds *k)
 {
     const ReplyRecord *r;
@@ -3356,8 +3355,8 @@ typedef struct {
     ParkPtrMap dom_segs, dom_fail;
     long dom_block_n;
     uint32_t dom_born;
-    ParkPtrMap body_texts;
-    uint32_t body_text_n;
+    ParkPtrMap blobs;
+    uint32_t blob_n;
 } ParkNames;
 static ParkPtrMap park_map_copy(const ParkPtrMap *m)
 {
@@ -3378,7 +3377,7 @@ static void park_names_aside(ParkNames *s)
     *s = (ParkNames){ g_park_born, g_park_heap_segs, g_park_chain_fail, g_park_replies, g_park_bodies, g_park_cuts,
                       g_park_chain_gaps, g_park_chain_gaps_n, g_park_body_n, g_park_cut_n, g_park_scripts_n,
                       g_park_heap_seg_n, g_park_reply_hi, g_parked_census, g_park_dom_segs, g_park_dom_fail,
-                      g_park_dom_block_n, dom_seal_born_count(), g_park_body_texts, g_park_body_text_n };
+                      g_park_dom_block_n, dom_seal_born_count(), g_park_blobs, g_park_blob_n };
     g_park_born.objs = s->born.cap ? malloc(sizeof *g_park_born.objs * s->born.cap) : NULL;
     CHECK(!s->born.cap || g_park_born.objs, "cold: OOM copying a park document's born objects");
     for (uint32_t i = 0; i < s->born.n; i++) g_park_born.objs[i] = JS_DupValue(ctx, s->born.objs[i]);
@@ -3397,7 +3396,7 @@ static void park_names_aside(ParkNames *s)
     g_park_replies = park_map_copy(&s->replies);
     g_park_bodies = park_map_copy(&s->bodies);
     g_park_cuts = park_map_copy(&s->cuts);
-    g_park_body_texts = park_map_copy(&s->body_texts);
+    g_park_blobs = park_map_copy(&s->blobs);
     g_park_chain_gaps = s->chain_gaps_n ? calloc(s->chain_gaps_n, sizeof *g_park_chain_gaps) : NULL;
     CHECK(!s->chain_gaps_n || g_park_chain_gaps, "cold: OOM copying a park document's chain gaps");
     for (uint32_t i = 0; i < s->chain_gaps_n; i++) park_kinds_merge(&g_park_chain_gaps[i], &s->chain_gaps[i]);
@@ -3412,7 +3411,7 @@ static void park_names_back(ParkNames *s)
     park_map_free(&g_park_replies);
     park_map_free(&g_park_bodies);
     park_map_free(&g_park_cuts);
-    park_map_free(&g_park_body_texts);
+    park_map_free(&g_park_blobs);
     for (uint32_t i = 0; i < g_park_chain_gaps_n; i++) park_kinds_free(&g_park_chain_gaps[i]);
     free(g_park_chain_gaps);
     g_park_born = s->born;
@@ -3425,8 +3424,8 @@ static void park_names_back(ParkNames *s)
     g_park_replies = s->replies;
     g_park_bodies = s->bodies;
     g_park_cuts = s->cuts;
-    g_park_body_texts = s->body_texts;
-    g_park_body_text_n = s->body_text_n;   /* the table's entries past it were named by the dry walk alone */
+    g_park_blobs = s->blobs;
+    g_park_blob_n = s->blob_n;   /* the table's entries past it were named by the dry walk alone */
     g_park_chain_gaps = s->chain_gaps;
     g_park_chain_gaps_n = s->chain_gaps_n;
     g_park_body_n = s->body_n;
@@ -4892,21 +4891,20 @@ static void park_assumed_read(const char *p, const char *end, ParkMember *m, Col
    whose names all resolve here. Compared, not installed: installing them is the same-build restore's work. */
 typedef struct {
     DynBody **b;
-    JSValue *reply;   /* by the same ordinal, a 'Y' body's reply bytes (reply_bytes_intern), else undefined; owned */
     uint32_t n, cap;
     uint32_t cuts;
     struct SourceCut **cut;
+    JSValue *blob;   /* by blob ordinal - 1, the reply store's buffer over each 'B' record's bytes; owned */
+    uint32_t blob_n, blob_cap;
 } ParkRowsIn;
-/* `b` taken as the body of the next ordinal, with `reply` (owned, undefined for none) its reply bytes. */
-static void park_rows_in_push(ParkRowsIn *in, DynBody *b, JSValue reply)
+/* `b` taken as the body of the next ordinal. */
+static void park_rows_in_push(ParkRowsIn *in, DynBody *b)
 {
     if (in->n == in->cap) {
         in->cap = in->cap ? in->cap * 2 : 16;
         in->b = realloc(in->b, sizeof *in->b * in->cap);
-        in->reply = realloc(in->reply, sizeof *in->reply * in->cap);
-        CHECK(in->b != NULL && in->reply != NULL, "cold: OOM holding a resumed document's program bodies");
+        CHECK(in->b != NULL, "cold: OOM holding a resumed document's program bodies");
     }
-    in->reply[in->n] = reply;
     in->b[in->n++] = b;
 }
 static int64_t park_field_i64(const char **q, const char *end, int64_t lo, int64_t hi)
@@ -4989,34 +4987,48 @@ static char *park_next_text(const char **q, const char *end, bool dash)
     CHECK(strlen(s) * 2 == (size_t)(e - f), "cold: a park record's name holds a NUL");
     return s;
 }
-/* The ordinal at `p` (up to `end`, the record's end) of an earlier body of this document, which a body record
-   names in place of its bytes. */
-static uint64_t park_body_ordinal(const char *p, const char *end, const ParkRowsIn *in)
+/* A 'B' record (park_blob): its bytes as the reply store holds them (reply_bytes_intern), the next blob ordinal. */
+static void park_blob_read(JSContext *ctx, const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
+{
+    const char *t = p + 1;
+    const size_t len = (size_t)(end - t) / 2;
+    uint8_t *raw;
+    JSValue buf;
+
+    CHECK(((end - t) & 1) == 0, "cold: a 'B' record's bytes are not whole bytes of hex");
+    raw = malloc(len + 1);
+    CHECK(raw != NULL, "cold: OOM reading a park document's blob");
+    for (size_t i = 0; i < len; i++) {
+        int hi = park_hexval(t[2 * i]), lo = park_hexval(t[2 * i + 1]);
+
+        CHECK(hi >= 0 && lo >= 0, "cold: a 'B' record's bytes are not lower-case hex");
+        raw[i] = (uint8_t)(hi << 4 | lo);
+    }
+    buf = reply_bytes_intern(ctx, raw, len);
+    free(raw);
+    CHECK(!JS_IsException(buf), "cold: OOM storing a park document's blob");
+    if (in->blob_n == in->blob_cap) {
+        in->blob_cap = in->blob_cap ? in->blob_cap * 2 : 16;
+        in->blob = realloc(in->blob, sizeof *in->blob * in->blob_cap);
+        CHECK(in->blob != NULL, "cold: OOM holding a resumed document's blobs");
+    }
+    in->blob[in->blob_n++] = buf;
+    c->blobs++;
+}
+/* The blob a record names by the ordinal at `p`, up to `end` (the record's end): borrowed, with its bytes. */
+static JSValueConst park_blob_named(JSContext *ctx, const char *p, const char *end, const ParkRowsIn *in,
+                                    const uint8_t **bytes, size_t *len)
 {
     char *o;
     unsigned long long ord;
 
-    CHECK(p < end && *p >= '1' && *p <= '9', "cold: a body record's earlier body ordinal is missing");
+    CHECK(p < end && *p >= '1' && *p <= '9', "cold: a record's blob ordinal is missing");
     errno = 0;
     ord = strtoull(p, &o, 10);
-    CHECK(errno == 0 && o == end && ord <= in->n, "cold: a body record names no earlier body of this document");
-    return ord;
-}
-
-/* The bytes body `ord`'s record wrote whole: a 'Y' body's reply, or a 'y' body's text. */
-static const uint8_t *park_body_bytes(JSContext *ctx, const ParkRowsIn *in, uint64_t ord, size_t *len)
-{
-    const DynBody *b = in->b[ord - 1];
-    const uint8_t *bytes;
-
-    if (!JS_IsUndefined(in->reply[ord - 1])) {
-        bytes = JS_GetArrayBuffer(ctx, len, in->reply[ord - 1]);
-        CHECK(bytes != NULL, "cold: an earlier 'Y' body's reply is no buffer");
-        return bytes;
-    }
-    CHECK(dyn_body_decoded(b), "cold: a body record names an earlier body whose bytes no 'y' or 'Y' record wrote");
-    *len = dyn_body_len(b);
-    return (const uint8_t *)dyn_body_text(b);
+    CHECK(errno == 0 && o == end && ord <= in->blob_n, "cold: a record names no earlier blob of this document");
+    *bytes = JS_GetArrayBuffer(ctx, len, in->blob[ord - 1]);
+    CHECK(*bytes != NULL || *len == 0, "cold: a park document's blob is no buffer");
+    return in->blob[ord - 1];
 }
 
 static void park_body_read(JSContext *ctx, const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
@@ -5024,7 +5036,7 @@ static void park_body_read(JSContext *ctx, const char *p, const char *end, ParkR
     const char *q = p + 1, *t = q;
     uint64_t digest = 0, record;
     size_t len;
-    char *text;
+    const uint8_t *text;
     DynBody *b;
 
     for (; t < end && t - q < 16; t++) {
@@ -5035,29 +5047,11 @@ static void park_body_read(JSContext *ctx, const char *p, const char *end, ParkR
     }
     CHECK(t - q == 16, "cold: a 'y' record's digest is not sixteen digits");
     record = park_next_u64(&t, end);
-    t = park_comma(t);
-    if (t < end && *t == '=') {
-        /* The bytes an earlier body record of this document wrote whole; the digest is checked below. */
-        const uint8_t *same = park_body_bytes(ctx, in, park_body_ordinal(t + 1, end, in), &len);
-
-        b = dyn_body_new_decoded((const char *)same, len, record);
-    } else {
-        CHECK(((end - t) & 1) == 0, "cold: a 'y' record's text is not whole bytes of hex");
-        len = (size_t)(end - t) / 2;
-        text = malloc(len + 1);
-        CHECK(text != NULL, "cold: OOM reading a program body");
-        for (size_t i = 0; i < len; i++) {
-            int hi = park_hexval(t[2 * i]), lo = park_hexval(t[2 * i + 1]);
-
-            CHECK(hi >= 0 && lo >= 0, "cold: a 'y' record's text is not lower-case hex");
-            text[i] = (char)(hi << 4 | lo);
-        }
-        b = dyn_body_new_decoded(text, len, record);
-        free(text);
-    }
+    (void)park_blob_named(ctx, park_comma(t), end, in, &text, &len);
+    b = dyn_body_new_decoded((const char *)text, len, record);
     CHECK(b != NULL, "cold: OOM rebuilding a program body");
     CHECK(dyn_body_digest(b) == digest, "cold: a 'y' record's text is not the bytes its digest names");
-    park_rows_in_push(in, b, JS_UNDEFINED);
+    park_rows_in_push(in, b);
     c->program_bodies++;
 }
 /* Drives `b`'s decode to `record` bytes read, in the stints row_decode runs, when it stands below it: host work no
@@ -5077,14 +5071,14 @@ static void park_body_decode_to(DynBody *b, uint64_t record)
    (solver/reply_bytes.h), whose decode is driven to the record. */
 static void park_body_reply_read(JSContext *ctx, const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
 {
-    const char *q = p + 1, *t;
+    const char *q = p + 1;
     EncHook hook = (EncHook)park_field_i64(&q, end, ENC_HOOK_DECODE, ENC_HOOK_UTF8_DECODE_WITHOUT_BOM);
     char *label = park_next_text(&q, end, true);
     int fallback = 0;
     uint64_t record;
     size_t len;
-    uint8_t *raw;
-    JSValue held;
+    const uint8_t *raw;
+    JSValueConst held;
     DynBody *b;
 
     CHECK((hook == ENC_HOOK_DECODE) == (label != NULL), "cold: a 'Y' record's fallback is not its hook's");
@@ -5094,35 +5088,12 @@ static void park_body_reply_read(JSContext *ctx, const char *p, const char *end,
     }
     free(label);
     record = park_next_u64(&q, end);
-    t = park_comma(q);
-    if (t < end && *t == '=') {
-        /* The bytes an earlier body record of this document wrote whole, as the reply store holds them. */
-        const uint64_t ord = park_body_ordinal(t + 1, end, in);
-        const uint8_t *same = park_body_bytes(ctx, in, ord, &len);
-
-        held = JS_IsUndefined(in->reply[ord - 1]) ? reply_bytes_intern(ctx, same, len)
-                                                  : JS_DupValue(ctx, in->reply[ord - 1]);
-        CHECK(!JS_IsException(held), "cold: OOM storing a decoding program body's reply");
-    } else {
-        CHECK(((end - t) & 1) == 0, "cold: a 'Y' record's reply is not whole bytes of hex");
-        len = (size_t)(end - t) / 2;
-        raw = malloc(len + 1);
-        CHECK(raw != NULL, "cold: OOM reading a decoding program body's reply");
-        for (size_t i = 0; i < len; i++) {
-            int hi = park_hexval(t[2 * i]), lo = park_hexval(t[2 * i + 1]);
-
-            CHECK(hi >= 0 && lo >= 0, "cold: a 'Y' record's reply is not lower-case hex");
-            raw[i] = (uint8_t)(hi << 4 | lo);
-        }
-        held = reply_bytes_intern(ctx, raw, len);
-        free(raw);
-        CHECK(!JS_IsException(held), "cold: OOM storing a decoding program body's reply");
-    }
+    held = park_blob_named(ctx, park_comma(q), end, in, &raw, &len);
     CHECK(record <= len, "cold: a 'Y' record's decode read past its reply");
     b = dyn_body_read_reply(JS_GetRuntime(ctx), JS_DupValue(ctx, held), hook, fallback);
     CHECK(b != NULL, "cold: OOM rebuilding a decoding program body");
     park_body_decode_to(b, record);
-    park_rows_in_push(in, b, held);
+    park_rows_in_push(in, b);
     c->program_bodies++;
 }
 static void park_render_compare(const ParkBuf *w, const char *p, const char *end, long *same, long *differ);
@@ -5176,7 +5147,7 @@ static void park_nested_body_read(JSContext *ctx, const char *p, const char *end
     free(marks);
     free(text);
     free(name);
-    park_rows_in_push(in, b, JS_UNDEFINED);
+    park_rows_in_push(in, b);
     c->program_bodies++;
 }
 /* An 'H' record (park_rec_nested), read with CHECK: each ordinal a 'K' record's, none twice, rendered again and
@@ -6637,6 +6608,20 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             park_dom_read(p, end, &dom_in, c);
         } else if (kind == 'O') {
             park_dom_vals_read(ctx, p, end, &born, &dom_in, c);
+        } else if (kind == 'B') {
+            park_blob_read(ctx, p, end, &rows_in, c);
+        } else if (kind == 'b' && p + 1 < end && p[1] == '=') {
+            /* A born object that is the reply store's buffer over a blob's bytes, named in written order. */
+            const uint8_t *bytes;
+            size_t len;
+            JSValueConst buf = park_blob_named(ctx, p + 2, end, &rows_in, &bytes, &len);
+
+            c->born++;
+            if (!c->same_build) c->cross_skipped++;
+            else {
+                park_born_built(buf, &born);
+                c->cross_identical++;
+            }
         } else if (kind == 'b' || kind == 'h' || kind == 'p' || kind == 'e') {
             DCHECK((kind != 'p' && kind != 'e') || last_flow != NULL,
                    "a member's heap head or register record precedes every flow record");
@@ -7008,12 +6993,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
        document holding a prefix whose only user did not survive to be written. */
     for (k = 0; k < seg_n; k++) decide_seg_release(seg[k]);
     free(seg);
-    for (uint32_t i = 0; i < rows_in.n; i++) {
-        dyn_body_unref(rows_in.b[i]);
-        JS_FreeValue(ctx, rows_in.reply[i]);
-    }
+    for (uint32_t i = 0; i < rows_in.n; i++) dyn_body_unref(rows_in.b[i]);
     free(rows_in.b);
-    free(rows_in.reply);
+    for (uint32_t i = 0; i < rows_in.blob_n; i++) JS_FreeValue(ctx, rows_in.blob[i]);
+    free(rows_in.blob);
     for (uint32_t i = 0; i < rows_in.cuts; i++) source_cut_drop(rows_in.cut[i]);
     free(rows_in.cut);
     free(replies.from);
@@ -7255,8 +7238,8 @@ void cold_free(void)
     park_map_free(&g_park_bodies);
     park_map_free(&g_park_cuts);
     park_map_free(&g_park_replies);
-    park_map_free(&g_park_body_texts);
-    free(g_park_body_text); g_park_body_text = NULL; g_park_body_text_n = g_park_body_text_cap = 0;
+    park_map_free(&g_park_blobs);
+    free(g_park_blob); g_park_blob = NULL; g_park_blob_n = g_park_blob_cap = 0;
     g_park_reply_hi = 0;
     g_park_body_n = g_park_cut_n = 0;
     park_map_free(&g_park_heap_segs);

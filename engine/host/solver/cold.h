@@ -621,13 +621,12 @@ void cold_census_release(ColdCensus *out);
      - Per member: its records ('i', the flow record, 'k', 'u', 'x', 'a', 'W', 'P', 'H', 't', 'T'), each one entry
        per item its own path holds, and one row per event its path logged ('M', 'J'/'Q', 'D', 'm', 'r', 'o').
      - Per decision arm: nine characters in the frozen segment that first holds it ('s'), once per document.
-     - Per recorded input: twice its bytes (hex), once per document. Equal body bytes are written once ('y' and 'Y'
-       name an earlier equal one by ordinal, cold.c's park_body_text_same); a reply record ('R') once per reply,
-       its graph's born objects ('b') once per object.
+     - Per recorded input: twice its bytes (hex), once per document, as one blob ('B', cold.c's park_blob) that every
+       record holding those bytes names by ordinal: a program's text ('y'), a decoding program's reply ('Y') and the
+       reply store's buffer a reply record's graph reaches ('b='). A reply record ('R') is fixed width per reply.
      - Restore-only state ('N', 'O', 'h', 'p', 'e', 'n'): only for a member whose shape lets it restore (cold.c's
        park_member_shape_gaps), in proportion to its own delta; shared segments once per document.
-   So a frontier over one bundle grows with its members' paths, and the bundle's bytes are a fixed cost of the
-   document: once as a body and once inside the reply that delivered it (a residual cold.c's park_rec_reply names). */
+   So a document is its distinct input bytes twice, plus its members' paths; a member costs no input's bytes. */
 
 /* WRITE ONE FLOW'S RECIPE INTO THE PARK DOCUMENT — the primitive, and the unit a PARTIAL self-park is made of
    (§scheduler: "an engine self-parks its residue to the IDB cold tier under pressure"). The flow must be one
@@ -750,7 +749,7 @@ typedef struct {
        counted as program rows) and its read sources, cuts and delivery log (cold.c's park_rec_rows,
        park_rec_nested, park_rec_sources), after its 'a'. */
     long program_bodies, cuts, program_rows, sources;
-    long program_bodies_same;   /* …of the 'y' records, those naming an earlier one's equal bytes (`=<ordinal>`) */
+    long blobs;       /* 'B': the byte blobs recorded inputs name by ordinal (cold.c's park_blob), once per document */
     long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), before its flow record */
     /* 'W': each started member's world chain, the worlds no earlier one named (cold.c's park_rec_worlds), before its
        shared records; `worlds_named` counts the worlds those records name. */
@@ -1077,6 +1076,7 @@ typedef struct {
        with CHECK, the names resolved in this instance (document, realm, element, body, cut), rendered again
        identical or not ('H' among the rows). */
     long program_bodies;
+    long blobs;   /* 'B': the byte blobs the document's records name (cold.c's park_blob_read) */
     long cuts, cuts_identical, cuts_differ;
     long program_rows, rows_identical, rows_differ;
     long sources, sources_identical, sources_differ;

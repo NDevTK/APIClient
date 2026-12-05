@@ -50,6 +50,20 @@ static void reply_bytes_grow(void)
     g_bucket_n = n;
 }
 
+int reply_bytes_holds(JSValueConst v)
+{
+    uint32_t n = 0;
+    const uint8_t *p;
+    uint64_t fold;
+
+    if (!g_bucket_n || JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT || JS_IsImmutableArrayBuffer(v) != 1) return 0;
+    p = JS_GetBufferBytes(v, &n);
+    fold = reply_bytes_fold(p ? p : (const uint8_t *)"", n);
+    for (const ReplyBytesEntry *e = g_buckets[fold & (g_bucket_n - 1)]; e; e = e->next)
+        if (JS_VALUE_GET_PTR(e->buf) == JS_VALUE_GET_PTR(v)) return 1;
+    return 0;
+}
+
 JSValue reply_bytes_intern(JSContext *ctx, const uint8_t *bytes, size_t n)
 {
     uint64_t fold;
