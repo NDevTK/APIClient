@@ -1163,10 +1163,15 @@ static bool bp_is_space_glyph(const LineBoxGlyph *g)
    the beginning and end of a line". Chrome for Testing 155.0.8059.84 places it at the face's 'post'
    underlinePosition below the baseline, rounded to a whole pixel, and makes it floor(font-size / 10) thick, at
    least one pixel (measured over DejaVu Sans at 16px and 32px: 1 pixel at offset 1, 3 pixels at offset 2).
-   With `over`, the overline: Chrome places its top the face's 'hhea' ascent, rounded to a whole pixel, plus its
-   thickness above the baseline (DejaVu Sans at 16px: row 9 over a baseline at 25; at 32px: rows 68 to 70 over 101;
-   paint2-chrome/decor.html). */
-static bool bp_underline(BpState *st, const BpRun *r, lxb_dom_element_t *a, size_t from, size_t to, bool over)
+   The overline: Chrome places its top the face's 'hhea' ascent, rounded to a whole pixel, plus its thickness above
+   the baseline (DejaVu Sans at 16px: row 9 over a baseline at 25; at 32px: rows 68 to 70 over 101;
+   paint2-chrome/decor.html). The line-through: Blink's ComputeLineThroughLineData puts its top 2A/3 - T/2 below
+   the text's line-over edge (A the rounded ascent, T = max(1, font-size / 10) unrounded) and GraphicsContext's
+   GetRectForTextLine rounds that y to a whole pixel (lroundf); measured in Chrome 155 at DejaVu Sans 16px row 49 and
+   32px rows 149-151 (paint2-chrome/decor.html), Liberation Serif 32px rows 30-32 and 48px rows 159-162 (decor2). */
+typedef enum { BP_LINE_UNDER, BP_LINE_OVER, BP_LINE_THROUGH } BpLine;
+
+static bool bp_underline(BpState *st, const BpRun *r, lxb_dom_element_t *a, size_t from, size_t to, BpLine kind)
 {
     InstalledFont face = css_first_available_font(a);
     double em = css_font_size_px(a).px, off, th;
@@ -1187,7 +1192,9 @@ static bool bp_underline(BpState *st, const BpRun *r, lxb_dom_element_t *a, size
     if (!css_used_color(a, "text-decoration-color", &color)) return false;
     if (color.a == 0.0) return true;
     th = em / 10.0 < 1.0 ? 1.0 : floor(em / 10.0);
-    off = over ? -round(font_metrics_ascent_em(face) * em) - th : round(off * em);
+    if (kind == BP_LINE_OVER) off = -round(font_metrics_ascent_em(face) * em) - th;
+    else if (kind == BP_LINE_UNDER) off = round(off * em);
+    else off = 2.0 * round(font_metrics_ascent_em(face) * em) / 3.0 - fmax(1.0, em / 10.0) / 2.0;
     while (i < to) {
         size_t first = i, last = i, k;
         DisplayMark mark;
@@ -1211,7 +1218,17 @@ static bool bp_underline(BpState *st, const BpRun *r, lxb_dom_element_t *a, size
         memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
         mark.kind = DISPLAY_MARK_FILL_RECT;
         mark.rect[0] = display_px(css_px_add(r->origin_x, x0));
-        mark.rect[1] = display_px(css_px_add(css_px_add(r->origin_y, r->g[first].baseline_y), css_px(off)));
+        if (kind == BP_LINE_THROUGH) {
+            /* From the line-over edge of the text, its own face's rounded ascent above its baseline. */
+            CssPx line_over = css_px_sub(css_px_add(r->origin_y, r->g[first].baseline_y),
+                                         css_px(round(font_metrics_ascent_em(r->g[first].face) *
+                                                      css_font_size_px(r->g[first].style).px)));
+            CssPx y = css_px_add(line_over, css_px(off));
+
+            mark.rect[1] = display_px(css_px_atom("lroundf", &y, 1, floor(y.px + 0.5)));
+        } else {
+            mark.rect[1] = display_px(css_px_add(css_px_add(r->origin_y, r->g[first].baseline_y), css_px(off)));
+        }
         mark.rect[2] = display_px(css_px_max(css_px_sub(x1, x0), css_px(0.0)));
         mark.rect[3] = display_px(css_px(th));
         mark.color = color;
@@ -1233,10 +1250,11 @@ static bool bp_decorations_stop_at(lxb_dom_element_t *a)
            paint_order_inline_kind(a) == PAINT_INLINE_ATOMIC;
 }
 
-/* The decorations every decorating box of `el` lays under glyphs [from, to), its text: `el`'s own and those
+/* The decorations every decorating box of `el` lays on glyphs [from, to), its text: `el`'s own and those
    propagated to it from its ancestors. CSS 2.1 §E.2's step 7.2.1 item 4 paints underlines and overlines before the
-   text. Line-through is not built and crashes by name. */
-static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, size_t from, size_t to)
+   text and line-through after it, which `after_text` selects. */
+static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, size_t from, size_t to,
+                           bool after_text)
 {
     lxb_dom_element_t *a;
 
@@ -1250,14 +1268,12 @@ static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, s
         line = css_computed_value(a, "text-decoration-line");
         bool under = line != NULL && strstr(line, "underline") != NULL;
         bool over = line != NULL && strstr(line, "overline") != NULL;
+        bool through = line != NULL && strstr(line, "line-through") != NULL;
 
-        if (line != NULL && strstr(line, "line-through") != NULL)
-            DFAILF("`text-decoration-line: %s`: css-text-decor-3 §2's line-through is not drawn. BUILD it beside "
-                   "bp_underline, after the text (CSS 2.1 §E.2 step 7.2.1 item 4), at Chrome's measured position",
-                   line);
         free(line);
-        if (under && !bp_underline(st, r, a, from, to, false)) return false;
-        if (over && !bp_underline(st, r, a, from, to, true)) return false;
+        if (!after_text && under && !bp_underline(st, r, a, from, to, BP_LINE_UNDER)) return false;
+        if (!after_text && over && !bp_underline(st, r, a, from, to, BP_LINE_OVER)) return false;
+        if (after_text && through && !bp_underline(st, r, a, from, to, BP_LINE_THROUGH)) return false;
         if (bp_decorations_stop_at(a)) break;
     }
     return true;
@@ -1354,11 +1370,14 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             size_t to = r->cursor;
 
             while (to < r->n && r->g[to].style == parent) to++;
-            if (!bp_decorations(st, r, parent, r->cursor, to)) return false;
+            size_t from = r->cursor;
+
+            if (!bp_decorations(st, r, parent, from, to, false)) return false;
             while (r->cursor < r->n && r->g[r->cursor].style == parent) {
                 if (!bp_glyph(st, &r->g[r->cursor], r->origin_x, r->origin_y)) return false;
                 r->cursor++;
             }
+            if (!bp_decorations(st, r, parent, from, to, true)) return false;
             continue;
         }
         if (child->type == LXB_DOM_NODE_TYPE_ELEMENT) {

@@ -49543,6 +49543,52 @@ TF_UNIT void box_paint_overline_selftest(JSContext *ctx, lxb_html_document_t *do
     raster_surface_free(&s);
 }
 
+/* css-text-decor-3 §2's line-through: its top lroundf(line-over + 2A/3 - T/2), A the rounded ascent and T =
+   max(1, font-size / 10), int(T) pixels thick, painted after the text. Chrome for Testing 155.0.8059.84 gives
+   every sample (paint2-chrome/decor.html and decor2.html in the lane scratchpad). */
+TF_UNIT void box_paint_line_through_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const DEJAVU[] = {
+        "left:10px;top:40px;width:300px;height:20px;font:16px \"DejaVu Sans\";line-height:20px;color:#000000;"
+        "text-decoration:line-through;text-decoration-color:#ff0000|mmmmmmmm",
+        "left:10px;top:130px;width:300px;height:40px;font:32px \"DejaVu Sans\";line-height:40px;color:#000000;"
+        "text-decoration:line-through;text-decoration-color:#ff0000|mmmm",
+    };
+    static const TfPaintSample DEJAVU_SAMPLE[] = {
+        { 30, 48, 0xffffff, "the 16px line-through is a pixel too high or thicker than one pixel" },
+        { 30, 49, 0xff0000, "the 16px line-through is not at lroundf(40 + 10 - 0.8) = 49" },
+        { 30, 50, 0xffffff, "the 16px line-through is a pixel too low or thicker than one pixel" },
+        { 30, 148, 0xffffff, "the 32px line-through is a pixel too high" },
+        { 30, 149, 0xff0000, "the 32px line-through is not at lroundf(131 + 20 - 1.6) = 149" },
+        { 30, 151, 0xff0000, "the 32px line-through is not int(3.2) = 3 pixels thick" },
+        { 30, 152, 0xffffff, "the 32px line-through is thicker than three pixels" },
+    };
+    static const char *const SERIF[] = {
+        "left:10px;top:10px;width:300px;height:40px;font:32px \"Liberation Serif\";line-height:40px;color:#000000;"
+        "text-decoration:line-through;text-decoration-color:#ff0000|xxxx",
+        "left:10px;top:130px;width:300px;height:60px;font:48px \"Liberation Serif\";line-height:60px;color:#000000;"
+        "text-decoration:line-through;text-decoration-color:#ff0000|xxxx",
+    };
+    static const TfPaintSample SERIF_SAMPLE[] = {
+        { 28, 29, 0xffffff, "the 32px serif line-through is a pixel too high" },
+        { 28, 30, 0xff0000, "the 32px serif line-through is not at lroundf(12 + 19.33 - 1.6) = 30" },
+        { 28, 32, 0xff0000, "the 32px serif line-through is not three pixels thick" },
+        { 28, 33, 0xffffff, "the 32px serif line-through is thicker than three pixels" },
+        { 28, 158, 0xffffff, "the 48px serif line-through is a pixel too high" },
+        { 28, 159, 0xff0000, "the 48px serif line-through is not at lroundf(133 + 28.67 - 2.4) = 159" },
+        { 28, 162, 0xff0000, "the 48px serif line-through is not int(4.8) = 4 pixels thick" },
+        { 28, 163, 0xffffff, "the 48px serif line-through is thicker than four pixels" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, DEJAVU, COUNTOF(DEJAVU), &s);
+    tf_paint_samples(&s, DEJAVU_SAMPLE, COUNTOF(DEJAVU_SAMPLE), "LINETHROUGH");
+    raster_surface_free(&s);
+    tf_paint_boxes(ctx, dom, SERIF, COUNTOF(SERIF), &s);
+    tf_paint_samples(&s, SERIF_SAMPLE, COUNTOF(SERIF_SAMPLE), "LINETHROUGH");
+    raster_surface_free(&s);
+}
+
 /* css-backgrounds-3 §2.7 "Painting Area: the background-clip property" for the background colour, under §4.3's
    inner curves. Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/bgclip.html in the lane
    scratchpad); a translucent border shows whether the colour is under it. */
@@ -55647,6 +55693,7 @@ int main(int argc, char **argv) {
     box_paint_svg_selftest(ctx, dom);
     box_paint_bgclip_selftest(ctx, dom);
     box_paint_overline_selftest(ctx, dom);
+    box_paint_line_through_selftest(ctx, dom);
     painted_frame_graph_selftest(ctx, dom);
     /* AND THE SAME ENTRY OVER TWO DOCUMENTS THIS FILE WRITES — the half that reaches
        `display_list_append`. It needs a RECORD on the element's document and no navigable at all; see the
