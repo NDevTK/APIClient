@@ -90,6 +90,12 @@ bool css_color_space_by_name(const char *name, size_t len, CssColorSpace *out);
    oklch), ASCII case-insensitively, as the space it names. False for any other ident. */
 bool css_color_space_by_interpolation_name(const char *name, size_t len, CssColorSpace *out);
 
+/* The lowercase name §16 writes for `space`: its first `color()` keyword, or its own function's name. STATIC. */
+const char *css_color_space_name(CssColorSpace space);
+
+/* Is `text` the one keyword `currentcolor`, read as CSS Syntax 3 reads an ident so an escape spelling it counts. */
+bool css_color_is_currentcolor(const char *text, size_t len);
+
 /* CSS Color 4 §11's CONVERTING COLORS, in place. Converting a colour to the space it is already in is NOT a
    conversion — §11 defines the algorithm only "where src and dest are different" — so it is an identity here,
    which is what keeps a missing component missing. Any other destination replaces every missing COMPONENT with

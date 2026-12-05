@@ -204,8 +204,7 @@ bool css_color_space_by_interpolation_name(const char *name, size_t len, CssColo
     return false;
 }
 
-/* The lowercase name §16 writes for `space`: its first `color()` keyword, or its own function's name. */
-static const char *css_color_space_name(CssColorSpace space)
+const char *css_color_space_name(CssColorSpace space)
 {
     size_t i;
 
@@ -747,8 +746,7 @@ done:
 
 /* ---- the entry points ------------------------------------------------------------------------------------ */
 
-/* Is `text` the one keyword `currentcolor`, read as CSS Syntax 3 reads an ident so an escape spelling it counts. */
-static bool css_color_is_currentcolor(const char *text, size_t len)
+bool css_color_is_currentcolor(const char *text, size_t len)
 {
     lxb_css_syntax_tokenizer_t *tkz = lxb_css_syntax_tokenizer_create();
     const lxb_css_syntax_token_t *t;

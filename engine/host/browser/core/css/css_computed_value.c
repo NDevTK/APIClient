@@ -22,6 +22,7 @@
 #include "core/css/css_filter.h"
 #include "core/css/css_font_family.h"
 #include "core/css/css_font_face_descriptors.h"
+#include "core/css/css_gradient.h"
 #include "core/css/css_grid_template.h"
 #include "core/css/css_grid_template_areas.h"
 #include "core/css/css_grid_track_list.h"
@@ -47,6 +48,7 @@
 #include "core/css/font_size_functions.h"
 #include "core/fonts/font_matching.h"
 #include "core/dom/document.h"
+#include "core/json_buf.h"
 #include "core/dom/shadow_root.h"
 #include "core/dom/flat_tree.h"
 #include "core/frame/viewport.h"
@@ -3132,20 +3134,47 @@ unsigned css_computed_container_type(lxb_dom_element_t *el)
     return bits;
 }
 
-/* One `<image>` item of `property`'s computed value: css-images-3 §2 "Image Values: the <image> type" — "A computed
-   <image> value is the specified value with any <url>s, <color>s, and <length>s computed". A `<url>` computes to
-   itself (css-values-4 §4.5.1 "Relative URLs": the URL is resolved where the value was specified), so only a
-   gradient owes a derivation. */
-static void computed_image_item(const char *property, const char *item, size_t len)
+static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, CssColor *out);
+
+/* One `<image>` item of `property`'s computed value, appended to `b`: css-images-3 §2 "Image Values: the <image>
+   type" — "A computed <image> value is the specified value with any <url>s, <color>s, and <length>s computed". A
+   `<url>` computes to itself (css-values-4 §4.5.1 "Relative URLs": it is resolved where the value was
+   specified); a gradient's colours and lengths are core/css/css_gradient.h's to compute, against this element's
+   font and its used `color` for currentcolor (css-color-4 §6.4), kept in its own colour space. */
+static void computed_image_item(lxb_dom_element_t *el, const char *property, const char *item, size_t len, JsonBuf *b)
 {
+    CssGradientSyntax syntax;
+    CssGradient g;
+    CssGradientContext ctx;
+    CssCvFontCtx slot;
+    CssFontMetrics font;
+    CssColor current;
+    char *text;
+
     switch (css_image_kind(item, len)) {
     case CSS_IMAGE_URL:
-        break;
+        json_buf_raw_n(b, item, len);
+        return;
     case CSS_IMAGE_GRADIENT:
-        DFAILF("`%s: %.*s`: a gradient's computed <image> has its <color>s and <length>s computed (css-images-3 "
-               "§2), and nothing derives them. BUILD the composition over core/css/css_color.h's computed colour "
-               "and core/css/css_length.h's absolute length, with css-images-3 §3's gradient grammar",
-               property, (int)len, item);
+        font = css_cv_font_metrics(&slot, el, property);
+        if (!css_used_color_in_space(el, "color", &current)) break;
+        ctx.realm = css_cv_realm(el);
+        ctx.font = &font;
+        ctx.current = &current;
+        if (!css_gradient_parse(item, len, &syntax)) break;
+        if (css_gradient_compute(&syntax, &ctx, &g)) {
+            text = css_gradient_serialize(&g);
+            json_buf_raw(b, text);
+            free(text);
+            css_gradient_free(&g);
+            css_gradient_syntax_free(&syntax);
+            return;
+        }
+        css_gradient_syntax_free(&syntax);
+        /* A colour or length the grammar admitted that does not resolve is a var()-substituted value, which is
+           invalid at computed-value time (css-variables-1 §3.1); the property is then unset. */
+        DFAILF("`%s: %.*s`: a gradient whose colours or lengths do not resolve is invalid at computed-value time "
+               "(css-variables-1 §3.1); BUILD the unset fallback for an image list", property, (int)len, item);
         break;
     case CSS_IMAGE_NOT_AN_IMAGE:
         /* A guard: core/css/css_shorthand.c admits a non-`none` value of these properties only through
@@ -3155,20 +3184,28 @@ static void computed_image_item(const char *property, const char *item, size_t l
                property, (int)len, item);
         break;
     }
+    json_buf_raw_n(b, item, len);
 }
 
 /* css-lists-3 §3.3 "Image Markers: the list-style-image property": `Computed value: the keyword none or the
-   computed <image>`. CSSOM §9 puts the property under "Any other property", so this is also its resolved value. */
-static char *computed_list_style_image(char *spec)
+   computed <image>`. CSSOM §9 puts the property under "Any other property", so this is also its resolved value.
+   CONSUMES `spec`. */
+static char *computed_list_style_image(lxb_dom_element_t *el, char *spec)
 {
-    if (!css_cv_is(spec, "none")) computed_image_item("list-style-image", spec, strlen(spec));
-    return spec;
+    JsonBuf b = { 0 };
+
+    if (css_cv_is(spec, "none")) return spec;
+    computed_image_item(el, "list-style-image", spec, strlen(spec), &b);
+    free(spec);
+    return json_buf_take(&b);
 }
 
 /* css-backgrounds-3 §2.3 "Image Sources: the background-image property": `Computed value: list, each item either
-   an <image> or the keyword none`. Items are split at top-level commas, outside quotes and parentheses. */
-static char *computed_background_image(char *spec)
+   an <image> or the keyword none`. Items are split at top-level commas, outside quotes and parentheses, and
+   joined by ", " (CSSOM §6.7.2's comma-separated list). CONSUMES `spec`. */
+static char *computed_background_image(lxb_dom_element_t *el, char *spec)
 {
+    JsonBuf b = { 0 };
     size_t i = 0, start = 0, depth = 0;
     char quote = 0;
 
@@ -3191,13 +3228,15 @@ static char *computed_background_image(char *spec)
             while (e > s && spec[e - 1] == ' ') e--;
             DCHECKF(e > s, "`background-image: %s` holds an empty list item, which <bg-image># does not admit",
                     spec);
-            if (!(e - s == 4 && strncasecmp(spec + s, "none", 4) == 0))
-                computed_image_item("background-image", spec + s, e - s);
+            if (start > 0) json_buf_raw(&b, ", ");
+            if (e - s == 4 && strncasecmp(spec + s, "none", 4) == 0) json_buf_raw(&b, "none");
+            else computed_image_item(el, "background-image", spec + s, e - s, &b);
             if (c == '\0') break;
             start = i + 1;
         }
     }
-    return spec;
+    free(spec);
+    return json_buf_take(&b);
 }
 
 static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
@@ -3242,9 +3281,9 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        the `<url>` one of them. CSSOM §9 puts the property under "Any other property", so this is also its
        resolved value. */
     case CSS_PROPERTY_LIST_STYLE_IMAGE:
-        return computed_list_style_image(spec);
+        return computed_list_style_image(el, spec);
     case CSS_PROPERTY_BACKGROUND_IMAGE:
-        return computed_background_image(spec);
+        return computed_background_image(el, spec);
     /* css-backgrounds-3 §2.7 "Painting Area: the background-clip property": `Computed value: list, each item a
        keyword as specified`; core/css/css_background_shorthand.c serializes the declared keywords. */
     case CSS_PROPERTY_BACKGROUND_CLIP:

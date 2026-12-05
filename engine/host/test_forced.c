@@ -3003,6 +3003,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/indivtransform.h"
 #include "fixture/transformmath.h"
 #include "fixture/colormix.h"
+#include "fixture/gradient.h"
 #include "fixture/perspective.h"
 #include "fixture/perspectivew.h"
 #include "fixture/dommatrix.h"
@@ -4071,6 +4072,7 @@ TF_DOCS[] = {
     { "indivtransform", HTML_INDIVTRANSFORM },
     { "transformmath", HTML_TRANSFORMMATH },
     { "colormix", HTML_COLORMIX },
+    { "gradient", HTML_GRADIENT },
     { "perspective", HTML_PERSPECTIVE },
     { "perspectivew", HTML_PERSPECTIVEW },
     { "dommatrix", HTML_DOMMATRIX },
@@ -31897,6 +31899,24 @@ TF_UNIT void probes_colormix(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `gradient` document (fixture/gradient.h): css-images-4 §3's computed gradients against Chrome
+   155's getComputedStyle strings, fifty rows, `bad` naming each row that differs. */
+TF_UNIT void probes_gradient(const char *js, Probe *tab, int *n) {
+    const char *gr_why = NULL; int gr_tt = 1;
+    int reached = !!strstr(js, "\"/api/gradient\"");
+
+    fold_row(&gr_tt, &gr_why, reached, "NOT REACHED: no /api/gradient record, so the document aborted before its fetch");
+    fold_row(&gr_tt, &gr_why, param_value_is(js, "/api/gradient", "n", "50"),
+             "the gradient document did not compare its fifty rows");
+    fold_row(&gr_tt, &gr_why, param_value_is(js, "/api/gradient", "bad", "none"),
+             "css-images-4 §3: a computed background-image gradient differs from Chrome 155's; the record's `bad` "
+             "names each row as index:value");
+    const Probe rows[] = {
+        { "gradient-computed", gr_tt, "/api/gradient", SESS_EXPLORE, gr_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `perspective` document (fixture/perspective.h): css-transforms-2 §8's perspective and §9's
    perspective-origin, through §4.1.1's perspective matrix. */
 TF_UNIT void probes_perspective(const char *js, Probe *tab, int *n) {
@@ -40460,6 +40480,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_indivtransform);
     PROBES_DOC(probes_transformmath);
     PROBES_DOC(probes_colormix);
+    PROBES_DOC(probes_gradient);
     PROBES_DOC(probes_perspective);
     PROBES_DOC(probes_perspectivew);
     PROBES_DOC(probes_dommatrix);
