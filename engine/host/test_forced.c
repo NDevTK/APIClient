@@ -4517,6 +4517,9 @@ TF_UNIT void css_pending_selftest(void)
     const char *orig;
     char lone[16];
 
+    /* The shorthand row set is built by css_shorthand_init, which cssom_init runs; this test runs before any. */
+    css_shorthand_init();
+
     /* THE MARK IS READ OFF THE COMPONENT AND NEVER SPELLED HERE. core/css/css_pending_substitution.c keeps it
        private, and a fixture that wrote its own copy would go on passing while testing a different encoding —
        the second copy of a generated fact that this tree's auditors exist to prevent, arriving in the one

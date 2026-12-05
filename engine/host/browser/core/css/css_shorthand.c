@@ -1851,7 +1851,7 @@ static const CssShorthandRow *css_sh_row(const char *name)
 {
     unsigned i;
 
-    DCHECK(g_rows_n != 0, "the shorthand set was read before css_shorthand_init built it");
+    CHECK(g_rows_n != 0, "the shorthand set was read before css_shorthand_init built it");
     for (i = 0; i < g_rows_n; i++)
         if (strcmp(g_rows[i].name, name) == 0) return &g_rows[i];
     return NULL;
@@ -1985,7 +1985,7 @@ bool css_shorthand_is_shorthand(const char *name)
 
 const char *css_shorthand_name_at(unsigned i)
 {
-    DCHECK(g_rows_n != 0, "the shorthand set was read before css_shorthand_init built it");
+    CHECK(g_rows_n != 0, "the shorthand set was read before css_shorthand_init built it");
     return i < g_rows_n ? g_rows[i].name : NULL;
 }
 
@@ -2043,7 +2043,7 @@ unsigned css_shorthand_shorthands_of(const char *property, const char **out, uns
     DCHECK(max >= CSS_SHORTHAND_MAX_OF,
            "a caller offered less room than a longhand's shorthand set can need — CSS_SHORTHAND_MAX_OF is the "
            "table's own maximum and css_shorthand_init asserts the table against it");
-    DCHECK(g_rows_n != 0, "the shorthand set was read before css_shorthand_init built it");
+    CHECK(g_rows_n != 0, "the shorthand set was read before css_shorthand_init built it");
     for (i = 0; i < g_rows_n; i++) {
         for (j = 0; j < g_rows[i].n; j++) {
             if (strcmp(g_rows[i].longhands[j], property) != 0) continue;
