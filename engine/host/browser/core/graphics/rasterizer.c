@@ -236,10 +236,9 @@ size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int left, int 
         double prefix = 0.0, run_cov = 0.0, resid;
         int run_start = bx0, emitted = 0, skipped = 0;
 
-        /* THE PIXELS ARE bx0 .. bx1-1 AND THE SLOT AT bx1 IS NOT ONE. `bx1` is at most `left + width`, so it is
-           either the first column outside the region or the first column the ink cannot reach; either way
-           the running total there is zero by the identity below, so a pixel at it would be a span of no
-           coverage. The residual read after the loop is what that slot is for. */
+        /* The pixels are bx0 .. bx1-1 and the slot at bx1 is not one: `bx1` is at most `left + width`, so it is
+           the first column outside the region or the first the ink cannot reach, and the residual read after
+           the loop is what that slot is for. */
         for (c = bx0; c < bx1; c++) {
             double cov;
 
