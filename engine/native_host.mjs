@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync }
   from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { curlImpersonate, curlStoredTree, curlTreeName } from "./curl_impersonate.mjs";
 import { objStore } from "./obj_store.mjs";
@@ -68,7 +68,7 @@ export function sourceRevision(root) {
     }
     h.update(p + "\0" + what + "\n");
   }
-  const inScope = (abs) => REVISION_SCOPE.some((d) => abs.startsWith(join(root, d) + "/"));
+  const inScope = (abs) => REVISION_SCOPE.some((d) => abs.startsWith(join(root, d) + sep));
   for (const rs of git(["ls-files", "-co", "--exclude-standard", "--", "host/*.rs"]).split("\n").filter(Boolean)) {
     const text = existsSync(join(root, rs)) ? readFileSync(join(root, rs), "utf8") : "";
     for (const m of text.matchAll(/\binclude(?:_str|_bytes)?!\(\s*"([^"]+)"/g)) {
