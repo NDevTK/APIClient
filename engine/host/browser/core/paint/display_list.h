@@ -222,6 +222,7 @@
 
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
+#include "core/css/css_gradient.h"
 #include "core/fonts/installed_font.h"
 #include "core/image/image_orientation.h"
 
@@ -257,6 +258,8 @@ typedef enum {
     DISPLAY_MARK_GROUP_END,
     DISPLAY_MARK_PATH,           /* one SVG shape's fill or stroke (SVG 2 §13 "Painting"): the list's path
                                     `path` names, painted in `color` and clipped to `rect` */
+    DISPLAY_MARK_GRADIENT,       /* a css-images-4 §3 gradient's tiles, painted inside `rect` and its `radii`:
+                                    the list's gradient `gradient` names */
     DISPLAY_MARK_IMAGE           /* ONE image, composited into `rect`. CSS 2.1 §E.2 "Painting order" reaches an
                                     image at four separate items and this is the ONE kind all four want — see
                                     the header's own paragraph for why the pixels are the LIST's and the mark
@@ -394,6 +397,15 @@ typedef struct {
     double   width, miter_limit, dash_offset;
 } DisplayPath;
 
+/* One gradient image, owned by the list: its used gradient line for one gradient box (core/css/css_gradient.h),
+   the first tile's gradient box in client CSS pixels, and the distance from one tile to the next along each
+   axis, zero on an axis the image does not repeat along (css-backgrounds-3 §2.4). */
+typedef struct {
+    CssGradientUsed g;
+    DisplayPx tile[4];
+    DisplayPx step[2];
+} DisplayGradient;
+
 /* ONE MARK. `rect` is x, y, width and height in CSSOM VIEW §6 "Extensions to the Element Interface"'s CLIENT
    COORDINATES, in that order — the same four numbers and the same order `element_view_bounding_box_px`
    answers, because that is where a box's rectangle comes from and two spellings of one rectangle is one
@@ -437,6 +449,8 @@ typedef struct {
     double            opacity;
     /* The PATH kind's index into the list's own paths. */
     uint32_t          path;
+    /* The GRADIENT kind's index into the list's own gradients. */
+    uint32_t          gradient;
 } DisplayMark;
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid
@@ -457,6 +471,10 @@ typedef struct {
     DisplayPath   *path;
     size_t         path_n;
     size_t         path_cap;
+    /* The gradients every `DISPLAY_MARK_GRADIENT` names, owned here for the bitmaps' reason. */
+    DisplayGradient *grad;
+    size_t         grad_n;
+    size_t         grad_cap;
 } DisplayList;
 
 void display_list_init(DisplayList *dl);
@@ -500,6 +518,13 @@ const DisplayBitmap *display_list_bitmap(const DisplayList *dl, uint32_t index);
 uint32_t display_list_add_path(DisplayList *dl, const DisplayPath *path);
 /* The path a `DISPLAY_MARK_PATH` names; the index is asserted in range. */
 const DisplayPath *display_list_path(const DisplayList *dl, uint32_t index);
+
+/* Takes ownership of `gradient`, its used value's stops and interpolations included (the caller's copy is
+   left empty), and answers the index a `DISPLAY_MARK_GRADIENT` names it by. The tile is asserted finite and
+   non-negative in extent, the steps non-negative. */
+uint32_t display_list_add_gradient(DisplayList *dl, DisplayGradient *gradient);
+/* The gradient a `DISPLAY_MARK_GRADIENT` names; the index is asserted in range. */
+const DisplayGradient *display_list_gradient(const DisplayList *dl, uint32_t index);
 
 /* HOW MANY BITMAPS THIS LIST OWNS — the denominator `DisplayImage`'s residual is read against, and the one
    number that tells a list holding N copies of one resource from a list holding N resources. */

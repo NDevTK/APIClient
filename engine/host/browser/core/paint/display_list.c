@@ -39,6 +39,7 @@ static bool dl_kind_is_defined(DisplayMarkKind kind)
     case DISPLAY_MARK_GROUP_BEGIN:
     case DISPLAY_MARK_GROUP_END:
     case DISPLAY_MARK_PATH:
+    case DISPLAY_MARK_GRADIENT:
     case DISPLAY_MARK_IMAGE:
         return true;
     }
@@ -76,6 +77,8 @@ static bool dl_colors_are_srgb(const DisplayMark *m)
     case DISPLAY_MARK_GROUP_BEGIN:
     case DISPLAY_MARK_GROUP_END:
     case DISPLAY_MARK_IMAGE:
+    /* A gradient's colours are its stops', converted to sRGB per pixel by css_gradient_used_color_at. */
+    case DISPLAY_MARK_GRADIENT:
         return true;
     }
     return false;
@@ -100,6 +103,8 @@ static bool dl_alphas_are_in_range(const DisplayMark *m)
     case DISPLAY_MARK_GROUP_BEGIN:
     case DISPLAY_MARK_GROUP_END:
     case DISPLAY_MARK_IMAGE:
+    /* A gradient's colours are its stops', converted to sRGB per pixel by css_gradient_used_color_at. */
+    case DISPLAY_MARK_GRADIENT:
         return true;
     }
     return false;
@@ -216,8 +221,9 @@ static bool dl_kind_has_rect(DisplayMarkKind kind)
        and never the source: the bitmap's own `w` and `h` are its natural dimensions in css-images-3 §4.1's
        sense, and the two differ whenever a used width scaled the image. */
     case DISPLAY_MARK_IMAGE:
-    /* A path's rectangle is the clip of the SVG viewport it is drawn in. */
+    /* A path's rectangle is the clip of the SVG viewport it is drawn in, a gradient's its painting area. */
     case DISPLAY_MARK_PATH:
+    case DISPLAY_MARK_GRADIENT:
         return true;
     case DISPLAY_MARK_GLYPH:
     case DISPLAY_MARK_GROUP_BEGIN:
@@ -283,6 +289,13 @@ void display_list_seal(DisplayList *dl)
         dl->img = v;
         dl->img_cap = dl->img_n;
     }
+    if (dl->grad_n < dl->grad_cap) {
+        DisplayGradient *v = dl->grad_n ? lexbor_realloc(dl->grad, dl->grad_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->grad_n == 0, "a display list could not give back its spare gradient capacity");
+        if (dl->grad_n == 0) free(dl->grad);
+        dl->grad = v;
+        dl->grad_cap = dl->grad_n;
+    }
     if (dl->path_n < dl->path_cap) {
         DisplayPath *v = dl->path_n ? lexbor_realloc(dl->path, dl->path_n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->path_n == 0, "a display list could not give back its spare path capacity");
@@ -301,6 +314,8 @@ void display_list_init(DisplayList *dl)
     dl->img_n = dl->img_cap = 0;
     dl->path = NULL;
     dl->path_n = dl->path_cap = 0;
+    dl->grad = NULL;
+    dl->grad_n = dl->grad_cap = 0;
 }
 
 /* RELEASES BOTH ARRAYS — the marks and the PIXELS THE LIST OWNS. display_list.h's ownership paragraph says
@@ -321,6 +336,10 @@ void display_list_free(DisplayList *dl)
     free(dl->path);
     dl->path = NULL;
     dl->path_n = dl->path_cap = 0;
+    for (i = 0; i < dl->grad_n; i++) css_gradient_used_free(&dl->grad[i].g);
+    free(dl->grad);
+    dl->grad = NULL;
+    dl->grad_n = dl->grad_cap = 0;
     free(dl->v);
     dl->v = NULL;
     dl->n = dl->cap = 0;
@@ -486,6 +505,34 @@ const DisplayPath *display_list_path(const DisplayList *dl, uint32_t index)
     return &dl->path[index];
 }
 
+uint32_t display_list_add_gradient(DisplayList *dl, DisplayGradient *gradient)
+{
+    DCHECK(dl != NULL && gradient != NULL && gradient->g.nstops >= 1, "a gradient with no stops was added");
+    for (int k = 0; k < 4; k++) DCHECK(isfinite(gradient->tile[k].px), "a gradient mark's tile is not finite");
+    DCHECKF(gradient->tile[2].px >= 0.0 && gradient->tile[3].px >= 0.0 && gradient->step[0].px >= 0.0 &&
+            gradient->step[1].px >= 0.0 && isfinite(gradient->step[0].px) && isfinite(gradient->step[1].px),
+            "a gradient tile of %g x %g stepping %g, %g; css-backgrounds-3 §2.9 sizes are non-negative",
+            gradient->tile[2].px, gradient->tile[3].px, gradient->step[0].px, gradient->step[1].px);
+    if (dl->grad_n == dl->grad_cap) {
+        size_t cap = dl->grad_cap ? dl->grad_cap * 2 : 4;
+        DisplayGradient *v = lexbor_realloc(dl->grad, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing a display list's gradients");
+        dl->grad = v;
+        dl->grad_cap = cap;
+    }
+    dl->grad[dl->grad_n] = *gradient;
+    memset(&gradient->g, 0, sizeof gradient->g);
+    return (uint32_t)dl->grad_n++;
+}
+
+const DisplayGradient *display_list_gradient(const DisplayList *dl, uint32_t index)
+{
+    DCHECKF((size_t)index < dl->grad_n, "a gradient mark names gradient %u of a list that holds %zu", index,
+            dl->grad_n);
+    return &dl->grad[index];
+}
+
 size_t display_list_bitmap_count(const DisplayList *dl)
 {
     DCHECK(dl != NULL, "the bitmap count of no display list was asked for");
@@ -527,8 +574,9 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
            "non-negative numbers — so a negative here is a used value core/layout/used_value.c derived rather "
            "than one an author wrote, and the border area it describes would extend OUTSIDE the box's border "
            "box");
-    DCHECKF((mark->kind == DISPLAY_MARK_FILL_RECT || mark->kind == DISPLAY_MARK_BORDER) ? dl_radii_fit(mark)
-                                                                                          : dl_radii_are_zero(mark),
+    DCHECKF((mark->kind == DISPLAY_MARK_FILL_RECT || mark->kind == DISPLAY_MARK_BORDER ||
+             mark->kind == DISPLAY_MARK_GRADIENT) ? dl_radii_fit(mark)
+                                                   : dl_radii_are_zero(mark),
             "a display mark of kind %d carries corner radii that are negative, non-finite or past §4.5's scaling "
             "for a %g x %g box, or radii on a kind that has no corners. used_value_border_radii_px derives them",
             (int)mark->kind, mark->rect[2].px, mark->rect[3].px);
@@ -602,6 +650,9 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "index a mark must carry, so a mark built with one this list has not issued was not built from "
             "that answer",
             mark->image.bitmap, dl->img_n);
+    DCHECKF(mark->kind != DISPLAY_MARK_GRADIENT || (size_t)mark->gradient < dl->grad_n,
+            "a gradient mark names gradient %u of a list that holds %zu; display_list_add_gradient answers the "
+            "index", mark->gradient, dl->grad_n);
     DCHECKF(mark->kind != DISPLAY_MARK_PATH || (size_t)mark->path < dl->path_n,
             "a path mark names path %u of a list that holds %zu; display_list_add_path answers the index",
             mark->path, dl->path_n);
@@ -659,6 +710,15 @@ CssEnvSet display_list_env(const DisplayList *dl)
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
             for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env;
             break;
+        /* A gradient's tiles are placed and sized by lengths of their own (background-position and -size). */
+        case DISPLAY_MARK_GRADIENT: {
+            const DisplayGradient *gr = display_list_gradient(dl, dl->v[i].gradient);
+
+            for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env | gr->tile[k].env;
+            for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env;
+            env |= gr->step[0].env | gr->step[1].env;
+            break;
+        }
         /* A path's geometry is placed by its viewport, whose box is `rect`. */
         case DISPLAY_MARK_PATH:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;

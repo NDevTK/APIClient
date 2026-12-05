@@ -1128,6 +1128,108 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
     count->pixels += paint.pixels;
 }
 
+/* One gradient mark's sampler: each covered device pixel's centre, in client CSS pixels, is taken into its tile
+   and coloured from the gradient line there. */
+typedef struct {
+    const DisplayGradient *gr;
+    double s;
+    RasterSurface *surface;
+    size_t spans, pixels;
+} DlrGradientPaint;
+
+/* A coordinate into its tile along one axis: the tile repeats every `step`, or there is one tile where `step` is
+   zero. False where the point falls in no tile (outside a lone tile, or in §2.4's `space` gap). */
+static bool dlr_tile_axis(double p, double origin, double extent, double step, double *out)
+{
+    double u = p - origin;
+
+    if (step > 0.0) {
+        u = fmod(u, step);
+        if (u < 0.0) u += step;
+    }
+    *out = u;
+    return u >= 0.0 && u < extent;
+}
+
+/* Skia's 8x8 ordered dither (SkRasterPipeline_opts.h's `dither` stage, which Chrome 155 runs on a gradient:
+   paint3-chrome/gradient-chrome155.png's first row alternates #FB0003/#FC0003): a threshold in (-0.5, 0.5) of
+   one 8-bit step, from the low three bits of x and of x ^ y. */
+static double dlr_dither(int x, int y)
+{
+    unsigned X = (unsigned)x, Y = (unsigned)y ^ X;
+    unsigned m = (Y & 1u) << 5 | (X & 1u) << 4 | (Y & 2u) << 2 | (X & 2u) << 1 | (Y & 4u) >> 1 | (X & 4u) >> 2;
+
+    return ((double)m * (2.0 / 128.0) - 63.0 / 128.0) / 255.0;
+}
+
+/* Source-over of the gradient's colour on straight alpha, `dlr_image_span`'s operator: the colour is
+   premultiplied, dithered and clamped to [0, alpha] as Skia's pipeline does before its blend. */
+static void dlr_gradient_span(void *user, int y, int x, int len, double coverage)
+{
+    DlrGradientPaint *p = (DlrGradientPaint *)user;
+    const DisplayGradient *gr = p->gr;
+    const RasterSurface *s = p->surface;
+    double cy = ((double)y + 0.5) / p->s, v;
+    bool row;
+    uint8_t *q;
+    int i, k;
+
+    CHECKF(y >= 0 && y < s->height && x >= 0 && len >= 1 && x <= s->width - len,
+           "a gradient span outside its surface: row %d, columns %d..%d of %dx%d", y, x, x + len - 1, s->width,
+           s->height);
+    DCHECKF(coverage > 0.0 && coverage <= 1.0, "a gradient span of coverage %g", coverage);
+    p->spans++;
+    p->pixels += (size_t)len;
+    if (s->px == NULL) return;
+    row = dlr_tile_axis(cy, gr->tile[1].px, gr->tile[3].px, gr->step[1].px, &v);
+    if (!row) return;
+    for (i = 0; i < len; i++) {
+        double cx = ((double)(x + i) + 0.5) / p->s, u, c[3], a, as, ad, keep, ao;
+        CssColor col;
+
+        if (!dlr_tile_axis(cx, gr->tile[0].px, gr->tile[2].px, gr->step[0].px, &u)) continue;
+        col = css_gradient_used_color_at(&gr->g, css_gradient_used_line_position(&gr->g, u, v));
+        a = fmin(1.0, fmax(0.0, col.a));
+        for (k = 0; k < 3; k++) {
+            c[k] = fmin(1.0, fmax(0.0, col.c[k])) * a + dlr_dither(x + i, y);
+            c[k] = fmin(a, fmax(0.0, c[k]));
+        }
+        as = a * coverage;
+        if (as <= 0.0) continue;
+        q = s->px + ((size_t)y * (size_t)s->width + (size_t)(x + i)) * 4;
+        ad = (double)q[3] / 255.0;
+        keep = ad * (1.0 - as);
+        ao = as + keep;
+        for (k = 0; k < 3; k++) q[k] = raster_surface_quantize((c[k] * coverage + ((double)q[k] / 255.0) * keep) / ao);
+        q[3] = raster_surface_quantize(ao);
+    }
+}
+
+/* One gradient mark: its painting area, clipped to its corners' curves, filled by the sampler above. */
+static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
+                         DisplayListRasterCount *count)
+{
+    DlrGradientPaint paint = { display_list_gradient(dl, m->gradient), s, surface, 0, 0 };
+    DlrRRect b = dlr_mark_rrect(m, s);
+    RasterPath p;
+    RasterEdges e;
+    size_t nspans;
+
+    if (!(b.x1 > b.x0) || !(b.y1 > b.y0)) return;
+    raster_path_init(&p);
+    if (dlr_rrect_is_square(&b)) raster_path_rect(&p, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+    else dlr_rrect_contour(&p, &b);
+    raster_edges_init(&e);
+    raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
+    nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->width, surface->height, dlr_gradient_span, &paint);
+    DCHECKF(nspans == paint.spans, "a gradient fill emitted %zu runs and the sampler received %zu", nspans,
+            paint.spans);
+    raster_edges_free(&e);
+    raster_path_free(&p);
+    count->spans += paint.spans;
+    count->pixels += paint.pixels;
+}
+
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
@@ -1221,6 +1323,10 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
             break;
         case DISPLAY_MARK_PATH:
             dlr_path(m, dl, s, dst, count);
+            count->marks++;
+            break;
+        case DISPLAY_MARK_GRADIENT:
+            dlr_gradient(m, dl, s, dst, count);
             count->marks++;
             break;
         }

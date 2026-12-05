@@ -820,3 +820,256 @@ char *css_gradient_serialize(const CssGradient *g)
     json_buf_raw(&b, ")");
     return json_buf_take(&b);
 }
+
+/* ---- the used value --------------------------------------------------------------------------------------- */
+
+static double grd_resolve(CssLength len, double basis)
+{
+    return css_length_resolve_pct(len, css_px(basis)).px;
+}
+
+/* §3.1.1: the direction's bearing in degrees, 0 up and clockwise. A corner's line is perpendicular to the
+   diagonal joining the two neighbouring corners, pointing into the corner's quadrant. */
+static double grd_linear_bearing(const CssGradient *g, double w, double h)
+{
+    double sh = g->to_h == CSS_GRADIENT_SIDE_END ? 1.0 : -1.0, sv = g->to_v == CSS_GRADIENT_SIDE_END ? 1.0 : -1.0;
+
+    if (g->has_angle) return g->angle_deg;
+    if (g->to_h == CSS_GRADIENT_SIDE_NONE && g->to_v == CSS_GRADIENT_SIDE_NONE) return 180.0;
+    if (g->to_h == CSS_GRADIENT_SIDE_NONE) return sv > 0 ? 180.0 : 0.0;
+    if (g->to_v == CSS_GRADIENT_SIDE_NONE) return sh > 0 ? 90.0 : 270.0;
+    return atan2(sh * h, -(sv * w)) * 180.0 / M_PI;
+}
+
+/* css-images-3 §3.2.1's ending shape for an extent keyword: a side size per axis, and for a corner the ellipse
+   with the side keyword's aspect ratio through that corner (a circle's radius is the corner's distance). */
+static void grd_radial_extent(const CssGradient *g, bool circle, double w, double h, double cx, double cy,
+                              double *rx, double *ry)
+{
+    CssGradientExtent e = g->extent == CSS_GRADIENT_EXTENT_NONE ? CSS_GRADIENT_EXTENT_FARTHEST_CORNER : g->extent;
+    bool farthest = e == CSS_GRADIENT_EXTENT_FARTHEST_SIDE || e == CSS_GRADIENT_EXTENT_FARTHEST_CORNER;
+    double dl = fabs(cx), dr = fabs(w - cx), dt = fabs(cy), db = fabs(h - cy);
+    double sx = farthest ? fmax(dl, dr) : fmin(dl, dr), sy = farthest ? fmax(dt, db) : fmin(dt, db);
+
+    if (e == CSS_GRADIENT_EXTENT_CLOSEST_SIDE || e == CSS_GRADIENT_EXTENT_FARTHEST_SIDE) {
+        if (circle) sx = sy = farthest ? fmax(sx, sy) : fmin(sx, sy);
+        *rx = sx;
+        *ry = sy;
+        return;
+    }
+    /* The corner the keyword names is the one at distance (sx, sy): the nearest corner's two offsets are each
+       axis's nearest side, and the farthest corner's the farthest. */
+    if (circle) {
+        *rx = *ry = hypot(sx, sy);
+    } else if (sx == 0.0 || sy == 0.0) {
+        *rx = sx;
+        *ry = sy;
+    } else {
+        *rx = sx * M_SQRT2;
+        *ry = sy * M_SQRT2;
+    }
+}
+
+void css_gradient_used(const CssGradient *g, double w, double h, CssGradientUsed *out)
+{
+    CssGradientUsed u;
+    double length = 0.0, bearing;
+    size_t i, j, prev, colours = 0;
+    bool *given;
+
+    DCHECK(g != NULL && out != NULL && g->nstops >= 1, "css gradient: a used value of no gradient");
+    DCHECKF(isfinite(w) && isfinite(h) && w >= 0.0 && h >= 0.0, "a gradient box of %g x %g", w, h);
+    memset(&u, 0, sizeof u);
+    u.type = g->type;
+    u.repeating = g->repeating;
+    u.method = css_gradient_interpolation_method(g);
+    if (g->type == CSS_GRADIENT_LINEAR) {
+        bearing = grd_linear_bearing(g, w, h) * M_PI / 180.0;
+        u.ux = sin(bearing);
+        u.uy = -cos(bearing);
+        length = fabs(w * u.ux) + fabs(h * u.uy);
+        u.x0 = w / 2.0 - u.ux * length / 2.0;
+        u.y0 = h / 2.0 - u.uy * length / 2.0;
+    } else {
+        u.x0 = g->has_at ? grd_resolve(g->at[0], w) : w / 2.0;
+        u.y0 = g->has_at ? grd_resolve(g->at[1], h) : h / 2.0;
+    }
+    if (g->type == CSS_GRADIENT_RADIAL) {
+        bool circle = g->shape == CSS_GRADIENT_SHAPE_CIRCLE || (g->shape == CSS_GRADIENT_SHAPE_NONE && g->nsize == 1);
+
+        if (g->nsize == 1) {
+            u.rx = u.ry = fmax(0.0, grd_resolve(g->size[0], w));
+        } else if (g->nsize == 2) {
+            u.rx = fmax(0.0, grd_resolve(g->size[0], w));
+            u.ry = fmax(0.0, grd_resolve(g->size[1], h));
+        } else {
+            grd_radial_extent(g, circle, w, h, u.x0, u.y0, &u.rx, &u.ry);
+        }
+        length = u.rx;
+    }
+    if (g->type == CSS_GRADIENT_CONIC) {
+        u.from_deg = g->has_angle ? g->angle_deg : 0.0;
+        length = 360.0;
+    }
+    u.stops = lexbor_malloc(g->nstops * sizeof *u.stops);
+    given = lexbor_malloc(g->nstops * sizeof *given);
+    CHECK(u.stops != NULL && given != NULL, "css gradient: OOM resolving stops");
+    u.nstops = g->nstops;
+    for (i = 0; i < g->nstops; i++) {
+        const CssGradientStop *s = &g->stops[i];
+
+        u.stops[i].hint = s->hint;
+        u.stops[i].color = s->color;
+        given[i] = s->pos.present;
+        if (!s->pos.present) u.stops[i].pos = 0.0;
+        else if (g->type == CSS_GRADIENT_CONIC) u.stops[i].pos = s->pos.is_pct ? s->pos.pct * 3.6 : s->pos.deg;
+        else u.stops[i].pos = grd_resolve(s->pos.len, length);
+        if (!s->hint) colours++;
+    }
+    /* §3.5.3 "Color Stop Fixup", in order: the first and last stops default to 0% and 100%; a position below an
+       earlier one is raised to it; each run of unpositioned stops is spaced evenly between its neighbours. */
+    if (!given[0]) { u.stops[0].pos = 0.0; given[0] = true; }
+    if (!given[u.nstops - 1]) { u.stops[u.nstops - 1].pos = length; given[u.nstops - 1] = true; }
+    {
+        double high = u.stops[0].pos;
+
+        for (i = 1; i < u.nstops; i++) {
+            if (!given[i]) continue;
+            if (u.stops[i].pos < high) u.stops[i].pos = high;
+            high = u.stops[i].pos;
+        }
+    }
+    for (prev = 0, i = 1; i < u.nstops; i++) {
+        if (!given[i]) continue;
+        for (j = prev + 1; j < i; j++)
+            u.stops[j].pos = u.stops[prev].pos + (u.stops[i].pos - u.stops[prev].pos) * (double)(j - prev) / (double)(i - prev);
+        prev = i;
+    }
+    free(given);
+    u.first = u.stops[0].pos;
+    u.period = u.stops[u.nstops - 1].pos - u.first;
+    if (u.repeating && !(u.period > 0.0)) {
+        /* §3.4: a repeating gradient whose stops coincide renders as the average colour of the same stops spaced
+           evenly, in premultiplied sRGB. */
+        double sum[4] = { 0.0, 0.0, 0.0, 0.0 };
+        CssColor *c = NULL, avg;
+        size_t k = 0;
+
+        c = lexbor_malloc(colours * sizeof *c);
+        CHECK(c != NULL, "css gradient: OOM averaging stops");
+        for (i = 0; i < u.nstops; i++) {
+            if (u.stops[i].hint) continue;
+            c[k] = u.stops[i].color;
+            css_color_convert(&c[k], CSS_COLOR_SPACE_SRGB);
+            k++;
+        }
+        for (i = 0; k > 1 && i + 1 < k; i++) {
+            for (j = i; j <= i + 1; j++) {
+                double wgt = 0.5 / (double)(k - 1);
+
+                sum[0] += c[j].c[0] * c[j].a * wgt;
+                sum[1] += c[j].c[1] * c[j].a * wgt;
+                sum[2] += c[j].c[2] * c[j].a * wgt;
+                sum[3] += c[j].a * wgt;
+            }
+        }
+        if (k == 1) { sum[0] = c[0].c[0] * c[0].a; sum[1] = c[0].c[1] * c[0].a; sum[2] = c[0].c[2] * c[0].a; sum[3] = c[0].a; }
+        avg = c[0];
+        avg.missing = 0u;
+        avg.legacy_srgb = false;
+        avg.a = sum[3];
+        for (i = 0; i < 3; i++) avg.c[i] = sum[3] > 0.0 ? sum[i] / sum[3] : 0.0;
+        free(c);
+        u.stops[0].hint = false;
+        u.stops[0].color = avg;
+        u.nstops = 1;
+        u.repeating = false;
+        colours = 1;
+    }
+    u.npairs = colours > 0 ? colours - 1 : 0;
+    u.pair = u.npairs ? lexbor_malloc(u.npairs * sizeof *u.pair) : NULL;
+    CHECK(u.npairs == 0 || u.pair != NULL, "css gradient: OOM preparing interpolations");
+    for (prev = SIZE_MAX, j = 0, i = 0; i < u.nstops; i++) {
+        if (u.stops[i].hint) continue;
+        if (prev != SIZE_MAX)
+            css_color_interpolation_prepare(u.stops[prev].color, u.stops[i].color, &u.method, &u.pair[j++]);
+        prev = i;
+    }
+    *out = u;
+}
+
+void css_gradient_used_free(CssGradientUsed *u)
+{
+    free(u->stops);
+    free(u->pair);
+    memset(u, 0, sizeof *u);
+}
+
+double css_gradient_used_line_position(const CssGradientUsed *u, double x, double y)
+{
+    double dx = x - u->x0, dy = y - u->y0, a;
+
+    switch (u->type) {
+    case CSS_GRADIENT_LINEAR:
+        return dx * u->ux + dy * u->uy;
+    case CSS_GRADIENT_RADIAL:
+        /* §3.2.2's ellipse through the point, measured along the ray to the right, with §3.2.3's degenerate
+           shapes as their limits: zero width mirrors a horizontal gradient, zero height is the last colour. */
+        if (u->rx > 0.0 && u->ry > 0.0) return hypot(dx, dy * u->rx / u->ry);
+        if (u->ry > 0.0 || u->rx == 0.0) return u->ry > 0.0 ? fabs(dx) : hypot(dx, dy);
+        return dy == 0.0 ? fabs(dx) : INFINITY;
+    case CSS_GRADIENT_CONIC:
+        /* §3.3.2: 0deg points up and angles run clockwise. */
+        a = atan2(dx, -dy) * 180.0 / M_PI - u->from_deg;
+        a = fmod(a, 360.0);
+        return a < 0.0 ? a + 360.0 : a;
+    }
+    DFAILF("gradient type %d is not one of css-images-4 §3's three families", (int)u->type);
+    return 0.0;
+}
+
+static CssColor grd_srgb(CssColor c)
+{
+    css_color_convert(&c, CSS_COLOR_SPACE_SRGB);
+    return c;
+}
+
+CssColor css_gradient_used_color_at(const CssGradientUsed *u, double t)
+{
+    size_t i, a = SIZE_MAX, pair = 0;
+
+    DCHECK(u->nstops >= 1, "css gradient: a colour on a gradient line with no stops");
+    if (u->repeating) {
+        t = fmod(t - u->first, u->period);
+        if (t < 0.0) t += u->period;
+        t += u->first;
+    }
+    /* §3.5.2: before the first stop and after the last the line is that stop's colour, whatever the method. */
+    for (i = 0; i < u->nstops; i++) {
+        size_t b;
+        double h, p, c;
+
+        if (u->stops[i].hint) continue;
+        if (a == SIZE_MAX) {
+            if (t < u->stops[i].pos || isnan(t)) return grd_srgb(u->stops[i].color);
+            a = i;
+            continue;
+        }
+        b = i;
+        if (t < u->stops[b].pos) {
+            p = (t - u->stops[a].pos) / (u->stops[b].pos - u->stops[a].pos);
+            c = p;
+            /* §3.5.2's transition hint: the weight is P to the power log_H(0.5). */
+            if (b - a == 2) {
+                h = (u->stops[a + 1].pos - u->stops[a].pos) / (u->stops[b].pos - u->stops[a].pos);
+                if (h <= 0.0) c = 1.0;
+                else if (h >= 1.0) c = 0.0;
+                else c = pow(p, log(0.5) / log(h));
+            }
+            return grd_srgb(css_color_interpolation_at(&u->pair[pair], fmin(1.0, fmax(0.0, c))));
+        }
+        a = b;
+        pair++;
+    }
+    return grd_srgb(u->stops[a].color);
+}

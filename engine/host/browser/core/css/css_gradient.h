@@ -12,6 +12,7 @@
 #include <stddef.h>
 
 #include "core/css/css_color.h"
+#include "core/css/css_color_interpolation.h"
 #include "core/css/css_length.h"
 #include "core/css/css_position_value.h"
 
@@ -123,5 +124,46 @@ char *css_gradient_serialize(const CssGradient *g);
 /* The interpolation method a gradient line is coloured in: the author's, else §3.5.2's default, which
    css-color-4 §13.3 makes gamma-encoded sRGB when every stop is sRGB-interpolating and Oklab otherwise. */
 CssColorInterpolationMethod css_gradient_interpolation_method(const CssGradient *g);
+
+/* ---- the used value ---- */
+
+/* A stop or a transition hint at its used position on the gradient line, after §3.5.3's fixup. Positions are in
+   the line's own unit: CSS pixels from the starting point for a linear gradient, from the centre along the ray
+   for a radial one, and degrees from the `from` angle for a conic one. */
+typedef struct {
+    bool hint;
+    double pos;
+    CssColor color;
+} CssGradientUsedStop;
+
+/* A gradient drawn into a gradient box of `w` by `h` CSS pixels whose origin is its top-left corner: the
+   gradient line (§3.1.1, §3.2.2, §3.3.2), the stops, the interpolation method and, for each pair of adjacent
+   stops, its prepared interpolation. `pair[i]` joins the i-th and (i+1)-th stops that are not hints. */
+typedef struct {
+    CssGradientType type;
+    bool repeating;
+    double x0, y0;          /* linear: the starting point; radial and conic: the centre */
+    double ux, uy;          /* linear: the unit direction of the gradient line */
+    double rx, ry;          /* radial: the ending shape's radii */
+    double from_deg;        /* conic: the rotation */
+    double first, period;   /* repeating: the first stop's position and the distance to the last */
+    CssColorInterpolationMethod method;
+    CssGradientUsedStop *stops;
+    size_t nstops;
+    CssColorInterpolation *pair;
+    size_t npairs;
+} CssGradientUsed;
+
+/* Resolves `g` against a `w` by `h` gradient box. `out` owns its stops until css_gradient_used_free. */
+void css_gradient_used(const CssGradient *g, double w, double h, CssGradientUsed *out);
+void css_gradient_used_free(CssGradientUsed *u);
+
+/* The line coordinate of the gradient-box point (x, y): §3.1.1's perpendicular projection, §3.2.2's ellipse
+   through the point (§3.2.3's degenerate shapes included, so it may be +inf), or §3.3.2's ray angle. */
+double css_gradient_used_line_position(const CssGradientUsed *u, double x, double y);
+
+/* §3.5.2 "Coloring the Gradient Line" at line coordinate `t`, repeated by §3.4 where the gradient repeats: in
+   the interpolation space, then converted to sRGB (core/paint/display_list.h's ink). */
+CssColor css_gradient_used_color_at(const CssGradientUsed *u, double t);
 
 #endif

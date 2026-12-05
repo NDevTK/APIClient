@@ -48359,6 +48359,124 @@ TF_UNIT void display_list_path_selftest(void)
     display_list_free(&dl);
 }
 
+/* A selftest's font: 10px for every metric, the oracle page's `font-size`. */
+static CssPx tf_grad_font(void *ctx, CssFontMetric which)
+{
+    (void)ctx;
+    (void)which;
+    return css_px(10.0);
+}
+
+/* core/paint/display_list.h's GRADIENT kind rasterized against Chrome for Testing 155.0.8059.84's own bytes:
+   paint3-chrome/gradient.html's 100x40 boxes (gradient-chrome155.png in the lane scratchpad), each parsed,
+   computed and drawn as one tile at the origin. The linear and repeating rows are exact, Skia's ordered dither
+   included; the radial, conic and hint rows allow `tol` per channel, since Skia evaluates in float32 and
+   approximates a transition hint by nine stops (Blink's ReplaceColorHintsWithColorStops). */
+TF_UNIT void display_list_gradient_selftest(void)
+{
+    static const int X[] = { 0, 1, 2, 3, 24, 49, 74, 98, 99 };
+    static const struct {
+        const char *css;
+        int row;
+        int tol;
+        unsigned rgb[9];
+    } CASE[] = {
+        { "linear-gradient(red, blue)", 0, 0,
+          { 0xFB0003, 0xFC0003, 0xFC0003, 0xFC0004, 0xFB0003, 0xFC0003, 0xFC0003, 0xFC0003, 0xFC0004 } },
+        { "linear-gradient(red, blue)", 1, 0,
+          { 0xF5000A, 0xF50009, 0xF6000A, 0xF5000A, 0xF5000A, 0xF50009, 0xF6000A, 0xF6000A, 0xF5000A } },
+        { "linear-gradient(red, blue)", 20, 0,
+          { 0x7C0082, 0x7D0083, 0x7C0082, 0x7D0083, 0x7C0082, 0x7D0083, 0x7C0082, 0x7C0082, 0x7D0083 } },
+        { "linear-gradient(red, blue)", 39, 0,
+          { 0x0300FC, 0x0300FC, 0x0300FC, 0x0300FC, 0x0300FC, 0x0300FC, 0x0300FC, 0x0300FC, 0x0300FC } },
+        { "linear-gradient(in oklab, red, blue)", 5, 1,
+          { 0xE03A4F, 0xDF3A4F, 0xE03A4F, 0xE03A4F, 0xE03A4F, 0xDF3A4F, 0xE03A4F, 0xE03A4F, 0xE03A4F } },
+        { "linear-gradient(in oklab, red, blue)", 20, 1,
+          { 0x8953A4, 0x8A53A5, 0x8953A4, 0x8A53A5, 0x8953A4, 0x8A53A5, 0x8953A4, 0x8953A4, 0x8A53A5 } },
+        { "linear-gradient(0.25turn, red 0 20%, blue calc(10px + 20%))", 20, 1,
+          { 0xFF0000, 0xFF0000, 0xFF0000, 0xFF0000, 0x8C0072, 0x0000FF, 0x0000FF, 0x0000FF, 0x0000FF } },
+        { "repeating-linear-gradient(red 0, blue 10px)", 3, 0,
+          { 0xA60059, 0xA60059, 0xA60059, 0xA60059, 0xA60059, 0xA60059, 0xA60059, 0xA60059, 0xA60059 } },
+        { "repeating-linear-gradient(red 0, blue 10px)", 17, 0,
+          { 0x4000BF, 0x4000BF, 0x4000BF, 0x4000BF, 0x4000BF, 0x4000BF, 0x4000BF, 0x4000BF, 0x4000BF } },
+        { "radial-gradient(circle, red, blue)", 0, 1,
+          { 0x0300FB, 0x0800F8, 0x0C00F3, 0x1100EF, 0x670098, 0xA3005D, 0x6A0094, 0x0700F7, 0x0400FC } },
+        { "radial-gradient(circle, red, blue)", 20, 1,
+          { 0x1400EA, 0x1A00E6, 0x1E00E1, 0x2300DD, 0x860078, 0xFC0004, 0x8B0074, 0x1900E5, 0x1500EB } },
+        { "radial-gradient(closest-side at center, red 1em, blue)", 20, 1,
+          { 0x0300FB, 0x0A00F6, 0x1000EF, 0x1700E9, 0x9C0063, 0xFF0000, 0xA2005C, 0x0900F5, 0x0400FC } },
+        { "repeating-radial-gradient(red, blue 20%)", 20, 1,
+          { 0x7F007F, 0x91006E, 0xA3005C, 0xB6004A, 0x3100CD, 0xE70019, 0x4300BB, 0x91006E, 0x800080 } },
+        { "radial-gradient(ellipse 20px 3em at 10% top, red, blue)", 10, 1,
+          { 0x680096, 0x73008D, 0x7C0082, 0x86007A, 0x3100CD, 0x0000FF, 0x0000FF, 0x0000FF, 0x0000FF } },
+        { "conic-gradient(from 90deg at 25% 50%, red, blue)", 5, 1,
+          { 0x6A0095, 0x690096, 0x680097, 0x670098, 0x4100BE, 0x1500E9, 0x0C00F4, 0x0800F7, 0x0800F7 } },
+        { "conic-gradient(from 90deg at 25% 50%, red, blue)", 20, 1,
+          { 0x80007E, 0x81007F, 0x80007E, 0x81007F, 0x9F005F, 0xFE0001, 0xFE0000, 0xFE0000, 0xFF0001 } },
+        { "conic-gradient(from 90deg at 25% 50%, red, blue)", 35, 1,
+          { 0x970069, 0x970068, 0x980067, 0x990066, 0xBE0041, 0xE80017, 0xF3000C, 0xF70009, 0xF60008 } },
+        { "linear-gradient(red, 30%, blue)", 8, 4,
+          { 0x960068, 0x970069, 0x960068, 0x970069, 0x960068, 0x970069, 0x960068, 0x960068, 0x970069 } },
+        { "linear-gradient(red, 30%, blue)", 30, 4,
+          { 0x2600D8, 0x2700D9, 0x2600D8, 0x2700D9, 0x2600D8, 0x2700D9, 0x2600D8, 0x2600D8, 0x2700D9 } },
+    };
+    CssFontMetrics font = { tf_grad_font, NULL, NULL };
+    CssColor black = tf_dlr_srgb(0, 0, 0, 1);
+    CssGradientContext ctx = { NULL, &font, &black };
+    size_t c, k;
+    int bad = 0;
+
+    for (c = 0; c < COUNTOF(CASE); c++) {
+        CssGradientSyntax syntax;
+        CssGradient g;
+        DisplayGradient gr;
+        DisplayList dl;
+        DisplayListRasterCount count;
+        DisplayMark m;
+        RasterSurface s;
+        bool ok = css_gradient_parse(CASE[c].css, strlen(CASE[c].css), &syntax);
+
+        CHECKF(ok, "@GRADIENT: `%s` does not parse as a css-images-4 §3 gradient", CASE[c].css);
+        ok = css_gradient_compute(&syntax, &ctx, &g);
+        CHECKF(ok, "@GRADIENT: `%s` has no computed value", CASE[c].css);
+        memset(&gr, 0, sizeof gr);
+        css_gradient_used(&g, 100, 40, &gr.g);
+        gr.tile[2] = display_px(css_px(100));
+        gr.tile[3] = display_px(css_px(40));
+        display_list_init(&dl);
+        tf_dlr_append(&dl, DISPLAY_MARK_FILL_CANVAS, 0, 0, 100, 40, tf_dlr_srgb(1, 1, 1, 1));
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_GRADIENT;
+        m.rect[2] = display_px(css_px(100));
+        m.rect[3] = display_px(css_px(40));
+        m.gradient = display_list_add_gradient(&dl, &gr);
+        display_list_append(&dl, &m);
+        raster_surface_init(&s, 100, 40);
+        display_list_raster(&dl, 1.0, &s, &count);
+        for (k = 0; k < COUNTOF(X); k++) {
+            uint8_t got[4];
+            unsigned w = CASE[c].rgb[k];
+            int d = 0, ch;
+
+            raster_surface_get(&s, X[k], CASE[c].row, got);
+            for (ch = 0; ch < 3; ch++) {
+                int diff = abs((int)got[ch] - (int)((w >> (16 - 8 * ch)) & 255));
+
+                if (diff > d) d = diff;
+            }
+            printf("@GRADIENT {\"case\":%zu,\"x\":%d,\"y\":%d,\"got\":[%u,%u,%u,%u],\"want\":[%u,%u,%u],\"diff\":%d}\n",
+                   c, X[k], CASE[c].row, got[0], got[1], got[2], got[3], w >> 16 & 255, w >> 8 & 255, w & 255, d);
+            if (d > CASE[c].tol || got[3] != 255) bad++;
+        }
+        raster_surface_free(&s);
+        display_list_free(&dl);
+        css_gradient_free(&g);
+        css_gradient_syntax_free(&syntax);
+    }
+    CHECKF(bad == 0, "@GRADIENT: %d sample(s) differ from Chrome 155 by more than their case's tolerance; the "
+                     "@GRADIENT lines above name each", bad);
+}
+
 /* ONE GLYPH MARK appended to a list — the four numbers that kind carries and the colour, so that no case
    below writes a `DisplayMark` field by hand and none can differ from another in a field nobody meant to
    vary. `rect` and `side` are deliberately NOT written: core/paint/display_list.h states that a field a kind
@@ -55502,6 +55620,7 @@ int main(int argc, char **argv) {
        lets it separate the two FILL kinds by arithmetic rather than by a document. */
     display_list_raster_selftest();
     display_list_path_selftest();
+    display_list_gradient_selftest();
     /* AND core/paint/display_list.h's GLYPH KIND all the way to pixels, immediately after the fill it goes
        through and before the list fixture that appends one without drawing it. `face_outline_selftest` above
        is its reachability control: that row reaches the SAME face by the same entry, so an artifact where
