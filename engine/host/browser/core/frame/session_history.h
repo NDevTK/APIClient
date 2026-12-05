@@ -261,6 +261,17 @@ void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNa
 int  session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHistoryFragmentNav *w, JSValue in,
                                       JSValue **out_cb, int *out_argc);
 
+/* §7.4.2.2 navigate step 16's fragment arm as a request the caller's machine parks on: a call into a door whose
+   state is §7.4.2.3.3's work record, given `url_value` (an address value, borrowed), `url_nav` and the resolved
+   `history_handling` ("push" or "replace"), in the request buffer `cb` (at least
+   SESSION_HISTORY_FRAGMENT_NAV_CB_SLOTS) under `phase`. The first leg answers JS_STEP_CALL; the resume consumes
+   `in` and answers 0 when the navigation has finished (or a `navigate` listener canceled it), or a negative code
+   when it threw. For a caller whose own state cannot hold the record, such as a link's activation behaviour. */
+#define SESSION_HISTORY_FRAGMENT_NAV_CB_SLOTS 5
+int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap,
+                                      JSValueConst url_value, unsigned url_nav, const char *history_handling,
+                                      JSValue in, JSValue **out_cb, int *out_argc);
+
 /* HTML §7.4.3's TRAVERSE THE HISTORY BY A DELTA, given this realm's navigable's traversable and an integer.
  *
  * It APPENDS the traversal to the traversable rather than performing it — the standard's steps 4.1-4.5 are

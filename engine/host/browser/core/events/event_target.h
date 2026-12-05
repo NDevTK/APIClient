@@ -525,10 +525,14 @@ void event_target_erase_all(JSContext *ctx, JSValueConst target);
    with a step's return contract (JS_STEP_YIELD to be re-entered, JS_STEP_DONE when finished) and its own state on
    the dispatch machine, which holds the suspension: `phase` and `req`, and `ua_phase`, its byte for a question
    over §6.4.1's activation state (user_activation.h), which forks on `h`, the dispatch machine's header, as
-   §7.3.1.7 step 8's popup blocker does. One claimant, and a null pair gives it back (see event_target_set_tree). */
-void event_target_set_activation(bool (*has)(JSContext *ctx, JSValueConst el),
-                                 int (*run)(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev,
-                                            uint8_t *phase, uint8_t *ua_phase, uint32_t *req));
+   §7.3.1.7 step 8's popup blocker does. A behaviour that runs the page's code parks on a call (step_call_run)
+   in the request buffer `cb` (`cb_cap` slots) under `call_phase`, answering JS_STEP_CALL with `out_cb` and
+   `out_argc` set; `in` is the answer a re-entry carries, which `run` consumes on every entry. One claimant, and
+   a null pair gives it back (see event_target_set_tree). */
+typedef int (*EventActivationRun)(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
+                                  uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,
+                                  uint32_t *req, JSValue **out_cb, int *out_argc);
+void event_target_set_activation(bool (*has)(JSContext *ctx, JSValueConst el), EventActivationRun run);
 /* The ENGINE firing its own event at `target`, ON A TASK SOURCE. One §2.9 dispatch, and the caller's standard
    is what selects this reach rather than the request one below: it is for a caller whose spec says "QUEUE a
    task … to fire an event named X" and for no other. A fire the standard states as a bare synchronous step —

@@ -3064,6 +3064,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
+#include "fixture/hashlink.h"
 #include "fixture/shvalue.h"
 #include "fixture/navdest.h"
 #include "fixture/lochashpath.h"
@@ -4128,6 +4129,7 @@ TF_DOCS[] = {
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },
+    { "hashlink", HTML_HASHLINK },
     { "shvalue", HTML_SHVALUE },
     { "navdest", HTML_NAVDEST },
     { "lochashpath", HTML_LOCHASHPATH },
@@ -33726,6 +33728,23 @@ TF_UNIT void probes_cfchl(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `hashlink` document (fixture/hashlink.h): a click on a hash link navigates its document to the
+   fragment, as Chrome does: the `navigate` event of a same-document push, then `hashchange` at the new hash. */
+TF_UNIT void probes_hashlink(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, !!strstr(js, "\"/api/hl/click"),
+             "NOT REACHED: there is no /api/hl/click record, so no click on the hash link ran");
+    fold_row(&tt, &why, param_value_is(js, "/api/hl/nav", "same", "true") &&
+                        param_value_is(js, "/api/hl/nav", "type", "push"),
+             "there is no /api/hl/nav record with Chrome's same=true and type=push: the link's activation did not "
+             "fire §7.4.2.3.3's navigate event as a same-document push");
+    fold_row(&tt, &why, param_value_is(js, "/api/hl/hash", "h", "%23user%2F42"),
+             "there is no /api/hl/hash record with Chrome's h=%23user%2F42: the fragment navigation did not move "
+             "the address and queue `hashchange`");
+    const Probe rows[] = { { "hashlink", tt, "href='#user/42'", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `shvalue` document (fixture/shvalue.h): a pushed route read out of a reply comes back from a
    traversal as the address value, so location.pathname still forks over the reply: the observed run answers
    Chrome's `same`, and a world where the route is not `/a` reaches the other arm. */
@@ -40445,6 +40464,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_lochashbail);
     PROBES_DOC(probes_lochashunk);
     PROBES_DOC(probes_cfchl);
+    PROBES_DOC(probes_hashlink);
     PROBES_DOC(probes_shvalue);
     PROBES_DOC(probes_navdest);
     PROBES_DOC(probes_lochashpath);

@@ -39,6 +39,7 @@
 #include "core/dom/node.h"
 #include "core/events/event_target.h"
 #include "core/frame/navigable.h"
+#include "core/frame/session_history.h"   /* §7.4.2.2 step 16's fragment arm, through its door */
 #include "core/frame/window_proxy.h"   /* the brand on what §7.3.1.7's rules answer with — see §4.6.5 step 11 */
 #include "core/frame/window_features.h"
 #include "core/html/user_activation.h"   /* §7.3.1.7 step 8's transient activation and its consumption */
@@ -430,12 +431,45 @@ static bool link_has_activation(JSContext *ctx, JSValueConst el)
 }
 
 /* link_run_activation's sub-stages in its `phase` byte: §7.3.1.7 steps 2-7, step 8's popup blocker, step 8's
-   create. */
-enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_CONSUME };
+   create, and §4.6.5 step 11's navigate parked in §7.4.2.2 step 16's fragment arm. */
+enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_CONSUME, LINK_FRAGMENT };
+
+/* §4.6.5 step 4's encoding-parse of `href` relative to this realm's document, serialized (step 9's urlString),
+   or NULL where it is failure. Owned. */
+static char *link_url_string(JSContext *ctx, const char *href)
+{
+    const char *base_url = document_base_url(ctx);
+    UrlRecord base, rec;
+    char *out = NULL;
+
+    url_record_init(&base);
+    url_record_init(&rec);
+    CHECK(base_url && url_parse(&base, base_url, strlen(base_url), NULL),
+          "§4.6.5 step 4: this document's base URL is not a URL — §2.4.3 resolves it out of a parsed address");
+    if (url_parse(&rec, href, strlen(href), &base)) {
+        out = url_serialize(&rec, /*exclude_fragment*/ false);
+        CHECK(out != NULL, "§4.6.5 step 9: OOM serializing a hyperlink's url");
+    }
+    url_record_free(&rec);
+    url_record_free(&base);
+    return out;
+}
 
 static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
-                               uint8_t *ua_phase, uint32_t *req)
+                               uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,
+                               uint32_t *req, JSValue **out_cb, int *out_argc)
 {
+    /* §4.6.5 step 11's navigate parked in §7.4.2.3.3, which owns the rest of this behaviour: its answer ends it. */
+    if (*phase == LINK_FRAGMENT) {
+        int rc = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, 0, NULL, in, out_cb,
+                                                   out_argc);
+
+        if (rc > 0) return rc;
+        *phase = LINK_CHOOSE;
+        return rc < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+    }
+    JS_FreeValue(ctx, in);   /* no call of this behaviour's is outstanding, so it is the driver's filler */
+
     JSValue hrefv = element_attr_get_value(ctx, el, "href");
     /* §4.6.5 step 4's OPERAND, ASKED ONCE AND READ THREE TIMES BELOW. An href a flow computed out of unknown
        external input has no bytes for step 4's encoding-parse to produce a URL record from, and therefore no
@@ -609,10 +643,41 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
        behind that route while the @S URL entry for the href stands parked — read it as the endpoint set and
        the parked entry disagreeing about the same address. */
     if (!at_destination && window_proxy_is(r) && href != NULL) {
+        char *url_string = link_url_string(ctx, href);
+        JSValue nav;
+
+        /* §7.4.2.2 navigate step 16: no documentResource and no response, so a destination that equals this
+           navigable's active entry's URL with exclude fragments and has a fragment is navigated to as a
+           fragment (§7.4.2.3.3), which runs the page's `navigate` and `popstate` listeners, so the behaviour
+           parks on that algorithm's door. Steps 14-15 resolve "auto" first.
+           Named residual. Not covered: step 16.1 passes userInvolvement and sourceElement (this link) to
+           §7.4.2.3.3, and the door fires its navigate event with "none" and null as session_history.h states
+           for script navigations. Next diff builds: both through session_history_fragment_nav_begin to
+           navigate_event_fire. Absence shows as: a `navigate` listener on a link's click reading a null
+           sourceElement and a false userInitiated. */
+        if (url_string && JS_VALUE_GET_PTR(r) == JS_VALUE_GET_PTR(document_window_proxy(ctx)) &&
+            session_history_is_fragment_navigation(ctx, url_string)) {
+            JSValue url_value = JS_NewString(ctx, url_string);
+            int rc;
+
+            CHECK(!JS_IsException(url_value), "§4.6.5 step 11: OOM spelling a hyperlink's url");
+            *phase = LINK_FRAGMENT;
+            rc = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, url_value, /*url_nav*/ 0,
+                                                   navigable_history_handling(ctx, url_string, "auto"),
+                                                   JS_UNDEFINED, out_cb, out_argc);
+            JS_FreeValue(ctx, url_value);
+            free(url_string);
+            JS_FreeValue(ctx, r);
+            JS_FreeCString(ctx, href);
+            JS_FreeValue(ctx, hrefv);
+            free(target);
+            (void)req;
+            return rc;
+        }
+        free(url_string);
         /* NO §7.4.2.2 `documentResource`: §4.6.5's follow the hyperlink states none, and the string arm of
            that argument is §4.8.5's `srcdoc` alone. */
-        JSValue nav = navigable_navigate(ctx, r, href, /*documentResource*/ NULL, /*post*/ NULL,
-                                         referrer_policy);
+        nav = navigable_navigate(ctx, r, href, /*documentResource*/ NULL, /*post*/ NULL, referrer_policy);
         JS_FreeValue(ctx, r);
         r = nav;
     }

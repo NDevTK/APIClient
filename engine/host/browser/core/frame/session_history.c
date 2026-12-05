@@ -21,6 +21,7 @@
 #include "core/layout/layout_job.h"   /* §7.4.6.5's restore measures the viewport on a job */
 #include "core/dom/perform_scroll.h"   /* ScrollRequest */
 #include "core/frame/window_proxy.h"
+#include "core/idl_args.h"   /* the fragment door is a declared step member */
 #include "core/realm.h"
 #include "core/structured_clone.h"
 #include "core/url/url.h"
@@ -2145,6 +2146,101 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
     return 0;
 }
 
+/* ---- HTML §7.4.2.2 navigate step 16's fragment arm, as a door a caller's machine calls ------------------------
+ *
+ * A caller whose own state cannot hold §7.4.2.3.3's work record (a link's activation behaviour runs on the
+ * dispatch machine) parks on a call of this door instead, and the door's state is that record. Its two stages
+ * are location.c's two: begin with the operands, then drive the algorithm, which owns every rest point. */
+#define SHFRAG_DOOR_STAGES(X)                                                                                   \
+    X(SHFRAG_DOOR_BEGIN, "HTML §7.4.2.2 navigate step 16.1 (navigate to a fragment given navigable, url, "      \
+                         "historyHandling and the rest)")                                                       \
+    X(SHFRAG_DOOR_RUN,   "HTML §7.4.2.3.3 Fragment navigations (its own steps are its work record's)")
+enum { IDL_STEP_STAGE_BASE(SHFRAG_DOOR_STAGES) SHFRAG_DOOR_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const SHFRAG_DOOR_STEPS[] = { SHFRAG_DOOR_STAGES(JS_STEP_STAGE_LABEL) NULL };
+static int g_fragment_door_id = -1;
+
+static void shfrag_door_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    session_history_fragment_nav_visit(ctx, st, v);
+}
+
+/* `navigateToFragment(url, urlNav, historyHandling)`: the address value, its provenance per component as a
+   Number, and "push" or "replace". */
+static int js_shfrag_door(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
+                          JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    SessionHistoryFragmentNav *w = st;
+    uint32_t url_nav = 0;
+    const char *h;
+    bool push;
+    int r;
+
+    STEP_DISPATCH(SHFRAG_DOOR_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(SHFRAG_DOOR_BEGIN);
+    JS_FreeValue(ctx, cb_result);
+    *presult = JS_UNDEFINED;
+    session_history_fragment_nav_start(w);
+    DCHECK(argc == 3 && JS_IsNumber(argv[1]) && JS_IsString(argv[2]),
+           "§7.4.2.2's fragment door was called without its address, provenance and history handling — "
+           "session_history_fragment_nav_call is its one caller and states all three");
+    CHECK(JS_ToUint32(ctx, &url_nav, argv[1]) == 0, "session history: a fragment door's provenance is no Number");
+    h = JS_ToCString(ctx, argv[2]);
+    CHECK(h != NULL, "session history: OOM reading a fragment door's history handling");
+    push = !strcmp(h, "push");
+    DCHECK(push || !strcmp(h, "replace"), "§7.4.2.3.3 was asked with a history handling that is neither \"push\" "
+                                          "nor \"replace\" — navigable_history_handling resolves to one of them");
+    JS_FreeCString(ctx, h);
+    session_history_fragment_nav_begin(ctx, w, argv[0], url_nav, push ? "push" : "replace");
+    STEP_GOTO(hdr->stage, SHFRAG_DOOR_RUN, NULL);
+    return JS_STEP_YIELD;
+
+    STEP_ARM(SHFRAG_DOOR_RUN);
+    r = session_history_fragment_nav_run(ctx, hdr, w, cb_result, out_cb, out_argc);
+    if (r != 0) return r;
+    *presult = JS_UNDEFINED;
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl SHFRAG_DOOR_DECL = {
+    js_shfrag_door, sizeof(SessionHistoryFragmentNav), shfrag_door_visit, NULL,
+    "HTML §7.4.2.2 navigate step 16's fragment arm, over §7.4.2.3.3 Fragment navigations", SHFRAG_DOOR_STEPS
+};
+
+int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap,
+                                      JSValueConst url_value, unsigned url_nav, const char *history_handling,
+                                      JSValue in, JSValue **out_cb, int *out_argc)
+{
+    JSValue out = JS_UNDEFINED;
+    int r;
+
+    DCHECK(cb_cap >= SESSION_HISTORY_FRAGMENT_NAV_CB_SLOTS,
+           "§7.4.2.2's fragment door was handed a request buffer narrower than step_call_run's "
+           "[this, func, url, urlNav, historyHandling] shape");
+    if (*phase == 0) {
+        JSValue fn, argv[3];
+
+        DCHECK(g_fragment_door_id >= 0, "§7.4.2.2's fragment door was called before session_history_init declared it");
+        fn = idl_step_function(ctx, "navigateToFragment", g_fragment_door_id);
+        CHECK(!JS_IsException(fn), "session history: the fragment door could not be allocated");
+        argv[0] = JS_DupValue(ctx, url_value);
+        argv[1] = JS_NewUint32(ctx, url_nav);
+        argv[2] = JS_NewString(ctx, history_handling);
+        CHECK(!JS_IsException(argv[2]), "session history: OOM naming a fragment door's history handling");
+        r = step_call_run(ctx, phase, cb, cb_cap, fn, JS_UNDEFINED, 3, argv, in, &out, out_cb, out_argc);
+        JS_FreeValue(ctx, fn);
+        JS_FreeValue(ctx, argv[0]);
+        JS_FreeValue(ctx, argv[2]);
+        DCHECK(r == JS_STEP_CALL, "§7.4.2.2's fragment door answered without parking");
+        return r;
+    }
+    r = step_call_run(ctx, phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, 3, NULL, in, &out, out_cb, out_argc);
+    if (r < 0) return r;
+    DCHECK(r == 0 && JS_IsUndefined(out), "§7.4.2.3.3 resumed into something other than its completion");
+    JS_FreeValue(ctx, out);
+    return 0;
+}
+
 /* ---- §7.4.3's TRAVERSE THE HISTORY BY A DELTA, AS A JOB -------------------------------------------------------
  *
  * IT IS A WORK ITEM AND THE STANDARD SAYS SO: every step of §7.4.3 after the first three is inside "APPEND THE
@@ -2581,6 +2677,13 @@ void session_history_init(JSContext *ctx)
                            "HTML §7.4.1 Session history's realm-value slot for the session history entries, the "
                            "current session history step and the History object's state, length and index — and this "
                            "component's declaration latch");
+    {
+        static const IdlArgType THREE_ANY[3] = { IDL_ANY, IDL_ANY, IDL_ANY };
+
+        g_fragment_door_id = idl_method_id_step(ctx, THREE_ANY, 3, NULL, 0, &SHFRAG_DOOR_DECL, 0);
+        agent_state_id("session_history", &g_fragment_door_id,
+                       "HTML §7.4.2.2 navigate step 16's fragment door, declared with the IDL pool");
+    }
     g_traverse_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_sh_traverse_def);
     CHECK(g_traverse_stepid >= 0, "§7.4.3's traversal machine could not be registered with this runtime");
     agent_state_id("session_history", &g_traverse_stepid,
@@ -2595,4 +2698,5 @@ void session_history_free(void)
        traversal machine's registered id, and both name things in a runtime that is going away with them. */
     g_slot = JS_INVALID_CLASS_ID;
     g_traverse_stepid = -1;
+    g_fragment_door_id = -1;
 }
