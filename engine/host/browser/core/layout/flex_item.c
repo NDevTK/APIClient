@@ -12,6 +12,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/flex_item.h"
+#include "core/layout/used_value.h"
 
 bool flex_item_display_is_flex_container(CssDisplay display)
 {
@@ -76,6 +77,28 @@ bool flex_container_axis_is_vertical(lxb_dom_element_t *container, FlexAxis axis
     abstract = (main_axis == FLEX_MAIN_AXIS_INLINE) == (axis == FLEX_AXIS_MAIN) ? CSS_LOGICAL_AXIS_INLINE
                                                                                 : CSS_LOGICAL_AXIS_BLOCK;
     return css_logical_axis_is_vertical(container, abstract);
+}
+
+/* CSS Gaps 1 §2.3 "Percentages In gap Properties" says "In Flex Layout Cyclic percentage sizes resolve against
+   zero in all cases". Chrome for Testing 155.0.8059.84 resolves a flex gap's percentage against the content box
+   its layout determined on the inline axis, and on the block axis only where that size is definite, zero
+   otherwise and in intrinsic sizes (Blink's ResolveColumnGapLength and ResolveRowGapLength over the flex
+   algorithm's child percentage size): fixture/flexgap.h's row q2, an `inline-flex` container with `column-gap:
+   10%`, is 100px wide and puts its second item at 60, where §2.3 gives 50. This follows Chrome.
+   Named residual. Not covered: css-flexbox-1 §9.8 "Definite and Indefinite Sizes"' rules that make a stretched
+   flex item's block size definite without a declaration. Next: the §9.8 test core/layout/flex_cross_size.c's
+   line stretch also names. Absence shows as a stretched container's percentage `row-gap` resolving to zero. */
+CssPx flex_container_gap(lxb_dom_element_t *container, FlexAxis axis, const CssPx *content)
+{
+    bool block = (flex_container_main_axis(container) == FLEX_MAIN_AXIS_BLOCK) == (axis == FLEX_AXIS_MAIN);
+    bool vertical = flex_container_axis_is_vertical(container, axis), definite;
+    CssLength gap;
+
+    if (!css_computed_gap(container, block, &gap)) return css_px(0.0);
+    if (gap.kind == CSS_LENGTH_ABSOLUTE) return gap.px;
+    definite = content != NULL && (!block || (vertical ? !used_value_height_behaves_as_auto(container)
+                                                       : used_value_width_is_definite(container)));
+    return css_px_max(css_length_resolve_pct(gap, definite ? *content : css_px(0.0)), css_px(0.0));
 }
 
 const char *flex_container_start_margin(lxb_dom_element_t *container, FlexAxis axis)

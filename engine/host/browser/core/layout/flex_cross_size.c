@@ -437,6 +437,12 @@ static CssPx fx_content_based(lxb_dom_element_t *container)
     free(m);
     for (i = 0; i < lines; i++) sum = css_px_add(sum, sizes[i]);
     free(sizes);
+    /* The gaps between adjacent lines (CSS Gaps 1 §2.1), against no determined size: this is the automatic one. */
+    if (lines > 1) {
+        CssPx gap = flex_container_gap(container, FLEX_AXIS_CROSS, NULL);
+
+        sum = css_px_add(sum, css_px_scale(gap, (double)(lines - 1)));
+    }
     return sum;
 }
 
@@ -547,6 +553,10 @@ static void fx_stretch_lines(lxb_dom_element_t *container, bool vertical, CssPx 
     if (align != CSS_KEYWORD_STRETCH && align != CSS_KEYWORD_NORMAL) return;
     for (i = 0; i < lines; i++) sum = css_px_add(sum, sizes[i]);
     inner = used_value_content_px(container, vertical);
+    /* The gaps between lines are not the lines' (CSS Gaps 1 §2.1; Blink's FlexLayoutAlgorithm takes them from the
+       cross-axis free space first). */
+    if (lines > 1) sum = css_px_add(sum, css_px_scale(flex_container_gap(container, FLEX_AXIS_CROSS, &inner),
+                                                      (double)(lines - 1)));
     if (!(sum.px < inner.px)) return;
     share = css_px_scale(css_px_sub(inner, sum), 1.0 / (double)lines);
     for (i = 0; i < lines; i++) sizes[i] = css_px_add(sizes[i], share);

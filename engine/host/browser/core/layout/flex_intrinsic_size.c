@@ -409,6 +409,7 @@ static FisMainSizes fis_main_sizes(lxb_dom_element_t *el, bool vertical, bool mu
        `flow-root` only). */
     lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
     FisMainSizes out;
+    CssPx gap = flex_container_gap(el, FLEX_AXIS_MAIN, NULL);
     bool any = false;
 
     /* An empty container answers zero (§6 "Flex Lines": "unless the flex container itself is completely
@@ -429,6 +430,11 @@ static FisMainSizes fis_main_sizes(lxb_dom_element_t *el, bool vertical, bool mu
                "would measure the same flex item for ever. A text sequence always contains at least the node "
                "it was delimited from, and an element item always advances by one sibling");
         if (counts) {
+            /* The gap before every item but the first: §9.9.1.2's sums are over one line, whose adjacent items
+               CSS Gaps 1 §2.1 separates (Blink adds a line's count - 1 gaps). The multi-line minimum puts each
+               item on its own line and has none. */
+            if (any) out.max_content = css_px_add(out.max_content, gap);
+            if (any && !multi_line) out.min_content = css_px_add(out.min_content, gap);
             out.max_content = css_px_add(out.max_content, one.max_content);
             if (!multi_line) out.min_content = css_px_add(out.min_content, one.min_content);
             else if (!any) out.min_content = one.min_content;

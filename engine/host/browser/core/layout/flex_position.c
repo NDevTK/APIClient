@@ -149,15 +149,17 @@ typedef struct {
 } FpMainPlace;
 
 /* §9.5 for one line, the `n` members `m` in order: each one's placement into `out`. Free space is decided on the
-   examples, as css_length.h's extremes are. */
+   examples, as css_length.h's extremes are. The container's gap (CSS Gaps 1 §2.1) separates adjacent items and is
+   not free space, and `justify-content`'s distributed space is added to it (Blink's FlexLayoutAlgorithm). */
 static void fp_line_main(lxb_dom_element_t *container, const FlexLineMember *m, size_t n, FpAxes a, FpMainPlace *out)
 {
     size_t i, nauto = 0;
     FpMain *t;
-    CssPx free_space = used_value_content_px(container, a.main_vertical), lead = css_px(0.0), gap = css_px(0.0);
-    CssPx share = css_px(0.0), pos;
+    CssPx inner = used_value_content_px(container, a.main_vertical), free_space = inner, lead = css_px(0.0);
+    CssPx gap = css_px(0.0), share = css_px(0.0), pos, item_gap = flex_container_gap(container, FLEX_AXIS_MAIN, &inner);
     CssAlign jc;
 
+    if (n > 1) free_space = css_px_sub(free_space, css_px_scale(item_gap, (double)(n - 1)));
     t = n == 0 ? NULL : lexbor_calloc(n, sizeof *t);
     CHECK(n == 0 || t != NULL, "out of memory holding one flex line's main-axis terms");
     for (i = 0; i < n; i++) {
@@ -209,7 +211,7 @@ static void fp_line_main(lxb_dom_element_t *container, const FlexLineMember *m, 
         out[i].border = t[i].border;
         pos = css_px_add(pos, out[i].ms);
         out[i].at = pos;
-        pos = css_px_add(css_px_add(pos, t[i].border), css_px_add(out[i].me, gap));
+        pos = css_px_add(css_px_add(pos, t[i].border), css_px_add(out[i].me, css_px_add(gap, item_gap)));
     }
     free(t);
 }
@@ -421,7 +423,7 @@ double flex_position_static_share(lxb_dom_element_t *container, lxb_dom_element_
 static size_t fp_lines_place(lxb_dom_element_t *container, FpAxes a, CssPx **cross, CssPx **at)
 {
     CssPx *sizes = NULL, inner = used_value_content_px(container, !a.main_vertical), free_space, gap = css_px(0.0);
-    CssPx lead = css_px(0.0), pos, at_start, at_end;
+    CssPx lead = css_px(0.0), pos, at_start, at_end, line_gap;
     size_t lines, i;
     CssAlign ac;
     bool overflowing;
@@ -436,7 +438,10 @@ static size_t fp_lines_place(lxb_dom_element_t *container, FpAxes a, CssPx **cro
         return 1;
     }
     lines = flex_cross_size_lines(container, &sizes);
-    free_space = inner;
+    /* The gap between adjacent lines (CSS Gaps 1 §2.1) is not free space, and `align-content`'s distributed space
+       is added to it (Blink's FlexLayoutAlgorithm). */
+    line_gap = flex_container_gap(container, FLEX_AXIS_CROSS, &inner);
+    free_space = lines > 1 ? css_px_sub(inner, css_px_scale(line_gap, (double)(lines - 1))) : inner;
     for (i = 0; i < lines; i++) free_space = css_px_sub(free_space, sizes[i]);
     ac = css_computed_align(container, "align-content");
     /* The lead that puts the lines flush with the container's start or end side, measured from cross-start. */
@@ -490,7 +495,7 @@ static size_t fp_lines_place(lxb_dom_element_t *container, FpAxes a, CssPx **cro
     pos = lead;
     for (i = 0; i < lines; i++) {
         (*at)[i] = pos;
-        pos = css_px_add(pos, css_px_add(sizes[i], gap));
+        pos = css_px_add(pos, css_px_add(sizes[i], css_px_add(gap, line_gap)));
     }
     *cross = sizes;
     return lines;

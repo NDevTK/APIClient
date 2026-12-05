@@ -21,6 +21,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_display.h"
+#include "core/css/css_length.h"
 
 /* css-flexbox-1 §3 "Flex Containers: the flex and inline-flex display values"' two values, decided from a
    computed `display` alone, so a consumer can learn which module owns a box first. "A flex container
@@ -59,6 +60,13 @@ typedef enum {
  * Asserts `container` is a flex container (§5.1 applies to flex containers only; elsewhere the read would be
  * the initial `row`). */
 bool flex_container_axis_is_vertical(lxb_dom_element_t *container, FlexAxis axis);
+
+/* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties"' used gap of flex container
+   `container` between adjacent items of a line (FLEX_AXIS_MAIN) or between adjacent lines (FLEX_AXIS_CROSS):
+   `column-gap` along the inline axis, `row-gap` along the block axis, `normal` zero. `content` is the
+   container's content-box extent on that axis where its layout has determined one, and NULL in an intrinsic
+   size. A percentage follows Chrome rather than §2.3 (see the definition). */
+CssPx flex_container_gap(lxb_dom_element_t *container, FlexAxis axis, const CssPx *content);
 
 /* §5.2's two arms, in §6 "Flex Lines"' words: "A single-line flex container (i.e. one with flex-wrap: nowrap)
    lays out all of its children in a single line, even if that would cause its contents to overflow", versus a

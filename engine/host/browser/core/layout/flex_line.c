@@ -595,6 +595,7 @@ typedef struct {
     FlItem *items;
     size_t  n;
     CssPx   inner_main;
+    CssPx   gap;           /* the container's gap between adjacent items (flex_container_gap) */
     bool    grow;
     double  total_factor;  /* the unfrozen items' factors, summed afresh by each freeze */
     CssPx   initial_free;  /* §9.7's step 3 initial free space */
@@ -637,7 +638,8 @@ static void fl_flexer_freeze(FlLineFlexer *f, FlFreeze what)
     size_t i;
 
     f->total_factor = 0.0;
-    f->free = f->inner_main;
+    /* The line's n - 1 gaps are not free space; LineFlexer takes one per item and returns one. */
+    f->free = css_px_sub(f->inner_main, css_px_scale(f->gap, (double)(f->n - 1)));
     for (i = 0; i < f->n; i++) {
         FlItem *it = &f->items[i];
         double factor;
@@ -721,7 +723,7 @@ static bool fl_flexer_round(FlLineFlexer *f)
 /* css-flexbox-1 §9.7 "Resolving Flexible Lengths" over one line, ending "Set each item's used main size to its
    target main size" (`target` on return). Each pass that continues freezes at least one item, so the loop
    ends; an iteration cap would be a bound. */
-static void fl_resolve(FlItem *items, size_t n, CssPx inner_main)
+static void fl_resolve(FlItem *items, size_t n, CssPx inner_main, CssPx gap)
 {
     FlLineFlexer f;
     CssPx sum_hypothetical = css_px(0.0);
@@ -732,9 +734,12 @@ static void fl_resolve(FlItem *items, size_t n, CssPx inner_main)
                "a §9.7 item reached its line frozen or away from its hypothetical main size");
         sum_hypothetical = css_px_add(sum_hypothetical, css_px_add(items[i].hypothetical, items[i].surround));
     }
+    /* The sum is the line's as §9.3's step 5 collected it, gaps included (Blink's InitialFlexLine). */
+    sum_hypothetical = css_px_add(sum_hypothetical, css_px_scale(gap, (double)(n - 1)));
     f.items = items;
     f.n = n;
     f.inner_main = inner_main;
+    f.gap = gap;
     /* Step 1: "If the sum is less than the flex container's inner main size, use the flex grow factor for the
        rest of this algorithm; otherwise, use the flex shrink factor." */
     f.grow = sum_hypothetical.px < inner_main.px;
@@ -763,8 +768,10 @@ static int fl_order_compare(const void *a, const void *b)
    inner main size … If the very first uncollected item wouldn't fit, collect just it into the line. For this
    step, the size of a flex item is its outer hypothetical main size."
    Step 5's forced breaks come from §10 "Fragmenting Flex Layout", which applies in a fragmentation context;
-   this engine's layout establishes none, so there is no forced break to honour. */
-static size_t fl_break_lines(FlItem *items, size_t n, CssPx inner_main, bool multi_line)
+   this engine's layout establishes none, so there is no forced break to honour.
+   Each item after the first on a line is preceded by the container's `gap`, as CSS Gaps 1 §2.1's gutter between
+   adjacent items is (Blink's BreakIntoLines counts it before the item it tests). */
+static size_t fl_break_lines(FlItem *items, size_t n, CssPx inner_main, CssPx gap, bool multi_line)
 {
     size_t line = 0, i;
     double used = 0.0;
@@ -773,12 +780,12 @@ static size_t fl_break_lines(FlItem *items, size_t n, CssPx inner_main, bool mul
     for (i = 0; i < n; i++) {
         double outer = css_px_add(items[i].hypothetical, items[i].surround).px;
 
-        if (multi_line && open && used + outer > inner_main.px) {
+        if (multi_line && open && used + gap.px + outer > inner_main.px) {
             line++;
-            used = 0.0;
+            open = false;
         }
+        used = (open ? used + gap.px : 0.0) + outer;
         items[i].line = line;
-        used += outer;
         open = true;
     }
     return n == 0 ? 0 : line + 1;
@@ -786,12 +793,13 @@ static size_t fl_break_lines(FlItem *items, size_t n, CssPx inner_main, bool mul
 
 /* §9.2 and §9.3's steps up to 5 for `container`: its items measured, in order-modified document order, and
    broken into lines. Returns the item count with `*items` owned by the caller (NULL when there are none). */
-static size_t fl_lines_build(lxb_dom_element_t *container, FlItem **items, CssPx *inner_main, size_t *lines)
+static size_t fl_lines_build(lxb_dom_element_t *container, FlItem **items, CssPx *inner_main, CssPx *gap,
+                             size_t *lines)
 {
     size_t n, filled;
     bool vertical;
 
-    DCHECK(container != NULL && items != NULL && inner_main != NULL && lines != NULL,
+    DCHECK(container != NULL && items != NULL && inner_main != NULL && gap != NULL && lines != NULL,
            "css-flexbox-1 §9.3 \"Main Size Determination\"'s lines were asked for with no container or no out");
     /* §5.1's mapping, asked first over the whole container: which physical axis is the main one is a fact of
        its `flex-direction` (§9.3 and §9.4 share no step). `fl_measure_element` and `fl_measure_run` measure
@@ -807,6 +815,7 @@ static size_t fl_lines_build(lxb_dom_element_t *container, FlItem **items, CssPx
        It is the content box (§9.2 says "content box"; `used_value_px` would be the border box under
        `border-box`), on the main axis, "that dimension". */
     *inner_main = used_value_content_px(container, vertical);
+    *gap = flex_container_gap(container, FLEX_AXIS_MAIN, inner_main);
     *items = NULL;
     *lines = 0;
     n = fl_collect(container, *inner_main, vertical, NULL);
@@ -821,7 +830,7 @@ static size_t fl_lines_build(lxb_dom_element_t *container, FlItem **items, CssPx
            "css-flexbox-1 §4 \"Flex Items\"' walk counted one number of items and then filled another over the "
            "same child list, so the list changed under the walk");
     qsort(*items, n, sizeof **items, fl_order_compare);
-    *lines = fl_break_lines(*items, n, *inner_main, flex_container_is_multi_line(container));
+    *lines = fl_break_lines(*items, n, *inner_main, *gap, flex_container_is_multi_line(container));
     return n;
 }
 
@@ -839,9 +848,9 @@ static const struct FlexLinesAnswer *fl_answer_of(lxb_dom_element_t *container)
     struct FlexLinesAnswer *a;
     FlItem *items;
     size_t n, i, start, lines;
-    CssPx inner_main;
+    CssPx inner_main, gap;
 
-    n = fl_lines_build(container, &items, &inner_main, &lines);
+    n = fl_lines_build(container, &items, &inner_main, &gap, &lines);
     /* §9.3's step 6, "Resolve the flexible lengths of all the flex items to find their used main size", which
        §9.7 states per line ("To resolve the flexible lengths of the items within a flex line"). Each line is a
        contiguous run of the reordered items. */
@@ -849,7 +858,7 @@ static const struct FlexLinesAnswer *fl_answer_of(lxb_dom_element_t *container)
         size_t end = start;
 
         while (end < n && items[end].line == items[start].line) end++;
-        fl_resolve(items + start, end - start, inner_main);
+        fl_resolve(items + start, end - start, inner_main, gap);
         start = end;
     }
     DCHECK(n == 0 || items[n - 1].line + 1 == lines, "§9.3's step 5 counted a different number of lines than it wrote");
