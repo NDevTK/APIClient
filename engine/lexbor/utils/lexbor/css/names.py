@@ -364,13 +364,20 @@ unit_duration = {
     "s": [], "ms": []
 }
 
+# css-grid-2 §7.2.4 "Flexible Lengths: the fr unit": "A flexible length or <flex> is a dimension with the fr
+# unit". Last in `units`, so the ids of every earlier group are unchanged.
+unit_flex = {
+    "fr": []
+}
+
 units = [
     ["absolute", unit_absolute],
     ["relative", unit_relative],
     ["angle", unit_angle],
     ["frequency", unit_frequency],
     ["resolution", unit_resolution],
-    ["duration", unit_duration]
+    ["duration", unit_duration],
+    ["flex", unit_flex]
 ]
 
 class Pseudo:

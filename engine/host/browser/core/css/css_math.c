@@ -443,26 +443,6 @@ bool css_math_is_function(const char *name, size_t len)
     return false;
 }
 
-/* §10.9's TERMINAL VALUE rules for a DIMENSION: which base type the unit names. The unit tables are the
-   components that own them — core/css/css_length.h for §6's `<length>` and core/css/css_dimension.h for §7's
-   three other families — because a second copy here is the copy that disagrees about `dvmin` the day one of
-   them is edited. FALSE is §10.9's "anything else: The calculation's type is failure".
-   PUBLIC BECAUSE A SECOND SPECIFICATION ASKS THE SAME QUESTION OF THE SAME TABLES — see css_math.h. */
-bool css_math_unit_base(const char *unit, size_t len, lxb_css_math_base_t *base)
-{
-    if (css_length_is_length_unit(unit, len))  { *base = LXB_CSS_MATH_BASE_LENGTH;     return true; }
-    if (css_angle_unit(unit, len))             { *base = LXB_CSS_MATH_BASE_ANGLE;      return true; }
-    if (css_time_unit(unit, len))              { *base = LXB_CSS_MATH_BASE_TIME;       return true; }
-    if (css_frequency_unit(unit, len))         { *base = LXB_CSS_MATH_BASE_FREQUENCY;  return true; }
-    if (css_resolution_unit(unit, len))        { *base = LXB_CSS_MATH_BASE_RESOLUTION; return true; }
-    /* css-grid-2 §7.2.4 "Flexible Lengths: the fr unit" — "A flexible length or <flex> is a dimension with the
-       fr unit". It is ONE identifier and it lives here rather than in a unit component of its own because
-       §10.9's type table is the only thing in this engine that has ever needed to know `<flex>` exists; the
-       moment a grid track sizer does, the table moves out and this line goes with it. */
-    if (mth_name_is(unit, len, "fr"))          { *base = LXB_CSS_MATH_BASE_FLEX;       return true; }
-    return false;
-}
-
 /* §10.10.1's "express the resulting numeric value in the appropriate canonical unit", for the four families
    whose conversion is an exact ratio (§7.1 deg, §7.2 s, §7.3 hz, §7.4 dppx). §6's `<length>` is the caller's
    (see css_math.h) and `<flex>` has no conversion in this engine at all. */
@@ -494,10 +474,9 @@ static CssPx mth_canonical(const Mth *m, lxb_css_math_base_t base, double n, con
               "a unit identifier and can never be converted by a unit table");
         break;
     }
-    DFAIL("a dimension whose unit this file classified into one of css-values-4 §7's families has no ratio to "
-          "that family's canonical unit. The membership test and the conversion are two readings of ONE list "
-          "in core/css/css_dimension.h, so a unit in the first and not the second is that list having grown in "
-          "one place");
+    DFAIL("a dimension whose unit lexbor's unit registry puts in one of css-values-4 §7's families has no "
+          "ratio to that family's canonical unit in core/css/css_dimension.h: the registry gained a unit its "
+          "conversion lacks; add the ratio there");
     return css_px(0.0);
 }
 
@@ -560,7 +539,7 @@ static MthLeaf mth_leaf(Mth *m, MthVal *out)
 
         /* The unit span points into the tokenizer's own buffer and is read BEFORE the token is consumed —
            lexbor keeps a token's cooked string only until the next one is requested. */
-        if (!css_math_unit_base((const char *)u->data, u->length, &base)) return MTH_LEAF_REFUSED;
+        if (!lxb_css_math_type_base_by_unit(u->data, u->length, &base)) return MTH_LEAF_REFUSED;
         *out = mth_val(lxb_css_math_type_of(base), 0.0);
         /* §10.9's TYPE is answered for every family; only the VALUE splits. css-grid-2 §7.2.4's `fr` has no
            number outside css-grid-2 §12's track sizing, so it is marked unresolved and carried — the type

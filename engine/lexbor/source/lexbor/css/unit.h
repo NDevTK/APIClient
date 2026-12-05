@@ -36,6 +36,9 @@ LXB_API const lxb_css_data_t *
 lxb_css_unit_duration_by_name(const lxb_char_t *name, size_t length);
 
 LXB_API const lxb_css_data_t *
+lxb_css_unit_flex_by_name(const lxb_char_t *name, size_t length);
+
+LXB_API const lxb_css_data_t *
 lxb_css_unit_by_id(lxb_css_type_t id);
 
 

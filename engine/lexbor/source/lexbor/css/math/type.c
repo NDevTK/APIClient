@@ -3,6 +3,7 @@
  */
 
 #include "lexbor/css/math/type.h"
+#include "lexbor/css/unit.h"
 
 #include "check.h"
 
@@ -49,6 +50,42 @@ lxb_css_math_type_is_failure(const lxb_css_math_type_t *type)
     DCHECK(type != NULL, "a numeric type was asked whether it is §4.3.2's failure through a NULL pointer");
 
     return type->hint == LXB_CSS_MATH_HINT_FAILURE;
+}
+
+bool
+lxb_css_math_type_base_by_unit(const lxb_char_t *name, size_t length,
+                               lxb_css_math_base_t *base)
+{
+    static const struct {
+        const lxb_css_data_t *(*by_name)(const lxb_char_t *, size_t);
+        lxb_css_math_base_t  base;
+    }
+    groups[] = {
+        {lxb_css_unit_absolute_relative_by_name, LXB_CSS_MATH_BASE_LENGTH},
+        {lxb_css_unit_angle_by_name, LXB_CSS_MATH_BASE_ANGLE},
+        {lxb_css_unit_duration_by_name, LXB_CSS_MATH_BASE_TIME},
+        {lxb_css_unit_frequency_by_name, LXB_CSS_MATH_BASE_FREQUENCY},
+        {lxb_css_unit_resolution_by_name, LXB_CSS_MATH_BASE_RESOLUTION},
+        {lxb_css_unit_flex_by_name, LXB_CSS_MATH_BASE_FLEX}
+    };
+
+    DCHECK(name != NULL || length == 0,
+           "a dimension's unit was asked for its base type through a NULL span with a non-zero length");
+    DCHECK(base != NULL, "a dimension's base type was asked for with nowhere to put it");
+
+    /* The empty string names no unit, and the registry's hash reads a key's first and last bytes. */
+    if (length == 0) {
+        return false;
+    }
+
+    for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
+        if (groups[i].by_name(name, length) != NULL) {
+            *base = groups[i].base;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /* §4.3.2 "To apply the percent hint hint to a type without a percent hint". */

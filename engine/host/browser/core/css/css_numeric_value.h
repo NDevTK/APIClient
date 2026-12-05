@@ -65,8 +65,8 @@
  *
  * FALSE IS §4.3.2's LAST BRANCH — "anything else → Return failure" — and nothing is written.
  *
- * SEVEN OF THE NINE BRANCHES ARE `css_math_unit_base`, over the unit tables the components that define them
- * own. The two that are not are "number" and "percent", and they stand HERE because they are not dimension
+ * Six of the nine branches are `lxb_css_math_type_base_by_unit`, over lexbor's unit registry. The two that
+ * are not are "number" and "percent", and they stand HERE because they are not dimension
  * units at all: CSS Syntax 3 §4 tokenizes a percentage as its own token type, and `calc(5number)` is a
  * dimension token css-values-4 §10.9 Type Checking refuses.
  *

@@ -69,7 +69,8 @@ bool css_numeric_type_from_unit(const char *unit, size_t unit_len, lxb_css_math_
     /* §4.3.2's six PRODUCTION branches — <length>, <angle>, <time>, <frequency>, <resolution>, <flex> — which
        are css-values-4 §10.9 Type Checking's terminal rule for a dimension over the same unit tables. Each
        returns «[ <that base type> → 1 ]». */
-    if (!css_math_unit_base(unit, unit_len, &base)) return false;   /* "anything else → Return failure" */
+    if (!lxb_css_math_type_base_by_unit((const lxb_char_t *)unit, unit_len, &base))
+        return false;   /* "anything else → Return failure" */
     *out = lxb_css_math_type_of(base);
     /* "In all cases, the associated percent hint is null." — which is what both constructors above give, and
        is asserted here rather than trusted because a hint that arrived from a unit would make `CSS.px(1)`'s

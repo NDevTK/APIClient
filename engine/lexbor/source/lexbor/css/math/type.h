@@ -57,6 +57,13 @@ lxb_css_math_type_failure(void);
 LXB_API bool
 lxb_css_math_type_is_failure(const lxb_css_math_type_t *type);
 
+/* css-values-4 §10.9 Type Checking's rule for a dimension: the base type its unit names, matched ASCII
+   case-insensitively over lexbor's unit registry (lexbor/css/unit). False is §10.9's "anything else", whose
+   type is failure. The span is the dimension token's own unit, not NUL-terminated. */
+LXB_API bool
+lxb_css_math_type_base_by_unit(const lxb_char_t *name, size_t length,
+                               lxb_css_math_base_t *base);
+
 /* §4.3.2 "To add two types" and "To multiply two types". False is "return failure", and `*out` is then
    unwritten. A failure operand answers false: §4.3.2 states these over types only, and §4.3.4's CSSMathInvert
    constructor has no type step, so a failure reaches them and propagates here rather than at each caller.

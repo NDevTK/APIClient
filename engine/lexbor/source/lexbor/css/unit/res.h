@@ -81,7 +81,8 @@ static const lxb_css_data_t lxb_css_unit_data[LXB_CSS_UNIT__LAST_ENTRY] =
     {(lxb_char_t *) "dppx", 4, LXB_CSS_UNIT_DPPX},
     {(lxb_char_t *) "x", 1, LXB_CSS_UNIT_X},
     {(lxb_char_t *) "ms", 2, LXB_CSS_UNIT_MS},
-    {(lxb_char_t *) "s", 1, LXB_CSS_UNIT_S}
+    {(lxb_char_t *) "s", 1, LXB_CSS_UNIT_S},
+    {(lxb_char_t *) "fr", 2, LXB_CSS_UNIT_FR}
 };
 
 static const lexbor_shs_entry_t lxb_css_unit_absolute_relative_shs[86] = 
@@ -337,6 +338,16 @@ static const lexbor_shs_entry_t lxb_css_unit_duration_shs[6] =
     {"s", (void *) &lxb_css_unit_data[LXB_CSS_UNIT_S], 1, 0}, 
     {"ms", (void *) &lxb_css_unit_data[LXB_CSS_UNIT_MS], 2, 0}, 
     {NULL, NULL, 0, 0}, 
+    {NULL, NULL, 0, 0}
+};
+
+static const lexbor_shs_entry_t lxb_css_unit_flex_shs[6] = 
+{
+    {NULL, NULL, 5, 0}, 
+    {NULL, NULL, 0, 0}, 
+    {NULL, NULL, 0, 0}, 
+    {NULL, NULL, 0, 0}, 
+    {"fr", (void *) &lxb_css_unit_data[LXB_CSS_UNIT_FR], 2, 0}, 
     {NULL, NULL, 0, 0}
 };
 

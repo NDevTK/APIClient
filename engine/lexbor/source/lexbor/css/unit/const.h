@@ -20,7 +20,7 @@
 
 typedef enum {
     LXB_CSS_UNIT__UNDEF      = 0x0000,
-    LXB_CSS_UNIT__LAST_ENTRY = 0x003e
+    LXB_CSS_UNIT__LAST_ENTRY = 0x003f
 }
 lxb_css_unit_t;
 
@@ -120,6 +120,13 @@ typedef enum {
     LXB_CSS_UNIT_DURATION__LAST_ENTRY = 0x003e
 }
 lxb_css_unit_duration_t;
+
+typedef enum {
+    LXB_CSS_UNIT_FLEX__BEGIN      = 0x003e,
+    LXB_CSS_UNIT_FR               = 0x003e,
+    LXB_CSS_UNIT_FLEX__LAST_ENTRY = 0x003f
+}
+lxb_css_unit_flex_t;
 
 
 

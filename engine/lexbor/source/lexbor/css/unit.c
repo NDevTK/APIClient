@@ -107,6 +107,20 @@ lxb_css_unit_duration_by_name(const lxb_char_t *name, size_t length)
 }
 
 const lxb_css_data_t *
+lxb_css_unit_flex_by_name(const lxb_char_t *name, size_t length)
+{
+    const lexbor_shs_entry_t *entry;
+
+    entry = lexbor_shs_entry_get_lower_static(lxb_css_unit_flex_shs,
+                                              name, length);
+    if (entry == NULL) {
+        return NULL;
+    }
+
+    return entry->value;
+}
+
+const lxb_css_data_t *
 lxb_css_unit_by_id(lxb_css_type_t id)
 {
     return &lxb_css_unit_data[id];
