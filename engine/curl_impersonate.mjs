@@ -93,13 +93,26 @@ function treeId() {
     .digest("hex").slice(0, 32);
 }
 
+/* The include directory, static library and the libraries a static link adds of the tree at `home`. */
+const treePaths = (home) => ({ include: join(home, "include"), lib: join(home, "lib", "libcurl-impersonate.a"),
+                               libs: readFileSync(join(home, "libs"), "utf8").trim().split(/\s+/)
+                                 .map((l) => l.replace(/@deps/g, join(home, "lib", "deps"))) });
+
+/* The tree's name in the store: its kind and its identity. */
+export const curlTreeName = () => "curl-impersonate-" + treeId();
+
+/* treePaths of the store's own copy of the tree, for a shell's cargo that outlives this process (a pin ends with
+   it), or null where the store does not hold it. Never builds: only a build in its slot does. */
+export function curlStoredTree(store) {
+  const home = join(store.dir, curlTreeName());
+  return existsSync(join(home, "libs")) ? treePaths(home) : null;
+}
+
 /* The stored tree's include directory, static library and the libraries a static link adds, read from this
    build's pin; built first on a miss. */
 export function curlImpersonate(store) {
-  const id = treeId(), name = "curl-impersonate-" + id;
-  const answer = (home) => ({ include: join(home, "include"), lib: join(home, "lib", "libcurl-impersonate.a"),
-                              libs: readFileSync(join(home, "libs"), "utf8").trim().split(/\s+/)
-                                .map((l) => l.replace(/@deps/g, join(home, "lib", "deps"))) });
+  const id = treeId(), name = curlTreeName();
+  const answer = treePaths;
   const hit = store.pinTree(name);
   if (hit) { console.log("[curl-impersonate] " + id + " (stored) -> " + hit); return answer(hit); }
 

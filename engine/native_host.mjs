@@ -1,19 +1,14 @@
 /* The native host's build (`node engine/build.mjs native-host`): the host crate's lint, format check and
  * compile, and one run of it over a fixture document against the production ABI artifact build.mjs just linked.
  *
- * The host is host/, one Rust package cargo builds `--locked` from crates.io at the versions Cargo.lock pins.
- * cargo's target directory is its own cache of the compiled dependencies (wasmtime takes minutes): it sits
- * beside the object store, named by a hash of the lock and the Rust toolchain's version text, so a build whose
- * lock and toolchain did not move recompiles only the host's own sources. CARGO_TARGET_DIR, where set, names
- * it instead, for a lane that keeps its own.
+ * cargo's target directory caches the compiled dependencies (wasmtime takes minutes) beside the object store,
+ * named by a hash of Cargo.lock and the toolchain (CARGO_TARGET_DIR overrides it), and is shared by every
+ * checkout. cargo judges a member fresh by modification times, so each build passes the checkout's
+ * sourceRevision as APICLIENT_REVISION, which host/build_revision.rs makes part of every member's fingerprint;
+ * lockedBuild holds one lock across a build and its copies, and the installed binaries state their revision.
  *
- * The target is shared by every checkout that builds against the store, and cargo judges a workspace member's
- * freshness by its sources' modification times, so each build passes the checkout's source revision
- * (sourceRevision) as APICLIENT_REVISION, which every member's build script (host/build_revision.rs) makes part
- * of its fingerprint. A build and the copy out of the target hold one lock (lockedBuild), and the installed
- * binaries are asked which revision they were compiled from.
- *
- *   node engine/native_host.mjs --revision    prints this checkout's source revision */
+ *   node engine/native_host.mjs --revision    prints this checkout's source revision
+ *   node engine/native_host.mjs --curl-env    prints the curl env's exports over the stored tree, or exits 1 */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -22,7 +17,8 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { curlImpersonate } from "./curl_impersonate.mjs";
+import { curlImpersonate, curlStoredTree, curlTreeName } from "./curl_impersonate.mjs";
+import { objStore } from "./obj_store.mjs";
 import { documentRecord } from "./top_level_facts.mjs";
 
 const run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
@@ -169,11 +165,12 @@ export function buildNativeHost(root, store, dev, out) {
   return { ok: true };
 }
 
-/* What host/net_process's build.rs reads: the stack engine/curl_impersonate.mjs keeps in `store`. */
-export function curlEnv(store) {
-  const t = curlImpersonate(store);
-  return { APICLIENT_CURL_INCLUDE: t.include, APICLIENT_CURL_LIB: t.lib, APICLIENT_CURL_LIBS: t.libs.join(" ") };
-}
+/* What host/net_process's build.rs reads of the tree `t` engine/curl_impersonate.mjs answers. */
+const curlEnvOf = (t) => ({ APICLIENT_CURL_INCLUDE: t.include, APICLIENT_CURL_LIB: t.lib,
+                            APICLIENT_CURL_LIBS: t.libs.join(" ") });
+
+/* curlEnvOf the tree in `store`, at this process's pin; built first on a miss. */
+export const curlEnv = (store) => curlEnvOf(curlImpersonate(store));
 
 /* The network process is installed beside the host binary that starts it. */
 const netProcessBeside = (bin) => join(dirname(bin), "apiclient-net-process");
@@ -236,9 +233,19 @@ export const HOST_FIXTURE = {
 };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] !== "--revision" || process.argv.length !== 3) {
-    console.error("usage: node engine/native_host.mjs --revision");
+  const engineDir = dirname(fileURLToPath(import.meta.url));
+  if (process.argv.length !== 3 || !["--revision", "--curl-env"].includes(process.argv[2])) {
+    console.error("usage: node engine/native_host.mjs --revision | --curl-env");
     process.exit(2);
   }
-  console.log(sourceRevision(resolve(dirname(fileURLToPath(import.meta.url)), "..")));
+  if (process.argv[2] === "--revision") console.log(sourceRevision(resolve(engineDir, "..")));
+  else {
+    /* The store's own copy, never a build: a lane's shell holds no build slot. */
+    const t = curlStoredTree(objStore(engineDir));
+    if (t === null) {
+      console.error("[native-host] the store holds no " + curlTreeName() + "; a snapshot native-host build creates it");
+      process.exit(1);
+    }
+    for (const [k, v] of Object.entries(curlEnvOf(t))) console.log("export " + k + "=" + JSON.stringify(v));
+  }
 }
