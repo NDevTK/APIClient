@@ -226,6 +226,11 @@ CssGridAutoFlow css_computed_grid_auto_flow(lxb_dom_element_t *el);
    refused by name, since only their cascade order would decide. */
 bool css_computed_gap(lxb_dom_element_t *el, bool rows, CssLength *out);
 
+/* css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties"' computed `border-*-radius` of `el`: a
+   "pair of computed <length-percentage> values", the horizontal radius in out[0] and the vertical in out[1].
+   `corner` is 0 to 3 in the shorthand's order: top-left, top-right, bottom-right, bottom-left. */
+void css_computed_border_radius(lxb_dom_element_t *el, int corner, CssLength out[2]);
+
 /* THE COMPUTED VALUE of a LENGTH-VALUED property on `el` — CSS 2.1 §8.3, §8.4, §10.2 and §10.5's one line,
    "the percentage as specified or the absolute length", plus css-backgrounds-3 §3.3's snapped border widths.
    Every relative unit is ABSOLUTIZED here (that is what makes this the computed value rather than the specified

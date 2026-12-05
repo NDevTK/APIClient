@@ -175,6 +175,13 @@ CssPx used_value_leading_border_px(lxb_dom_element_t *el, bool vertical);
    core/layout/flex_cross_size.c. */
 void used_value_border_widths_px(lxb_dom_element_t *el, CssPx out[4]);
 
+/* css-backgrounds-3 §4 "Rounded Corners"' used outer radii of `el`'s border box of `width` by `height`: out[c][0]
+   the horizontal and out[c][1] the vertical radius of corner c, in top-left, top-right, bottom-right,
+   bottom-left order. §4.1's percentages resolve against the border box's width or height, §4.5 "Overlapping
+   Curves" scales all eight by f = min(Li/Si) when f < 1, and §4.6 "Effect on Tables" makes them zero on a table
+   or cell in the collapsing border model. */
+void used_value_border_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height, CssPx out[4][2]);
+
 /* The same side's two edges: that border width plus that side's used padding, CSS 2.1 §8.1's distance from a
    box's border edge to its content edge on the leading side of one axis. Its callers in
    core/layout/flow_position.c turn a border-edge coordinate into §10.1's "the content edge of the nearest

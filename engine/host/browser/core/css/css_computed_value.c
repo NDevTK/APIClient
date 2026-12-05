@@ -2655,6 +2655,53 @@ bool css_computed_gap(lxb_dom_element_t *el, bool rows, CssLength *out)
     return parsed;
 }
 
+void css_computed_border_radius(lxb_dom_element_t *el, int corner, CssLength out[2])
+{
+    static const char *const NAMES[4] = {
+        "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
+        "border-bottom-left-radius",
+    };
+    char *text, *part;
+    int i, count = 0;
+
+    DCHECK(el != NULL && out != NULL && corner >= 0 && corner < 4,
+           "a computed border radius was asked with no element, nowhere to put it, or a corner outside the four");
+    out[0] = out[1] = (CssLength){ .kind = CSS_LENGTH_ABSOLUTE, .px = css_px(0.0) };
+    text = css_cv_cascaded(el, NAMES[corner]);
+    if (text == NULL) return;
+    switch (css_defaulting_of(NAMES[corner], text)) {
+    case CSS_DEFAULTING_INITIAL:
+        break;
+    case CSS_DEFAULTING_INHERITED: {
+        lxb_dom_element_t *parent = css_parent_element(el);
+
+        if (parent != NULL) css_computed_border_radius(parent, corner, out);
+        break;
+    }
+    case CSS_DEFAULTING_DECLARED: {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, NAMES[corner]);
+
+        /* Lexbor's grammar for the longhand admitted the declaration, so each of its one or two components is a
+           non-negative `<length-percentage>`; "If the second value is omitted it is copied from the first." */
+        for (i = 0; i < 2; i++) {
+            part = css_cv_component(text, i, &count);
+            DCHECKF(count == 1 || count == 2, "`%s: %s` has %d components where lexbor's grammar admits one or two",
+                    NAMES[corner], text, count);
+            if (part == NULL) { out[1] = out[0]; break; }
+            if (!css_length_parse(css_cv_realm(el), &font, part, CSS_KEYWORDS_NONE, &out[i])) {
+                out[i] = (CssLength){ .kind = CSS_LENGTH_ABSOLUTE, .px = css_px(0.0) };
+                DFAILF("`%s: %s`'s component `%s` is not a `<length-percentage>` css_length.c parses, though "
+                       "lexbor's grammar admitted it. BUILD the unit css_length.c lacks", NAMES[corner], text, part);
+            }
+            free(part);
+        }
+        break;
+    }
+    }
+    free(text);
+}
+
 /* css-lists-3 §3.3 "Image Markers: the list-style-image property"' `Computed value:` line, which is a
    KEYWORD AND TWO ARMS rather than one rule: "the keyword noneor the computed <image>" — whose absent
    space is the draft's own, §3.3's table closing an `<a>` against the next word (see the by-name dispatch's

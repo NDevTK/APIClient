@@ -3,6 +3,8 @@
    road rather than through a scanline loop of this file's own, and what the border mark is waiting on. */
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "check.h"
 #include "core/css/css_color.h"
@@ -87,6 +89,182 @@ static void dlr_fill(const RasterPath *p, const CssColor *color, RasterSurface *
     count->pixels += paint.pixels;
 }
 
+/* css-backgrounds-3 §4.2 "Corner Shaping"'s edges in device pixels: a box and its four corners' radii, in
+   top-left, top-right, bottom-right, bottom-left order, each horizontal then vertical. */
+typedef struct {
+    double x0, y0, x1, y1;
+    double r[4][2];
+} DlrRRect;
+
+static bool dlr_rrect_is_square(const DlrRRect *b)
+{
+    for (int c = 0; c < 4; c++)
+        if (b->r[c][0] != 0.0 || b->r[c][1] != 0.0) return false;
+    return true;
+}
+
+/* §4.5 "Overlapping Curves"' reduction, f = min(Li/Si), applied to an edge this file derived. The outer edge
+   arrives fitted; an inner edge whose sides shrank by unequal border widths may not be. */
+static void dlr_rrect_fit(DlrRRect *b)
+{
+    static const int SIDE[4][2] = { { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 } };
+    double f = 1.0;
+
+    for (int i = 0; i < 4; i++) {
+        int axis = (i == 0 || i == 2) ? 0 : 1;
+        double l = axis == 0 ? b->x1 - b->x0 : b->y1 - b->y0;
+        double sum = b->r[SIDE[i][0]][axis] + b->r[SIDE[i][1]][axis];
+
+        if (sum > 0.0 && l / sum < f) f = l / sum;
+    }
+    if (f < 1.0)
+        for (int c = 0; c < 4; c++) {
+            b->r[c][0] *= f;
+            b->r[c][1] *= f;
+        }
+}
+
+/* The edge `t` of the way from the border edge to the padding edge, `w` being the four border widths (top,
+   right, bottom, left): t = 1 is §4.2's padding edge, whose radius is "the outer border radius minus the
+   corresponding border thickness ... if this results in a negative value, the inner radius is zero". A corner
+   left with one zero radius is square, as §4.1 says of a declared one. */
+static DlrRRect dlr_rrect_inset(const DlrRRect *o, const double w[4], double t)
+{
+    DlrRRect b = *o;
+    double dt = w[0] * t, dr = w[1] * t, db = w[2] * t, dl = w[3] * t;
+    const double d[4][2] = { { dl, dt }, { dr, dt }, { dr, db }, { dl, db } };
+
+    b.x0 += dl;
+    b.y0 += dt;
+    b.x1 -= dr;
+    b.y1 -= db;
+    for (int c = 0; c < 4; c++) {
+        b.r[c][0] = fmax(0.0, o->r[c][0] - d[c][0]);
+        b.r[c][1] = fmax(0.0, o->r[c][1] - d[c][1]);
+        if (b.r[c][0] == 0.0 || b.r[c][1] == 0.0) b.r[c][0] = b.r[c][1] = 0.0;
+    }
+    dlr_rrect_fit(&b);
+    return b;
+}
+
+/* A quarter ellipse as one cubic Bézier, whose control points sit 4(√2−1)/3 of each radius from the ends: the
+   approximation Skia's and Blink's rounded rectangles draw, within 0.03% of the radius of the true curve. It
+   reaches no `cos` or `sin`, so the vertices stay a function of IEEE arithmetic alone. */
+#define DLR_KAPPA 0.5522847498307936
+
+/* One clockwise subpath of `b`'s edge (in device space, whose y axis points down), from the top-left corner's
+   end along the top. */
+static void dlr_rrect_contour(RasterPath *p, const DlrRRect *b)
+{
+    const double (*r)[2] = b->r;
+    const double k = 1.0 - DLR_KAPPA;
+
+    raster_path_move_to(p, b->x0 + r[0][0], b->y0);
+    raster_path_line_to(p, b->x1 - r[1][0], b->y0);
+    if (r[1][0] > 0.0)
+        raster_path_bezier_curve_to(p, b->x1 - r[1][0] * k, b->y0, b->x1, b->y0 + r[1][1] * k, b->x1,
+                                    b->y0 + r[1][1]);
+    raster_path_line_to(p, b->x1, b->y1 - r[2][1]);
+    if (r[2][0] > 0.0)
+        raster_path_bezier_curve_to(p, b->x1, b->y1 - r[2][1] * k, b->x1 - r[2][0] * k, b->y1,
+                                    b->x1 - r[2][0], b->y1);
+    raster_path_line_to(p, b->x0 + r[3][0], b->y1);
+    if (r[3][0] > 0.0)
+        raster_path_bezier_curve_to(p, b->x0 + r[3][0] * k, b->y1, b->x0, b->y1 - r[3][1] * k, b->x0,
+                                    b->y1 - r[3][1]);
+    raster_path_line_to(p, b->x0, b->y0 + r[0][1]);
+    if (r[0][0] > 0.0)
+        raster_path_bezier_curve_to(p, b->x0, b->y0 + r[0][1] * k, b->x0 + r[0][0] * k, b->y0,
+                                    b->x0 + r[0][0], b->y0);
+    raster_path_close_path(p);
+}
+
+/* A closed polygon's vertices, owned. */
+typedef struct {
+    double (*v)[2];
+    size_t n, cap;
+} DlrPoly;
+
+static void dlr_poly_push(DlrPoly *poly, double x, double y)
+{
+    if (poly->n == poly->cap) {
+        poly->cap = poly->cap ? poly->cap * 2 : 64;
+        poly->v = realloc(poly->v, poly->cap * sizeof *poly->v);
+        CHECK(poly->v != NULL, "out of memory growing a border contour's vertices");
+    }
+    poly->v[poly->n][0] = x;
+    poly->v[poly->n][1] = y;
+    poly->n++;
+}
+
+/* `b`'s edge flattened by the one flattener every fill uses, as vertices; reversed for an inner contour, whose
+   winding then cancels the outer one's under the nonzero rule. */
+static void dlr_poly_of_rrect(const DlrRRect *b, bool reverse, DlrPoly *out)
+{
+    RasterPath p;
+    RasterEdges e;
+
+    raster_path_init(&p);
+    dlr_rrect_contour(&p, b);
+    raster_edges_init(&e);
+    raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
+    out->n = 0;
+    for (size_t i = 0; i < e.n; i++) {
+        DCHECK(i == 0 || (e.v[i].x0 == e.v[i - 1].x1 && e.v[i].y0 == e.v[i - 1].y1),
+               "a flattened rounded edge is not one chain, which raster_path_flatten makes of one subpath");
+        dlr_poly_push(out, e.v[reverse ? e.n - 1 - i : i].x0, e.v[reverse ? e.n - 1 - i : i].y0);
+    }
+    raster_edges_free(&e);
+    raster_path_free(&p);
+}
+
+/* Sutherland–Hodgman: `in` clipped to the convex polygon `clip` of `k` vertices, into `out`. Clipping each
+   contour of a nonzero-filled shape to one convex region keeps every winding number inside the region, so the
+   clipped contours fill the shape's intersection with it. */
+static void dlr_poly_clip(const DlrPoly *in, const double (*clip)[2], int k, DlrPoly *out)
+{
+    DlrPoly a = { 0 }, b = { 0 };
+    double area = 0.0;
+
+    for (int j = 0; j < k; j++)
+        area += clip[j][0] * clip[(j + 1) % k][1] - clip[(j + 1) % k][0] * clip[j][1];
+    out->n = 0;
+    if (area == 0.0) return;
+    for (size_t i = 0; i < in->n; i++) dlr_poly_push(&a, in->v[i][0], in->v[i][1]);
+    for (int j = 0; j < k && a.n > 0; j++) {
+        const double *c0 = clip[j], *c1 = clip[(j + 1) % k];
+        double ex = c1[0] - c0[0], ey = c1[1] - c0[1];
+
+        b.n = 0;
+        for (size_t i = 0; i < a.n; i++) {
+            const double *p = a.v[i], *q = a.v[(i + 1) % a.n];
+            double sp = (ex * (p[1] - c0[1]) - ey * (p[0] - c0[0])) * area;
+            double sq = (ex * (q[1] - c0[1]) - ey * (q[0] - c0[0])) * area;
+
+            if (sp >= 0.0) dlr_poly_push(&b, p[0], p[1]);
+            if ((sp >= 0.0) != (sq >= 0.0)) {
+                double u = sp / (sp - sq);
+
+                dlr_poly_push(&b, p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u);
+            }
+        }
+        DlrPoly t = a;
+        a = b;
+        b = t;
+    }
+    for (size_t i = 0; i < a.n; i++) dlr_poly_push(out, a.v[i][0], a.v[i][1]);
+    free(a.v);
+    free(b.v);
+}
+
+static void dlr_poly_append(RasterPath *p, const DlrPoly *poly)
+{
+    if (poly->n < 3) return;
+    raster_path_move_to(p, poly->v[0][0], poly->v[0][1]);
+    for (size_t i = 1; i < poly->n; i++) raster_path_line_to(p, poly->v[i][0], poly->v[i][1]);
+    raster_path_close_path(p);
+}
+
 /* ONE AXIS-ALIGNED RECTANGLE, through the path road for display_list_raster.h's own reason: a rectangle whose
    edges do not land on pixel boundaries has FRACTIONAL COVERAGE at every edge pixel, and a coverage written
    here would be a second answer to the question core/graphics/rasterizer.c already answers analytically. */
@@ -98,6 +276,38 @@ static void dlr_fill_rect(double x, double y, double w, double h, const CssColor
     raster_path_init(&p);
     raster_path_rect(&p, x, y, w, h);
     dlr_fill(&p, color, surface, count);
+    raster_path_free(&p);
+}
+
+/* A FILL_RECT mark's area at `s` device pixels per CSS pixel, clipped to its corners' curves when it has any
+   (css-backgrounds-3 §4.3 "Corner Clipping"). */
+static DlrRRect dlr_mark_rrect(const DisplayMark *m, double s)
+{
+    DlrRRect b;
+
+    b.x0 = m->rect[0].px * s;
+    b.y0 = m->rect[1].px * s;
+    b.x1 = b.x0 + m->rect[2].px * s;
+    b.y1 = b.y0 + m->rect[3].px * s;
+    for (int c = 0; c < 4; c++) {
+        b.r[c][0] = m->radii[c][0].px * s;
+        b.r[c][1] = m->radii[c][1].px * s;
+    }
+    return b;
+}
+
+static void dlr_fill_mark(const DisplayMark *m, double s, RasterSurface *surface, DisplayListRasterCount *count)
+{
+    DlrRRect b = dlr_mark_rrect(m, s);
+    RasterPath p;
+
+    if (dlr_rrect_is_square(&b)) {
+        dlr_fill_rect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, &m->color, surface, count);
+        return;
+    }
+    raster_path_init(&p);
+    dlr_rrect_contour(&p, &b);
+    dlr_fill(&p, &m->color, surface, count);
     raster_path_free(&p);
 }
 
@@ -421,6 +631,136 @@ static void dlr_border_side(const DisplayBorderSide *side, const double q[4][2],
 
 /* ONE BORDER MARK — CSS 2.1 §E.2 "Painting order"'s "border of element", all four sides, in the order
  * core/paint/display_list.h indexes them. */
+/* The bands of one side a style lays, as pairs of fractions of the way from the border edge to the padding edge:
+   `solid` one band, `double` CSS 2.1 §8.5.3's "two solid lines" with this file's split. Zero for a style this
+   rasterizer refuses, which dlr_border_side names. */
+static int dlr_side_bands(DisplayBorderStyle style, double bands[2][2])
+{
+    double f = (double)DLR_DOUBLE_LINE_NUM / (double)DLR_DOUBLE_LINE_DEN;
+
+    switch (style) {
+    case DISPLAY_BORDER_STYLE_SOLID:
+        bands[0][0] = 0.0; bands[0][1] = 1.0;
+        return 1;
+    case DISPLAY_BORDER_STYLE_DOUBLE:
+        bands[0][0] = 0.0;     bands[0][1] = f;
+        bands[1][0] = 1.0 - f; bands[1][1] = 1.0;
+        return 2;
+    case DISPLAY_BORDER_STYLE_NONE:
+    case DISPLAY_BORDER_STYLE_HIDDEN:
+    case DISPLAY_BORDER_STYLE_DOTTED:
+    case DISPLAY_BORDER_STYLE_DASHED:
+    case DISPLAY_BORDER_STYLE_GROOVE:
+    case DISPLAY_BORDER_STYLE_RIDGE:
+    case DISPLAY_BORDER_STYLE_INSET:
+    case DISPLAY_BORDER_STYLE_OUTSET:
+        return 0;
+    }
+    return 0;
+}
+
+/* The band between the edges `ta` and `tb` of the way in, clipped to the convex `clip` of `k` vertices, onto `p`. */
+static void dlr_band_clipped(RasterPath *p, const DlrRRect *outer, const double w[4], double ta, double tb,
+                             const double (*clip)[2], int k)
+{
+    DlrRRect ea = dlr_rrect_inset(outer, w, ta), eb = dlr_rrect_inset(outer, w, tb);
+    DlrPoly a = { 0 }, b = { 0 }, c = { 0 };
+
+    dlr_poly_of_rrect(&ea, false, &a);
+    dlr_poly_of_rrect(&eb, true, &b);
+    dlr_poly_clip(&a, clip, k, &c);
+    dlr_poly_append(p, &c);
+    dlr_poly_clip(&b, clip, k, &c);
+    dlr_poly_append(p, &c);
+    free(a.v);
+    free(b.v);
+    free(c.v);
+}
+
+/* A border whose corners are curved (css-backgrounds-3 §4.2 "Corner Shaping"): "All border styles ... follow
+   the curve of the border". Each band is the area between two rounded edges. A border whose painted sides are
+   all `solid` in one colour is that one band, filled once. Otherwise each side paints the band inside its
+   region: its mitred wedge `q[i]` plus the triangle from its inner edge to the padding box's centre, which
+   together partition the box. §4.4 "Color and Style Transitions" leaves the transition's function open and
+   asks that it be monotonic in the ratio of the widths; the mitre through the inner corner is that. "If one of
+   these borders is zero-width, then the other border takes up the entire transitional area": a zero-width
+   side's triangle goes half to each neighbour. */
+static void dlr_border_rounded(const DisplayMark *m, double s, const DlrBorderEdges *e, const double q[4][4][2],
+                               RasterSurface *surface, DisplayListRasterCount *count)
+{
+    DlrRRect outer = dlr_mark_rrect(m, s);
+    double w[4], centre[2], bands[2][2];
+    const DisplayBorderSide *first = NULL;
+    bool uniform = true;
+    RasterPath p;
+    int i, j, nb;
+
+    for (i = 0; i < 4; i++) w[i] = m->side[i].width.px * s;
+    for (i = 0; i < 4; i++) {
+        const DisplayBorderSide *side = &m->side[i];
+
+        if (side->width.px == 0.0) continue;
+        if (side->style != DISPLAY_BORDER_STYLE_SOLID) uniform = false;
+        if (first == NULL) first = side;
+        else if (memcmp(&side->color, &first->color, sizeof side->color) != 0) uniform = false;
+    }
+    if (first == NULL) return;
+    if (uniform) {
+        DlrRRect inner = dlr_rrect_inset(&outer, w, 1.0);
+        DlrPoly a = { 0 }, b = { 0 };
+
+        dlr_poly_of_rrect(&outer, false, &a);
+        dlr_poly_of_rrect(&inner, true, &b);
+        raster_path_init(&p);
+        dlr_poly_append(&p, &a);
+        dlr_poly_append(&p, &b);
+        dlr_fill(&p, &first->color, surface, count);
+        raster_path_free(&p);
+        free(a.v);
+        free(b.v);
+        return;
+    }
+    centre[0] = (e->xi0 + e->xi1) * 0.5;
+    centre[1] = (e->yi0 + e->yi1) * 0.5;
+    for (i = 0; i < 4; i++) {
+        const DisplayBorderSide *side = &m->side[i];
+        double tri[4][3][2];
+        int ntri = 0;
+
+        if (side->width.px == 0.0) continue;
+        nb = dlr_side_bands(side->style, bands);
+        if (nb == 0) {
+            dlr_border_side(side, q[i], surface, count);
+            continue;
+        }
+        /* Side i runs from corner i (its wedge's vertices 0 and 3) to corner i + 1 (vertices 1 and 2). */
+        tri[ntri][0][0] = q[i][3][0]; tri[ntri][0][1] = q[i][3][1];
+        tri[ntri][1][0] = q[i][2][0]; tri[ntri][1][1] = q[i][2][1];
+        tri[ntri][2][0] = centre[0];  tri[ntri][2][1] = centre[1];
+        ntri++;
+        for (j = -1; j <= 1; j += 2) {
+            int n = (i + j + 4) % 4;
+            const double *a = q[n][3], *b = q[n][2];
+            double mid[2] = { (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 };
+            const double *near = j < 0 ? b : a;
+
+            if (m->side[n].width.px != 0.0) continue;
+            tri[ntri][0][0] = j < 0 ? mid[0] : near[0];  tri[ntri][0][1] = j < 0 ? mid[1] : near[1];
+            tri[ntri][1][0] = j < 0 ? near[0] : mid[0];  tri[ntri][1][1] = j < 0 ? near[1] : mid[1];
+            tri[ntri][2][0] = centre[0];                 tri[ntri][2][1] = centre[1];
+            ntri++;
+        }
+        raster_path_init(&p);
+        for (int k = 0; k < nb; k++) {
+            dlr_band_clipped(&p, &outer, w, bands[k][0], bands[k][1], q[i], 4);
+            for (int t = 0; t < ntri; t++)
+                dlr_band_clipped(&p, &outer, w, bands[k][0], bands[k][1], (const double (*)[2])tri[t], 3);
+        }
+        dlr_fill(&p, &side->color, surface, count);
+        raster_path_free(&p);
+    }
+}
+
 static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
                        DisplayListRasterCount *count)
 {
@@ -490,6 +830,13 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
             w * h - (w - l - r) * (h - t - bw),
             dlr_wedge_surplus((const double (*)[4][2])q, w, h, t, r, bw, l), (l + r) * (t + bw));
 
+    if (!dlr_rrect_is_square(&(DlrRRect){ .r = { { m->radii[0][0].px, m->radii[0][1].px },
+                                                  { m->radii[1][0].px, m->radii[1][1].px },
+                                                  { m->radii[2][0].px, m->radii[2][1].px },
+                                                  { m->radii[3][0].px, m->radii[3][1].px } } })) {
+        dlr_border_rounded(m, s, &b, (const double (*)[4][2])q, surface, count);
+        return;
+    }
     for (i = 0; i < 4; i++) dlr_border_side(&m->side[i], q[i], surface, count);
 }
 
@@ -743,8 +1090,7 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
         switch (m->kind) {
         /* THE RECTANGLE KIND, WHOSE RECTANGLE IS ITS AREA. */
         case DISPLAY_MARK_FILL_RECT:
-            dlr_fill_rect(m->rect[0].px * s, m->rect[1].px * s, m->rect[2].px * s, m->rect[3].px * s,
-                          &m->color, surface, count);
+            dlr_fill_mark(m, s, surface, count);
             count->marks++;
             break;
         /* THE CANVAS KIND, WHOSE RECTANGLE IS NOT READ AT ALL — display_list_raster.h's own paragraph and

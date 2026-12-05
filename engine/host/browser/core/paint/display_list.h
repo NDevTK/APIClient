@@ -406,6 +406,10 @@ typedef struct {
     DisplayBorderSide side[4];
     DisplayGlyph      glyph;
     DisplayImage      image;
+    /* The FILL_RECT and BORDER kinds' outer corner radii (css-backgrounds-3 §4 "Rounded Corners"), used values
+       in top-left, top-right, bottom-right, bottom-left order, each horizontal then vertical. All zero is a
+       square box. §4.5 "Overlapping Curves" has been applied, so two radii along one side never exceed it. */
+    DisplayPx         radii[4][2];
 } DisplayMark;
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid

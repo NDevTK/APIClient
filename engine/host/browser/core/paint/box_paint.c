@@ -281,6 +281,18 @@ static bool bp_canvas_background(BpState *st, lxb_dom_element_t *root)
     return true;
 }
 
+/* css-backgrounds-3 §4's used outer radii of the box whose border box is `rect`, onto a FILL_RECT or BORDER mark. */
+static void bp_radii(lxb_dom_element_t *el, const CssPx rect[4], DisplayMark *mark)
+{
+    CssPx radii[4][2];
+
+    used_value_border_radii_px(el, rect[2], rect[3], radii);
+    for (int c = 0; c < 4; c++) {
+        mark->radii[c][0] = display_px(radii[c][0]);
+        mark->radii[c][1] = display_px(radii[c][1]);
+    }
+}
+
 /* CSS 2.1 §E.2's FIRST MARK for a block-level box — its step 2 block arm opens "background color of element
    unless it is the root element" and its step 4 block arm opens "background color of element", which are the
    same mark under two steps and are therefore one function.
@@ -308,6 +320,12 @@ static bool bp_background_color_at(BpState *st, lxb_dom_element_t *el, const Css
     mark.kind = DISPLAY_MARK_FILL_RECT;
     for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
     mark.color = color;
+    /* css-backgrounds-3 §4.3 "Corner Clipping": "backgrounds clip to the curve specified by background-clip".
+       NAMED RESIDUAL: §2.7's `background-clip` is not read, so the colour fills the border box and clips to the
+       outer curve whatever it says. The next diff gives `background-clip` a computed value and fills the padding
+       or content box, clipped to the inner curves §4.2 derives. Its absence shows as background colour painted
+       under a translucent or broken border. */
+    bp_radii(el, rect, &mark);
     display_list_append(st->out, &mark);
     return true;
 }
@@ -403,6 +421,7 @@ static bool bp_border_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4]
     }
     mark.kind = DISPLAY_MARK_BORDER;
     for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
+    bp_radii(el, rect, &mark);
     display_list_append(st->out, &mark);
     return true;
 }

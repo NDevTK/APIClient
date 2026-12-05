@@ -109,6 +109,38 @@ static bool dl_border_widths_are_non_negative(const DisplayMark *m)
 
 /* EACH OF THE FOUR STYLES IS ONE OF CSS 2.1 §8.5.3's TEN — a SWITCH for `dl_kind_is_defined`'s own reason, so
    that a `<border-style>` value added to the vocabulary is named here rather than admitted by a range test. */
+/* css-backgrounds-3 §4's radii as core/layout/used_value.c derived them: finite, non-negative, and with §4.5
+   "Overlapping Curves" applied, so the two radii along each side sum to no more than that side. The rounding
+   slack is relative, since §4.5's factor is a quotient. */
+static bool dl_radii_fit(const DisplayMark *m)
+{
+    static const int SIDE[4][2] = { { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 } };
+    unsigned i;
+
+    for (i = 0; i < 8; i++) {
+        double r = m->radii[i / 2][i % 2].px;
+
+        if (!isfinite(r) || r < 0.0) return false;
+    }
+    for (i = 0; i < 4; i++) {
+        int axis = (i == 0 || i == 2) ? 0 : 1;
+        double l = m->rect[2 + axis].px;
+        double sum = m->radii[SIDE[i][0]][axis].px + m->radii[SIDE[i][1]][axis].px;
+
+        if (sum > l * (1.0 + 1e-12)) return false;
+    }
+    return true;
+}
+
+static bool dl_radii_are_zero(const DisplayMark *m)
+{
+    unsigned i;
+
+    for (i = 0; i < 8; i++)
+        if (m->radii[i / 2][i % 2].px != 0.0) return false;
+    return true;
+}
+
 static bool dl_border_style_is_defined(DisplayBorderStyle style)
 {
     switch (style) {
@@ -405,6 +437,11 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
            "non-negative numbers — so a negative here is a used value core/layout/used_value.c derived rather "
            "than one an author wrote, and the border area it describes would extend OUTSIDE the box's border "
            "box");
+    DCHECKF((mark->kind == DISPLAY_MARK_FILL_RECT || mark->kind == DISPLAY_MARK_BORDER) ? dl_radii_fit(mark)
+                                                                                          : dl_radii_are_zero(mark),
+            "a display mark of kind %d carries corner radii that are negative, non-finite or past §4.5's scaling "
+            "for a %g x %g box, or radii on a kind that has no corners. used_value_border_radii_px derives them",
+            (int)mark->kind, mark->rect[2].px, mark->rect[3].px);
     DCHECK(mark->kind != DISPLAY_MARK_BORDER || dl_border_styles_are_defined(mark),
            "a border mark carries a line style outside CSS 2.1 §8.5.3 \"Border style: 'border-top-style', "
            "'border-right-style', 'border-bottom-style', 'border-left-style', and 'border-style'\"' ten. That "
@@ -522,10 +559,12 @@ CssEnvSet display_list_env(const DisplayList *dl)
            it is composited into, and that is `rect`. */
         case DISPLAY_MARK_IMAGE:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
+            for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env;
             break;
         case DISPLAY_MARK_BORDER:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
             for (k = 0; k < 4; k++) env |= dl->v[i].side[k].width.env;
+            for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env;
             break;
         /* THE GLYPH KIND READS `glyph` AND NEVER `rect`, which is what makes the rectangle loop a member of
            this switch rather than a line above it. That kind carries no rectangle at all, so a union taken
