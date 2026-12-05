@@ -26,6 +26,20 @@ rules.
 | `engine/*.mjs` | Build, gate and publish tooling (Node). It is not product code. |
 | `testing/` | The standing real-site census and its Chrome oracle (`testing/census`), the native oracle drivers (`testing/native`), the wire capture against real Chrome, and the CI matrix script. |
 
+## Platforms
+
+Only Linux runs the browser today, built from source as below. There is no prebuilt download for any OS: the
+CI workflow tests the host but publishes no binaries.
+
+| OS | What runs | What does not, and why |
+|---|---|---|
+| Linux | Everything in this file: the WASM engine, the host and its network process, a real site with or without `--window`. | A prebuilt download. |
+| Windows | The host compiles, and its tests and the sandbox probe run in CI. | It cannot load a page, so the GUI does not run. The network process links libcurl-impersonate, which `engine/curl_impersonate.mjs` builds on Linux only, and the host does not start without `--net-process`. |
+| macOS | As on Windows. | As on Windows. |
+
+The WASM engine (`engine/host/out/abi/qjs.wasm`) is the same file on every OS, but `engine/build.mjs` builds it
+on Linux.
+
 ## Building and running
 
 Requirements: Node 22, clang 18, and Rust 1.97 for the host. The WASM engine also needs an emsdk installed
@@ -96,12 +110,18 @@ engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <ob
   instance's result is printed as `[host] @OBSERVEDRESULT`, beside the solver's `@RESULT`, and never merged
   into it.
 
-The rest of the UI is being built: the chrome (tabs, toolbar, address bar) as a script-free document drawn by a
-sandboxed chrome process, the person's input, a docked solver panel, and a timeline of the worlds that solving
-forked.
+- The chrome is a script-free document that a sandboxed chrome process draws (`host/src/chrome.rs`) from view
+  state the zone hands it: one tab, whose title, loading spinner and crashed state it shows, and a toolbar with
+  reload, an address bar that edits and navigates, and back and forward buttons that stay disabled because the
+  zone keeps no session history yet.
+- In the page's area the person's primary-button clicks, typed text and keys reach their world.
+
+Not built yet: session history (back and forward), more than one tab, scrolling, resizing the window after it
+opens, a docked solver panel, and a timeline of the worlds that solving forked.
 
 ## CI
 
 `.github/workflows/host-matrix.yml` runs only when started by hand. Given a revision, it builds and tests the
 Rust host on Linux, Windows and macOS. It commits each runner's result to the `ci-results` branch as
-`ci/<revision>/<runner>.md`.
+`ci/<revision>/<runner>.md`, and produces no downloadable builds. The newest result is the branch's tip commit
+(`git log origin/ci-results`): the directories are named by revision, so they sort by hash, not by time.
