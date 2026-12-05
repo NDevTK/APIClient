@@ -113,29 +113,19 @@ static JSClassID g_type_class[LXB_DOM_NODE_TYPE_LAST_ENTRY];
 static JSClassID g_chardata_class, g_text_class, g_comment_class, g_cdata_class, g_pi_class;
 static int     g_protos_ready;
 
-/* THE IDENTITY MAP, keyed by the Lexbor node's ADDRESS.
-   It was a linear scan, and that is O(document) on the single hottest path in the DOM. Every `parentNode`,
-   every `firstChild`, every element a selector matches, every node an insertion step visits goes through
-   node_wrap, so a scan made the whole engine O(n^2) in the size of the page it is reading — the same defect the
-   live collections had, in the one place that cannot be worked around by caching an index. Adding seventeen
-   elements to the fixture's document cost about seventy-five seconds of smoke time, and cutting the markup that
-   built them by four made almost no difference, which is what a cost that is not proportional to the work looks
-   like.
-   OPEN ADDRESSING WITH LINEAR PROBING, and no deletion — a wrapper is never removed, because the map is what
-   makes `n === n` true and dropping one silently breaks every identity comparison a page makes afterwards. No
-   deletion means no tombstones, so a probe stops at the first empty slot and nothing else.
-   FIBONACCI HASHING on the pointer: node addresses come from Lexbor's mraw pool and are therefore highly
-   regular — consecutive nodes differ by a fixed stride — so the low bits alone would collide in runs. */
-/* `realm` is the wrapper's [[Realm]], the realm whose prototype it was created with, and `at` the entry's index
-   in that realm's RealmWraps list. `slots` is the node's internal-slot record (node_internal_slots), or
-   JS_UNDEFINED; the entry owns it and the wrapper's realm reports it as an edge, as it does `obj`. */
-typedef struct { lxb_dom_node_t *n; JSValue obj; JSContext *realm; int at; JSValue slots; } NodeEntry;
-/* A registry whose members are the same in every world: a node's wrapper is born in the realm of the document the
-   node was created in (node_adopt_step wraps before a move changes it) and at that realm's generation, so what a
-   flow writes onto it is captured in that flow's delta. The `cowwrap` document fails on a wrapper one arm's move
-   chose. */
-STATIC_REGISTRY static NodeEntry *g_wraps;        /* g_wrap_cap slots, a power of two; a NULL `n` is empty */
-STATIC_REGISTRY static int        g_wrap_n, g_wrap_cap;
+/* A node's wrapper, held by the node itself: `lxb_dom_node_t.user` points at this record from the wrap until the
+   node dies (node_wrap_forget), so `n === n` holds for as long as the node exists and a lookup is one load.
+   `realm` is the wrapper's [[Realm]], the realm whose prototype it was created with, and `at` the node's index in
+   that realm's RealmWraps list. `slots` is the node's internal-slot record (node_internal_slots), or
+   JS_UNDEFINED; the record owns both references and the wrapper's realm reports them as edges.
+   The field is not captured by the DOM delta, which is what makes the record the same in every world: a node's
+   wrapper is born in the realm of the document the node was created in (node_adopt_step wraps before a move
+   changes it) and at that realm's generation, so what a flow writes onto it is captured in that flow's delta.
+   The `cowwrap` document fails on a wrapper one arm's move chose. */
+typedef struct { JSValue obj; JSContext *realm; int at; JSValue slots; } NodeWrap;
+STATIC_REGISTRY static int g_wrap_n;   /* how many nodes hold a NodeWrap */
+
+static NodeWrap *node_wrap_rec(const lxb_dom_node_t *n) { return (NodeWrap *)n->user; }
 
 /* THE MAP'S REFERENCE IS THE WRAPPER'S REALM'S. A C table is invisible to the collector, so a reference it holds
    reads as rooted from outside the graph, and a child realm whose Document was ever wrapped could never be
@@ -155,38 +145,13 @@ typedef struct { JSContext *realm; lxb_dom_node_t **nodes; int n, cap; } RealmWr
 STATIC_REGISTRY static RealmWraps *g_rwraps;      /* g_rwrap_cap slots, a power of two; a NULL `realm` is empty */
 STATIC_REGISTRY static int         g_rwrap_n, g_rwrap_cap;
 
-/* THE AGENT'S RUNTIME, and it is here because the map is. Every entry holds a strong reference (see
-   node_wrap_forget), and the site that has to release one is a node's DESTROY — which reaches this file with a
-   lexbor node and nothing else. A realm cannot be recovered from a node being torn down (its document's record
-   is released first), and it would be the wrong thing to recover: releasing a reference is a JSRuntime
-   operation. The map itself is per AGENT, keyed on an address out of the agent's one node heap
-   (core/dom/node_heap.h), so ONE runtime is the honest scope for it and node_init is where the agent says so. */
+/* The agent's runtime. Every wrapper record holds strong references (see node_wrap_forget), and the site that
+   releases them is a node's destroy, which reaches this file with a lexbor node and nothing else; releasing a
+   reference is a JSRuntime operation, and the agent's nodes come out of its one node heap, so node_init names
+   the one runtime. */
 static JSRuntime *g_agent_rt;
 
-static unsigned node_wrap_slot(const NodeEntry *tab, int cap, const lxb_dom_node_t *n)
-{
-    /* 2^32 / phi. The multiply spreads the pointer's HIGH bits down, which is where a pool allocator's
-       addresses actually differ. */
-    unsigned i = (unsigned)(((uintptr_t)n * 2654435769u) >> 16) & (unsigned)(cap - 1);
-    while (tab[i].n && tab[i].n != n)
-        i = (i + 1) & (unsigned)(cap - 1);
-    return i;
-}
-
-/* Grow and rehash. At half full, so a probe stays short.
-   THE MAP HOLDS ITS WRAPPERS STRONGLY AND THE NODE'S DEATH IS WHAT REMOVES ONE — this paragraph used to say the
-   opposite ("the entry is weak and the finalizer removes it"), which was a statement about a design that had
-   already been measured and rejected forty lines further down at node_finalizer, where the measurement lives: a
-   weak entry is collected whenever no JS reference happens to be live, so the next `el.firstChild` allocates a
-   fresh object and re-resolves its prototype, and the smoke fixture went from ~200 s to over 1500 s. The two
-   defects that paragraph was written about are real and are fixed by the OTHER half of the pairing: the map
-   used to have no removal at all, so every node any of thousands of exploration flows ever wrapped stayed
-   pinned (one doubling of a table that size measured FIVE SECONDS inside a single createElement, with no
-   suspend point in it), and a destroyed node left its entry behind for a pool allocator to hand out again —
-   the next node at that address inheriting the dead node's wrapper and prototype. node_wrap_forget is the
-   removal, driven from the one point every node death converges on, and identity then holds for exactly as
-   long as the NODE exists, which is what the DOM says it holds for. */
-void node_wrap_stats(long *n, long *cap) { if (n) *n = g_wrap_n; if (cap) *cap = g_wrap_cap; }
+void node_wrap_stats(long *n, long *realms) { if (n) *n = g_wrap_n; if (realms) *realms = g_rwrap_n; }
 
 static unsigned rwrap_slot(const RealmWraps *tab, int cap, const JSContext *r)
 {
@@ -232,7 +197,8 @@ static RealmWraps *rwrap_of(JSContext *r, bool create)
     return &g_rwraps[slot];
 }
 
-/* Removes realm `r`'s empty list, keeping the probe chains intact by backward shift (see node_wrap_remove). */
+/* Removes realm `r`'s empty list, keeping the probe chains intact by backward shift: every later entry that
+   would hash at or before the hole moves into it, so no lookup misses a realm that is still listed. */
 static void rwrap_remove(JSContext *r)
 {
     unsigned i, j, k, mask = (unsigned)(g_rwrap_cap - 1);
@@ -251,36 +217,6 @@ static void rwrap_remove(JSContext *r)
         memset(&g_rwraps[j], 0, sizeof g_rwraps[j]);
         i = j;
     }
-}
-
-static void node_wrap_grow(void)
-{
-    int cap = g_wrap_cap ? g_wrap_cap * 2 : 256, i;
-    NodeEntry *tab;
-    /* THE COUNT AND THE OCCUPANCY ARE THE SAME NUMBER, and the growth policy is the only thing keeping a probe
-       short, so it is worth saying so where it matters. A removal that decremented the count without actually
-       freeing its slot would leave the table filling up while it believed itself half empty — and the probe in
-       node_wrap_slot walks until it finds an empty slot, so the failure mode is not a slow lookup, it is a walk
-       over the whole table on every insert, and finally one that never terminates. */
-#if APICLIENT_DEV
-    {
-        long occ = 0;
-        for (i = 0; i < g_wrap_cap; i++) if (g_wraps[i].n) occ++;
-        DCHECK(occ == g_wrap_n, "the wrapper table's occupancy and its count disagree — a removal freed the "
-                                "count but not the slot, so the probe walks a table that is fuller than the "
-                                "load factor claims");
-    }
-#endif
-    tab = lexbor_calloc((size_t)cap, sizeof *tab);
-
-    CHECK(tab != NULL, "the node wrapper table could not grow: a dropped wrapper breaks node identity, and "
-                       "every `n === other` the page makes after it is silently false");
-    for (i = 0; i < g_wrap_cap; i++)
-        if (g_wraps[i].n)
-            tab[node_wrap_slot(tab, cap, g_wraps[i].n)] = g_wraps[i];
-    free(g_wraps);
-    g_wraps = tab;
-    g_wrap_cap = cap;
 }
 
 JSClassID node_class_id(void) { return g_node_class; }
@@ -5613,11 +5549,8 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
 
     if (!n)
         return JS_NULL;
-    if (g_wrap_cap) {
-        unsigned slot = node_wrap_slot(g_wraps, g_wrap_cap, n);
-        if (g_wraps[slot].n)
-            return JS_DupValue(ctx, g_wraps[slot].obj);
-    }
+    if (n->user)
+        return JS_DupValue(ctx, node_wrap_rec(n)->obj);
 
     DCHECK(g_protos_ready, "a node was wrapped before the DOM interfaces existed");
     DCHECK((int)n->type > 0 && (int)n->type < LXB_DOM_NODE_TYPE_LAST_ENTRY,
@@ -5691,13 +5624,12 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
         return obj;
     JS_SetOpaque(obj, n);
 
-    if ((g_wrap_n + 1) * 2 > g_wrap_cap)
-        node_wrap_grow();
     {
-        unsigned slot = node_wrap_slot(g_wraps, g_wrap_cap, n);
-        DCHECK(g_wraps[slot].n == NULL, "a node was wrapped twice — the lookup above missed an entry the insert "
-                                        "then found, which is two JS objects for one node and every identity "
-                                        "comparison between them false");
+        NodeWrap *w;
+
+        DCHECK(n->user == NULL, "a node was wrapped twice — the lookup above missed a record the insert then "
+                                "found, which is two JS objects for one node and every identity comparison "
+                                "between them false");
         /* Every entry is born at its realm's generation (the bracket above), the one stamp under which the
            delta's age test is sound for a wrapper this table hands to whoever asks for its node. */
         DCHECKF(JS_ObjFlowGen(obj) == born,
@@ -5714,11 +5646,13 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
             rw->nodes = nodes;
             rw->cap = cap;
         }
-        g_wraps[slot].n = n;
-        g_wraps[slot].obj = JS_DupValue(ctx, obj);   /* the realm's edge; node_wrap_forget releases it */
-        g_wraps[slot].realm = rctx;
-        g_wraps[slot].at = rw->n;
-        g_wraps[slot].slots = JS_UNDEFINED;
+        w = malloc(sizeof *w);
+        CHECK(w != NULL, "a node's wrapper record could not be allocated: a dropped wrapper breaks node identity");
+        w->obj = JS_DupValue(ctx, obj);   /* the realm's edge; node_wrap_forget releases it */
+        w->realm = rctx;
+        w->at = rw->n;
+        w->slots = JS_UNDEFINED;
+        n->user = w;
         rw->nodes[rw->n++] = n;
         g_wrap_n++;
     }
@@ -5740,89 +5674,63 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
    BORROWED — the map's own reference outlives any caller, because it is released only when the node dies. */
 JSValueConst node_wrap_peek(const lxb_dom_node_t *n)
 {
-    unsigned slot;
-
-    if (!n || !g_wrap_cap)
-        return JS_UNDEFINED;
-    slot = node_wrap_slot(g_wraps, g_wrap_cap, n);
-    return g_wraps[slot].n ? g_wraps[slot].obj : JS_UNDEFINED;
+    return n && n->user ? node_wrap_rec(n)->obj : JS_UNDEFINED;
 }
 
 JSValueConst node_internal_slots_peek(const lxb_dom_node_t *n)
 {
-    unsigned slot;
-
-    if (!n || !g_wrap_cap)
-        return JS_UNDEFINED;
-    slot = node_wrap_slot(g_wraps, g_wrap_cap, n);
-    return g_wraps[slot].n ? g_wraps[slot].slots : JS_UNDEFINED;
+    return n && n->user ? node_wrap_rec(n)->slots : JS_UNDEFINED;
 }
 
 JSValueConst node_internal_slots(JSContext *ctx, lxb_dom_node_t *n)
 {
     JSValue wrap = node_wrap(ctx, n);
-    unsigned slot;
+    NodeWrap *w;
     uint32_t gen;
 
     CHECK(JS_IsObject(wrap), "a node's internal slots were asked for a node that could not be wrapped");
-    JS_FreeValue(ctx, wrap);   /* the table's reference keeps it */
-    slot = node_wrap_slot(g_wraps, g_wrap_cap, n);
-    DCHECK(g_wraps[slot].n == n, "a node just wrapped has no identity table entry");
-    if (JS_IsUndefined(g_wraps[slot].slots)) {
+    JS_FreeValue(ctx, wrap);   /* the record's reference keeps it */
+    w = node_wrap_rec(n);
+    DCHECK(w != NULL, "a node just wrapped has no wrapper record");
+    if (JS_IsUndefined(w->slots)) {
         /* Born baseline for the wrapper's reason: the table hands it to every flow, so a young stamp would make
            the delta skip every flow's write to it. The record is allocated in the wrapper's realm, whose mark
            hook reports it. */
         gen = JS_FlowGen();
         JS_SetFlowGen(0);
-        g_wraps[slot].slots = JS_NewObjectProto(g_wraps[slot].realm, JS_NULL);
+        w->slots = JS_NewObjectProto(w->realm, JS_NULL);
         DCHECK(JS_FlowGen() == 0, "the flow generation moved inside node_internal_slots' baseline bracket");
         JS_SetFlowGen(gen);
-        CHECK(!JS_IsException(g_wraps[slot].slots), "a node's internal-slot record could not be allocated");
+        CHECK(!JS_IsException(w->slots), "a node's internal-slot record could not be allocated");
     }
-    return g_wraps[slot].slots;
+    return w->slots;
 }
 
-/* REMOVE an entry, keeping the probe chains intact. Open addressing with linear probing cannot simply blank a
-   slot: every entry after it that probed PAST it would become unreachable, and a lookup would miss a node that
-   is still in the table and hand out a second wrapper for it. Backward-shift deletion moves each following
-   entry that belongs at or before the hole into it, which restores the invariant without tombstones — and no
-   tombstones is what keeps the table from degrading back into the thing this replaced. */
-static void node_wrap_remove(const lxb_dom_node_t *n)
+/* Releases node `n`'s wrapper record: neuters the wrapper, drops the record's references through `rt`, and
+   takes the node out of its realm's list by moving the list's last node into its place. */
+static void node_wrap_release(JSRuntime *rt, lxb_dom_node_t *n)
 {
-    unsigned i, j, k, mask;
+    NodeWrap *w = node_wrap_rec(n);
+    RealmWraps *rw = rwrap_of(w->realm, false);
+    lxb_dom_node_t *last;
 
-    if (!g_wrap_cap)
-        return;
-    mask = (unsigned)(g_wrap_cap - 1);
-    i = node_wrap_slot(g_wraps, g_wrap_cap, n);
-    if (g_wraps[i].n != n)
-        return;                      /* already gone: a wrapper outliving its node is the flow's teardown order */
-    {
-        RealmWraps *rw = rwrap_of(g_wraps[i].realm, false);
-        int at = g_wraps[i].at;
-        lxb_dom_node_t *last;
-
-        DCHECK(rw != NULL && at >= 0 && at < rw->n && rw->nodes[at] == n,
-               "a wrapped node's entry names a slot of its realm's list that holds another node — the list and "
-               "the map have come apart, so the realm's mark hook reports some other entry's reference");
-        last = rw->nodes[--rw->n];
-        if (last != n) {
-            rw->nodes[at] = last;
-            g_wraps[node_wrap_slot(g_wraps, g_wrap_cap, last)].at = at;
-        }
+    DCHECK(rw != NULL && w->at >= 0 && w->at < rw->n && rw->nodes[w->at] == n,
+           "a wrapped node's record names a slot of its realm's list that holds another node — the list and the "
+           "records have come apart, so the realm's mark hook reports some other node's reference");
+    last = rw->nodes[--rw->n];
+    if (last != n) {
+        rw->nodes[w->at] = last;
+        node_wrap_rec(last)->at = w->at;
     }
-    g_wraps[i].n = NULL;
+    /* Neutered first: page code in the flow being discarded may still hold the wrapper, and a freed node left in
+       its opaque makes the next property access a use-after-free that reads as an out-of-bounds elsewhere;
+       NULL makes that access hit the DCHECK the accessors carry. */
+    JS_SetOpaque(w->obj, NULL);
+    JS_FreeValueRT(rt, w->obj);
+    JS_FreeValueRT(rt, w->slots);
+    free(w);
+    n->user = NULL;
     g_wrap_n--;
-    for (j = (i + 1) & mask; g_wraps[j].n; j = (j + 1) & mask) {
-        /* its HOME slot — where it WOULD hash to — not the slot it currently occupies, which is the whole
-           question being asked. node_wrap_slot answers the second and would make this always continue. */
-        k = (unsigned)(((uintptr_t)g_wraps[j].n * 2654435769u) >> 16) & mask;
-        if ((i <= j) ? (i < k && k <= j) : (i < k || k <= j))
-            continue;                /* j is reachable from its home without passing the hole — leave it */
-        g_wraps[i] = g_wraps[j];
-        g_wraps[j].n = NULL;
-        i = j;
-    }
 }
 
 /* THE NODE OWNS ITS WRAPPER, so nothing is released here — the entry holds a reference and the DOM releases it
@@ -5846,12 +5754,7 @@ static void node_finalizer(JSRuntime *rt, JSValue val) { (void)rt; (void)val; }
    those, and the list of callers that remembered was missing the biggest one — a whole document's tree. */
 void node_wrap_forget(lxb_dom_node_t *n)
 {
-    unsigned slot;
-
-    if (!n || !g_wrap_cap)
-        return;
-    slot = node_wrap_slot(g_wraps, g_wrap_cap, n);
-    if (g_wraps[slot].n != n)
+    if (!n || !n->user)
         return;                       /* never wrapped: the common case for a node no script ever touched */
     /* AN ENTRY EXISTS, SO THE RUNTIME MUST — the two-sided half of node_agent_runtime's contract, asked after
        the lookup rather than before it because "no runtime" is legitimate exactly while the map is empty. */
@@ -5859,15 +5762,7 @@ void node_wrap_forget(lxb_dom_node_t *n)
            "a wrapped node was destroyed with no agent runtime to release its wrapper to — the map is holding "
            "a strong reference this cannot free, so either the wrap happened before node_init named the "
            "runtime or a document is being torn down after JS_FreeRuntime with the map still live");
-    /* NEUTER IT FIRST. The map's reference is not necessarily the last one — page code in the flow being
-       discarded may still hold the wrapper, and its refcount keeps the JSObject alive after this. Leaving the
-       freed node in its opaque makes the next property access a use-after-free that reads as an out-of-bounds
-       somewhere else entirely; nulling it makes that access hit the DCHECK the accessors already carry, at the
-       site that made it. */
-    JS_SetOpaque(g_wraps[slot].obj, NULL);
-    JS_FreeValueRT(g_agent_rt, g_wraps[slot].obj);
-    JS_FreeValueRT(g_agent_rt, g_wraps[slot].slots);
-    node_wrap_remove(n);
+    node_wrap_release(g_agent_rt, n);
 }
 
 /* See node.h. */
@@ -5877,11 +5772,12 @@ void node_wrap_realm_mark(JSRuntime *rt, JSContext *realm, JS_MarkFunc *mark_fun
 
     if (!rw) return;
     for (int i = 0; i < rw->n; i++) {
-        unsigned slot = node_wrap_slot(g_wraps, g_wrap_cap, rw->nodes[i]);
-        DCHECK(g_wraps[slot].n == rw->nodes[i] && g_wraps[slot].realm == realm,
-               "a realm's wrapper list names a node the map holds for no realm or for another one");
-        JS_MarkValue(rt, g_wraps[slot].obj, mark_func);
-        JS_MarkValue(rt, g_wraps[slot].slots, mark_func);
+        const NodeWrap *w = node_wrap_rec(rw->nodes[i]);
+
+        DCHECK(w != NULL && w->realm == realm && w->at == i,
+               "a realm's wrapper list names a node whose record is absent or belongs to another realm or slot");
+        JS_MarkValue(rt, w->obj, mark_func);
+        JS_MarkValue(rt, w->slots, mark_func);
     }
 }
 
@@ -5893,14 +5789,11 @@ void node_wrap_realm_teardown(JSContext *realm)
     if (!rw) return;
     while (rw->n > 0) {
         lxb_dom_node_t *n = rw->nodes[rw->n - 1];
-        unsigned slot = node_wrap_slot(g_wraps, g_wrap_cap, n);
+
         /* A node whose wrapper's realm is dying and which outlived that realm's documents: it was adopted into a
            document that survives. Nothing in JS reaches the wrapper (it would hold this realm), so its entry is
            released and the node's next wrapper is a new object — the residual stated at RealmWraps. */
-        JS_SetOpaque(g_wraps[slot].obj, NULL);
-        JS_FreeValueRT(g_agent_rt, g_wraps[slot].obj);
-        JS_FreeValueRT(g_agent_rt, g_wraps[slot].slots);
-        node_wrap_remove(n);
+        node_wrap_release(g_agent_rt, n);
         rw = rwrap_of(realm, false);
     }
     rwrap_remove(realm);
@@ -6309,9 +6202,7 @@ void node_init(JSContext *ctx)
     agent_state_ptr("element", &g_agent_rt, "the one runtime §4.4's classes and the wrapper map were declared in");
     agent_state_atom("element", &g_atom_pi_attrs, "DOM §4.13's attribute-map slot key, interned");
     agent_state_value("element", &g_pi_attrs_key, "DOM §4.13's attribute-map slot key, the Symbol itself");
-    agent_state_ptr("element", &g_wraps, "the wrapper identity table — one entry per node this agent wrapped");
     agent_state_flag("element", &g_wrap_n, "how many nodes of this agent hold a wrapper");
-    agent_state_flag("element", &g_wrap_cap, "the wrapper identity table's extent");
     agent_state_ptr("element", &g_rwraps, "the per-realm lists of the wrapper identity table's entries");
     agent_state_flag("element", &g_rwrap_n, "how many realms own wrapper entries");
     agent_state_flag("element", &g_rwrap_cap, "the per-realm wrapper list table's extent");
@@ -6636,14 +6527,12 @@ void node_free(JSRuntime *rt)
     g_atom_pi_attrs = JS_ATOM_NULL;
     JS_FreeValueRT(rt, g_pi_attrs_key);
     g_pi_attrs_key = JS_UNDEFINED;
-    for (i = 0; i < g_wrap_cap; i++)
-        if (g_wraps[i].n) {
-            JS_FreeValueRT(rt, g_wraps[i].obj);
-            JS_FreeValueRT(rt, g_wraps[i].slots);
-        }
-    free(g_wraps);
-    g_wraps = NULL; g_wrap_n = g_wrap_cap = 0;
-    for (i = 0; i < g_rwrap_cap; i++) free(g_rwraps[i].nodes);
+    for (i = 0; i < g_rwrap_cap; i++) {
+        while (g_rwraps[i].realm && g_rwraps[i].n > 0)
+            node_wrap_release(rt, g_rwraps[i].nodes[g_rwraps[i].n - 1]);
+        free(g_rwraps[i].nodes);
+    }
+    DCHECK(g_wrap_n == 0, "a wrapper record survived the walk over every realm's list — a record no list names");
     free(g_rwraps);
     g_rwraps = NULL; g_rwrap_n = g_rwrap_cap = 0;
     /* The prototypes are the REALMS' — each is released with its context. What the AGENT holds is the table of

@@ -101,11 +101,11 @@
 /* The DOM identity map's size, for the diagnostic line below. The DOM layer registers it, so the solver does not
    depend on lexbor (and through it every host that links the scheduler) for one statistic. A host with no
    document registers none and the diagnostic reports zero. */
-static void (*g_wrap_stats)(long *n, long *cap);
+static void (*g_wrap_stats)(long *n, long *realms);
 
 /* One claimant; NULL gives the slot back. The DOM layer releases it at its own release, which the platform runs
    before solver_agent_free, and the assert makes that ordering checked. */
-void engine_set_wrap_stats(void (*fn)(long *n, long *cap))
+void engine_set_wrap_stats(void (*fn)(long *n, long *realms))
 {
     DCHECK(fn == NULL || g_wrap_stats == NULL,
            "a second component claimed the wrapper-census hook — there is one identity map, and the second "
@@ -18878,13 +18878,13 @@ static int engine_sched_slice(void) {
                     }
                     uint64_t pq = 0, pf = 0;
                     const char *slow_name = "(none)";
-                    long wrap_n = 0, wrap_cap = 0;
+                    long wrap_n = 0, wrap_realms = 0;
                     long steps_n = 0;
                     int64_t slow_ms = idl_slowest_step(&slow_name);
                     JSMemoryUsage mem;
                     int64_t steps_ms = idl_step_total(&steps_n);
                     JS_FlowPreemptStats(&pq, &pf);
-                    if (g_wrap_stats) g_wrap_stats(&wrap_n, &wrap_cap);
+                    if (g_wrap_stats) g_wrap_stats(&wrap_n, &wrap_realms);
                     /* The live heap, because a garbage collection is the one thing reachable from an ordinary Web
                        API call whose cost is the size of everything else: createElement allocates (a wrapper, a
                        shape) and can trigger a collection, which marks the whole live set, so one call can be
@@ -18907,14 +18907,14 @@ static int engine_sched_slice(void) {
                     excerpt(body_txt, sizeof body_txt, bodytxt, bodyn);
                     DFAILF("%ld events (forks+flows+jobs) with no suspend point offered (wall gap %d ms, step "
                            "%d ms; pricing clock %s; points asked=%llu, preempts wanted=%llu fired=%llu; slowest Web "
-                           "API member step %s %dms of %dms over %ld steps; wrapper map %ld/%ld; live objects %lld, "
+                           "API member step %s %dms of %dms over %ld steps; wrapped nodes %ld over %ld realm(s); live objects %lld, "
                            "heap %lld KiB) — this stretch has no suspend/resume seam; unit=%s script_i=%d flow=%s "
                            "payload=%s body=%s",
                            events, (int)gap, (int)spent, quantum_measure(),
                            (unsigned long long)(g_preempt_asked - pa0),
                            (unsigned long long)(pq - pq0),
                            (unsigned long long)(pf - pf0), slow_name, (int)slow_ms,
-                           (int)steps_ms, steps_n, wrap_n, wrap_cap,
+                           (int)steps_ms, steps_n, wrap_n, wrap_realms,
                            (long long)mem.obj_count, (long long)(mem.malloc_size / 1024),
                            step_unit_name(g_step_unit), si, sk, pl_txt, body_txt);
                 }

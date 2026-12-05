@@ -1717,7 +1717,7 @@ void engine_orphan_wait_seat(struct Flow *f, const uint64_t *hash, const uint32_
 
 /* The DOM registers the wrapper identity map's counter for the scheduler's diagnostic line, so the solver does
    not include node.h and pull in Lexbor. */
-void engine_set_wrap_stats(void (*fn)(long *n, long *cap));
+void engine_set_wrap_stats(void (*fn)(long *n, long *realms));
 
 /* Release the solver's agent-lifetime state in one call: this half's entry in core/platform.h's release
  * column, so no host can omit a table. The emission tables are plain `malloc` with no JSValue or atom, so no

@@ -155,7 +155,6 @@ lxb_dom_node_interface_copy(lxb_dom_node_t *dst,
     const lxb_dom_attr_data_t *data;
 
     dst->type = src->type;
-    dst->user = src->user;
 
     if (dst->owner_document == src->owner_document) {
         dst->local_name = src->local_name;
