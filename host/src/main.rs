@@ -19,6 +19,7 @@ mod fetch;
 mod level1;
 mod notice;
 mod operations;
+mod park_store;
 mod pay;
 mod profile;
 mod registry;
@@ -48,7 +49,7 @@ use url::Url;
 use apiclient_zone::record_store::{RecordStore, Reporter};
 use fetch::DocumentRecord;
 use registry::{Navigable, Seated, requests_oac};
-use session::{EngineBinary, Session, learn, seat_document};
+use session::{Begin, EngineBinary, Session, learn, seat_document};
 
 /// A document the zone seated in the instance: its seat in the registry, and whether its response requests an
 /// origin-keyed agent cluster (registry::requests_oac).
@@ -193,7 +194,7 @@ fn seat(
         referenced == b"1",
         arrival,
         None,
-        digest,
+        &Begin::fresh(digest),
     )?;
     let header_list: Vec<(Vec<u8>, Vec<u8>)> = headers
         .split(|&b| b == b'\n')
@@ -477,6 +478,8 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
     let waker = pump.waker();
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
+    // A solving root resumes from, and keeps its park in, the profile's park store.
+    session.keep_parks(park_store::ParkStore::open(&profile.park_store()));
     if let Some(w) = window {
         // The window's thread wakes this loop with each act; a window that has closed takes no waker.
         let _ = w.waker.send(waker);

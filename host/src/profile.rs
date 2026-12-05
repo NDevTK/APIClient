@@ -5,8 +5,7 @@
 //! The content-digest object store (`--store`: the compiled engine module, bodies stored once by digest) is not
 //! in the profile. It holds nothing a person's session wrote, only what a digest names, so profiles share it.
 //!
-//! The HTTP cache (modules/http_cache) and the park document (session.rs) name their move here at their own
-//! sites. Named residual. Not covered: the cookie jar's persistent cookies, which live no longer than the
+//! The HTTP cache (modules/http_cache) names its move here at its own site. Named residual. Not covered: the cookie jar's persistent cookies, which live no longer than the
 //! session. Next diff builds the jar as a store in the profile directory. Its absence shows as a second session's
 //! request carrying none of the persistent cookies Chrome would send.
 
@@ -29,5 +28,10 @@ impl Profile {
     /// The trusted zone's record store (apiclient_zone::record_store).
     pub fn record_store(&self) -> PathBuf {
         self.dir.join("Record Store")
+    }
+
+    /// The solving root documents' park documents (park_store.rs).
+    pub fn park_store(&self) -> PathBuf {
+        self.dir.join("Park Documents")
     }
 }

@@ -61,6 +61,7 @@ use crate::notice::{
     self, Create, Effect, Open, Provision, declined, marks_ok, navigable_identity, sandbox_word,
 };
 use crate::operations::{self, Handed};
+use crate::park_store::ParkStore;
 use crate::pay::{Paying, Payment};
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, name_parent,
@@ -415,6 +416,9 @@ pub struct Session {
     pub reg: Registry,
     /// The merged surface of every document and session, which each instance's result grows.
     store: RecordStore,
+    /// The profile's park documents, which a solving root resumes from and its park is kept in; none for a run
+    /// with no profile's residues (keep_parks).
+    parks: Option<ParkStore>,
     /// How many of the zone's passive records (ZoneFetch::passive_since) the store holds.
     passive_seen: usize,
     /// The order solving instances are stepped in, one step at a time.
@@ -492,7 +496,7 @@ pub fn seat_document(
     referenced: bool,
     arrival: &[u8],
     cookies: Option<&[u8]>,
-    digest: &[u8],
+    begin: &Begin<'_>,
 ) -> Result<(), EngineFailure> {
     let r = inst.qjs_init(html, facts)?;
     refuse_unless(r == 0, format!("qjs_init refused the document ({r})"))?;
@@ -516,8 +520,27 @@ pub fn seat_document(
     // uncredentialed GET of a fresh name under it, no redirect followed). Next diff builds the setting in the
     // host's chrome and that check through the zone's fetch. Its absence shows as every run stating this site.
     inst.qjs_set_attacker_site(b"attacker.test")?;
-    inst.qjs_set_binary_digest(digest)?;
-    inst.qjs_begin(b"", b"")
+    inst.qjs_set_binary_digest(begin.digest)?;
+    inst.qjs_begin(begin.recipes, begin.writer)
+}
+
+/// What qjs_begin seeds an instance with: the digest of the module it runs, and a residue (its records and the
+/// digest of the module that parked them) or none (both empty).
+pub struct Begin<'a> {
+    pub digest: &'a [u8],
+    pub recipes: &'a [u8],
+    pub writer: &'a [u8],
+}
+
+impl<'a> Begin<'a> {
+    /// No residue: the frontier seeds its boot flow.
+    pub fn fresh(digest: &'a [u8]) -> Begin<'a> {
+        Begin {
+            digest,
+            recipes: b"",
+            writer: b"",
+        }
+    }
 }
 
 /// The record of a document created by a navigation the record `own` states, from a document whose record is
@@ -656,6 +679,7 @@ impl Session {
             zone,
             reg: Registry::new(),
             store,
+            parks: None,
             passive_seen: 0,
             level1: Level1::default(),
             held: Held::default(),
@@ -702,6 +726,15 @@ impl Session {
                 seed: seed.to_owned(),
             },
         );
+    }
+
+    /// Resume each solving root from its document's residue in `parks`, and keep each solving root's park there.
+    pub fn keep_parks(&mut self, parks: ParkStore) {
+        assert!(
+            self.instances.is_empty(),
+            "the park store is attached before any document is seated"
+        );
+        self.parks = Some(parks);
     }
 
     /// Shows the person's world in a window: each picture of the person's top-level document is handed to
@@ -1144,6 +1177,25 @@ impl Session {
         let digest = self.digest.clone();
         let (reporter, known) = self.reporter(&doc.record.origin);
         learn(&mut process, &known)?;
+        // A solving root resumes the residue its document's last run parked; the person's world runs once.
+        let residue = match (&self.parks, replays) {
+            (Some(parks), true) => parks.residue(&doc.url),
+            _ => None,
+        };
+        if let Some(r) = &residue {
+            eprintln!(
+                "[host] @RESIDUE {}",
+                serde_json::json!({"url": doc.url, "bytes": r.recipes.len(), "writer": r.writer})
+            );
+        }
+        let begin = match &residue {
+            Some(r) => Begin {
+                digest: digest.as_bytes(),
+                recipes: &r.recipes,
+                writer: r.writer.as_bytes(),
+            },
+            None => Begin::fresh(digest.as_bytes()),
+        };
         seat_document(
             &mut process,
             &doc.body,
@@ -1151,7 +1203,7 @@ impl Session {
             false,
             b"observed,undriven,unpinned",
             Some(cookies.as_bytes()),
-            digest.as_bytes(),
+            &begin,
         )?;
         // A top-level document's top-level creation URL is its own.
         let oac = requests_oac(&doc.headers, secure_context(&doc.url));
@@ -1230,10 +1282,8 @@ impl Session {
         learn(&mut me.process, &self.store.owed(&mut me.reporter))?;
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
         // written down at the next step boundary, whose step answers DONE (main.c's qjs_request_park), and the
-        // result is printed as at any end, then the park document (qjs_park_next). Named residual. Not covered:
-        // the zone keeps the park document nowhere. Next diff builds: its write to the profile (profile.rs) and
-        // the next run's qjs_begin from it. How its absence would show: a stopped seed's next run starting from
-        // the seed.
+        // result is printed as at any end, then the park document (qjs_park_next), which finish keeps in the
+        // profile's park store for the next run's qjs_begin.
         if !me.parking && stopping {
             me.process.qjs_request_park()?;
             me.parking = true;
@@ -2403,7 +2453,7 @@ impl Session {
             d.referenced,
             arrival.as_bytes(),
             d.cookies.as_deref().map(str::as_bytes),
-            digest.as_bytes(),
+            &Begin::fresh(digest.as_bytes()),
         )?;
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("a provisioned engine process ended while it was seated".to_owned())
@@ -2466,6 +2516,7 @@ impl Session {
         }
         let mut first = true;
         let mut store = self.store;
+        let (parks, budget) = (self.parks, self.limits.tier.budget());
         let mut seen = self.passive_seen;
         fold_passive(&mut store, &self.zone, &mut seen);
         for mut x in self.instances {
@@ -2499,6 +2550,14 @@ impl Session {
             } else if first {
                 first = false;
                 put_result(&doc, &park);
+                if let Some(parks) = &parks
+                    && !parks.put(&x.url, &self.digest, &park, budget)
+                {
+                    eprintln!(
+                        "[host] @PARKREFUSED {}",
+                        serde_json::json!({"url": x.url, "bytes": park.len(), "budget": budget})
+                    );
+                }
             } else {
                 eprintln!(
                     "[host] @PEERRESULT {head} {}",
