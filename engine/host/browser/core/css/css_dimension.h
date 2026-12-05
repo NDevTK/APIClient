@@ -15,10 +15,8 @@
  * syntax component asks whether a dimension token is one at all — two questions whose answers are the SAME
  * four unit identifiers, and a second copy is what disagrees about `x` the day one of them is edited.
  *
- * A UNIT IS ASCII CASE-INSENSITIVE (CSS Syntax 3 §4 makes a dimension token's unit an ident, and CSS matches
- * unit identifiers ASCII case-insensitively), so every entry below takes a SPAN and lowercases it rather than
- * requiring its caller to have produced a NUL-terminated lowercased copy first — a tokenizer hands out a span,
- * and the copy would be the allocation every failure path then has to free. */
+ * The identifiers are lexbor's unit registry (lexbor/css/unit), which matches them ASCII case-insensitively as
+ * CSS Syntax 3 §4 and CSS require, so every entry takes the dimension token's unit as a span. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_DIMENSION_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_DIMENSION_H
 
