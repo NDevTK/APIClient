@@ -129,6 +129,7 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_LENGTH_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_LENGTH_H
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 
 #include "core/css/css_keyword.h"
@@ -203,10 +204,13 @@ typedef enum {
    an expression. `CSS_ENV_NONE` is the EMPTY set, and it is a POSITIVE statement rather than an absence: the
    length is one this cascade and this layout determined out of the author's own declarations, so its domain is
    a single point and there is no arm to explore. */
-typedef unsigned CssEnvSet;
+typedef uint64_t CssEnvSet;
 #define CSS_ENV_NONE     ((CssEnvSet)0)
 #define CSS_ENV_BIT(f)   (((CssEnvSet)1u) << (f))
-#define CSS_ENV_ALL      ((CssEnvSet)((1u << CSS_ENV_FACT_COUNT) - 1u))
+#define CSS_ENV_ALL      ((CssEnvSet)((((CssEnvSet)1u) << CSS_ENV_FACT_COUNT) - 1u))
+/* The facts are a build-time list (the base facts and three per installed face), so the set's width is a
+   compile-time fact and not a runtime bound. */
+_Static_assert(CSS_ENV_FACT_COUNT < 64, "the environment facts outgrow CssEnvSet; widen it");
 
 /* One monomial of a length's form: `k · Π fact_f^e[f]`, times an ATOM `A` where `atom` is non-zero: an opaque
    function of the facts the form cannot state, named by `atom` and valued `aval` in this realm. A monomial
