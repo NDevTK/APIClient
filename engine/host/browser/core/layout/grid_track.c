@@ -290,23 +290,33 @@ static void gt_tracks_init(GridAxisSizing *g)
     css_grid_track_list_free(&auto_list);
 }
 
-/* css-grid-1 §10.1 "Gutters: the row-gap, column-gap, and gap properties": "each gutter is treated as an extra,
-   empty, fixed-size track of the specified size, which is spanned by any grid items that span across its
-   corresponding grid line", and `normal` is "a used value of 0px" (CSS Gaps 1 §2.1). A percentage resolves
-   against the content box (§2.3 "Percentages In gap Properties"), here the available grid space. */
-static CssPx gt_used_gap(const GridAxisSizing *g)
+/* Whether `container`'s gap on the axis has a percentage in it, which the layout pass resolves against its
+   content box. */
+static bool gt_gap_has_percentage(lxb_dom_element_t *container, bool vertical)
 {
     CssLength gap;
-    char buf[160];
+
+    return css_computed_gap(container, vertical, &gap) && gap.kind != CSS_LENGTH_ABSOLUTE;
+}
+
+/* css-grid-1 §10.1 "Gutters: the row-gap, column-gap, and gap properties": "each gutter is treated as an extra,
+   empty, fixed-size track of the specified size, which is spanned by any grid items that span across its
+   corresponding grid line", and `normal` is "a used value of 0px" (CSS Gaps 1 §2.1). CSS Gaps 1 §2.3
+   "Percentages In gap Properties": in Grid Layout a percentage resolves "against zero for determining intrinsic
+   size contributions, but ... against the box's content box when laying out the box's contents". `laying_out`
+   is the question's own constraint being the available space; where the container's height is indefinite
+   that content box is its used one, which its auto height sized with a zero gap (Chrome for Testing
+   155.0.8059.84 agrees, fixture/gridgap.h). */
+static CssPx gt_used_gap(const GridAxisSizing *g, bool laying_out)
+{
+    CssLength gap;
+    CssPx basis = css_px(0.0);
 
     if (!css_computed_gap(g->container, g->vertical, &gap)) return css_px(0.0);
     if (gap.kind == CSS_LENGTH_ABSOLUTE) return gap.px;
-    if (g->constraint != GRID_SIZING_AVAILABLE)
-        DFAILF("%s is a grid container with a percentage %s and no definite available grid space, which CSS Gaps 1 "
-               "§2.3 resolves \"against zero for determining intrinsic size contributions, but ... against the "
-               "box's content box when laying out the box's contents\". BUILD both resolutions",
-               box_subject(g->container, buf, sizeof buf), g->vertical ? "`row-gap`" : "`column-gap`");
-    return css_px_max(css_length_resolve_pct(gap, g->avail), css_px(0.0));
+    if (laying_out)
+        basis = g->constraint == GRID_SIZING_AVAILABLE ? g->avail : used_value_content_px(g->container, g->vertical);
+    return css_px_max(css_length_resolve_pct(gap, basis), css_px(0.0));
 }
 
 /* The gutters between the `n` adjacent tracks from `start`: "Gutters only appear between tracks of the implicit
@@ -378,7 +388,7 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
             g->avail = used_value_content_px(container, vertical);
         }
     }
-    g->gap = gt_used_gap(g);
+    g->gap = gt_used_gap(g, constraint == GRID_SIZING_AVAILABLE);
     gt_tracks_init(g);
     if (vertical) g->outer_ctx = layout_job_grid_rows_enter(container);
 }
@@ -1202,9 +1212,11 @@ void grid_track_question_run(LayoutQuestion q, size_t at)
     thread_work_begin(&tw);
     /* css-grid-1 §8's placement, which the run begins with, reads every item's style, and §11.2's available
        grid space is the container's content box where it is definite (`grid_axis_sizing_begin`), whose width
-       can be a shrink-to-fit over this grid's own intrinsic sizes. */
+       can be a shrink-to-fit over this grid's own intrinsic sizes; an indefinite height's percentage gap
+       resolves against the used one (`gt_used_gap`). */
     if ((as_if_empty || box_tree_children_style_ask(q.element)) &&
-        (constraint != GRID_SIZING_AVAILABLE || (vertical && used_value_height_behaves_as_auto(q.element)) ||
+        (constraint != GRID_SIZING_AVAILABLE ||
+         (vertical && used_value_height_behaves_as_auto(q.element) && !gt_gap_has_percentage(q.element, true)) ||
          used_value_content_ask(q.element, vertical, &avail))) {
         grid_axis_sizing_begin(&g, q.element, vertical, constraint, as_if_empty);
         /* §11 sizes the columns before the rows, whose items are laid out at their used column widths; they are
