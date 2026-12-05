@@ -162,12 +162,6 @@ static lxb_status_t html_parse_attr_appended(lxb_dom_element_t *element,
    question and it is asked at exactly one edge. A member this component wrapped without needing to would be a
    second place the same fact is decided, and three pass-through wrappers that only delegate would be three
    chances to forget to.
-   THERE IS EXACTLY ONE OTHER INSTALLER IN LEXBOR AND THIS ENGINE DOES NOT REACH IT: `lxb_style_init` calls
-   `lxb_html_document_style_mutation_init`, which swaps in the STYLE module's tables (they chain to these same
-   HTML steps). Nothing here calls `lxb_style_*` or `lxb_html_document_css_init`, so the table found below is
-   the HTML one. The day the style module IS initialised, the install below FIRES rather than silently
-   delegating to the wrong steps — which is the correct outcome, because the composition target changes and
-   this file has to name the new one.
    THE NODE-MUTATION TABLE IS LEFT ALONE ENTIRELY. Attributes are not nodes to lexbor's mutation callbacks any
    more: `lxb_dom_element_attr_append` reaches `attr_mutation`, while `mutation->inserted` is now a TREE edge
    that fires over shadow-including descendants for every element §13.2.6 inserts. Wiring this component there
