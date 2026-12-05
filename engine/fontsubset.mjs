@@ -87,11 +87,8 @@
  * script's encoding of a face rather than the face, and every measurement the engine takes off it is this
  * script's arithmetic. If the size is unaffordable the answer is a different FACE or a different delivery,
  * never a mutilated one.
- * The kept tables are copied BYTE FOR BYTE out of the input. That is the whole justification for calling the
- * result the same face: for every question the engine asks, it is not a re-encoding of DejaVu Sans's answer, it
- * IS DejaVu Sans's bytes. The only bytes this script AUTHORS are the table directory (whose offsets necessarily
- * change) and 'head'.checksumAdjustment (a whole-file checksum, which a subset of the file invalidates) — both
- * named at their write site below.
+ * The only bytes this script AUTHORS are the table directory (whose offsets necessarily change) and
+ * 'head'.checksumAdjustment (a whole-file checksum, which a subset invalidates), both named at their write site.
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
