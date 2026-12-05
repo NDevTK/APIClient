@@ -1320,6 +1320,17 @@ QJS_EXPORT void qjs_set_presented(void)
     engine_set_presented();
 }
 
+/* The person clicked the window presenting this instance at client point (client_x, client_y), CSS pixels from
+   the viewport's origin, which is screen point (screen_x, screen_y): queued for the top-level document's next task
+   boundary (engine_person_click). Host time, between steps, after qjs_begin; the zone hands only a point over the
+   page's area. */
+QJS_EXPORT void qjs_person_click(double client_x, double client_y, double screen_x, double screen_y)
+{
+    DCHECK(g_begun && g_observed_world, "the person's click was handed to an instance that does not run the "
+                                        "person's world, or before its frontier was seeded");
+    engine_person_click(client_x, client_y, screen_x, screen_y);
+}
+
 /* Set-Cookie fields of responses the trusted zone fetched for documents of this agent's origin, as a JSON array
    of [URL, field] pairs, received into the agent's jar (cookie_jar_receive_http_pairs) on the host's time, so
    every timeline reads them. The zone hands an instance its root document's fields after qjs_init and before

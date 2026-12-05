@@ -17,5 +17,11 @@ void mouse_event_manager_free(void);
    this realm's active document, `view` its node document's Window (HTML §8.1.8.3's step 7 value). A flow runs it
    as a call (solver/engine.c's listener act); it answers undefined. A new reference. */
 JSValue mouse_event_manager_click_new(JSContext *ctx);
+/* The person's own click in a window presenting this realm's document, as a call frame a flow installs at a task
+   boundary (solver/engine.c's person act): the hit test at client point (`client_x`, `client_y`), CSS pixels from
+   the viewport's origin and inside it, then the click at its target with that point and the screen point
+   (`screen_x`, `screen_y`) as every event's coordinates. Owned by the caller. */
+JSValue *mouse_event_manager_person_click_flow(JSContext *ctx, double client_x, double client_y, double screen_x,
+                                               double screen_y);
 
 #endif

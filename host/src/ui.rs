@@ -1,12 +1,14 @@
 //! The zone's UI: the state of the host's window, kept on the window's event loop thread. The session runs
 //! on the zone's own thread and hands this side each frame of the person's world as a checked `Frame`; this
-//! side composites the frames into the window and routes the person's input. It holds no page bytes and
-//! decodes nothing: a frame is pixels a sandboxed process painted, checked for shape.
+//! side composites the frames into the window and routes the person's input to the session as the person's
+//! acts. It holds no page bytes and decodes nothing: a frame is pixels a sandboxed process painted, checked for
+//! shape.
 
 use std::sync::mpsc::{Receiver, Sender};
 
 use apiclient_compositor::{Frame, Layer, compose, split};
-use apiclient_window::{Display, Input, Rect, Shell};
+use apiclient_sandbox::pump::Waker;
+use apiclient_window::{Button, Display, Input, Rect, Shell};
 
 use crate::environment;
 
@@ -16,30 +18,116 @@ const CHROME_HEIGHT: u32 = 0;
 /// CSS Color 4's `white`, the canvas a page's transparent pixels show.
 const CANVAS: u32 = 0x00ff_ffff;
 
+/// An act the person performed in the page's area, which the session hands the instance presenting the
+/// person's world. Points are in CSS pixels: `client` from the viewport's origin, `screen` in the coordinate
+/// space the platform places monitors in, as CSSOM View's MouseEvent members report them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PersonAct {
+    /// A primary-button click: pressed and released over the page's area.
+    Click {
+        client: (f64, f64),
+        screen: (f64, f64),
+    },
+}
+
+/// The zone's end of the window: where its acts arrive, and the waker the zone hands back so the window's
+/// thread can wake the session's loop after handing it an act.
+pub struct ActLink {
+    pub acts: Sender<PersonAct>,
+    pub zone: Receiver<Waker>,
+}
+
 pub struct Ui {
     pages: Receiver<Frame>,
     /// Where the person's environment goes once the window has opened: the zone, which states it to every
     /// instance before the first starts.
     environment: Option<Sender<String>>,
+    acts: ActLink,
+    /// The session's waker, once the zone has handed it over.
+    zone: Option<Waker>,
     /// The person's world as it was last painted; kept until a newer frame arrives.
     page: Option<Frame>,
     /// Window pixels per logical pixel, as the window opened.
     scale: f64,
+    /// The window's inner area, in logical pixels, as the window opened.
+    inner: Option<Rect>,
+    /// The pointer's last position, in window pixels, and where the primary button went down, if it is down.
+    pointer: Option<(f64, f64)>,
+    pressed: Option<(f64, f64)>,
 }
 
 impl Ui {
-    pub fn new(pages: Receiver<Frame>, environment: Sender<String>) -> Ui {
+    pub fn new(pages: Receiver<Frame>, environment: Sender<String>, acts: ActLink) -> Ui {
         Ui {
             pages,
             environment: Some(environment),
+            acts,
+            zone: None,
             page: None,
             scale: 1.0,
+            inner: None,
+            pointer: None,
+            pressed: None,
+        }
+    }
+
+    /// The window pixel (x, y) as a point of the page's viewport, in CSS pixels, when it lies over the page's
+    /// area; None over the chrome or outside the window.
+    fn page_point(&self, (x, y): (f64, f64)) -> Option<(f64, f64)> {
+        let inner = self.inner?;
+        let band = f64::from(CHROME_HEIGHT);
+        let (cx, cy) = (x / self.scale, y / self.scale - band);
+        (cx >= 0.0 && cy >= 0.0 && cx < inner.width && cy < inner.height - band).then_some((cx, cy))
+    }
+
+    /// Hands `act` to the session and wakes its loop.
+    fn act(&mut self, act: PersonAct) {
+        if self.zone.is_none() {
+            self.zone = self.acts.zone.try_recv().ok();
+        }
+        // A zone that has ended takes nothing; one that has not yet handed its waker takes the act when it next
+        // looks, since it reads its acts at each turn of its loop.
+        if self.acts.acts.send(act).is_ok()
+            && let Some(z) = &self.zone
+        {
+            z.wake();
         }
     }
 }
 
 impl Shell for Ui {
-    fn input(&mut self, _: Input) {}
+    /// A primary press and release over the page's area is a click at the release's point, the press and the
+    /// release being one act (core/input/mouse_event_manager.c's residual: press and release as two tasks).
+    fn input(&mut self, input: Input) {
+        match input {
+            Input::PointerMoved { x, y } => self.pointer = Some((x, y)),
+            Input::PointerLeft => {
+                self.pointer = None;
+                self.pressed = None;
+            }
+            Input::PointerButton {
+                button: Button::Primary,
+                pressed: true,
+            } => self.pressed = self.pointer.filter(|&p| self.page_point(p).is_some()),
+            Input::PointerButton {
+                button: Button::Primary,
+                pressed: false,
+            } => {
+                let (Some(_), Some(at)) = (self.pressed.take(), self.pointer) else {
+                    return;
+                };
+                let (Some(client), Some(inner)) = (self.page_point(at), self.inner) else {
+                    return;
+                };
+                let band = f64::from(CHROME_HEIGHT);
+                self.act(PersonAct::Click {
+                    client,
+                    screen: (inner.x + client.0, inner.y + band + client.1),
+                });
+            }
+            Input::PointerButton { .. } | Input::Text(_) | Input::Key { .. } => {}
+        }
+    }
 
     /// The page's area is the window's inner area below the chrome's band: the top-level traversable's
     /// viewport. Named residual: not covered, a resize after open, which CSSOM View §13.1's resize steps would
@@ -47,6 +135,7 @@ impl Shell for Ui {
     /// its absence shows as a page laid out for the size the window opened at.
     fn opened(&mut self, display: Display) {
         self.scale = display.scale_factor;
+        self.inner = Some(display.inner);
         let band = f64::from(CHROME_HEIGHT);
         let viewport = Rect {
             x: display.inner.x,

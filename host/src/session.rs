@@ -28,10 +28,11 @@
 //! Solving instances are stepped in Level 1's order (level1.rs), up to PICK_LAG + 1 steps out at once, each
 //! step's account and identities absorbed in pick order; the person's world is stepped apart from that order.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use fetch_metadata::{Mode, Origin};
@@ -66,6 +67,7 @@ use crate::registry::{
     requests_oac, serialized_origin,
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
+use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
 use apiclient_view::surface::{PassiveOutcome as ViewOutcome, PassiveRow};
@@ -395,6 +397,10 @@ struct Instance {
 struct PageView {
     show: Box<dyn FnMut(Picture)>,
     root: Option<InstanceId>,
+    /// The person's acts in the page's area, as the window's thread hands them, and those taken from it that
+    /// the person's instance has not been handed yet: an act waits while that instance's step is out.
+    acts: Receiver<PersonAct>,
+    owed: VecDeque<PersonAct>,
 }
 
 pub struct Session {
@@ -701,12 +707,22 @@ impl Session {
     /// Shows the person's world in a window: each picture of the person's top-level document is handed to
     /// `show`, and every instance runs under the window's `environment` (environment.rs). Asked before the
     /// first document is seated.
-    pub fn show_pages(&mut self, show: Box<dyn FnMut(Picture)>, environment: String) {
+    pub fn show_pages(
+        &mut self,
+        show: Box<dyn FnMut(Picture)>,
+        environment: String,
+        acts: Receiver<PersonAct>,
+    ) {
         assert!(
             self.instances.is_empty(),
             "the window is attached before the person's document is seated"
         );
-        self.view = Some(PageView { show, root: None });
+        self.view = Some(PageView {
+            show,
+            root: None,
+            acts,
+            owed: VecDeque::new(),
+        });
         self.environment.push_str(&environment);
     }
 
@@ -835,6 +851,7 @@ impl Session {
                 // The person's stop: a resting instance is stepped so it writes its frontier down.
                 self.wake_stalled();
             }
+            self.hand_person_acts(&out)?;
             // The person's world is served apart and never ranked: each of its instances is stepped as soon as its
             // last turn finished. Solving steps are picked in Level 1's order with a fixed lag: pick k is made
             // once the picks before k - PICK_LAG are absorbed, and those only, since a pick is absorbed in pick
@@ -948,6 +965,43 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// The person's acts the window handed over, given to the instance presenting the person's world in the order
+    /// the person performed them, each between two of its steps; one whose step is out takes them after it. An
+    /// act given wakes a resting instance, since it is the person's answer to the wait. Named residual. Not
+    /// covered: the solving trunk that re-executes the person's world taking the same acts as recorded inputs.
+    /// Next diff builds: each act recorded with its spec-level anchor (the target its hit test found) and answered
+    /// to the trunk when its replay reaches the act. How its absence would show: the trunk's surface missing
+    /// what a request the person's click made in their own world reached.
+    fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) -> Result<(), EngineFailure> {
+        let Some(v) = &mut self.view else {
+            return Ok(());
+        };
+        v.owed.extend(v.acts.try_iter());
+        let Some(root) = v.root else {
+            return Ok(());
+        };
+        let i = self.index_of(root);
+        let x = &mut self.instances[i];
+        if x.state == State::Done || out.values().any(|&k| k == i) {
+            return Ok(());
+        }
+        let v = self.view.as_mut().expect("tested above");
+        if v.owed.is_empty() {
+            return Ok(());
+        }
+        for act in v.owed.drain(..) {
+            match act {
+                PersonAct::Click { client, screen } => {
+                    x.process.qjs_person_click(client, screen)?
+                }
+            }
+        }
+        if x.state == State::Stalled {
+            x.state = State::Running;
+        }
+        Ok(())
     }
 
     /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so

@@ -265,6 +265,15 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_set_popups_allowed();
             Event::Unit
         }
+        Call::PersonClick {
+            client_x,
+            client_y,
+            screen_x,
+            screen_y,
+        } => {
+            inst.qjs_person_click(client_x, client_y, screen_x, screen_y);
+            Event::Unit
+        }
         Call::AdoptEnvironment(lines) => Event::Bytes(inst.qjs_adopt_environment(&lines)),
         // The engine's answer is held to the shape the zone refuses others by, as main.c's DCHECKs hold it.
         Call::Paint => {

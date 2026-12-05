@@ -244,6 +244,9 @@
     /* the person scrolling an observed target into view: a modelled act, as  */ \
     /* the close request below is (solver/engine.c's engine_user_scroll)       */ \
     X(USER_SCROLL,        "scroll-a-target-into-view", ABOVE)                     \
+    /* the person's own act in the window presenting this world, taken at a   */ \
+    /* task boundary (solver/engine.c's engine_person_act)                    */ \
+    X(PERSON_ACT,         "the-persons-act", ABOVE)                               \
     /* AND THE ARRIVAL NOTHING PERFORMED. HTML §6.10.1 Close requests' preamble  */ \
     /* queues a global task for a potential close request, and this agent has no */ \
     /* user to send one — so the arrival is MODELLED, which is a forced          */ \
@@ -453,6 +456,8 @@
     /* the person's world with its task sources drained while a window presents */ \
     /* it: the next act is the person's (engine_set_presented)                  */ \
     X(AWAIT_PERSON,       "await-the-person", BELOW)                              \
+    /* the same act taken where the timeline would otherwise rest on it */        \
+    X(PERSON_ACT_AT_REST, "the-persons-act-at-rest", BELOW)                       \
     X(FINISHED,           "finished", BELOW)
 
 #define STEP_UNIT_ENUM(id, name, side) STEP_UNIT_##id,

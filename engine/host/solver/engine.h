@@ -394,6 +394,11 @@ int  engine_referenced(void);
    instead of finishing, and the person's next act or the host's stop resumes it. Stated by the host before
    qjs_begin, for the person's own world only. */
 void engine_set_presented(void);
+/* The person clicked the presented window at client point (`client_x`, `client_y`), CSS pixels from the
+   viewport's origin, which is screen point (`screen_x`, `screen_y`): queued for the top-level document's next
+   task boundary, where its timeline runs the hit test and the click (core/input/mouse_event_manager.h). Host time,
+   between steps; only for a presented instance (asserted). */
+void engine_person_click(double client_x, double client_y, double screen_x, double screen_y);
 /* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
 int  engine_held_open(void);
 struct SourceCutLog;

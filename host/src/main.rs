@@ -297,6 +297,8 @@ fn engine_failed(f: &EngineFailure) -> ! {
 fn window_main() -> ! {
     let (to_ui, pages) = std::sync::mpsc::channel();
     let (to_zone, environments) = std::sync::mpsc::channel::<String>();
+    let (to_session, acts) = std::sync::mpsc::channel();
+    let (to_window, zone_waker) = std::sync::mpsc::channel();
     let mut zone = None;
     apiclient_window::run(
         apiclient_window::Spec {
@@ -319,7 +321,12 @@ fn window_main() -> ! {
                         let environment = environments
                             .recv()
                             .expect("the window opens before its loop ends");
-                        let ended = host_main(Some((Box::new(show), environment)));
+                        let ended = host_main(Some(Window {
+                            show: Box::new(show),
+                            environment,
+                            acts,
+                            waker: to_window,
+                        }));
                         // The session has ended, whether the person closed the window or the OS asked the
                         // host to stop; a window still open closes with it.
                         closer.close();
@@ -327,7 +334,14 @@ fn window_main() -> ! {
                     })
                     .expect("the OS refused the zone's thread"),
             );
-            ui::Ui::new(pages, to_zone)
+            ui::Ui::new(
+                pages,
+                to_zone,
+                ui::ActLink {
+                    acts: to_session,
+                    zone: zone_waker,
+                },
+            )
         },
     );
     let ended = zone
@@ -382,11 +396,19 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-/// `window`: the window's picture sink and the person's environment lines (environment.rs); None headless.
-#[allow(clippy::type_complexity)]
-fn host_main(
-    window: Option<(Box<dyn FnMut(apiclient_engine::protocol::Picture)>, String)>,
-) -> Result<(), EngineFailure> {
+/// The zone's end of the host's window.
+struct Window {
+    /// The window's sink for pictures of the person's world.
+    show: Box<dyn FnMut(apiclient_engine::protocol::Picture)>,
+    /// The person's environment lines (environment.rs).
+    environment: String,
+    /// The person's acts in the page's area, and where the zone hands back its pump's waker for them.
+    acts: std::sync::mpsc::Receiver<ui::PersonAct>,
+    waker: std::sync::mpsc::Sender<apiclient_sandbox::pump::Waker>,
+}
+
+/// `window`: the zone's end of the host's window; None headless.
+fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
     const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] (--seed <url> | < document-record) | --sandbox-selftest";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
@@ -453,9 +475,12 @@ fn host_main(
         .map(|w| w[1].clone());
     // The person's top-level traversable opens the registry's one browsing context group, and the instance
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
+    let waker = pump.waker();
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
-    if let Some((show, environment)) = window {
-        session.show_pages(show, environment);
+    if let Some(w) = window {
+        // The window's thread wakes this loop with each act; a window that has closed takes no waker.
+        let _ = w.waker.send(waker);
+        session.show_pages(w.show, w.environment, w.acts);
     }
     if args.iter().any(|a| a == "--run-web-tests") {
         assert!(seeded.is_some(), "{USAGE}");

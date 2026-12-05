@@ -1211,6 +1211,14 @@ static int g_presented;
    which of the two the timeline waits for. */
 int engine_held_open(void) { return g_referenced || g_presented; }
 
+/* The person's clicks the zone handed this presented instance (engine_person_click) that no timeline has taken
+   yet, oldest first: input waiting for the user interaction task source's next task, not state of any flow, so
+   it is held here until a timeline takes it into its own frame. A session that does not fork has one timeline
+   per document, so each act is taken once. */
+typedef struct { double client_x, client_y, screen_x, screen_y; } PersonClick;
+static PersonClick *g_person_clicks;
+static int g_person_clicks_n, g_person_clicks_cap;
+
 /* The browser layer's document-load lifecycle, asked when a flow has run everything the document gave it. */
 static int (*g_docdone_hook)(JSContext *ctx);
 void engine_set_document_done_hook(int (*fn)(JSContext *ctx))
@@ -9807,6 +9815,51 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     return 1;
 }
 
+static JSContext *engine_act_realm(JSContext *ctx);
+
+/* The person's oldest click, taken by `f` at a task boundary as the next task of the user interaction task source
+   (HTML §8.1.7.1 Generic task sources): its call (core/input/mouse_event_manager.h's person click) is installed as
+   the flow's frame. The act is the person's own, so it is no fork and marks nothing: the window shows this world.
+   Answers whether an act was taken. */
+static bool engine_person_act(JSContext *ctx, Flow *f) {
+    JSContext *doc;
+    PersonClick c;
+
+    if (g_person_clicks_n == 0) return false;
+    DCHECK(g_presented && !g_sess_forking && flow_running() == f && flow_frame(f) == NULL,
+           "the person's act was taken in an instance no window presents, in a session that forks, by a flow that "
+           "is not running, or with a frame live — it is queued only on a presented instance and taken at a task "
+           "boundary");
+    doc = engine_act_realm(ctx);
+    DCHECK(doc != NULL, "the person clicked a window whose top-level traversable shows no document of this agent — "
+                        "route the person's input to the instance holding the active document");
+    c = g_person_clicks[0];
+    memmove(g_person_clicks, g_person_clicks + 1, (size_t)--g_person_clicks_n * sizeof *g_person_clicks);
+    flow_install_base(f, doc, mouse_event_manager_person_click_flow(doc, c.client_x, c.client_y, c.screen_x,
+                                                                    c.screen_y));
+    return true;
+}
+
+void engine_person_click(double client_x, double client_y, double screen_x, double screen_y) {
+    int n = flow_count();
+
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's click was handed to an instance no window presents, or one whose session ended or forks — "
+           "the zone routes the person's input to the presented instance only");
+    if (g_person_clicks_n == g_person_clicks_cap) {
+        int cap = g_person_clicks_cap ? 2 * g_person_clicks_cap : 4;
+        PersonClick *grown = realloc(g_person_clicks, (size_t)cap * sizeof *grown);
+
+        CHECK(grown != NULL, "engine: OOM queueing the person's click");
+        g_person_clicks = grown;
+        g_person_clicks_cap = cap;
+    }
+    g_person_clicks[g_person_clicks_n++] = (PersonClick){ client_x, client_y, screen_x, screen_y };
+    /* A timeline resting on the person (STEP_UNIT_AWAIT_PERSON) is host-owed and out of the pick; this act is
+       the host's answer to it. */
+    for (int i = 0; i < n; i++) flow_clear_host_owed(flow_at(i));
+}
+
 /* The realm whose document the acts target: the active document of the navigable the session's page was loaded in
    (HTML §7.3.1 "Navigables": "the navigable's active document"), in the running flow's timeline. `ctx` is the
    page's first realm, which a navigation of that navigable (a fresh open, a reload) leaves behind. NULL when that
@@ -9860,6 +9913,7 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
     DCHECK(f->act_walk == NULL || (g_sess_forking && !engine_orphan_take_parked(f) && engine_act_realm(ctx)),
            "a listener act walk ended at a boundary whose acts are not offered — its walk began under these gates "
            "and nothing ran on the flow since");
+    if (engine_person_act(ctx, f)) return STEP_UNIT_PERSON_ACT;
     if (!g_sess_forking || engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
     if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
     /* A listener act in every document of this agent the timeline holds, in HTML §8.1.7.3 Processing model's list
@@ -13921,7 +13975,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 /* The person's world while its window is open: HTML §8.1.7.3's event loop "must continually run
                    through the following steps for as long as it exists", and the person can still act in the
                    document, so the timeline waits on the host for the next act (engine_set_presented). */
-                if (g_presented) { g_step_unit = STEP_UNIT_AWAIT_PERSON; return FLOW_STEP_OWED; }
+                if (g_presented) {
+                    if (engine_person_act(ctx, f)) { g_step_unit = STEP_UNIT_PERSON_ACT_AT_REST; return 0; }
+                    g_step_unit = STEP_UNIT_AWAIT_PERSON;
+                    return FLOW_STEP_OWED;
+                }
                 /* A resumed drive that never got its body back is counted on its way out. The seed is its own rung
                    above this exit and its gate answered GATE_NONE on this pass (asserted below), so reaching the exit
                    means the seed's rung answered 0: the heap holds no untaken orphan at this instant. The orphan set is not final (a live flow creates function

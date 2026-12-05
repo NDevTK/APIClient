@@ -1,4 +1,4 @@
-//! The engine process protocol, version 17: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
+//! The engine process protocol, version 18: the production ABI (engine/host/qjs_abi.h, as abi.rs calls it)
 //! carried between the zone and one sandboxed engine process over a unix stream socket. A frame is a u64
 //! little-endian payload length and the payload; a payload is the magic `ACEP`, the version as a u16, a kind
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 17;
+pub const VERSION: u16 = 18;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -26,7 +26,7 @@ pub const MAX_FROM_ENGINE: u64 = ENGINE_HEAP_MAX + 64;
 pub const INIT_FACTS: usize = 18;
 
 /// A message from the zone to the engine process.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Call {
     /// The compiled module (wasmtime's serialization, made by the zone) and the instance's first grant of the
     /// platform's room and its ceiling (as `Step`'s); answered by `Ready`.
@@ -169,6 +169,14 @@ pub enum Call {
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; stated before
     /// Init and answered by the record's refusal, empty when adopted.
     AdoptEnvironment(Vec<u8>),
+    /// qjs_person_click: the person clicked the presented window at a client point of the viewport, in CSS
+    /// pixels, which is the given screen point; after Begin.
+    PersonClick {
+        client_x: f64,
+        client_y: f64,
+        screen_x: f64,
+        screen_y: f64,
+    },
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -228,6 +236,7 @@ impl Call {
             | Call::SetObservedWorld
             | Call::SetPresented
             | Call::SetPopupsAllowed
+            | Call::PersonClick { .. }
             | Call::RequestPark => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
@@ -381,6 +390,7 @@ const RECORD_TAKE: u8 = 42;
 const LEVEL1_ACCOUNT: u8 = 43;
 const SET_POPUPS_ALLOWED: u8 = 44;
 const ADOPT_ENVIRONMENT: u8 = 45;
+const PERSON_CLICK: u8 = 46;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -609,6 +619,18 @@ impl Call {
             Call::SetPresented => bare(SET_PRESENTED),
             Call::SetPopupsAllowed => bare(SET_POPUPS_ALLOWED),
             Call::AdoptEnvironment(b) => one(ADOPT_ENVIRONMENT, b),
+            Call::PersonClick {
+                client_x,
+                client_y,
+                screen_x,
+                screen_y,
+            } => {
+                let mut w = Writer::new(PERSON_CLICK);
+                for v in [client_x, client_y, screen_x, screen_y] {
+                    w.u64(v.to_bits());
+                }
+                w.frame()
+            }
             Call::SetAttackerSite(b) => one(SET_ATTACKER_SITE, b),
             Call::SetBinaryDigest(b) => one(SET_BINARY_DIGEST, b),
             Call::ReceiveCookies(b) => one(RECEIVE_COOKIES, b),
@@ -824,6 +846,12 @@ impl Call {
             SET_PRESENTED => Call::SetPresented,
             SET_POPUPS_ALLOWED => Call::SetPopupsAllowed,
             ADOPT_ENVIRONMENT => Call::AdoptEnvironment(r.bytes()?),
+            PERSON_CLICK => Call::PersonClick {
+                client_x: f64::from_bits(r.u64()?),
+                client_y: f64::from_bits(r.u64()?),
+                screen_x: f64::from_bits(r.u64()?),
+                screen_y: f64::from_bits(r.u64()?),
+            },
             SET_ATTACKER_SITE => Call::SetAttackerSite(r.bytes()?),
             SET_BINARY_DIGEST => Call::SetBinaryDigest(r.bytes()?),
             RECEIVE_COOKIES => Call::ReceiveCookies(r.bytes()?),
@@ -1172,6 +1200,12 @@ mod tests {
             Call::SetPresented,
             Call::SetPopupsAllowed,
             Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
+            Call::PersonClick {
+                client_x: 12.5,
+                client_y: 30.0,
+                screen_x: 12.5,
+                screen_y: 92.0,
+            },
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

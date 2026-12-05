@@ -7833,7 +7833,8 @@ const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_re
                  "qjs_paint_offers", "qjs_paint_marks", "qjs_paint_complete",
                  "qjs_paint_offer_outcome", "qjs_paint_decline", "qjs_paint_elements",
                  "qjs_paint_world", "qjs_paint_forced", "qjs_paint_framed",
-                 "qjs_request_paint_every_world", "qjs_set_observed_world", "qjs_set_presented", "qjs_set_popups_allowed"];
+                 "qjs_request_paint_every_world", "qjs_set_observed_world", "qjs_set_presented", "qjs_set_popups_allowed",
+                 "qjs_person_click"];
 
 /* THE LIST IS THE ABI, SO THE ENTRY POINT AND THE LIST ARE ONE FACT AND ARE CHECKED AGAINST EACH OTHER. Both
    directions are a real defect and neither has a symptom at build time: an entry main.c defines and this omits

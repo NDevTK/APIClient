@@ -75,6 +75,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_set_observed_world", "()"),
     ("qjs_set_presented", "()"),
     ("qjs_set_popups_allowed", "()"),
+    ("qjs_person_click", "(f64,f64,f64,f64)"),
     ("qjs_adopt_environment", "i64(i64)"),
 ];
 
@@ -578,6 +579,13 @@ impl EngineInstance {
 
     pub fn qjs_set_popups_allowed(&mut self) {
         self.call("qjs_set_popups_allowed", &[], &mut []);
+    }
+
+    /// qjs_person_click: the person clicked the presented window at a client point, in CSS pixels, which is the
+    /// given screen point.
+    pub fn qjs_person_click(&mut self, client_x: f64, client_y: f64, screen_x: f64, screen_y: f64) {
+        let a = [client_x, client_y, screen_x, screen_y].map(|v| Val::F64(v.to_bits()));
+        self.call("qjs_person_click", &a, &mut []);
     }
 
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; answers the

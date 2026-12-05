@@ -8,10 +8,10 @@
  * mousedown, mouseup and click, else 0; all bubble, cancel and compose. pressure is Pointer Events' 0.5 while
  * a button is down, else 0 (CDP's force of 0 is the harness's, not a mouse's).
  * Named residual. Not covered: press and release as two tasks, the move onto the target (over/enter/move
- * events), a hit test per event, and coordinates (all 0). Next diff builds: press and release as acts at
- * successive task boundaries, the move as the press's first events, and the point from the target's layout box.
- * Absence shows as: a coordinate or hover listener reaching a value no person's click gives it, or a task a
- * pointerdown listener queued running after the click it precedes in Chrome. */
+ * events), a hit test per event, and a listener act's coordinates (all 0). Next diff builds: press and release
+ * as acts at successive task boundaries, the move as the press's first events, and a listener act's point from
+ * its target's layout box. Absence shows as: a coordinate or hover listener reaching a value no person's click
+ * gives it, or a task a pointerdown listener queued running after the click it precedes in Chrome. */
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -28,9 +28,14 @@
 #include "core/html/focus.h"
 #include "core/html/user_activation.h"
 #include "core/input/mouse_event_manager.h"
+#include "core/frame/viewport.h"
+#include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
+#include "solver/rest_unit.h"
 
 #define CLICK_STAGES(X) \
+    X(CLICK_HIT,         "the person's click's hit test at its point (CSSOM View §5's \"a box in the viewport " \
+                         "that would be a target for hit testing\", one resting drive per activation)") \
     X(CLICK_POINTERDOWN, "Pointer Events handle native mouse down (maybe send pointerdown, after HTML §6.4.2's " \
                          "activation notification)") \
     X(CLICK_MOUSEDOWN,   "Pointer Events handle native mouse down (dispatch mousedown unless PREVENT MOUSE " \
@@ -54,9 +59,13 @@ typedef struct {
     bool        started;        /* the state's values are initialized (the block starts zeroed) */
     JSValue     ev;             /* the event of the stage's dispatch (owned), JS_UNDEFINED before it is built */
     EventFireCb cb;             /* the request buffer, wide enough for a fire and for the focusing steps */
+    JSValue     target, view;   /* the element the pointer is over and its node document's Window (owned) */
+    double      client_x, client_y, screen_x, screen_y;   /* the point every event carries, in CSS pixels */
+    LayoutJob  *job;            /* the hit test's, owned through layout_job_step_ops; NULL outside CLICK_HIT */
+    HitTest     hit;            /* the hit test's walk; its nodes are the running flow's, shared by address */
 } ClickState;
 
-static int g_click_stepid = -1;
+static int g_click_stepid = -1, g_person_click_stepid = -1;
 
 static void click_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
@@ -64,15 +73,24 @@ static void click_visit(JSContext *ctx, void *st, JSStepVisit *v)
     int k;
 
     v->val(ctx, &s->ev);
+    v->val(ctx, &s->target);
+    v->val(ctx, &s->view);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
+    v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
 }
 
-/* The converted init dictionary every event of the click shares: bubbles, cancelable, composed and the view. */
-static JSValue click_init(JSContext *ctx, JSValueConst view, int buttons, int detail)
+/* The converted init dictionary every event of the click shares: bubbles, cancelable, composed, the view and the
+   point. */
+static JSValue click_init(JSContext *ctx, const ClickState *s, int buttons, int detail)
 {
     JSValue init = idl_slots_new(ctx);
+    JSValueConst view = s->view;
 
     CHECK(!JS_IsException(init), "mouse event manager: OOM building a click's event dictionary");
+    JS_SetPropertyStr(ctx, init, "screenX", JS_NewFloat64(ctx, s->screen_x));
+    JS_SetPropertyStr(ctx, init, "screenY", JS_NewFloat64(ctx, s->screen_y));
+    JS_SetPropertyStr(ctx, init, "clientX", JS_NewFloat64(ctx, s->client_x));
+    JS_SetPropertyStr(ctx, init, "clientY", JS_NewFloat64(ctx, s->client_y));
     JS_SetPropertyStr(ctx, init, "bubbles", JS_TRUE);
     JS_SetPropertyStr(ctx, init, "cancelable", JS_TRUE);
     JS_SetPropertyStr(ctx, init, "composed", JS_TRUE);
@@ -83,10 +101,10 @@ static JSValue click_init(JSContext *ctx, JSValueConst view, int buttons, int de
     return init;
 }
 
-static JSValue click_pointer_event(JSContext *ctx, const char *type, JSValueConst view, int buttons, int detail,
+static JSValue click_pointer_event(JSContext *ctx, const ClickState *s, const char *type, int buttons, int detail,
                                    bool primary)
 {
-    JSValue init = click_init(ctx, view, buttons, detail), ev;
+    JSValue init = click_init(ctx, s, buttons, detail), ev;
     JSValue pt = JS_NewString(ctx, "mouse");
 
     CHECK(!JS_IsException(pt), "mouse event manager: OOM naming a pointer type");
@@ -102,9 +120,9 @@ static JSValue click_pointer_event(JSContext *ctx, const char *type, JSValueCons
     return ev;
 }
 
-static JSValue click_mouse_event(JSContext *ctx, const char *type, JSValueConst view, int buttons)
+static JSValue click_mouse_event(JSContext *ctx, const ClickState *s, const char *type, int buttons)
 {
-    JSValue init = click_init(ctx, view, buttons, 1), t = JS_NewString(ctx, type), ev;
+    JSValue init = click_init(ctx, s, buttons, 1), t = JS_NewString(ctx, type), ev;
 
     CHECK(!JS_IsException(t), "mouse event manager: OOM naming a mouse event");
     ev = mouse_event_new_derived(ctx, mouse_event_proto(ctx), t, init, /*trusted*/ true);
@@ -131,33 +149,114 @@ static int click_fire(JSContext *ctx, ClickState *s, JSValueConst target, JSValu
     return 0;
 }
 
+/* CLICK_HIT: the hit test at the click's point, under a resting drive as core/dom/document_view.c's
+   elementFromPoint asks it; 0 once the target and view are known, else the step code to return. The target is
+   the frontmost box's element, else the root element (CSSOM View §5 elementFromPoint steps 2 and 3); a document
+   with no root element is clicked at nothing, and the click ends (JS_STEP_DONE with `*none` set). */
+static int click_hit(JSContext *ctx, ClickState *s, bool *none)
+{
+    LayoutJobDrive d;
+    lxb_dom_node_t *root = document_root_node(ctx);
+    lxb_dom_element_t *hit;
+    bool done;
+    int rc;
+
+    *none = false;
+    if (s->job == NULL) {
+        if (root == NULL) {
+            *none = true;
+            return JS_STEP_DONE;
+        }
+        s->job = layout_job_new();
+        hit_test_begin(&s->hit, root, s->client_x, s->client_y);
+    }
+    rc = layout_job_fork(ctx, &s->hdr, s->job);
+    if (rc) return rc;
+    rest_unit_begin(REST_UNIT_LAYOUT_DESCENDANTS);
+    layout_job_enter(s->job);
+    layout_job_drive_begin_resting(&d);
+    done = hit_test_ask(&s->hit, &d);
+    layout_job_drive_end(&d);
+    layout_job_leave(s->job);
+    rest_unit_end();
+    if (layout_job_declined(s->job)) {
+        rc = layout_job_fork(ctx, &s->hdr, s->job);
+        return rc ? rc : JS_STEP_YIELD;
+    }
+    if (!done) {
+        layout_job_rested(s->job);
+        return JS_STEP_YIELD;
+    }
+    hit = hit_test_target(&s->hit);
+    layout_job_free(s->job);
+    s->job = NULL;
+    s->target = node_wrap(ctx, hit ? lxb_dom_interface_node(hit) : root);
+    CHECK(!JS_IsException(s->target), "mouse event manager: OOM wrapping the person's click target");
+    s->view = JS_DupValue(ctx, document_window_of(lxb_dom_interface_node(node_of(s->target)->owner_document)));
+    return 0;
+}
+
+static const JSTrampStepDef person_click_def;
+
 static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     ClickState *s = st;
-    JSValueConst target = step_arg(&s->hdr, 0), view = step_arg(&s->hdr, 1);
+    JSValueConst target;
     JSValue in = cb_result;
+    bool none;
     int r;
     int k;
 
-    DCHECK(node_of(target) != NULL && node_of(target)->type == LXB_DOM_NODE_TYPE_ELEMENT &&
-               (JS_IsNull(view) || JS_IsObject(view)),
-           "a person's click was performed at no element, or with a view that is neither a Window nor null — a "
-           "pointer lands on an element, and listener_act_target answers one whose path reaches the listener");
     /* Input reaches a navigable's active document only: a listener that navigated or detached the document ends
        the click there, as a browser routes the rest of the press to whatever document is active then. */
     if (!s->started) {
         s->started = true;
         s->ev = JS_UNDEFINED;
+        s->job = NULL;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
+        if (s->hdr.def == &person_click_def) {
+            /* The person's click: the point the zone hands, which a window presenting the instance places inside
+               its viewport, and the hit test finds the target. */
+            JS_ToFloat64(ctx, &s->client_x, step_arg(&s->hdr, 0));
+            JS_ToFloat64(ctx, &s->client_y, step_arg(&s->hdr, 1));
+            JS_ToFloat64(ctx, &s->screen_x, step_arg(&s->hdr, 2));
+            JS_ToFloat64(ctx, &s->screen_y, step_arg(&s->hdr, 3));
+            DCHECKF(viewport_exists(ctx) && s->client_x >= 0.0 && s->client_y >= 0.0 &&
+                        s->client_x <= viewport_width(ctx) && s->client_y <= viewport_height(ctx),
+                    "the person clicked at (%g, %g), outside the viewport the window presents — the zone routes a "
+                    "point to the page only when it is over the page's area", s->client_x, s->client_y);
+            s->target = JS_UNDEFINED;
+            s->view = JS_UNDEFINED;
+        } else {
+            /* A listener act's click: its target and view are given and its point is 0. */
+            s->target = JS_DupValue(ctx, step_arg(&s->hdr, 0));
+            s->view = JS_DupValue(ctx, step_arg(&s->hdr, 1));
+            s->client_x = s->client_y = s->screen_x = s->screen_y = 0.0;
+            s->hdr.stage = CLICK_POINTERDOWN;
+        }
     }
     if (s->fphase == 0 && JS_IsUndefined(s->ev) && !document_fully_active(ctx)) {
         JS_FreeValue(ctx, in);
         return JS_STEP_DONE;
     }
+    if (s->hdr.stage == CLICK_HIT) {
+        r = click_hit(ctx, s, &none);
+        if (r || none) {
+            JS_FreeValue(ctx, in);
+            return r;
+        }
+        STEP_GOTO(s->hdr.stage, CLICK_POINTERDOWN, &s->fphase, NULL);
+    }
+    target = s->target;
+    DCHECK(node_of(target) != NULL && node_of(target)->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+               (JS_IsNull(s->view) || JS_IsObject(s->view)),
+           "a person's click was performed at no element, or with a view that is neither a Window nor null — a "
+           "pointer lands on an element, the hit test answers one, and listener_act_target answers one whose "
+           "path reaches the listener");
     if (s->hdr.stage == CLICK_POINTERDOWN) {
         if (JS_IsUndefined(s->ev)) {
             user_activation_notify(ctx);   /* pointerdown with pointerType "mouse" triggers activation */
-            s->ev = click_pointer_event(ctx, "pointerdown", view, 1, 0, true);
+            s->ev = click_pointer_event(ctx, s, "pointerdown", 1, 0, true);
         }
         if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
         s->prevent_mouse = !s->not_canceled;
@@ -170,7 +269,7 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
         } else {
             if (JS_IsUndefined(s->ev)) {
                 user_activation_notify(ctx);   /* mousedown triggers activation */
-                s->ev = click_mouse_event(ctx, "mousedown", view, 1);
+                s->ev = click_mouse_event(ctx, s, "mousedown", 1);
             }
             if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
             s->focus = s->not_canceled;
@@ -203,14 +302,14 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
     }
     if (s->hdr.stage == CLICK_POINTERUP) {
-        if (JS_IsUndefined(s->ev)) s->ev = click_pointer_event(ctx, "pointerup", view, 0, 0, true);
+        if (JS_IsUndefined(s->ev)) s->ev = click_pointer_event(ctx, s, "pointerup", 0, 0, true);
         if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
         STEP_GOTO(s->hdr.stage, CLICK_MOUSEUP, &s->fphase, NULL);
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
     }
     if (s->hdr.stage == CLICK_MOUSEUP) {
         if (!s->prevent_mouse) {
-            if (JS_IsUndefined(s->ev)) s->ev = click_mouse_event(ctx, "mouseup", view, 0);
+            if (JS_IsUndefined(s->ev)) s->ev = click_mouse_event(ctx, s, "mouseup", 0);
             if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
         }
         s->prevent_mouse = false;   /* pointerup clears the flag */
@@ -218,7 +317,7 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
     }
     DCHECK(s->hdr.stage == CLICK_CLICK, "a person's click resumed at a stage CLICK_STAGES does not name");
-    if (JS_IsUndefined(s->ev)) s->ev = click_pointer_event(ctx, "click", view, 0, 1, false);
+    if (JS_IsUndefined(s->ev)) s->ev = click_pointer_event(ctx, s, "click", 0, 1, false);
     if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
     JS_FreeValue(ctx, in);
     return JS_STEP_DONE;
@@ -231,18 +330,34 @@ static const JSTrampStepDef click_def = {
     .host_steps = 1   /* minted only by mouse_event_manager_click_new, never reachable from page code */
 };
 
+/* The person's own click at a point: the same machine from CLICK_HIT. */
+static const JSTrampStepDef person_click_def = {
+    sizeof(ClickState), click_step, NULL, 0, .visit = click_visit,   /* its completion is undefined */
+    .algorithm = "the person's click at a point: the hit test, then Pointer Events handle native mouse down, "
+                 "handle native mouse up and handle native mouse click",
+    .steps = CLICK_STEPS,
+    .host_steps = 1   /* minted only by mouse_event_manager_person_click_flow, never reachable from page code */
+};
+
 void mouse_event_manager_init(JSContext *ctx)
 {
     DCHECK(g_click_stepid < 0, "mouse_event_manager_init ran twice in one agent");
     g_click_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &click_def);
     CHECK(g_click_stepid >= 0, "no step id for a person's click");
     agent_state_id("event", &g_click_stepid, "a person's click machine (core/input/mouse_event_manager.c)");
+    DCHECK(g_person_click_stepid < 0, "mouse_event_manager_init ran twice in one agent");
+    g_person_click_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &person_click_def);
+    CHECK(g_person_click_stepid >= 0, "no step id for the person's click at a point");
+    agent_state_id("event", &g_person_click_stepid,
+                   "the person's click at a point machine (core/input/mouse_event_manager.c)");
 }
 
 void mouse_event_manager_free(void)
 {
     DCHECK(g_click_stepid >= 0, "a person's click was released in an agent that never declared it");
+    DCHECK(g_person_click_stepid >= 0, "the person's click was released in an agent that never declared it");
     g_click_stepid = -1;   /* the event row's release puts its slots back by hand, as event.c's own do */
+    g_person_click_stepid = -1;
 }
 
 JSValue mouse_event_manager_click_new(JSContext *ctx)
@@ -253,4 +368,23 @@ JSValue mouse_event_manager_click_new(JSContext *ctx)
     fn = JS_NewCFunction2(ctx, NULL, "click", 2, JS_CFUNC_step, g_click_stepid);
     CHECK(!JS_IsException(fn), "a person's click function could not be allocated");
     return fn;
+}
+
+JSValue *mouse_event_manager_person_click_flow(JSContext *ctx, double client_x, double client_y, double screen_x,
+                                               double screen_y)
+{
+    JSValue fn, argv[4];
+    JSValue *base;
+
+    DCHECK(g_person_click_stepid >= 0, "the person clicked before mouse_event_manager_init declared the machine");
+    fn = JS_NewCFunction2(ctx, NULL, "personClick", 4, JS_CFUNC_step, g_person_click_stepid);
+    CHECK(!JS_IsException(fn), "the person's click function could not be allocated");
+    argv[0] = JS_NewFloat64(ctx, client_x);
+    argv[1] = JS_NewFloat64(ctx, client_y);
+    argv[2] = JS_NewFloat64(ctx, screen_x);
+    argv[3] = JS_NewFloat64(ctx, screen_y);
+    base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 4, (JSValueConst *)argv, false);
+    JS_FreeValue(ctx, fn);
+    CHECK(base != NULL, "the person's click frame could not be allocated");
+    return base;
 }
