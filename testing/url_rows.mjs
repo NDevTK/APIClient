@@ -1,41 +1,30 @@
-// The two URL parsers this product runs, against WPT's url/resources/urltestdata.json: Lexbor's URL module (the
-// engine's, inside its sandbox) and rust-url (the trusted zone's, host/zone). Every row with an input is parsed
+// The two URL parsers this product runs, against WPT's url/resources/urltestdata.json: the engine's
+// (engine/host/browser/core/url/url.c, inside its sandbox, driven by the native program's `--url-rows`) and
+// rust-url (the trusted zone's, host/zone). Every row with an input is parsed
 // (against its base when the row names one) and its href, search and hash are compared with the row's; then the
 // two parsers' answers are compared with each other. The rows are the corpus the url/ tests read; the controls
 // are one row each that must agree and one invented row that must not, run through each parser.
 //
-//   node testing/url_rows.mjs [--wpt <checkout>]     (default engine/.work/wpt)
+//   node testing/url_rows.mjs [--wpt <checkout>] [--engine <native program>]
+//     (defaults engine/.work/wpt and engine/host/out/qjs-native-none, which `node engine/build.mjs` writes)
 "use strict";
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lexborNativeArchive } from '../engine/lexbor_source.mjs';
 import { hostExample } from '../engine/native_host.mjs';
 import { objStore } from '../engine/obj_store.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const wpt = process.argv[2] === '--wpt' ? process.argv[3] : join(ROOT, 'engine', '.work', 'wpt');
+const arg = (flag, dflt) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] : dflt; };
+const wpt = arg('--wpt', join(ROOT, 'engine', '.work', 'wpt'));
+const engine = arg('--engine', join(ROOT, 'engine', 'host', 'out', 'qjs-native-none'));
 const data = join(wpt, 'url', 'resources', 'urltestdata.json');
 if (!existsSync(data)) { console.log('  no WPT checkout at ' + wpt + ' (url/resources/urltestdata.json)'); process.exit(2); }
 
-function lexborBinary() {
-  let archive;
-  try { archive = lexborNativeArchive(join(ROOT, 'engine'), 'url-rows'); }
-  catch (e) { console.log('  ' + e.message); process.exit(2); }
-  const src = join(ROOT, 'testing', 'native', 'lexbor_url_rows.c');
-  const bin = join(ROOT, 'engine', '.work', 'url-rows', 'lexbor_url_rows-' +
-                   createHash('sha256').update(readFileSync(src)).update(archive).digest('hex').slice(0, 16));
-  if (!existsSync(bin)) {
-    mkdirSync(dirname(bin), { recursive: true });
-    execFileSync('clang', ['-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-I',
-                           join(ROOT, 'engine', 'lexbor', 'source'), src, archive, '-lm', '-o', bin], { stdio: 'inherit' });
-  }
-  return bin;
-}
-const PARSERS = [['lexbor', lexborBinary()],
-                 ['zone', hostExample(ROOT, objStore(join(ROOT, 'engine')), 'apiclient-zone', 'zone_url_rows')]];
+if (!existsSync(engine)) { console.log('  no native engine program at ' + engine); process.exit(2); }
+const PARSERS = [['engine', [engine, ['--url-rows']]],
+                 ['zone', [hostExample(ROOT, objStore(join(ROOT, 'engine')), 'apiclient-zone', 'zone_url_rows'), []]]];
 
 const hex = (s) => Buffer.from(s, 'utf8').toString('hex');
 const unhex = (h) => Buffer.from(h, 'hex').toString('utf8');
@@ -55,8 +44,8 @@ try { rev = execFileSync('git', ['-C', wpt, 'rev-parse', 'HEAD'], { encoding: 'u
 console.log(`  WPT ${rev}`);
 const answers = {};
 let bad = 0;
-for (const [name, bin] of PARSERS) {
-  const out = execFileSync(bin, { input, maxBuffer: 1 << 26 }).toString().trimEnd().split('\n');
+for (const [name, [bin, argv]] of PARSERS) {
+  const out = execFileSync(bin, argv, { input, maxBuffer: 1 << 26 }).toString().trimEnd().split('\n');
   if (verdict(control, out[0]).length) { console.log(`  ${name} CONTROL FAILED: ${verdict(control, out[0])}`); process.exit(2); }
   if (!verdict(invented, out[1]).length) { console.log(`  ${name} CONTROL FAILED: the invented hash agreed`); process.exit(2); }
   answers[name] = out;
@@ -73,6 +62,6 @@ for (const [name, bin] of PARSERS) {
   console.log(`  ${name}: ${rows.length} rows, ${n} differ from WPT (by field: ${JSON.stringify(byField)})`);
 }
 let between = 0;
-for (let i = 2; i < all.length; i++) if (answers.lexbor[i] !== answers.zone[i]) between++;
-console.log(`  lexbor and zone answer ${between} of ${rows.length} rows differently`);
+for (let i = 2; i < all.length; i++) if (answers.engine[i] !== answers.zone[i]) between++;
+console.log(`  engine and zone answer ${between} of ${rows.length} rows differently`);
 process.exit(bad === 0 ? 0 : 1);

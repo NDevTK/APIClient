@@ -1,5 +1,5 @@
 //! The row driver for testing/url_rows.mjs over the zone's URL parser (rust-url), in the protocol
-//! testing/native/lexbor_url_rows.c answers: a line is `<input hex>\t<base hex or ->`, and the answer is
+//! the engine's `--url-rows` (engine/host/test_forced.c) answers: a line is `<input hex>\t<base hex or ->`, and the answer is
 //! `failure`, or `<href hex>\t<search hex>\t<hash hex>`, search and hash as URL §6.1's getters return them.
 
 use std::io::{BufRead, Write};

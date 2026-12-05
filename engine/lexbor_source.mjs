@@ -1,5 +1,5 @@
-/* Lexbor compiled natively for the programs that link it alone: the tree-construction runner
- * (engine/treegate.mjs) and the URL rows runner (testing/url_rows.mjs). The engine itself compiles lexbor's
+/* Lexbor compiled natively for the program that links it alone: the tree-construction runner
+ * (engine/treegate.mjs). The engine itself compiles lexbor's
  * sources in its own compile (engine/build.mjs, SHARED_SOURCES); this archive is compiled from the same
  * sources with clang in the engine's development regime, so check.h's asserts are live in it as they are in
  * the engine's dev program.

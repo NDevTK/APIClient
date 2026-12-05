@@ -318,7 +318,7 @@ lxb_selectors_init(lxb_selectors_t *selectors);
  * the lxb_selectors_t object is cleared. That is, you don't need to call this
  * function every time after searching by a selector.
  *
- * @param[in] lxb_url_parser_t *
+ * @param[in] lxb_selectors_t *
  */
 LXB_API void
 lxb_selectors_clean(lxb_selectors_t *selectors);

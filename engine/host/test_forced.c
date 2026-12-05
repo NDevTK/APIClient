@@ -55137,6 +55137,80 @@ static void tf_selftest_tree_remove(lxb_html_document_t *dom, lxb_dom_element_t 
     dom_cow_discard_baseline(lxb_dom_interface_node(html));
 }
 
+/* testing/url_rows.mjs's driver: URL §4.4 "URL parsing"'s basic URL parser over one row per stdin line, run by
+   this engine's parser (core/url/url.c). A row is `<input hex>\t<base hex or ->`; the answer is `failure`, or
+   `<href hex>\t<search hex>\t<hash hex>`, where search and hash are URL §6.1's getters: "" for a null or empty
+   component, else the component after its delimiter. A base that fails to parse fails the row. */
+static void tf_hex_out(const char *s, size_t n)
+{
+    for (size_t i = 0; i < n; i++) printf("%02x", (unsigned char)s[i]);
+}
+
+static size_t tf_unhex(const char *s, size_t n, char *out)
+{
+    for (size_t i = 0; i + 1 < n; i += 2) sscanf(s + i, "%2hhx", (unsigned char *)&out[i / 2]);
+    return n / 2;
+}
+
+static void tf_url_getter(const char *component, char delim)
+{
+    if (component == NULL || component[0] == '\0') return;
+    tf_hex_out(&delim, 1);
+    tf_hex_out(component, strlen(component));
+}
+
+static int tf_url_rows(void)
+{
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t len;
+
+    while ((len = getline(&line, &cap, stdin)) > 0) {
+        char *tab, *in, *bs;
+        size_t nin, nbs;
+        UrlRecord base, u;
+        bool have_base, ok;
+
+        if (line[len - 1] == '\n') line[--len] = '\0';
+        tab = strchr(line, '\t');
+        CHECK(tab != NULL, "a URL row has no tab between its input and its base");
+        *tab = '\0';
+        in = malloc(strlen(line) / 2 + 1);
+        bs = malloc(strlen(tab + 1) / 2 + 1);
+        CHECK(in != NULL && bs != NULL, "OOM decoding a URL row");
+        nin = tf_unhex(line, strlen(line), in);
+        url_record_init(&base);
+        url_record_init(&u);
+        have_base = strcmp(tab + 1, "-") != 0;
+        ok = true;
+        if (have_base) {
+            nbs = tf_unhex(tab + 1, strlen(tab + 1), bs);
+            ok = url_parse(&base, bs, nbs, NULL);
+        }
+        ok = ok && url_parse(&u, in, nin, have_base ? &base : NULL);
+        if (!ok) {
+            printf("failure\n");
+        } else {
+            char *href = url_serialize(&u, false);
+
+            CHECK(href != NULL, "a parsed URL record did not serialize");
+            tf_hex_out(href, strlen(href));
+            printf("\t");
+            tf_url_getter(u.query, '?');
+            printf("\t");
+            tf_url_getter(u.fragment, '#');
+            printf("\n");
+            free(href);
+        }
+        url_record_free(&u);
+        url_record_free(&base);
+        free(in);
+        free(bs);
+    }
+    free(line);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     concolic_install_required();
 #if !defined(__EMSCRIPTEN__)
@@ -55213,6 +55287,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     /* The Intl host's data versions, which engine/build.mjs stamps on this artifact. */
+    if (arg_has(argc, argv, "--url-rows")) return tf_url_rows();
     if (arg_has(argc, argv, "--intl-host")) {
         IntlHostRequest req = { .op = INTL_OP_DATA_VERSION };
         char *answer = intl_host_call(&req);
