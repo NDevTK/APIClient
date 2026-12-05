@@ -1842,6 +1842,18 @@ lxb_css_property_overflow_serialize(const void *style,
                                     lexbor_serialize_cb_f cb, void *ctx);
 
 LXB_API void *
+lxb_css_property_margin_longhand(lxb_css_memory_t *memory, const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_margin_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
+
+LXB_API void *
+lxb_css_property_padding_longhand(lxb_css_memory_t *memory, const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_padding_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
+
+LXB_API void *
 lxb_css_property_overflow_longhand(lxb_css_memory_t *memory, const void *style,
                                    size_t index);
 

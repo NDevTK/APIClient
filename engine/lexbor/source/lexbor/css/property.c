@@ -14,6 +14,8 @@
 #include "lexbor/core/serialize.h"
 #include "lexbor/core/conv.h"
 
+#include "check.h"
+
 
 const lxb_css_entry_data_t *
 lxb_css_property_by_name(const lxb_char_t *name, size_t length)
@@ -188,6 +190,32 @@ lxb_css_property__keyword_serialize(const void *style,
     const lxb_css_property__keyword_t *kw = style;
 
     return lxb_css_value_serialize(kw->type, cb, ctx);
+}
+
+/* Whether two <length-percentage> values are one value, for a serializer omitting a repeated one. */
+static bool
+lxb_css_property_length_percentage_equal(const lxb_css_value_length_percentage_t *a,
+                              const lxb_css_value_length_percentage_t *b)
+{
+    if (a->type != b->type) {
+        return false;
+    }
+
+    switch (a->type) {
+        case LXB_CSS_VALUE__LENGTH:
+        case LXB_CSS_VALUE__NUMBER:
+            return a->u.length.num == b->u.length.num && a->u.length.unit == b->u.length.unit;
+
+        case LXB_CSS_VALUE__PERCENTAGE:
+            return a->u.percentage.num == b->u.percentage.num;
+
+        /* One tree: the grammar copied the value. Two trees parsed apart are written apart. */
+        case LXB_CSS_VALUE__MATH:
+            return a->u.math == b->u.math;
+
+        default:
+            return true;
+    }
 }
 
 /* _undef. */
@@ -773,6 +801,145 @@ lxb_css_property_padding_serialize(const void *property,
     return lxb_css_property_margin_serialize(property, cb, ctx);
 }
 
+/* css-box-4 §3.2 "Margin Shorthand: the margin property" and §4.2 "Padding Shorthand: the padding property":
+   "If there is only one component value, it applies to all sides. If there are two values, the top and bottom
+   margins are set to the first value and the right and left margins are set to the second. If there are
+   three values, the top is set to the first value, the left and right are set to the second, and the bottom
+   is set to the third." An omitted side is __UNDEF in the parsed value; `index` is top, right, bottom, left. */
+static const lxb_css_value_length_percentage_t *
+lxb_css_property_side(const lxb_css_value_length_percentage_t *top,
+                      const lxb_css_value_length_percentage_t *right,
+                      const lxb_css_value_length_percentage_t *bottom,
+                      const lxb_css_value_length_percentage_t *left, size_t index)
+{
+    if (right->type == LXB_CSS_VALUE__UNDEF) {
+        right = top;
+    }
+
+    switch (index) {
+        case 0:
+            return top;
+
+        case 1:
+            return right;
+
+        case 2:
+            return bottom->type == LXB_CSS_VALUE__UNDEF ? top : bottom;
+
+        default:
+            DCHECK(index == 3, "a four-side shorthand was asked for a fifth longhand");
+            return left->type == LXB_CSS_VALUE__UNDEF ? right : left;
+    }
+}
+
+/* The four sides `v` (top, right, bottom, left) as the shorthand's shortest value, CSSOM §6.7.2 "Serializing
+   CSS Values": a side the rotation above would give is omitted. False where no value sets them: a CSS-wide
+   keyword is the whole value, so it composes only when all four hold the same one. */
+static bool
+lxb_css_property_sides_compose(const void *const *values, lxb_css_value_length_percentage_t *top,
+                               lxb_css_value_length_percentage_t *right,
+                               lxb_css_value_length_percentage_t *bottom,
+                               lxb_css_value_length_percentage_t *left)
+{
+    size_t i;
+    const lxb_css_value_length_percentage_t *v[4];
+
+    for (i = 0; i < 4; i++) {
+        v[i] = values[i];
+
+        if (!lxb_css_property_values_compose(v[0]->type, v[i]->type)) {
+            return false;
+        }
+    }
+
+    *top = *v[0];
+    *right = *v[1];
+    *bottom = *v[2];
+    *left = *v[3];
+
+    if (lxb_css_property_length_percentage_equal(left, right)) {
+        left->type = LXB_CSS_VALUE__UNDEF;
+
+        if (lxb_css_property_length_percentage_equal(bottom, top)) {
+            bottom->type = LXB_CSS_VALUE__UNDEF;
+
+            if (lxb_css_property_length_percentage_equal(right, top)) {
+                right->type = LXB_CSS_VALUE__UNDEF;
+            }
+        }
+    }
+
+    return true;
+}
+
+LXB_API void *
+lxb_css_property_margin_longhand(lxb_css_memory_t *memory, const void *style, size_t index)
+{
+    const lxb_css_property_margin_t *m = style;
+    lxb_css_property_margin_top_t *side = lxb_css_property_margin_top_create(memory);
+
+    if (side != NULL) {
+        *side = *lxb_css_property_side(&m->top, &m->right, &m->bottom, &m->left, index);
+    }
+
+    return side;
+}
+
+LXB_API lxb_status_t
+lxb_css_property_margin_compose(lxb_css_memory_t *memory, const void *const *values, void **out)
+{
+    lxb_css_property_margin_t m;
+
+    *out = NULL;
+
+    if (!lxb_css_property_sides_compose(values, &m.top, &m.right, &m.bottom, &m.left)) {
+        return LXB_STATUS_OK;
+    }
+
+    *out = lxb_css_property_margin_create(memory);
+    if (*out == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    *(lxb_css_property_margin_t *) *out = m;
+
+    return LXB_STATUS_OK;
+}
+
+LXB_API void *
+lxb_css_property_padding_longhand(lxb_css_memory_t *memory, const void *style, size_t index)
+{
+    const lxb_css_property_padding_t *p = style;
+    lxb_css_property_padding_top_t *side = lxb_css_property_padding_top_create(memory);
+
+    if (side != NULL) {
+        *side = *lxb_css_property_side(&p->top, &p->right, &p->bottom, &p->left, index);
+    }
+
+    return side;
+}
+
+LXB_API lxb_status_t
+lxb_css_property_padding_compose(lxb_css_memory_t *memory, const void *const *values, void **out)
+{
+    lxb_css_property_padding_t p;
+
+    *out = NULL;
+
+    if (!lxb_css_property_sides_compose(values, &p.top, &p.right, &p.bottom, &p.left)) {
+        return LXB_STATUS_OK;
+    }
+
+    *out = lxb_css_property_padding_create(memory);
+    if (*out == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    *(lxb_css_property_padding_t *) *out = p;
+
+    return LXB_STATUS_OK;
+}
+
 /* Padding-top. */
 
 void *
@@ -1095,30 +1262,6 @@ lxb_css_property_border_left_color_serialize(const void *style,
 
 /* Border-radius: css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties". */
 
-static bool
-lxb_css_property_radius_equal(const lxb_css_value_length_percentage_t *a,
-                              const lxb_css_value_length_percentage_t *b)
-{
-    if (a->type != b->type) {
-        return false;
-    }
-
-    switch (a->type) {
-        case LXB_CSS_VALUE__LENGTH:
-        case LXB_CSS_VALUE__NUMBER:
-            return a->u.length.num == b->u.length.num && a->u.length.unit == b->u.length.unit;
-
-        case LXB_CSS_VALUE__PERCENTAGE:
-            return a->u.percentage.num == b->u.percentage.num;
-
-        /* One tree: the grammar copied the horizontal radius. Two trees parsed apart are written apart. */
-        case LXB_CSS_VALUE__MATH:
-            return a->u.math == b->u.math;
-
-        default:
-            return true;
-    }
-}
 
 /* CSSOM §6.7.2 "Serializing CSS Values": a longhand's vertical radius is omitted when it equals the horizontal,
    which the grammar would copy it from. */
@@ -1133,7 +1276,7 @@ lxb_css_property_radius_corner_serialize(const void *style,
 
     status = lxb_css_value_length_percentage_sr(&c->h, cb, ctx);
     if (status != LXB_STATUS_OK || lxb_css_property_value_is_wide(c->h.type)
-        || lxb_css_property_radius_equal(&c->h, &c->v))
+        || lxb_css_property_length_percentage_equal(&c->h, &c->v))
     {
         return status;
     }
@@ -1248,13 +1391,13 @@ lxb_css_property_radius_axis_serialize(const lxb_css_value_length_percentage_t r
 
     static const lexbor_str_t str_ws = lexbor_str(" ");
 
-    if (lxb_css_property_radius_equal(&r[3], &r[1])) {
+    if (lxb_css_property_length_percentage_equal(&r[3], &r[1])) {
         n = 3;
 
-        if (lxb_css_property_radius_equal(&r[2], &r[0])) {
+        if (lxb_css_property_length_percentage_equal(&r[2], &r[0])) {
             n = 2;
 
-            if (lxb_css_property_radius_equal(&r[1], &r[0])) {
+            if (lxb_css_property_length_percentage_equal(&r[1], &r[0])) {
                 n = 1;
             }
         }
@@ -1296,7 +1439,7 @@ lxb_css_property_border_radius_serialize(const void *style,
     }
 
     for (i = 0; i < 4; i++) {
-        if (!lxb_css_property_radius_equal(&br->h[i], &br->v[i])) {
+        if (!lxb_css_property_length_percentage_equal(&br->h[i], &br->v[i])) {
             break;
         }
     }

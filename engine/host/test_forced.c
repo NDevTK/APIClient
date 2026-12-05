@@ -45335,6 +45335,71 @@ TF_UNIT void css_serialize_url_selftest(void)
     }
 }
 
+/* css-box-4 §3.2 and §4.2's `margin` and `padding` as lexbor registry rows: each longhand by CSS 2.1 §8.3's
+   rotation, and the longhands composed back into CSSOM §6.7.2's shortest value, as Chrome 155.0.8059.84's
+   style.getPropertyValue gives each; `ser` NULL is a value Chrome drops. */
+TF_UNIT void css_four_side_selftest(void)
+{
+    static const struct { uintptr_t id; const char *v; const char *ser; } ROW[] = {
+        { LXB_CSS_PROPERTY_MARGIN, "1px 2px 1px 2px", "1px 2px" },
+        { LXB_CSS_PROPERTY_MARGIN, "1px 2px 3px 2px", "1px 2px 3px" },
+        { LXB_CSS_PROPERTY_MARGIN, "1px 1px 1px 1px", "1px" },
+        { LXB_CSS_PROPERTY_MARGIN, "auto 1px auto", "auto 1px" },
+        { LXB_CSS_PROPERTY_MARGIN, "inherit", "inherit" },
+        { LXB_CSS_PROPERTY_PADDING, "calc(-1px)", "calc(-1px)" },
+        { LXB_CSS_PROPERTY_MARGIN, "inherit 1px", NULL },
+        { LXB_CSS_PROPERTY_MARGIN, "1px inherit", NULL },
+        { LXB_CSS_PROPERTY_MARGIN, "1px 2px 3px 4px 5px", NULL },
+        { LXB_CSS_PROPERTY_PADDING, "-1px", NULL },
+        { LXB_CSS_PROPERTY_PADDING, "1px -2px", NULL },
+        { LXB_CSS_PROPERTY_PADDING, "auto", NULL },
+    };
+    size_t i, k;
+
+    for (i = 0; i < COUNTOF(ROW); i++) {
+        const lxb_css_entry_data_t *e = lxb_css_property_by_id(ROW[i].id);
+        const void *parsed[4];
+        void *whole = NULL;
+        char *side[4], *ser;
+        CssValueParse vp;
+        const lxb_css_rule_declaration_t *d;
+
+        CHECK(e != NULL && e->longhands_length == 4 && e->longhand != NULL && e->compose != NULL,
+              "margin or padding is no four-longhand registry row");
+        css_value_parse_begin(&vp);
+        d = css_value_parse(&vp, ROW[i].id, ROW[i].v, strlen(ROW[i].v));
+        if (ROW[i].ser == NULL) {
+            CHECKF(d == NULL, "lexbor typed `%s: %s`, which Chrome 155 drops", (const char *)e->name, ROW[i].v);
+            css_value_parse_end(&vp);
+            continue;
+        }
+        CHECKF(d != NULL, "lexbor refused `%s: %s`", (const char *)e->name, ROW[i].v);
+        for (k = 0; k < 4; k++) {
+            void *lv = e->longhand(vp.mem, d->u.user, k);
+
+            CHECK(lv != NULL, "a four-side longhand was not created");
+            side[k] = css_value_parse_serialize(&vp, lv, e->longhands[k]);
+        }
+        for (k = 0; k < 4; k++) {
+            const lxb_css_rule_declaration_t *ld = css_value_parse(&vp, e->longhands[k], side[k], strlen(side[k]));
+
+            CHECKF(ld != NULL, "the longhand value `%s` of `%s: %s` does not parse back", side[k],
+                   (const char *)e->name,
+                   ROW[i].v);
+            parsed[k] = ld->u.user;
+        }
+        CHECK(e->compose(vp.mem, parsed, &whole) == LXB_STATUS_OK && whole != NULL,
+              "four longhands of one shorthand value did not compose");
+        ser = css_value_parse_serialize(&vp, whole, ROW[i].id);
+        CHECKF(strcmp(ser, ROW[i].ser) == 0, "`%s: %s` composed back as `%s`, not Chrome 155's `%s`",
+               (const char *)e->name,
+               ROW[i].v, ser, ROW[i].ser);
+        free(ser);
+        for (k = 0; k < 4; k++) free(side[k]);
+        css_value_parse_end(&vp);
+    }
+}
+
 /* lexbor's `<length-percentage>` state reads a math function (css-values-4 §10) into a typed value, refuses
    one whose §10.9 type does not match, and serializes the tree it kept by §10.13. */
 TF_UNIT void css_math_property_selftest(void)
@@ -55086,6 +55151,7 @@ int main(int argc, char **argv) {
     document_policy_selftest();
     css_math_property_selftest();
     css_serialize_url_selftest();
+    css_four_side_selftest();
     css_math_selftest();   /* css-values-4 §10's grammar, §10.9's type algebra and §10.10.1's reduction —
                               BEFORE the syntax-string fixture, because EIGHT of CSS Properties and Values
                               API 1 §5.1's supported names are matched THROUGH this component (every arm of

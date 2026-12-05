@@ -113,6 +113,13 @@ static const uintptr_t lxb_css_property_isolation_keywords[2] = {
     LXB_CSS_VALUE_ISOLATE
 };
 
+static const uintptr_t lxb_css_property_margin_longhands[4] = {
+    LXB_CSS_PROPERTY_MARGIN_TOP,
+    LXB_CSS_PROPERTY_MARGIN_RIGHT,
+    LXB_CSS_PROPERTY_MARGIN_BOTTOM,
+    LXB_CSS_PROPERTY_MARGIN_LEFT
+};
+
 static const uintptr_t lxb_css_property_mix_blend_mode_keywords[17] = {
     LXB_CSS_VALUE_NORMAL,
     LXB_CSS_VALUE_MULTIPLY,
@@ -136,6 +143,13 @@ static const uintptr_t lxb_css_property_mix_blend_mode_keywords[17] = {
 static const uintptr_t lxb_css_property_overflow_longhands[2] = {
     LXB_CSS_PROPERTY_OVERFLOW_X,
     LXB_CSS_PROPERTY_OVERFLOW_Y
+};
+
+static const uintptr_t lxb_css_property_padding_longhands[4] = {
+    LXB_CSS_PROPERTY_PADDING_TOP,
+    LXB_CSS_PROPERTY_PADDING_RIGHT,
+    LXB_CSS_PROPERTY_PADDING_BOTTOM,
+    LXB_CSS_PROPERTY_PADDING_LEFT
 };
 
 static const uintptr_t lxb_css_property_place_content_longhands[2] = {
@@ -435,7 +449,8 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      &(lxb_css_property_line_height_t) {.type = LXB_CSS_LINE_HEIGHT_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "margin", 6, LXB_CSS_PROPERTY_MARGIN, lxb_css_property_state_margin,
      lxb_css_property_margin_create, lxb_css_property_margin_destroy, lxb_css_property_margin_serialize,
-     &(lxb_css_property_margin_t) {.top = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .right = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .bottom = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .left = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}}, NULL, 0, NULL, NULL, NULL, 0},
+     &(lxb_css_property_margin_t) {.top = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .right = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .bottom = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .left = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}},
+     lxb_css_property_margin_longhands, 4, lxb_css_property_margin_longhand, lxb_css_property_margin_compose, NULL, 0},
     {(lxb_char_t *) "margin-bottom", 13, LXB_CSS_PROPERTY_MARGIN_BOTTOM, lxb_css_property_state_margin_bottom,
      lxb_css_property_margin_bottom_create, lxb_css_property_margin_bottom_destroy, lxb_css_property_margin_bottom_serialize,
      &(lxb_css_property_margin_bottom_t) {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, NULL, 0, NULL, NULL, NULL, 0},
@@ -491,7 +506,8 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      &(lxb_css_property_overflow_y_t) {.type = LXB_CSS_OVERFLOW_Y_VISIBLE}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "padding", 7, LXB_CSS_PROPERTY_PADDING, lxb_css_property_state_padding,
      lxb_css_property_padding_create, lxb_css_property_padding_destroy, lxb_css_property_padding_serialize,
-     &(lxb_css_property_padding_t) {.top = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .right = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .bottom = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .left = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}}, NULL, 0, NULL, NULL, NULL, 0},
+     &(lxb_css_property_padding_t) {.top = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .right = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .bottom = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, .left = {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}},
+     lxb_css_property_padding_longhands, 4, lxb_css_property_padding_longhand, lxb_css_property_padding_compose, NULL, 0},
     {(lxb_char_t *) "padding-bottom", 14, LXB_CSS_PROPERTY_PADDING_BOTTOM, lxb_css_property_state_padding_bottom,
      lxb_css_property_padding_bottom_create, lxb_css_property_padding_bottom_destroy, lxb_css_property_padding_bottom_serialize,
      &(lxb_css_property_padding_bottom_t) {.type = LXB_CSS_VALUE__LENGTH, .u.length = {.num = 0, .is_float = false}}, NULL, 0, NULL, NULL, NULL, 0},

@@ -1870,6 +1870,24 @@ lxb_css_property_state_max_height(lxb_css_parser_t *parser,
     return lxb_css_property_state_max_width(parser, token, ctx);
 }
 
+/* css-box-4 §4.1: "Negative values for padding properties are invalid." A math function's range is checked
+   on its result (css-values-4 §10.12). */
+static bool
+lxb_css_property_state_negative(const lxb_css_value_length_percentage_t *lp)
+{
+    switch (lp->type) {
+        case LXB_CSS_VALUE__LENGTH:
+        case LXB_CSS_VALUE__NUMBER:
+            return lp->u.length.num < 0;
+
+        case LXB_CSS_VALUE__PERCENTAGE:
+            return lp->u.percentage.num < 0;
+
+        default:
+            return false;
+    }
+}
+
 static bool
 lxb_css_property_state_mp(lxb_css_parser_t *parser,
                           const lxb_css_syntax_token_t *token,
@@ -1908,12 +1926,23 @@ next:
         type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
                                      lxb_css_syntax_token_ident(token)->length);
         switch (type) {
+            /* A CSS-wide keyword is the whole value (css-cascade-5 §7.3 "Explicit Defaulting"). */
             case LXB_CSS_VALUE_INITIAL:
             case LXB_CSS_VALUE_INHERIT:
             case LXB_CSS_VALUE_UNSET:
             case LXB_CSS_VALUE_REVERT:
+                if (state != 1) {
+                    return lxb_css_parser_failed(parser);
+                }
+
                 top->type = type;
-                break;
+                lxb_css_syntax_parser_consume(parser);
+
+                token = lxb_css_syntax_parser_token_wo_ws(parser);
+                lxb_css_property_state_check_token(parser, token);
+
+                return token->type == LXB_CSS_SYNTAX_TOKEN__END ? lxb_css_parser_success(parser)
+                                                                : lxb_css_parser_failed(parser);
 
             case LXB_CSS_VALUE_AUTO:
                 if (with_auto) {
@@ -1930,7 +1959,8 @@ next:
         lxb_css_syntax_parser_consume(parser);
     }
     else if (!lxb_css_property_state_length_percentage(parser, token,
-                                    (lxb_css_value_length_percentage_t *) top))
+                                    (lxb_css_value_length_percentage_t *) top)
+             || (!with_auto && lxb_css_property_state_negative(top)))
     {
         return lxb_css_parser_failed(parser);
     }
@@ -1983,7 +2013,8 @@ lxb_css_property_state_mp_top(lxb_css_parser_t *parser,
     }
 
     if (!lxb_css_property_state_length_percentage(parser, token,
-                                                  declar->u.user))
+                                                  declar->u.user)
+        || (!with_auto && lxb_css_property_state_negative(declar->u.user)))
     {
         return lxb_css_parser_failed(parser);
     }

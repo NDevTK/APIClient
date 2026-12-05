@@ -267,18 +267,13 @@ static bool sh_length_component(const char *w, size_t n, bool percentage_too)
     return css_length_is_length_unit(w + k, n - k);
 }
 
-/* CSS 2.1 §8.3 and §8.4's FOUR-SIDE ROTATION, which `margin` and `padding` state in identical words: "If there
-   is only one component value, it applies to all sides. If there are two values, the top and bottom … are set
-   to the first value and the right and left … to the second. If there are three values, the top is set to the
-   first value, the left and right are set to the second, and the bottom is set to the third. If there are four
-   values, they apply to the top, right, bottom, and left, respectively." The table is that sentence: one row
-   per component count, four columns in the longhands' own order.
-   The component is copied verbatim and not re-validated. A keyword component elsewhere in this file is mapped
-   through its grammar to answer the canonical lower-case spelling. A `<margin-width>` is a length, a
-   percentage or `auto`, and lexbor has ALREADY parsed and validated the whole declaration into its typed
-   `lxb_css_property_margin_t` and serialized it back canonically — an invalid one never arrives, because
-   css_style_declaration.c drops lexbor's `__UNDEF` before this is called. Re-parsing the number here would be
-   a second copy of the length grammar with nothing to keep it in step. */
+/* CSS 2.1 §8.3's four-side rotation, which css-backgrounds-3 states for `border-width`, `border-style` and
+   `border-color` and css-position-3 §3.2 for `inset`: "If there is only one component value, it applies to all
+   sides. If there are two values, the top and bottom … are set to the first value and the right and left … to
+   the second. If there are three values, the top is set to the first value, the left and right are set to the
+   second, and the bottom is set to the third. If there are four values, they apply to the top, right, bottom,
+   and left, respectively." One row per component count, four columns in the longhands' own order. `margin`
+   and `padding` are lexbor registry rows, whose longhand callback applies the same rotation. */
 static const int SIDE_OF[5][4] = {
     { -1, -1, -1, -1 },   /* 0 components: not a declaration */
     {  0,  0,  0,  0 },   /* 1: all four sides */
@@ -290,18 +285,6 @@ static const int SIDE_OF[5][4] = {
 /* The four sides in the order every four-side rule in CSS states them, which is also the order of SIDE_OF's
    columns and the order `border-width: 1px 2px 3px 4px` assigns. */
 static const char *const SIDES[] = { "top", "right", "bottom", "left" };
-
-/* `margin`/`padding` name their longhands `<shorthand>-<side>`. */
-static int box_side_index(const char *shorthand, const char *longhand)
-{
-    size_t n = strlen(shorthand);
-    unsigned i;
-
-    if (strncmp(longhand, shorthand, n) != 0 || longhand[n] != '-') return -1;
-    for (i = 0; i < 4; i++)
-        if (strcmp(longhand + n + 1, SIDES[i]) == 0) return (int)i;
-    return -1;
-}
 
 /* The border group names its longhands `border-<side>-<part>` — the side in the MIDDLE, which is why the
    function above does not answer for them and why `border-width`'s rotation and `border-top`'s triple are
@@ -325,7 +308,7 @@ static int border_side_index(const char *longhand, const char *part)
 /* ---- css-position-3 §3.2 "Box Insets Shorthands: the inset-block , inset-inline , and inset properties" ----
  *
  * THE THREE ROWS ARE ONE GRAMMAR, which is why their longhand lists sit HERE beside it rather than beside
- * `LH_MARGIN` with the rest of the table's: §3.2 declares all three on two `Name:` lines of one section over
+ * the rest of the table's: §3.2 declares all three on two `Name:` lines of one section over
  * ONE component production, and the arm below and the table both read these two arrays, so there is no second
  * copy of either list to drift from the first. `inset`'s own list needs no array at all — it IS `SIDES`,
  * because §3.2 assigns "to the corresponding physical longhand properties — top , right , bottom , and left"
@@ -364,11 +347,7 @@ static bool inset_component(const char *w, size_t n)
 }
 
 /* THE COMPONENT AS THE LONGHAND'S SPECIFIED VALUE, and the keyword is CANONICALIZED where the length is
-   copied. That split is not `margin`'s, and the difference is the registry rather than a
-   preference: `margin`'s expansion may copy `auto` verbatim because lexbor TYPES `margin` and has already
-   serialized the declaration back in canonical lower case, so the raw spelling reaches it only down the
-   narrow `__UNDEF` math-function path. Lexbor types no `inset` at all, so EVERY `inset` declaration arrives
-   as the author's own bytes — `inset: AUTO` is an ordinary stylesheet and would otherwise put `AUTO` into
+   copied. Lexbor types no `inset` at all, so EVERY `inset` declaration arrives as the author's own bytes — `inset: AUTO` is an ordinary stylesheet and would otherwise put `AUTO` into
    `left`'s cascaded value for every consumer downstream to be case-insensitive about one at a time. */
 static char *inset_take(const char *w, size_t n)
 {
@@ -610,9 +589,8 @@ static bool border_part_component_valid(CssBorderPart part, const char *w, size_
 
 /* CSS 2.1 §8.3's four-side rotation applied to a shorthand whose components are `<line-width>`, `<line-style>`
    or `<color>` — css-backgrounds-3 §3.3, §3.2 and §3.1 state the identical sentence for `border-width`,
-   `border-style` and `border-color`, which is why this is SIDE_OF again and not a second table. The difference
-   from `margin` and `padding` is VALIDATION: nothing has checked these components, so each is put through its
-   grammar and a component outside it drops the whole declaration. */
+   `border-style` and `border-color`, which is why this is SIDE_OF again and not a second table. Nothing has
+   checked these components, so each is put through its grammar and a component outside it drops the whole declaration. */
 static char *border_four_side_component(const char *value, int side, CssBorderPart part)
 {
     const char *w[4], *kw;
@@ -1092,55 +1070,12 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
         }
         return NULL;   /* a border shorthand this component does not expand, or one that does not set this side */
     }
-    if (strcmp(shorthand, "margin") == 0 || strcmp(shorthand, "padding") == 0) {
-        bool is_margin = strcmp(shorthand, "margin") == 0;
-        int comp, k;
-
-        side = box_side_index(shorthand, longhand);
-        if (side < 0) return NULL;   /* this shorthand does not name that longhand */
-        /* CSS Cascade §Shorthand Properties: a CSS-wide keyword "sets all of its sub-properties to that
-           keyword", so it is the ENTIRE value and precedes the shorthand's own grammar — the same order the
-           border arms above state, and required here for the same reason now that the grammar below refuses
-           what is not a `<margin-width>`: `margin: inherit` is not one, and §7's DEFAULTING step is what
-           resolves it one property along. */
-        if (css_wide_keyword(value)) return css_sh_strdup(value);
-        n = css_shorthand_components(value, w, wl, 4);
-        /* THE COUNT IS NO LONGER LEXBOR'S TO GUARANTEE, so it is a refusal and not an assertion. This used to
-           DCHECK that the count was within CSS 2.1 §8.3 and §8.4's `{1,4}` on the grounds that lexbor parses
-           the shorthand into a four-slot typed value and can serialize nothing else — which was true while
-           every value reaching here had been through lexbor's own grammar. A declaration lexbor REFUSED now
-           reaches here too (a `margin: calc(1rem) 2px`, whose only defect in its eyes is a math function it has
-           never heard of), and its value is the RAW SOURCE SPAN with no slot count behind it. A fifth component
-           there is a page's own invalid declaration, which CSS Syntax 3 §5.5.6 "Consume a declaration" drops. */
-        if (n < 1) return NULL;
-        /* AND SO IS THE GRAMMAR. Nothing validated a refused declaration's components, so each is put through
-           the longhand's own production before any of them sets anything — css-box-4 §3.1 makes a margin
-           `<length-percentage> | auto` and §4.1 makes a padding `<length-percentage [0,∞]>`, which is why
-           `auto` is admitted for one and not the other. It runs for a lexbor-typed value too, where it is a
-           re-check that cannot fail, rather than being made conditional on which door the value came through:
-           a validation that only some callers get is the shape whose gaps are invisible.
-           §10.12 "Range Checking" is deliberately not applied — a negative `calc()` is a VALID declaration that
-           computes to the clamped value, so refusing one here would drop `padding: calc(1rem - 2rem)`. */
-        /* THROUGH `sh_length_component` AND NOT THE WIDE PREDICATE, because this arm ALSO returns its component
-           VERBATIM below — so, exactly as at `border_four_side_component`, nothing downstream re-asks and this
-           is the only check there is. The path here is narrower than that one and still real: a bare `2` never
-           arrives on its own (lexbor types `margin`, refuses it, and `cssd_undef_is_declaration` drops a
-           refused declaration carrying no math function), but `margin: calc(1px) 2` DOES — that gate admits a
-           value containing a math function and hands the whole thing here, components and all. The `2` would
-           then be copied into `margin-right` and ABORT core/css/css_length.c's parse. */
-        for (k = 0; k < n; k++)
-            if (!sh_length_component(w[k], wl[k], true) &&
-                !(is_margin && wl[k] == 4 && memcmp(w[k], "auto", 4) == 0))
-                return NULL;
-        comp = SIDE_OF[n][side];
-        return css_sh_dupn(w[comp], wl[comp]);
-    }
     /* ---- css-position-3 §3.2's `inset`, `inset-block` and `inset-inline` -----------------------------------
        ONE ARM FOR THREE ROWS, because §3.2 gives them one component production and they differ only in the
        MULTIPLIER and in which list the index is into. `inset` is `<'top'>{1,4}` and takes CSS 2.1 §8.3's
        rotation, which §3.2 states as the whole of its rule — "assigning values to the longhands representing
-       each side exactly as the margin property does for its longhands" — so it reads SIDE_OF like `margin`
-       and `border-width` rather than carrying a rotation of its own. `inset-block` and `inset-inline` are
+       each side exactly as the margin property does for its longhands" — so it reads SIDE_OF like
+       `border-width` rather than carrying a rotation of its own. `inset-block` and `inset-inline` are
        `<'top'>{1,2}` and §3.2 states THEIR rule outright too: "The first component value sets the start side,
        the second sets the end ; if omitted, the second value defaults to the first." */
     {
@@ -1161,7 +1096,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
                is what resolves it. */
             if (css_wide_keyword(value)) return css_sh_strdup(value);
             /* A COMPONENT COUNT PAST THE MULTIPLIER IS AN INVALID DECLARATION AND NOT A TRUNCATION, which is
-               `css_shorthand_components`' own -1 and the same refusal `margin` makes: nothing typed this
+               `css_shorthand_components`' own -1: nothing typed this
                value, so the count is the page's and CSS Syntax 3 §5.5.6 "Consume a declaration" drops what
                the grammar refuses. */
             n = css_shorthand_components(value, w, wl, m);
@@ -1454,8 +1389,6 @@ typedef struct {
     const char *whole_initial;
 } CssShorthandRow;
 
-static const char *const LH_MARGIN[]  = { "margin-top", "margin-right", "margin-bottom", "margin-left" };
-static const char *const LH_PADDING[] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
 /* CSS Conditional 5 §5.3's two, in its `Value:` line's order. */
 static const char *const LH_CONTAINER[] = { "container-name", "container-type" };
 static const char *const LH_BORDER_WIDTH[] = {
@@ -1556,8 +1489,6 @@ static const CssShorthandRow SHORTHANDS[] = {
        for all of them at once. */
     { "list-style",    LH_LIST_STYLE,     3, CSS_SH_LIST_STYLE, "inside url(bullet.png) upper-roman",
       LIST_STYLE_INITIAL, NULL },
-    { "margin",        LH_MARGIN,         4, CSS_SH_FOUR_SIDE, "1px 2px 3px 4px", NULL, NULL },
-    { "padding",       LH_PADDING,        4, CSS_SH_FOUR_SIDE, "1px 2px", NULL, NULL },
     /* css-inline-3 §4.2. The fixture names all three terms, in the grammar's canonical order and none of them
        at its initial, so the round trip exercises every arm of the partition at once — a `[first|last]`, an
        `<'alignment-baseline'>` and an `<'baseline-shift'>` keyword. */
