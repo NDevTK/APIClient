@@ -35,12 +35,16 @@ typedef struct {
 }
 lxb_css_value_length_t;
 
+/* `type` is LXB_CSS_VALUE__MATH where the value is a math function (css-values-4 §10), whose calculation tree
+   `u.math` is, typed in the <length-percentage> context and matching it; the tree lives in the declaration's
+   memory. */
 typedef struct {
     lxb_css_value_type_t type;
 
     union {
         lxb_css_value_length_t     length;
         lxb_css_value_percentage_t percentage;
+        struct lxb_css_math_node   *math;
     } u;
 }
 lxb_css_value_length_percentage_t;

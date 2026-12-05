@@ -446,7 +446,8 @@ lxb_css_property_width_serialize(const void *property,
             return lxb_css_value_length_sr(&width->u.length, cb, ctx);
 
         case LXB_CSS_VALUE__PERCENTAGE:
-            return lxb_css_value_percentage_sr(&width->u.percentage, cb, ctx);
+        case LXB_CSS_VALUE__MATH:
+            return lxb_css_value_length_percentage_sr(width, cb, ctx);
 
         case LXB_CSS_VALUE__UNDEF:
             /* FIXME: ???? */
@@ -1108,6 +1109,10 @@ lxb_css_property_radius_equal(const lxb_css_value_length_percentage_t *a,
 
         case LXB_CSS_VALUE__PERCENTAGE:
             return a->u.percentage.num == b->u.percentage.num;
+
+        /* One tree: the grammar copied the horizontal radius. Two trees parsed apart are written apart. */
+        case LXB_CSS_VALUE__MATH:
+            return a->u.math == b->u.math;
 
         default:
             return true;

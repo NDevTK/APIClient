@@ -627,33 +627,17 @@ static void cssd_decls_collect(CssDecls *d, const char *name, char *value, bool 
 
 /* ---- css-values-4 §10's MATH FUNCTIONS AS A DECLARATION'S VALUE -------------------------------------------
  *
- * WHY THIS IS HERE AT ALL. css-values-4 §10 "Mathematical Expressions" opens: "A math function represents a numeric value,
- * one of: <length>, <frequency>, <angle>, <time>, <flex>, <resolution>, <percentage>, <number>, <integer>
- * ...or the <length-percentage>/etc mixed types, AND CAN BE USED WHEREVER SUCH A VALUE WOULD BE VALID." The
- * vendored parser has no math functions in it at all — `calc` appears nowhere under its css module — so every
- * property whose grammar it DOES carry rejects one, and CSS Syntax 3 §5.5.6 "Consume a declaration"'s last
- * step ("If decl is valid in the current context, return it; otherwise return nothing") then drops the
- * declaration. `width: calc(100vw - 20px)` therefore never reached a length parser, and the property fell back
- * to its initial value with nothing anywhere reporting it — the failure mode CSS is worst at, because an
- * initial value is a plausible value and every layout answer derived from it looks like a measurement.
+ * css-values-4 §10: a math function "can be used wherever such a value would be valid". lexbor's
+ * `<length-percentage>` state reads one (lexbor/css/math/parse.h); its other numeric states do not yet (the
+ * named residual at lxb_css_property_state_length_percentage_math), so a math function there makes the
+ * declaration `__UNDEF` and it is re-judged here. CSS 2.1 §4.2 "Rules for handling parsing errors" is the
+ * warrant: it exists so "new values for existing properties can be added", and a math function is one.
  *
- * CSS 2.1 §4.2 "Rules for handling parsing errors" IS THE WARRANT, not an exception to it. Its whole framing
- * is forward compatibility — "To ensure that new properties and NEW VALUES FOR EXISTING PROPERTIES can be
- * added in the future, user agents are required to obey the following rules" — and it closes the illegal-value
- * rule with "A user agent conforming to a future CSS specification may accept one or more of the other rules
- * as well." A math function is exactly a new value for an existing property, and this engine is exactly the
- * later user agent. So re-judging here is not a loosening of CSS 2.1 §4.2's "user agents must ignore a declaration
- * with an illegal value"; it is the recognition that the value was never illegal, and that the parser deciding
- * so is one edition behind the value.
- *
- * WHAT IS NOT WIDENED. A declaration whose value carries no math function is lexbor's verdict and stands —
- * `display: bogus` is dropped here exactly as it was, and so is a math function whose css-values-4 §10.9 "Type
- * Checking" type does not match the production this property's grammar names. Both of those are css-syntax-3
- * §5.5.6's "return nothing", and neither becomes a crash: a page's own invalid declaration is not an engine gap.
- * The property's production is core/css/css_property_numeric.h's, and it is PER PROPERTY because the spec is:
- * css-fonts-4 §2.5's `font-size` is a `<length-percentage [0,∞]>` and css-backgrounds-3 §3.3's `<line-width>`
- * is `<length [0,∞]> | thin | medium | thick`, so `font-size: calc(50% + 2px)` is a declaration and
- * `border-top-width: calc(50% + 2px)` is not. Asking one question for both silently does one of them wrong. */
+ * A declaration whose value carries no math function keeps lexbor's verdict (`display: bogus` is dropped), and
+ * so does a math function whose §10.9 "Type Checking" type does not match the production the property's
+ * grammar names: both are CSS Syntax 3 §5.5.6's "return nothing", a page's error and no engine gap. The
+ * production is core/css/css_property_numeric.h's and it is per property: `font-size: calc(50% + 2px)` is a
+ * declaration and css-backgrounds-3 §3.3's `<line-width>` makes `border-top-width: calc(50% + 2px)` none. */
 
 /* Does `value` contain a math function at all? CSS Syntax 3 §4.3.4 "Consume an ident-like token" is the whole
    rule — a FUNCTION token is an ident sequence "immediately followed by a U+0028 LEFT PARENTHESIS" — so the
@@ -693,7 +677,7 @@ static bool cssd_has_math_function(const char *value)
    after it — decides it in full. A CSS_NUMERIC_COMPONENT property's value is a SEQUENCE of component values
    whose grammar says which position is which, and that grammar lives in the component that owns the shorthand;
    a value that is nonetheless one lone math function is still decided here, because a `{1,4}` repetition or an
-   omitted optional makes the one-component spelling legal (`margin: calc(1rem)`, `text-indent: calc(2em)`). */
+   omitted optional makes the one-component spelling legal (`border-image-width: calc(1px)`). */
 /* The longhands lexbor's registry types whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
    Color: the color property", css-backgrounds-3 §2.2 "Base Color: the background-color property" and §3.1
    "Line Colors: the border-color properties", and css-text-decor-4 §2.3 "Text Decoration Color: the
@@ -806,8 +790,7 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
     if (shape == CSS_NUMERIC_WHOLE || css_math_is_lone_function(value, strlen(value))) return false;
     DFAIL("a declaration lexbor refused carries a MATH FUNCTION as ONE COMPONENT of a multi-component value, "
           "for a property whose grammar puts a numeric production in a component position and which "
-          "core/css/css_shorthand.h does not expand — `text-indent: calc(2em) hanging` (css-text-3 §8.1's "
-          "\"[ <length-percentage> ] && hanging? && each-line?\"), `font-style: oblique calc(10deg)` "
+          "core/css/css_shorthand.h does not expand — `font-style: oblique calc(10deg)` "
           "(css-fonts-4 §2.4), `flex: 1 1 calc(100% - 10px)` (css-flexbox-1 §7.1), `border-image-width: "
           "calc(1px) 2px` (css-backgrounds-3 §5.3 'Drawing Areas: the border-image-width property'). Every one "
           "of those is VALID CSS and dropping it would be the "

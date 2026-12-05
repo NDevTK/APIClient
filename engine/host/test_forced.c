@@ -122,6 +122,7 @@
 #include "core/css/css_pending_substitution.h"   /* css-values-5 "Substitution in Shorthand Properties" */
 #include "core/css/css_shorthand.h"   /* …and the grammar its resolution step re-expands through */
 #include "core/css/css_math.h"   /* css-values-4 §10.10.1's reduction over lexbor's §10.8 tree */
+#include "core/css/css_value_parse.h"
 #include <lexbor/css/math/parse.h>   /* css-values-4 §10.8's grammar and nesting depth */
 #include "core/css/css_numeric_value.h"   /* CSS Typed OM 1 §4.3.2's create-a-type, and §5.4.1's ratio */
 #include "core/css/css_syntax_match.h"
@@ -45265,6 +45266,46 @@ static bool css_math_close(double got, double want)
     return (d < 0.0 ? -d : d) < 1e-9;
 }
 
+/* lexbor's `<length-percentage>` state reads a math function (css-values-4 §10) into a typed value, refuses
+   one whose §10.9 type does not match, and serializes the tree it kept by §10.13. */
+TF_UNIT void css_math_property_selftest(void)
+{
+    static const struct { uintptr_t id; const char *v; const char *ser; const char *why; } ROW[] = {
+        { LXB_CSS_PROPERTY_WIDTH, "calc(50% * 2 - 10px)", "calc((2 * 50%) - 10px)",
+          "§10.13 sorts a Product's number before its percentage and writes a Negate child of a Sum as ` - `" },
+        { LXB_CSS_PROPERTY_WIDTH, "min(320px, 100% - 568px)", "min(320px, 100% - 568px)",
+          "§10.13 writes a function root by name and strips each argument's parentheses" },
+        { LXB_CSS_PROPERTY_WIDTH, "calc(1px + 2em)", "calc(2em + 1px)",
+          "§10.13 sorts a Sum's dimensions by unit, ASCII case-insensitively" },
+        { LXB_CSS_PROPERTY_FONT_SIZE, "calc(-5px)", "calc(-5px)",
+          "§10.12 checks a math function's range on its result, so a negative one is no parse error" },
+        { LXB_CSS_PROPERTY_WIDTH, "calc(1px + 1s)", NULL, "§10.9: a sum of a length and a time is failure" },
+        { LXB_CSS_PROPERTY_WIDTH, "calc(2)", NULL, "§10.9: a <number> matches no <length-percentage>" },
+        { LXB_CSS_PROPERTY_WIDTH, "calc(1px) 2px", NULL, "a math function is one component value" },
+    };
+    size_t i;
+
+    for (i = 0; i < COUNTOF(ROW); i++) {
+        CssValueParse vp;
+        const lxb_css_rule_declaration_t *d;
+        char *ser;
+
+        css_value_parse_begin(&vp);
+        d = css_value_parse(&vp, ROW[i].id, ROW[i].v, strlen(ROW[i].v));
+        if (ROW[i].ser == NULL) {
+            CHECKF(d == NULL, "lexbor typed `%s`, which it must refuse: %s", ROW[i].v, ROW[i].why);
+            css_value_parse_end(&vp);
+            continue;
+        }
+        CHECKF(d != NULL, "lexbor refused `%s`, a math function its state must read: %s", ROW[i].v, ROW[i].why);
+        ser = css_value_parse_serialize(&vp, d->u.user, ROW[i].id);
+        CHECKF(strcmp(ser, ROW[i].ser) == 0, "lexbor serialized `%s` as `%s`, not `%s`: %s", ROW[i].v, ser,
+               ROW[i].ser, ROW[i].why);
+        free(ser);
+        css_value_parse_end(&vp);
+    }
+}
+
 TF_UNIT void css_math_selftest(void)
 {
     /* §10.9's LAST RULE, asked with no resolver at all: does this math function resolve to this production? */
@@ -54974,6 +55015,7 @@ int main(int argc, char **argv) {
     csp_element_matching_selftest();
     csp_url_matching_selftest();
     document_policy_selftest();
+    css_math_property_selftest();
     css_math_selftest();   /* css-values-4 §10's grammar, §10.9's type algebra and §10.10.1's reduction —
                               BEFORE the syntax-string fixture, because EIGHT of CSS Properties and Values
                               API 1 §5.1's supported names are matched THROUGH this component (every arm of

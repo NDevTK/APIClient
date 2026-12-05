@@ -6,6 +6,7 @@
 
 #include "lexbor/css/css.h"
 #include "lexbor/css/value/res.h"
+#include "lexbor/css/math/serialize.h"
 
 #include "lexbor/core/serialize.h"
 #include "lexbor/core/conv.h"
@@ -150,6 +151,9 @@ lxb_css_value_length_percentage_sr(const lxb_css_value_length_percentage_t *lp,
 
         case LXB_CSS_VALUE__PERCENTAGE:
             return lxb_css_value_percentage_sr(&lp->u.percentage, cb, ctx);
+
+        case LXB_CSS_VALUE__MATH:
+            return lxb_css_math_serialize(lp->u.math, cb, ctx);
 
         case LXB_CSS_VALUE__UNDEF:
             /* FIXME: ???? */

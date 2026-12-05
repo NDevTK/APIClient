@@ -26,8 +26,8 @@ at_rules = {
 
 # css-sizing-3 §3.2 "Sizing Values: the <length-percentage>, auto | none, stretch, min-content, max-content,
 # and fit-content values".
-min_max = ["min-content", "max-content", "fit-content", "_length", "_percentage", "_number", "_angle"]
-margin_padding = ["auto", "_length", "_percentage"]
+min_max = ["min-content", "max-content", "fit-content", "_length", "_percentage", "_number", "_angle", "_math"]
+margin_padding = ["auto", "_length", "_percentage", "_math"]
 border_values = ["thin", "medium", "thick",
                  "none", "hidden", "dotted", "dashed", "solid", "double",
                  "groove", "ridge", "inset", "outset", "_length"]
@@ -151,10 +151,10 @@ styles = {
     # css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties": four longhands of a horizontal and a
     # vertical radius each, and the `border-radius` shorthand over them in top-left, top-right, bottom-right,
     # bottom-left order.
-    "border-top-left-radius": {"values": ["_length", "_percentage"], "initial": "&(lxb_css_property_border_top_left_radius_t) " + radius_0},
-    "border-top-right-radius": {"values": ["_length", "_percentage"], "initial": "&(lxb_css_property_border_top_right_radius_t) " + radius_0},
-    "border-bottom-right-radius": {"values": ["_length", "_percentage"], "initial": "&(lxb_css_property_border_bottom_right_radius_t) " + radius_0},
-    "border-bottom-left-radius": {"values": ["_length", "_percentage"], "initial": "&(lxb_css_property_border_bottom_left_radius_t) " + radius_0},
+    "border-top-left-radius": {"values": ["_length", "_percentage", "_math"], "initial": "&(lxb_css_property_border_top_left_radius_t) " + radius_0},
+    "border-top-right-radius": {"values": ["_length", "_percentage", "_math"], "initial": "&(lxb_css_property_border_top_right_radius_t) " + radius_0},
+    "border-bottom-right-radius": {"values": ["_length", "_percentage", "_math"], "initial": "&(lxb_css_property_border_bottom_right_radius_t) " + radius_0},
+    "border-bottom-left-radius": {"values": ["_length", "_percentage", "_math"], "initial": "&(lxb_css_property_border_bottom_left_radius_t) " + radius_0},
     "border-radius": {"values": [], "longhands": ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"], "initial": "&(lxb_css_property_border_radius_t) {.h = {%s}, .v = {%s}}" % (radius4_0, radius4_0)},
 
     "border-top-color": {"values": [], "initial": "&(lxb_css_property_border_top_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
@@ -194,7 +194,7 @@ styles = {
     "text-align": {"values": ["start", "end", "left", "right", "center", "justify", "-webkit-left", "-webkit-right", "-webkit-center", "-webkit-match-parent", "-webkit-auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_START}"},
     "text-align-last": {"values": ["auto", "start", "end", "left", "right", "center", "justify"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "text-justify": {"values": ["auto", "none", "inter-word", "inter-character"], "initial": "&(lxb_css_property_text_justify_t) {.type = LXB_CSS_TEXT_JUSTIFY_AUTO}"},
-    "text-indent": {"values": ["_length", "_percentage", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}}"},
+    "text-indent": {"values": ["_length", "_percentage", "_math", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}}"},
     "white-space": {"values": ["normal", "pre", "nowrap", "pre-wrap", "break-spaces", "pre-line"], "initial": "&(lxb_css_property_white_space_t) {.type = LXB_CSS_WHITE_SPACE_NORMAL}"},
     "tab-size": {"values": ["_number", "_length"], "initial": "&(lxb_css_property_tab_size_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 8, .is_float = false}}}"},
     "word-break": {"values": ["normal", "keep-all", "break-all", "break-word"], "initial": "&(lxb_css_property_word_break_t) {.type = LXB_CSS_WORD_BREAK_NORMAL}"},
@@ -212,7 +212,7 @@ styles = {
     "font-weight": {"values": ["normal", "bold", "_number", "bolder", "lighter"], "initial": "&(lxb_css_property_font_weight_t) {.type = LXB_CSS_FONT_WEIGHT_NORMAL}"},
     "font-stretch": {"values": ["normal", "_percentage", "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"], "initial": "&(lxb_css_property_font_stretch_t) {.type = LXB_CSS_FONT_STRETCH_NORMAL}"},
     "font-style": {"values": ["normal", "italic", "oblique"], "initial": "&(lxb_css_property_font_style_t) {.type = LXB_CSS_FONT_STYLE_NORMAL}"},
-    "font-size": {"values": ["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "larger", "smaller", "math", "_length"], "initial": "&(lxb_css_property_font_size_t) {.type = LXB_CSS_FONT_SIZE_MEDIUM}"},
+    "font-size": {"values": ["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "larger", "smaller", "math", "_length", "_math"], "initial": "&(lxb_css_property_font_size_t) {.type = LXB_CSS_FONT_SIZE_MEDIUM}"},
 
     # https://drafts.csswg.org/css-page-floats/
 
@@ -222,7 +222,7 @@ styles = {
     # `clear` does not; the two value sets are not nested, so `both` is kept beside the draft's.
     "clear": {"values": ["inline-start", "inline-end", "block-start", "block-end", "left", "right", "top", "bottom", "none", "both"], "initial": "&(lxb_css_property_clear_t) {.type = LXB_CSS_CLEAR_NONE}"},
     "float-defer": {"values": ["_integer", "last", "none"], "initial": "&(lxb_css_property_float_defer_t) {.type = LXB_CSS_FLOAT_DEFER_NONE}"},
-    "float-offset": {"values": ["_length", "_percentage"], "initial": "&(lxb_css_property_float_offset_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}"},
+    "float-offset": {"values": ["_length", "_percentage", "_math"], "initial": "&(lxb_css_property_float_offset_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}"},
 
     # https://drafts.csswg.org/css-exclusions/
 
@@ -279,7 +279,7 @@ styles = {
     "vertical-align": {"values": ["first", "last"], "initial": "&(lxb_css_property_vertical_align_t) {.type = LXB_CSS_ALIGNMENT_BASELINE_BASELINE}"},
     "baseline-source": {"values": ["auto", "first", "last"], "initial": "&(lxb_css_property_baseline_source_t) {.type = LXB_CSS_BASELINE_SOURCE_AUTO}"},
     "alignment-baseline": {"values": ["baseline", "text-bottom", "alphabetic", "ideographic", "middle", "central", "mathematical", "text-top"], "initial": "&(lxb_css_property_alignment_baseline_t) {.type = LXB_CSS_ALIGNMENT_BASELINE_BASELINE}"},
-    "baseline-shift": {"values": ["_length", "_percentage", "sub", "super", "top", "center", "bottom"], "initial": "&(lxb_css_property_baseline_shift_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}"},
+    "baseline-shift": {"values": ["_length", "_percentage", "_math", "sub", "super", "top", "center", "bottom"], "initial": "&(lxb_css_property_baseline_shift_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}"},
     "line-height": {"values": ["normal", "_number", "_length", "_percentage"], "initial": "&(lxb_css_property_line_height_t) {.type = LXB_CSS_LINE_HEIGHT_NORMAL}"},
 
     # https://drafts.csswg.org/css2/#z-index

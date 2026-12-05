@@ -11,6 +11,7 @@
 #include "lexbor/css/unit.h"
 #include "lexbor/css/property/state.h"
 #include "lexbor/css/property/res.h"
+#include "lexbor/css/math/parse.h"
 
 
 #ifndef LEXBOR_DISABLE_INTERNAL_EXTERN
@@ -112,6 +113,43 @@ lxb_css_property_state_length(lxb_css_parser_t *parser,
     return true;
 }
 
+/* css-values-4 §10: a math function "can be used wherever such a value would be valid", so a FUNCTION token
+   naming one is a <length-percentage> when §10.9's type of its tree, typed in that calculation context
+   (§10.9.1), matches it. False without consuming for a function that is no math function. The parse consumes
+   a math function through its closing parenthesis, so refusing one fails the rule here: the stream is past
+   the token the caller holds, and no grammar calling this takes a math function by another branch.
+   Named residual: the <length>, <number>, <integer>, <percentage> and mixed number states below do not read a
+   math function yet. The next diff gives each this arm with its own production. Until then a math function
+   there makes the declaration `__UNDEF`, which the host's cssd_undef_is_declaration re-judges. */
+static bool
+lxb_css_property_state_length_percentage_math(lxb_css_parser_t *parser,
+                                              const lxb_css_syntax_token_t *token,
+                                              lxb_css_value_length_percentage_t *lp)
+{
+    lxb_css_math_node_t *root;
+
+    if (lxb_css_math_function_by_name(lxb_css_syntax_token_function(token)->data,
+                                      lxb_css_syntax_token_function(token)->length)
+        == LXB_CSS_MATH_FUNCTION__UNDEF)
+    {
+        return false;
+    }
+
+    root = lxb_css_math_parse(parser, token, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE);
+
+    if (root == NULL || lxb_css_math_type_is_failure(&root->type)
+        || !lxb_css_math_type_matches(&root->type, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE))
+    {
+        (void) lxb_css_parser_failed(parser);
+        return false;
+    }
+
+    lp->type = LXB_CSS_VALUE__MATH;
+    lp->u.math = root;
+
+    return true;
+}
+
 static bool
 lxb_css_property_state_length_percentage(lxb_css_parser_t *parser,
                                          const lxb_css_syntax_token_t *token,
@@ -120,6 +158,9 @@ lxb_css_property_state_length_percentage(lxb_css_parser_t *parser,
     const lxb_css_data_t *unit;
 
     switch (token->type) {
+        case LXB_CSS_SYNTAX_TOKEN_FUNCTION:
+            return lxb_css_property_state_length_percentage_math(parser, token, lp);
+
         case LXB_CSS_SYNTAX_TOKEN_DIMENSION:
             unit = lxb_css_unit_absolute_relative_by_name(lxb_css_syntax_token_dimension(token)->str.data,
                                                           lxb_css_syntax_token_dimension(token)->str.length);
@@ -3280,7 +3321,8 @@ lxb_css_property_state_font_size(lxb_css_parser_t *parser,
     res = lxb_css_property_state_length_percentage(parser, token, &fs->length);
 
     if (res) {
-        if (fs->length.u.length.num < 0) {
+        /* css-values-4 §10.12: a math function's range is checked on its result, not its text. */
+        if (fs->length.type != LXB_CSS_VALUE__MATH && fs->length.u.length.num < 0) {
             return lxb_css_parser_failed(parser);
         }
 
@@ -5607,6 +5649,11 @@ lxb_css_property_state_radius(lxb_css_parser_t *parser,
 
     if (lp->type == LXB_CSS_VALUE__PERCENTAGE) {
         return lp->u.percentage.num >= 0;
+    }
+
+    /* css-values-4 §10.12: a math function's range is checked on its result, not its text. */
+    if (lp->type == LXB_CSS_VALUE__MATH) {
+        return true;
     }
 
     return lp->u.length.num >= 0;
