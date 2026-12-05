@@ -2029,7 +2029,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     CssPx mt, ml, mr, hyp, cb_left, cb_right, y, h0, border_w = css_px(0.0), left, right;
     bool auto_w, any = false, held_float = false;
     size_t n, i, last = 0;
-    char cbuf[160], vbuf[64];
+    char cbuf[160], pbuf[160], vbuf[64];
 
     *moved = false;
     *band_h = css_px(0.0);
@@ -2045,14 +2045,35 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
        them rather than from the band alone. Next: their width algorithms run over the band. How its absence shows:
        this refusal firing for a table or a replaced element after a float. */
     if (table_wrapper_generates(css_computed_display(ce)) || replaced_element_is(ce) ||
-        !css_computed_keyword_is(ce, "clear", CSS_KEYWORD_NONE) || held_float) {
+        !css_computed_keyword_is(ce, "clear", CSS_KEYWORD_NONE)) {
         DFAILF("%s (computed `clear` `%s`) follows a float in its block formatting context and must not overlap it "
-               "(CSS 2.2 §9.5). BUILD its placement beside the floats for a table, a replaced element, a box with "
-               "`clear` set, and a parent whose top margin still escapes past a float it holds",
+               "(CSS 2.2 §9.5). BUILD its placement beside the floats for a table, a replaced element and a box "
+               "with `clear` set",
                box_subject(ce, cbuf, sizeof cbuf),
                box_subject_computed(ce, "clear", vbuf, sizeof vbuf));
         free(v);
         return true;
+    }
+    /* A float `el` holds sits at `el`'s top content edge, which the run escaping through it decides, so that edge
+       is recorded before the floats are placed. Chrome for Testing 155.0.8059.84 collapses the box's own top
+       margin into that run where the box fits beside the floats and not where it goes below them (the lane's
+       heldfloat measurement: a 10px margin moves the parent's content edge down by 10px in the first case and
+       leaves it in the second). Where that margin does not lengthen the run, both cases give one edge.
+       Named residual. Not covered: a margin that lengthens the run. Next: the fit decided over the held floats
+       at both edges before either is recorded. Absence shows as the refusal below for such a box. */
+    if (held_float && !*has_frame) {
+        BfRun with = bf_run_merge(w->run, bf_run_of(used_value_px(ce, "margin-top")));
+
+        if (bf_run_value(with).px != bf_run_value(w->run).px) {
+            DFAILF("%s follows a float its parent %s holds while the parent's top margin escapes, and its own top "
+                   "margin lengthens that run. BUILD the fit beside the floats decided at both top content edges "
+                   "(CSS 2.2 §9.5)", box_subject(ce, cbuf, sizeof cbuf), box_subject(el, pbuf, sizeof pbuf));
+            free(v);
+            return true;
+        }
+        *frame_top = bf_frame_top(el, e, w->run);
+        flow_placement_bfc_frame_record(el, *frame_top);
+        *has_frame = true;
     }
     if (!bf_require_floats_placeable(el, ce, v, last)) {
         free(v);
