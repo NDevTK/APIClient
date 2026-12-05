@@ -2838,6 +2838,12 @@ bool css_shorthand_complete_for(const char *longhand)
         "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
         "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
         "caption-side", "table-layout", "border-collapse", "border-spacing",
+        /* css-backgrounds-3 §4.1's `border-radius`, a registry row, is the only shorthand over the four
+           physical corner radii; css-logical-1's flow-relative corner radii are longhands with no shorthand. */
+        "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
+        "border-bottom-left-radius",
+        /* css-text-decor-3 §2.4's `text-decoration`, a registry row, is the only shorthand over these three. */
+        "text-decoration-line", "text-decoration-style", "text-decoration-color",
         "align-items", "align-self", "justify-items", "justify-self",
         /* css-align-3 §5.2's `place-content`, a registry row, is the only shorthand over these two, and
            none sets css-display-3 §3's `order`. */
