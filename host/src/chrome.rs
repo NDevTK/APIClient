@@ -54,8 +54,8 @@ pub enum ChromeInput {
 /// state the zone hands over is applied to it as view state and its picture handed to `show`, a state followed
 /// by a newer one before it is drawn being skipped. Each click is the person's act in the instance, whose hit
 /// test names the element's intent, handed to the zone with `zone` woken. An instance that fails or answers
-/// what the zone refuses is shut down (bad_message.rs) and a fresh one seated with the zone's latest state, as
-/// Chromium kills a renderer for a bad message and the browser goes on; the zone never ends for it.
+/// what the zone refuses is shut down (bad_message.rs), as Chromium kills a renderer for a bad message and the
+/// browser goes on; the zone never ends for it, and the next input seats a fresh one with the zone's latest state.
 pub fn run(
     e: ChromeEngine,
     inputs: Receiver<ChromeInput>,
@@ -102,13 +102,11 @@ pub fn run(
                 }
             }),
         };
+        // A fresh instance is seated by the next input only, a new state or the person's click, never by the
+        // failure: a document the instance always fails on costs one instance per input, as Chromium's crashed
+        // renderer waits for the person's reload.
         if let Err(f) = answered {
             c.gone(f);
-            // The zone's latest state shown by a fresh instance; one that fails as it is seated is gone too, and
-            // the next input seats another.
-            if let Err(f) = c.draw() {
-                c.gone(f);
-            }
         }
     }
     if let Some(p) = c.process.take()
