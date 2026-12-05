@@ -12,22 +12,15 @@
  * attributes"'s `<source-size-value>` (core/html/image_source_set.c). One grammar answered from three places
  * is the defect CLAUDE.md §per-realm names; one answered from one place is this file.
  *
- * WHAT LEXBOR PROVIDED AND WHAT IS PORTED HERE. The vendored fork ships CSS Syntax 3's TOKENIZER and nothing
- * about math functions — `calc` does not appear anywhere under its css module, and `lxb_css_unit_t` is a
- * dimension-unit enum that stops short of §6.1.1's `r`-prefixed font metrics, §6.1.2.1's `sv*`/`lv*`/`dv*`
- * viewport families and css-grid-2 §7.2.4's `fr`. So the tokenizer is USED (CLAUDE.md's bind-before-build
- * order stops at "existing Lexbor module" for the token stream) and §10.8's grammar, §10.9's type algebra and
- * §10.10.1's simplification are PORTED. The unit tables are not ported at all: §6's `<length>` set is
- * core/css/css_length.h's and §7's other three families are core/css/css_dimension.h's, which is what keeps
- * this file from becoming a fourth answer to "is `dvmin` a length".
+ * What lexbor provides and what is ported here. Lexbor supplies CSS Syntax 3's tokenizer and, in
+ * lexbor/css/math/type.h, CSS Typed OM 1 §4.3.2 "Numeric Value Typing": the type map, its percent hint and the
+ * add, multiply and invert §10.9 links to by name. §10.8's grammar and §10.10.1's simplification are ported
+ * here. The unit tables are core/css/css_length.h's (§6's `<length>`) and core/css/css_dimension.h's (§7's
+ * other families), so this file is not another answer to "is `dvmin` a length".
  *
- * THE TYPE ALGEBRA IS NOT ARITHMETIC ON NUMBERS AND THAT IS THE WHOLE DIFFICULTY. §10.9 makes a calculation's
- * type a MAP from base type to integer exponent plus a PERCENT HINT, and the three operations over it — add,
- * multiply, invert — live in CSS Typed OM 1 §4.3.2 "Numeric Value Typing", which §10.9 links to by name rather
- * than restating. `100vw - 20px` is valid because adding «["length" → 1]» to itself succeeds; `100vw * 20px`
- * is NOT invalid at all but resolves to «["length" → 2]», which §10.9's last rule then refuses because it
- * matches none of the productions a math function can resolve to. A hand-rolled "is everything the same unit"
- * check gets both of those wrong in opposite directions, which is why the algebra is written out in full.
+ * The type algebra is not arithmetic on numbers. `100vw - 20px` is valid because adding «["length" → 1]» to
+ * itself succeeds; `100vw * 20px` resolves to «["length" → 2]», which §10.9's last rule refuses because it
+ * matches no production a math function can resolve to.
  *
  * THE PERCENT HINT IS WHERE THE CALCULATION CONTEXT ENTERS. §10.9.1 "Calculation Contexts": "Math functions
  * always inherit the calculation context from wherever they're used" — so `width: calc(25% + 50px)` types its
@@ -68,63 +61,17 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include <lexbor/css/math/type.h>
+
 #include "core/css/css_length.h"
 
 /* §10.10's calculation tree, as css_math.c keeps it where §10.10.1 stops (see CssMathValue). */
 typedef struct CssMathTree CssMathTree;
 
-/* CSS Typed OM 1 §4.3.2 "Numeric Value Typing"'s BASE TYPES, in that section's own order: "The base types are
-   "length", "angle", "time", "frequency", "resolution", "flex", and "percent". The ordering of a type's
-   entries always matches this base type ordering." The order is kept because the spec states it, so a future
-   §10.13 "Serialization" reads the entries out in the order it is defined over rather than re-deriving one. */
-typedef enum {
-    CSS_MATH_LENGTH = 0,
-    CSS_MATH_ANGLE,
-    CSS_MATH_TIME,
-    CSS_MATH_FREQUENCY,
-    CSS_MATH_RESOLUTION,
-    CSS_MATH_FLEX,
-    CSS_MATH_PERCENT,
-    CSS_MATH_BASE_COUNT
-} CssMathBase;
-
-/* §4.3.2: "The percent hint is either null or a base type." NULL is a POSITIVE statement and not an absence —
-   it says the calculation carries no percentage that has been re-expressed as another type — which is why the
-   matching rules below test it rather than defaulting past it. */
 /* css-values-4 §10.8 "Syntax": "UAs must support calculations of ... at least 32 levels of nesting (parentheses
    and/or functions)", and one nested deeper "must be treated as if it were invalid". The levels this user agent
    supports, counting the outermost function as one. */
 #define CSS_MATH_NESTING_SUPPORTED 256
-
-#define CSS_MATH_HINT_NULL (-1)
-
-/* §4.3.2's FAILURE, WHICH IS A VALUE OF THIS RECORD AND NOT AN ABSENCE OF ONE — "The types can't be added.
-   Return failure", and the same for multiply. It has to be REPRESENTABLE, and CSS Typed OM 1 §4.3.1's toSum is
-   the member that forces it: its last step is "Return a new CSSMathSum object whose values internal slot is set
-   to result", which is §4.3.4's spec-internal mint and states NO type step at all — so `CSS.px(1).toSum("px",
-   "s")` is a CSSMathSum of `1px` and `0s` whose type is failure, handed back rather than refused. A TypeError
-   there would be a refusal §4.3.1 does not state; §4.3.4's constructors are where the TypeError lives ("If type
-   is failure, throw a TypeError"), and toSum does not go through one. THAT LAST CLAUSE IS THE WHOLE LOAD-
-   BEARING READING AND A CONFORMANCE FILE ASSERTS ITS OPPOSITE; the two sentences of the standard that settle
-   it, and what in this header would become unreachable if it flipped, are written out at `nv_to_sum_result` in
-   core/css/css_numeric_value.c. Nothing here restates them, so there is one place to correct if it turns.
-   IT IS ENCODED IN THE HINT AND NOT IN A SECOND FIELD, so the record has exactly ONE representation of failure
-   and a `failure` flag cannot disagree with a hint beside it. It is also TRUE of a failure rather than a
-   sentinel chosen for convenience: §4.3.2 says "The percent hint is either null or a base type" of a TYPE, and
-   a failure is not a type, so it has neither. The encoding makes every hint test in this component a tripwire
-   in the direction that matters — a failure reaching §4.3.2's apply-the-percent-hint, or §4.3.1's type() member
-   reading a hint out, is neither null nor in range and aborts instead of answering plausibly. */
-#define CSS_MATH_HINT_FAILURE (-2)
-
-/* §4.3.2's TYPE: "a map of base types to integers (denoting the exponent of each type, so a <length>², such as
-   from calc(1px * 1em), is «["length" → 2]»), and an associated percent hint". The map is DENSE here because
-   there are seven keys and the spec fixes their order: an absent key and a zero exponent are the same fact in
-   every rule §4.3.2 states ("all the entries of type1 with NON-ZERO values are contained in type2 with the
-   same value"), so a sparse map would carry a distinction no algorithm reads. */
-typedef struct {
-    int exp[CSS_MATH_BASE_COUNT];
-    int hint;                       /* CSS_MATH_HINT_NULL, CSS_MATH_HINT_FAILURE, or one of CssMathBase */
-} CssMathType;
 
 /* THE PRODUCTION A CALLER WANTS, which is BOTH §10.9.1's calculation context and §10.9's last rule's question.
    They are one parameter because in the spec they are one fact: a math function "always inherits the
@@ -183,65 +130,7 @@ bool css_math_is_function(const char *name, size_t len);
    So the TABLE is one fact and each specification asks its own question of it; §4.3.2's two extra branches
    stand at ITS site (core/css/css_numeric_value.h) and this entry keeps §10.9's answer exactly. A second copy
    of the table here would be the copy that disagrees about `dvmin` the day one of them is edited. */
-bool css_math_unit_base(const char *unit, size_t len, CssMathBase *base);
-
-/* THE TWO TYPES §4.3.2's create-a-type BRANCHES END AT — a type with no entries at all and a null percent
-   hint (§4.3.2: "unit is "number" → Return «[ ]» (empty map)", and §10.9's own terminal rule for a
-   `<number>`), and a type whose sole entry is one base type at exponent 1 ("unit is a <length> unit → Return
-   «[ "length" → 1 ]»", and the same sentence for the other five productions and for "percent").
-   THEY ARE PUBLIC FOR THE SAME REASON `css_math_unit_base` IS: the algebra below is §4.3.2's, this file is
-   where §10.9 links to it, and CSS Typed OM 1 §4.3.1's `type()` needs the map that the nine-branch entry at
-   core/css/css_numeric_value.h assembles. A second pair of constructors there would be a second statement of
-   "in all cases the associated percent hint is null" — the one sentence every rule in §4.3.2 is written
-   against — in a file that does not own the struct. */
-CssMathType css_math_type_number(void);
-CssMathType css_math_type_of(CssMathBase base);
-
-/* §4.3.2's THIRD answer — "Return failure" — as a value of the record above, and the predicate that reads it.
-   See CSS_MATH_HINT_FAILURE for why it must be storable at all and why it is spelled in the hint.
-   THE EXPONENTS OF A FAILURE ARE ZEROED AND MEAN NOTHING; nothing may read them, which is what the predicate is
-   for. A caller holding a type that may be failure asks this BEFORE it asks anything else about it. */
-CssMathType css_math_type_failure(void);
-bool        css_math_type_is_failure(const CssMathType *t);
-
-/* §4.3.2 Numeric Value Typing's THREE OPERATIONS OVER A TYPE — "To add two types type1 and type2", "To
-   multiply two types type1 and type2" and "To invert a type type". FALSE is the failure both binary ones can
-   answer ("return failure"); invert has no way to refuse and answers a failure TYPE.
-   ALL THREE ARE TOTAL OVER A FAILURE OPERAND, AND THAT IS THIS PORT'S ANSWER WHERE THE DRAFT IS SILENT.
-   §4.3.2 states each of them over TYPES, and a failure is not one — both standards that call them PROPAGATE at
-   the caller instead (css-values-4 §10.9 Type Checking: "attempt to add the types of the left and right
-   arguments. If this returns failure, the entire calculation's type is failure"; §4.3.4's list constructors:
-   "If type is failure, throw a TypeError"). Propagation is nonetheless FORCED rather than chosen, by the one
-   operand that cannot be refused anywhere: §4.3.4's CSSMathInvert constructor has NO type step, so
-   `new CSSMathInvert(CSS.px(1).toSum("px","s"))` MUST be built and MUST have a type, and §4.3.4's rule for it
-   is "the same as the type of its value internal slot, but with all values negated" — which over a failure has
-   no answer but failure. Making the three TOTAL puts that propagation in ONE place instead of at each caller,
-   where a forgotten check would read a failure's zeroed exponents as «[ ]» and answer `<number>`: the absorbing
-   arm is compiled into release, unlike the DCHECK a strict version would have been guarded by.
-   ONLY TWO OF THE THREE CARRY AN ARM. Add and multiply READ both operands' percent hints before anything else,
-   and a failure's is neither null nor a base type, so each tests for it first. Invert reads no hint — §4.3.2
-   states it as "a percent hint matching that of type" — so the hint failure is written in is the one thing that
-   algorithm is defined to carry through unchanged, and its totality is a property of the encoding rather than a
-   branch. That is stated at the site, because a reader who does not know it would add the branch back.
-   THEY ARE PUBLIC FOR THE REASON `css_math_unit_base` AND THE TWO CONSTRUCTORS ABOVE ARE, AND IT IS THE SAME
-   SENTENCE: css-values-4 §10.9 Type Checking links to §4.3.2 by name rather than restating it, so this file is
-   where §4.3.2 is PORTED and CSS Typed OM 1 is its second caller rather than its owner. Every algorithm in
-   §4.3.4 Complex Numeric Values: CSSMathValue objects is stated over exactly these three — a CSSMathSum's type
-   is "the result of adding the types of each of the items in its values internal slot", a CSSMathProduct's is
-   the same sentence with multiplying, and a CSSMathInvert's is "the same as the type of its value internal
-   slot, but with all values negated" — and so are §4.3.1's six arithmetic operations, whose type step is what
-   decides between a collapsed CSSUnitValue and a TypeError. A second copy of the hint machinery there would be
-   the copy that disagrees about `calc(1px + 50%)` the day one of them is edited, and it would disagree
-   SILENTLY, because both copies answer a plausible type for every input either of them was tested on.
-   ADDITION IS NOT ASSOCIATIVE UNDER §4.3.2 AND CALLERS FOLDING OVER A LIST MUST KNOW IT. The percent-hint arm
-   provisionally applies a hint to BOTH operands and keeps the first hint that makes their entries agree, so
-   `(«[percent → 1]» + «[length → 1]») + «[time → 1]»` fails where a different association could not have
-   been asked at all. §4.3.4 states its own fold as "adding the types of each of the items", left to right over
-   the values internal slot, and that order is the observable one — the same reason §4.3.1's own arithmetic
-   spells out that its sums are done "left to right". */
-bool        css_math_type_add(const CssMathType *type1, const CssMathType *type2, CssMathType *out);
-bool        css_math_type_mul(const CssMathType *type1, const CssMathType *type2, CssMathType *out);
-CssMathType css_math_type_invert(const CssMathType *t);
+bool css_math_unit_base(const char *unit, size_t len, lxb_css_math_base_t *base);
 
 /* §10.9's LAST RULE, answered over the text of one math function: "A math function resolves to <number>,
    <length>, <angle>, <time>, <frequency>, <resolution>, <flex>, or <percentage> according to which of those
@@ -316,7 +205,7 @@ typedef struct {
    behavior.)" So `calc(100% - 100% + 1px)` answers pct 0 WITH a percentage term, which is exactly the
    `calc(0% + 1px)` §10.11 says it computes to, and a caller that read `pct != 0` instead would call it `1px`. */
 typedef struct {
-    CssMathType        type;
+    lxb_css_math_type_t        type;
     CssPx              num;
     double             pct;
     bool               pct_term;

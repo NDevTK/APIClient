@@ -292,7 +292,7 @@ static JSValue js_css_unit_value_ctor(JSContext *ctx, JSValueConst this_val, int
        TypeError and abort this algorithm" — and §4.3.3 states no other use for it here: the type of a
        CSSUnitValue is re-derived from the unit slot wherever it is wanted (§4.3.1's `type()`), so storing it
        would be a second copy of a fact one entry already answers. */
-    CssMathType type;
+    lxb_css_math_type_t type;
     JSValue r;
 
     (void)this_val; (void)magic;

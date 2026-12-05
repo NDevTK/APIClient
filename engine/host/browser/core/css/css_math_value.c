@@ -1,7 +1,7 @@
 /* See css_math_value.h. CSS Typed OM 1 §4.3.4 Complex Numeric Values: CSSMathValue objects and §6.5
    CSSMathValue Serialization — the operation nodes of a numeric value, over core/css/css_unit_value.c's
-   leaves. The §4.3.2 Numeric Value Typing algebra every constructor here runs is core/css/css_math.h's, where
-   css-values-4 §10.9 Type Checking links to it. */
+   leaves. The §4.3.2 Numeric Value Typing algebra every constructor here runs is lexbor/css/math/type.h's,
+   which css-values-4 §10.9 Type Checking also reads. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -87,7 +87,7 @@ bool css_math_op_is_list(CssMathOp op)
  *
  * `type` IS A POD AND IS IMMUTABLE — see the header for why it is stored rather than walked for. */
 typedef struct CssMathValueData {
-    CssMathType type;
+    lxb_css_math_type_t type;
     JSValue     slot;   /* the CSSNumericArray for a list operator, the CSSNumericValue for a unary one. OWNED */
 } CssMathValueData;
 
@@ -118,7 +118,7 @@ CssMathOp css_math_value_op(JSValueConst v)
     return CSS_MATH_OP_SUM;
 }
 
-CssMathType css_math_value_type(JSValueConst v)
+lxb_css_math_type_t css_math_value_type(JSValueConst v)
 {
     CssMathValueData *d = mv_of(v);
 
@@ -306,28 +306,28 @@ static void mv_check_operands(JSContext *ctx, CssMathOp op, JSValueConst *items,
  * of the items in its values internal slot") and is observable: §4.3.2's addition is not associative, since its
  * percent-hint arm applies a hint to both operands and keeps the first that makes their entries agree.
  *
- * A FAILURE OPERAND MAKES THE ANSWER FAILURE, and that arm is core/css/css_math.h's rather than a test here:
+ * A failure operand makes the answer failure, and that arm is lexbor/css/math/type.c's rather than a test here:
  * add and multiply return false for one and invert returns a failure, so the single-operand cases — a
  * CSSMathNegate, whose type §4.3.4 states is "the same as the type of its value internal slot", and a one-item
  * list, whose "adding the types of all the items" calls nothing — carry it through by simply not looking. */
-CssMathType css_math_value_type_fold(JSContext *ctx, CssMathOp op, JSValueConst *items, int n)
+lxb_css_math_type_t css_math_value_type_fold(JSContext *ctx, CssMathOp op, JSValueConst *items, int n)
 {
-    CssMathType t;
+    lxb_css_math_type_t t;
     int i;
 
     mv_check_operands(ctx, op, items, n);
     t = css_numeric_value_type_of(ctx, items[0]);
     if (op == CSS_MATH_OP_INVERT) {
         /* "The type is the same as the type of its value internal slot, but with all values negated." */
-        t = css_math_type_invert(&t);
+        t = lxb_css_math_type_invert(&t);
     }
     for (i = 1; i < n; i++) {
-        CssMathType it = css_numeric_value_type_of(ctx, items[i]), sum;
+        lxb_css_math_type_t it = css_numeric_value_type_of(ctx, items[i]), sum;
 
         /* "…except that in step 3 it multiplies the types instead of adding" is the ONE line §4.3.4 states for
            CSSMathProduct; every other list operator adds. */
-        if (op == CSS_MATH_OP_PRODUCT ? !css_math_type_mul(&t, &it, &sum) : !css_math_type_add(&t, &it, &sum))
-            return css_math_type_failure();
+        if (op == CSS_MATH_OP_PRODUCT ? !lxb_css_math_type_mul(&t, &it, &sum) : !lxb_css_math_type_add(&t, &it, &sum))
+            return lxb_css_math_type_failure();
         t = sum;
     }
     return t;
@@ -336,7 +336,7 @@ CssMathType css_math_value_type_fold(JSContext *ctx, CssMathOp op, JSValueConst 
 JSValue css_math_value_new(JSContext *ctx, CssMathOp op, JSValueConst *items, int n)
 {
     CssMathValueData *d;
-    CssMathType t;
+    lxb_css_math_type_t t;
     JSValue proto, obj, list;
     int i;
 
@@ -698,9 +698,9 @@ static JSValue js_mv_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
        a failure-typed object there rather than being refused. That asymmetry is the spec's, and it is why the
        type step could not stay inside the mint: §4.3.1's toSum reaches the same mint with no step 3 at all. */
     if (css_math_op_is_list(op)) {
-        CssMathType t = css_math_value_type_fold(ctx, op, items, n);
+        lxb_css_math_type_t t = css_math_value_type_fold(ctx, op, items, n);
 
-        if (css_math_type_is_failure(&t)) {
+        if (lxb_css_math_type_is_failure(&t)) {
             for (i = 0; i < n; i++) JS_FreeValue(ctx, items[i]);
             free(items);
             return JS_ThrowTypeError(ctx, "the arguments to %s do not have a combined CSS numeric type — "

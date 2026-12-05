@@ -45576,43 +45576,44 @@ TF_UNIT void css_math_selftest(void)
 TF_UNIT void css_numeric_type_selftest(void)
 {
     /* Every row states the type §4.3.2 gives the unit: `exp` is the exponent of `base`, and `base` is
-       CSS_MATH_BASE_COUNT for the "number" branch, which is the empty map and the only one with no entry. */
-    static const struct { const char *unit; bool ok; CssMathBase base; const char *why; } TYPE[] = {
-        { "number", true, CSS_MATH_BASE_COUNT,
+       LXB_CSS_MATH_BASE__LAST_ENTRY for the "number" branch, which is the empty map and the only one with no
+       entry. */
+    static const struct { const char *unit; bool ok; lxb_css_math_base_t base; const char *why; } TYPE[] = {
+        { "number", true, LXB_CSS_MATH_BASE__LAST_ENTRY,
           "\"unit is \"number\" → Return «[ ]» (empty map)\" — a TYPE, so the constructor admits `new "
           "CSSUnitValue(1, \"number\")`, and an EMPTY one, so `CSS.number(1).type()` is `{}` and not `{number:1}`" },
-        { "percent", true, CSS_MATH_PERCENT,
+        { "percent", true, LXB_CSS_MATH_BASE_PERCENT,
           "\"unit is \"percent\" → Return «[ \"percent\" → 1 ]»\" — and it must not come from the dimension "
           "table, because CSS Syntax 3 §4 tokenizes a percentage as its own token type and no dimension token "
           "carries the unit `percent`" },
-        { "NUMBER", false, CSS_MATH_BASE_COUNT,
+        { "NUMBER", false, LXB_CSS_MATH_BASE__LAST_ENTRY,
           "§4.3.2's two literal branches are spelled as literals and are NOT unit identifiers, so the "
           "ASCII case-insensitive matching that admits `PX` below does not reach them" },
-        { "px", true, CSS_MATH_LENGTH, "\"unit is a <length> unit → Return «[ \"length\" → 1 ]»\"" },
-        { "PX", true, CSS_MATH_LENGTH,
+        { "px", true, LXB_CSS_MATH_BASE_LENGTH, "\"unit is a <length> unit → Return «[ \"length\" → 1 ]»\"" },
+        { "PX", true, LXB_CSS_MATH_BASE_LENGTH,
           "the same branch, ASCII case-insensitively — CSS matches unit IDENTIFIERS that way, which is the "
           "half the two literal branches above deliberately do not share" },
-        { "em", true, CSS_MATH_LENGTH,
+        { "em", true, LXB_CSS_MATH_BASE_LENGTH,
           "a font-relative length has a TYPE even though this engine cannot absolutize one without an element "
           "— §4.3.2 asks what the unit IS and never what it is worth" },
-        { "dvmin", true, CSS_MATH_LENGTH, "css-values-4 §6.1.2.1's dynamic viewport family, same branch" },
-        { "cqw", true, CSS_MATH_LENGTH,
+        { "dvmin", true, LXB_CSS_MATH_BASE_LENGTH, "css-values-4 §6.1.2.1's dynamic viewport family, same branch" },
+        { "cqw", true, LXB_CSS_MATH_BASE_LENGTH,
           "CSS Conditional 5 §7 Container Relative Lengths: the cqw, cqh, cqi, cqb, cqmin, cqmax units — the "
           "six that were NOT in this engine's `<length>` vocabulary, so `new CSSUnitValue(5, \"cqw\")` threw "
           "where `CSS.cqw(5)` answered. A false here is that set having been lost again, and it shows as those "
           "two spellings of one value disagreeing" },
-        { "cqmax", true, CSS_MATH_LENGTH,
+        { "cqmax", true, LXB_CSS_MATH_BASE_LENGTH,
           "and this one is the row a `cq` + viewport-name prefix test would MISS: CSS Conditional 5 §7 "
           "defines `cqmax` as \"The "
           "larger value of cqi or cqb\", so it is not `vmax` with two letters in front" },
-        { "deg", true, CSS_MATH_ANGLE, "\"unit is an <angle> unit → Return «[ \"angle\" → 1 ]»\"" },
-        { "ms", true, CSS_MATH_TIME, "\"unit is a <time> unit\"" },
-        { "kHz", true, CSS_MATH_FREQUENCY, "\"unit is a <frequency> unit\", matched case-insensitively" },
-        { "dppx", true, CSS_MATH_RESOLUTION, "\"unit is a <resolution> unit\"" },
-        { "fr", true, CSS_MATH_FLEX, "\"unit is a <flex> unit\" — css-grid-2 §7.2.4's one identifier" },
-        { "", false, CSS_MATH_BASE_COUNT, "\"anything else → Return failure\", and the empty unit is one" },
-        { "foo", false, CSS_MATH_BASE_COUNT, "the same last branch, which is what §4.3.3's constructor turns "
-                                             "into a TypeError" },
+        { "deg", true, LXB_CSS_MATH_BASE_ANGLE, "\"unit is an <angle> unit → Return «[ \"angle\" → 1 ]»\"" },
+        { "ms", true, LXB_CSS_MATH_BASE_TIME, "\"unit is a <time> unit\"" },
+        { "kHz", true, LXB_CSS_MATH_BASE_FREQUENCY, "\"unit is a <frequency> unit\", matched case-insensitively" },
+        { "dppx", true, LXB_CSS_MATH_BASE_RESOLUTION, "\"unit is a <resolution> unit\"" },
+        { "fr", true, LXB_CSS_MATH_BASE_FLEX, "\"unit is a <flex> unit\" — css-grid-2 §7.2.4's one identifier" },
+        { "", false, LXB_CSS_MATH_BASE__LAST_ENTRY, "\"anything else → Return failure\", and the empty unit is one" },
+        { "foo", false, LXB_CSS_MATH_BASE__LAST_ENTRY,
+          "the same last branch, which is what §4.3.3's constructor turns into a TypeError" },
     };
     /* css-values-4 §5.4.1's sets, asked as §4.3.3's convert-a-CSSUnitValue does. `ratio` is how many of `to`
        one `from` is worth, which is the factor §4.3.3 multiplies the value slot by. */
@@ -45649,17 +45650,17 @@ TF_UNIT void css_numeric_type_selftest(void)
     unsigned i;
 
     for (i = 0; i < sizeof TYPE / sizeof TYPE[0]; i++) {
-        CssMathType t;
+        lxb_css_math_type_t t;
         bool got = css_numeric_type_from_unit(TYPE[i].unit, strlen(TYPE[i].unit), &t);
         unsigned b;
 
         CHECK(got == TYPE[i].ok, TYPE[i].why);
         if (!got) continue;
-        CHECK(t.hint == CSS_MATH_HINT_NULL,
+        CHECK(t.hint == LXB_CSS_MATH_HINT_NULL,
               "§4.3.2's last sentence is \"In all cases, the associated percent hint is null\", and a type "
               "created from a unit that carries one would match `<percentage>` in a context that resolves "
               "percentages against another type");
-        for (b = 0; b < CSS_MATH_BASE_COUNT; b++)
+        for (b = 0; b < LXB_CSS_MATH_BASE__LAST_ENTRY; b++)
             CHECK(t.exp[b] == (b == (unsigned)TYPE[i].base ? 1 : 0), TYPE[i].why);
     }
     for (i = 0; i < sizeof CONV / sizeof CONV[0]; i++) {
@@ -45680,33 +45681,34 @@ TF_UNIT void css_numeric_type_selftest(void)
      * «["length" → 1]»)` reading the zeros gives «["length" → 1]», a CSSMathProduct that a page would then be
      * told is a `<length>`. `CSS.px(1).toSum("px","s")` is the value that reaches all of this. */
     {
-        CssMathType len = css_math_type_of(CSS_MATH_LENGTH), tim = css_math_type_of(CSS_MATH_TIME);
-        CssMathType num = css_math_type_number(), fail, r;
+        lxb_css_math_type_t len = lxb_css_math_type_of(LXB_CSS_MATH_BASE_LENGTH);
+        lxb_css_math_type_t tim = lxb_css_math_type_of(LXB_CSS_MATH_BASE_TIME);
+        lxb_css_math_type_t num = lxb_css_math_type_number(), fail, r;
         unsigned b;
 
-        CHECK(!css_math_type_add(&len, &tim, &r),
+        CHECK(!lxb_css_math_type_add(&len, &tim, &r),
               "§4.3.2's add must FAIL for «[\"length\" → 1]» + «[\"time\" → 1]» — its entries do not agree and "
               "neither carries a percent exponent for its second arm to hint. This is the addition CSS Typed "
               "OM 1 §4.3.1's `CSS.px(1).toSum(\"px\", \"s\")` performs, and it is what makes that member's "
               "result a CSSMathSum whose type is failure");
-        fail = css_math_type_failure();
-        CHECK(css_math_type_is_failure(&fail),
-              "§4.3.2's failure must be REPRESENTABLE — the whole reason it is a value of CssMathType is that "
+        fail = lxb_css_math_type_failure();
+        CHECK(lxb_css_math_type_is_failure(&fail),
+              "§4.3.2's failure must be representable: it is a value of lxb_css_math_type_t because "
               "§4.3.1's toSum ends at §4.3.4's spec-internal mint, which states no type step and so cannot "
               "refuse");
-        CHECK(!css_math_type_is_failure(&num) && !css_math_type_is_failure(&len),
+        CHECK(!lxb_css_math_type_is_failure(&num) && !lxb_css_math_type_is_failure(&len),
               "a type built by §4.3.2's create-a-type constructors must NOT read as failure — «[ ]» and a "
               "failure are the two answers this fixture exists to keep apart");
-        for (b = 0; b < CSS_MATH_BASE_COUNT; b++)
+        for (b = 0; b < LXB_CSS_MATH_BASE__LAST_ENTRY; b++)
             CHECK(fail.exp[b] == 0, "a failure's exponents mean nothing and are zeroed, which is exactly why "
                                     "an operation that reads them instead of testing for failure answers «[ ]»");
         /* THE THREE OPERATIONS ARE TOTAL OVER IT. Each wrong answer here is a valid type: `<length>` for the
            two multiplies, «[ ]» for the add and for the invert. */
-        CHECK(!css_math_type_mul(&fail, &len, &r) && !css_math_type_mul(&len, &fail, &r),
+        CHECK(!lxb_css_math_type_mul(&fail, &len, &r) && !lxb_css_math_type_mul(&len, &fail, &r),
               "§4.3.2's multiply must answer FAILURE for a failure operand on either side. Reading the zeroed "
               "exponents instead would answer «[\"length\" → 1]» — a CSSMathProduct built over an untyped "
               "operand that a page is then told is a <length>");
-        CHECK(!css_math_type_add(&fail, &num, &r) && !css_math_type_add(&num, &fail, &r),
+        CHECK(!lxb_css_math_type_add(&fail, &num, &r) && !lxb_css_math_type_add(&num, &fail, &r),
               "§4.3.2's add must answer FAILURE for a failure operand on either side. This is the step 3 of "
               "§4.3.4's four list constructors and of §4.3.1's add/mul/min/max, so a plausible answer here is "
               "the difference between `new CSSMathSum(CSS.px(1).toSum(\"px\",\"s\"), CSS.px(1))` throwing the "
@@ -45727,8 +45729,8 @@ TF_UNIT void css_numeric_type_selftest(void)
            `new CSSMathProduct(CSS.px(1), CSS.s(1))` must NOT — §4.3.4's product "multiplies the types instead
            of adding", and multiplying two null-hinted types cannot fail. One wrong belief about the type step
            cannot satisfy both of those either, and neither of them mentions toSum. */
-        r = css_math_type_invert(&fail);
-        CHECK(css_math_type_is_failure(&r),
+        r = lxb_css_math_type_invert(&fail);
+        CHECK(lxb_css_math_type_is_failure(&r),
               "§4.3.2's invert must answer FAILURE for a failure, or `new CSSMathInvert(CSS.px(1).toSum("
               "\"px\",\"s\"))` — which §4.3.4 gives no type step and therefore cannot refuse — is an object "
               "this engine reports as a <number>");

@@ -17,12 +17,11 @@
  * itself. One place creates the chain, one place installs onto it, and engine/idl_installed.mjs reads the
  * §3.7.3 Interface prototype object tag off the same local the members land on.
  *
- * §4.3.2's TYPE IS css-values-4 §10.9 Type Checking's TYPE — the same map, the same three operations, and this
- * file does not own it. §10.9 links to §4.3.2 by name rather than restating it, core/css/css_math.h holds the
- * `CssMathType` those two sections share, and its add/multiply/invert are that section's algorithms. So the
- * only thing §4.3.2 states that the math component does not is the NINE-BRANCH create-a-type-from-a-string-
- * unit below, whose two literal branches ("number", "percent") are not dimension units and must not be
- * answered from a dimension table — see core/css/css_math.h for why that split is one table and two questions.
+ * §4.3.2's type is css-values-4 §10.9 Type Checking's type: lexbor/css/math/type.h holds the map and its
+ * add, multiply and invert, which both sections read. What §4.3.2 states that the math component does not is
+ * the nine-branch create-a-type-from-a-string-unit below, whose two literal branches ("number", "percent") are
+ * not dimension units and must not be answered from a dimension table; core/css/css_math.h says why that split
+ * is one table and two questions.
  *
  * WHAT IS HONESTLY ABSENT. Of §4.3.1's eleven members this file installs ten: `type()`, `to()`, `equals()`,
  * `toSum()` and the six arithmetic operations. The static `parse()` is NOT installed and is not a stub — it
@@ -75,7 +74,7 @@
  * matches unit identifiers that way — `new CSSUnitValue(1, "PX")` is a length. The two literal branches are
  * compared by code points instead, as §4.3.2 spells them: neither "number" nor "percent" is a unit identifier
  * that any dimension token can carry, so there is no case-insensitive matching rule that reaches them. */
-bool css_numeric_type_from_unit(const char *unit, size_t unit_len, CssMathType *out);
+bool css_numeric_type_from_unit(const char *unit, size_t unit_len, lxb_css_math_type_t *out);
 
 /* §4.3.3's "To convert a CSSUnitValue this to a unit unit" AS ITS FACTOR — the ratio that section's last step
  * multiplies by, which is the whole of what §4.3.1's `to()` does to a value once create-a-sum-value has handed
@@ -152,7 +151,7 @@ JSValue css_numeric_value_rectify(JSContext *ctx, JSValueConst num);
    CSSMathValue's type was computed and stored by its own constructor, whose failure arm threw before the
    object existed. A unit that has no type is therefore a mint that went past its own step 1, which is a DFAIL
    at that site and not a value for this entry to answer. */
-CssMathType css_numeric_value_type_of(JSContext *ctx, JSValueConst v);
+lxb_css_math_type_t css_numeric_value_type_of(JSContext *ctx, JSValueConst v);
 
 /* §4.3.1's MEMBERS THIS COMPONENT DECLARES, named so the one realm install can spell each install site with a
    literal IDL name beside the id it was declared under. */

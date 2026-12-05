@@ -48,9 +48,9 @@ static bool nv_literal_is(const char *unit, size_t unit_len, const char *lit)
     return unit_len == n && memcmp(unit, lit, n) == 0;
 }
 
-bool css_numeric_type_from_unit(const char *unit, size_t unit_len, CssMathType *out)
+bool css_numeric_type_from_unit(const char *unit, size_t unit_len, lxb_css_math_type_t *out)
 {
-    CssMathBase base;
+    lxb_css_math_base_t base;
 
     DCHECK(unit != NULL || unit_len == 0,
            "§4.3.2's create-a-type was asked about a NULL span with a non-zero length — every caller holds the "
@@ -60,18 +60,21 @@ bool css_numeric_type_from_unit(const char *unit, size_t unit_len, CssMathType *
            "type() and the failure half alone is what §4.3.3's constructor reads, so a caller with no "
            "destination is one that wanted a predicate this entry deliberately does not offer");
     /* "unit is "number" → Return «[ ]» (empty map)". */
-    if (nv_literal_is(unit, unit_len, "number")) { *out = css_math_type_number(); return true; }
+    if (nv_literal_is(unit, unit_len, "number")) { *out = lxb_css_math_type_number(); return true; }
     /* "unit is "percent" → Return «[ "percent" → 1 ]»". */
-    if (nv_literal_is(unit, unit_len, "percent")) { *out = css_math_type_of(CSS_MATH_PERCENT); return true; }
+    if (nv_literal_is(unit, unit_len, "percent")) {
+        *out = lxb_css_math_type_of(LXB_CSS_MATH_BASE_PERCENT);
+        return true;
+    }
     /* §4.3.2's six PRODUCTION branches — <length>, <angle>, <time>, <frequency>, <resolution>, <flex> — which
        are css-values-4 §10.9 Type Checking's terminal rule for a dimension over the same unit tables. Each
        returns «[ <that base type> → 1 ]». */
     if (!css_math_unit_base(unit, unit_len, &base)) return false;   /* "anything else → Return failure" */
-    *out = css_math_type_of(base);
+    *out = lxb_css_math_type_of(base);
     /* "In all cases, the associated percent hint is null." — which is what both constructors above give, and
        is asserted here rather than trusted because a hint that arrived from a unit would make `CSS.px(1)`'s
        type match `<percentage>` in a context that resolves percentages against a length. */
-    DCHECK(out->hint == CSS_MATH_HINT_NULL,
+    DCHECK(out->hint == LXB_CSS_MATH_HINT_NULL,
            "§4.3.2's create-a-type-from-a-string-unit produced a type with a PERCENT HINT. That section's last "
            "sentence is \"In all cases, the associated percent hint is null\" — a hint is applied by §4.3.2's "
            "add and multiply and by nothing else — so one here is core/css/css_math.c's type constructors "
@@ -93,9 +96,9 @@ bool css_numeric_value_is(JSContext *ctx, JSValueConst v)
 
 /* See css_numeric_value.h — §4.3.3's and §4.3.4's two answers to "the type of this", as the one question every
    algorithm stated over it asks. */
-CssMathType css_numeric_value_type_of(JSContext *ctx, JSValueConst v)
+lxb_css_math_type_t css_numeric_value_type_of(JSContext *ctx, JSValueConst v)
 {
-    CssMathType t;
+    lxb_css_math_type_t t;
     const char *unit;
 
     if (css_math_value_is(v)) return css_math_value_type(v);
@@ -112,7 +115,7 @@ CssMathType css_numeric_value_type_of(JSContext *ctx, JSValueConst v)
               "no create-a-type step and take their unit from the method name — so this is core/css/"
               "css_namespace.c's factory table naming a unit that core/css/css_length.h's and core/css/"
               "css_dimension.h's tables do not, and the missing unit family is the component to BUILD");
-        t = css_math_type_number();
+        t = lxb_css_math_type_number();
     }
     (void)ctx;
     return t;
@@ -215,11 +218,11 @@ bool css_numeric_convert_ratio(const char *from, const char *want, double *ratio
 
 /* ---- §4.3.1's `type()` ------------------------------------------------------------------------------------- */
 
-/* §4.3.2's SEVEN BASE TYPES, in that section's own order — which is `CssMathBase`'s order because core/css/
-   css_math.h built that enum from this sentence: "The base types are "length", "angle", "time", "frequency",
-   "resolution", "flex", and "percent"." The strings are the `CSSNumericBaseType` enumeration's seven values,
-   which is what §4.3.1's `percentHint` member carries. */
-static const char *const NV_BASE_NAME[CSS_MATH_BASE_COUNT] = {
+/* §4.3.2's seven base types, in that section's own order, which is `lxb_css_math_base_t`'s order because
+   lexbor/css/math/type.h built that enum from this sentence: "The base types are "length", "angle", "time",
+   "frequency", "resolution", "flex", and "percent"." The strings are the `CSSNumericBaseType` enumeration's
+   seven values, which is what §4.3.1's `percentHint` member carries. */
+static const char *const NV_BASE_NAME[LXB_CSS_MATH_BASE__LAST_ENTRY] = {
     "length", "angle", "time", "frequency", "resolution", "flex", "percent",
 };
 
@@ -235,20 +238,20 @@ static const char *const NV_BASE_NAME[CSS_MATH_BASE_COUNT] = {
    from no dictionary, so §3.2.17's outer loop over inherited dictionaries has one entry and this is the whole
    of it. */
 static const struct { const char *name; int base; } NV_DICT[] = {
-    { "angle",       CSS_MATH_ANGLE      },
-    { "flex",        CSS_MATH_FLEX       },
-    { "frequency",   CSS_MATH_FREQUENCY  },
-    { "length",      CSS_MATH_LENGTH     },
-    { "percent",     CSS_MATH_PERCENT    },
+    { "angle",       LXB_CSS_MATH_BASE_ANGLE      },
+    { "flex",        LXB_CSS_MATH_BASE_FLEX       },
+    { "frequency",   LXB_CSS_MATH_BASE_FREQUENCY  },
+    { "length",      LXB_CSS_MATH_BASE_LENGTH     },
+    { "percent",     LXB_CSS_MATH_BASE_PERCENT    },
     { "percentHint", NV_DICT_HINT        },
-    { "resolution",  CSS_MATH_RESOLUTION },
-    { "time",        CSS_MATH_TIME       },
+    { "resolution",  LXB_CSS_MATH_BASE_RESOLUTION },
+    { "time",        LXB_CSS_MATH_BASE_TIME       },
 };
 
-/* The dictionary declares one `long` per base type plus the hint, so a row added to `CssMathBase` without a
-   row here would silently stop being reported by `type()` — which is a member answering a type that is missing
-   an exponent it has. */
-_Static_assert(sizeof NV_DICT / sizeof NV_DICT[0] == CSS_MATH_BASE_COUNT + 1,
+/* The dictionary declares one `long` per base type plus the hint, so a row added to `lxb_css_math_base_t`
+   without a row here would silently stop being reported by `type()`, a member answering a type missing an
+   exponent it has. */
+_Static_assert(sizeof NV_DICT / sizeof NV_DICT[0] == LXB_CSS_MATH_BASE__LAST_ENTRY + 1,
                "CSS Typed OM 1 §4.3.1's CSSNumericType members and §4.3.2's base types have come apart");
 
 /* "The type() method returns a representation of the type of this. When called, it must perform the following
@@ -258,7 +261,7 @@ _Static_assert(sizeof NV_DICT / sizeof NV_DICT[0] == CSS_MATH_BASE_COUNT + 1,
 static JSValue js_css_numeric_value_type(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                          int magic)
 {
-    CssMathType t;
+    lxb_css_math_type_t t;
     JSValue result;
     unsigned i;
 
@@ -268,7 +271,7 @@ static JSValue js_css_numeric_value_type(JSContext *ctx, JSValueConst this_val, 
        §4.3.4's math values carry the type their own constructor computed and stored. */
     t = css_numeric_value_type_of(ctx, this_val);
     /* THE ONE STATE THIS ALGORITHM HAS NO ARM FOR, and it is REACHABLE — see the DFAIL. */
-    if (css_math_type_is_failure(&t)) {
+    if (lxb_css_math_type_is_failure(&t)) {
         DFAIL("CSS Typed OM 1 §4.3.1's type() was asked of a CSSNumericValue whose §4.3.2 type is FAILURE, and "
               "the published draft states no arm for it. Its step 2 is \"For each baseType → power in the type "
               "of this\" and its step 3 reads \"the percent hint of this\" — a failure is not a "
@@ -291,8 +294,8 @@ static JSValue js_css_numeric_value_type(JSContext *ctx, JSValueConst this_val, 
         JSValue v;
 
         if (NV_DICT[i].base == NV_DICT_HINT) {
-            if (t.hint == CSS_MATH_HINT_NULL) continue;   /* "If the percent hint of this is not null" */
-            DCHECK((unsigned)t.hint < (unsigned)CSS_MATH_BASE_COUNT,
+            if (t.hint == LXB_CSS_MATH_HINT_NULL) continue;   /* "If the percent hint of this is not null" */
+            DCHECK((unsigned)t.hint < (unsigned)LXB_CSS_MATH_BASE__LAST_ENTRY,
                    "a CSS numeric type carries a percent hint that is neither null nor one of §4.3.2's seven "
                    "base types — that section states \"The percent hint is either null or a base type\", so a "
                    "third thing is a hint that was applied from outside the two constructors that can make one");
@@ -377,7 +380,7 @@ static JSValue nv_scale(JSContext *ctx, JSValueConst slot, double ratio)
 static JSValue js_css_numeric_value_to(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                        int magic)
 {
-    CssMathType want_type;
+    lxb_css_math_type_t want_type;
     CssSumValue sum = { NULL, 0, 0 };
     const char *want, *from;
     double ratio = 1.0;
@@ -1090,9 +1093,9 @@ static JSValue js_css_numeric_value_arith(JSContext *ctx, JSValueConst this_val,
        member's and is asked of core/css/css_math_value.h's fold before the mint runs, because the mint serves
        §4.3.1's toSum too and that member has no type step to refuse with. */
     {
-        CssMathType t = css_math_value_type_fold(ctx, NV_ARITH_MATH[k], values.v, values.n);
+        lxb_css_math_type_t t = css_math_value_type_fold(ctx, NV_ARITH_MATH[k], values.v, values.n);
 
-        if (css_math_type_is_failure(&t)) {
+        if (lxb_css_math_type_is_failure(&t)) {
             nv_list_free(ctx, &values);
             return JS_ThrowTypeError(ctx, "these CSS numeric values have no combined type — CSS Typed OM 1 "
                                           "§4.3.2's %s of their types returns failure",
@@ -1204,7 +1207,7 @@ static void nv_sort_by_unit(NvList *l)
  * CSSMathInvert's missing type step FORCES a failure type to exist. It does not: invert can only PROPAGATE
  * one. What forces the representation is this member alone.
  * SO IF THE READING FLIPS, THE ANSWER IS DELETION AND NOT A KEPT ARM. With toSum throwing, nothing would carry
- * a failure type, `css_numeric_value_type_of` could never return one, and core/css/css_math.h's absorbing arms
+ * a failure type, `css_numeric_value_type_of` could never return one, and lexbor/css/math/type.c's absorbing arms
  * in add and multiply and §4.3.1's type() failure arm would all be unreachable. No internal producer justifies
  * them either — `css_math_value_type_fold`'s own failure answer is consumed by its two step-3 callers and
  * never stored — so they would go, and the representation would survive only as that fold's return value. */
@@ -1246,7 +1249,7 @@ static JSValue js_css_numeric_value_to_sum(JSContext *ctx, JSValueConst this_val
     /* STEP 1, over every argument. The bytes come through `concolic_name_cstr` for the reason `to()` states:
        an unknown denotes its SHAPE, which is not one of §4.3.2's nine branches. */
     for (i = 0; i < argc; i++) {
-        CssMathType t;
+        lxb_css_math_type_t t;
         const char *u = concolic_name_cstr(ctx, argv[i]);
         bool named;
 

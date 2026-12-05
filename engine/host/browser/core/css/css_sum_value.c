@@ -151,13 +151,13 @@ static void sv_map_check(const CssUnitMap *m)
  * special case written here; it is what the accumulator starts at.
  *
  * FALSE is the multiply's own failure, which §4.3.1's CSSMathSum arm turns into "return failure". */
-static bool sv_type_of_map(const CssUnitMap *m, CssMathType *out)
+static bool sv_type_of_map(const CssUnitMap *m, lxb_css_math_type_t *out)
 {
-    CssMathType acc = css_math_type_number();
+    lxb_css_math_type_t acc = lxb_css_math_type_number();
     int i;
 
     for (i = 0; i < m->n; i++) {
-        CssMathType t, r;
+        lxb_css_math_type_t t, r;
         int b, sole = -1;
 
         if (!css_numeric_type_from_unit(m->e[i].unit, strlen(m->e[i].unit), &t)) {
@@ -171,7 +171,7 @@ static bool sv_type_of_map(const CssUnitMap *m, CssMathType *out)
         }
         /* "Set type's sole value to power." A type from a unit identifier is «[base → 1]», so the sole value
            is the one non-zero exponent; the "number" branch has NO sole value, and no unit map can key it. */
-        for (b = 0; b < CSS_MATH_BASE_COUNT; b++) {
+        for (b = 0; b < LXB_CSS_MATH_BASE__LAST_ENTRY; b++) {
             if (t.exp[b] == 0) continue;
             DCHECK(sole < 0, "§4.3.2's create-a-type-from-a-string-unit answered a type with TWO non-zero "
                              "exponents — every one of its nine branches returns «[ ]» or a single base type "
@@ -193,7 +193,7 @@ static bool sv_type_of_map(const CssUnitMap *m, CssMathType *out)
            failure, and that same entry answers a type or refuses rather than answering a failure type — the
            refusal is the DFAIL above. The call is still checked: an unreachable failure arm silently returning
            a plausible type is exactly the shape CLAUDE.md names, and either arm arriving must show here. */
-        if (!css_math_type_mul(&acc, &t, &r)) return false;
+        if (!lxb_css_math_type_mul(&acc, &t, &r)) return false;
         acc = r;
     }
     *out = acc;
@@ -512,18 +512,18 @@ static bool sv_finish(JSContext *ctx, SvFrame *f, CssSumValue *out)
            result is failure, return failure." LEFT TO RIGHT over `values`, because §4.3.2's add is NOT
            associative — its percent-hint arm provisionally applies a hint to both operands and keeps the first
            that makes their entries agree — and core/css/css_math.h says so in its own words. */
-        CssMathType acc;
+        lxb_css_math_type_t acc;
 
         DCHECK(f->acc.n >= 1,
                "§4.3.1's CSSMathSum arm finished with an EMPTY list of values. Every child of a math value "
                "yields at least one item — the CSSUnitValue arm yields exactly one and every other arm is a "
                "fold over children that each do — so an empty list is a §4.3.4 mint that accepted no operands");
         for (i = 0; i < f->acc.n; i++) {
-            CssMathType t, r;
+            lxb_css_math_type_t t, r;
 
             if (!sv_type_of_map(&f->acc.v[i].units, &t)) return false;
             if (i == 0) { acc = t; continue; }
-            if (!css_math_type_add(&acc, &t, &r)) return false;
+            if (!lxb_css_math_type_add(&acc, &t, &r)) return false;
             acc = r;
         }
         break;

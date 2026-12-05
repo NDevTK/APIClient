@@ -30,172 +30,20 @@
 #define MTH_PI 3.1415926535897932
 
 
-/* ---- CSS Typed OM 1 §4.3.2 "Numeric Value Typing" — the type algebra §10.9 links to by name -------------- */
-
-CssMathType css_math_type_number(void)
-{
-    CssMathType t;
-
-    memset(&t, 0, sizeof t);
-    t.hint = CSS_MATH_HINT_NULL;
-    return t;
-}
-
-CssMathType css_math_type_of(CssMathBase base)
-{
-    CssMathType t = css_math_type_number();
-
-    DCHECK((unsigned)base < (unsigned)CSS_MATH_BASE_COUNT,
-           "a CSS numeric type was built over a base type outside CSS Typed OM 1 §4.3.2's seven — that section "
-           "names them exhaustively (\"length\", \"angle\", \"time\", \"frequency\", \"resolution\", \"flex\", "
-           "and \"percent\"), so an eighth is a unit family this file classified into a slot the enum does not "
-           "have");
-    t.exp[base] = 1;
-    return t;
-}
-
-/* §4.3.2's "Return failure", as a value of the record — see css_math.h for why it must be storable and why it
-   is spelled in the hint rather than in a second field. */
-CssMathType css_math_type_failure(void)
-{
-    CssMathType t;
-
-    memset(&t, 0, sizeof t);
-    t.hint = CSS_MATH_HINT_FAILURE;
-    return t;
-}
-
-bool css_math_type_is_failure(const CssMathType *t)
-{
-    DCHECK(t != NULL, "a CSS numeric type was asked whether it is §4.3.2's failure through a NULL pointer");
-    return t->hint == CSS_MATH_HINT_FAILURE;
-}
-
-/* §4.3.2's "apply the percent hint hint to a type WITHOUT a percent hint". */
-static void mth_apply_hint(CssMathType *t, int hint)
-{
-    DCHECK(t->hint == CSS_MATH_HINT_NULL,
-           "CSS Typed OM 1 §4.3.2's apply-the-percent-hint was run over a type that already carries one. The "
-           "algorithm is stated over \"a type without a percent hint\" and every caller in §4.3.2 reaches it "
-           "only through the branch that has just tested for a null one, so a second application is a caller "
-           "that skipped that test — and it would silently re-fold an already-folded percent exponent");
-    DCHECK(hint != CSS_MATH_HINT_NULL && (unsigned)hint < (unsigned)CSS_MATH_BASE_COUNT,
-           "a null or out-of-range percent hint was APPLIED. §4.3.2 applies a hint only inside the branch where "
-           "the other type's hint is non-null, so a null one here is that branch having been entered on a type "
-           "whose hint is absent");
-    t->hint = hint;
-    if (hint != CSS_MATH_PERCENT) {
-        t->exp[hint] += t->exp[CSS_MATH_PERCENT];
-        t->exp[CSS_MATH_PERCENT] = 0;
-    }
-    DCHECK(hint == CSS_MATH_PERCENT || t->exp[CSS_MATH_PERCENT] == 0,
-           "a percent hint other than \"percent\" was applied and the type still carries a non-zero \"percent\" "
-           "exponent. §4.3.2's step is \"add type[\"percent\"] to type[hint], then SET TYPE[\"PERCENT\"] TO 0\" "
-           "— the whole point of the hint is that the percentage has been re-expressed as the hinted base, so a "
-           "surviving percent entry would let it be counted twice by the next addition");
-}
-
-/* Do the two types' non-zero entries agree — §4.3.2's "If all the entries of type1 with non-zero values are
-   contained in type2 with the same value, and vice-versa". A dense map makes that one comparison. */
-static bool mth_entries_equal(const CssMathType *a, const CssMathType *b)
-{
-    unsigned i;
-
-    for (i = 0; i < CSS_MATH_BASE_COUNT; i++)
-        if (a->exp[i] != b->exp[i]) return false;
-    return true;
-}
-
-/* §4.3.2's "To add two types type1 and type2". PUBLIC — see css_math.h for which second standard asks. */
-bool css_math_type_add(const CssMathType *type1, const CssMathType *type2, CssMathType *out)
-{
-    CssMathType t1 = *type1, t2 = *type2;
-    unsigned hint;
-
-    /* A FAILURE OPERAND ABSORBS — see css_math.h for why this arm exists at all and why it is not a DCHECK.
-       It stands FIRST because everything below reads a hint, and a failure's is neither null nor a base type. */
-    if (css_math_type_is_failure(&t1) || css_math_type_is_failure(&t2)) return false;
-    if (t1.hint != CSS_MATH_HINT_NULL && t2.hint != CSS_MATH_HINT_NULL && t1.hint != t2.hint) return false;
-    if (t1.hint != CSS_MATH_HINT_NULL && t2.hint == CSS_MATH_HINT_NULL) mth_apply_hint(&t2, t1.hint);
-    else if (t2.hint != CSS_MATH_HINT_NULL && t1.hint == CSS_MATH_HINT_NULL) mth_apply_hint(&t1, t2.hint);
-    if (mth_entries_equal(&t1, &t2)) {
-        *out = t1;
-        out->hint = t1.hint;
-        return true;
-    }
-    /* §4.3.2's second arm: "If type1 and/or type2 contain "percent" with a non-zero value, and type1 and/or
-       type2 contain a key other than "percent" with a non-zero value" — try every base type as the hint, which
-       is what makes `calc(1px + 50%)` a `<length>` in a context that never named one. */
-    if ((t1.exp[CSS_MATH_PERCENT] != 0 || t2.exp[CSS_MATH_PERCENT] != 0)) {
-        bool other = false;
-        unsigned i;
-
-        for (i = 0; i < CSS_MATH_BASE_COUNT; i++)
-            if (i != CSS_MATH_PERCENT && (t1.exp[i] != 0 || t2.exp[i] != 0)) other = true;
-        if (!other) return false;
-        for (hint = 0; hint < CSS_MATH_BASE_COUNT; hint++) {
-            CssMathType p1 = t1, p2 = t2;
-
-            if (hint == CSS_MATH_PERCENT) continue;
-            /* "Provisionally apply the percent hint hint to BOTH type1 and type2" — provisionally, so the copy
-               is per iteration and a failed hint reverts by being discarded rather than by being undone. */
-            if (p1.hint == CSS_MATH_HINT_NULL) mth_apply_hint(&p1, (int)hint);
-            if (p2.hint == CSS_MATH_HINT_NULL) mth_apply_hint(&p2, (int)hint);
-            if (!mth_entries_equal(&p1, &p2)) continue;
-            *out = p1;
-            out->hint = (int)hint;
-            return true;
-        }
-    }
-    return false;
-}
-
-/* §4.3.2's "To multiply two types type1 and type2". PUBLIC — see css_math.h. */
-bool css_math_type_mul(const CssMathType *type1, const CssMathType *type2, CssMathType *out)
-{
-    CssMathType t1 = *type1, t2 = *type2;
-    unsigned i;
-
-    /* A FAILURE OPERAND ABSORBS — the same arm as add's, for the same reason and in the same position. */
-    if (css_math_type_is_failure(&t1) || css_math_type_is_failure(&t2)) return false;
-    if (t1.hint != CSS_MATH_HINT_NULL && t2.hint != CSS_MATH_HINT_NULL && t1.hint != t2.hint) return false;
-    if (t1.hint != CSS_MATH_HINT_NULL && t2.hint == CSS_MATH_HINT_NULL) mth_apply_hint(&t2, t1.hint);
-    else if (t2.hint != CSS_MATH_HINT_NULL && t1.hint == CSS_MATH_HINT_NULL) mth_apply_hint(&t1, t2.hint);
-    *out = t1;
-    for (i = 0; i < CSS_MATH_BASE_COUNT; i++) out->exp[i] = t1.exp[i] + t2.exp[i];
-    out->hint = t1.hint;
-    return true;
-}
-
-/* §4.3.2's "To invert a type type" — every exponent negated, the percent hint kept. PUBLIC — see
-   css_math.h. */
-CssMathType css_math_type_invert(const CssMathType *t)
-{
-    CssMathType out = *t;
-    unsigned i;
-
-    /* A FAILURE COMES OUT A FAILURE WITH NO ARM HERE, AND THAT IS THE SPEC'S OWN SENTENCE RATHER THAN LUCK:
-       §4.3.2 opens this algorithm with "Let result be a new type with an initially empty ordered map and a
-       percent hint MATCHING THAT OF TYPE", and css_math.h spells failure IN the percent hint — so the one
-       thing invert is stated to carry through unchanged is the one thing failure is written in. The negation
-       below then runs over a failure's zeroed exponents and leaves them zero. Add and multiply need a real
-       arm because they READ both hints and a failure's is neither null nor a base type; invert reads none. */
-    for (i = 0; i < CSS_MATH_BASE_COUNT; i++) out.exp[i] = -t->exp[i];
-    return out;
-}
+/* ---- §10.9 Type Checking over CSS Typed OM 1 §4.3.2's algebra (lexbor/css/math/type.h) -------------- */
 
 /* §10.9's "To make a type base consistent with another type input", which is how every function whose RESULT
    type is fixed (`sin()` is a `<number>`, `atan()` an `<angle>`) still carries its argument's percent hint. */
-static bool mth_make_consistent(CssMathType *base, const CssMathType *input)
+static bool mth_make_consistent(lxb_css_math_type_t *base, const lxb_css_math_type_t *input)
 {
-    DCHECK(!css_math_type_is_failure(base) && !css_math_type_is_failure(input),
+    DCHECK(!lxb_css_math_type_is_failure(base) && !lxb_css_math_type_is_failure(input),
            "§10.9's make-a-type-consistent was handed §4.3.2's FAILURE. That algorithm reads a percent hint off "
            "both operands and a failure has none. Every caller reaches this through `mth_make_consistent_total`, "
            "which answers a failure operand itself and never calls in with one, so one arriving here is a "
            "caller that bypassed that entry");
-    if (base->hint != CSS_MATH_HINT_NULL && input->hint != CSS_MATH_HINT_NULL && base->hint != input->hint)
+    if (base->hint != LXB_CSS_MATH_HINT_NULL && input->hint != LXB_CSS_MATH_HINT_NULL && base->hint != input->hint)
         return false;
-    if (base->hint == CSS_MATH_HINT_NULL) base->hint = input->hint;
+    if (base->hint == LXB_CSS_MATH_HINT_NULL) base->hint = input->hint;
     return true;
 }
 
@@ -220,29 +68,29 @@ static bool mth_make_consistent(CssMathType *base, const CssMathType *input)
    math function" had to invent a context to ask in, and the answer it got was about the context it invented.
    With the propagation total the walk reaches EOF either way and `want` decides the TYPE alone, which is the
    contract css_math.h states for both entries. */
-static CssMathType mth_types_added(const CssMathType *a, const CssMathType *b)
+static lxb_css_math_type_t mth_types_added(const lxb_css_math_type_t *a, const lxb_css_math_type_t *b)
 {
-    CssMathType out;
+    lxb_css_math_type_t out;
 
-    return css_math_type_add(a, b, &out) ? out : css_math_type_failure();
+    return lxb_css_math_type_add(a, b, &out) ? out : lxb_css_math_type_failure();
 }
 
-static CssMathType mth_types_multiplied(const CssMathType *a, const CssMathType *b)
+static lxb_css_math_type_t mth_types_multiplied(const lxb_css_math_type_t *a, const lxb_css_math_type_t *b)
 {
-    CssMathType out;
+    lxb_css_math_type_t out;
 
-    return css_math_type_mul(a, b, &out) ? out : css_math_type_failure();
+    return lxb_css_math_type_mul(a, b, &out) ? out : lxb_css_math_type_failure();
 }
 
 /* The same rule over §10.9's make-a-type-consistent, which may not be handed a failure (the DCHECK above), so
    the propagation stands IN FRONT of that algorithm rather than inside it — a fold whose accumulated or
    incoming type is already failure has nothing left to make consistent, and §10.9's own answer for a pair
    that cannot be made consistent is "Return failure" rather than a refusal. `base` is written on every path. */
-static void mth_make_consistent_total(CssMathType *base, const CssMathType *input)
+static void mth_make_consistent_total(lxb_css_math_type_t *base, const lxb_css_math_type_t *input)
 {
-    if (css_math_type_is_failure(base) || css_math_type_is_failure(input) ||
+    if (lxb_css_math_type_is_failure(base) || lxb_css_math_type_is_failure(input) ||
         !mth_make_consistent(base, input))
-        *base = css_math_type_failure();
+        *base = lxb_css_math_type_failure();
 }
 
 /* RESIDUAL — THE PROPAGATION ABOVE IS §10.9'S ALGEBRA AND NOT EVERY TYPE RULE §10 STATES.
@@ -270,20 +118,20 @@ static void mth_make_consistent_total(CssMathType *base, const CssMathType *inpu
 /* Does the type have exactly one non-zero entry, and is it `base` with exponent 1 — §4.3.2's "A type matches
    <length> if its only non-zero entry is «["length" → 1]». Similarly for <angle>, <time>, <frequency>,
    <resolution>, and <flex>." */
-static bool mth_only(const CssMathType *t, CssMathBase base)
+static bool mth_only(const lxb_css_math_type_t *t, lxb_css_math_base_t base)
 {
     unsigned i;
 
-    for (i = 0; i < CSS_MATH_BASE_COUNT; i++)
+    for (i = 0; i < LXB_CSS_MATH_BASE__LAST_ENTRY; i++)
         if (t->exp[i] != (i == (unsigned)base ? 1 : 0)) return false;
     return true;
 }
 
-static bool mth_no_entries(const CssMathType *t)
+static bool mth_no_entries(const lxb_css_math_type_t *t)
 {
     unsigned i;
 
-    for (i = 0; i < CSS_MATH_BASE_COUNT; i++)
+    for (i = 0; i < LXB_CSS_MATH_BASE__LAST_ENTRY; i++)
         if (t->exp[i] != 0) return false;
     return true;
 }
@@ -299,12 +147,12 @@ static int mth_pct_base(CssMathProduction want)
        calculation is placed, <percentage>s are resolved relative to another type of value (such as in width,
        where <percentage> is resolved against a <length>), and that other type is not <number>, the type is
        determined as the other type, but with a percent hint set to that other type." */
-    case CSS_MATH_PROD_LENGTH_PERCENTAGE: return CSS_MATH_LENGTH;
-    case CSS_MATH_PROD_ANGLE_PERCENTAGE:  return CSS_MATH_ANGLE;
+    case CSS_MATH_PROD_LENGTH_PERCENTAGE: return LXB_CSS_MATH_BASE_LENGTH;
+    case CSS_MATH_PROD_ANGLE_PERCENTAGE:  return LXB_CSS_MATH_BASE_ANGLE;
     /* "Otherwise, the type is «["percent" → 1]», with a percent hint of "percent"." A context that allows a
        bare `<percentage>` and one that allows no percentage at all reach the same terminal type; they differ
        only in whether that type then MATCHES, which is the rule below and not this one. */
-    default: return CSS_MATH_PERCENT;
+    default: return LXB_CSS_MATH_BASE_PERCENT;
     }
 }
 
@@ -314,11 +162,11 @@ static int mth_pct_base(CssMathProduction want)
    says so in its own terms — "If the context does not allow <percentage> values to be mixed with <length>/etc
    values (or doesn't allow <percentage> values at all, such as border-width), then for the type to be
    considered matching the percent hint must be null." */
-static bool mth_type_matches(const CssMathType *t, CssMathProduction want)
+static bool mth_type_matches(const lxb_css_math_type_t *t, CssMathProduction want)
 {
-    bool null_hint = t->hint == CSS_MATH_HINT_NULL;
+    bool null_hint = t->hint == LXB_CSS_MATH_HINT_NULL;
 
-    DCHECK(!css_math_type_is_failure(t),
+    DCHECK(!lxb_css_math_type_is_failure(t),
            "§10.9's last rule was asked to MATCH §4.3.2's failure against a production. Its own preceding rule "
            "is \"For each of the above, if the type is failure, the math function is invalid\", so a failure "
            "never reaches the matching question — a caller that skipped that rule would read a failure's zeroed "
@@ -329,26 +177,26 @@ static bool mth_type_matches(const CssMathType *t, CssMathProduction want)
        <integer>", so the two ask one question and differ only in the rounding the value takes. */
     case CSS_MATH_PROD_NUMBER:
     case CSS_MATH_PROD_INTEGER:     return mth_no_entries(t) && null_hint;
-    case CSS_MATH_PROD_PERCENTAGE:  return mth_only(t, CSS_MATH_PERCENT) &&
-                                           (null_hint || t->hint == CSS_MATH_PERCENT);
-    case CSS_MATH_PROD_LENGTH:      return mth_only(t, CSS_MATH_LENGTH) && null_hint;
-    case CSS_MATH_PROD_ANGLE:       return mth_only(t, CSS_MATH_ANGLE) && null_hint;
-    case CSS_MATH_PROD_TIME:        return mth_only(t, CSS_MATH_TIME) && null_hint;
-    case CSS_MATH_PROD_FREQUENCY:   return mth_only(t, CSS_MATH_FREQUENCY) && null_hint;
-    case CSS_MATH_PROD_RESOLUTION:  return mth_only(t, CSS_MATH_RESOLUTION) && null_hint;
-    case CSS_MATH_PROD_FLEX:        return mth_only(t, CSS_MATH_FLEX) && null_hint;
+    case CSS_MATH_PROD_PERCENTAGE:  return mth_only(t, LXB_CSS_MATH_BASE_PERCENT) &&
+                                           (null_hint || t->hint == LXB_CSS_MATH_BASE_PERCENT);
+    case CSS_MATH_PROD_LENGTH:      return mth_only(t, LXB_CSS_MATH_BASE_LENGTH) && null_hint;
+    case CSS_MATH_PROD_ANGLE:       return mth_only(t, LXB_CSS_MATH_BASE_ANGLE) && null_hint;
+    case CSS_MATH_PROD_TIME:        return mth_only(t, LXB_CSS_MATH_BASE_TIME) && null_hint;
+    case CSS_MATH_PROD_FREQUENCY:   return mth_only(t, LXB_CSS_MATH_BASE_FREQUENCY) && null_hint;
+    case CSS_MATH_PROD_RESOLUTION:  return mth_only(t, LXB_CSS_MATH_BASE_RESOLUTION) && null_hint;
+    case CSS_MATH_PROD_FLEX:        return mth_only(t, LXB_CSS_MATH_BASE_FLEX) && null_hint;
     /* §4.3.2: "A type matches <length-percentage> if it matches <length> or matches <percentage>." The
        `<length>` half here is the one whose context DOES resolve percentages against a length, so its hint may
        be that length rather than having to be null. */
     case CSS_MATH_PROD_LENGTH_PERCENTAGE:
-        return (mth_only(t, CSS_MATH_LENGTH) && (null_hint || t->hint == CSS_MATH_LENGTH)) ||
-               (mth_only(t, CSS_MATH_PERCENT) && (null_hint || t->hint == CSS_MATH_PERCENT));
+        return (mth_only(t, LXB_CSS_MATH_BASE_LENGTH) && (null_hint || t->hint == LXB_CSS_MATH_BASE_LENGTH)) ||
+               (mth_only(t, LXB_CSS_MATH_BASE_PERCENT) && (null_hint || t->hint == LXB_CSS_MATH_BASE_PERCENT));
     /* The same rule over §5.6's other mixed production: "A type matches <length-percentage> if it matches
        <length> or matches <percentage>" is stated of one pair and is a rule about the PAIR, so the angle pair
        reads identically with its own base in place of the length. */
     case CSS_MATH_PROD_ANGLE_PERCENTAGE:
-        return (mth_only(t, CSS_MATH_ANGLE) && (null_hint || t->hint == CSS_MATH_ANGLE)) ||
-               (mth_only(t, CSS_MATH_PERCENT) && (null_hint || t->hint == CSS_MATH_PERCENT));
+        return (mth_only(t, LXB_CSS_MATH_BASE_ANGLE) && (null_hint || t->hint == LXB_CSS_MATH_BASE_ANGLE)) ||
+               (mth_only(t, LXB_CSS_MATH_BASE_PERCENT) && (null_hint || t->hint == LXB_CSS_MATH_BASE_PERCENT));
     }
     DFAIL("a math function's resolved type was matched against a production outside CssMathProduction — the "
           "enum and this switch are one list and have come apart");
@@ -381,7 +229,7 @@ static bool mth_type_matches(const CssMathType *t, CssMathProduction want)
    every percentage-hinted type was refused, which is every math function mixing a percentage with a dimension
    in the position §5.6 defines for exactly that. `mth_top` now asks it once; the assert below is what stops
    the second reading being written again. */
-static bool mth_type_is_valid(const CssMathType *t, CssMathProduction ctx)
+static bool mth_type_is_valid(const lxb_css_math_type_t *t, CssMathProduction ctx)
 {
     static const CssMathProduction OF[] = {
         CSS_MATH_PROD_NUMBER, CSS_MATH_PROD_PERCENTAGE, CSS_MATH_PROD_LENGTH, CSS_MATH_PROD_ANGLE,
@@ -389,7 +237,7 @@ static bool mth_type_is_valid(const CssMathType *t, CssMathProduction ctx)
     };
     unsigned i;
 
-    DCHECK(mth_pct_base(ctx) == CSS_MATH_PERCENT,
+    DCHECK(mth_pct_base(ctx) == LXB_CSS_MATH_BASE_PERCENT,
            "§10.9's validity rule was asked in a calculation context that RESOLVES PERCENTAGES AGAINST A "
            "DIMENSION. The eight productions below are matched through CSS Typed OM 1 §4.3.2's "
            "percent-hint-must-be-null bullet, which is that section's rule for a context mixing no "
@@ -397,7 +245,7 @@ static bool mth_type_is_valid(const CssMathType *t, CssMathProduction ctx)
            "every type the hint exists to describe, `calc(100% - 20px)` included. A caller that names such a "
            "context HAS a production and asks `css_math_matches` for it; this entry is for the caller that "
            "has none");
-    DCHECK(!css_math_type_is_failure(t),
+    DCHECK(!lxb_css_math_type_is_failure(t),
            "§10.9's validity rule was handed §4.3.2's FAILURE. Its own preceding rule — \"For each of the "
            "above, if the type is failure, the math function is invalid\" — is a rule of ITS OWN and is "
            "answered by `mth_top` in front of both gates, so a failure arriving here is a caller that skipped "
@@ -439,7 +287,7 @@ typedef enum { MTH_NODE_SUM, MTH_NODE_NEGATE, MTH_NODE_PRODUCT, MTH_NODE_INVERT,
    `num_term` records that the Sum has a non-percentage term even when its number is zero, which §10.13's
    serialization of a node's operands reads (`min(50%, 200px)` against `min(50% + 0px, 200px)`). */
 typedef struct {
-    CssMathType          type;
+    lxb_css_math_type_t          type;
     CssPx                num;      /* the non-percentage term, in §5.4.1's canonical unit for `type` */
     double               pct;      /* the `<percentage>` term, as a number of percent */
     bool                 pct_term; /* §10.10.1: a zero-valued Sum term is not removable, so this is not `pct != 0` */
@@ -451,7 +299,7 @@ typedef struct {
     struct CssMathTree  *node;     /* non-NULL: the value is this operator node; the four fields above unused */
 } MthVal;
 
-static MthVal mth_val(CssMathType type, double n)
+static MthVal mth_val(lxb_css_math_type_t type, double n)
 {
     MthVal v;
 
@@ -499,7 +347,7 @@ typedef struct {
    tree's by its realm's table, children included. */
 struct CssMathTree {
     MthNodeOp           op;
-    CssMathType         type;
+    lxb_css_math_type_t         type;
     MthVal             *kid;
     unsigned            n;
     char                name[16];
@@ -513,7 +361,7 @@ struct CssMathTree {
 };
 
 struct MthFn;
-static MthVal mth_node(Mth *m, MthNodeOp op, CssMathType type, const MthVal *kids, unsigned n,
+static MthVal mth_node(Mth *m, MthNodeOp op, lxb_css_math_type_t type, const MthVal *kids, unsigned n,
                        const struct MthFn *fn);
 
 static lxb_css_syntax_token_t *mth_peek(Mth *m) { return lxb_css_syntax_token(m->tkz); }
@@ -600,25 +448,25 @@ bool css_math_is_function(const char *name, size_t len)
    three other families — because a second copy here is the copy that disagrees about `dvmin` the day one of
    them is edited. FALSE is §10.9's "anything else: The calculation's type is failure".
    PUBLIC BECAUSE A SECOND SPECIFICATION ASKS THE SAME QUESTION OF THE SAME TABLES — see css_math.h. */
-bool css_math_unit_base(const char *unit, size_t len, CssMathBase *base)
+bool css_math_unit_base(const char *unit, size_t len, lxb_css_math_base_t *base)
 {
-    if (css_length_is_length_unit(unit, len))  { *base = CSS_MATH_LENGTH;     return true; }
-    if (css_angle_unit(unit, len))             { *base = CSS_MATH_ANGLE;      return true; }
-    if (css_time_unit(unit, len))              { *base = CSS_MATH_TIME;       return true; }
-    if (css_frequency_unit(unit, len))         { *base = CSS_MATH_FREQUENCY;  return true; }
-    if (css_resolution_unit(unit, len))        { *base = CSS_MATH_RESOLUTION; return true; }
+    if (css_length_is_length_unit(unit, len))  { *base = LXB_CSS_MATH_BASE_LENGTH;     return true; }
+    if (css_angle_unit(unit, len))             { *base = LXB_CSS_MATH_BASE_ANGLE;      return true; }
+    if (css_time_unit(unit, len))              { *base = LXB_CSS_MATH_BASE_TIME;       return true; }
+    if (css_frequency_unit(unit, len))         { *base = LXB_CSS_MATH_BASE_FREQUENCY;  return true; }
+    if (css_resolution_unit(unit, len))        { *base = LXB_CSS_MATH_BASE_RESOLUTION; return true; }
     /* css-grid-2 §7.2.4 "Flexible Lengths: the fr unit" — "A flexible length or <flex> is a dimension with the
        fr unit". It is ONE identifier and it lives here rather than in a unit component of its own because
        §10.9's type table is the only thing in this engine that has ever needed to know `<flex>` exists; the
        moment a grid track sizer does, the table moves out and this line goes with it. */
-    if (mth_name_is(unit, len, "fr"))          { *base = CSS_MATH_FLEX;       return true; }
+    if (mth_name_is(unit, len, "fr"))          { *base = LXB_CSS_MATH_BASE_FLEX;       return true; }
     return false;
 }
 
 /* §10.10.1's "express the resulting numeric value in the appropriate canonical unit", for the four families
    whose conversion is an exact ratio (§7.1 deg, §7.2 s, §7.3 hz, §7.4 dppx). §6's `<length>` is the caller's
    (see css_math.h) and `<flex>` has no conversion in this engine at all. */
-static CssPx mth_canonical(const Mth *m, CssMathBase base, double n, const char *unit, size_t len)
+static CssPx mth_canonical(const Mth *m, lxb_css_math_base_t base, double n, const char *unit, size_t len)
 {
     double out = 0.0;
 
@@ -627,20 +475,20 @@ static CssPx mth_canonical(const Mth *m, CssMathBase base, double n, const char 
            "1em)` is a `<length>` whether or not anything knows what an `em` is here, which is the whole reason "
            "that mode exists, so a conversion reached from it is a type question that started resolving");
     switch (base) {
-    case CSS_MATH_LENGTH:     return m->res->length_px(m->res->ctx, n, unit, len);
-    case CSS_MATH_ANGLE:      if (css_angle_deg(unit, len, n, &out))     return css_px(out); break;
-    case CSS_MATH_TIME:       if (css_time_s(unit, len, n, &out))        return css_px(out); break;
-    case CSS_MATH_FREQUENCY:  if (css_frequency_hz(unit, len, n, &out))  return css_px(out); break;
-    case CSS_MATH_RESOLUTION: if (css_resolution_dppx(unit, len, n, &out)) return css_px(out); break;
-    case CSS_MATH_FLEX:
+    case LXB_CSS_MATH_BASE_LENGTH:     return m->res->length_px(m->res->ctx, n, unit, len);
+    case LXB_CSS_MATH_BASE_ANGLE:      if (css_angle_deg(unit, len, n, &out))     return css_px(out); break;
+    case LXB_CSS_MATH_BASE_TIME:       if (css_time_s(unit, len, n, &out))        return css_px(out); break;
+    case LXB_CSS_MATH_BASE_FREQUENCY:  if (css_frequency_hz(unit, len, n, &out))  return css_px(out); break;
+    case LXB_CSS_MATH_BASE_RESOLUTION: if (css_resolution_dppx(unit, len, n, &out)) return css_px(out); break;
+    case LXB_CSS_MATH_BASE_FLEX:
         DFAIL("a `<flex>` leaf reached the canonical-unit conversion. It has no conversion at all — css-grid-2 "
               "§7.2.4's `fr` is \"a fraction of the leftover space in the grid container\" and gets a number "
               "only from css-grid-2 §12's track sizing — so `<calc-value>`'s own dimension arm marks it "
               "unresolved and never calls this, which is what lets `width: calc(1fr)` be REFUSED as invalid "
               "CSS rather than aborted on. One arriving here is that arm having stopped deciding");
         break;
-    case CSS_MATH_PERCENT:
-    case CSS_MATH_BASE_COUNT:
+    case LXB_CSS_MATH_BASE_PERCENT:
+    case LXB_CSS_MATH_BASE__LAST_ENTRY:
         DFAIL("a `<percentage>` reached the DIMENSION canonical-unit conversion. CSS Syntax 3 §4 tokenizes a "
               "percentage as its own token type and §10.9 gives it its own terminal rule, so it never carries "
               "a unit identifier and can never be converted by a unit table");
@@ -682,18 +530,18 @@ static MthLeaf mth_leaf(Mth *m, MthVal *out)
         /* §10.9: "<number> / <integer>: the type is «[ ]» (empty map)". Its own note is why a bare `0` is not a
            length here: "Because <number-token>s are always interpreted as <number>s or <integer>s, "unitless
            zero" <length>s aren't supported in math functions. That is, width: calc(0 + 5px); is invalid". */
-        *out = mth_val(css_math_type_number(), lxb_css_syntax_token_number(t)->num);
+        *out = mth_val(lxb_css_math_type_number(), lxb_css_syntax_token_number(t)->num);
         mth_take(m);
         return MTH_LEAF_VALUE;
     case LXB_CSS_SYNTAX_TOKEN_PERCENTAGE: {
         /* §10.9's `<percentage>` terminal rule, under §10.9.1's calculation context. The number is NOT resolved
            — §10.11: "Where percentages are not resolved at computed-value time, they are not resolved in math
            functions" — so it survives as the Sum's percentage term and the hint records what it will become. */
-        CssMathType ty = css_math_type_number();
+        lxb_css_math_type_t ty = lxb_css_math_type_number();
 
-        if (m->pct_base == CSS_MATH_PERCENT) {
-            ty.exp[CSS_MATH_PERCENT] = 1;
-            ty.hint = CSS_MATH_PERCENT;
+        if (m->pct_base == LXB_CSS_MATH_BASE_PERCENT) {
+            ty.exp[LXB_CSS_MATH_BASE_PERCENT] = 1;
+            ty.hint = LXB_CSS_MATH_BASE_PERCENT;
         } else {
             ty.exp[m->pct_base] = 1;
             ty.hint = m->pct_base;
@@ -708,12 +556,12 @@ static MthLeaf mth_leaf(Mth *m, MthVal *out)
     case LXB_CSS_SYNTAX_TOKEN_DIMENSION: {
         const lxb_css_syntax_token_string_t *u = lxb_css_syntax_token_dimension_string(t);
         double n = lxb_css_syntax_token_dimension(t)->num.num;
-        CssMathBase base;
+        lxb_css_math_base_t base;
 
         /* The unit span points into the tokenizer's own buffer and is read BEFORE the token is consumed —
            lexbor keeps a token's cooked string only until the next one is requested. */
         if (!css_math_unit_base((const char *)u->data, u->length, &base)) return MTH_LEAF_REFUSED;
-        *out = mth_val(css_math_type_of(base), 0.0);
+        *out = mth_val(lxb_css_math_type_of(base), 0.0);
         /* §10.9's TYPE is answered for every family; only the VALUE splits. css-grid-2 §7.2.4's `fr` has no
            number outside css-grid-2 §12's track sizing, so it is marked unresolved and carried — the type
            still says `<flex>`, so `width: calc(1fr)` is refused by §10.9's last rule as invalid CSS and the
@@ -721,8 +569,8 @@ static MthLeaf mth_leaf(Mth *m, MthVal *out)
         if (m->res != NULL) {
             double px;
 
-            if (base == CSS_MATH_FLEX) out->blocked = MTH_UNRESOLVED_FLEX;
-            else if (m->specified && base == CSS_MATH_LENGTH &&
+            if (base == LXB_CSS_MATH_BASE_FLEX) out->blocked = MTH_UNRESOLVED_FLEX;
+            else if (m->specified && base == LXB_CSS_MATH_BASE_LENGTH &&
                      !css_length_absolute_px((const char *)u->data, u->length, n, &px)) {
                 size_t i;
 
@@ -732,7 +580,7 @@ static MthLeaf mth_leaf(Mth *m, MthVal *out)
                 out->unit[u->length] = '\0';
                 out->num = css_px(n);
             }
-            else if (m->specified && base == CSS_MATH_LENGTH) out->num = css_px(px);
+            else if (m->specified && base == LXB_CSS_MATH_BASE_LENGTH) out->num = css_px(px);
             else out->num = mth_canonical(m, base, n, (const char *)u->data, u->length);
         }
         mth_take(m);
@@ -752,7 +600,7 @@ static MthLeaf mth_leaf(Mth *m, MthVal *out)
         else if (mth_name_is(k, n, "-infinity")) v = -INFINITY;
         else if (mth_name_is(k, n, "nan"))       v = NAN;
         else return MTH_LEAF_REFUSED;
-        *out = mth_val(css_math_type_number(), v);
+        *out = mth_val(lxb_css_math_type_number(), v);
         mth_take(m);
         return MTH_LEAF_VALUE;
     }
@@ -820,7 +668,7 @@ static MthVal mth_negate(Mth *m, const MthVal *a)
    Anything else leaves a live Product node, which is `blocked`. */
 static void mth_multiply(Mth *m, const MthVal *a, const MthVal *b, MthVal *out)
 {
-    CssMathType ty = mth_types_multiplied(&a->type, &b->type);
+    lxb_css_math_type_t ty = mth_types_multiplied(&a->type, &b->type);
     MthVal kids[2] = { *a, *b };
 
     if (a->node != NULL || b->node != NULL) {
@@ -922,7 +770,7 @@ static void mth_divide(Mth *m, const MthVal *a, const MthVal *b, MthVal *out)
        or −∞, according to the standard sign rules", which is IEEE-754's answer and is what `calc(1 / 0)` must
        give rather than a crash. The environment facts still ride the operand, so the union is unaffected. */
     inv = *b;
-    inv.type = css_math_type_invert(&b->type);
+    inv.type = lxb_css_math_type_invert(&b->type);
     if (b->pct_term || b->node != NULL || b->unit[0] != '\0') {
         inv = mth_node(m, MTH_NODE_INVERT, inv.type, b, 1, NULL);
     } else {
@@ -1116,7 +964,7 @@ static void mth_kids_push(MthVal **v, unsigned *n, unsigned *cap, MthVal x)
    their children", and the Product rule's twin), a Sum's numeric children are combined into one ("For each set
    of root's children that are numeric values with identical units ... a single numeric value containing the
    sum"), a Negate of a Negate is its grandchild, and a node left with one child is that child. */
-static MthVal mth_node(Mth *m, MthNodeOp op, CssMathType type, const MthVal *kids, unsigned n, const MthFn *fn)
+static MthVal mth_node(Mth *m, MthNodeOp op, lxb_css_math_type_t type, const MthVal *kids, unsigned n, const MthFn *fn)
 {
     struct CssMathTree *t;
     MthVal *v = NULL, out;
@@ -1278,7 +1126,7 @@ static CssPx mth_variadic_result(int kind, const CssPx *args, int n, bool saw_na
    values. `kind` is 0 for min, 1 for max, 2 for hypot. */
 static void mth_variadic(Mth *m, int kind, const MthVal *argv, unsigned argc, MthVal *out)
 {
-    MthVal acc = mth_val(css_math_type_number(), 0.0);
+    MthVal acc = mth_val(lxb_css_math_type_number(), 0.0);
     unsigned n = 0;
     bool saw_nan = false, saw_inf = false, any_pct = false;
     double fold = 0.0;
@@ -1343,7 +1191,7 @@ static void mth_clamp(Mth *m, const MthVal *arg, const bool *none, MthVal *out)
 {
     bool present[3];
     unsigned i;
-    CssMathType ty = css_math_type_number();
+    lxb_css_math_type_t ty = lxb_css_math_type_number();
     bool have_ty = false;
 
     for (i = 0; i < 3; i++) present[i] = !none[i];
@@ -1395,12 +1243,12 @@ static void mth_clamp(Mth *m, const MthVal *arg, const bool *none, MthVal *out)
 static bool mth_round(Mth *m, MthRounding how, const MthVal *argv, unsigned argc, MthVal *out)
 {
     MthVal a = argv[0];
-    MthVal b = argc == 2 ? argv[1] : mth_val(css_math_type_number(), 0.0);
+    MthVal b = argc == 2 ? argv[1] : mth_val(lxb_css_math_type_number(), 0.0);
     bool have_b = argc == 2;
-    CssMathType ty;
+    lxb_css_math_type_t ty;
 
     /* §10.3: "If <rounding-strategy> is line-width, the type of A must match <length>." */
-    if (how == MTH_ROUND_LINE_WIDTH && !mth_only(&a.type, CSS_MATH_LENGTH)) return false;
+    if (how == MTH_ROUND_LINE_WIDTH && !mth_only(&a.type, LXB_CSS_MATH_BASE_LENGTH)) return false;
     /* §10.3: "If the type of A matches <number>, then B may be omitted, and defaults to 1. If
        <rounding-strategy> is line-width, B may also be omitted ... In all other cases, omitting B is invalid." */
     if (!have_b && how != MTH_ROUND_LINE_WIDTH && !mth_no_entries(&a.type)) return false;
@@ -1474,7 +1322,7 @@ static bool mth_function_value(Mth *m, const MthFn *fn, MthVal *out)
     } else if (mth_name_is(name, nlen, "mod") || mth_name_is(name, nlen, "rem")) {
         /* §10.3: "The argument calculations can resolve to any <number>, <dimension>, or <percentage>, but must
            have the same type ... the result will have the same type as the arguments." */
-        CssMathType ty;
+        lxb_css_math_type_t ty;
 
         ty = mth_types_added(&arg[0].type, &arg[1].type);
         *out = arg[0];
@@ -1496,9 +1344,9 @@ static bool mth_function_value(Mth *m, const MthFn *fn, MthVal *out)
         /* §10.4: sin/cos/tan "must resolve to either a <number> or an <angle> ... They all represent a
            <number>, with the return type made consistent with the input calculation's type." */
         bool is_angle;
-        CssMathType ty = css_math_type_number();
+        lxb_css_math_type_t ty = lxb_css_math_type_number();
 
-        is_angle = mth_only(&arg[0].type, CSS_MATH_ANGLE);
+        is_angle = mth_only(&arg[0].type, LXB_CSS_MATH_BASE_ANGLE);
         if (!is_angle && !mth_no_entries(&arg[0].type)) goto done;
         mth_make_consistent_total(&ty, &arg[0].type);
         *out = arg[0];
@@ -1525,7 +1373,7 @@ static bool mth_function_value(Mth *m, const MthFn *fn, MthVal *out)
         /* §10.4: the arc functions "contain a single calculation which must resolve to a <number>, and compute
            their corresponding function, interpreting their result as a number of radians, representing an
            <angle>". §10.9 gives all three the type «["angle" → 1]». */
-        CssMathType ty = css_math_type_of(CSS_MATH_ANGLE);
+        lxb_css_math_type_t ty = lxb_css_math_type_of(LXB_CSS_MATH_BASE_ANGLE);
 
         if (!mth_no_entries(&arg[0].type)) goto done;
         mth_make_consistent_total(&ty, &arg[0].type);
@@ -1549,7 +1397,7 @@ static bool mth_function_value(Mth *m, const MthFn *fn, MthVal *out)
         /* §10.4: "A and B can resolve to any <number>, <dimension>, or <percentage>, but must have a consistent
            type" and the result is an `<angle>` "with the return type made consistent with the input
            calculation's type". §10.4.1's whole table of unusual argument combinations is C's own `atan2`. */
-        CssMathType sum, ty = css_math_type_of(CSS_MATH_ANGLE);
+        lxb_css_math_type_t sum, ty = lxb_css_math_type_of(LXB_CSS_MATH_BASE_ANGLE);
 
         sum = mth_types_added(&arg[0].type, &arg[1].type);
         mth_make_consistent_total(&ty, &sum);
@@ -1569,7 +1417,7 @@ static bool mth_function_value(Mth *m, const MthFn *fn, MthVal *out)
     } else if (mth_name_is(name, nlen, "pow") || mth_name_is(name, nlen, "log")) {
         /* §10.5: pow()'s two calculations and log()'s one-or-two "must resolve to <number>s", and the result is
            a `<number>` "with the return type made consistent with the input calculation's type". */
-        CssMathType ty = css_math_type_number();
+        lxb_css_math_type_t ty = lxb_css_math_type_number();
         bool is_pow = mth_name_is(name, nlen, "pow");
         bool have_b = fn->n == 2;
 
@@ -1600,7 +1448,7 @@ static bool mth_function_value(Mth *m, const MthFn *fn, MthVal *out)
         /* §10.5: both "contain a single calculation which must resolve to a <number>". §10.5.1's cases for both
            — `sqrt(+∞)` is `+∞`, `sqrt(0⁻)` is `0⁻`, `sqrt(A < 0)` is NaN, `exp(+∞)` is `+∞`, `exp(−∞)` is `0⁺`
            — are IEEE-754's own and are C's `sqrt` and `exp` unchanged. */
-        CssMathType ty = css_math_type_number();
+        lxb_css_math_type_t ty = lxb_css_math_type_number();
 
         if (!mth_no_entries(&arg[0].type)) goto done;
         mth_make_consistent_total(&ty, &arg[0].type);
@@ -1628,7 +1476,7 @@ static bool mth_function_value(Mth *m, const MthFn *fn, MthVal *out)
     } else if (mth_name_is(name, nlen, "sign")) {
         /* §10.6: sign(A) "returns -1 if A's numeric value is negative, +1 if ... positive, 0⁺ if ... 0⁺, and
            0⁻ if ... 0⁻. The return type is a <number>, made consistent with the input calculation's type." */
-        CssMathType ty = css_math_type_number();
+        lxb_css_math_type_t ty = lxb_css_math_type_number();
 
         mth_make_consistent_total(&ty, &arg[0].type);
         *out = arg[0];
@@ -1685,14 +1533,14 @@ static bool mth_function_apply(Mth *m, const MthFn *fn, MthVal *out)
     if (unit != NULL && unit[0] != '\0' && out->node == NULL) {
         bool same = true;
 
-        for (i = 0; i < CSS_MATH_BASE_COUNT; i++)
+        for (i = 0; i < LXB_CSS_MATH_BASE__LAST_ENTRY; i++)
             if (out->type.exp[i] != fn->arg[first].type.exp[i]) same = false;
         /* A result of the arguments' own type is in their unit; sign() and atan2() answer a ratio. */
         if (same) memcpy(out->unit, fn->arg[first].unit, sizeof out->unit);
         else out->unit[0] = '\0';
     }
     if (out->blocked == MTH_LIVE_NODE) {
-        CssMathType ty = out->type;
+        lxb_css_math_type_t ty = out->type;
 
         *out = mth_node(m, MTH_NODE_FUNCTION, ty, fn->arg, fn->n, fn);
     } else if (out->node == NULL && !out->pct_term) {
@@ -1798,7 +1646,7 @@ static MthArgStep mth_fn_before_arg(Mth *m, MthFn *f)
                     "none")) {
         mth_take(m);
         f->none[i] = true;
-        mth_fn_push(f, mth_val(css_math_type_number(), 0.0));
+        mth_fn_push(f, mth_val(lxb_css_math_type_number(), 0.0));
         mth_skip_ws(m);
         t = mth_peek(m);
         if (t == NULL) return MTH_ARG_REFUSED;
@@ -1818,7 +1666,7 @@ static bool mth_function(Mth *m, MthVal *out)
 {
     MthWalk w = { NULL, 0, 0 };
     MthFrame *f;
-    MthVal v = mth_val(css_math_type_number(), 0.0), rhs, res;
+    MthVal v = mth_val(lxb_css_math_type_number(), 0.0), rhs, res;
     lxb_css_syntax_token_t *t;
     bool last, more, ws_before, ok;
     enum { MTH_OPEN, MTH_ARG, MTH_VALUE, MTH_GOT_VALUE, MTH_GOT_PAREN, MTH_GOT_ARG, MTH_CLOSE } step = MTH_OPEN;
@@ -2084,7 +1932,7 @@ static void mth_key(MthBuf *b, const MthVal *v)
     unsigned i;
 
     mth_buf_puts(b, "{");
-    for (i = 0; i < CSS_MATH_BASE_COUNT; i++) mth_buf_printf(b, "%d,", v->type.exp[i]);
+    for (i = 0; i < LXB_CSS_MATH_BASE__LAST_ENTRY; i++) mth_buf_printf(b, "%d,", v->type.exp[i]);
     mth_buf_printf(b, "h%d;", v->type.hint);
     if (v->node == NULL) {
         DCHECK(v->unit[0] == '\0', "a calculation tree with a relative-unit term was interned as a computed value");
@@ -2215,7 +2063,7 @@ static MthVal mth_tree_value(Mth *m, const MthVal *v, CssPx basis)
         out = mth_negate(m, &r[0]);
         break;
     case MTH_NODE_INVERT:
-        one = mth_val(css_math_type_number(), 1.0);
+        one = mth_val(lxb_css_math_type_number(), 1.0);
         mth_divide(m, &one, &r[0], &out);
         break;
     case MTH_NODE_FUNCTION:
@@ -2276,13 +2124,13 @@ CssEnvSet css_math_tree_env(const CssMathTree *tree)
 
 /* ---- §10.13's serialization ------------------------------------------------------------------------------ */
 
-static const char *mth_canonical_unit(const CssMathType *t)
+static const char *mth_canonical_unit(const lxb_css_math_type_t *t)
 {
-    if (mth_only(t, CSS_MATH_LENGTH)) return "px";
-    if (mth_only(t, CSS_MATH_ANGLE)) return "deg";
-    if (mth_only(t, CSS_MATH_TIME)) return "s";
-    if (mth_only(t, CSS_MATH_FREQUENCY)) return "hz";
-    if (mth_only(t, CSS_MATH_RESOLUTION)) return "dppx";
+    if (mth_only(t, LXB_CSS_MATH_BASE_LENGTH)) return "px";
+    if (mth_only(t, LXB_CSS_MATH_BASE_ANGLE)) return "deg";
+    if (mth_only(t, LXB_CSS_MATH_BASE_TIME)) return "s";
+    if (mth_only(t, LXB_CSS_MATH_BASE_FREQUENCY)) return "hz";
+    if (mth_only(t, LXB_CSS_MATH_BASE_RESOLUTION)) return "dppx";
     if (mth_no_entries(t)) return "";
     DFAIL("a calculation tree's numeric leaf has a type no canonical unit serializes — §10.9's last rule admits "
           "only the eight productions, so a leaf of another type is a tree built over an invalid function");
@@ -2519,9 +2367,9 @@ char *css_math_tree_serialize(const CssMathTree *tree)
 static bool mth_top(const char *text, size_t len, const CssMathResolver *res, CssMathProduction want,
                     MthGate gate, CssMathValue *out, char **specified)
 {
-    Mth m = { NULL, res, CSS_MATH_HINT_NULL, 0, false };
+    Mth m = { NULL, res, LXB_CSS_MATH_HINT_NULL, 0, false };
     lxb_css_syntax_token_t *t;
-    MthVal v = mth_val(css_math_type_number(), 0.0);
+    MthVal v = mth_val(lxb_css_math_type_number(), 0.0);
     bool ok = false;
 
     DCHECK(text != NULL || len == 0,
@@ -2565,7 +2413,7 @@ static bool mth_top(const char *text, size_t len, const CssMathResolver *res, Cs
        has to precede every match, because `mth_type_matches` asserts it is never handed a failure — an assert
        that is LIVE rather than decorative only because the algebra above now PRODUCES a failure type where it
        used to refuse the walk. */
-    if (gate != MTH_GATE_SYNTAX && css_math_type_is_failure(&v.type)) goto done;
+    if (gate != MTH_GATE_SYNTAX && lxb_css_math_type_is_failure(&v.type)) goto done;
     /* §10.9's LAST RULE, ASKED ONCE AND IN THE CONTEXT THE CALLER NAMED: "A math function resolves to
        <number>, <length>, ... according to which of those productions its type matches ... If it can't match
        any of these, the math function is invalid." The two lines below are two READINGS of that sentence and

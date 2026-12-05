@@ -41,8 +41,8 @@
  * because it also states what one line of this component would become unreachable if the reading flipped.
  * A mint that refused for the caller
  * therefore could not serve toSum, and a TypeError there would be a refusal §4.3.1 does not state. So the mint
- * always mints and STORES whatever type the table gives it, failure included (core/css/css_math.h's
- * `css_math_type_failure`), and the two callers that have a step 3 run it themselves, before they mint, in the
+ * always mints and STORES whatever type the table gives it, failure included (lexbor/css/math/type.h's
+ * `lxb_css_math_type_failure`), and the two callers that have a step 3 run it themselves, before they mint, in the
  * order their own algorithms state it.
  *
  * THE `values` SLOT IS ITS CSSNumericArray, MINTED AT THE CONSTRUCTOR AND NEVER AT A READ. Two facts force it
@@ -139,7 +139,7 @@ JSValue css_math_value_new(JSContext *ctx, CssMathOp op, JSValueConst *items, in
    in four places, and because the mint has to compute the same thing to store it.
    THE ANSWER MAY BE core/css/css_math.h's FAILURE, which is what a caller with a step 3 tests for and turns
    into its own TypeError. `items` is BORROWED and `n` obeys the same shape rule as the mint's. */
-CssMathType css_math_value_type_fold(JSContext *ctx, CssMathOp op, JSValueConst *items, int n);
+lxb_css_math_type_t css_math_value_type_fold(JSContext *ctx, CssMathOp op, JSValueConst *items, int n);
 
 /* Web IDL §3.8 Platform objects implementing interfaces' "value implements an interface interface" for the
    whole family: is this object one of §4.3.4's math values in this agent? The TypeError a member owes a
@@ -152,7 +152,7 @@ CssMathOp css_math_value_op(JSValueConst v);
 
 /* THE STORED TYPE — §4.3.4's "The type of a CSSMathValue depends on its class", answered from the mint rather
    than from a walk (see the header). `v` must be a math value. */
-CssMathType css_math_value_type(JSValueConst v);
+lxb_css_math_type_t css_math_value_type(JSValueConst v);
 
 /* §4.3.4's `values` / `value` internal slot, for the algorithms §4.3.1 states over it — its `add` step 2
    ("If this is a CSSMathSum object, prepend the items in this's values internal slot to values"), its negate
