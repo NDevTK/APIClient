@@ -737,6 +737,7 @@ typedef struct {
        counted as program rows) and its read sources, cuts and delivery log (cold.c's park_rec_rows,
        park_rec_nested, park_rec_sources), after its 'a'. */
     long program_bodies, cuts, program_rows, sources;
+    long program_bodies_same;   /* …of the 'y' records, those naming an earlier one's equal bytes (`=<ordinal>`) */
     long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), before its flow record */
     /* 'W': each started member's world chain, the worlds no earlier one named (cold.c's park_rec_worlds), before its
        shared records; `worlds_named` counts the worlds those records name. */
