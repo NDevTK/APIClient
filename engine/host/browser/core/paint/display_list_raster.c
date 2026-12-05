@@ -840,6 +840,11 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
             w * h - (w - l - r) * (h - t - bw),
             dlr_wedge_surplus((const double (*)[4][2])q, w, h, t, r, bw, l), (l + r) * (t + bw));
 
+    /* Named residual. Not covered: translucent sides of different colours, whose regions each antialias the shared
+       mitre, so the two composites there leave it darker than Blink's one per-side path. Next diff builds Blink's
+       BoxBorderPainter per-side path for them (each side clipped to its region once, the mitre painted by one
+       side). Absence shows as a mitre pixel darker than Chrome's where two translucent sides of different colours
+       meet. */
     if (dlr_border_ring(m, s, surface, count)) return;
     if (!dlr_rrect_is_square(&(DlrRRect){ .r = { { m->radii[0][0].px, m->radii[0][1].px },
                                                   { m->radii[1][0].px, m->radii[1][1].px },
