@@ -1455,7 +1455,7 @@ int         concolic_pin_store(const char *src, const char *root, ConcolicLit ki
    store's own selftests call concolic_pin_store, because only they know `src` names the compared value. */
 int         concolic_pin(JSValueConst cmp);
 /* The pin concolic_pin just wrote off `cmp` stands on an arm no example of this run confirmed (decide.c), so it is
-   an assumption: concolic_pins_each hands it over with `assumed` set. */
+   an assumption: concolic_witness_set states it with `assumed` set. */
 void        concolic_pin_note_assumed(JSValueConst cmp);
 /* What a holding test over a value's §7.1.19 ToString ( arg ) determines, where the test is the engine's rather
    than the page's: an attribute holds the ToString of the value written into it (DOM §4.9 through Web IDL
@@ -1546,19 +1546,13 @@ int         concolic_member_of_root(const char *src, const char *root);
 /* The truthiness the running flow decided for the value with identity `ident` (a branch on it, or on its
    negation, which shares its key): 1, 0, or -1 when undecided. */
 int         concolic_value_truth(const char *ident);
-/* One pin of the running flow, as concolic_pins_each hands it over: `src` is the source path the pin is keyed
-   under (what a later read concretizes through), `val` the §7.1.19 ToString ( argument ) spelling of the
-   operand the page's equality wrote, and `kind` what that spelling denotes, all three borrowed from the
-   constraint chain for the length of the visit; `assumed` is whether the pin's arm is one no example of this run
-   confirmed (concolic_pin_note_assumed). */
-typedef void (*ConcolicPinVisit)(const char *src, ConcolicLit kind, const char *val, int assumed, void *ud);
-/* Visits every pin the running flow's constraint holds, once per source: the head and every frozen segment
-   under it, where an entry a nearer copy of its key shadows is visited only as that copy. The order is the
-   chain's and is not a fact about the page, so a consumer comparing two enumerations orders them itself.
-   Asserts the store's own invariants on every entry it reads (a pin's value and kind are one fact, the store
-   holds no kind it refuses, a key is unique in its segment, and a copy-up never drops a pin). The visitor
-   must not write the constraint. */
-void concolic_pins_each(ConcolicPinVisit visit, void *ud);
+/* What the running flow assumed, as solver/witness_set.h's persistent set, a new reference: every pin (the source
+   path it is keyed under, the §7.1.19 ToString ( argument ) spelling of the operand the page's equality wrote, its
+   kind, and whether its arm is one no example of this run confirmed, concolic_pin_note_assumed) and every assumed
+   decision, each as its nearest copy states it. Frozen segments keep their sets, so a call adds the head's entries
+   and those of segments no earlier call reached; `*visited` is how many entries it added. Must not be called while
+   no flow's constraint is installed. */
+struct WitSet *concolic_witness_set(long *visited);
 /* AN ASSUMED DECISION THAT DETERMINED NO VALUE — the other half of what a flow assumed. A pin states an arm
    that determined a value; an ordering, a failed or loose equality, a call predicate, a truthiness test or a
    native operation's completion determines none, and an arm no observation of this run established (the
@@ -1575,13 +1569,11 @@ void concolic_note_assumed_branch(const char *key, const char *shape, int arm, i
    machine declared none): `key` is the settled completion's outcome key, whose truth outcome_settle has
    recorded as 1 (asserted). */
 void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion);
-typedef void (*ConcolicDecisionVisit)(ConcolicDecision what, const char *spelling, int taken, void *ud);
-/* Visits every assumed decision the running flow's constraint holds, once per key, with concolic_pins_each's
-   walk, order and invariants. Borrowed for the visit; the visitor must not write the constraint. */
-void concolic_assumed_decisions_each(ConcolicDecisionVisit visit, void *ud);
-/* Visits every decided truth the running flow's constraint holds, once per key, with concolic_pins_each's walk,
-   order and invariants: the key, its truth, and whether it was taken on its example's arm (concolic_branch_seen).
-   Borrowed for the visit; the visitor must not write the constraint. */
+/* Visits every decided truth the running flow's constraint holds, once per key: the head and every frozen segment
+   under it, where an entry a nearer copy of its key shadows is visited only as that copy, in the chain's order.
+   Hands over the key, its truth, and whether it was taken on its example's arm (concolic_branch_seen), borrowed
+   for the visit, and asserts the store's own invariants on every entry it reads. The visitor must not write the
+   constraint. */
 typedef void (*ConcolicTruthVisit)(const char *key, int truth, int seen, void *ud);
 void concolic_truths_each(ConcolicTruthVisit visit, void *ud);
 /* The subject of a comparison result: the identity (concolic_ident_c) of the unknown operand the predicate is

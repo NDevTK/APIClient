@@ -1,0 +1,44 @@
+/* solver/witness_set.h — what one sighting's flow assumed, as a persistent set.
+ *
+ * A sighting's witness (solver/endpoint.h's `witness`) is every pin and assumed decision its flow's path
+ * constraint holds. A path that files a witness at each sighting would copy what every earlier sighting already
+ * copied, so storage would grow with the square of the path's depth. The set is a hash array mapped trie whose
+ * versions are immutable and share every node a later version did not change, the way a flow's COW delta shares
+ * its baseline: a version built on another costs the entries it adds. solver/concolic.c keeps one version per
+ * frozen constraint segment, so a witness is the version under its flow's head plus the head's own entries.
+ *
+ * A pin is an element per source, so a nearer pin of one source replaces the one under it, as the constraint's
+ * nearest copy shadows the copies below; an assumed decision is an element per spelling and arm, so two
+ * decisions that state one assumption are one element. */
+#ifndef ENGINE_HOST_SOLVER_WITNESS_SET_H
+#define ENGINE_HOST_SOLVER_WITNESS_SET_H
+
+#include <stdint.h>
+#include "solver/concolic.h"
+
+typedef enum { WIT_PIN = 0, WIT_BRANCH, WIT_OUTCOME } WitWhat;
+/* One element: a pin (`subject` the source, `value` and `kind` its determination) or an assumed decision
+   (`subject` the spelling, `taken` the arm or completion, `value` NULL). `assumed` is a pin's concolic.h fact
+   that no example confirmed its arm; it is not part of the identity. Strings owned by the set. */
+typedef struct { WitWhat what; char *subject; char *value; ConcolicLit kind; int taken; int assumed; } WitEntry;
+
+/* An immutable version, reference counted. NULL is the empty set. */
+typedef struct WitSet WitSet;
+
+/* `s` with one element added, as a new reference (`s` stays the caller's): a pin of a source `s` holds replaces
+   it; an element `s` holds already answers `s` itself with one more reference. Strings are copied. */
+WitSet *wit_set_with(WitSet *s, WitWhat what, const char *subject, const char *value, ConcolicLit kind,
+                     int taken, int assumed);
+WitSet *wit_set_ref(WitSet *s);
+void    wit_set_unref(WitSet *s);
+int     wit_set_count(const WitSet *s);
+int     wit_set_pins(const WitSet *s);   /* how many of the elements are pins */
+/* Whether two versions hold the same elements, `assumed` aside: a version shared by both answers at once, and
+   two built apart are compared by node, which the trie's shape makes canonical. */
+int     wit_set_equal(const WitSet *a, const WitSet *b);
+/* The elements in wit_entry_cmp's order, borrowed from `s` (which must outlive the array); the array is the
+   caller's to free. `*n` is the count; NULL for the empty set. */
+const WitEntry **wit_set_sorted(const WitSet *s, int *n);
+int     wit_entry_cmp(const WitEntry *a, const WitEntry *b);
+
+#endif

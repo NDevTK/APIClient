@@ -27,6 +27,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "solver/bookkeeping.h"   /* what an enumeration of the constraint walks, in dev builds */
+#include "solver/witness_set.h"   /* a record's witness, kept per frozen segment (concolic_witness_set) */
 
 /* The per-value state hung off the JSObject via JS_SetOpaque.
  *
@@ -1244,13 +1245,16 @@ static long cons_entry_bytes(const Cons *e) {
 typedef struct { struct ConsSeg *seg; int idx; } ConsSpanSlot;
 /* `wit` lists, in entry order, the entries that carry a pin or an assumed decision (what a record's witness reads),
    and `wit_at` is the nearest segment from this one down whose list is not empty, so an enumeration of those
-   (cons_each_witnessed) steps over every segment that has none. Both are built where the segment is (cons_seg_wit)
+   (concolic_witness_set) steps over every segment that has none. Both are built where the segment is (cons_seg_wit)
    and survive the entries' moves to the disk tier, which keep the entry order. `wit_at` names an ancestor, which
-   `base` keeps alive. */
+   `base` keeps alive. `wit_set` (solver/witness_set.h) is the witnessed entries of the chain from here down as one
+   persistent set, one reference, built at the first witness a flow standing here asks for (concolic_witness_set)
+   and shed when the entries move to the disk tier: a cache over immutable entries, which a set built on it shares
+   rather than copies. */
 typedef struct ConsSeg { Cons *e; int n; int *hash; int hash_cap; struct ConsSeg *base; int refcount; long bytes;
                          uint64_t serial; int reach; uint64_t out; size_t out_len;
                          int depth; ConsSpanSlot *span; int span_cap; struct ConsSeg *span_below;
-                         int *wit; int wit_n; struct ConsSeg *wit_at; } ConsSeg;
+                         int *wit; int wit_n; struct ConsSeg *wit_at; WitSet *wit_set; } ConsSeg;
 static uint64_t g_cons_seg_serial;
 /* The frozen constraint chain's own census, the twin of cow.c's and dom_cow.c's, counted where a segment's
    lifetime begins and ends. */
@@ -1401,6 +1405,7 @@ static void cons_seg_wit(ConsSeg *s) {
     for (int i = 0; i < s->n; i++)
         if (s->e[i].val || s->e[i].adec) s->wit[s->wit_n++] = i;
     s->wit_at = n ? s : s->base ? s->base->wit_at : NULL;
+    s->wit_set = NULL;
     g_cons_seg_bytes_live += (long)n * (long)sizeof *s->wit;
 }
 static long cons_seg_span_bytes(const ConsSeg *s) { return (long)s->span_cap * (long)sizeof(ConsSpanSlot); }
@@ -2139,6 +2144,7 @@ static void cons_seg_unref(ConsSeg *s) {
             for (i = 0; i < s->n; i++) cons_entry_free(&s->e[i]);
         }
         if (s->span) cons_seg_span_drop(s);
+        wit_set_unref(s->wit_set);
         g_cons_seg_bytes_live -= (long)s->wit_n * (long)sizeof *s->wit;
         free(s->wit);
         free(s->e); free(s->hash); free(s);
@@ -2645,6 +2651,8 @@ int concolic_pins_chain_spill(const void *blob) {
         free(s->e); free(s->hash);
         s->e = NULL; s->hash = NULL;
         if (s->span) cons_seg_span_drop(s);
+        wit_set_unref(s->wit_set);
+        s->wit_set = NULL;
         s->out_len = o.n;
         g_cons_seg_bytes_live -= s->bytes - (long)sizeof *s;
         g_cons_seg_out++; g_cons_seg_out_bytes += (long)o.n; g_cons_seg_spills++;
@@ -3387,8 +3395,7 @@ int concolic_src_pinned(const char *src) {
     e = cons_lookup(src);
     return (e && e->val) ? 1 : 0;
 }
-/* One entry of an enumeration over the constraint (concolic.h's concolic_pins_each and
-   concolic_assumed_decisions_each). `e` is entry `i` of the segment whose index is `hash`; the head is one such
+/* One entry of an enumeration over the constraint (concolic.h's concolic_truths_each). `e` is entry `i` of the segment whose index is `hash`; the head is one such
    segment. The visible copy of a key is the one cons_lookup answers, so a shadowed entry is skipped and its
    key is visited where the nearer copy stands. Asserts the store's invariants on every entry it reads. */
 typedef void (*ConsVisit)(const Cons *e, void *ud);
@@ -3449,52 +3456,70 @@ static void cons_each(ConsVisit visit, void *ud) {
     BOOK_END(&span);
 }
 
-/* cons_each over the entries that carry a pin or an assumed decision only: the head's witness list, then each
-   segment's (see ConsSeg), so a record's witness walks what it reads, never the whole path or the whole head. */
-static void cons_each_witnessed(ConsVisit visit, void *ud) {
-    const ConsSeg *s;
+/* The witnessed entries of `e` (`n` of them at the indices `wit` lists) added to `set`, which is taken and whose
+   successor is answered. A nearer segment's are added after a farther one's, so a pin a nearer copy rewrote
+   replaces the one under it, as the nearest copy answers a lookup; an assumed decision is never rewritten. */
+static WitSet *cons_wit_set_add(WitSet *set, const Cons *e, const int *wit, int n, long *visited) {
+    for (int j = 0; j < n; j++) {
+        const Cons *c = &e[wit[j]];
+        WitSet *nx;
+
+        DCHECKF(c->val || c->adec, "the constraint entry `%s` is listed as witnessed and carries no pin or "
+                "assumed decision", c->key);
+        if (c->val) {
+            nx = wit_set_with(set, WIT_PIN, c->key, c->val, (ConcolicLit)c->valkind, 0, c->val_assumed);
+            wit_set_unref(set);
+            set = nx;
+        }
+        if (c->adec) {
+            int branch = c->adec_what == (signed char)CONCOLIC_DECISION_BRANCH;
+
+            DCHECKF(branch || c->adec_what == (signed char)CONCOLIC_DECISION_OUTCOME,
+                    "the assumed decision under `%s` is neither a branch nor an outcome", c->key);
+            nx = wit_set_with(set, branch ? WIT_BRANCH : WIT_OUTCOME, c->adec, NULL, CONCOLIC_LIT_NONE,
+                              branch ? (c->adec_arm ^ c->adec_neg) : c->adec_arm, 0);
+            wit_set_unref(set);
+            set = nx;
+        }
+    }
+    *visited += n;
+    return set;
+}
+
+/* See concolic.h. The segments from the top down to the first that holds its set are given theirs bottom up, so
+   each segment's entries are added once however many witnesses its flows file; the head's are added per call. */
+WitSet *concolic_witness_set(long *visited) {
+    ConsSeg **todo = NULL, *s;
+    int n = 0, cap = 0;
+    WitSet *set;
     BookSpan span;
 
+    *visited = 0;
     BOOK_BEGIN(&span, BOOK_CONS_WIT);
-    BOOK_UNITS(&span, g_pins_wit_n);
-    for (int j = 0; j < g_pins_wit_n; j++)
-        cons_each_entry(g_pins, g_pins_wit[j], g_pins_hash, g_pins_hash_cap, visit, ud);
-    for (s = g_pins_base ? g_pins_base->wit_at : NULL; s; s = s->base ? s->base->wit_at : NULL) {
-        BOOK_UNITS(&span, s->wit_n);
-        for (int j = 0; j < s->wit_n; j++) cons_each_entry(s->e, s->wit[j], s->hash, s->hash_cap, visit, ud);
+    for (s = g_pins_base ? g_pins_base->wit_at : NULL; s && !s->wit_set; s = s->base ? s->base->wit_at : NULL) {
+        DCHECK(s->out == 0 && s->reach > 0 && s->wit_n > 0,
+               "the running flow's witnessed segment has no entries here, no holder, or no witnessed entry");
+        if (n == cap) {
+            ConsSeg **grown;
+
+            cap = cap ? 2 * cap : 16;
+            grown = reclaim_realloc(todo, (size_t)cap * sizeof *grown);
+            CHECK(grown, "concolic: OOM listing the segments a witness is built over");
+            todo = grown;
+        }
+        todo[n++] = s;
     }
+    set = wit_set_ref(s ? s->wit_set : NULL);
+    while (n > 0) {
+        s = todo[--n];
+        set = cons_wit_set_add(set, s->e, s->wit, s->wit_n, visited);
+        s->wit_set = wit_set_ref(set);
+    }
+    free(todo);
+    set = cons_wit_set_add(set, g_pins, g_pins_wit, g_pins_wit_n, visited);
+    BOOK_UNITS(&span, *visited);
     BOOK_END(&span);
-}
-
-typedef struct { ConcolicPinVisit visit; void *ud; } PinsEach;
-static void pins_each_one(const Cons *e, void *ud) {
-    const PinsEach *p = ud;
-    if (e->val) p->visit(e->key, (ConcolicLit)e->valkind, e->val, e->val_assumed, p->ud);
-}
-
-void concolic_pins_each(ConcolicPinVisit visit, void *ud) {
-    PinsEach p;
-
-    DCHECK(visit != NULL, "the pin store was enumerated with no visitor");
-    p.visit = visit; p.ud = ud;
-    cons_each_witnessed(pins_each_one, &p);
-}
-
-typedef struct { ConcolicDecisionVisit visit; void *ud; } DecisionsEach;
-static void decisions_each_one(const Cons *e, void *ud) {
-    const DecisionsEach *d = ud;
-    if (!e->adec) return;
-    d->visit((ConcolicDecision)e->adec_what, e->adec,
-             e->adec_what == (signed char)CONCOLIC_DECISION_BRANCH ? (e->adec_arm ^ e->adec_neg) : e->adec_arm,
-             d->ud);
-}
-
-void concolic_assumed_decisions_each(ConcolicDecisionVisit visit, void *ud) {
-    DecisionsEach d;
-
-    DCHECK(visit != NULL, "the assumed decisions were enumerated with no visitor");
-    d.visit = visit; d.ud = ud;
-    cons_each_witnessed(decisions_each_one, &d);
+    return set;
 }
 
 typedef struct { ConcolicTruthVisit visit; void *ud; } TruthsEach;

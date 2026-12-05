@@ -10,6 +10,7 @@
 #include "solver/c_alloc.h"   /* the C heap's live bytes, which `salebig`'s act reads across its sales */
 #include "solver/ram_limit.h"   /* the host ceiling tf_floor_place states and tf_floor_lift gives back */
 #include "solver/concolic.h"
+#include "solver/witness_set.h"
 #include "solver/decide.h"
 #include "solver/flow.h"
 #include "solver/lineage.h"
@@ -52464,26 +52465,17 @@ TF_UNIT void pin_kind_selftest(JSContext *ctx)
     concolic_clear_pins();
 }
 
-/* ─── THE PIN STORE ENUMERATES ONCE PER SOURCE, AT ITS NEAREST COPY ────────────────────────────────────────
- * concolic_pins_each walks the head and every frozen segment. A pin re-taken after a freeze is copied up into
- * the head, so the segment's older entry for the same source is shadowed and must not be visited. */
-typedef struct { int n; int a_seen; int b_seen; int c_seen; const char *a_val; } PinsEachTally;
-static void pins_each_count(const char *src, ConcolicLit kind, const char *val, int assumed, void *ud)
-{
-    (void)assumed;   /* the store's own selftest writes no assumed pin */
-    PinsEachTally *t = ud;
-
-    CHECK(kind == CONCOLIC_LIT_STRING, "the pin enumeration handed back a kind no pin in this fixture holds");
-    t->n++;
-    if (!strcmp(src, "{pinseach.a}")) { t->a_seen++; t->a_val = val; }
-    else if (!strcmp(src, "{pinseach.b}")) t->b_seen++;
-    else if (!strcmp(src, "{pinseach.c}")) t->c_seen++;
-}
-
+/* ─── A witness states each pinned source once, at its nearest copy, and shares what is frozen ────────────────────────────
+ * concolic_witness_set covers the head and every frozen segment. A pin re-taken after a freeze is copied up into
+ * the head, so the segment's older value for the same source is replaced; a second witness over the same frozen
+ * segment adds only the head's entries and holds the segment's by reference. */
 TF_UNIT void pins_each_selftest(void)
 {
-    PinsEachTally t = { 0, 0, 0, 0, NULL };
     void *frozen;
+    long v1, v2;
+    WitSet *w1, *w2;
+    const WitEntry **e;
+    int n;
 
     concolic_clear_pins();
     concolic_pin_store("{pinseach.a}", "{pinseach.a}", CONCOLIC_LIT_STRING, "one", JS_CONCOLIC_EQ_STRICT);
@@ -52491,12 +52483,18 @@ TF_UNIT void pins_each_selftest(void)
     frozen = concolic_pins_suspend();   /* the head becomes a frozen segment the flow keeps standing on */
     concolic_pin_store("{pinseach.a}", "{pinseach.a}", CONCOLIC_LIT_STRING, "uno", JS_CONCOLIC_EQ_STRICT);
     concolic_pin_store("{pinseach.c}", "{pinseach.c}", CONCOLIC_LIT_STRING, "three", JS_CONCOLIC_EQ_STRICT);
-    concolic_pins_each(pins_each_count, &t);
-    CHECK(t.n == 3 && t.a_seen == 1 && t.b_seen == 1 && t.c_seen == 1,
-          "the pin enumeration did not visit each pinned source exactly once across a frozen segment — a "
-          "shadowed copy was visited, or a segment was skipped");
-    CHECK(t.a_val && !strcmp(t.a_val, "uno"),
-          "the pin enumeration answered a source with the value a nearer copy shadows");
+    w1 = concolic_witness_set(&v1);
+    w2 = concolic_witness_set(&v2);
+    e = wit_set_sorted(w1, &n);
+    CHECK(n == 3 && e[0]->what == WIT_PIN && !strcmp(e[0]->subject, "{pinseach.a}") &&
+          !strcmp(e[1]->subject, "{pinseach.b}") && !strcmp(e[2]->subject, "{pinseach.c}"),
+          "the witness did not state each pinned source exactly once across a frozen segment");
+    CHECK(!strcmp(e[0]->value, "uno"), "the witness stated a source with the value a nearer copy shadows");
+    CHECK(v1 == 4 && v2 == 2 && wit_set_equal(w1, w2),
+          "a second witness over the same frozen segment re-added the segment's entries or stated other ones");
+    free(e);
+    wit_set_unref(w1);
+    wit_set_unref(w2);
     concolic_clear_pins();
     concolic_pins_blob_free(frozen);
 }
@@ -55505,7 +55503,7 @@ int main(int argc, char **argv) {
     /* AT THE BASELINE, where no flow has narrowed anything — the pins it writes are cleared after each one,
        for the reason the §9.3.3 block above states. */
     pin_kind_selftest(ctx);      /* a pin is a VALUE and not its §7.1.19 spelling */
-    pins_each_selftest();        /* …and the store enumerates each pinned source once, at its nearest copy */
+    pins_each_selftest();        /* …and a witness states each pinned source once, at its nearest copy */
     pin_algo_selftest(ctx);     /* …and only §7.2.14's arm determines one; §7.2.13's leaves a SET */
     pin_subject_selftest(ctx);  /* …and it names the value compared, never a source it was derived from */
     looseeq_selftest();          /* …and that SET is a real narrowing, filed as the predicate that held */

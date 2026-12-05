@@ -23,7 +23,7 @@ typedef enum {
     BOOK_DEC_SCAN,      /* decide.c: slots one search over the vector visited */
     BOOK_DEC_HISTORY,   /* decide.c decide_history_name: slots one name's history hash folded */
     BOOK_CONS_EACH,     /* concolic.c cons_each: entries one enumeration of the constraint visited */
-    BOOK_CONS_WIT,      /* concolic.c cons_each_witnessed: entries one enumeration of the witnessed ones read */
+    BOOK_CONS_WIT,      /* concolic.c concolic_witness_set: entries one witness added to the sets it shares */
     BOOK_WITNESS,       /* endpoint.c witness_now: entries one record's witness visited, acts included */
     BOOK_ACT_LIST,      /* act_list.c act_list_json: acts one list composed */
     BOOK_COW_INSTALL,   /* cow.c cow_install_chain: segments one switch walked, the divergence included */

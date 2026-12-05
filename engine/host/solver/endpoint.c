@@ -12,6 +12,7 @@
 #include "solver/act_list.h"   /* the acts a sighting's flow performed */
 #include "solver/attack.h"     /* a verification's attack, composed as a PoC's is */
 #include "solver/witness_verify.h"   /* the queue an eligible witness is verified through */
+#include "solver/witness_set.h"      /* a witness's entries, shared with the witnesses under it */
 #include "solver/solve.h"            /* the request class an attacker-chosen host is handed to */
 #include "core/dom/document.h"       /* the base an address prefix is parsed against */
 #include "core/url/url.h"
@@ -62,28 +63,24 @@ typedef struct { char *name; char *value; } EpHeader;   /* the transport half: w
    determined, and assumed decisions that determined no value, each the condition and the arm taken or the
    operation and the completion. A record holds one Witness per distinct sighting witness and never merges two,
    since their union would state a combination no flow assumed. `asked` is 0 where no flow stood, so the
-   question was not asked; an empty asked witness is the flow having assumed nothing. Entries are sorted, so
-   two witnesses compare by their members and not by the order the constraint chain held them in. */
+   question was not asked; an empty asked witness is the flow having assumed nothing. `set` is the entries, one
+   reference on concolic_witness_set's version, which shares every entry a witness filed further up the path
+   holds; two witnesses compare by their members, never by the order the constraint chain held them in. */
 /* `verify` is what firing it established, in the order a merge may only raise (endpoint.h's `verification`):
    no candidate could be minted for it, a verification run was minted and has not yet observed it, or such a
-   run reached its request assuming nothing of its own. `canon` is its identity as text, the verification key's
-   third field; both are written when a record files it. `acts` is the act list the sighting's flow performed
+   run reached its request assuming nothing of its own, written when a record files it. `acts` is the act list the sighting's flow performed
    (solver/act_list.h): a JSON array, `[]` for none, or `null` where a called member has no act a person can
    perform; owned, and part of the witness's identity. `vpiece` is what its verification run must observe: the
    witnessed method and path (a pin's value reaching a gated request), or the address, the header `vheader` or
    the body rooted in `vroot` in the run's own provenance (both owned). `vcanon` (owned) is the key's third
-   field: `canon` for a pin's, and the piece and root for a marked piece's, so one run checks every witness of
+   field: witness_canon's spelling for a pin's, and the piece and root for a marked piece's, so one run checks every witness of
    the record that marks the piece through that root. None of these is part of the identity. */
-typedef enum { WIT_PIN = 0, WIT_BRANCH, WIT_OUTCOME } WitWhat;
 typedef enum { WIT_VERIFY_NO_CANDIDATE = 0, WIT_VERIFY_CANDIDATE, WIT_VERIFY_VERIFIED } WitVerify;
 typedef enum { WIT_VPIECE_PATH = 0, WIT_VPIECE_ADDRESS, WIT_VPIECE_HEADER, WIT_VPIECE_BODY } WitPiece;
-/* `assumed` is a pin's concolic_pins_each fact (its arm no example confirmed); not part of the identity, since the
-   report states every pin whether or not an observation agreed. */
-typedef struct { WitWhat what; char *subject; char *value; ConcolicLit kind; int taken; int assumed; } WitEntry;
 /* `world` and `work` are where the sighting stood: its flow's world (solver/world.h's world_name, owned) and its
    path coordinate there (engine_clock_coord), so a reader can step to the world and the work that emitted it. Not
    part of the identity: a witness two sightings share keeps the first one's. */
-typedef struct { int asked; WitEntry *e; int n, cap; WitVerify verify; char *canon; char *acts;
+typedef struct { int asked; WitSet *set; WitVerify verify; char *acts;
                  WitPiece vpiece; char *vheader; char *vroot; char *vcanon; char *world; int64_t work; } Witness;
 /* `is_asset` is what the resource at this address turned out to be, written after the record exists. Whether a
    static asset is an endpoint is decided by bytes (magic bytes and content type, not a URL suffix), which arrive on
@@ -273,65 +270,10 @@ static int witness_class_now(void) {
     return engine_pinned_of_running_path() ? EPW_MAY_REST_ON : EPW_NO_WITNESS;
 }
 
-static void wit_add(Witness *w, WitWhat what, const char *subject, const char *value, ConcolicLit kind, int taken) {
-    WitEntry *x;
-
-    if (w->n >= w->cap) {
-        int nc = w->cap ? w->cap * 2 : 4;
-        WitEntry *ne = realloc(w->e, (size_t)nc * sizeof *ne);
-        CHECK(ne, "endpoint: OOM recording a sighting's witness");
-        w->e = ne; w->cap = nc;
-    }
-    x = &w->e[w->n++];
-    x->what = what;
-    x->subject = reclaim_strdup(subject);
-    x->value = value ? reclaim_strdup(value) : NULL;
-    CHECK(x->subject && (!value || x->value), "endpoint: OOM recording a sighting's witness");
-    x->kind = kind;
-    x->taken = taken;
-    x->assumed = 0;
-}
-
-static void wit_pin_visit(const char *src, ConcolicLit kind, const char *val, int assumed, void *ud) {
-    Witness *w = ud;
-
-    DCHECK(src != NULL && val != NULL && kind != CONCOLIC_LIT_NONE,
-           "the pin store handed a witness a pin with no source, value or kind");
-    wit_add(w, WIT_PIN, src, val, kind, 0);
-    w->e[w->n - 1].assumed = assumed;
-}
-
-static void wit_decision_visit(ConcolicDecision what, const char *spelling, int taken, void *ud) {
-    DCHECK(spelling != NULL, "the constraint handed a witness an assumed decision with no spelling");
-    DCHECKF(what == CONCOLIC_DECISION_BRANCH ? (taken == 0 || taken == 1)
-                                             : (what == CONCOLIC_DECISION_OUTCOME && taken >= 0),
-            "the constraint handed a witness an assumed decision of kind %d taking %d, which no arm states",
-            (int)what, taken);
-    wit_add(ud, what == CONCOLIC_DECISION_BRANCH ? WIT_BRANCH : WIT_OUTCOME, spelling, NULL, CONCOLIC_LIT_NONE,
-            taken);
-}
-
-static int wit_str_cmp(const char *a, const char *b) {
-    if (!a || !b) return (a != NULL) - (b != NULL);
-    return strcmp(a, b);
-}
-
-static int wit_entry_cmp(const void *pa, const void *pb) {
-    const WitEntry *a = pa, *b = pb;
-    int r;
-
-    if (a->what != b->what) return (int)a->what - (int)b->what;
-    if ((r = strcmp(a->subject, b->subject)) != 0) return r;
-    if ((r = wit_str_cmp(a->value, b->value)) != 0) return r;
-    if (a->kind != b->kind) return (int)a->kind - (int)b->kind;
-    return a->taken - b->taken;
-}
-
-/* The running flow's witness, read at the act: its pin store and its assumed decisions. Two decision keys whose
-   spellings and arms agree state one assumption, so a repeat is kept once. */
+/* The running flow's witness, read at the act: its pins and its assumed decisions (concolic_witness_set). */
 static Witness witness_now(void) {
-    Witness w = { 0, NULL, 0, 0, WIT_VERIFY_NO_CANDIDATE, NULL, NULL, WIT_VPIECE_PATH, NULL, NULL, NULL, NULL, 0 };
-    int i, u;
+    Witness w = { 0, NULL, WIT_VERIFY_NO_CANDIDATE, NULL, WIT_VPIECE_PATH, NULL, NULL, NULL, NULL, 0 };
+    long visited;
     BookSpan span;
 
     if (flow_running() == NULL) return w;
@@ -349,40 +291,31 @@ static Witness witness_now(void) {
         free(refused);
         free(dl);
     }
-    concolic_pins_each(wit_pin_visit, &w);
-    concolic_assumed_decisions_each(wit_decision_visit, &w);
-    if (w.n > 1) qsort(w.e, (size_t)w.n, sizeof *w.e, wit_entry_cmp);
-    for (i = 1, u = 1; i < w.n; i++) {
-        if (wit_entry_cmp(&w.e[u - 1], &w.e[i]) == 0) { free(w.e[i].subject); free(w.e[i].value); continue; }
-        w.e[u++] = w.e[i];
-    }
-    if (w.n > 1) w.n = u;
-    BOOK_UNITS(&span, w.n);
+    w.set = concolic_witness_set(&visited);
+    BOOK_UNITS(&span, visited);
     BOOK_END(&span);
     return w;
 }
 
-static int witness_has_pin(const Witness *w) {
-    for (int i = 0; i < w->n; i++) if (w->e[i].what == WIT_PIN) return 1;
-    return 0;
+static int witness_has_pin(const Witness *w) { return wit_set_pins(w->set) > 0; }
+
+static int wit_str_cmp(const char *a, const char *b) {
+    if (!a || !b) return (a != NULL) - (b != NULL);
+    return strcmp(a, b);
 }
 
 static int witness_same(const Witness *a, const Witness *b) {
-    if (a->asked != b->asked || a->n != b->n || wit_str_cmp(a->acts, b->acts)) return 0;
-    for (int i = 0; i < a->n; i++) if (wit_entry_cmp(&a->e[i], &b->e[i]) != 0) return 0;
-    return 1;
+    return a->asked == b->asked && !wit_str_cmp(a->acts, b->acts) && wit_set_equal(a->set, b->set);
 }
 
 static void witness_free(Witness *w) {
-    for (int i = 0; i < w->n; i++) { free(w->e[i].subject); free(w->e[i].value); }
-    free(w->e);
-    free(w->canon);
+    wit_set_unref(w->set);
     free(w->acts);
     free(w->vheader);
     free(w->vroot);
     free(w->vcanon);
     free(w->world);
-    w->e = NULL; w->n = w->cap = 0; w->canon = NULL; w->acts = NULL; w->vheader = NULL; w->vroot = NULL;
+    w->set = NULL; w->acts = NULL; w->vheader = NULL; w->vroot = NULL;
     w->vcanon = NULL; w->world = NULL; w->work = 0;
 }
 
@@ -425,13 +358,16 @@ static void witness_proof_json(JsonBuf *b, const Endpoint *e, const Witness *w) 
 /* One record's `witness` value (endpoint.h): an array with one element per distinct sighting witness, `null`
    for a sighting no flow stood at, else `{assumed, verification}`, and a verified one's proof. */
 static void witness_json(JsonBuf *b, const Endpoint *e) {
+    const WitEntry **ents;
+    int n;
+
     DCHECK(e->nwit >= 1, "an @H record carries no sighting witness — every mint and merge files one");
     json_buf_raw(b, "[");
     for (int i = 0; i < e->nwit; i++) {
         const Witness *w = &e->wit[i];
         if (i) json_buf_raw(b, ",");
         if (!w->asked) {
-            DCHECK(w->n == 0 && !w->acts && !w->world, "a witness no flow stood at carries entries, acts or a world");
+            DCHECK(!w->set && !w->acts && !w->world, "a witness no flow stood at carries entries, acts or a world");
             json_buf_raw(b, "null");
             continue;
         }
@@ -446,8 +382,10 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
         json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, w->acts);
         json_buf_raw(b, ","); json_buf_key(b, "assumed");
         json_buf_raw(b, "[");
-        for (int j = 0; j < w->n; j++) {
-            const WitEntry *x = &w->e[j];
+        n = 0;
+        ents = wit_set_sorted(w->set, &n);
+        for (int j = 0; j < n; j++) {
+            const WitEntry *x = ents[j];
             if (j) json_buf_raw(b, ",");
             json_buf_raw(b, "{");
             switch (x->what) {
@@ -472,6 +410,7 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
             json_buf_raw(b, "}");
         }
         json_buf_raw(b, "]");
+        free(ents);
         if (w->verify == WIT_VERIFY_VERIFIED) witness_proof_json(b, e, w);
         json_buf_raw(b, "}");
     }
@@ -479,33 +418,34 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
 }
 
 /* The witness's identity as text: each entry's fields composed, then the entries, with concolic_ident_compose's
-   length-prefixed encoding, so two witnesses share a canon exactly when witness_same says they are one. */
+   length-prefixed encoding, so two witnesses share a canon exactly when witness_same says they are one. Spelled
+   where a key needs it, never kept beside the set, since its length is the whole path's. */
 static char *witness_canon(const Witness *w) {
-    const char **ents = reclaim_malloc((size_t)(w->n ? w->n : 1) * sizeof *ents);
+    int n;
+    const WitEntry **e = wit_set_sorted(w->set, &n);
+    const char **ents = reclaim_malloc((size_t)(n + 1) * sizeof *ents);
     char *out;
 
     CHECK(ents, "endpoint: OOM spelling a witness");
-    for (int i = 0; i < w->n; i++) {
+    for (int i = 0; i < n; i++) {
         static const char *const tag[] = { "p", "b", "o" };
         char taken[16];
         const char *f[5];
-        snprintf(taken, sizeof taken, "%d", w->e[i].taken);
-        f[0] = tag[w->e[i].what]; f[1] = w->e[i].subject; f[2] = w->e[i].value ? w->e[i].value : "";
-        f[3] = w->e[i].what == WIT_PIN ? concolic_lit_report_name(w->e[i].kind) : ""; f[4] = taken;
+        snprintf(taken, sizeof taken, "%d", e[i]->taken);
+        f[0] = tag[e[i]->what]; f[1] = e[i]->subject; f[2] = e[i]->value ? e[i]->value : "";
+        f[3] = e[i]->what == WIT_PIN ? concolic_lit_report_name(e[i]->kind) : ""; f[4] = taken;
         ents[i] = concolic_ident_compose("e", f, 5);
         CHECK(ents[i], "endpoint: OOM spelling a witness entry");
     }
-    ents = realloc(ents, (size_t)(w->n + 1) * sizeof *ents);
-    CHECK(ents, "endpoint: OOM spelling a witness");
-    ents[w->n] = reclaim_strdup(w->acts ? w->acts : "");
-    CHECK(ents[w->n], "endpoint: OOM spelling a witness's acts");
-    out = concolic_ident_compose("w", ents, w->n + 1);
+    ents[n] = reclaim_strdup(w->acts ? w->acts : "");
+    CHECK(ents[n], "endpoint: OOM spelling a witness's acts");
+    out = concolic_ident_compose("w", ents, n + 1);
     CHECK(out, "endpoint: OOM spelling a witness");
-    for (int i = 0; i <= w->n; i++) free((char *)ents[i]);
+    for (int i = 0; i <= n; i++) free((char *)ents[i]);
     free(ents);
+    free(e);
     return out;
 }
-
 
 /* WHETHER FIRING CAN CHECK THIS WITNESS, and with which value: every entry a String pin on one source, all to
    one value, the source a declared root delivered through the victim's own address, and the value one the
@@ -520,17 +460,22 @@ static char *witness_canon(const Witness *w) {
    reply-borne values. */
 static char *witness_payload(const Witness *w, const char **src) {
     const char *kind;
-    char prefix = 0;
+    char prefix = 0, *out = NULL;
+    int n;
+    const WitEntry **e;
 
-    if (!w->asked || w->n == 0) return NULL;
-    for (int i = 0; i < w->n; i++)
-        if (w->e[i].what != WIT_PIN || w->e[i].kind != CONCOLIC_LIT_STRING ||
-            strcmp(w->e[i].subject, w->e[0].subject) || strcmp(w->e[i].value, w->e[0].value)) return NULL;
-    if (!concolic_source_delivery(w->e[0].subject, &kind, &prefix) || strcmp(kind, "address") || !prefix)
-        return NULL;
-    if (w->e[0].value[0] != prefix || !w->e[0].value[1]) return NULL;
-    *src = w->e[0].subject;
-    return reclaim_strdup(w->e[0].value + 1);
+    /* A pin is one element per source, so one source's pins to one value are one element. */
+    if (!w->asked || wit_set_count(w->set) != 1) return NULL;
+    e = wit_set_sorted(w->set, &n);
+    if (e[0]->what == WIT_PIN && e[0]->kind == CONCOLIC_LIT_STRING &&
+        concolic_source_delivery(e[0]->subject, &kind, &prefix) && !strcmp(kind, "address") && prefix &&
+        e[0]->value[0] == prefix && e[0]->value[1]) {
+        *src = e[0]->subject;
+        out = reclaim_strdup(e[0]->value + 1);
+        CHECK(out, "endpoint: OOM copying a witness's payload");
+    }
+    free(e);
+    return out;
 }
 
 /* A marked sighting's verification delivers at its attacker root WITNESS_VERIFY_MARKER behind the URL head the
@@ -612,11 +557,9 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
     char *payload = witness_payload(w, &src), *key;
     MarkedDelivery d = { 0 };
 
-    DCHECK(w->asked && w->canon != NULL && w->vcanon == NULL,
-           "a witness was queued for verification before it was spelled, or twice");
+    DCHECK(w->asked && w->vcanon == NULL, "a witness no flow stood at was queued for verification, or one twice");
     if (payload) {
-        w->vcanon = reclaim_strdup(w->canon);
-        CHECK(w->vcanon, "endpoint: OOM spelling a verification's key");
+        w->vcanon = witness_canon(w);
         key = witness_verify_key(e->method, e->path, w->vcanon);
         witness_verify_queue(key, src, payload, NULL, NULL, 0);
         w->verify = verified_key(key) ? WIT_VERIFY_VERIFIED : WIT_VERIFY_CANDIDATE;
@@ -675,12 +618,9 @@ static int endpoint_witness_add(Endpoint *e, Witness *w, const WitMarked *m) {
             w->asked = 0;
             return e->wit[i].verify != was;
         }
-    DCHECK(w->canon == NULL && w->verify == WIT_VERIFY_NO_CANDIDATE,
-           "a sighting witness reached its record already spelled or verified — both are written here");
-    if (w->asked) {
-        w->canon = witness_canon(w);
-        witness_queue(e, w, m);
-    }
+    DCHECK(w->vcanon == NULL && w->verify == WIT_VERIFY_NO_CANDIDATE,
+           "a sighting witness reached its record already keyed or verified — both are written here");
+    if (w->asked) witness_queue(e, w, m);
     if (e->nwit >= e->witcap) {
         int nc = e->witcap ? e->witcap * 2 : 2;
         Witness *nw = realloc(e->wit, (size_t)nc * sizeof *nw);
@@ -688,7 +628,7 @@ static int endpoint_witness_add(Endpoint *e, Witness *w, const WitMarked *m) {
         e->wit = nw; e->witcap = nc;
     }
     e->wit[e->nwit++] = *w;
-    w->e = NULL; w->n = w->cap = 0; w->asked = 0; w->canon = NULL; w->verify = WIT_VERIFY_NO_CANDIDATE;
+    w->set = NULL; w->asked = 0; w->verify = WIT_VERIFY_NO_CANDIDATE;
     w->acts = NULL; w->vpiece = WIT_VPIECE_PATH; w->vheader = NULL; w->vroot = NULL; w->vcanon = NULL;
     w->world = NULL; w->work = 0;
     return 1;
@@ -2433,7 +2373,13 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
     own = witness_now();
     DCHECK(own.asked, "a witness verification observed a request with no flow standing");
     clean = 1;
-    for (int i = 0; i < own.n; i++) clean &= own.e[i].what == WIT_PIN && !own.e[i].assumed;
+    {
+        int n;
+        const WitEntry **x = wit_set_sorted(own.set, &n);
+
+        for (int i = 0; i < n; i++) clean &= x[i]->what == WIT_PIN && !x[i]->assumed;
+        free(x);
+    }
     for (int i = 0; clean && i < g_eps_n; i++) {
         if (strcmp(g_eps[i].method, vm) || strcmp(g_eps[i].path, vp)) continue;
         for (int j = 0; j < g_eps[i].nwit; j++) {
