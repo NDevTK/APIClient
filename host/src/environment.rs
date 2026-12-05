@@ -41,6 +41,31 @@ pub fn recorded(path: &Path) -> String {
     text
 }
 
+/// The environment the result document `doc` states it ran under (its `environment`), as `api call value` lines, each
+/// ending in a newline: what a run resuming that run's residue adopts. A document that is not the engine's form is
+/// the engine failing, so it panics.
+pub fn of_result(doc: &[u8]) -> String {
+    let v: serde_json::Value =
+        serde_json::from_slice(doc).expect("the engine's result document is JSON");
+    let rows = v["environment"]
+        .as_array()
+        .expect("the engine's result document states its environment");
+    rows.iter()
+        .map(|e| {
+            let (api, call, value) = (e["api"].as_str(), e["call"].as_u64(), e["value"].as_str());
+            match (api, call, value) {
+                (Some(a), Some(c), Some(v)) => format!(
+                    "{a} {c} {v}
+"
+                ),
+                _ => panic!(
+                    "an environment row of the result document is not api, call and value: {e}"
+                ),
+            }
+        })
+        .collect()
+}
+
 /// The lines for `display`, whose page area (the top-level traversable's viewport) is `viewport`, in logical
 /// pixels. CSSOM View's members report whole CSS pixels (`long`), so each length is rounded to one.
 pub fn lines(display: &Display, viewport: Rect) -> String {

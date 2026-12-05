@@ -928,8 +928,18 @@ impl Session {
     /// A new engine process of the session's engine, running the person's own world (`observed`) or solving;
     /// the system refusing to sandbox it ends the host.
     pub fn spawn(&mut self, observed: bool) -> Result<EngineProcess, EngineFailure> {
+        self.spawn_in(observed, None)
+    }
+
+    /// `spawn`, running under `residue`'s recorded environment where it resumes one: its recipe replays the run
+    /// that parked it, so it reads that run's clock and display.
+    fn spawn_in(
+        &mut self,
+        observed: bool,
+        residue: Option<&Residue>,
+    ) -> Result<EngineProcess, EngineFailure> {
         let mut process = self.spawn_process();
-        match self.prepare(&mut process, observed) {
+        match self.prepare(&mut process, observed, residue) {
             Ok(()) => Ok(process),
             Err(f) => Err(self.unseated(process, observed, f)),
         }
@@ -950,7 +960,12 @@ impl Session {
     }
 
     /// A new process made an instance of the session: the person's world or solving, under its environment.
-    fn prepare(&self, process: &mut EngineProcess, observed: bool) -> Result<(), EngineFailure> {
+    fn prepare(
+        &self,
+        process: &mut EngineProcess,
+        observed: bool,
+        residue: Option<&Residue>,
+    ) -> Result<(), EngineFailure> {
         if observed {
             process.qjs_set_observed_world()?;
         }
@@ -961,7 +976,8 @@ impl Session {
         }
         // The person's world and every solving world run under one clock and the display the person sees; with
         // no window each instance draws the modelled display, which is one value everywhere.
-        process.qjs_adopt_environment(self.environment.as_bytes())
+        let environment = residue.map_or(self.environment.as_str(), |r| r.environment.as_str());
+        process.qjs_adopt_environment(environment.as_bytes())
     }
 
     fn spawn_process(&self) -> EngineProcess {
@@ -1533,21 +1549,24 @@ impl Session {
     ) -> Result<(), EngineFailure> {
         // An instance that fails before it is seated is gone (`spawn`, `unseated`): the person's shows the
         // crashed tab.
-        let mut process = match self.spawn(!replays) {
+        // A solving root resumes the residue its document's last run parked, under that run's environment.
+        let residue = self.residue(&residue_key(&record.name, &record.url), replays);
+        let mut process = match self.spawn_in(!replays, residue.as_ref()) {
             Ok(p) => p,
             Err(_) => {
                 self.root_gone(replays);
                 return Ok(());
             }
         };
-        let (reporter, oac) = match self.seat_root_document(&mut process, doc, &record, replays) {
-            Ok(r) => r,
-            Err(f) => {
-                self.unseated(process, !replays, f);
-                self.root_gone(replays);
-                return Ok(());
-            }
-        };
+        let (reporter, oac) =
+            match self.seat_root_document(&mut process, doc, &record, replays, residue.as_ref()) {
+                Ok(r) => r,
+                Err(f) => {
+                    self.unseated(process, !replays, f);
+                    self.root_gone(replays);
+                    return Ok(());
+                }
+            };
         let seated = Seated {
             top_level_site: site_of_url(
                 &Url::parse(&doc.url).expect("the zone's response URL is a URL"),
@@ -1567,6 +1586,7 @@ impl Session {
         doc: &pay::SeedDocument,
         record: &DocumentRecord,
         replays: bool,
+        residue: Option<&Residue>,
     ) -> Result<(Reporter, bool), EngineFailure> {
         // The window presents the person's top-level traversable, whose world then lives while it is open.
         if !replays && self.view.is_some() {
@@ -1583,7 +1603,6 @@ impl Session {
         let digest = self.digest.clone();
         let (reporter, known) = self.reporter(&doc.record.origin);
         learn(process, &known)?;
-        let residue = self.residue(&residue_key(&record.name, &record.url), replays);
         seat_document(
             process,
             &doc.body,
@@ -1591,7 +1610,7 @@ impl Session {
             false,
             b"observed,undriven,unpinned",
             Some(cookies.as_bytes()),
-            &Begin::of(digest.as_bytes(), residue.as_ref()),
+            &Begin::of(digest.as_bytes(), residue),
         )?;
         // A top-level document's top-level creation URL is its own.
         Ok((
@@ -2874,14 +2893,14 @@ impl Session {
         // A new instance that fails before it is seated is gone (`spawn`, `unseated`), and the document is
         // refused as the zone refuses one it will not make: the failure is the new instance's, never its creator's.
         const GONE: &str = "the instance seating it is gone";
-        let Ok(mut process) = self.spawn(observed) else {
+        let key = residue_key(&name, &url);
+        let residue = self.residue(&key, !observed);
+        let Ok(mut process) = self.spawn_in(observed, residue.as_ref()) else {
             self.refuse_create(&name, d.what, GONE.to_owned());
             return Ok(());
         };
         let digest = self.digest.clone();
         let (reporter, known) = self.reporter(&origin);
-        let key = residue_key(&name, &url);
-        let residue = self.residue(&key, !observed);
         let seated = learn(&mut process, &known).and_then(|()| {
             seat_document(
                 &mut process,
@@ -3004,7 +3023,13 @@ impl Session {
                 }
                 // Every solving instance's park is kept, the root's and each peer's, under its own key.
                 if let Some(parks) = &parks
-                    && !parks.put(&x.residue, &self.digest, &park, budget)
+                    && !parks.put(
+                        &x.residue,
+                        &self.digest,
+                        &environment::of_result(&doc),
+                        &park,
+                        budget,
+                    )
                 {
                     eprintln!(
                         "[host] @PARKREFUSED {}",
