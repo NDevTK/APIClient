@@ -13285,18 +13285,21 @@ void concolic_install_required(void)
 enum { SOURCE_OVERLAY_UNDECLARED = 0, SOURCE_OVERLAY_BROWSER_ONLY, SOURCE_OVERLAY_EXPLORING };
 static int g_source_overlay;
 
-/* Whether an agent explores, and the hooks that answer it, are that agent's, but the engine's hook table is
-   process-wide: a later agent with no solver would otherwise run with this one's hooks and mint sources into a
-   runtime that never registered the class. concolic_free withdraws both; the next agent declares again. The
-   static base table keeps its initializer for a later concolic_install_hooks. */
+/* Whether an agent explores, and the exploration overlay that answers it (quickjs.h's absent,
+   absent_unresolved, present, publish, unit_seq), are that agent's, but the engine's hook table is
+   process-wide: a later agent would otherwise read this one's records through them. concolic_free withdraws
+   the overlay and the declaration; the next agent declares again. The value semantics stay installed: any
+   agent's realm intrinsics mint unknowns (Screen's members, Location's sources), and JS_NewConcolic refuses a
+   mint under a table without them. */
 static void source_overlay_withdraw(void)
 {
     g_hooks.absent = NULL;
     g_hooks.absent_unresolved = NULL;
     g_hooks.present = NULL;
     g_hooks.publish = NULL;
+    g_hooks.unit_seq = NULL;
     g_source_overlay = SOURCE_OVERLAY_UNDECLARED;
-    concolic_install_required();
+    JS_SetConcolicHooks(&g_hooks);
 }
 /* The same answer, for a component that mints a source of its own (see the header). Not folded into
    concolic_source_wrap, which also files the value in the attacker-delivery registry and counts it as attacker
