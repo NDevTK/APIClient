@@ -1,4 +1,4 @@
-/* THE DEEP WITNESS DOCUMENT: one path that pins a new unknown at each of 200 levels and sends a request at each,
+/* The deep witness document: one path that pins a new unknown at each of 200 levels and sends a request at each,
    so the sighting at level k carries a witness of k + 1 pins, all on one record. A record that kept each witness
    as a copy would hold the square of the levels; the @BOOKKEEP line's `consWitnessed` units, against the levels,
    read what the witnesses added.
