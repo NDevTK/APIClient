@@ -40,6 +40,7 @@
 #include "core/events/event_target.h"
 #include "core/frame/navigable.h"
 #include "core/frame/session_history.h"   /* §7.4.2.2 step 16's fragment arm, through its door */
+#include "core/frame/user_navigation_involvement.h"   /* §4.6.2's userInvolvement for the click */
 #include "core/frame/window_proxy.h"   /* the brand on what §7.3.1.7's rules answer with — see §4.6.5 step 11 */
 #include "core/frame/window_features.h"
 #include "core/html/user_activation.h"   /* §7.3.1.7 step 8's transient activation and its consumption */
@@ -430,6 +431,20 @@ static bool link_has_activation(JSContext *ctx, JSValueConst el)
     return has;
 }
 
+/* §4.6.5's cannot navigate: "element's node document is not fully active; or element is not an a element and
+   is not connected". A node document other than this realm's associated Document is one the realm made with no
+   navigable (a DOMParser result, a template's contents, `new Document()`), so it is not fully active. */
+static bool link_cannot_navigate(JSContext *ctx, JSValueConst el)
+{
+    lxb_dom_node_t *n = node_of(el);
+    size_t qn = 0;
+    const lxb_char_t *q;
+
+    if (n->owner_document != document_associated(ctx) || !document_fully_active(ctx)) return true;
+    q = lxb_dom_element_qualified_name((lxb_dom_element_t *)n, &qn);
+    return !(qn == 1 && q[0] == 'a') && !node_is_connected(n);
+}
+
 /* link_run_activation's sub-stages in its `phase` byte: §7.3.1.7 steps 2-7, step 8's popup blocker, step 8's
    create, and §4.6.5 step 11's navigate parked in §7.4.2.2 step 16's fragment arm. */
 enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_CONSUME, LINK_FRAGMENT };
@@ -461,7 +476,8 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
 {
     /* §4.6.5 step 11's navigate parked in §7.4.2.3.3, which owns the rest of this behaviour: its answer ends it. */
     if (*phase == LINK_FRAGMENT) {
-        int rc = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, 0, NULL, in, out_cb,
+        int rc = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, 0, NULL,
+                                                   USER_NAVIGATION_INVOLVEMENT_NONE, JS_NULL, in, out_cb,
                                                    out_argc);
 
         if (rc > 0) return rc;
@@ -485,7 +501,12 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
     WindowType window_type;
     bool at_destination = false;   /* a noopener traversable, created at its destination (navigable.h) */
 
-    (void)ev;
+    /* §4.6.5 step 1: "if subject cannot navigate, then return." Asked at the behaviour's first entry, before
+       step 4 parses the href, so an element that cannot navigate announces no URL sink. */
+    if (*phase == LINK_CHOOSE && link_cannot_navigate(ctx, el)) {
+        JS_FreeValue(ctx, hrefv);
+        return JS_STEP_DONE;
+    }
     /* §4.6.5 STEP 4's ARRIVAL AT THE @S URL CLASS, THROUGH THE ONE DETECTOR AND NEVER AN `if` HERE.
        `a.href = location.hash.slice(1)` then a click navigates to a destination the attacker names, and
        navigating is what executes the `javascript:` scheme (solver/solve.h), so this element's activation is
@@ -649,12 +670,9 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
         /* §7.4.2.2 navigate step 16: no documentResource and no response, so a destination that equals this
            navigable's active entry's URL with exclude fragments and has a fragment is navigated to as a
            fragment (§7.4.2.3.3), which runs the page's `navigate` and `popstate` listeners, so the behaviour
-           parks on that algorithm's door. Steps 14-15 resolve "auto" first.
-           Named residual. Not covered: step 16.1 passes userInvolvement and sourceElement (this link) to
-           §7.4.2.3.3, and the door fires its navigate event with "none" and null as session_history.h states
-           for script navigations. Next diff builds: both through session_history_fragment_nav_begin to
-           navigate_event_fire. Absence shows as: a `navigate` listener on a link's click reading a null
-           sourceElement and a false userInitiated. */
+           parks on that algorithm's door. Steps 14-15 resolve "auto" first. Step 16.1 hands on §4.6.5 step
+           11's userInvolvement, which §4.6.2's activation behavior takes from the click (§7.4.2.1's user
+           navigation involvement for an Event), and sourceElement, this link. */
         if (url_string && JS_VALUE_GET_PTR(r) == JS_VALUE_GET_PTR(document_window_proxy(ctx)) &&
             session_history_is_fragment_navigation(ctx, url_string)) {
             JSValue url_value = JS_NewString(ctx, url_string);
@@ -664,6 +682,7 @@ static int link_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JS
             *phase = LINK_FRAGMENT;
             rc = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, url_value, /*url_nav*/ 0,
                                                    navigable_history_handling(ctx, url_string, "auto"),
+                                                   user_navigation_involvement_of_event(ctx, ev), el,
                                                    JS_UNDEFINED, out_cb, out_argc);
             JS_FreeValue(ctx, url_value);
             free(url_string);

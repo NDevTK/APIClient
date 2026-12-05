@@ -517,7 +517,8 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
        entry whose navigation API state §7.4.4 takes from §7.4.1.1's initial value instead. */
     navigate_event_fire_push_replace_reload_begin(ctx, &s->fire, magic == HIST_PUSH ? "push" : "replace",
                                                   s->new_url, /*is_same_document*/ true, &serialized.data,
-                                                  JS_UNDEFINED);
+                                                  JS_UNDEFINED, USER_NAVIGATION_INVOLVEMENT_NONE,
+                                                  /*source_element*/ JS_NULL);
     free(new_url);
     structured_with_transfer_free(ctx, &serialized);
     url_record_free(&doc_url);

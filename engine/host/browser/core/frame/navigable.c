@@ -2789,7 +2789,8 @@ void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w)
        §7.4.2.3.3 has: §7.2.5's `pushState` is the one caller that serializes bytes to pass, and §7.4.1.1 says
        an entry's classic history API state "is never carried over". */
     navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, "reload", w->url,
-                                                  /*is_same_document*/ false, /*classic_state*/ NULL, state);
+                                                  /*is_same_document*/ false, /*classic_state*/ NULL, state,
+                                                  USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL);
     JS_FreeValue(ctx, state);
 }
 

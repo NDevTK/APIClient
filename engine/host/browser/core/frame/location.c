@@ -841,7 +841,8 @@ static bool loc_navigate_begin(JSContext *ctx, SessionHistoryFragmentNav *w, con
     /* The initiator is this realm's document (loc_assert_this_realm), which navigable_history_handling assumes. */
     history_handling = navigable_history_handling(ctx, addr, requested_handling);
     if (session_history_is_fragment_navigation(ctx, addr)) {
-        session_history_fragment_nav_begin(ctx, w, dest, dest_nav, history_handling);
+        session_history_fragment_nav_begin(ctx, w, dest, dest_nav, history_handling,
+                                           USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL);
         free(addr);
         return true;
     }

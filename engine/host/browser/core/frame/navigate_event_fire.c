@@ -16,6 +16,7 @@
 #include "core/agent_state.h"
 #include "core/dom/abort.h"
 #include "core/dom/document.h"
+#include "core/dom/node.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/events/navigate_event.h"
@@ -71,8 +72,9 @@ void navigate_event_fire_work_start(NavigateEventFireWork *w)
     w->phase = 0;
     w->navigation_type = NULL;
     w->same_document = false;
+    w->user_involvement = USER_NAVIGATION_INVOLVEMENT_NONE;
     w->url = w->classic = w->destination = w->event = w->nav_state = JS_UNDEFINED;
-    w->entry = JS_NULL;
+    w->entry = w->source_element = JS_NULL;
     navigation_abort_work_start(&w->abort);
     STEP_CB_FOREACH(w->cb, k) w->cb[k] = JS_UNDEFINED;
 }
@@ -87,6 +89,7 @@ void navigate_event_fire_work_visit(JSContext *ctx, NavigateEventFireWork *w, JS
     v->val(ctx, &w->event);
     v->val(ctx, &w->nav_state);
     v->val(ctx, &w->entry);
+    v->val(ctx, &w->source_element);
     navigation_abort_work_visit(ctx, &w->abort, v);
     STEP_CB_FOREACH(w->cb, k) v->val(ctx, &w->cb[k]);
 }
@@ -104,8 +107,9 @@ void navigate_event_fire_work_release(JSContext *ctx, NavigateEventFireWork *w)
     JS_FreeValue(ctx, w->event);
     JS_FreeValue(ctx, w->nav_state);
     JS_FreeValue(ctx, w->entry);
+    JS_FreeValue(ctx, w->source_element);
     w->url = w->classic = w->destination = w->event = w->nav_state = JS_UNDEFINED;
-    w->entry = JS_NULL;
+    w->entry = w->source_element = JS_NULL;
     navigation_abort_work_release(ctx, &w->abort);
     STEP_CB_FOREACH(w->cb, k) {
         JS_FreeValue(ctx, w->cb[k]);
@@ -129,7 +133,9 @@ void navigate_event_fire_work_release(JSContext *ctx, NavigateEventFireWork *w)
 void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEventFireWork *w,
                                                    const char *navigation_type, JSValueConst destination_url,
                                                    bool is_same_document, const StructuredData *classic_state,
-                                                   JSValueConst navigation_api_state)
+                                                   JSValueConst navigation_api_state,
+                                                   UserNavigationInvolvement user_involvement,
+                                                   JSValueConst source_element)
 {
     DCHECK(w->stage == NEF_ABORT && JS_IsUndefined(w->url),
            "§7.2.6.10.4's fire-a-push/replace/reload-navigate-event was created over a work record that is "
@@ -143,8 +149,22 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
            "three its name lists — a \"traverse\" arrives through fire-a-traverse-navigate-event, which takes "
            "a session history entry rather than a URL and which has its own call site");
     nef_assert_address(destination_url, "fire-a-push/replace/reload-navigate-event");
+    /* Inner step 16 nulls a sourceElement whose node document is not same origin-domain with this document.
+       Its producers are an element's activation behavior over the element's own navigable, so the element's
+       node document is this realm's document and the test compares a document with itself. */
+    DCHECK(JS_IsNull(source_element) ||
+           (node_of(source_element) != NULL &&
+            node_of(source_element)->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+            node_of(source_element)->owner_document == document_associated(ctx)),
+           "§7.2.6.10.4 was given a sourceElement that is not an Element of this realm's document — inner step "
+           "16's same origin-domain test is answered here only for this document's own elements");
+    DCHECK(user_involvement != USER_NAVIGATION_INVOLVEMENT_BROWSER_UI,
+           "§7.2.6.10.4 was given userInvolvement \"browser UI\", which inner step 8 answers through "
+           "history-action activation; build that activation with the browser UI act that produces this value");
     w->navigation_type = navigation_type;
     w->same_document = is_same_document;
+    w->user_involvement = (uint8_t)user_involvement;
+    w->source_element = JS_DupValue(ctx, source_element);
     w->url = JS_DupValue(ctx, destination_url);
     /* THE CLASSIC HISTORY API STATE IS COPIED HERE AND NOWHERE ELSE. Its producer is §7.2.5's `pushState`,
        which serialized it before this navigation existed and frees its bytes when its own stage ends; the
@@ -373,8 +393,8 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
                     (w->same_document || strcmp(w->navigation_type, "traverse") != 0);
     /* INNER STEP 8: traverseCanBeCanceled is true if "navigable is a top-level traversable; destination's is
        same document is true; and either userInvolvement is not 'browser UI', or navigation's relevant global
-       object has history-action activation". userInvolvement is "none" for every caller here (navigate_event_
-       fire.h), so the third conjunct holds without asking the activation.
+       object has history-action activation". The begin functions refuse "browser UI", so the third conjunct
+       holds without asking the activation.
        INNER STEP 9: "if either navigationType is not 'traverse' or traverseCanBeCanceled is true, then
        initialize event's cancelable to TRUE." */
     cancelable = strcmp(w->navigation_type, "traverse") != 0 ||
@@ -392,10 +412,9 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
          10 type "navigate", 11 navigationType, 12 destination, 13 downloadRequest (null — only
          fire-a-download-request-navigate-event passes a filename), 14 info (undefined — no tracker),
          15 hasUAVisualTransition (false — this user agent performs no visual transition),
-         16 sourceElement (null — the wrapper's default), 21 userInitiated (false, because userInvolvement is
-         "none": a script called this, not the browser UI), 22 formData (null — no form submission reaches
-         this build). Each of the four defaults is a computed answer about THIS call site rather than a
-         placeholder, and navigate_event_fire.h names the producer that turns each into a parameter. */
+         16 sourceElement (the wrapper's, kept: its node document is this one, see the begin function),
+         21 userInitiated (whether userInvolvement is not "none"), 22 formData (null — no form submission
+         reaches this build). */
     /* THE CLASSIC HISTORY API STATE CROSSES AS THE BYTES IT IS. The record holds them in an ArrayBuffer
        because that is what parks; the event's constructor takes §2.7's serialized form, so this is a BORROWED
        view of the buffer's storage and must not be freed through structured_data_free — the buffer owns it. */
@@ -408,8 +427,9 @@ int navigate_event_fire_run(JSContext *ctx, NavigateEventFireWork *w, JSValue in
         classic = &classic_bytes;
     }
     w->event = navigate_event_new_to_fire(ctx, w->navigation_type, w->destination, can_intercept,
-                                          cancelable, /*user_initiated*/ false, hash_change, signal,
-                                          /*source_element*/ JS_NULL, classic);
+                                          cancelable,
+                                          w->user_involvement != USER_NAVIGATION_INVOLVEMENT_NONE,
+                                          hash_change, signal, w->source_element, classic);
     JS_FreeValue(ctx, signal);
     if (JS_IsException(w->event)) {
         w->event = JS_UNDEFINED;

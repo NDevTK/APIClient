@@ -48,6 +48,7 @@
 #include "quickjs-step.h"
 #include "core/events/event_target.h"   /* EventFireCb — the width of the fire request this work parks on */
 #include "core/frame/navigation_abort.h"  /* §7.2.6.8's abort, which two of this algorithm's steps perform */
+#include "core/frame/user_navigation_involvement.h"
 #include "core/structured_clone.h"
 
 /* Declared once per AGENT: the step definition of the commit handler job below, which is a machine the runtime
@@ -66,6 +67,8 @@ typedef struct {
        "traverse" and no other string can ever be here. */
     const char *navigation_type;
     bool        same_document;   /* the wrapper's isSameDocument, which becomes destination's is same document */
+    uint8_t     user_involvement;  /* the wrapper's userInvolvement, a UserNavigationInvolvement */
+    JSValue     source_element;  /* the wrapper's sourceElement, an Element or JS_NULL (owned) */
     JSValue     url;             /* the destination URL, serialized, as an address value (owned) */
     JSValue     classic;         /* §7.2.6.10.1's classic history API state: the bytes (ArrayBuffer) or JS_NULL */
     /* §7.2.6.10.4's navigationAPIState, which step 11 makes the DESTINATION's state — the bytes (ArrayBuffer),
@@ -101,13 +104,16 @@ void navigate_event_fire_work_release(JSContext *ctx, NavigateEventFireWork *w);
  * §7.4.2.3.3 "Fragment navigations" step 3 and §7.4.3 "Reloading and traversing" step 1.2 pass the active
  * entry's state (§7.4.1.1: "the navigation API state is carried over from the previous entry"), which
  * `event.destination.getState()` answers; the default is `pushState`/`replaceState`'s alone.
- * The other four arguments are at the standard's defaults: userInvolvement "none" (a script called this),
- * sourceElement null, formDataEntryList null (a POST form submission fills it) and apiMethodTracker null
- * (§7.2.6.7's `navigate`/`reload` make one); each becomes a parameter with the caller that passes another. */
+ * `user_involvement` is the navigation's userInvolvement, and `source_element` its sourceElement: the `a` or
+ * `area` element whose activation began it, in this realm's document, or JS_NULL; borrowed, duplicated.
+ * formDataEntryList is null (a POST form submission fills it) and apiMethodTracker null (§7.2.6.7's
+ * `navigate`/`reload` make one); each becomes a parameter with the caller that passes another. */
 void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEventFireWork *w,
                                                    const char *navigation_type, JSValueConst destination_url,
                                                    bool is_same_document, const StructuredData *classic_state,
-                                                   JSValueConst navigation_api_state);
+                                                   JSValueConst navigation_api_state,
+                                                   UserNavigationInvolvement user_involvement,
+                                                   JSValueConst source_element);
 
 /* §7.2.6.10.4's FIRE A TRAVERSE NAVIGATE EVENT, at the moment the operation is created, for the same reason as
  * the wrapper above. `destination_url` is destinationSHE's URL, an address value, borrowed. `destination_entry`

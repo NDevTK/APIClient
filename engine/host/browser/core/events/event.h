@@ -168,6 +168,8 @@ void    event_set_target(JSContext *ctx, JSValueConst ev, JSValueConst target);
 void    event_set_current(JSContext *ctx, JSValueConst ev, JSValueConst current);
 /* §2.9 step 3: an event the page dispatches is untrusted, whatever it was when constructed. */
 void    event_set_trusted(JSContext *ctx, JSValueConst ev, bool trusted);
+/* DOM §2.2's isTrusted attribute, as the engine reads it: whether the user agent dispatched `ev`. */
+bool    event_is_trusted(JSContext *ctx, JSValueConst ev);
 /* §2.9 steps 7-10 as ONE operation, because the spec groups them and because splitting them is how three of the
    four went missing: phase NONE, currentTarget null, path empty, and the dispatch/stop-propagation/
    stop-immediate-propagation flags unset. */

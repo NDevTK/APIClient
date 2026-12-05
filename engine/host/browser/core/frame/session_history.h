@@ -207,43 +207,27 @@ typedef struct {
  * `url` is a SERIALIZED URL. */
 bool session_history_is_fragment_navigation(JSContext *ctx, const char *url);
 
-/* §7.4.2.3.3's NAVIGATE TO A FRAGMENT, as the machine its steps 4 and 14 make it.
- *
- * IT IS NOT §7.4.4 WITH EXTRAS, and the standard closes its own §7.4.4 with the note that says why: "although
- * both fragment navigation and the URL and history update steps perform synchronous history updates, only
- * fragment navigation contains a synchronous call to UPDATE DOCUMENT FOR HISTORY STEP APPLICATION. The URL and
- * history update steps instead perform a few select updates … For example, this means that popstate events fire
- * for fragment navigations, but not for history.pushState() calls." So this algorithm fires `popstate` and
- * queues `hashchange`, and §7.4.4 fires neither; and this one's entry takes the active entry's NAVIGATION API
- * state while §7.4.4's takes §7.4.1.1's initial value. Neither is a refinement of the other.
- *
- * TWO REST POINTS, BOTH THE PAGE'S OWN CODE. Step 4 fires a push/replace/reload navigate event at the
- * Navigation, which a router's `navigate` listener may cancel; step 14's update-document fires
- * `currententrychange`, `dispose` and then `popstate`. A member that reaches this therefore cannot be a plain C
- * body — `location.hash = "#/route"` suspends inside its own assignment, siblings run, and it resumes.
- *
- * ITS DESTINATION RIDES THE RECORD. Between step 4 and step 14 every `navigate` listener the page has runs, and
- * each of them may push an entry or change the address — so an algorithm that read the destination back off the
- * navigable when it resumed would resolve this navigation against whatever a listener left behind. `_begin`
- * takes the URL as a JS string, which is what parks; nothing below reads the navigable for it again.
- *
- *   `url` is the destination, SERIALIZED and WITH its fragment; COPIED.
- *   `history_handling` is §7.4.2.2's resolved historyHandling — "push" or "replace", a static string, because
- *      it outlives a park and because §7.4.2.3.3 hands it on as the NavigationType at three separate steps.
- * §7.4.2.3.3's other four arguments are at values a script-initiated navigation gives them and are not
- * parameters, for the reason navigate_event_fire.h states about the same four: userInvolvement is "none",
- * sourceElement is null, navigationAPIState is null (so step 3 leaves destinationNavigationAPIState at the
- * active entry's, which is the standard's "for other fragment navigations … the navigation API state is carried
- * over from the previous entry"), and navigationId is the browser's own and is read by nothing here.
- *
- * `_run` answers JS_STEP_CALL/JS_STEP_YIELD to be returned, 0 when the algorithm has finished, JS_STEP_ABRUPT
- * when it threw. A navigation a `navigate` listener CANCELED also answers 0: §7.4.2.3.3 step 5 returns, and the
- * member that asked for it answers exactly as it does when the navigation succeeded. */
+/* §7.4.2.3.3's navigate to a fragment, as the machine its steps 4 and 14 make it. It is not §7.4.4: per the note
+ * closing §7.4.4, only this one calls update document for history step application, so it fires `popstate` and
+ * queues `hashchange`, and its entry takes the active entry's navigation API state.
+ * Two rest points run the page's code: step 4's navigate event (a listener may cancel) and step 14's
+ * `currententrychange`, `dispose` and `popstate`; so `location.hash = "#/route"` suspends inside the assignment.
+ * Every input is taken with the operation and never re-read off the navigable, because listeners run between
+ * steps 4 and 14 and may push an entry or change the address:
+ *   `url`: the destination, serialized with its fragment, as an address value; duplicated.
+ *   `history_handling`: "push" or "replace", static (it outlives a park and is step 4's NavigationType).
+ *   `user_involvement`, `source_element`: step 4's userInvolvement and sourceElement ("activation" or "none" and
+ *      the activated link; "none" and JS_NULL for a script); the element duplicated.
+ * navigationAPIState is null, so step 3 keeps the active entry's state; navigationId is read by nothing here.
+ * `_run` answers JS_STEP_CALL/JS_STEP_YIELD to be returned, 0 when finished or when a `navigate` listener
+ * canceled it (step 5 returns, and the asking member answers as on success), JS_STEP_ABRUPT when it threw. */
 typedef struct {
     uint8_t             stage;            /* SHFRAG_STAGES in session_history.c */
     const char         *history_handling; /* "push" or "replace" */
     JSValue             url;              /* owned — the destination's address value, taken WITH the operation */
     unsigned            url_nav;          /* its provenance per component (document_url_nav) */
+    uint8_t             user_involvement; /* a UserNavigationInvolvement */
+    JSValue             source_element;   /* owned — an Element, or JS_NULL */
     JSValue             history_entry;    /* owned — step 6's historyEntry */
     JSValue             to_replace;       /* owned — step 7's entryToReplace, JS_NULL for a push */
     NavigateEventFireWork fire;           /* step 4 */
@@ -255,21 +239,24 @@ void session_history_fragment_nav_visit(JSContext *ctx, SessionHistoryFragmentNa
 /* `url_value` is the destination as an address value (core/dom/document.h's document_url_value; borrowed) and
    `url_nav` its provenance per component, which step 6's entry and step 12's address take. */
 void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNav *w, JSValueConst url_value,
-                                        unsigned url_nav, const char *history_handling);
+                                        unsigned url_nav, const char *history_handling,
+                                        UserNavigationInvolvement user_involvement, JSValueConst source_element);
 /* `hdr` is the header of the machine hosting `w`: step 14's restore of scroll position data forks a layout job's
    arm there. */
 int  session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHistoryFragmentNav *w, JSValue in,
                                       JSValue **out_cb, int *out_argc);
 
 /* §7.4.2.2 navigate step 16's fragment arm as a request the caller's machine parks on: a call into a door whose
-   state is §7.4.2.3.3's work record, given `url_value` (an address value, borrowed), `url_nav` and the resolved
-   `history_handling` ("push" or "replace"), in the request buffer `cb` (at least
+   state is §7.4.2.3.3's work record, given `url_value` (an address value, borrowed), `url_nav`, the resolved
+   `history_handling` ("push" or "replace"), `user_involvement` and `source_element` (borrowed), in the request
+   buffer `cb` (at least
    SESSION_HISTORY_FRAGMENT_NAV_CB_SLOTS) under `phase`. The first leg answers JS_STEP_CALL; the resume consumes
    `in` and answers 0 when the navigation has finished (or a `navigate` listener canceled it), or a negative code
    when it threw. For a caller whose own state cannot hold the record, such as a link's activation behaviour. */
-#define SESSION_HISTORY_FRAGMENT_NAV_CB_SLOTS 5
+#define SESSION_HISTORY_FRAGMENT_NAV_CB_SLOTS 7
 int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap,
                                       JSValueConst url_value, unsigned url_nav, const char *history_handling,
+                                      UserNavigationInvolvement user_involvement, JSValueConst source_element,
                                       JSValue in, JSValue **out_cb, int *out_argc);
 
 /* HTML §7.4.3's TRAVERSE THE HISTORY BY A DELTA, given this realm's navigable's traversable and an integer.

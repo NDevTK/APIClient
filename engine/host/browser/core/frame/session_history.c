@@ -1869,6 +1869,8 @@ void session_history_fragment_nav_start(SessionHistoryFragmentNav *w)
     w->stage = SHFRAG_EVENT;
     w->history_handling = NULL;
     w->url_nav = 0;
+    w->user_involvement = USER_NAVIGATION_INVOLVEMENT_NONE;
+    w->source_element = JS_NULL;
     w->url = w->history_entry = w->to_replace = JS_UNDEFINED;
     navigate_event_fire_work_start(&w->fire);
     /* §7.4.6.1's continuation state has no _start of its own — sh_apply_history_step_begin is the only other
@@ -1889,6 +1891,7 @@ void session_history_fragment_nav_start(SessionHistoryFragmentNav *w)
 void session_history_fragment_nav_visit(JSContext *ctx, SessionHistoryFragmentNav *w, JSStepVisit *v)
 {
     v->val(ctx, &w->url);
+    v->val(ctx, &w->source_element);
     v->val(ctx, &w->history_entry);
     v->val(ctx, &w->to_replace);
     navigate_event_fire_work_visit(ctx, &w->fire, v);
@@ -1896,7 +1899,8 @@ void session_history_fragment_nav_visit(JSContext *ctx, SessionHistoryFragmentNa
 }
 
 void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNav *w, JSValueConst url_value,
-                                        unsigned url_nav, const char *history_handling)
+                                        unsigned url_nav, const char *history_handling,
+                                        UserNavigationInvolvement user_involvement, JSValueConst source_element)
 {
     const char *url = document_address_example(ctx, url_value);
 
@@ -1924,6 +1928,8 @@ void session_history_fragment_nav_begin(JSContext *ctx, SessionHistoryFragmentNa
     w->url = JS_DupValue(ctx, url_value);
     w->url_nav = url_nav;
     w->history_handling = history_handling;
+    w->user_involvement = (uint8_t)user_involvement;
+    w->source_element = JS_DupValue(ctx, source_element);
 }
 
 int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHistoryFragmentNav *w, JSValue in,
@@ -1962,7 +1968,7 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
 
         navigate_event_fire_push_replace_reload_begin(ctx, &w->fire, w->history_handling, w->url,
                                                       /*is_same_document*/ true, /*classic_state*/ NULL,
-                                                      dest_state);
+                                                      dest_state, w->user_involvement, w->source_element);
         JS_FreeValue(ctx, dest_state);
     }
     /* AND IT RETURNS RATHER THAN RUNNING ON: the dispatch is the next stage, and a body that sets its stage and
@@ -2164,13 +2170,14 @@ static void shfrag_door_visit(JSContext *ctx, void *st, JSStepVisit *v)
     session_history_fragment_nav_visit(ctx, st, v);
 }
 
-/* `navigateToFragment(url, urlNav, historyHandling)`: the address value, its provenance per component as a
-   Number, and "push" or "replace". */
+/* `navigateToFragment(url, urlNav, historyHandling, userInvolvement, sourceElement)`: the address value, its
+   provenance per component as a Number, "push" or "replace", a UserNavigationInvolvement as a Number, and an
+   Element or null. */
 static int js_shfrag_door(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                           JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
     SessionHistoryFragmentNav *w = st;
-    uint32_t url_nav = 0;
+    uint32_t url_nav = 0, involvement = 0;
     const char *h;
     bool push;
     int r;
@@ -2181,17 +2188,23 @@ static int js_shfrag_door(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
     JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
     session_history_fragment_nav_start(w);
-    DCHECK(argc == 3 && JS_IsNumber(argv[1]) && JS_IsString(argv[2]),
-           "§7.4.2.2's fragment door was called without its address, provenance and history handling — "
-           "session_history_fragment_nav_call is its one caller and states all three");
+    DCHECK(argc == 5 && JS_IsNumber(argv[1]) && JS_IsString(argv[2]) && JS_IsNumber(argv[3]) &&
+           (JS_IsNull(argv[4]) || JS_IsObject(argv[4])),
+           "§7.4.2.2's fragment door was called without its address, provenance, history handling, user "
+           "involvement and source element — session_history_fragment_nav_call is its one caller and states all "
+           "five");
     CHECK(JS_ToUint32(ctx, &url_nav, argv[1]) == 0, "session history: a fragment door's provenance is no Number");
+    CHECK(JS_ToUint32(ctx, &involvement, argv[3]) == 0, "session history: a fragment door's involvement is no Number");
+    DCHECK(involvement <= USER_NAVIGATION_INVOLVEMENT_BROWSER_UI,
+           "§7.4.2.2's fragment door was given a user navigation involvement outside §7.4.2.1's three values");
     h = JS_ToCString(ctx, argv[2]);
     CHECK(h != NULL, "session history: OOM reading a fragment door's history handling");
     push = !strcmp(h, "push");
     DCHECK(push || !strcmp(h, "replace"), "§7.4.2.3.3 was asked with a history handling that is neither \"push\" "
                                           "nor \"replace\" — navigable_history_handling resolves to one of them");
     JS_FreeCString(ctx, h);
-    session_history_fragment_nav_begin(ctx, w, argv[0], url_nav, push ? "push" : "replace");
+    session_history_fragment_nav_begin(ctx, w, argv[0], url_nav, push ? "push" : "replace",
+                                       (UserNavigationInvolvement)involvement, argv[4]);
     STEP_GOTO(hdr->stage, SHFRAG_DOOR_RUN, NULL);
     return JS_STEP_YIELD;
 
@@ -2209,6 +2222,7 @@ static const IdlStepDecl SHFRAG_DOOR_DECL = {
 
 int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap,
                                       JSValueConst url_value, unsigned url_nav, const char *history_handling,
+                                      UserNavigationInvolvement user_involvement, JSValueConst source_element,
                                       JSValue in, JSValue **out_cb, int *out_argc)
 {
     JSValue out = JS_UNDEFINED;
@@ -2216,9 +2230,9 @@ int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *c
 
     DCHECK(cb_cap >= SESSION_HISTORY_FRAGMENT_NAV_CB_SLOTS,
            "§7.4.2.2's fragment door was handed a request buffer narrower than step_call_run's "
-           "[this, func, url, urlNav, historyHandling] shape");
+           "[this, func, url, urlNav, historyHandling, userInvolvement, sourceElement] shape");
     if (*phase == 0) {
-        JSValue fn, argv[3];
+        JSValue fn, argv[5];
 
         DCHECK(g_fragment_door_id >= 0, "§7.4.2.2's fragment door was called before session_history_init declared it");
         fn = idl_step_function(ctx, "navigateToFragment", g_fragment_door_id);
@@ -2227,14 +2241,17 @@ int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *c
         argv[1] = JS_NewUint32(ctx, url_nav);
         argv[2] = JS_NewString(ctx, history_handling);
         CHECK(!JS_IsException(argv[2]), "session history: OOM naming a fragment door's history handling");
-        r = step_call_run(ctx, phase, cb, cb_cap, fn, JS_UNDEFINED, 3, argv, in, &out, out_cb, out_argc);
+        argv[3] = JS_NewUint32(ctx, (uint32_t)user_involvement);
+        argv[4] = JS_DupValue(ctx, source_element);
+        r = step_call_run(ctx, phase, cb, cb_cap, fn, JS_UNDEFINED, 5, argv, in, &out, out_cb, out_argc);
         JS_FreeValue(ctx, fn);
         JS_FreeValue(ctx, argv[0]);
         JS_FreeValue(ctx, argv[2]);
+        JS_FreeValue(ctx, argv[4]);
         DCHECK(r == JS_STEP_CALL, "§7.4.2.2's fragment door answered without parking");
         return r;
     }
-    r = step_call_run(ctx, phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, 3, NULL, in, &out, out_cb, out_argc);
+    r = step_call_run(ctx, phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, 5, NULL, in, &out, out_cb, out_argc);
     if (r < 0) return r;
     DCHECK(r == 0 && JS_IsUndefined(out), "§7.4.2.3.3 resumed into something other than its completion");
     JS_FreeValue(ctx, out);

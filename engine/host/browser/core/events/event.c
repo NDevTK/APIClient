@@ -230,6 +230,12 @@ void event_set_trusted(JSContext *ctx, JSValueConst ev, bool trusted)
     event_write_flag(ctx, ev, "isTrusted", trusted);
 }
 
+bool event_is_trusted(JSContext *ctx, JSValueConst ev)
+{
+    DCHECK(event_is(ctx, ev), "event_is_trusted was asked of a value that is not an Event");
+    return event_read_flag(ctx, ev, "isTrusted");
+}
+
 /* §2.9 dispatch steps 7-10, WHICH ARE ONE THING AND SO ARE ONE CALL: eventPhase back to NONE, currentTarget to
    null, the PATH to the empty list, and the dispatch, stop propagation and stop immediate propagation flags
    unset. `target` STAYS — a page reads it after dispatchEvent returns, which is the difference between the two.
