@@ -2350,7 +2350,7 @@ static DomParseDecl *cow_tc_decl(lxb_html_tree_t *tree)
  * Lexbor's own failure paths destroy a node it has already made (`create_element_for_token` on a failed
  * attribute append, `insert_foreign_element` on a failed open-elements push, `create_document_type_from_token`
  * on a failed doctype parse); all three are allocation failures, which reach the parse entry's CHECK. */
-static void cow_tc_create(lxb_html_tree_t *tree, lxb_dom_node_t *node)
+void lxb_html_tree_node_created(lxb_html_tree_t *tree, lxb_dom_node_t *node)
 {
     DomParseDecl *d = cow_tc_decl(tree);
 
@@ -2380,7 +2380,7 @@ static void cow_tc_create(lxb_html_tree_t *tree, lxb_dom_node_t *node)
 /* HTML §13.2.6.1's create an element for a token, after its attributes are appended: the attribute change steps
    a shared parse's Document runs for them (core/html/event_handler_attribute.h). A private tree's owner runs
    them over its finished tree. */
-static void cow_tc_element_created(lxb_html_tree_t *tree, lxb_dom_element_t *el)
+void lxb_html_tree_element_created(lxb_html_tree_t *tree, lxb_dom_element_t *el)
 {
     DCHECK(el != NULL && lxb_dom_interface_node(el)->parent == NULL,
            "§13.2.6.1 announced a created element that is missing or already in a tree");
@@ -2422,8 +2422,8 @@ void dom_cow_parse_discard(lxb_dom_node_t *node, DomParseRootKind kind)
 
 /* HTML §13.2.6.4.4's template start tag for a parse whose allow declarative shadow roots is true, which only a
    Document's own load sets (core/html/html_parse.h). The template the standard never inserts is owned by its
-   creation record, which cow_tc_create took on the running flow's delta. */
-static lxb_dom_node_t *cow_tc_declarative_shadow_root(lxb_html_tree_t *tree, lxb_dom_node_t *host,
+   creation record, which lxb_html_tree_node_created took on the running flow's delta. */
+lxb_dom_node_t *lxb_html_tree_declarative_shadow_root(lxb_html_tree_t *tree, lxb_dom_node_t *host,
                                                       lxb_dom_element_t *template_element)
 {
     DomParseDecl *d = cow_tc_decl(tree);
@@ -2435,24 +2435,6 @@ static lxb_dom_node_t *cow_tc_declarative_shadow_root(lxb_html_tree_t *tree, lxb
            "HTML §13.2.6.4.4's template has no creation record: a parse outside any flow would leave the "
            "element the standard never inserts owned by nothing");
     return declarative_shadow_start_tag(host, template_element);
-}
-
-static const lxb_html_tree_dom_cb_t g_cow_tc_ops = {
-    cow_tc_create,
-    cow_tc_element_created,
-    cow_tc_declarative_shadow_root
-};
-
-void dom_cow_install_tree_construction(void)
-{
-    /* Set at the first parser, which a host makes before any flow; every later parser (a flow's DOMParser, a
-       frame's document) finds it set, so no flow writes lexbor's process-wide table. */
-    if (lxb_html_tree_dom() != &g_cow_tc_ops) lxb_html_tree_dom_set(&g_cow_tc_ops);
-}
-
-bool dom_cow_owns_tree_construction(void)
-{
-    return lxb_html_tree_dom() == &g_cow_tc_ops;
 }
 
 /* DOM §4.2.3 move steps 13 and 19-20: a removal's unlink and an insert's link, which lexbor captures, and none of

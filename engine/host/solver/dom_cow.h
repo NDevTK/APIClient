@@ -190,22 +190,16 @@ bool dom_cow_node_is_flows(const lxb_dom_node_t *n);
    the root it declared is already freed memory. */
 void dom_cow_parse_release(lxb_html_tree_t *tree);
 
-/* …and install this file's §13.2.6 embedder table (`lxb_html_tree_dom_cb_t`, html/tree.h): `create` records
- * what a shared parse made, so a delta that is discarded destroys it, `element_created` runs a shared parse's
- * attribute change steps, and `declarative_shadow_root` attaches §13.2.6.4.4's shadow root. The writes
- * themselves are lexbor's mutators, which capture, and lexbor/html/tree.h's lxb_html_tree_node_inserted (defined
- * here) runs a shared parse's DOM §4.2.3 insert step 7.7, as HTML §13.2.6.1 inserts with DOM's insert. A
- * private parse runs none: its Document gets a realm only after the parse. */
-void dom_cow_install_tree_construction(void);
+/* HTML §13.2.6's embedder is this file: lexbor/html/tree.h's lxb_html_tree_* functions are defined in dom_cow.c.
+ * `node_created` records what a shared parse made, so a delta that is discarded destroys it; `element_created`
+ * runs a shared parse's attribute change steps; `node_inserted` runs a shared parse's DOM §4.2.3 insert step
+ * 7.7, as HTML §13.2.6.1 inserts with DOM's insert; `declarative_shadow_root` attaches §13.2.6.4.4's shadow
+ * root. A private parse runs none: its Document gets a realm only after the parse. */
 /* The inverse, for the partial tree a failed parse leaves (HTML §7.5.3's discard): one childless node the parse
    declared under `kind` appended. A private tree's node, or a shared tree's built with capture off, is freed in
    place; a shared tree's under capture is unlinked, captured, and stays its creation record's. It runs none of
    DOM §4.2.3 remove's steps, as tree construction ran no insert for it. */
 void dom_cow_parse_discard(lxb_dom_node_t *node, DomParseRootKind kind);
-/* Whether that install has happened and still stands — asked by the parse entry on every parser it makes, and
-   a POSITIVE statement rather than a hole: a §13.2.6 write reaching lexbor's own table is a write no delta
-   can ever see, and there is no later point at which that becomes visible. */
-bool dom_cow_owns_tree_construction(void);
 /* A DOM PROPERTY's taint (textContent and its kind): the value half is already captured as Text nodes by the
    insert/remove chokepoints, so this captures the taint shadow so it reverts with them. JS_UNDEFINED clears. */
 void dom_cow_set_prop_taint(JSContext *ctx, lxb_dom_element_t *el, const char *name, JSValueConst opaque);

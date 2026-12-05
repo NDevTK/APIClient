@@ -47135,13 +47135,7 @@ TF_UNIT void tree_construction_write_selftest(void)
     size_t want_len = strlen(WANT);
 
     CHECK(dom != NULL, "the tree-construction fixture could not create a document");
-    /* THE INSTALL IS ASSERTED FROM OUTSIDE THE PARSE, because inside it every §13.2.6 write has already
-       happened: a table that was still lexbor's would have produced a byte-identical tree here (the default
-       IS the vendor's behaviour), so the equality below would pass while nothing this lane built had run. */
     html_parse_document(dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)SRC, strlen(SRC));
-    CHECK(dom_cow_owns_tree_construction(),
-          "§13.2.6's DOM writes are not this engine's after a parse — html_parse_new_parser installs them and "
-          "the whole fixture below would be measuring lexbor's own default instead");
 
     p = lxb_dom_interface_node(lxb_html_document_body_element(dom))->first_child;
     CHECK(p != NULL && p->type == LXB_DOM_NODE_TYPE_ELEMENT,

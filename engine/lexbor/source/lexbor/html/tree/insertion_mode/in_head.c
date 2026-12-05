@@ -359,8 +359,7 @@ lxb_html_tree_insertion_mode_in_head_template(lxb_html_tree_t *tree,
     shadow = NULL;
 
     if (tree->allow_declarative_shadow_roots && !host_is_root) {
-        shadow = lxb_html_tree_dom()->declarative_shadow_root(tree, host,
-                                               lxb_dom_interface_element(element));
+        shadow = lxb_html_tree_declarative_shadow_root(tree, host, lxb_dom_interface_element(element));
     }
 
     if (shadow != NULL) {

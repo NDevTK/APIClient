@@ -102,7 +102,7 @@ lxb_selectors_value_t;
  * "Pseudo-classes" defines `:defined` by deferring to DOM §4.9 "Interface Element"'s custom element state --
  * which is state the embedder keeps, not a shape this tree has.
  *
- * So those arms ASK, exactly as lxb_html_tree_dom_cb_t is asked for the writes tree construction makes. An
+ * So those arms ASK, as tree construction asks its embedder (lexbor/html/tree.h's lxb_html_tree_*). An
  * embedder that compiles such a selector and installs no table is a NULL call and not a wrong answer, which is
  * the point: a default of `false` would report every element as un-defined and nothing would say so.
  */

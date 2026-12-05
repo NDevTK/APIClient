@@ -86,55 +86,34 @@ lxb_html_tree_insertion_position_t;
  * remove (13.2.6.4.7's adoption agency, 13.2.6.4.1's DocumentType append and 13.2.6.1's insert at the adjusted
  * insertion location), made through the public mutators, which record themselves (lexbor/dom/capture.h).
  *
- * `lxb_html_tree_node_inserted` is the embedder's half of those inserts: 13.2.6.1 inserts with DOM's insert, so
- * an embedder runs what its document owes an inserted node there. The embedder defines it at link time.
+ * The embedder defines the four functions below at link time: one definition per program, so no parse can
+ * reach a default. Each is told the tree builder doing the parse, which names the document being built.
  */
+
+/* 13.2.6 made `node`, before it is anywhere. A creation happens once, while 13.2.6.4.7's adoption agency
+   inserts one node several times, so an embedder that owns what a parse built records it here and not at an
+   insert. Every node 13.2.6 builds comes from lxb_html_tree_create_node, the one call site. */
+LXB_API void
+lxb_html_tree_node_created(lxb_html_tree_t *tree, lxb_dom_node_t *node);
+
+/* 13.2.6.1 "create an element for a token", once its step "For each attribute of attributes, append attribute
+   to element" has run: DOM 4.9's append an attribute ends in handle attribute changes, whose attribute change
+   steps an embedder runs here, because the attributes are written with `lxb_dom_attr_set_value_wo_copy`. */
+LXB_API void
+lxb_html_tree_element_created(lxb_html_tree_t *tree, lxb_dom_element_t *element);
+
+/* 13.2.6.1 inserted `node` with DOM's insert: the embedder runs what its document owes an inserted node. */
 LXB_API void
 lxb_html_tree_node_inserted(lxb_html_tree_t *tree, lxb_dom_node_t *node);
 
-/*
- * `create` is the moment 13.2.6 MAKES a node, before it is anywhere. An embedder keeping
- * per-flow undo state needs both halves and they are not interchangeable: the mutation tells it what to put
- * back, and the creation tells it what to DESTROY when the flow that built it is thrown away. Without it a
- * parse into a shared tree leaves every element, comment, Text node and DocumentType it built owned by nobody
- * -- detached by the undo and freed by no one.
- *
- * IT CANNOT BE INFERRED FROM `insert_child`, which is the tempting place to put it. 13.2.6.4.7 'The "in body"
- * insertion mode's adoption agency algorithm REMOVES a node and INSERTS it again, several times for one node,
- * so an ownership record taken at the insert is taken more than once for one node -- and two records that each
- * destroy it is a double free. A creation happens exactly once, which is the property the record needs.
- *
- * ONE FACTORY, so one call site: every node 13.2.6 builds comes from `lxb_html_tree_create_node` below --
- * `create_element_for_token`, the Text node of "insert a character", the comment, the DocumentType, and the
- * `html` element the "before html" insertion mode makes -- and the hook is called there rather than at those
- * five, so a sixth cannot forget it.
- */
-/*
- * `declarative_shadow_root` is HTML 13.2.6.4.4's template start tag once template is on the stack of open
- * elements, asked only when the parser's allow declarative shadow roots is true and hostIsRoot is false: the
- * embedder runs the steps from "If template's shadowrootmode attribute is not in the None state" through "Set
- * shadow's declarative to true" and answers the shadow root it attached to `host`, which becomes template's
- * template contents, or NULL when the template is to be inserted.
- */
-/*
- * `element_created` is 13.2.6.1 "create an element for a token" once its step "For each attribute of
- * attributes, append attribute to element" has run. DOM 4.9's append an attribute ends in handle attribute
- * changes, whose attribute change steps an embedder runs here, because the attributes are written with
- * `lxb_dom_attr_set_value_wo_copy` and reach no DOM mutation algorithm.
- */
-typedef struct {
-    void (*create)(lxb_html_tree_t *tree, lxb_dom_node_t *node);
-    void (*element_created)(lxb_html_tree_t *tree, lxb_dom_element_t *element);
-    lxb_dom_node_t *(*declarative_shadow_root)(lxb_html_tree_t *tree, lxb_dom_node_t *host,
-                                               lxb_dom_element_t *template_element);
-}
-lxb_html_tree_dom_cb_t;
-
-LXB_API const lxb_html_tree_dom_cb_t *
-lxb_html_tree_dom(void);
-
-LXB_API void
-lxb_html_tree_dom_set(const lxb_html_tree_dom_cb_t *cb);
+/* 13.2.6.4.4's template start tag once template is on the stack of open elements, asked only when the parser's
+   allow declarative shadow roots is true and hostIsRoot is false: the embedder runs the steps from "If
+   template's shadowrootmode attribute is not in the None state" through "Set shadow's declarative to true" and
+   answers the shadow root it attached to `host`, which becomes template's template contents, or NULL when the
+   template is to be inserted. */
+LXB_API lxb_dom_node_t *
+lxb_html_tree_declarative_shadow_root(lxb_html_tree_t *tree, lxb_dom_node_t *host,
+                                      lxb_dom_element_t *template_element);
 
 
 LXB_API lxb_html_tree_t *
@@ -341,7 +320,7 @@ lxb_html_tree_build(lxb_html_tree_t *tree, lxb_html_document_t *document,
 }
 
 /*
- * 13.2.6's ONE NODE FACTORY -- see `create` in lxb_html_tree_dom_cb_t for why the hook is here and not at the
+ * 13.2.6's ONE NODE FACTORY -- see lxb_html_tree_node_created for why the hook is here and not at the
  * five callers. The hook runs only on a node that was actually made; a NULL is an allocation failure and there
  * is nothing to own. `document` is the node document 13.2.6.1 names: its target parent's, which is not the
  * parser's Document inside a template's contents.
@@ -355,7 +334,7 @@ lxb_html_tree_create_node(lxb_html_tree_t *tree, lxb_dom_document_t *document,
     node = (lxb_dom_node_t *) lxb_html_interface_create(lxb_html_interface_document(document),
                                                         tag_id, ns);
     if (node != NULL) {
-        lxb_html_tree_dom()->create(tree, node);
+        lxb_html_tree_node_created(tree, node);
     }
 
     return node;

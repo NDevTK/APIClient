@@ -41,62 +41,6 @@ LXB_API const lxb_tag_data_t *
 lxb_tag_append(lexbor_hash_t *hash, lxb_tag_id_t tag_id,
                const lxb_char_t *name, size_t length);
 
-/* HTML 13.2.6 "Tree construction"'s embedder table -- lexbor's defaults (see lxb_html_tree_dom_cb_t). */
-/*
- * 13.2.6 MADE a node. lexbor itself has nothing to do with that fact -- a node belongs to the document that
- * created it and is freed with it -- so the default is empty. It is an interface member because an embedder
- * with per-flow undo state has to know which nodes a parse it may throw away brought into being.
- */
-static void
-lxb_html_tree_dom_default_create(lxb_html_tree_t *tree, lxb_dom_node_t *node)
-{
-    (void) tree;
-    (void) node;
-}
-
-static void
-lxb_html_tree_dom_default_element_created(lxb_html_tree_t *tree, lxb_dom_element_t *element)
-{
-    (void) tree;
-    (void) element;
-}
-
-/* Lexbor alone cannot attach a shadow root, so every template is inserted as an element. */
-static lxb_dom_node_t *
-lxb_html_tree_dom_default_declarative_shadow_root(lxb_html_tree_t *tree, lxb_dom_node_t *host,
-                                                 lxb_dom_element_t *template_element)
-{
-    (void) tree;
-    (void) host;
-    (void) template_element;
-
-    return NULL;
-}
-
-static const lxb_html_tree_dom_cb_t lxb_html_tree_dom_default = {
-    lxb_html_tree_dom_default_create,
-    lxb_html_tree_dom_default_element_created,
-    lxb_html_tree_dom_default_declarative_shadow_root
-};
-
-static const lxb_html_tree_dom_cb_t *lxb_html_tree_dom_cb = &lxb_html_tree_dom_default;
-
-const lxb_html_tree_dom_cb_t *
-lxb_html_tree_dom(void)
-{
-    return lxb_html_tree_dom_cb;
-}
-
-/*
- * There is no revert-to-default arm and no NULL guard: a NULL table faults at the first tree-construction
- * write, which is the origin. An arm that silently restored lexbor's own writes would leave an embedder that
- * cleared the table parsing with its capture gone and nothing to say so.
- */
-void
-lxb_html_tree_dom_set(const lxb_html_tree_dom_cb_t *cb)
-{
-    lxb_html_tree_dom_cb = cb;
-}
 
 static lxb_html_token_t *
 lxb_html_tree_token_callback(lxb_html_tokenizer_t *tkz,
@@ -525,7 +469,7 @@ lxb_html_tree_create_element_for_token(lxb_html_tree_t *tree,
         return lxb_html_interface_destroy(element);
     }
 
-    lxb_html_tree_dom()->element_created(tree, element);
+    lxb_html_tree_element_created(tree, element);
 
     return lxb_html_interface_element(node);
 }

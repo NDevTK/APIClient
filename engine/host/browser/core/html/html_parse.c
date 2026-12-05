@@ -409,18 +409,7 @@ lxb_html_parser_t *html_parse_new_parser(void)
     lxb_html_tokenizer_token_f inner;
     void *inner_ctx;
 
-    /* HTML §13.2.6 "Tree construction"'s DOM WRITER, INSTALLED WHERE A PARSER IS MADE — the same reason the
-       token-done wrapper is installed here and not at each parse: `lxb_html_document_parse` creates the parser
-       it uses, so a call that reached lexbor's entry directly would get a tree builder writing the document
-       through the vendor's own table, where no delta can see it. This is the one line every parse in this
-       engine passes, so there is no parse left to forget. Idempotent by construction — one process-wide table
-       whose address does not change — and asserted from the other side on every parse open. */
-    dom_cow_install_tree_construction();
     document_name_index_install();   /* the tree a parse builds is observed from its first node */
-    DCHECK(dom_cow_owns_tree_construction(),
-           "installing this engine's §13.2.6 DOM writer did not take — the table is one process-wide pointer "
-           "and this is the line that sets it, so a mismatch here means a second component is competing for "
-           "tree construction's writes and the two have to be composed rather than one silently dropped");
 
     if (parser == NULL)
         return NULL;
@@ -520,16 +509,6 @@ lxb_status_t html_parse_document_open(lxb_html_document_t *document, DomParseRoo
               "html-parse-oom: a document's HTML parser could not be created, so the document cannot be "
               "parsed at all — every flow in this instance reads the DOM this parse produces");
     }
-    /* AND THAT §13.2.6's WRITES COME TO THIS ENGINE AT ALL — asked HERE, after the parser is resolved, because
-       a document that already carried one got it from somewhere and the install rides parser creation. A tree
-       builder still writing through lexbor's own DOM table produces a document whose text no delta ever saw,
-       and there is no later point at which that becomes visible, so it is asked before the first token rather
-       than discovered from a wrong answer. */
-    DCHECK(dom_cow_owns_tree_construction(),
-           "an HTML parse was opened while §13.2.6 tree construction was still writing through lexbor's own "
-           "DOM table — every character token this parse merges into an existing Text node is then a write the "
-           "running flow's delta cannot revert; dom_cow_install_tree_construction runs at html_parse_new_parser, "
-           "so something replaced the table after this component installed it");
     /* …AND WHOSE TREE THIS PARSE BUILDS, stated before its first token. The declaration is keyed on the TREE
        BUILDER, which is what every one of §13.2.6's writes carries, and it stands until §13.2.7 "The end"
        releases it in html_parse_document_close — so it survives a parse that suspends between chunks, which
