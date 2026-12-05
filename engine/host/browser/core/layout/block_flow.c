@@ -1680,7 +1680,9 @@ static bool bf_walk_resume(size_t body, lxb_dom_element_t *el, BfWalk *w, BfBox 
 /* The top content edge of block container `el` in its context root's frame, once the margins at its top edge are
    resolved: a context root's own is the frame's origin; another box's top border edge is its entry's base plus the
    collapse of the entry's run, its own `margin-top` and `inner`, the run of its children's margins that escaped
-   through that edge (CSS 2.1 §8.3.1). */
+   through that edge (CSS 2.1 §8.3.1). A cleared entry's base is the top border edge itself: the box's margin and
+   those escaping into it from its first children are the run its clearance decision read
+   (bf_top_run_before_walk_ask), which stands above that edge, so `inner` adds nothing. */
 static CssPx bf_frame_top(lxb_dom_element_t *el, const FlowBfcEntry *e, BfRun inner)
 {
     BfRun r;
@@ -1688,9 +1690,9 @@ static CssPx bf_frame_top(lxb_dom_element_t *el, const FlowBfcEntry *e, BfRun in
 
     if (bf_is_context_root(el)) return css_px(0.0);
     if (e->cleared) {
-        DCHECKF(bf_run_value(inner).px == 0.0 && e->run_pos.px == 0.0 && e->run_neg.px == 0.0,
-                "%s has clearance and a margin run inside its top edge; a cleared box's entry is written before "
-                "its walk only when its top run is its own margin", box_subject(el, nbuf, sizeof nbuf));
+        DCHECKF(e->run_pos.px == 0.0 && e->run_neg.px == 0.0,
+                "%s has a cleared entry that carries a margin run; clearance resolves every margin before the "
+                "box's top border edge", box_subject(el, nbuf, sizeof nbuf));
         return css_px_add(e->base, bf_content_top_from_border_edge(el));
     }
     r.pos = e->run_pos;
@@ -1709,7 +1711,8 @@ typedef struct {
 /* Write child `ce`'s entry before `el`'s walk asks it: while the run still escapes through `el`'s top edge the
    child's base is `el`'s own and the run carries `el`'s margin and the margins met inside it; after that, the
    base is `el`'s top content edge plus the running position. A child `clear` decided to have clearance has its
-   cleared top border edge as its base. */
+   cleared top border edge as its base, and so does a child whose margin escapes into a cleared `el`: that margin
+   is in the run `el`'s clearance read, above `el`'s top border edge, which is the child's top border edge. */
 static void bf_entry_write(lxb_dom_element_t *el, lxb_dom_element_t *ce, const BfWalk *w, const FlowBfcEntry *e,
                            bool has_frame, CssPx frame_top, const BfClear *clear)
 {
@@ -1721,12 +1724,14 @@ static void bf_entry_write(lxb_dom_element_t *el, lxb_dom_element_t *ce, const B
         c.base = clear->top;
         c.run_pos = css_px(0.0);
         c.run_neg = css_px(0.0);
+    } else if (w->escaping && e->cleared) {
+        c.cleared = true;
+        c.base = bf_frame_top(el, e, w->run);
+        c.run_pos = css_px(0.0);
+        c.run_neg = css_px(0.0);
     } else if (w->escaping) {
         BfRun r;
 
-        DCHECKF(!e->cleared, "%s has clearance and its walk still escapes through its top edge; a cleared box's "
-                "entry is written before its walk only when its top run is its own margin",
-                box_subject(el, nbuf, sizeof nbuf));
         r.pos = e->run_pos;
         r.neg = e->run_neg;
         r = bf_run_merge(bf_run_merge(r, bf_run_of(used_value_px(el, "margin-top"))), w->run);
@@ -1873,18 +1878,20 @@ static bool bf_through_ok(lxb_dom_element_t *el)
            (used_value_height_behaves_as_auto(el) || bf_length_is_zero(el, "height"));
 }
 
-/* Child `ce`'s top margin run (CSS 2.1 §8.3.1) before its walk, where it is `ce`'s own margin: `ce` is a block
-   container that establishes no formatting context and either has a closed top edge or establishes an inline
-   formatting context that cannot collapse through, by its edges or because a line box of it exists (§9.4.2).
-   `*known` is false otherwise: a run escaping into `ce`'s children is read from its walk. False ("not yet") when
-   the inline content's classification or collection was deferred. Named residual. Not covered: a box whose
-   top margin escapes into its children, whose run needs its leading children's collapse-through before its
-   walk. Next: that run as an ask over the leading children. How its absence shows: such a box with clearance
-   has its descendants' line boxes shortened by the floats it clears. */
+/* Child `ce`'s top margin run (CSS 2.1 §8.3.1) before its walk: `ce` is a block container that establishes no
+   formatting context, and its run ends at a box that cannot collapse through. That is `ce` itself where it has
+   a closed top edge or establishes an inline formatting context that cannot collapse through, by its edges or
+   because a line box of it exists (§9.4.2); otherwise the run escapes through `ce`'s open top edge into its
+   first in-flow child ("top margin of a box and top margin of its first in-flow child"), asked the same way.
+   `*known` is false where the run is not decided before the walk: it reaches a child with `clear`, whose
+   clearance stops the pair, or a box that may collapse through. A known run therefore ends at a box that does
+   not collapse through. False ("not yet") when the inline content's classification or collection was
+   deferred. */
 static bool bf_top_run_before_walk_ask(lxb_dom_element_t *ce, BfRun *out, bool *known)
 {
     BlockFlowRun whole = { NULL, NULL };
-    bool ifc = false, exists = false;
+    bool ifc = false, exists = false, cl = false, cr = false;
+    BoxTreeChild c;
 
     *known = false;
     if (!block_flow_display_is_block_container(css_computed_display(ce)) || bf_no_collapse_through_edges(ce))
@@ -1895,7 +1902,24 @@ static bool bf_top_run_before_walk_ask(lxb_dom_element_t *ce, BfRun *out, bool *
         return true;
     }
     if (!block_flow_establishes_inline_context_ask(ce, &ifc)) return false;
-    if (!ifc) return true;
+    if (!ifc) {
+        for (c = box_tree_first_child(ce); box_tree_child_exists(c); c = box_tree_next_sibling(ce, c)) {
+            BlockFlowChildKind k = block_flow_child_kind(ce, c);
+            lxb_dom_element_t *first;
+            BfRun inner = bf_run_empty();
+
+            if (k != BLOCK_FLOW_CHILD_BLOCK) continue;
+            DCHECK(box_tree_child_node(c)->type == LXB_DOM_NODE_TYPE_ELEMENT,
+                   "an in-flow block-level child of a block container with no inline formatting context is not an "
+                   "element, so an anonymous block box stands where no inline content is");
+            first = lxb_dom_interface_element(box_tree_child_node(c));
+            if (block_flow_clear_sides(first, &cl, &cr)) return true;
+            if (!bf_top_run_before_walk_ask(first, &inner, known)) return false;
+            if (*known) *out = bf_run_merge(*out, inner);
+            return true;
+        }
+        return true;
+    }
     if (bf_through_ok(ce) &&
         !line_box_run_has_line_box_ask(ce, whole, line_box_available_width_derived(), &exists))
         return false;
@@ -2373,6 +2397,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
         bool cleared = false, avoided = false;
         CssPx clear_top = css_px(0.0), avoid_top = css_px(0.0), avoid_h = css_px(0.0);
         BfClear pre = { false, false, css_px(0.0) };
+        BfRun pre_top = bf_run_empty();
 
         anon_run.after = w.prev;
         anon_run.end = w.brk;
@@ -2445,7 +2470,6 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
             /* §9.5.2's clearance moves the box's top border edge, so it is decided before the box's walk places
                its contents against the context's floats, wherever its top run is known then. */
             if (held) {
-                BfRun pre_top = bf_run_empty();
                 bool cl = false, cr = false;
 
                 if (block_flow_clear_sides(ce, &cl, &cr) && !bf_top_run_before_walk_ask(ce, &pre_top, &pre.decided))
@@ -2460,10 +2484,10 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
             if (held && avoid_h.px == 0.0 && !bf_avoidance_verify(el, ce, avoid_top, b.border_h))
                 return bf_walk_stage(body, el, &w, &out);
             if (pre.decided) {
-                DCHECKF(b.top.pos.px == bf_run_of(used_value_px(ce, "margin-top")).pos.px &&
-                            b.top.neg.px == bf_run_of(used_value_px(ce, "margin-top")).neg.px,
-                        "%s: its clearance was decided before its walk over its own top margin, and its walk "
-                        "reported a different top run", box_subject(ce, nbuf, sizeof nbuf));
+                DCHECKF(b.top.pos.px == pre_top.pos.px && b.top.neg.px == pre_top.neg.px,
+                        "%s: its clearance was decided before its walk over a top run of %g/%g, and its walk "
+                        "reported %g/%g", box_subject(ce, nbuf, sizeof nbuf), pre_top.pos.px, pre_top.neg.px,
+                        b.top.pos.px, b.top.neg.px);
                 cleared = pre.cleared;
                 clear_top = pre.top;
             } else if (held &&
