@@ -679,7 +679,7 @@ static int js_primargs_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         if (s->next >= s->nargp) break;
         i = s->next++;
         if (!primargs_declared(s, i)) continue;
-        if (JS_VALUE_GET_TAG(s->argp[i]) == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[i]))) {
             s->cb[0] = s->argp[i];   /* borrowed: the vector holds the reference */
             *out_cb = s->cb; *out_argc = hint;
             s->hdr.coercing = 1;
@@ -818,7 +818,7 @@ static int js_creatector_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
        counts ITSELF, which is 20.1.1.1 step 1's second clause and the whole of the difference. */
     plain = JS_IsUndefined(s->hdr.this_val)
          || (CREATECTOR_IS_SELF_PLAIN(s->hdr.arg)
-             && JS_VALUE_GET_TAG(s->hdr.this_val) == JS_TAG_OBJECT
+             && js_tag_is_object_cell(JS_VALUE_GET_TAG(s->hdr.this_val))
              && JS_VALUE_GET_OBJ(s->hdr.this_val) == JS_VALUE_GET_OBJ(s->hdr.func_obj));
     if (CREATECTOR_IS_WRAP(s->hdr.arg) && plain) {
         /* the CALL form of a WRAPPER constructor: 20.3.1.1 step 2 returns the primitive, so there is no object to
@@ -999,7 +999,7 @@ static int js_function_apply_step(JSContext *ctx, void *st, JSValue cb_result, J
             s->len = 0;
             s->hdr.stage = FAPPLY_ELEMS;
         } else {
-            if (JS_VALUE_GET_TAG(arr) != JS_TAG_OBJECT) {
+            if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(arr))) {
                 JS_ThrowTypeError(ctx, "not a object");
                 return -1;
             }
@@ -1074,7 +1074,7 @@ static int js_reflect_construct_step(JSContext *ctx, void *st, JSValue cb_result
             JS_ThrowTypeError(ctx, "not a constructor");
             return -1;
         }
-        if (JS_VALUE_GET_TAG(arr) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(arr))) {
             JS_ThrowTypeError(ctx, "not a object");
             return -1;
         }
@@ -1510,7 +1510,7 @@ static const char *const js_instanceof_steps[] = { INSTOF_STAGES(JS_STEP_STAGE_L
 static int js_instanceof_walk(JSContext *ctx, JSInstanceOf *s)
 {
     JSObject *proto = JS_VALUE_GET_OBJ(s->proto);
-    while (JS_VALUE_GET_TAG(s->val) == JS_TAG_OBJECT) {
+    while (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->val))) {
         JSObject *p = JS_VALUE_GET_OBJ(s->val);
         JSObject *nxt;
         if (p->class_id == JS_CLASS_PROXY)
@@ -1668,7 +1668,7 @@ static int js_instanceof_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
             return JS_IsException(s->result) ? -1 : 0;
         }
         if (JS_IsNull(s->val)) { s->result = JS_FALSE; return 0; }          /* step 6.b */
-        if (JS_VALUE_GET_TAG(s->val) == JS_TAG_OBJECT
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->val))
             && JS_VALUE_GET_OBJ(s->val) == JS_VALUE_GET_OBJ(s->proto)) {    /* step 6.c */
             s->result = JS_TRUE;
             return 0;

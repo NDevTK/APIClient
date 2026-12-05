@@ -160,14 +160,14 @@ static int js_for_in_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
         JSValue obj;
         JSForInIterator *it;
         JSObject *p;
-        uint32_t tag;
+        int tag;
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         s->enum_obj = JS_UNDEFINED; s->cur = JS_UNDEFINED; s->result = JS_UNDEFINED;
 
         obj = js_dup(step_arg(&s->hdr, 0));
         tag = JS_VALUE_GET_TAG(obj);
-        if (tag != JS_TAG_OBJECT && tag != JS_TAG_NULL && tag != JS_TAG_UNDEFINED) {
+        if (!js_tag_is_object_cell(tag) && tag != JS_TAG_NULL && tag != JS_TAG_UNDEFINED) {
             obj = JS_ToObjectFree(ctx, obj);   /* a primitive wrapper: nothing to run */
             if (JS_IsException(obj)) return -1;
         }

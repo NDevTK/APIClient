@@ -3801,7 +3801,7 @@ static void flow_holds_index(Flow *f) {
     for (int i = 0; i < nr; i++, k++) {
         JSValue e = pending_entry(f->pending, i);
 
-        DCHECK(JS_VALUE_GET_TAG(e) == JS_TAG_OBJECT, "a written stub's register holds an entry that is no record");
+        DCHECK(JS_IsObject(e), "a written stub's register holds an entry that is no record");
         f->holds[k].rec = JS_VALUE_GET_PTR(e);
         JS_FreeValue(pending_ctx(), e);
         f->holds[k].f = f;
@@ -7602,7 +7602,7 @@ void flow_wake_owed_holding(const PendRecs *recs) {
             JSValueConst rec = pend_recs_at(recs, k);
             const void *p;
 
-            if (JS_VALUE_GET_TAG(rec) != JS_TAG_OBJECT) continue;
+            if (!JS_IsObject(rec)) continue;
             p = JS_VALUE_GET_PTR(rec);
             for (FlowHold *h = *FlowHoldBuckets_at(&g_holds, hold_slot(p, g_holds.cap)); h; h = h->next) {
                 if (h->rec != p || !h->f->owed) continue;

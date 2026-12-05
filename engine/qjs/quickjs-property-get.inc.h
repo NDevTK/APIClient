@@ -98,7 +98,7 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
     JSObject *p;
     JSProperty *pr;
     JSShapeProperty *prs;
-    uint32_t tag;
+    int tag;
 
     (void)file; (void)line;
     DCHECK(!g_compile_stint,
@@ -110,7 +110,7 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
            "means a caller was written against the raw entry and the assertions in the accessor arms below "
            "would name nothing");
     tag = JS_VALUE_GET_TAG(obj);
-    if (unlikely(tag != JS_TAG_OBJECT)) {
+    if (unlikely(!js_tag_is_object_cell(tag))) {
         switch(tag) {
         case JS_TAG_NULL:
             return JS_ThrowTypeErrorAtom(ctx, "cannot read property '%s' of null", prop);
@@ -244,7 +244,7 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
                             JSRuntime *rt0 = ctx->rt;
                             const char *rcls = "a primitive";
                             bool routed = js_read_site_is_routed(file);
-                            JSObject *robj = JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT
+                            JSObject *robj = js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))
                                              ? JS_VALUE_GET_OBJ(obj) : NULL;
                             if (robj)
                                 rcls = JS_AtomGetStr(ctx, rbuf, sizeof(rbuf),

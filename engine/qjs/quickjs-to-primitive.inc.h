@@ -38,7 +38,7 @@
    ToUint8 ( arg ) — a number that sent a reader to the wrong operation.) */
 static JSValue JS_ToPrimitiveFree(JSContext *ctx, JSValue val, int hint)
 {
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return val;
     /* An unknown is its own primitive under every hint. That is exact for a primitive, and the two hints give
        one string for structured or JSON data under the realm's own prototype methods (§7.1.1.1

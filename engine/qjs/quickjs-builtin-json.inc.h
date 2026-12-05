@@ -1527,7 +1527,7 @@ static JSValue js_json_isRawJSON(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
     JSValueConst obj = argv[0];
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         JSObject *p = JS_VALUE_GET_OBJ(obj);
         return js_bool(p->class_id == JS_CLASS_RAWJSON);
     } else {
@@ -1845,7 +1845,7 @@ static int js_json_str_prologue(JSContext *ctx, JSJsonStr *s, JSValue in, JSValu
                 if (sj_plist_add(ctx, s, at) < 0) return -1;
                 continue;
             }
-            if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
+            if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
                 JSObject *p = JS_VALUE_GET_OBJ(v);
                 if (p->class_id == JS_CLASS_STRING || p->class_id == JS_CLASS_NUMBER) {
                     s->pv = v;
@@ -1879,7 +1879,7 @@ static int js_json_str_prologue(JSContext *ctx, JSJsonStr *s, JSValue in, JSValu
                left to fall through, it matched neither and the gap silently became the empty String, which is
                a DECIDED answer to how much whitespace an unknown asks for. */
             sj_take_unknown(ctx, s, &s->space);
-            if (JS_VALUE_GET_TAG(s->space) == JS_TAG_OBJECT) {
+            if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->space))) {
                 JSObject *p = JS_VALUE_GET_OBJ(s->space);
                 if (p->class_id == JS_CLASS_NUMBER) { s->pro = SJP_SPACE_NUM; continue; }
                 if (p->class_id == JS_CLASS_STRING) {
@@ -2002,6 +2002,7 @@ static int sj_write_primitive(JSContext *ctx, JSJsonStr *s, JSValue val)
 static int sj_writes(JSContext *ctx, JSValueConst val)
 {
     switch (JS_VALUE_GET_NORM_TAG(val)) {
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         /* AND UNKNOWN EXTERNAL INPUT IS NOT ONE OF THEM, which is what sj_take_unknown guarantees two phases
            earlier. Step 11's IsCallable is answered from the OBJECT, and this value class carries a `.call`
@@ -2166,7 +2167,7 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
             sj_take_unknown(ctx, s, &f->val);
             /* step 4: "If value is an Object, then" — unwrap a RawJSON/Number/String/Boolean/BigInt wrapper
                (4.a to 4.e). The [[NumberData]] and [[StringData]] arms run the page's code. */
-            if (JS_VALUE_GET_TAG(f->val) == JS_TAG_OBJECT) {
+            if (js_tag_is_object_cell(JS_VALUE_GET_TAG(f->val))) {
                 JSObject *p = JS_VALUE_GET_OBJ(f->val);
                 if (p->class_id == JS_CLASS_STRING) { f->phase = SJ_UNWRAP_STR; continue; }
                 if (p->class_id == JS_CLASS_NUMBER) { f->phase = SJ_UNWRAP_NUM; continue; }
@@ -2254,7 +2255,7 @@ static int js_json_str_walk(JSContext *ctx, JSJsonStr *s, JSValue in, JSValue **
                 string_buffer_concat_value(&s->b, par->sep1);
                 par->has_content = 1;
             }
-            if (JS_VALUE_GET_TAG(f->val) != JS_TAG_OBJECT) {
+            if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(f->val))) {
                 JSValue v = f->val;
                 f->val = JS_UNDEFINED;
                 /* a rawJSON payload IS the serialization: its text is spliced in unquoted, which is the whole

@@ -1,7 +1,7 @@
 bool JS_IsFunction(JSContext *ctx, JSValueConst val)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return false;
     p = JS_VALUE_GET_OBJ(val);
     switch(p->class_id) {
@@ -23,7 +23,7 @@ static bool JS_IsCFunction(JSContext *ctx, JSValueConst val, JSCFunction *func,
                            int magic)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return false;
     p = JS_VALUE_GET_OBJ(val);
     if (p->class_id == JS_CLASS_C_FUNCTION)
@@ -35,7 +35,7 @@ static bool JS_IsCFunction(JSContext *ctx, JSValueConst val, JSCFunction *func,
 bool JS_IsConstructor(JSContext *ctx, JSValueConst val)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return false;
     p = JS_VALUE_GET_OBJ(val);
     return p->is_constructor;
@@ -44,7 +44,7 @@ bool JS_IsConstructor(JSContext *ctx, JSValueConst val)
 bool JS_SetConstructorBit(JSContext *ctx, JSValueConst func_obj, bool val)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(func_obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func_obj)))
         return false;
     p = JS_VALUE_GET_OBJ(func_obj);
     p->is_constructor = val;

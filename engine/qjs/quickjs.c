@@ -2530,23 +2530,39 @@ struct JSObject {
     /* byte sizes: 40/48/72 */
 };
 
-/* Whether `v` is an unknown: an object of the engine's own JS_CLASS_CONCOLIC, whose record carries the
-   provenance, domain and example. Answered from the class, so an operator asks no solver whether its operand
-   is one. An operator that would otherwise treat the operand as an ordinary object (7.1.1 ToPrimitive reading
-   @@toPrimitive off it, typeof answering "function" for its [[Call]]) asks this first and reaches its concolic
-   arm, where the solver composes the result's identity and the engine runs the real operation on the example. */
+/* Whether a value with tag `tag` is held in a JSObject cell: an object, or an unknown, whose cell is one. An
+   operation with no arm of its own for JS_TAG_CONCOLIC asks this and treats the unknown's cell as an object.
+   `tag` is wider than any tag so that one zero-extended from an unsigned holder lands outside the enum's range
+   and fails the assert instead of answering false; every holder keeps the int JS_VALUE_GET_TAG returns. */
+static inline bool js_tag_is_object_cell(int64_t tag)
+{
+    DCHECK(JS_TAG_IS_FLOAT64(tag) || (tag >= JS_TAG_FIRST && tag <= JS_TAG_FLOAT64),
+           "a tag outside the JSValue tag enum was asked whether it names an object cell: a holder widened it "
+           "through an unsigned type; hold the tag in the int JS_VALUE_GET_TAG returns");
+    return tag == JS_TAG_OBJECT || tag == JS_TAG_CONCOLIC;
+}
+
+/* Whether `v` is an unknown: a value of JS_TAG_CONCOLIC, whose JSObject cell (class JS_CLASS_CONCOLIC) carries
+   the provenance, domain and example in its record. Answered from the tag, so the interpreter's own tag dispatch
+   is the test. An operator that still treats the operand as an object cell (js_tag_is_object_cell) asks this first
+   and reaches its concolic arm, where the solver composes the result's identity and the engine runs the real
+   operation on the example. */
 static inline bool js_value_is_concolic(JSValueConst v)
 {
-    return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(v)->class_id == JS_CLASS_CONCOLIC;
+    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)) ||
+               (JS_VALUE_GET_TAG(v) == JS_TAG_CONCOLIC) == (JS_VALUE_GET_OBJ(v)->class_id == JS_CLASS_CONCOLIC),
+           "an object cell's tag disagrees with its class: a JS_CLASS_CONCOLIC cell travels under "
+           "JS_TAG_CONCOLIC and every other cell under JS_TAG_OBJECT; a value was built from a JSObject * "
+           "without js_object_value");
+    return JS_VALUE_GET_TAG(v) == JS_TAG_CONCOLIC;
 }
 
 /* The value naming object cell `p`, the one way the engine turns a JSObject * back into a JSValue. A value's tag
    is a function of its cell's class, so a cell reached through a pointer (a prototype link, a getter, a home
-   object, a graph walk) is re-wrapped with the tag it was minted under. Every class has the object tag today;
-   giving JS_CLASS_CONCOLIC a tag of its own changes this function and no caller. */
+   object, a graph walk) is re-wrapped with the tag it was minted under. */
 static inline JSValue js_object_value(JSObject *p)
 {
-    return JS_MKPTR(JS_TAG_OBJECT, p);
+    return JS_MKPTR(p->class_id == JS_CLASS_CONCOLIC ? JS_TAG_CONCOLIC : JS_TAG_OBJECT, p);
 }
 
 /* THE PLAIN-OBJECT CREATION NAME COSTS THIS HEAP NOTHING, MEASURED AND NOT INFERRED — which is the check
@@ -3298,7 +3314,7 @@ static JSValue js_number(double d)
    operands inline instead of falling back to the slow path. */
 static inline bool js_arith_to_float64(JSValue v, double *pd)
 {
-    uint32_t tag = JS_VALUE_GET_TAG(v);
+    int tag = JS_VALUE_GET_TAG(v);
     if (JS_TAG_IS_FLOAT64(tag))
         *pd = JS_VALUE_GET_FLOAT64(v);
     else if (tag == JS_TAG_INT)
@@ -6289,7 +6305,7 @@ uint32_t JS_ClassIDsMinted(JSRuntime *rt)
 JSClassID JS_GetClassID(JSValueConst v)
 {
   JSObject *p;
-  if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT)
+  if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)))
     return JS_INVALID_CLASS_ID;
   p = JS_VALUE_GET_OBJ(v);
   return p->class_id;
@@ -7417,7 +7433,7 @@ static JSValue js_force_tostring(JSContext *ctx, JSValueConst val1, const char *
        are two different addresses and a fix needs both.
        THE ORDER MATTERS: a concolic IS an object, so its own arm above answers first — the two are different
        defects with different fixes and collapsing them would send every unknown-input report to this text. */
-    if (unlikely(JS_VALUE_GET_TAG(val1) == JS_TAG_OBJECT)) {
+    if (unlikely(js_tag_is_object_cell(JS_VALUE_GET_TAG(val1)))) {
         /* SIZED FOR THE WHOLE MESSAGE — the prose is ~1150 bytes, the class name is capped by
            ATOM_GET_STR_BUF_SIZE, and the rest is the CONSUMER'S PATH and the PAGE'S FRAMES, the two fields
            whose length this file does not control. */
@@ -7459,7 +7475,7 @@ static JSValue js_force_tostring(JSContext *ctx, JSValueConst val1, const char *
     // e.g. a stack overflow InternalError. Special-case exception
     // objects to make debugging easier, look up the .message property
     // and stringify that.
-    if (JS_VALUE_GET_TAG(val1) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val1)))
         return JS_EXCEPTION;
     p = JS_VALUE_GET_OBJ(val1);
     if (p->class_id != JS_CLASS_ERROR)
@@ -8398,7 +8414,7 @@ static JSShape *js_new_shape(JSContext *ctx, JSObject *proto)
 
 static JSObject *object_or_null(JSValueConst val)
 {
-    if (JS_TAG_OBJECT == JS_VALUE_GET_TAG(val))
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return JS_VALUE_GET_OBJ(val);
     return NULL;
 }
@@ -8882,7 +8898,7 @@ static void js_compile_stint_resume(bool paused)
 }
 uint32_t JS_FlowBumpGen(void) { return ++g_flow_gen; }
 uint32_t JS_ObjFlowGen(JSValueConst obj) {
-    return JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(obj)->flow_gen : 0;
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) ? JS_VALUE_GET_OBJ(obj)->flow_gen : 0;
 }
 /* forced-exec TIME-TRAVEL record boundary — the ONE structured hook set the interpreter calls before it mutates
    shared heap state. WHICH HOOKS THERE ARE IS quickjs.h's JSTimeTravelHooks AND IS NOT RESTATED HERE, for the
@@ -9041,7 +9057,7 @@ static JSValue js_compile_check_call(JSContext *realm, const JSCompileCheck *cc,
    back rather than read from. */
 static bool js_toprim_operand(JSValueConst v)
 {
-    return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT && !js_value_is_concolic(v);
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(v)) && !js_value_is_concolic(v);
 }
 /* THE OTHER HALF OF THE SAME QUESTION, for 13.15.3 steps 3-4. Once ToPrimitive has run, ToNumeric on the
    remaining operand runs no user code and the operator may perform it eagerly to keep the spec's ORDER — but a
@@ -9155,7 +9171,7 @@ static void cow_capture_buffer_lifetime(JSContext *ctx, JSValueConst abuf)
    those two asserts statements about the engine's own logic rather than about ordinary JS. */
 static inline void cow_capture(JSContext *ctx, JSValueConst obj, JSAtom prop) {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return;
     ctx->rt->gc_mut_epoch++;   /* a slot write is a store into the graph (JSRuntime.gc_mut_epoch) */
     p = JS_VALUE_GET_OBJ(obj);
@@ -9179,7 +9195,7 @@ static inline void cow_capture(JSContext *ctx, JSValueConst obj, JSAtom prop) {
             if (em && em->forwarded_object) {
                 JSValueConst fwd = em->forwarded_object(ctx, obj, prop);
                 if (!JS_IsUninitialized(fwd)) {
-                    DCHECK(JS_VALUE_GET_TAG(fwd) == JS_TAG_OBJECT,
+                    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(fwd)),
                            "a class answered the capture with a forwarded target that is not an object — the "
                            "delta names storage, and a primitive has none to record");
                     DCHECK(!is_typed_array(JS_VALUE_GET_OBJ(fwd)->class_id) || !__JS_AtomIsTaggedInt(prop),
@@ -9232,7 +9248,7 @@ static inline void cow_capture_append(JSContext *ctx, JSValueConst obj, JSAtom i
 /* Is this object flow-local (created by the running flow post-baseline)? The host's COW hook uses this to decide
    the skip, since after a fork a flow_local object may be shared with the snapshot sibling. */
 int JS_IsFlowLocal(JSValueConst obj) {
-    return JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(obj)->flow_gen > 0;
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) && JS_VALUE_GET_OBJ(obj)->flow_gen > 0;
 }
 
 /* THE RUNNING FLOW'S FORK GENERATION — the same number its delta uses, kept here so the engine can ask the one
@@ -9280,7 +9296,7 @@ JSBodyMark *JS_BodyEnteredMark(JSValueConst body)
 }
 void JS_SetFlowForkGen(uint32_t gen) { g_flow_fork_gen = gen; }
 int JS_IsFlowShared(JSValueConst obj) {
-    return JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT &&
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) &&
            JS_VALUE_GET_OBJ(obj)->flow_gen <= g_flow_fork_gen;
 }
 
@@ -9292,7 +9308,7 @@ int JS_IsFlowShared(JSValueConst obj) {
    sent them to a LENGTH write — see JS_ArrayTruncateDense for what that cost. */
 int JS_IsArrayDenseSlot(JSValueConst obj, JSAtom atom, uint32_t *idx) {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT || !__JS_AtomIsTaggedInt(atom))
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) || !__JS_AtomIsTaggedInt(atom))
         return 0;
     p = JS_VALUE_GET_OBJ(obj);
     if (p->class_id != JS_CLASS_ARRAY || !p->fast_array)
@@ -9317,7 +9333,7 @@ int JS_IsArrayDenseSlot(JSValueConst obj, JSAtom atom, uint32_t *idx) {
 void JS_ArrayTruncateDense(JSContext *ctx, JSValueConst obj, uint32_t count) {
     JSObject *p;
 
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT &&
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) &&
            JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_ARRAY,
            "a dense-part shrink on something that is not an Array");
     p = JS_VALUE_GET_OBJ(obj);
@@ -9609,7 +9625,7 @@ static int JS_SetObjectData(JSContext *ctx, JSValueConst obj, JSValue val)
 {
     JSObject *p;
 
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         p = JS_VALUE_GET_OBJ(obj);
         switch(p->class_id) {
         case JS_CLASS_NUMBER:
@@ -9779,7 +9795,7 @@ static bool js_class_has_bytecode(JSClassID class_id)
 static JSFunctionBytecode *JS_GetFunctionBytecode(JSValueConst val)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return NULL;
     p = JS_VALUE_GET_OBJ(val);
     if (!js_class_has_bytecode(p->class_id))
@@ -9793,7 +9809,7 @@ static void js_method_set_home_object(JSContext *ctx, JSValue func_obj,
     JSObject *p, *p1;
     JSFunctionBytecode *b;
 
-    if (JS_VALUE_GET_TAG(func_obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func_obj)))
         return;
     p = JS_VALUE_GET_OBJ(func_obj);
     if (!js_class_has_bytecode(p->class_id))
@@ -9804,7 +9820,7 @@ static void js_method_set_home_object(JSContext *ctx, JSValue func_obj,
         if (p1) {
             JS_FreeValue(ctx, js_object_value(p1));
         }
-        if (JS_VALUE_GET_TAG(home_obj) == JS_TAG_OBJECT)
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(home_obj)))
             p1 = JS_VALUE_GET_OBJ(js_dup(home_obj));
         else
             p1 = NULL;
@@ -9922,7 +9938,7 @@ JSValue JS_NewCFunction2(JSContext *ctx, JSCFunction *func,
 void JS_DeclareCFunctionNoUserCode(JSValueConst func_obj)
 {
     JSObject *fp;
-    DCHECK(JS_VALUE_GET_TAG(func_obj) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(func_obj)),
            "a no-user-code declaration on something that is not an object");
     fp = JS_VALUE_GET_OBJ(func_obj);
     DCHECK(fp->class_id == JS_CLASS_C_FUNCTION,
@@ -10732,15 +10748,15 @@ static void free_zero_refcount(JSRuntime *rt)
 /* called with the ref_count of 'v' reaches zero. */
 static void js_free_value_rt(JSRuntime *rt, JSValue v)
 {
-    uint32_t tag = JS_VALUE_GET_TAG(v);
+    int tag = JS_VALUE_GET_TAG(v);
 
 #ifdef ENABLE_DUMPS // JS_DUMP_FREE
     if (check_dump_flag(rt, JS_DUMP_FREE)) {
         /* Prevent invalid object access during GC */
         if ((rt->gc_phase != JS_GC_PHASE_REMOVE_CYCLES)
-        ||  (tag != JS_TAG_OBJECT && tag != JS_TAG_FUNCTION_BYTECODE)) {
+        ||  (!js_tag_is_object_cell(tag) && tag != JS_TAG_FUNCTION_BYTECODE)) {
             printf("Freeing ");
-            if (tag == JS_TAG_OBJECT) {
+            if (js_tag_is_object_cell(tag)) {
                 JS_DumpObject(rt, JS_VALUE_GET_OBJ(v));
             } else {
                 JS_DumpValue(rt, v);
@@ -10762,6 +10778,7 @@ static void js_free_value_rt(JSRuntime *rt, JSValue v)
             js_free_rt(rt, p);
         }
         break;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
     case JS_TAG_FUNCTION_BYTECODE:
         {
@@ -10807,9 +10824,9 @@ void JS_FreeValueRT(JSRuntime *rt, JSValue v)
         if (--JS_REF_COUNT(p) <= 0) {
             js_free_value_rt(rt, v);
         } else if (unlikely(rt->gc_cycle.scope_open)) {
-            uint32_t tag = JS_VALUE_GET_TAG(v);
+            int tag = JS_VALUE_GET_TAG(v);
 
-            if (tag == JS_TAG_OBJECT || tag == JS_TAG_FUNCTION_BYTECODE)
+            if (js_tag_is_object_cell(tag) || tag == JS_TAG_FUNCTION_BYTECODE)
                 gc_release_note(rt, p);
         }
     }
@@ -10845,6 +10862,7 @@ void JS_MarkValue(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
 {
     if (JS_VALUE_HAS_REF_COUNT(val)) {
         switch(JS_VALUE_GET_TAG(val)) {
+        case JS_TAG_CONCOLIC:
         case JS_TAG_OBJECT:
         case JS_TAG_FUNCTION_BYTECODE:
             mark_func(rt, JS_VALUE_GET_PTR(val));
@@ -11995,7 +12013,7 @@ void JS_RunGC(JSRuntime *rt)
    table that names objects without counting them asks before each read; such an entry is as good as removed. */
 bool JS_GCCondemned(JSRuntime *rt, JSValueConst val)
 {
-    return JS_VALUE_GET_TAG(val) == JS_TAG_OBJECT && gc_cycle_frees(rt, &JS_VALUE_GET_OBJ(val)->header);
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(val)) && gc_cycle_frees(rt, &JS_VALUE_GET_OBJ(val)->header);
 }
 
 bool JS_GCCondemnedRealm(JSContext *ctx)
@@ -12809,7 +12827,7 @@ void JS_SetGlobalThisValue(JSContext *ctx, JSValue this_value)
 
 bool JS_IsGlobalReceiver(JSContext *ctx, JSValueConst v)
 {
-    return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT &&
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(v)) &&
            (JS_VALUE_GET_PTR(v) == JS_VALUE_GET_PTR(ctx->global_obj) ||
             JS_VALUE_GET_PTR(v) == JS_VALUE_GET_PTR(ctx->global_this));
 }
@@ -12862,8 +12880,8 @@ static JSValue js_callsite_method_name(JSContext *ctx, const JSCallSiteData *csd
     JSAtom found = JS_ATOM_NULL;
     int i;
 
-    if (JS_VALUE_GET_TAG(csd->func) != JS_TAG_OBJECT ||
-        JS_VALUE_GET_TAG(csd->this_val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(csd->func)) ||
+        !js_tag_is_object_cell(JS_VALUE_GET_TAG(csd->this_val)))
         return JS_NULL;
     for (p = JS_VALUE_GET_OBJ(csd->this_val); p != NULL; p = p->shape->proto) {
         if (p->class_id == JS_CLASS_PROXY)
@@ -12941,7 +12959,7 @@ static JSValue js_callsite_type_name(JSContext *ctx, const JSCallSiteData *csd)
     case JS_TAG_BIG_INT:     return JS_NewString(ctx, "BigInt");
     default:                 break;
     }
-    if (JS_VALUE_GET_TAG(csd->this_val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(csd->this_val)))
         return JS_NULL;
     p = JS_VALUE_GET_OBJ(csd->this_val);
     if (JS_IsGlobalReceiver(ctx, csd->this_val))
@@ -13094,7 +13112,7 @@ static JSValue js_callsite_array_render(JSContext *ctx, JSValueConst arr)
     JSObject *p = NULL;
     uint32_t k, n = 0;
 
-    if (JS_VALUE_GET_TAG(arr) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(arr))) {
         p = JS_VALUE_GET_OBJ(arr);
         if (p->class_id == JS_CLASS_ARRAY && p->fast_array)
             n = p->u.array.count;
@@ -13152,7 +13170,7 @@ static bool js_read_is_page_code(JSContext *ctx, JSValueConst v, JSAtom atom);
 JSValue JS_GetErrorStackString(JSContext *ctx, JSValueConst error)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(error) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(error)))
         return JS_UNDEFINED;
     p = JS_VALUE_GET_OBJ(error);
     if (p->class_id != JS_CLASS_ERROR) {
@@ -13322,7 +13340,7 @@ static JSValue get_func_name_value(JSContext *ctx, JSValueConst func)
     JSShapeProperty *prs;
     JSValue val;
 
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func)))
         return JS_NULL;
     prs = find_own_property(&pr, JS_VALUE_GET_OBJ(func), JS_ATOM_name);
     if (!prs)
@@ -13406,7 +13424,7 @@ static JSAtom js_eval_origin_atom(JSContext *ctx)
     name = get_func_name(ctx, sf->cur_func);
     dbuf_printf(&dbuf, "eval at %s", (name && name[0]) ? name : "<anonymous>");
     JS_FreeCString(ctx, name);
-    if (JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func))) {
         p = JS_VALUE_GET_OBJ(sf->cur_func);
         if (js_class_has_bytecode(p->class_id))
             b = p->u.func.function_bytecode;
@@ -13442,7 +13460,7 @@ static JSAtom js_eval_origin_atom(JSContext *ctx)
 static bool can_add_backtrace(JSValueConst obj)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return false;
     p = JS_VALUE_GET_OBJ(obj);
     if (p->class_id != JS_CLASS_DOM_EXCEPTION)
@@ -13456,7 +13474,7 @@ static bool can_add_backtrace(JSValueConst obj)
 static bool can_store_error_stack(JSValueConst obj)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return false;
     p = JS_VALUE_GET_OBJ(obj);
     if (p->class_id != JS_CLASS_ERROR)
@@ -13488,7 +13506,7 @@ static int js_error_add_own(JSContext *ctx, JSValueConst obj, JSAtom prop, JSVal
 {
     JSObject *p = JS_VALUE_GET_OBJ(obj);
     JSProperty *pr;
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT && !find_own_property1(p, prop),
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) && !find_own_property1(p, prop),
            "error construction wrote a slot that already existed — that is a real [[DefineOwnProperty]]");
     pr = add_property(ctx, p, prop, flags);
     if (unlikely(!pr)) {
@@ -13641,7 +13659,7 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
 
         /* The builtin that DROVE this frame sits between it and the caller, and it has no JSStackFrame of its
            own to be found by the walk — a step machine is driven from the interpreter's activation. */
-        if (JS_VALUE_GET_TAG(sf->step_func) == JS_TAG_OBJECT && i < (uint32_t)stack_trace_limit) {
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->step_func)) && i < (uint32_t)stack_trace_limit) {
             js_new_callsite_data_step(ctx, &csd[i], sf->step_func, sf->step_this);
             i++;
         }
@@ -13998,7 +14016,7 @@ static JSValue JS_ThrowTypeErrorNotAConstructor(JSContext *ctx,
     JSObject *p;
     JSAtom name;
 
-    if (JS_TAG_OBJECT != JS_VALUE_GET_TAG(func_obj))
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func_obj)))
         goto fini;
     p = JS_VALUE_GET_OBJ(func_obj);
     if (!js_class_has_bytecode(p->class_id))
@@ -14135,7 +14153,7 @@ JSValue JS_NewArrayInternal(JSContext *ctx)
 bool JS_IsUncatchableError(JSValueConst val)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return false;
     p = JS_VALUE_GET_OBJ(val);
     return p->class_id == JS_CLASS_ERROR && p->is_uncatchable_error;
@@ -14144,7 +14162,7 @@ bool JS_IsUncatchableError(JSValueConst val)
 static void js_set_uncatchable_error(JSContext *ctx, JSValueConst val, bool flag)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return;
     p = JS_VALUE_GET_OBJ(val);
     if (p->class_id == JS_CLASS_ERROR)
@@ -15855,7 +15873,7 @@ static JSValue JS_ToNumberHintFree(JSContext *ctx, JSValue val,
                                    JSToNumberHintEnum flag,
                                    const char *file, int line)
 {
-    uint32_t tag;
+    int tag;
     JSValue ret;
 
     (void)file; (void)line;
@@ -15886,6 +15904,7 @@ static JSValue JS_ToNumberHintFree(JSContext *ctx, JSValue val,
     case JS_TAG_UNDEFINED:
         ret = JS_NAN;
         break;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         /* THE CONVERSION CONTRACT (the twin assert is in JS_ToStringInternal). ToNumber and ToString are the C
            BOUNDARY: every caller — a URL built in C, a property atom, a printf — needs a REAL primitive back,
@@ -16024,7 +16043,7 @@ static __exception int __JS_ToFloat64FreeAt(JSContext *ctx, double *pres,
                                             JSValue val, const char *file, int line)
 {
     double d;
-    uint32_t tag;
+    int tag;
 
     val = JS_ToNumberFreeAt(ctx, val, file, line);
     if (JS_IsException(val))
@@ -16050,10 +16069,10 @@ fail:
 static inline int JS_ToFloat64FreeAt(JSContext *ctx, double *pres, JSValue val,
                                      const char *file, int line)
 {
-    uint32_t tag;
+    int tag;
 
     tag = JS_VALUE_GET_TAG(val);
-    if (tag <= JS_TAG_NULL) {
+    if (tag >= JS_TAG_INT && tag <= JS_TAG_NULL) {
         *pres = JS_VALUE_GET_INT(val);
         return 0;
     } else if (JS_TAG_IS_FLOAT64(tag)) {
@@ -16079,7 +16098,7 @@ JSValue JS_ToNumberAt(JSContext *ctx, JSValueConst val, const char *file, int li
 static __maybe_unused JSValue JS_ToIntegerFreeAt(JSContext *ctx, JSValue val,
                                                  const char *file, int line)
 {
-    uint32_t tag;
+    int tag;
     JSValue ret;
 
  redo:
@@ -16116,7 +16135,7 @@ static __maybe_unused JSValue JS_ToIntegerFreeAt(JSContext *ctx, JSValue val,
 static int JS_ToInt32SatFreeAt(JSContext *ctx, int *pres, JSValue val,
                                const char *file, int line)
 {
-    uint32_t tag;
+    int tag;
     int ret;
 
  redo:
@@ -16185,7 +16204,7 @@ static int JS_ToInt32ClampAt(JSContext *ctx, int *pres, JSValueConst val,
 static int JS_ToInt64SatFreeAt(JSContext *ctx, int64_t *pres, JSValue val,
                                const char *file, int line)
 {
-    uint32_t tag;
+    int tag;
 
  redo:
     tag = JS_VALUE_GET_NORM_TAG(val);
@@ -16251,7 +16270,7 @@ int JS_ToInt64ClampAt(JSContext *ctx, int64_t *pres, JSValueConst val,
 static int JS_ToInt64FreeAt(JSContext *ctx, int64_t *pres, JSValue val,
                             const char *file, int line)
 {
-    uint32_t tag;
+    int tag;
     int64_t ret;
 
  redo:
@@ -16324,7 +16343,7 @@ int JS_ToInt64ExtAt(JSContext *ctx, int64_t *pres, JSValueConst val,
 static int JS_ToInt32FreeAt(JSContext *ctx, int32_t *pres, JSValue val,
                             const char *file, int line)
 {
-    uint32_t tag;
+    int tag;
     int32_t ret;
 
  redo:
@@ -16390,7 +16409,7 @@ static inline int JS_ToUint32FreeAt(JSContext *ctx, uint32_t *pres, JSValue val,
 static int JS_ToUint8ClampFreeAt(JSContext *ctx, int32_t *pres, JSValue val,
                                  const char *file, int line)
 {
-    uint32_t tag;
+    int tag;
     int res;
 
  redo:
@@ -16436,7 +16455,7 @@ static int JS_ToUint8ClampFreeAt(JSContext *ctx, int32_t *pres, JSValue val,
    numeric half makes that a property of the call graph rather than a claim in a comment. */
 static int js_array_length_numeric(uint32_t *plen, JSValueConst val)
 {
-    uint32_t tag = JS_VALUE_GET_TAG(val);
+    int tag = JS_VALUE_GET_TAG(val);
 
     if (tag == JS_TAG_INT || tag == JS_TAG_BOOL || tag == JS_TAG_NULL) {
         int v = JS_VALUE_GET_INT(val);
@@ -16549,7 +16568,7 @@ static int JS_NumberIsInteger(JSContext *ctx, JSValueConst val)
 
 static bool JS_NumberIsNegativeOrMinusZero(JSContext *ctx, JSValueConst val)
 {
-    uint32_t tag;
+    int tag;
 
     tag = JS_VALUE_GET_NORM_TAG(val);
     switch(tag) {
@@ -16689,7 +16708,7 @@ static JSValue JS_ToStringInternal(JSContext *ctx, JSValueConst val,
 {
     /* the ToPrimitive result, when the object case took its one hop; owned by this frame */
     JSValue owned = JS_UNDEFINED, ret;
-    uint32_t tag;
+    int tag;
     char buf[32];
     size_t len;
 
@@ -16724,6 +16743,7 @@ static JSValue JS_ToStringInternal(JSContext *ctx, JSValueConst val,
     case JS_TAG_EXCEPTION:
         ret = JS_EXCEPTION;
         goto done;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         if (flags & JS_TO_STRING_NO_SIDE_EFFECTS) {
             ret = js_new_string8(ctx, "{}");
@@ -16850,7 +16870,7 @@ static JSValue JS_ToStringInternal(JSContext *ctx, JSValueConst val,
             /* 7.1.1 ToPrimitive returns a PRIMITIVE or throws, so the next pass can never re-enter this case.
                That is the whole reason this hop was safe as a recursive call — so state it as an invariant and
                take the hop as an assignment instead of a frame. */
-            DCHECK(JS_VALUE_GET_NORM_TAG(val1) != JS_TAG_OBJECT,
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_NORM_TAG(val1)),
                    "ToPrimitive returned an object — OrdinaryToPrimitive's \"could not convert to primitive\" "
                    "TypeError is missing, and ToString would have recursed on it");
             JS_FreeValue(ctx, owned);
@@ -16928,7 +16948,7 @@ JSValue JS_ToPropertyKeyAt(JSContext *ctx, JSValueConst val, const char *file, i
 
 static JSValue JS_ToStringCheckObject(JSContext *ctx, JSValueConst val)
 {
-    uint32_t tag = JS_VALUE_GET_TAG(val);
+    int tag = JS_VALUE_GET_TAG(val);
     if (tag == JS_TAG_NULL || tag == JS_TAG_UNDEFINED)
         return JS_ThrowTypeError(ctx, "null or undefined are forbidden");
     return JS_ToString(ctx, val);
@@ -17136,7 +17156,7 @@ static __maybe_unused void JS_DumpGCObject(JSRuntime *rt, JSGCObjectHeader *p)
 
 static __maybe_unused void JS_DumpValue(JSRuntime *rt, JSValueConst val)
 {
-    uint32_t tag = JS_VALUE_GET_NORM_TAG(val);
+    int tag = JS_VALUE_GET_NORM_TAG(val);
     const char *str;
 
     switch(tag) {
@@ -17212,6 +17232,7 @@ static __maybe_unused void JS_DumpValue(JSRuntime *rt, JSValueConst val)
             }
         }
         break;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         {
             JSObject *p = JS_VALUE_GET_OBJ(val);
@@ -17240,7 +17261,7 @@ static __maybe_unused void JS_DumpValue(JSRuntime *rt, JSValueConst val)
 
 bool JS_IsArray(JSValueConst val)
 {
-    if (JS_VALUE_GET_TAG(val) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(val))) {
         JSObject *p = JS_VALUE_GET_OBJ(val);
         return p->class_id == JS_CLASS_ARRAY;
     }
@@ -17260,7 +17281,7 @@ static int js_is_array(JSContext *ctx, JSValueConst val)
     for (;;) {
         JSObject *p;
         JSProxyData *s;
-        if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
             return false;                                  /* step 1 */
         p = JS_VALUE_GET_OBJ(val);
         if (likely(p->class_id != JS_CLASS_PROXY))
@@ -17376,7 +17397,7 @@ static JSValue JS_StringToBigIntErr(JSContext *ctx, JSValue val)
    does not cover this one and this one needs its own. */
 static JSValue JS_ToBigIntFreeAt(JSContext *ctx, JSValue val, const char *file, int line)
 {
-    uint32_t tag;
+    int tag;
 
     (void)file; (void)line;
     DCHECK(file != NULL,
@@ -17403,6 +17424,7 @@ static JSValue JS_ToBigIntFreeAt(JSContext *ctx, JSValue val, const char *file, 
         if (JS_IsException(val))
             return val;
         goto redo;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         /* THE CONVERSION CONTRACT, AND THE ONE PLACE IN THE FAMILY WHERE BREAKING IT DOES NOT PRODUCE A WRONG
            ANSWER BUT NO ANSWER AT ALL. The twin in JS_ToNumberHintFree's object arm states the rule: a CONCOLIC
@@ -17542,7 +17564,7 @@ static no_inline __exception int js_unary_arith_slow(JSContext *ctx,
 {
     JSValue op1;
     int v;
-    uint32_t tag;
+    int tag;
     JSBigIntBuf buf1;
     JSBigInt *p1;
 
@@ -17758,7 +17780,7 @@ static no_inline __exception int js_binary_arith_slow(JSContext *ctx, JSValue *s
                                                       OPCodeEnum op)
 {
     JSValue op1, op2;
-    uint32_t tag1, tag2;
+    int tag1, tag2;
     double d1, d2;
 
     /* the unary path's rule, for two operands. */
@@ -17961,7 +17983,7 @@ static no_inline __exception int js_binary_arith_slow(JSContext *ctx, JSValue *s
 static no_inline __exception int js_add_slow(JSContext *ctx, JSValue *sp)
 {
     JSValue op1, op2;
-    uint32_t tag1, tag2;
+    int tag1, tag2;
 
     /* forced-exec: a concolic operand -> concolic result in sp[-2]. This IS 13.15.3, so step 1.c is the hook's
        to decide — over the operands' EXAMPLES, which is where this operator's concrete half lives. */
@@ -17998,7 +18020,7 @@ static no_inline __exception int js_add_slow(JSContext *ctx, JSValue *sp)
         return 0;
     }
 
-    if (tag1 == JS_TAG_OBJECT || tag2 == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(tag1) || js_tag_is_object_cell(tag2)) {
         op1 = JS_ToPrimitiveFree(ctx, op1, HINT_NONE);
         if (JS_IsException(op1)) {
             JS_FreeValue(ctx, op2);
@@ -18085,7 +18107,7 @@ static no_inline __exception int js_binary_logic_slow(JSContext *ctx,
                                                       OPCodeEnum op)
 {
     JSValue op1, op2;
-    uint32_t tag1, tag2;
+    int tag1, tag2;
     uint32_t v1, v2, r;
 
     /* THE BINARY-ARITHMETIC RULE, FOR 13.12 Binary Bitwise Operators AND 13.9 Bitwise Shift Operators. This
@@ -18362,7 +18384,7 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
 {
     JSValue op1, op2;
     int res;
-    uint32_t tag1, tag2;
+    int tag1, tag2;
 
     op1 = sp[-2];
     op2 = sp[-1];
@@ -18379,10 +18401,10 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
        ToPrimitive trampoline so its user code runs with a flow base; js_toprim_operand excludes concolics, so
        those alone arrive, and 7.1.1 over a concolic returns it unchanged. An unrouted real object would run
        JS from C, which is the thing the routing exists to prevent. */
-    DCHECK(JS_VALUE_GET_TAG(op1) != JS_TAG_OBJECT || (js_value_is_concolic(op1)),
+    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op1)) || (js_value_is_concolic(op1)),
            "a real object operand reached the slow path — the operator dispatch must route it to the "
            "ToPrimitive trampoline, never run valueOf from C here");
-    DCHECK(JS_VALUE_GET_TAG(op2) != JS_TAG_OBJECT || (js_value_is_concolic(op2)),
+    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op2)) || (js_value_is_concolic(op2)),
            "a real object operand reached the slow path — the operator dispatch must route it to the "
            "ToPrimitive trampoline, never run valueOf from C here");
     op1 = JS_ToPrimitiveFree(ctx, op1, HINT_NUMBER);
@@ -18422,8 +18444,8 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
         }
         JS_FreeValue(ctx, op1);
         JS_FreeValue(ctx, op2);
-    } else if ((tag1 <= JS_TAG_NULL || tag1 == JS_TAG_FLOAT64) &&
-               (tag2 <= JS_TAG_NULL || tag2 == JS_TAG_FLOAT64)) {
+    } else if (((tag1 >= JS_TAG_INT && tag1 <= JS_TAG_NULL) || tag1 == JS_TAG_FLOAT64) &&
+               ((tag2 >= JS_TAG_INT && tag2 <= JS_TAG_NULL) || tag2 == JS_TAG_FLOAT64)) {
         /* fast path for float64/int */
         goto float64_compare;
     } else {
@@ -18508,7 +18530,7 @@ static no_inline int js_relational_slow(JSContext *ctx, JSValue *sp,
     return -1;
 }
 
-static bool tag_is_number(uint32_t tag)
+static bool tag_is_number(int tag)
 {
     return (tag == JS_TAG_INT ||
             tag == JS_TAG_FLOAT64 ||
@@ -18520,7 +18542,7 @@ static no_inline __exception int js_eq_slow(JSContext *ctx, JSValue *sp,
 {
     JSValue op1, op2;
     int res;
-    uint32_t tag1, tag2;
+    int tag1, tag2;
 
     /* 7.2.13 IsLooselyEqual ( x, y ) — NAMED, because the hook has to run this comparison on the operands'
        concrete examples and 7.2.14 answers differently for the same pair (`"1" == 1` versus `"1" === 1`). */
@@ -18605,18 +18627,18 @@ static no_inline __exception int js_eq_slow(JSContext *ctx, JSValue *sp,
     } else if (tag2 == JS_TAG_BOOL) {
         op2 = js_int32(JS_VALUE_GET_INT(op2));
         goto redo;
-    } else if ((tag1 == JS_TAG_OBJECT &&
+    } else if ((js_tag_is_object_cell(tag1) &&
                 (tag_is_number(tag2) || tag_is_string(tag2) || tag2 == JS_TAG_SYMBOL)) ||
-               (tag2 == JS_TAG_OBJECT &&
+               (js_tag_is_object_cell(tag2) &&
                 (tag_is_number(tag1) || tag_is_string(tag1) || tag1 == JS_TAG_SYMBOL))) {
         /* AN OBJECT HERE IS A CONCOLIC — see js_add_slow. The dispatch routes a real object operand onto the
            ToPrimitive trampoline so its user code runs with a flow base; js_toprim_operand excludes concolics, so
            those alone arrive, and 7.1.1 over a concolic returns it unchanged. An unrouted real object would run
            JS from C, which is the thing the routing exists to prevent. */
-        DCHECK(JS_VALUE_GET_TAG(op1) != JS_TAG_OBJECT || (js_value_is_concolic(op1)),
+        DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op1)) || (js_value_is_concolic(op1)),
                "a real object operand reached the slow path — the operator dispatch must route it to the "
                "ToPrimitive trampoline, never run valueOf from C here");
-        DCHECK(JS_VALUE_GET_TAG(op2) != JS_TAG_OBJECT || (js_value_is_concolic(op2)),
+        DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(op2)) || (js_value_is_concolic(op2)),
                "a real object operand reached the slow path — the operator dispatch must route it to the "
                "ToPrimitive trampoline, never run valueOf from C here");
         op1 = JS_ToPrimitiveFree(ctx, op1, HINT_NONE);
@@ -18794,6 +18816,7 @@ static bool js_strict_eq2(JSContext *ctx, JSValueConst op1, JSValueConst op2,
             }
         }
         break;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         if (tag1 != tag2)
             res = false;
@@ -18903,7 +18926,7 @@ static __exception int js_operator_private_in(JSContext *ctx, JSValue *sp)
     int ret;
     op1 = sp[-2]; /* object */
     op2 = sp[-1]; /* field name or method function */
-    if (JS_VALUE_GET_TAG(op1) != JS_TAG_OBJECT) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(op1))) {
         JS_ThrowTypeError(ctx, "invalid 'in' operand");
         return -1;
     }
@@ -18936,7 +18959,7 @@ static __exception int js_operator_private_in(JSContext *ctx, JSValue *sp)
 static __exception int js_operator_typeof(JSContext *ctx, JSValueConst op1)
 {
     JSAtom atom;
-    uint32_t tag;
+    int tag;
 
     tag = JS_VALUE_GET_NORM_TAG(op1);
     switch(tag) {
@@ -18958,6 +18981,7 @@ static __exception int js_operator_typeof(JSContext *ctx, JSValueConst op1)
     case JS_TAG_STRING_ROPE:
         atom = JS_ATOM_string;
         break;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         {
             JSObject *p;
@@ -19136,7 +19160,7 @@ static JSStackFrame *js_function_top_activation(JSRuntime *rt, JSValueConst func
     for (sf = rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
         if (sf->is_call_root)
             continue;   /* names the function it is about to call; not an activation of it */
-        if (JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT &&
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func)) &&
             JS_VALUE_GET_OBJ(sf->cur_func) == JS_VALUE_GET_OBJ(func))
             return sf;
     }
@@ -19363,7 +19387,7 @@ static void js_for_in_deliver(JSContext *ctx, JSValue *sp, JSValueConst obj, JSA
        enumerated; the key is the member of the first link that owns it (a shadowed one is never yielded), whose
        slot a write through an unknown key may have filled. The walk stops at a Proxy, whose own keys are its
        trap's and whose slots hold no such record. */
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         for (JSObject *p = JS_VALUE_GET_OBJ(obj); p && p->class_id != JS_CLASS_PROXY; p = p->shape->proto) {
             JSProperty *pr;
 
@@ -19557,7 +19581,7 @@ static JSValue js_create_array_iterator(JSContext *ctx, JSValueConst this_val,
 static bool js_is_fast_array(JSContext *ctx, JSValue obj)
 {
     /* Try and handle fast arrays explicitly */
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         JSObject *p = JS_VALUE_GET_OBJ(obj);
         if (p->class_id == JS_CLASS_ARRAY && p->fast_array) {
             return true;
@@ -19577,7 +19601,7 @@ static bool js_get_fast_array(JSContext *ctx, JSValue obj,
                               const JSValue **arrpp, uint32_t *countp)
 {
     /* Try and handle fast arrays explicitly */
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         JSObject *p = JS_VALUE_GET_OBJ(obj);
         if (p->class_id == JS_CLASS_ARRAY && p->fast_array) {
             *countp = p->u.array.count;
@@ -20409,7 +20433,7 @@ struct JSStepHdr;
 static inline int tramp_consume_sink_of(JSValueConst func)
 {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return -1;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return -1;
     fp = JS_VALUE_GET_OBJ(func);
     if (fp->class_id != JS_CLASS_C_FUNCTION) return -1;
     if (fp->u.cfunc.cproto != JS_CFUNC_consume) return -1;
@@ -20422,7 +20446,7 @@ static JSValue js_iter_helper_declined(JSContext *ctx, JSValueConst this_obj);
 static inline bool tramp_is_iter_drive(JSValueConst func)
 {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return false;
     fp = JS_VALUE_GET_OBJ(func);
     return fp->class_id == JS_CLASS_C_FUNCTION && fp->u.cfunc.cproto == JS_CFUNC_iterdrive;
 }
@@ -20434,7 +20458,7 @@ static inline bool tramp_is_iter_drive(JSValueConst func)
 static inline int tramp_native_machine_of(JSValueConst func)
 {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return -1;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return -1;
     fp = JS_VALUE_GET_OBJ(func);
     if (fp->class_id != JS_CLASS_C_FUNCTION) return -1;
     return (int)fp->u.cfunc.native_machine - 1;
@@ -22022,7 +22046,7 @@ int JS_TrampFrameCount(JSRuntime *rt) { (void)rt; return g_tramp_frames_live; }
 static _Thread_local TrampFrame *g_step_chain = NULL;
 static bool js_callsite_running_step(JSContext *ctx, JSCallSiteData *csd)
 {
-    if (!g_step_running || JS_VALUE_GET_TAG(g_step_running->func_obj) != JS_TAG_OBJECT)
+    if (!g_step_running || !js_tag_is_object_cell(JS_VALUE_GET_TAG(g_step_running->func_obj)))
         return false;
     js_new_callsite_data_step(ctx, csd, g_step_running->func_obj, g_step_running->this_val);
     return true;
@@ -24136,13 +24160,13 @@ static bool arr_len_write_needs_toprim(JSContext *ctx, JSValueConst target, JSAt
     JSObject *p;
     JSShapeProperty *prs;
     JSProperty *pr;
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT) return false;
-    if (JS_VALUE_GET_TAG(target) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val))) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(target))) return false;
     if (atom != JS_ATOM_length) return false;
     p = JS_VALUE_GET_OBJ(target);
     if (js_value_is_concolic(target)) {
         JSValue ex = g_concolic.example(ctx, target);
-        bool is_arr = JS_VALUE_GET_TAG(ex) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(ex)->class_id == JS_CLASS_ARRAY;
+        bool is_arr = js_tag_is_object_cell(JS_VALUE_GET_TAG(ex)) && JS_VALUE_GET_OBJ(ex)->class_id == JS_CLASS_ARRAY;
 
         JS_FreeValue(ctx, ex);
         return is_arr;
@@ -24170,7 +24194,7 @@ static bool arg_list_is_fast(JSContext *ctx, JSValueConst src, uint32_t *plen)
     JSObject *p;
     JSShapeProperty *prs;
     JSProperty *pr;
-    if (JS_VALUE_GET_TAG(src) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(src))) return false;
     p = JS_VALUE_GET_OBJ(src);
     if (p->class_id != JS_CLASS_ARRAY && p->class_id != JS_CLASS_ARGUMENTS) return false;
     if (!p->fast_array) return false;
@@ -24258,7 +24282,7 @@ static int js_append_fast_array(JSContext *ctx, JSValue *sp)
     bool pristine;
 
     DCHECK(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_INT, "OP_append's position operand is an int");
-    if (JS_VALUE_GET_TAG(sp[-1]) != JS_TAG_OBJECT) return 0;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-1]))) return 0;
     if (!js_get_fast_array(ctx, sp[-1], &arrp, &count32)) return 0;
     if (js_get_length32(ctx, &len, sp[-1])) return -1;   /* an own JS_PROP_LENGTH read: no user code */
     /* a length past the dense part means the tail elements are read through the PROTOTYPE, which can be an
@@ -24277,7 +24301,7 @@ static int js_append_fast_array(JSContext *ctx, JSValue *sp)
     /* %ArrayIteratorPrototype%.next is a step machine, so it is identified by its DEFINITION id rather than by a
        function pointer — a step def carries no `generic`. */
     pristine = (data_method_at(ctx, JS_VALUE_GET_OBJ(it), JS_ATOM_next, &m) == ITERAT_FOUND)
-               && JS_VALUE_GET_TAG(m) == JS_TAG_OBJECT
+               && js_tag_is_object_cell(JS_VALUE_GET_TAG(m))
                && JS_VALUE_GET_OBJ(m)->class_id == JS_CLASS_C_FUNCTION
                && JS_VALUE_GET_OBJ(m)->u.cfunc.cproto == JS_CFUNC_step
                && JS_VALUE_GET_OBJ(m)->u.cfunc.magic == STEPDEF_ARRAY_ITER_NEXT;
@@ -24561,7 +24585,7 @@ CONT_RECORD_DEFINE(JSConstruct, js_construct, JS_CONSTRUCT_FIELDS)
 /* Only a NORMAL bytecode function trampolines (the common deep-recursion case). */
 static inline bool tramp_body_is_plain(JSValueConst func) {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return false;
     fp = JS_VALUE_GET_OBJ(func);
     if (fp->class_id != JS_CLASS_BYTECODE_FUNCTION) return false;
     /* The class is the object's own statement of how it is entered: js_closure, the class builder and
@@ -24581,7 +24605,7 @@ static inline bool tramp_body_is_plain(JSValueConst func) {
 static JSValueConst tramp_bound_target(JSValueConst func, JSValueConst *pthis, int *pnbound) {
     JSValueConst cur = func, recv = JS_UNDEFINED;
     int n = 0;
-    while (JS_VALUE_GET_TAG(cur) == JS_TAG_OBJECT
+    while (js_tag_is_object_cell(JS_VALUE_GET_TAG(cur))
            && JS_VALUE_GET_OBJ(cur)->class_id == JS_CLASS_BOUND_FUNCTION) {
         JSBoundFunction *bf = JS_VALUE_GET_OBJ(cur)->u.bound_function;
         n += bf->argc;
@@ -24600,10 +24624,10 @@ static JSValueConst tramp_bound_target(JSValueConst func, JSValueConst *pthis, i
    needs no context. */
 static JSValueConst tramp_bound_newtarget(JSValueConst func, JSValueConst nt) {
     JSValueConst cur = func;
-    while (JS_VALUE_GET_TAG(cur) == JS_TAG_OBJECT
+    while (js_tag_is_object_cell(JS_VALUE_GET_TAG(cur))
            && JS_VALUE_GET_OBJ(cur)->class_id == JS_CLASS_BOUND_FUNCTION) {
         JSValueConst tgt = JS_VALUE_GET_OBJ(cur)->u.bound_function->func_obj;
-        if (JS_VALUE_GET_TAG(nt) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(nt) == JS_VALUE_GET_OBJ(cur))
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(nt)) && JS_VALUE_GET_OBJ(nt) == JS_VALUE_GET_OBJ(cur))
             nt = tgt;
         cur = tgt;
     }
@@ -24616,7 +24640,7 @@ static JSValueConst tramp_bound_newtarget(JSValueConst func, JSValueConst nt) {
 static void tramp_bound_args(JSValueConst func, JSValueConst *vec, int nbound) {
     JSValueConst cur = func;
     int pos = nbound;
-    while (JS_VALUE_GET_TAG(cur) == JS_TAG_OBJECT
+    while (js_tag_is_object_cell(JS_VALUE_GET_TAG(cur))
            && JS_VALUE_GET_OBJ(cur)->class_id == JS_CLASS_BOUND_FUNCTION) {
         JSBoundFunction *bf = JS_VALUE_GET_OBJ(cur)->u.bound_function;
         int k;
@@ -24633,7 +24657,7 @@ static void tramp_bound_args(JSValueConst func, JSValueConst *vec, int nbound) {
    preemptible body and fall back to JS_CallConstructorInternal at the call site. */
 static inline bool tramp_can_construct(JSValueConst func) {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return false;
     fp = JS_VALUE_GET_OBJ(func);
     if (fp->class_id != JS_CLASS_BYTECODE_FUNCTION) return false;
     return fp->is_constructor;
@@ -24701,7 +24725,7 @@ static JSObject *tramp_exotic_accessor(JSContext *ctx, const JSPropertyDescripto
     JSValueConst fn = want_setter ? d->setter : d->getter;
     JSObject *f;
 
-    if (!(d->flags & JS_PROP_GETSET) || JS_VALUE_GET_TAG(fn) != JS_TAG_OBJECT)
+    if (!(d->flags & JS_PROP_GETSET) || !js_tag_is_object_cell(JS_VALUE_GET_TAG(fn)))
         return NULL;
     f = JS_VALUE_GET_OBJ(fn);
     if (!(f->class_id == JS_CLASS_BYTECODE_FUNCTION
@@ -24893,8 +24917,8 @@ static int eval_direct_closure(JSContext *ctx, JSStackFrame *caller_sf, JSValueC
 static JSObject *tramp_walk_base(JSContext *ctx, JSValueConst obj, JSAtom atom)
 {
     JSValueConst proto;
-    uint32_t tag = JS_VALUE_GET_TAG(obj);
-    if (tag == JS_TAG_OBJECT) return JS_VALUE_GET_OBJ(obj);
+    int tag = JS_VALUE_GET_TAG(obj);
+    if (js_tag_is_object_cell(tag)) return JS_VALUE_GET_OBJ(obj);
     if (tag == JS_TAG_STRING) {
         JSString *p1 = JS_VALUE_GET_STRING(obj);
         if (atom == JS_ATOM_length) return NULL;
@@ -24996,7 +25020,7 @@ static bool tramp_ownkeys_step(JSContext *ctx, JSObject *p) {
     em = ctx->rt->class_array[p->class_id].exotic;
     if (!em || !em->get_own_property_names_step) return false;
     f = em->get_own_property_names_step(ctx, js_object_value(p));
-    step = JS_VALUE_GET_TAG(f) == JS_TAG_OBJECT;
+    step = js_tag_is_object_cell(JS_VALUE_GET_TAG(f));
     DCHECK(step || JS_IsUndefined(f), "a step [[OwnPropertyKeys]] answered neither a function nor undefined");
     JS_FreeValue(ctx, f);
     return step;
@@ -25011,7 +25035,7 @@ static bool tramp_step_exotic(JSContext *ctx, JSObject *p, JSAtom atom) {
     em = ctx->rt->class_array[p->class_id].exotic;
     if (!em || !em->get_own_property_step) return false;
     f = em->get_own_property_step(ctx, js_object_value(p), atom);
-    step = JS_VALUE_GET_TAG(f) == JS_TAG_OBJECT;
+    step = js_tag_is_object_cell(JS_VALUE_GET_TAG(f));
     DCHECK(step || JS_IsUndefined(f), "a step [[GetOwnProperty]] answered neither a function nor undefined");
     JS_FreeValue(ctx, f);
     return step;
@@ -25061,12 +25085,12 @@ static JSObject *ta_atom_write_needs_toprim(JSContext *ctx, JSValueConst target,
                                             JSAtom atom, JSValueConst val, bool forwards)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT) return NULL;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val))) return NULL;
     if (forwards) {
         p = tramp_proto_typed_array(ctx, target, atom);
         if (!p) return NULL;
     } else {
-        if (JS_VALUE_GET_TAG(target) != JS_TAG_OBJECT) return NULL;
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(target))) return NULL;
         p = JS_VALUE_GET_OBJ(target);
         if (!is_typed_array(p->class_id)) return NULL;
     }
@@ -25074,8 +25098,8 @@ static JSObject *ta_atom_write_needs_toprim(JSContext *ctx, JSValueConst target,
        returns without coercing anything. An UNINITIALIZED receiver means "the object the request named", which
        after a chain hop is NOT the typed array — so the comparison is against the SITE, both ways. */
     if (JS_IsUninitialized(recv)) {
-        if (JS_VALUE_GET_TAG(target) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(target) != p) return NULL;
-    } else if (JS_VALUE_GET_TAG(recv) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(target)) || JS_VALUE_GET_OBJ(target) != p) return NULL;
+    } else if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(recv))) {
         return NULL;
     } else if (JS_VALUE_GET_OBJ(recv) != p) {
         /* THE SITE IS WHERE THE WRITE LANDS, AND WITH AN ALTERED RECEIVER THAT IS NOT THE TARGET. Step 3 hands
@@ -25154,7 +25178,7 @@ static bool js_read_is_page_code(JSContext *ctx, JSValueConst v, JSAtom atom)
    preempts the base flow at any depth — never a nested C-recursion that would drive to completion. */
 static inline bool tramp_body_is_async(JSValueConst func) {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return false;
     fp = JS_VALUE_GET_OBJ(func);
     return fp->class_id == JS_CLASS_ASYNC_FUNCTION;
 }
@@ -25175,7 +25199,7 @@ static inline bool tramp_body_is_async(JSValueConst func) {
    the number does not — which is why every citation here carries one.) */
 static inline bool tramp_body_is_async_resume(JSValueConst func) {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return false;
     fp = JS_VALUE_GET_OBJ(func);
     return fp->class_id == JS_CLASS_ASYNC_FUNCTION_RESOLVE
         || fp->class_id == JS_CLASS_ASYNC_FUNCTION_REJECT;
@@ -27153,7 +27177,7 @@ static JSProxyData *get_proxy_method(JSContext *ctx, JSValue *pmethod, JSValueCo
    target — has no operands to reslice and runs the machine instead. */
 static inline bool tramp_is_function_call(JSValueConst method) {
     JSObject *mp;
-    if (JS_VALUE_GET_TAG(method) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(method))) return false;
     mp = JS_VALUE_GET_OBJ(method);
     return mp->class_id == JS_CLASS_C_FUNCTION && mp->u.cfunc.cproto == JS_CFUNC_step
         && mp->u.cfunc.magic == STEPDEF_FUNCTION_CALL;
@@ -27165,7 +27189,7 @@ static inline bool tramp_is_function_call(JSValueConst method) {
    consumer reached through `.apply` lost the operator-site reshape without anything saying so. */
 static inline bool tramp_is_function_apply(JSValueConst method) {
     JSObject *mp;
-    if (JS_VALUE_GET_TAG(method) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(method))) return false;
     mp = JS_VALUE_GET_OBJ(method);
     return mp->class_id == JS_CLASS_C_FUNCTION && mp->u.cfunc.cproto == JS_CFUNC_step
         && mp->u.cfunc.magic == STEPDEF_FUNCTION_APPLY;
@@ -27195,7 +27219,7 @@ static bool tramp_concolic_example_is(JSContext *ctx, JSValueConst callee, bool 
 
 static inline bool tramp_is_reflect_apply(JSValueConst method) {
     JSObject *mp;
-    if (JS_VALUE_GET_TAG(method) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(method))) return false;
     mp = JS_VALUE_GET_OBJ(method);
     return mp->class_id == JS_CLASS_C_FUNCTION && mp->u.cfunc.cproto == JS_CFUNC_step
         && mp->u.cfunc.magic == STEPDEF_REFLECT_APPLY;
@@ -27237,7 +27261,7 @@ static JSValue js_create_from_intrinsic(JSContext *ctx, int class_id);
    object is created and returned. */
 static inline bool tramp_body_is_gen(JSValueConst func) {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return false;
     fp = JS_VALUE_GET_OBJ(func);
     return fp->class_id == JS_CLASS_GENERATOR_FUNCTION;
 }
@@ -27265,7 +27289,7 @@ typedef struct JSAsyncGeneratorData {
    so a param-default loop preempts the base flow instead of DFAILing inside js_async_generator_function_call. */
 static inline bool tramp_body_is_agen(JSValueConst func) {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return false;
     fp = JS_VALUE_GET_OBJ(func);
     return fp->class_id == JS_CLASS_ASYNC_GENERATOR_FUNCTION;
 }
@@ -27327,7 +27351,7 @@ static void js_async_generator_free(JSRuntime *rt, struct JSAsyncGeneratorData *
    method and `this` is a live generator, else -1. */
 static inline int tramp_gen_method_magic(JSValueConst method, JSValueConst this_val) {
     JSObject *mp, *tp;
-    if (JS_VALUE_GET_TAG(method) != JS_TAG_OBJECT || JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT) return -1;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(method)) || !js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))) return -1;
     mp = JS_VALUE_GET_OBJ(method);
     if (mp->class_id != JS_CLASS_C_FUNCTION || mp->u.cfunc.cproto != JS_CFUNC_iterator_next
         || mp->u.cfunc.c_function.iterator_next != js_generator_next) return -1;
@@ -27371,7 +27395,7 @@ static int js_async_generator_post(JSContext *ctx, struct JSAsyncGeneratorData *
    so the body it enters belongs on the chain of whatever is running — which is what do_agen_drive_tramp does. */
 static inline int tramp_agen_method_magic(JSValueConst method, JSValueConst this_val) {
     JSObject *mp, *tp;
-    if (JS_VALUE_GET_TAG(method) != JS_TAG_OBJECT || JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT) return -1;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(method)) || !js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))) return -1;
     mp = JS_VALUE_GET_OBJ(method);
     if (mp->class_id != JS_CLASS_C_FUNCTION || mp->u.cfunc.cproto != JS_CFUNC_generic_magic
         || mp->u.cfunc.c_function.generic_magic != js_async_generator_next) return -1;
@@ -27402,7 +27426,7 @@ static JSValue js_async_generator_resolve_function(JSContext *ctx, JSValueConst 
 static inline int tramp_agen_resume_kind(JSValueConst func) {
     JSObject *fp;
     JSCFunctionDataRecord *rec;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return -1;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return -1;
     fp = JS_VALUE_GET_OBJ(func);
     if (fp->class_id != JS_CLASS_C_FUNCTION_DATA) return -1;
     rec = fp->u.c_function_data_record;   /* NULL once the closure has been finalized */
@@ -27426,7 +27450,7 @@ static bool tramp_unwrap_iter_next(JSValueConst *piter, JSValueConst *pnext) {
     for (;;) {
         JSObject *mp, *tp;
         JSIteratorWrapData *wd;
-        if (JS_VALUE_GET_TAG(*pnext) != JS_TAG_OBJECT || JS_VALUE_GET_TAG(*piter) != JS_TAG_OBJECT) return changed;
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(*pnext)) || !js_tag_is_object_cell(JS_VALUE_GET_TAG(*piter))) return changed;
         mp = JS_VALUE_GET_OBJ(*pnext);
         if (mp->class_id != JS_CLASS_C_FUNCTION || mp->u.cfunc.cproto != JS_CFUNC_iterator_next
             || mp->u.cfunc.c_function.iterator_next != js_iterator_wrap_next
@@ -28356,7 +28380,7 @@ uint64_t JS_SyncDriveToCompletionCount(void) { return __atomic_load_n(&g_sync_dr
 static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                            JSStackFrame *sf, JSValue *sp, void *tf_top, JSAsyncFunctionState *gen_state) {
     /* The clone re-dispatches the opcode at `if_pc` and asks the branch hook again. */
-    int harm = (g_flow_control.branch && JS_VALUE_GET_TAG(op1) == JS_TAG_OBJECT) ? g_flow_control.branch(ctx, op1) : -1;
+    int harm = (g_flow_control.branch && js_tag_is_object_cell(JS_VALUE_GET_TAG(op1))) ? g_flow_control.branch(ctx, op1) : -1;
 
     if (harm >= 0 && (harm & 0x100)) {
         harm &= 0xff;
@@ -28451,7 +28475,7 @@ static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueCon
     int ret;
 
     /* A Proxy's write reached its `set` trap and a typed array's its buffer: neither left a slot. */
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_PROXY ||
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) || JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_PROXY ||
         is_typed_array(JS_VALUE_GET_OBJ(obj)->class_id))
         return 0;
     owner = g_concolic.key_owner(ctx, key);
@@ -28464,7 +28488,7 @@ static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueCon
     p = JS_VALUE_GET_OBJ(obj);
     prs = find_own_property(&pr, p, JS_ATOM_Private_unknown_key_slots);
     if (prs) {
-        DCHECK(!(prs->flags & JS_PROP_TMASK) && JS_VALUE_GET_TAG(pr->u.value) == JS_TAG_OBJECT,
+        DCHECK(!(prs->flags & JS_PROP_TMASK) && js_tag_is_object_cell(JS_VALUE_GET_TAG(pr->u.value)),
                "an object's unknown-key slot record is not the data slot holding the object this file hung there");
         rec = pr->u.value;
     } else {
@@ -28496,11 +28520,11 @@ static JSObject *js_unknown_key_slot_entry(JSContext *ctx, JSValueConst obj, JSA
     obj = js_unknown_key_slot_holder(ctx, obj, name);
     rprs = find_own_property(&rpr, JS_VALUE_GET_OBJ(obj), JS_ATOM_Private_unknown_key_slots);
     if (!rprs) return NULL;
-    DCHECK(!(rprs->flags & JS_PROP_TMASK) && JS_VALUE_GET_TAG(rpr->u.value) == JS_TAG_OBJECT,
+    DCHECK(!(rprs->flags & JS_PROP_TMASK) && js_tag_is_object_cell(JS_VALUE_GET_TAG(rpr->u.value)),
            "an object's unknown-key slot record is not the data slot holding the object this file hung there");
     eprs = find_own_property(&epr, JS_VALUE_GET_OBJ(rpr->u.value), name);
     if (!eprs) return NULL;
-    DCHECK(!(eprs->flags & JS_PROP_TMASK) && JS_VALUE_GET_TAG(epr->u.value) == JS_TAG_OBJECT,
+    DCHECK(!(eprs->flags & JS_PROP_TMASK) && js_tag_is_object_cell(JS_VALUE_GET_TAG(epr->u.value)),
            "an unknown-key slot record's entry is not the triple js_unknown_key_slot_note wrote");
     a = JS_VALUE_GET_OBJ(epr->u.value);
     DCHECK(a->class_id == JS_CLASS_ARRAY && a->fast_array && a->u.array.count == 3 &&
@@ -28528,7 +28552,7 @@ static JSValue js_unknown_key_slot_key(JSContext *ctx, JSValueConst obj, JSAtom 
     JSObject *a = NULL;
     int r;
 
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_PROXY)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) || JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_PROXY)
         return JS_UNINITIALIZED;
     r = JS_GetOwnSlotDesc(ctx, &own, obj, name);
     if (r < 0) return JS_EXCEPTION;
@@ -28557,7 +28581,7 @@ static int js_key_partition_keys(JSContext *ctx, JSValueConst base, JSValueConst
     bool domain = g_concolic.key_domain_stated(ctx, key);
     int ret = 1;
 
-    DCHECK(JS_VALUE_GET_TAG(base) == JS_TAG_OBJECT && js_value_is_concolic(key),
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(base)) && js_value_is_concolic(key),
            "the key partition was asked of a key that is not unknown, or over a base that is not an Object");
     for (JSObject *p = JS_VALUE_GET_OBJ(base); p; p = own_only ? NULL : p->shape->proto) {
         JSPropertyEnum *tab;
@@ -29516,7 +29540,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
            "or code generation pass that reached a callable must do its work in the compiler");
     if (js_poll_interrupts(caller_ctx))
         return JS_EXCEPTION;
-    if (unlikely(JS_VALUE_GET_TAG(func_obj) != JS_TAG_OBJECT)) {
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(func_obj)))) {
         if (flags & JS_CALL_FLAG_GENERATOR) {
             JSAsyncFunctionState *s = JS_VALUE_GET_PTR(func_obj);
             gen_state = s;   /* this activation is preemptible: a yield unwinds to this base */
@@ -29728,7 +29752,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        "a parked chain is resuming an async activation that has already been torn down — its "
                        "frame's buffers are freed and every interpreter register below is about to be built "
                        "out of them, so the fault will land in the dispatch with nothing naming this");
-                DCHECK(JS_VALUE_GET_TAG(dsf->cur_func) == JS_TAG_OBJECT,
+                DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(dsf->cur_func)),
                        "a parked chain's frame names no function object to resume into — cur_func is the one "
                        "thing that says WHICH body this frame is an activation of, and a non-object there "
                        "means the frame is not a frame any more");
@@ -30092,7 +30116,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                     JUMP(do_getprop_tramp);
                 }
-                if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
+                if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))) {
                     p = JS_VALUE_GET_OBJ(obj);
                     for(;;) {
                         prs = find_own_property(&pr, p, atom);
@@ -30161,8 +30185,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue val;
                 if (!b->is_strict_mode) {
-                    uint32_t tag = JS_VALUE_GET_TAG(this_obj);
-                    if (likely(tag == JS_TAG_OBJECT))
+                    int tag = JS_VALUE_GET_TAG(this_obj);
+                    if (likely(js_tag_is_object_cell(tag)))
                         JUMP(normal_this);
                     if (tag == JS_TAG_NULL || tag == JS_TAG_UNDEFINED) {
                         val = js_dup(ctx->global_this);   /* §10.2.1.2 step 5.a */
@@ -30493,7 +30517,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        fixed defect sends the next reader to delete the wrong thing. */
                     JSValueConst aa = (ir.call_argc >= 2) ? ir.call_argv[1] : JS_UNDEFINED;
                     int atag = JS_VALUE_GET_TAG(aa);
-                    if (atag == JS_TAG_UNDEFINED || atag == JS_TAG_NULL || atag == JS_TAG_OBJECT) {
+                    if (atag == JS_TAG_UNDEFINED || atag == JS_TAG_NULL || js_tag_is_object_cell(atag)) {
                         /* 20.2.3.1 step 1, BEFORE step 3's CreateListFromArrayLike. The step machine that answers
                            the value spelling already ran it first; this route reached the list build without it,
                            so the same call read `argArray.length` — the page's getter — for a target that was
@@ -30513,7 +30537,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    the target, and the driver re-dispatches that at the one convergence point — where the
                    generator, agen and consumer questions are asked. */
                 if (tramp_is_reflect_apply(ir.call_argv[-1]) && ir.call_argc >= 3
-                    && JS_VALUE_GET_TAG(ir.call_argv[2]) == JS_TAG_OBJECT) {   /* Reflect.apply(target, this, argsList) */
+                    && js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.call_argv[2]))) {   /* Reflect.apply(target, this, argsList) */
                     /* The same call-site resolution as `.apply` above, for the same reason and through the same
                        label — one operand shape apart. It is not the machine's twin: the machine answers the VALUE
                        spelling (a bound Reflect.apply, a callback), this answers the operator, and both read their
@@ -30567,7 +30591,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
                 if (magic == 0) {   /* target kind is NOT a call-site question */   /* f(...arr) / f.apply-spread, f NORMAL -> body on THIS chain */
                     int atag = JS_VALUE_GET_TAG(sp[-1]);   /* the spread array */
-                    if (atag == JS_TAG_UNDEFINED || atag == JS_TAG_NULL || atag == JS_TAG_OBJECT) {
+                    if (atag == JS_TAG_UNDEFINED || atag == JS_TAG_NULL || js_tag_is_object_cell(atag)) {
                         ir.ap_func = sp[-3]; ir.ap_this = sp[-2]; ir.ap_array = sp[-1];
                         ir.ap_cfirst = -2; ir.ap_cargc = 1;   /* caller_sp=sp; do_return frees [func,this,array]=sp[-3..-1], pushes result */
                         ir.tramp_is_tail = 0; JUMP(do_apply_tramp);
@@ -30583,9 +30607,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        [func, new_target, array] triple (cfirst -2, cargc 1) whichever target it turns out to be. */
                     JSValueConst cf = sp[-3], cnt = sp[-2], carr = sp[-1];
                     int atag = JS_VALUE_GET_TAG(carr);
-                    if (atag == JS_TAG_UNDEFINED || atag == JS_TAG_NULL || atag == JS_TAG_OBJECT) {
+                    if (atag == JS_TAG_UNDEFINED || atag == JS_TAG_NULL || js_tag_is_object_cell(atag)) {
                         uint32_t alen7 = 0; JSValue *atab7 = NULL;
-                        if (atag == JS_TAG_OBJECT && !arg_list_is_fast(ctx, carr, &alen7)) {
+                        if (js_tag_is_object_cell(atag) && !arg_list_is_fast(ctx, carr, &alen7)) {
                             /* 19.2.3.1 on an array-like: `length` and every element are the page's code, so the
                                whole construct parks on the sequence and resumes AT the dispatch. */
                             JSArgList *agl = js_mallocz(ctx, sizeof(*agl));
@@ -30605,7 +30629,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             ir.cont_st = agl;
                             JUMP(do_arg_list_step);
                         }
-                        if (atag == JS_TAG_OBJECT) {
+                        if (js_tag_is_object_cell(atag)) {
                             /* a FAST array answers without invoking anything — the same list, no request. */
                             atab7 = arg_list_fast_build(ctx, carr, alen7);
                             if (unlikely(!atab7)) JUMP(exception);
@@ -31117,7 +31141,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSValueConst fn;
                 int nargs;
                 JSPromiseTry *s;
-                if (JS_VALUE_GET_TAG(thisv) != JS_TAG_OBJECT) {
+                if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(thisv))) {
                     JS_ThrowTypeErrorNotAnObject(ctx);
                     JUMP(exception);
                 }
@@ -31295,7 +31319,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    chain in a loop, and carried step 9's must-return-an-object check on its own continuation
                    kind. The machine's forward arm is a CONSTRUCT request the driver re-dispatches, and step 9
                    is its completion stage, so all three of those went with it. */
-                if (JS_VALUE_GET_TAG(ir.con_func) == JS_TAG_OBJECT
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.con_func))
                     && JS_VALUE_GET_OBJ(ir.con_func)->class_id == JS_CLASS_BOUND_FUNCTION) {
                     /* 10.4.1.2: a bound function's [[Construct]] constructs the ULTIMATE target with the
                        flattened bound args, retargeting new_target when it is the bound function itself. Like the
@@ -31769,7 +31793,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     uint32_t fastlen = 0;
                     if (JS_IsUndefined(arrayArg) || JS_IsNull(arrayArg)) {
                         ir.ap_list = NULL; ir.ap_list_n = 0;   /* `f.apply(t)`: no list at all */
-                    } else if (JS_VALUE_GET_TAG(arrayArg) != JS_TAG_OBJECT) {
+                    } else if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(arrayArg))) {
                         JS_ThrowTypeError(ctx, "not a object");   /* 19.2.3.1 step 2 */
                         JUMP(exception);
                     } else if (arg_list_is_fast(ctx, arrayArg, &fastlen)) {
@@ -31966,7 +31990,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                body whose whole remaining job was to throw this. An Object that is not a
                                constructor still routes: do_promise_cap_tramp's Construct is what rejects it,
                                and that is one implementation rather than a second copy of IsConstructor. */
-                            if (JS_VALUE_GET_TAG(ir.crecv) != JS_TAG_OBJECT) {
+                            if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.crecv))) {
                                 JS_ThrowTypeErrorNotAnObject(ctx);
                                 JUMP(exception);
                             }
@@ -31997,12 +32021,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                The recognizer declined them AND declined call_argc != 1 — but arity is not a spec
                                condition at all: `s.union(a, b)` ignores b, and that decline sent an ordinary call
                                to a C body whose loop is a DFAIL, so it ABORTED. */
-                            if (JS_VALUE_GET_TAG(ir.crecv) != JS_TAG_OBJECT ||
+                            if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.crecv)) ||
                                 JS_VALUE_GET_OBJ(ir.crecv)->class_id != JS_CLASS_SET) {
                                 JS_ThrowTypeErrorInvalidClass(ctx, JS_CLASS_SET);
                                 JUMP(exception);
                             }
-                            if (ir.call_argc < 1 || JS_VALUE_GET_TAG(ir.call_argv[0]) != JS_TAG_OBJECT) {
+                            if (ir.call_argc < 1 || !js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.call_argv[0]))) {
                                 JS_ThrowTypeErrorNotAnObject(ctx);
                                 JUMP(exception);
                             }
@@ -32142,8 +32166,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     int gmag2 = tramp_gen_method_magic(ir.call_argv[-1], gthis);
                     if (gmag2 >= 0) { ir.tramp_gen_magic = gmag2; JUMP(do_generator_tramp); }
                 }
-                if (ir.tramp_first == -2 && JS_VALUE_GET_TAG(ir.call_argv[-1]) == JS_TAG_OBJECT
-                    && JS_VALUE_GET_TAG(gthis) == JS_TAG_OBJECT) {
+                if (ir.tramp_first == -2 && js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.call_argv[-1]))
+                    && js_tag_is_object_cell(JS_VALUE_GET_TAG(gthis))) {
                     /* the async-from-sync wrapper's .next(): it drives the WRAPPED iterator's .next() and wraps
                        the {value,done} in a promise, and js_async_from_sync_iterator_next does that drive with
                        JS_IteratorNext2 -> JS_Call from C. The question is about the CALLEE, so it is asked HERE
@@ -32215,7 +32239,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(do_consumer_dispatch);
                     }
                 }
-                if (JS_VALUE_GET_TAG(ir.call_argv[-1]) == JS_TAG_OBJECT
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.call_argv[-1]))
                     && JS_VALUE_GET_OBJ(ir.call_argv[-1])->class_id == JS_CLASS_BOUND_FUNCTION) {
                     /* 10.4.1.1: a bound function's [[Call]] calls its ULTIMATE target with the flattened bound
                        arguments and the bound `this`. Like the trapless proxy above and the construct side's
@@ -32989,7 +33013,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         int own = 0;
 
                         for (i = cfirst; i < cargc; i++)
-                            own |= JS_VALUE_GET_TAG(ops[i]) == JS_TAG_OBJECT &&
+                            own |= js_tag_is_object_cell(JS_VALUE_GET_TAG(ops[i])) &&
                                    JS_VALUE_GET_OBJ(ops[i]) == JS_VALUE_GET_OBJ(r);
                         if (!own) g_concolic.result_types(ctx, r, udef->result_types);
                     }
@@ -33839,7 +33863,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValueConst obj = (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED;
                 JSIterFrom *s;
-                if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT && !JS_IsString(obj)) {
+                if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) && !JS_IsString(obj)) {
                     /* GetIteratorFlattenable step 1: a non-Object that is not a String (iterate-string-primitives
                        is the only primitive handling Iterator.from allows). */
                     JS_FreeValue(ctx, ir.tramp_iter_getiter); ir.tramp_iter_getiter = JS_UNDEFINED;
@@ -34058,7 +34082,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         DCHECK(touter_kind == CONT_STEP, "ToPrimitive outer continuation: unknown machine kind");
                         JUMP(do_step_step);
                     }
-                    DCHECK(JS_VALUE_GET_TAG(ret_val) != JS_TAG_OBJECT || (js_value_is_concolic(ret_val)),
+                    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(ret_val)) || (js_value_is_concolic(ret_val)),
                            "7.1.1 ToPrimitive completed with an OBJECT — the walk returned without converting, so "
                            "every resume below is about to run the slow path on the operand it was meant to "
                            "replace. A CONCOLIC is the one object that IS the answer: it stands for external "
@@ -34111,7 +34135,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSObject *fip;
                 JSForInIterator *fit;
                 JSAtom fprop;
-                if (JS_VALUE_GET_TAG(sp[-1]) != JS_TAG_OBJECT
+                if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-1]))
                     || JS_VALUE_GET_OBJ(sp[-1])->class_id != JS_CLASS_FOR_IN_ITERATOR) {
                     /* fail safe: not an iterator, so it is spent */
                     js_for_in_deliver(ctx, sp, JS_UNDEFINED, JS_ATOM_NULL);
@@ -34129,7 +34153,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* a PROXY receiver is not re-checked: its key list came from the `ownKeys` trap and the
                    descriptor the `getOwnPropertyDescriptor` trap returned, and asking `has` on top of that
                    would run a third trap the spec does not call for here. */
-                if (JS_VALUE_GET_TAG(fit->obj) == JS_TAG_OBJECT
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(fit->obj))
                     && JS_VALUE_GET_OBJ(fit->obj)->class_id == JS_CLASS_PROXY) {
                     js_for_in_deliver(ctx, sp, fit->obj, fprop);
                     sp += 2;
@@ -34497,7 +34521,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            test below passed and the proxy reported two own properties the spec says it cannot
                            have. Every other CreateListFromArrayLike in this engine already gates on the tag
                            (19.2.3.1's `.apply`, the construct spread); this one did not. */
-                        if (JS_VALUE_GET_TAG(ok->trap_res) != JS_TAG_OBJECT) {
+                        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(ok->trap_res))) {
                             JS_ThrowTypeError(ctx, "proxy: ownKeys must return an object");
                             JUMP(okc_throw);
                         }
@@ -34526,7 +34550,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             ok->phase = OKC_EXT;
                             continue;
                         }
-                        DCHECK(JS_VALUE_GET_TAG(ok->trap_res) == JS_TAG_OBJECT,
+                        DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(ok->trap_res)),
                                "the ownKeys trap's result is being indexed as an array-like without having "
                                "passed 7.3.19 step 2 — a primitive walked here yields keys the spec forbids");
                         ok->phase = OKC_ELEM_GOT;
@@ -34811,7 +34835,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         al->fork_phase = ARGL_FORK_ASK;
                         JUMP(do_arg_list_unknown);
                     }
-                    if (JS_VALUE_GET_TAG(ret_val) == JS_TAG_OBJECT) {
+                    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ret_val))) {
                         DCHECK(JS_IsUndefined(al->coerce),
                                "7.3.19's `length` reached its coercion twice. ToPrimitive answers this phase "
                                "with a primitive or with the unknown-input value the arm above has already "
@@ -35166,7 +35190,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        enclosing opcode and becomes the carrier's own field, after which no arm can read one it
                        did not write. */
 
-                    DCHECK(JS_VALUE_GET_TAG(al->obj) == JS_TAG_OBJECT && is_typed_array(tap->class_id),
+                    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(al->obj)) && is_typed_array(tap->class_id),
                            "10.4.5.18 TypedArraySetElement's unknown-input arm was entered with a target that "
                            "is not a TypedArray — AL_TA_PRIM is set only from the site that already resolved "
                            "one, so the phase and the target have parted company");
@@ -35667,7 +35691,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    Proxy has a trap. Asking about the method rather than about `gp_trapst` being set is what
                    keeps the assert exact instead of merely quiet. */
                 DCHECK(!ir.gp_trapst || JS_IsUninitialized(ir.gp_trapst->method)
-                       || (JS_VALUE_GET_TAG(ir.gp_obj) == JS_TAG_OBJECT
+                       || (js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.gp_obj))
                            && JS_VALUE_GET_OBJ(ir.gp_obj)->class_id == JS_CLASS_PROXY),
                        "a trap read was delivered to an operation whose object is not a Proxy");
                 /* a TRAPLESS proxy forwards to its target, and this label does that forward ITSELF: re-entering
@@ -35683,7 +35707,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSObject *klink = JS_VALUE_GET_OBJ(ir.gp_obj);
                     int kw;
 
-                    DCHECK(JS_VALUE_GET_TAG(ir.gp_obj) == JS_TAG_OBJECT && js_value_is_concolic(ir.gp_val)
+                    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.gp_obj)) && js_value_is_concolic(ir.gp_val)
                            && ir.gp_atom == JS_ATOM_NULL && ir.gp_outer != NULL,
                            "an unknown key's domain read reached the keyed entry with no Object link, no unknown "
                            "key or no requester");
@@ -35716,7 +35740,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         ir.gp_obj = ktg->obj; ir.gp_val = ktg->val; gp_recv_r = ktg->recv;
                         step_gop = true;
                     }
-                } else if (JS_VALUE_GET_TAG(ir.gp_obj) == JS_TAG_OBJECT) {
+                } else if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.gp_obj))) {
                     JSObject *po = JS_VALUE_GET_OBJ(ir.gp_obj);
                     if (po->class_id == JS_CLASS_PROXY) {
                         JSProxyData *pd = JS_GetOpaque(ir.gp_obj, JS_CLASS_PROXY);
@@ -35785,7 +35809,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         method = CONT_OWN_TAKE(&ir.gp_trapst->method);
                         if (JS_IsNull(method)) { JS_FreeValue(ctx, method); method = JS_UNDEFINED; }
                         if (JS_IsUndefined(method)
-                            && JS_VALUE_GET_TAG(pd->target) == JS_TAG_OBJECT
+                            && js_tag_is_object_cell(JS_VALUE_GET_TAG(pd->target))
                             && (JS_VALUE_GET_OBJ(pd->target)->class_id == JS_CLASS_PROXY
                                 || ir.gp_op == GP_GET || ir.gp_op == GP_SET || ir.gp_op == GP_HAS
                                 || ir.gp_op == GP_GETOWNPROP)) {
@@ -35877,7 +35901,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        JS_SetPropertyInternal2 and ran the body from C: JSON.stringify's toJSON read off a BigInt
                        is what named it. */
                     JSValueConst pproto = JS_GetPrototypePrimitive(ctx, ir.gp_obj);
-                    if (JS_VALUE_GET_TAG(pproto) == JS_TAG_OBJECT) {
+                    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(pproto))) {
                         /* a Proxy or a step-answering link above the primitive takes the request, the primitive
                            its receiver, exactly as above an object (tramp_walk_base answers its own keys) */
                         ir.tramp_px = ir.gp_op == GP_GET ? tramp_proto_keyed_read(ctx, ir.gp_obj, ir.gp_atom)
@@ -35901,7 +35925,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     method = ir.gp_op == GP_KEYDOMAIN ? sem->key_domain_step(ctx, ir.gp_obj)
                            : ir.gp_op == GP_OWNKEYS  ? sem->get_own_property_names_step(ctx, ir.gp_obj)
                                                   : sem->get_own_property_step(ctx, ir.gp_obj, ir.gp_atom);
-                    DCHECK(JS_VALUE_GET_TAG(method) == JS_TAG_OBJECT,
+                    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(method)),
                            "a step [[GetOwnProperty]] answered a function to the walk and not to the call one ask "
                            "later, with nothing run between");
                     keyval = ir.gp_op == GP_KEYDOMAIN ? js_dup(ir.gp_val)
@@ -37696,7 +37720,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* the other half of the arm's assertion: the receiver check lives THERE, ahead of the probe, so
                    this states what it guarantees rather than re-deciding it. A filter that threw for everything
                    passes a test that only checks the throw. */
-                DCHECK(JS_VALUE_GET_TAG(thisv) == JS_TAG_OBJECT,
+                DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(thisv)),
                        "a promise combinator reached its walk with a primitive receiver — 27.5.4.1 step 2's "
                        "NewPromiseCapability throws before anything is read, in the dispatch arm");
                 DCHECK(ir.pa_keyed ? (ir.pa_magic == PROMISE_MAGIC_all || ir.pa_magic == PROMISE_MAGIC_allSettled)
@@ -38534,7 +38558,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 int ith_off = (ith_mode == ITH_FOROF) ? ir.tramp_cont_forof : 0;
                 /* the receiver is at call_argv[-2] because the ONE question that routes here already required
                    the method shape — a plain `[f, args]` call has no receiver and cannot be a helper .next(). */
-                DCHECK(JS_VALUE_GET_TAG(ir.call_argv[-2]) == JS_TAG_OBJECT
+                DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.call_argv[-2]))
                        && JS_VALUE_GET_OBJ(ir.call_argv[-2])->class_id == JS_CLASS_ITERATOR_HELPER
                        && JS_VALUE_GET_OBJ(ir.call_argv[-2])->u.iterator_helper_data != NULL,
                        "the iterator-helper drive was entered with a receiver that is not a live helper");
@@ -39277,7 +39301,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    generator_data union member unconditionally, so a non-generator yields a garbage pointer and
                    crashes thousands of lines away as a UAF (0xbaadf00d cur_sp) with nothing naming the caller.
                    Assert it at the origin instead: the failing route is then in the message. */
-                DCHECK(JS_VALUE_GET_TAG(gthis) == JS_TAG_OBJECT
+                DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(gthis))
                        && JS_VALUE_GET_OBJ(gthis)->class_id == JS_CLASS_GENERATOR
                        && JS_VALUE_GET_OBJ(gthis)->u.generator_data != NULL,
                        "do_generator_tramp entered with a receiver that is not a live generator — the route that "
@@ -39817,7 +39841,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSValueConst agarg = (ir.call_argc >= 1) ? ir.call_argv[0] : JS_UNDEFINED;
                 int agpop, agfirst;
                 JSValue *agargv;
-                DCHECK(JS_VALUE_GET_TAG(agthis) == JS_TAG_OBJECT
+                DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(agthis))
                        && JS_VALUE_GET_OBJ(agthis)->class_id == JS_CLASS_ASYNC_GENERATOR
                        && JS_VALUE_GET_OBJ(agthis)->u.async_generator_data != NULL,
                        "do_agen_drive_tramp entered with a receiver that is not a live async generator — the route "
@@ -40089,7 +40113,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 ir.agen_caller_sp = stack_buf + ars->caller_depth;
                 after = ars->after_drive;
                 js_free_rt(rt, ars);
-                DCHECK(JS_VALUE_GET_TAG(ir.agen_hold) == JS_TAG_OBJECT
+                DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(ir.agen_hold))
                        && JS_VALUE_GET_OBJ(ir.agen_hold)->class_id == JS_CLASS_ASYNC_GENERATOR,
                        "an async-generator deferral holds something other than its generator object");
                 if (after) {
@@ -40861,7 +40885,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                touched at all. */
                             if (!JS_IsException(ret_val)
                                 && JS_VALUE_GET_TAG(ret_val) != JS_TAG_NULL
-                                && JS_VALUE_GET_TAG(ret_val) != JS_TAG_OBJECT) {
+                                && !js_tag_is_object_cell(JS_VALUE_GET_TAG(ret_val))) {
                                 JS_FreeValue(ctx, ret_val);
                                 JS_ThrowTypeError(ctx, "proxy: inconsistent prototype");
                                 ret_val = JS_EXCEPTION;
@@ -41352,7 +41376,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSValue super_ref = cs->super_ref;
                     void *couter = cs->outer; uint8_t couter_kind = cs->outer_kind;
                     js_free_rt(rt, cs);
-                    if (JS_VALUE_GET_TAG(ret_val) == JS_TAG_OBJECT) {
+                    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ret_val))) {
                         JS_FreeValue(ctx, created);
                     } else {
                         JS_FreeValue(ctx, ret_val);
@@ -41826,7 +41850,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue val;
                 sf->cur_pc = pc;
-                if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2]))) {
                     /* 13.3.10.1 step 6 ToString(specifier) is the page's code AND is performed inside the
                        returned promise, so it must both run on the tramp and REJECT rather than throw. Create the
                        capability first — the intrinsic Promise runs nothing — and hand it to the coercion. */
@@ -42852,7 +42876,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* a GENERATOR iterator's .return() (destructuring early-close, break out of for-of) runs its finally
                    handling on THIS chain (do_generator_tramp close mode) so a finally loop preempts the base flow —
                    never the C-recursion JS_IteratorClose -> JS_Call -> js_generator_next drive-to-completion. */
-                if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT) {
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-1]))) {
                     JSObject *ip = JS_VALUE_GET_OBJ(sp[-1]);
                     if (ip->class_id == JS_CLASS_GENERATOR && ip->u.generator_data) {
                         ir.tramp_gen_magic = GEN_MAGIC_RETURN; ir.tramp_gen_close = 1; JUMP(do_generator_tramp);
@@ -43176,7 +43200,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    (js_async_from_sync_iterator_next -> JS_IteratorNext2 -> js_generator_next). OP_call_method
                    already routed the direct `wrapper.next()` spelling; this is the SAME wrapper reached through
                    the loop opcode, and leaving it out is why the AsyncFromSyncIteratorPrototype tree aborted. */
-                if (JS_VALUE_GET_TAG(sp[-4]) == JS_TAG_OBJECT) {
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-4]))) {
                     JSObject *wp2 = JS_VALUE_GET_OBJ(sp[-4]);
                     /* what the WRAPPER is, is a fact about the callee; what its sync source turns out to be is
                        not, and the ONE .next() drive answers that. The source condition that used to be here sent
@@ -43218,7 +43242,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    flags&2 is the NO-ARGUMENT form, which yield*'s own return() delegation uses — excluding it was
                    why `yield* g()` inside an async generator still aborted after the with-argument form was
                    routed; the two differ only in what reaches syncGen.return/throw. */
-                if (JS_VALUE_GET_TAG(sp[-4]) == JS_TAG_OBJECT) {
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-4]))) {
                     JSObject *wp3 = JS_VALUE_GET_OBJ(sp[-4]);
                     /* what the WRAPPER is, is a fact about the callee; what its sync source turns out to be is
                        not. The source condition that used to be here (a live GENERATOR, and nothing else) sent
@@ -43338,7 +43362,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(do_getprop_tramp);
                     }
                 }
-                if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
+                if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))) {
                     p = JS_VALUE_GET_OBJ(obj);
                     for(;;) {
                         prs = find_own_property(&pr, p, atom);
@@ -43445,7 +43469,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JUMP(do_getprop_tramp);
                     }
                 }
-                if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
+                if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))) {
                     p = JS_VALUE_GET_OBJ(obj);
                     for(;;) {
                         prs = find_own_property(&pr, p, atom);
@@ -43562,7 +43586,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     ir.gp_outer = ok; ir.gp_outer_kind = CONT_OP_KEYED;
                     JUMP(do_getprop_tramp);
                 }
-                if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT)) {
+                if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))) {
                     p = JS_VALUE_GET_OBJ(obj);
                     prs = find_own_property(&pr, p, atom);
                     if (!prs)
@@ -43731,7 +43755,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
 
                 is_computed = (opcode == OP_define_method_computed);
                 if (is_computed) {
-                    if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
+                    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2]))) {
                         sf->cur_pc = pc; ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
                         ir.tp_resume_at = TPR_DEFINE_METHOD; JUMP(key_toprim);
                     }
@@ -43865,7 +43889,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 js_get_value_base(ctx, sp[-2]);
 
                 /* fast path: regular/typed array element by int index */
-                if (likely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT &&
+                if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
                            JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_INT)) {
                     JSObject *p = JS_VALUE_GET_OBJ(sp[-2]);
                     uint32_t idx = JS_VALUE_GET_INT(sp[-1]);
@@ -43887,7 +43911,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 sf->cur_pc = pc;
                 /* 6.2.5.5 GetValue step 3.a ToObject(base) precedes step 3.c ToPropertyKey, so a NULLISH base
                    throws its TypeError before the key is coerced at all. */
-                if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-1]))
                     && !JS_IsUndefined(sp[-2]) && !JS_IsNull(sp[-2])) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
                                                               ir.tp_resume_at = TPR_GET_ARRAY_EL; JUMP(key_toprim); }
         do_get_array_el_after_key:
@@ -43936,7 +43960,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        its internal methods is a trap (§10.5 Proxy Object Internal Methods and Internal Slots), so
                        a write through this source reached its `set` trap and left no slot of the Proxy's own, and
                        the key-domain walk below answers its read. */
-                    if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT &&
+                    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
                         JS_VALUE_GET_OBJ(sp[-2])->class_id != JS_CLASS_PROXY) {
                         JSValue nm = g_concolic.key_name(ctx, sp[-1]);
                         if (!JS_IsUninitialized(nm)) {
@@ -43982,7 +44006,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         }
                     }
                     /* An Object base over an ordinary chain: the read is the fork over the chain's keys. */
-                    if (JS_IsUninitialized(kv) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
+                    if (JS_IsUninitialized(kv) && js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2]))) {
                         int kp = js_key_partition(ctx, sp[-2], &sp[-1], false, sp, pc - 1, sf, tf_top,
                                                   gen_state);
 
@@ -43994,7 +44018,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     /* An Object base and a key stating a String domain: OrdinaryGet over the chain asked of the
                        domain, on the keyed entry, since a link's answer may be a walk that rests. */
-                    if (JS_IsUninitialized(kv) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT
+                    if (JS_IsUninitialized(kv) && js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2]))
                         && g_concolic.key_domain_stated(ctx, sp[-1])) {
                         JSOpKeyed *ok = js_mallocz(ctx, sizeof(*ok));
                         if (unlikely(!ok)) { JS_ThrowOutOfMemory(ctx); JUMP(exception); }
@@ -44061,7 +44085,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 js_get_value_base(ctx, sp[-2]);
 
                 /* fast path: regular/typed array element by int index */
-                if (likely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT &&
+                if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
                            JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_INT)) {
                     JSObject *p = JS_VALUE_GET_OBJ(sp[-2]);
                     uint32_t idx = JS_VALUE_GET_INT(sp[-1]);
@@ -44078,7 +44102,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 sf->cur_pc = pc;
                 /* 6.2.5.5 GetValue step 3.a ToObject(base) precedes step 3.c ToPropertyKey, so a NULLISH base
                    throws its TypeError before the key is coerced at all. */
-                if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-1]))
                     && !JS_IsUndefined(sp[-2]) && !JS_IsNull(sp[-2])) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
                                                               ir.tp_resume_at = TPR_GET_ARRAY_EL2; JUMP(key_toprim); }
         do_get_array_el2_after_key:
@@ -44185,7 +44209,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSValue val;
                 JSAtom atom;
                 sf->cur_pc = pc;
-                if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-1]))) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
                                                                  ir.tp_resume_at = TPR_GET_SUPER; JUMP(key_toprim); }
         do_get_super_after_key:
             /* THE RESUME POINT: the key coercion is this opcode's first act, so everything below it is the
@@ -44196,7 +44220,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* `super[k]` / `super.x`: the home object at sp[-2] is looked up, but the RECEIVER is `this` at
                    sp[-3] — which is why the proxy helper takes the receiver as a parameter instead of assuming the
                    proxy. A bytecode GETTER on the prototype chain is routed here too, with the same receiver. */
-                if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2]))) {
                     if ((ir.tramp_px = tramp_proto_keyed_read(ctx, (sp[-2]), atom)) != NULL) {
                         /* `super[k]`: the home object at sp[-2] is looked up but the RECEIVER is `this` at
                            sp[-3], which is exactly the operand the request already carries. */
@@ -44251,7 +44275,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 val = sp[-1];
                 if (likely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_INT)) {
                     idx = JS_VALUE_GET_INT(sp[-2]);
-                    if (likely(JS_VALUE_GET_TAG(sp[-3]) == JS_TAG_OBJECT)) {
+                    if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-3])))) {
                         p = JS_VALUE_GET_OBJ(sp[-3]);
                         if (likely(p->class_id == JS_CLASS_ARRAY &&
                                    idx < (uint32_t)p->u.array.count)) {
@@ -44299,7 +44323,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    write that probe spelling out here: the step channel judges it through the backticks,
                    so a note demonstrating the gap becomes a finding of its own — measured, once. What
                    named the defect was the two siblings writing this same sentence at 3.a. */
-                if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2]))
                     && !JS_IsUndefined(sp[-3]) && !JS_IsNull(sp[-3])) { ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
                                                             ir.tp_resume_at = TPR_PUT_ARRAY_EL_KEY; JUMP(key_toprim); }
         do_put_array_el_after_key:
@@ -44333,7 +44357,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 /* A write through an environment unknown's key is the fork over the members its base holds: where
                    the key is one, §10.1.9.1 OrdinarySet is that member's; where it is none, the key's own slot. */
-                if (js_value_is_concolic(sp[-2]) && JS_VALUE_GET_TAG(sp[-3]) == JS_TAG_OBJECT &&
+                if (js_value_is_concolic(sp[-2]) && js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-3])) &&
                     g_concolic.key_environment(ctx, sp[-2]) &&
                     js_key_partition(ctx, sp[-3], &sp[-2], false, sp, pc - 1, sf, tf_top, gen_state) < 0)
                     JUMP(exception);
@@ -44460,11 +44484,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 int ret;
                 JSAtom atom;
                 sf->cur_pc = pc;
-                if (JS_VALUE_GET_TAG(sp[-3]) != JS_TAG_OBJECT) {
+                if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-3]))) {
                     JS_ThrowTypeErrorNotAnObject(ctx);
                     JUMP(exception);
                 }
-                if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) { ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2]))) { ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
                                                                  ir.tp_resume_at = TPR_PUT_SUPER; JUMP(key_toprim); }
         do_put_super_after_key:
             /* THE RESUME POINT: the home object's not-an-object TypeError above precedes the key coercion and is
@@ -44497,7 +44521,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                 }
                 if (ir.tramp_px
-                    || (JS_VALUE_GET_TAG(sp[-4]) == JS_TAG_OBJECT
+                    || (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-4]))
                         && JS_VALUE_GET_OBJ(sp[-4])->class_id == JS_CLASS_PROXY)) {
                     /* Either the WALK reaches page code (a Proxy on the home prototype's chain — [[Set]] on it is
                        the `set` trap plus the READ of that trap off the handler), or the RECEIVER does: 10.1.9.2
@@ -44910,7 +44934,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CASE(OP_plus):
             {
                 JSValue op1;
-                uint32_t tag;
+                int tag;
                 op1 = sp[-1];
                 tag = JS_VALUE_GET_TAG(op1);
                 if (tag == JS_TAG_INT || JS_TAG_IS_FLOAT64(tag)) {
@@ -44922,7 +44946,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CASE(OP_neg):
             {
                 JSValue op1;
-                uint32_t tag;
+                int tag;
                 int val;
                 double d;
                 op1 = sp[-1];
@@ -45300,7 +45324,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             /* ToPropertyKey on the LEFT operand is the page's @@toPrimitive/valueOf/toString, and `in` was the one
                keyed operator that never joined key_toprim — both js_operator_in and the old proxy reshape reached
                it through JS_ValueToAtom from C. */
-            if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) { ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
+            if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2]))) { ir.tp_slot = -2; ir.tp_op_byte = pc - 1;
                                                               ir.tp_resume_at = TPR_IN; JUMP(key_toprim); }
         do_in_after_key:
             /* THE RESUME POINT: the key coercion is the first thing this opcode does, so everything from here on
@@ -45311,7 +45335,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                no proxy algorithm of its own. It used to: js_tramp_proxy_has read the trap from C and routed only
                a BYTECODE trap, dropping a C, bound, proxied or step-machine one back to js_proxy_has's JS_Call
                loop — one operator answering differently depending on what the trap happened to be. */
-            if (unlikely(JS_VALUE_GET_TAG(sp[-1]) != JS_TAG_OBJECT)) {
+            if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-1])))) {
                 JS_ThrowTypeError(ctx, "invalid 'in' operand");
                 JUMP(exception);
             }
@@ -45403,7 +45427,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             sf->cur_pc = pc;
             /* ToPropertyKey on the key operand is the page's code; js_operator_delete and the old proxy reshape
                both reached it through JS_ValueToAtom from C. */
-            if (JS_VALUE_GET_TAG(sp[-1]) == JS_TAG_OBJECT) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
+            if (js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-1]))) { ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
                                                               ir.tp_resume_at = TPR_DELETE; JUMP(key_toprim); }
         do_delete_after_key:
             /* the same: the coercion is this opcode's first act, so the resume is simply the rest of it. */
@@ -45413,11 +45437,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                CONT_OP_KEYED. js_tramp_proxy_delete asked whether the trap had a bytecode body and dropped every
                other kind back to js_proxy_delete_property's JS_Call loop. */
             /* §10.1.10.1 OrdinaryDelete through an environment unknown's key: the fork over the base's own keys. */
-            if (js_value_is_concolic(sp[-1]) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT &&
+            if (js_value_is_concolic(sp[-1]) && js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
                 g_concolic.key_environment(ctx, sp[-1]) &&
                 js_key_partition(ctx, sp[-2], &sp[-1], true, sp, pc - 1, sf, tf_top, gen_state) < 0)
                 JUMP(exception);
-            if (unlikely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT
+            if (unlikely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2]))
                          && JS_VALUE_GET_OBJ(sp[-2])->class_id == JS_CLASS_PROXY)) {
                 JSOpKeyed *ok;
                 JSAtom katom = JS_ValueToAtom(ctx, sp[-1]);
@@ -45474,7 +45498,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             BREAK;
 
         CASE(OP_to_object):
-            if (JS_VALUE_GET_TAG(sp[-1]) != JS_TAG_OBJECT) {
+            if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-1]))) {
                 sf->cur_pc = pc;
                 ret_val = JS_ToObject(ctx, sp[-1]);
                 if (JS_IsException(ret_val))
@@ -45495,6 +45519,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             case JS_TAG_STRING:
             case JS_TAG_SYMBOL:
                 break;
+            case JS_TAG_CONCOLIC:
             case JS_TAG_OBJECT:
                 /* An unknown is what §7.1.1 ToPrimitive answers for itself (do_toprim_step), so it is the key
                    already; a tag test alone would coerce it again on every resume and never retire the opcode. */
@@ -45526,6 +45551,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             case JS_TAG_STRING:
             case JS_TAG_SYMBOL:
                 break;
+            case JS_TAG_CONCOLIC:
             case JS_TAG_OBJECT:
                 if (!js_toprim_operand(sp[-1])) break;   /* an unknown is its own key, as above */
                 sf->cur_pc = pc; ir.tp_slot = -1; ir.tp_op_byte = pc - 1;
@@ -46059,7 +46085,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
            through to `goto exception`), so the stack drains itself in 7.4.11's reverse List order with no loop
            here and with each close's own throw discarded by the completion the state restores. */
         JSValue ci = ctx->pending_close_iters[--ctx->pending_close_n];
-        if (JS_VALUE_GET_TAG(ci) == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ci))) {
             JSObject *ip = JS_VALUE_GET_OBJ(ci);
             if (ip->class_id == JS_CLASS_GENERATOR && ip->u.generator_data) {
                 /* the finally runs on the tramp; close_exc saves+restores the in-flight exception across it. An
@@ -48803,7 +48829,7 @@ static int tramp_frame_clone_into(JSContext *ctx, TrampFrame *otf, TrampFrame *c
             DCHECK(!ag_creating || otf->seq_req_kind == CONT_NONE,
                    "clone_deep_flow: an async generator create requested by a machine was forked — the struct copy "
                    "shares that requester between the two creates; give `seq_req` its clone and relink here");
-            DCHECK(ag_creating || (JS_VALUE_GET_TAG(otf->agen_hold) == JS_TAG_OBJECT &&
+            DCHECK(ag_creating || (js_tag_is_object_cell(JS_VALUE_GET_TAG(otf->agen_hold)) &&
                                    JS_VALUE_GET_OBJ(otf->agen_hold)->u.async_generator_data == ad0),
                    "clone_deep_flow: an async generator drive runs a record its held object does not name — the "
                    "sibling's swap would install the clone over another record");
@@ -48925,13 +48951,13 @@ static int tramp_frame_clone_into(JSContext *ctx, TrampFrame *otf, TrampFrame *c
             DCHECK(otf->cont_kind == CONT_NONE || otf->cont_kind == CONT_ITER_CONSUME
                    || otf->cont_kind == CONT_ASYNC_FROM_SYNC || otf->cont_kind == CONT_PROMISE_ALL,
                    "clone_deep_flow: a generator-drive frame carries an unexpected C-continuation kind — the *ct=*otf struct-copy SHARES cont_state, so each consumer kind that can ride a generator .next() drive must clone its state HERE first.");
-            int gen_forof = (JS_VALUE_GET_TAG(otf->async_promise) != JS_TAG_OBJECT);
+            int gen_forof = (!js_tag_is_object_cell(JS_VALUE_GET_TAG(otf->async_promise)));
             JSValueConst genobj = otf->async_promise;
             if (gen_forof) {
                 DCHECK(otf->is_tail, "clone_deep_flow: generator frame with no held ref is not a for-of drive");
                 genobj = otf->caller_sp[otf->forof_off];   /* the for-of iterator (shared generator object) on the caller stack */
             }
-            DCHECK(JS_VALUE_GET_TAG(genobj) == JS_TAG_OBJECT,
+            DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(genobj)),
                    "clone_deep_flow: generator-body fork could not resolve the generator object");
             JSGeneratorData *g0 = otf->gen_data;
             int gen_creating = (otf->gen_magic == 0xFF);
@@ -49163,7 +49189,7 @@ static int tramp_frame_clone_into(JSContext *ctx, TrampFrame *otf, TrampFrame *c
            original (js_dup'd), so its cells are the right ones by construction. */
         {
             JSObject *cfp = JS_VALUE_GET_OBJ(caller_clone->cur_func);
-            int has_bc = JS_VALUE_GET_TAG(caller_clone->cur_func) == JS_TAG_OBJECT
+            int has_bc = js_tag_is_object_cell(JS_VALUE_GET_TAG(caller_clone->cur_func))
                          && js_class_has_bytecode(cfp->class_id);
             DCHECK(has_bc || caller_clone->is_call_root,
                    "a cloned caller with no bytecode and no call-root marker — nothing names its closure cells");
@@ -50112,6 +50138,7 @@ static uint64_t bl_value(JSRuntime *rt, const JSBaseline *b, uint64_t h, JSValue
         return bl_value(rt, b, bl_value(rt, b, h, r->left), r->right);
     }
     case JS_TAG_SYMBOL: return bl_atom(rt, h, js_get_atom_index(rt, JS_VALUE_GET_PTR(v)));
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT: case JS_TAG_FUNCTION_BYTECODE: return bl_ref(b, h, JS_VALUE_GET_PTR(v));
     default: return h;   /* null, undefined, uninitialized: the tag is the value */
     }
@@ -50311,7 +50338,7 @@ static void js_compiled_note(JSContext *ctx, const char *src, size_t len, const 
     uint32_t i, mark;
 
     if (!rt->baseline || !bl_name(rt->baseline, ctx)) return;
-    DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT && js_class_has_bytecode(JS_VALUE_GET_OBJ(fn)->class_id),
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(fn)) && js_class_has_bytecode(JS_VALUE_GET_OBJ(fn)->class_id),
            "a compiled program is not a closure over a body");
     /* What JS_FlowCompileSource compiled under: the flags it keeps and the name it gives a nameless program. */
     flags &= JS_EVAL_FLAG_STRICT | JS_EVAL_FLAG_INLINE_SCRIPT | JS_EVAL_FLAG_FUNCTION_CTOR;
@@ -50375,7 +50402,7 @@ uint32_t JS_BaselineRealmName(JSContext *realm)
 
 uint32_t JS_ProgramScript(JSValueConst program)
 {
-    DCHECK(JS_VALUE_GET_TAG(program) == JS_TAG_OBJECT && js_class_has_bytecode(JS_VALUE_GET_OBJ(program)->class_id),
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(program)) && js_class_has_bytecode(JS_VALUE_GET_OBJ(program)->class_id),
            "a program's compile was asked of a value that is not a closure over a body");
     return JS_VALUE_GET_OBJ(program)->u.func.function_bytecode->compiled;
 }
@@ -50385,7 +50412,7 @@ JSValue JS_ProgramBody(JSContext *ctx, JSValueConst program, uint64_t locator)
     JSBodyAt q = { ctx->rt, locator };
     JSFunctionBytecode *b;
 
-    DCHECK(JS_VALUE_GET_TAG(program) == JS_TAG_OBJECT && js_class_has_bytecode(JS_VALUE_GET_OBJ(program)->class_id),
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(program)) && js_class_has_bytecode(JS_VALUE_GET_OBJ(program)->class_id),
            "a program's body was asked of a value that is not a closure over a body");
     b = js_body_nest_find(JS_VALUE_GET_OBJ(program)->u.func.function_bytecode, js_body_at, &q);
     return b ? js_dup(JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b)) : JS_UNDEFINED;
@@ -50506,7 +50533,7 @@ static void fg_cross_gap(FGWriter *w, FGBuf *out, int pl)
    (JSFlowGraphCross.born_name), 0 for none. */
 static uint32_t fg_born_name(FGWriter *w, JSValueConst v)
 {
-    if (!w->x || JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT) return 0;
+    if (!w->x || !js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) return 0;
     return w->x->born_name(v, w->x->opaque);
 }
 
@@ -50667,6 +50694,7 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
         fg_units(w, out, u, r->len, r->is_wide_char);
         return;
     }
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT: {
         JSObject *p = JS_VALUE_GET_OBJ(v);
         uint32_t i;
@@ -50851,7 +50879,7 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
         }
         if (f->kind == JS_REC_CACHE) { fg_u8(out, ptr ? 'P' : 'N'); continue; }   /* a present one derived again */
         if (f->kind == JS_REC_OWNER) {
-            DCHECKF(w->rec_owner && JS_VALUE_GET_TAG(*(const JSValue *)(b + f->off)) == JS_TAG_OBJECT &&
+            DCHECKF(w->rec_owner && js_tag_is_object_cell(JS_VALUE_GET_TAG(*(const JSValue *)(b + f->off))) &&
                         JS_VALUE_GET_OBJ(*(const JSValue *)(b + f->off)) == w->rec_owner,
                     "flow graph: a record's owner reference at offset %u is not the object that owns the record",
                     (unsigned)f->off);
@@ -51149,7 +51177,7 @@ static bool fg_act_suspended(const JSAsyncFunctionData *as)
 
     return as->is_active && as->func_state.base_kind == FLOW_BASE_ASYNC_CALL && as->func_state.tramp_top == NULL
            && as->func_state.chain_sp == NULL && !as->func_state.park_fn && sf->cur_sp != NULL && !sf->is_call_root && !sf->eval_hold
-           && JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT
+           && js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func))
            && js_class_has_bytecode(JS_VALUE_GET_OBJ(sf->cur_func)->class_id);
 }
 
@@ -51417,7 +51445,7 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
 bool JS_FlowGraphNames(const JSFlowGraph *g, JSValueConst v)
 {
     DCHECK(!g->holding, "flow graph: a write was asked what it names before its settle decided it");
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) return false;
     for (uint32_t i = 0; i < g->n_named; i++)
         if (g->named_list[i] == JS_VALUE_GET_OBJ(v)) return true;
     return false;
@@ -51461,7 +51489,7 @@ JSFlowGraph *JS_FlowGraphCrossSurvey(JSContext *ctx, const JSValueConst *roots, 
 /* What a reader checks a baseline name resolves to: an object's class, a body's code length. */
 static uint32_t fg_cross_shape(JSValueConst a)
 {
-    return JS_VALUE_GET_TAG(a) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(a)->class_id
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(a)) ? JS_VALUE_GET_OBJ(a)->class_id
          : 0x80000000u | (uint32_t)((JSFunctionBytecode *)JS_VALUE_GET_PTR(a))->byte_code_len;
 }
 
@@ -51540,7 +51568,7 @@ uint8_t *JS_FlowGraphCrossWriteCells(JSContext *ctx, const JSValueConst *roots, 
             fg_u32(&o, (uint32_t)loc);
             v = fg_cross_shape(a);
         } else {
-            v = x && JS_VALUE_GET_TAG(a) == JS_TAG_OBJECT ? x->born_name(a, x->opaque) : 0;
+            v = x && js_tag_is_object_cell(JS_VALUE_GET_TAG(a)) ? x->born_name(a, x->opaque) : 0;
             DCHECK(v != 0, "flow graph: a cross-session anchor has neither a baseline nor a born name");
             fg_u8(&o, 'b');
         }
@@ -51714,7 +51742,7 @@ int JS_FlowGraphCrossReadCells(JSContext *ctx, const uint8_t *bytes, size_t len,
         FGX_U32(v);
         if (v == 0 || v == JS_FLOW_GRAPH_HOST_UNNAMED || !x || !x->host_object) goto done;
         a = x->host_object(ctx, cid, v, x->opaque);
-        if (JS_VALUE_GET_TAG(a) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(a)->class_id != cid) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(a)) || JS_VALUE_GET_OBJ(a)->class_id != cid) {
             JS_FreeValue(ctx, a);
             goto done;
         }
@@ -54618,7 +54646,7 @@ static JSValue js_generator_next(JSContext *ctx, JSValueConst this_val,
     /* GeneratorValidate runs FIRST and is not a drive: GeneratorPrototype.next.call(nonGenerator) is a plain spec
        TypeError with no body to run, so the tramp legitimately declines to route it. Only a genuine generator
        reaching here is the off-tramp bypass the DFAIL exists to catch. */
-    if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))
         || JS_VALUE_GET_OBJ(this_val)->class_id != JS_CLASS_GENERATOR
         || !JS_VALUE_GET_OBJ(this_val)->u.generator_data)
         return JS_ThrowTypeError(ctx, "not a generator");
@@ -55698,7 +55726,7 @@ static void js_async_generator_complete_step(JSContext *ctx,
        wrong TYPE at any C boundary, and the promise settles on time — so this assert is the only thing
        between that mistake and a page reading undefined out of a `.return(v)` it will never suspect. */
     DCHECK(is_reject ||
-           (JS_VALUE_GET_TAG(result) == JS_TAG_OBJECT &&
+           (js_tag_is_object_cell(JS_VALUE_GET_TAG(result)) &&
             find_own_property1(JS_VALUE_GET_OBJ(result), JS_ATOM_done) != NULL),
            "§27.9.3.5 AsyncGeneratorCompleteStep step 7.d settles a NORMAL completion with the "
            "CreateIteratorResultObject its step 7.c built, never with the completion's [[Value]] — this "
@@ -57281,6 +57309,7 @@ static const char *js_callee_kind_str(JSContext *ctx, JSValueConst v, char *buf,
     case JS_TAG_BIG_INT:       return "a bigint";
     case JS_TAG_SHORT_BIG_INT: return "a bigint";
     case JS_TAG_UNINITIALIZED: return "uninitialized";
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         {
             char abuf[ATOM_GET_STR_BUF_SIZE];
@@ -57300,7 +57329,7 @@ static const char *js_callee_kind_str(JSContext *ctx, JSValueConst v, char *buf,
 static bool js_callee_has_call(JSRuntime *rt, JSValueConst v)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)))
         return false;
     p = JS_VALUE_GET_OBJ(v);
     if (p->class_id == JS_CLASS_BYTECODE_FUNCTION)
@@ -74098,7 +74127,7 @@ static JSValue JS_EvalFunctionInternal(JSContext *ctx, JSValue fun_obj,
                                        JSVarRef **var_refs, JSStackFrame *sf)
 {
     JSValue ret_val;
-    uint32_t tag;
+    int tag;
 
     tag = JS_VALUE_GET_TAG(fun_obj);
     if (tag == JS_TAG_FUNCTION_BYTECODE) {
@@ -74302,7 +74331,7 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
                "for it. Every direct eval comes from OP_eval or OP_apply_eval, both of which are executing a "
                "bytecode body and hold that frame in a register; a NULL here means a THIRD site now compiles "
                "with JS_EVAL_TYPE_DIRECT and passed nothing");
-        DCHECK(JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT, "JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT");
+        DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func)), "js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func))");
         p = JS_VALUE_GET_OBJ(sf->cur_func);
         DCHECK(js_class_has_bytecode(p->class_id), "js_class_has_bytecode(p->class_id)");
         b = p->u.func.function_bytecode;
@@ -75250,7 +75279,7 @@ static int step_copysub_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj,
         /* re-derived every iteration: the page's code can have grown or shrunk the array, and the fast path is
            only usable while both indices are still inside it. */
         p = NULL;
-        if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
             p = JS_VALUE_GET_OBJ(obj);
             if (p->class_id != JS_CLASS_ARRAY || !p->fast_array)
                 p = NULL;
@@ -75289,7 +75318,7 @@ static int step_copysub_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj,
             r = step_getidx_run(ctx, h, obj, from, in, &el, out_cb, out_argc);
             in = JS_UNDEFINED;
             if (r) return r < 0 ? -1 : r;
-            DCHECK(JS_IsUndefined(h->coerce) || JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+            DCHECK(JS_IsUndefined(h->coerce) || !js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "the element slot is already holding something across this walk");
             h->coerce = el;   /* owned across the write */
             h->cs_phase = CS_WRITE;
@@ -76310,7 +76339,7 @@ static int ta_create_from_ctor_check(JSContext *ctx, JSValueConst ta, int64_t le
    Returns 1 = the Set is in flight, 0 = written, -1 = threw. Consumes v either way. */
 static int ta_elem_set(JSContext *ctx, JSIterConsume *s, JSValue v)
 {
-    if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
         DCHECK(!s->cb_pending && JS_IsUndefined(s->cb_value),
                "a TypedArray element Set was issued with another round-trip still in flight on this state");
         CONT_OWN_MOVE(&s->cb_value, v); s->cb_pending = 14;
@@ -76371,7 +76400,7 @@ static int js_iter_consume_step(JSContext *ctx, JSIterConsume *s, JSValue res)
                         JS_ThrowTypeError(ctx, ".size is undefined");
                         return -1;
                     }
-                    if (JS_VALUE_GET_TAG(res) == JS_TAG_OBJECT) {
+                    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(res))) {
                         /* ToNumber(rawSize) on an object is @@toPrimitive/valueOf — the page's code */
                         DCHECK(JS_IsUndefined(s->cb_value), "the consume machine already holds a value");
                         CONT_OWN_MOVE(&s->cb_value, res);
@@ -76566,7 +76595,7 @@ static int js_iter_consume_step(JSContext *ctx, JSIterConsume *s, JSValue res)
         if (gwhich == 12) {
             gel = CONT_OWN_TAKE(&s->cb_value);
             if (JS_IsException(gkey)) { JS_FreeValue(ctx, gel); s->abrupt = 1; return 2; }
-            if (s->setop == GROUPBY_PROPERTY && JS_VALUE_GET_TAG(gkey) == JS_TAG_OBJECT) {
+            if (s->setop == GROUPBY_PROPERTY && js_tag_is_object_cell(JS_VALUE_GET_TAG(gkey))) {
                 /* ToPropertyKey's user-code half: the key's @@toPrimitive / toString / valueOf. Coercing it ONCE
                    is the point — the C body ran it for the read and again for the write. */
                 CONT_OWN_MOVE(&s->ent_key, gkey); CONT_OWN_MOVE(&s->ent_val, gel);
@@ -76872,7 +76901,7 @@ static int js_iter_consume_step(JSContext *ctx, JSIterConsume *s, JSValue res)
         if (s->sink == ITERCONS_SUMPRECISE) {
             /* Math.sumPrecise: the element MUST already be a Number — the spec does no coercion, and a non-number
                is an IfAbruptCloseIterator TypeError (return 2 so the shared close runs before it propagates). */
-            uint32_t vtag = JS_VALUE_GET_TAG(value);
+            int vtag = JS_VALUE_GET_TAG(value);
             double d;
             if (JS_TAG_IS_FLOAT64(vtag)) {
                 d = JS_VALUE_GET_FLOAT64(value);
@@ -77118,7 +77147,7 @@ static JSIterAtState iter_data_at_iterator(JSContext *ctx, JSValueConst items, J
     JSObject *p;
     JSIterAtState st = ITERAT_ABSENT;   /* a walk that finds nothing on the whole chain HAS its answer */
     *out = JS_UNDEFINED;
-    if (JS_VALUE_GET_TAG(items) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(items))) {
         p = JS_VALUE_GET_OBJ(items);
     } else {
         /* a nullish source is not "absent @@iterator", it is a TypeError from ToObject — never a route */
@@ -77235,7 +77264,7 @@ static bool ta_consume_ready(JSContext *ctx, JSValueConst *call_argv, int call_a
        invokes nothing) and an ArrayBuffer (a view over existing bytes). The BUFFER case is the constructor's other
        routed entry — ta_buffer_ctor_ready below — under the same declaration; declining it here is what picks
        between the two, and it is the spec's own step 6 branch test, not a recognizer. */
-    if (JS_VALUE_GET_TAG(call_argv[0]) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(call_argv[0]))) return false;
     {
         JSObject *sp0 = JS_VALUE_GET_OBJ(call_argv[0]);
         if (is_typed_array(sp0->class_id)) return false;
@@ -77258,7 +77287,7 @@ static bool ta_consume_ready(JSContext *ctx, JSValueConst *call_argv, int call_a
 static bool ta_buffer_ctor_ready(JSContext *ctx, JSValueConst *call_argv, int call_argc)
 {
     JSObject *sp0;
-    if (call_argc < 1 || JS_VALUE_GET_TAG(call_argv[0]) != JS_TAG_OBJECT ||
+    if (call_argc < 1 || !js_tag_is_object_cell(JS_VALUE_GET_TAG(call_argv[0])) ||
         js_ta_first_arg_count_unknown(ctx, call_argv[0]))
         return true;   /* the ELEMENT-COUNT form (and `new Uint8Array()`): the body implements it itself */
     sp0 = JS_VALUE_GET_OBJ(call_argv[0]);
@@ -77715,7 +77744,7 @@ static int js_date_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             JSValueConst arg0 = step_arg(&s->hdr, 0);
             bool from_slot = false;
             /* step 4.b: a Date OBJECT's value comes out of its slot and needs no coercion */
-            if (JS_VALUE_GET_TAG(arg0) == JS_TAG_OBJECT) {
+            if (js_tag_is_object_cell(JS_VALUE_GET_TAG(arg0))) {
                 JSObject *p = JS_VALUE_GET_OBJ(arg0);
                 if (p->class_id == JS_CLASS_DATE && JS_IsNumber(p->u.object_data)) {
                     if (JS_ToFloat64(ctx, &s->val, p->u.object_data)) return -1;   /* step 4.b.i */
@@ -79533,7 +79562,7 @@ static JSValue js_array_concat_fini(JSContext *ctx, void *st, bool take_result)
 static JSObject *get_typed_array(JSContext *ctx, JSValueConst this_val)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val)))
         goto fail;
     p = JS_VALUE_GET_OBJ(this_val);
     if (!is_typed_array(p->class_id)) {
@@ -81096,7 +81125,7 @@ static int js_iter_helper_return_next(JSContext *ctx, JSIterHelperReturn *s)
     JS_FreeValue(ctx, s->target);
     s->target = s->pending;
     s->pending = JS_UNDEFINED;
-    if (JS_VALUE_GET_TAG(s->target) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->target))) {
         s->hdr.stage = IHR_METHOD;
         return 1;
     }
@@ -81139,7 +81168,7 @@ static int js_iter_helper_return_step(JSContext *ctx, void *st, JSValue cb_resul
         s->pending = js_dup(it->obj);
         s->target = it->inner; it->inner = JS_UNDEFINED;
         JS_FreeValue(ctx, it->inner_next); it->inner_next = JS_UNDEFINED;
-        if (JS_VALUE_GET_TAG(s->target) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(s->target))) {
             r = js_iter_helper_return_next(ctx, s);
             if (r <= 0) return r;
         } else {
@@ -84086,7 +84115,7 @@ JSValue JS_NewStepClosure2(JSContext *ctx, int stepid, const char *name, int len
 
 JSValueConst JS_StepClosureData(const JSStepHdr *h, int i)
 {
-    JSObject *fp = JS_VALUE_GET_TAG(h->func_obj) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(h->func_obj) : NULL;
+    JSObject *fp = js_tag_is_object_cell(JS_VALUE_GET_TAG(h->func_obj)) ? JS_VALUE_GET_OBJ(h->func_obj) : NULL;
     JSCFunctionDataRecord *rec = (fp && fp->class_id == JS_CLASS_C_FUNCTION_DATA)
                                ? fp->u.c_function_data_record : NULL;
     DCHECK(rec != NULL, "JS_StepClosureData ran on a machine whose callee is not a closure — the value it wants "
@@ -84102,7 +84131,7 @@ bool JS_IsStepClosureOf(JSContext *ctx, JSValueConst fn, int stepid)
 
     CHECK(stepid >= STEPDEF_COUNT && stepid - STEPDEF_COUNT < rt->host_step_def_count,
           "JS_IsStepClosureOf was given an id JS_RegisterStepDef never handed out");
-    if (JS_VALUE_GET_TAG(fn) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(fn)))
         return false;
     p = JS_VALUE_GET_OBJ(fn);
     return p->class_id == JS_CLASS_C_FUNCTION_DATA &&
@@ -84825,7 +84854,7 @@ static bool js_regexp_protocol_builtin(JSContext *ctx, JSValueConst v)
         if (i < countof(MEMBER)) JS_FreeAtom(ctx, atom);
         if (has <= 0) return false;
         f = kind == 0 ? pd.value : pd.getter;
-        fp = JS_VALUE_GET_TAG(f) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(f) : NULL;
+        fp = js_tag_is_object_cell(JS_VALUE_GET_TAG(f)) ? JS_VALUE_GET_OBJ(f) : NULL;
         ok = ((kind == 0) == !(pd.flags & JS_PROP_GETSET)) && fp != NULL && fp->class_id == JS_CLASS_C_FUNCTION &&
              (kind <= 1 ? fp->u.cfunc.cproto == JS_CFUNC_step && fp->u.cfunc.magic == id
                         : JS_IsCFunction(ctx, f, kind == 2 ? (JSCFunction *)js_regexp_get_flag
@@ -85256,7 +85285,7 @@ static int js_regexp_match_state(JSContext *ctx, JSValueConst r, JSValueConst su
    -1 where it is no RegExp. */
 static int js_concolic_call_match_state(JSContext *ctx, JSConcolicCall *s)
 {
-    JSObject *fp = JS_VALUE_GET_TAG(s->cb[1]) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(s->cb[1]) : NULL;
+    JSObject *fp = js_tag_is_object_cell(JS_VALUE_GET_TAG(s->cb[1])) ? JS_VALUE_GET_OBJ(s->cb[1]) : NULL;
 
     if (!fp || fp->class_id != JS_CLASS_C_FUNCTION || fp->u.cfunc.cproto != JS_CFUNC_step ||
         !tramp_step_def_of(s->cb[1])->match_of_arg0 ||
@@ -85273,7 +85302,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
 
     if (s->hdr.stage == CCALL_ENTRY) {
         JSValue fex = g_concolic.example(ctx, s->hdr.func_obj);
-        bool runs = JS_VALUE_GET_TAG(fex) == JS_TAG_OBJECT
+        bool runs = js_tag_is_object_cell(JS_VALUE_GET_TAG(fex))
                     && JS_VALUE_GET_OBJ(fex)->class_id == JS_CLASS_C_FUNCTION;
 
         JS_FreeValue(ctx, cb_result);
@@ -85428,7 +85457,7 @@ static const JSTrampStepDef js_concolic_call_def = {
 static const JSTrampStepDef *tramp_step_def_of(JSValueConst func)
 {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return NULL;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return NULL;
     fp = JS_VALUE_GET_OBJ(func);
     if (fp->class_id == JS_CLASS_C_FUNCTION_DATA) {
         /* a closure (Promise reaction) that DECLARED itself a step machine — its step_def, or NULL for an ordinary
@@ -85484,7 +85513,7 @@ unsigned JS_FunctionResultTypes(JSValueConst f, int argc, JSValueConst *argv)
     JSObject *fp;
     const JSTrampStepDef *def;
 
-    if (JS_VALUE_GET_TAG(f) != JS_TAG_OBJECT) return 0;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(f))) return 0;
     fp = JS_VALUE_GET_OBJ(f);
     if (fp->class_id != JS_CLASS_C_FUNCTION ||
         (fp->u.cfunc.cproto != JS_CFUNC_step && fp->u.cfunc.cproto != JS_CFUNC_step_ctor))
@@ -85497,7 +85526,7 @@ int JS_FunctionSearchResult(JSValueConst f)
 {
     JSObject *fp;
 
-    if (JS_VALUE_GET_TAG(f) != JS_TAG_OBJECT) return JS_SEARCH_RESULT_NONE;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(f))) return JS_SEARCH_RESULT_NONE;
     fp = JS_VALUE_GET_OBJ(f);
     if (fp->class_id != JS_CLASS_C_FUNCTION ||
         (fp->u.cfunc.cproto != JS_CFUNC_step && fp->u.cfunc.cproto != JS_CFUNC_step_ctor))
@@ -85510,7 +85539,7 @@ static const JSTrampStepDef *step_def_of_builtin(JSValueConst f)
 {
     JSObject *fp;
 
-    if (JS_VALUE_GET_TAG(f) != JS_TAG_OBJECT) return NULL;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(f))) return NULL;
     fp = JS_VALUE_GET_OBJ(f);
     if (fp->class_id != JS_CLASS_C_FUNCTION ||
         (fp->u.cfunc.cproto != JS_CFUNC_step && fp->u.cfunc.cproto != JS_CFUNC_step_ctor))
@@ -85536,7 +85565,7 @@ bool JS_FunctionIsStringSplit(JSValueConst f)
 {
     JSObject *fp;
 
-    if (JS_VALUE_GET_TAG(f) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(f))) return false;
     fp = JS_VALUE_GET_OBJ(f);
     if (fp->class_id != JS_CLASS_C_FUNCTION ||
         (fp->u.cfunc.cproto != JS_CFUNC_step && fp->u.cfunc.cproto != JS_CFUNC_step_ctor))
@@ -85551,7 +85580,7 @@ bool JS_FunctionIsStringSplit(JSValueConst f)
 static const JSTrampStepDef *tramp_step_ctor_def_of(JSValueConst func)
 {
     JSObject *fp;
-    if (JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT) return NULL;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) return NULL;
     fp = JS_VALUE_GET_OBJ(func);
     if (fp->class_id == JS_CLASS_PROXY) {
         /* a Proxy is a CONSTRUCT machine too, for the reason it is a call machine: 10.5.13 step 3 reads the
@@ -85787,7 +85816,7 @@ static int js_array_join_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
             JSArrayJoin *j;
             s->outer_join = js_join_enclosing();
             for (j = s->outer_join; j != NULL; j = j->outer_join) {
-                if (JS_VALUE_GET_TAG(j->obj) == JS_TAG_OBJECT &&
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(j->obj)) &&
                     JS_VALUE_GET_PTR(j->obj) == JS_VALUE_GET_PTR(s->obj)) {
                     s->result = JS_AtomToString(ctx, JS_ATOM_empty_string);
                     return 0;
@@ -86188,7 +86217,7 @@ static int js_array_push_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
         s->obj = JS_UNDEFINED;
         s->len = 0; s->newLen = 0; s->from = 0; s->cs_i = 0; s->i = 0; s->present = 0;
         /* the dense-array append: no accessor, no trap, no prototype lookup is reachable under these guards */
-        if (likely(JS_VALUE_GET_TAG(s->hdr.this_val) == JS_TAG_OBJECT && !unshift)) {
+        if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(s->hdr.this_val)) && !unshift)) {
             JSObject *p = JS_VALUE_GET_OBJ(s->hdr.this_val);
             if (likely(p->class_id == JS_CLASS_ARRAY &&
                        p->fast_array &&
@@ -88370,7 +88399,7 @@ static int js_iterator_ctor_precheck(JSContext *ctx, const JSStepHdr *h)
     JSValueConst new_target = h->this_val;
     JSObject *p;
 
-    if (JS_TAG_OBJECT != JS_VALUE_GET_TAG(new_target)) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(new_target))) {
         JS_ThrowTypeError(ctx, "constructor requires 'new'");
         return -1;
     }
@@ -89185,7 +89214,7 @@ static int js_iter_helper_new_step(JSContext *ctx, void *st, JSValue cb_result, 
         if (has_limit) {
             if (s->argp == 0) {
                 s->argp = 1;
-                if (JS_VALUE_GET_TAG(s->limit) == JS_TAG_OBJECT) {
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->limit))) {
                     s->cb[0] = s->limit;   /* borrowed: the state holds the reference */
                     *out_cb = s->cb; *out_argc = HINT_NUMBER;
                     return 5;              /* the ToNumber is the page's valueOf, and the machine rests HERE */
@@ -89560,7 +89589,7 @@ static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue
    says so rather than letting it read as a TypeError the page asked for. */
 static JSValue js_iter_helper_declined(JSContext *ctx, JSValueConst this_obj)
 {
-    JSObject *hp = JS_VALUE_GET_TAG(this_obj) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(this_obj) : NULL;
+    JSObject *hp = js_tag_is_object_cell(JS_VALUE_GET_TAG(this_obj)) ? JS_VALUE_GET_OBJ(this_obj) : NULL;
     JSIteratorHelperData *hit = (hp && hp->class_id == JS_CLASS_ITERATOR_HELPER)
                                 ? hp->u.iterator_helper_data : NULL;
     DCHECK(hit == NULL || hit->executing,
@@ -89576,7 +89605,7 @@ static bool iter_helper_drive_ready(JSValueConst func, JSValueConst this_val)
     JSObject *tp;
     JSIteratorHelperData *it;
     if (!tramp_is_iter_drive(func)) return false;
-    if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))) return false;
     tp = JS_VALUE_GET_OBJ(this_val);
     if (tp->class_id != JS_CLASS_ITERATOR_HELPER) return false;
     it = tp->u.iterator_helper_data;
@@ -89937,7 +89966,7 @@ static void js_promise_set_handled(JSContext *ctx, JSValueConst promise)
 
 bool JS_IsPromise(JSValueConst val)
 {
-    if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return false;
     return JS_VALUE_GET_OBJ(val)->class_id == JS_CLASS_PROMISE;
 }
@@ -90027,7 +90056,7 @@ void *JS_AsyncStateSave(JSContext *ctx, JSValueConst obj)
 {
     JSObject *p;
     JSAsyncStateBlob *b;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) return NULL;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) return NULL;
     p = JS_VALUE_GET_OBJ(obj);
     if (p->class_id == JS_CLASS_PROMISE) {
         JSPromiseData *s = p->u.promise_data;
@@ -90069,7 +90098,7 @@ void JS_AsyncStateRestore(JSContext *ctx, JSValueConst obj, void *blob)
     JSAsyncStateBlob *b = blob;
     JSObject *p;
     int i;
-    if (!b || JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) return;
+    if (!b || !js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) return;
     p = JS_VALUE_GET_OBJ(obj);
     if (b->kind == JS_ASYNC_BLOB_LATCH) {
         JSPromiseFunctionData *s = p->u.promise_function_data;
@@ -91126,7 +91155,7 @@ static void fg_base_bytecode(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
     uint32_t live;
     bool held;
 
-    DCHECK(!sf->is_call_root && JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT &&
+    DCHECK(!sf->is_call_root && js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func)) &&
                js_class_has_bytecode(JS_VALUE_GET_OBJ(sf->cur_func)->class_id),
            "flow graph: a bytecode base's frame is a call root, or its function holds no bytecode");
     b = JS_VALUE_GET_OBJ(sf->cur_func)->u.func.function_bytecode;
@@ -91330,13 +91359,13 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
                    && t->caller_stack_buf == csf->var_buf + (cb ? cb->var_count : 0) && t->caller_sp == cend,
                "flow graph: a heap frame's caller record is not its caller's own frame and live end, which its "
                "reader derives from the caller");
-        DCHECK(as || (JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT
+        DCHECK(as || (js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func))
                       && JS_VALUE_GET_OBJ(sf->cur_func)->u.func.function_bytecode == b && t->ctx == b->realm
                       && t->local_slots == TRAMP_FRAME_SLOTS(t->arg_allocated, b)
                       && sf->var_buf == t->local_buf + t->arg_allocated && sf->var_ref_count == b->var_ref_count
                       && sf->cur_gc_obj == NULL && !sf->is_call_root && JS_IsUndefined(t->async_promise)),
                "flow graph: a heap frame's buffer, function or owner is not what its push builds");
-        DCHECK(!as || (JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT
+        DCHECK(!as || (js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func))
                        && js_class_has_bytecode(JS_VALUE_GET_OBJ(sf->cur_func)->class_id) && t->ctx == b->realm
                        && t->b == NULL && t->local_buf == NULL && t->local_slots == 0 && !t->owns_func
                        && t->call_first == 0 && t->call_argc == 0
@@ -91812,7 +91841,7 @@ static const JSFunctionBytecode *net_frame_body(const JSStackFrame *sf)
 {
     JSObject *p;
 
-    if (sf->is_call_root || JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
+    if (sf->is_call_root || !js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func)))
         return NULL;
     p = JS_VALUE_GET_OBJ(sf->cur_func);
     return js_class_has_bytecode(p->class_id) ? p->u.func.function_bytecode : NULL;
@@ -92653,7 +92682,7 @@ uint8_t JS_FunctionBodyMark(JSValueConst fn)
 {
     const JSObject *p = JS_VALUE_GET_OBJ(fn);
 
-    DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT && js_class_has_bytecode(p->class_id) &&
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(fn)) && js_class_has_bytecode(p->class_id) &&
                p->u.func.function_bytecode != NULL,
            "a body's entered mark was asked of a value that is not a function object with a bytecode body");
     return p->u.func.function_bytecode->mark.entered;
@@ -92662,7 +92691,7 @@ uint32_t JS_FunctionTimeline(JSValueConst fn)
 {
     JSObject *p;
 
-    DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT && js_class_has_bytecode(JS_VALUE_GET_OBJ(fn)->class_id),
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(fn)) && js_class_has_bytecode(JS_VALUE_GET_OBJ(fn)->class_id),
            "the timeline of a function object was asked of a value with no bytecode body — only a closure "
            "carries one");
     p = JS_VALUE_GET_OBJ(fn);
@@ -92671,7 +92700,7 @@ uint32_t JS_FunctionTimeline(JSValueConst fn)
 
 bool JS_FunctionHasBody(JSValueConst v)
 {
-    return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT && js_class_has_bytecode(JS_VALUE_GET_OBJ(v)->class_id) &&
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(v)) && js_class_has_bytecode(JS_VALUE_GET_OBJ(v)->class_id) &&
            JS_VALUE_GET_OBJ(v)->u.func.function_bytecode != NULL;
 }
 
@@ -92685,7 +92714,7 @@ uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn)
 {
     JSObject *p;
 
-    DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(fn)),
            "the cross-session name of an orphan was asked of something that is not an object — only a function "
            "with a body can be an orphan, and a locator computed from anything else names nothing");
     p = JS_VALUE_GET_OBJ(fn);
@@ -92944,18 +92973,18 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
         if (!name) return -1;
         return snprintf(buf, buf_size, "%%%s%%", name);
     }
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT) return -1;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) return -1;
     p = JS_VALUE_GET_OBJ(v);
     /* THE GLOBAL OBJECT IS AN INTRINSIC WITH NO CLASS SLOT, and it is asked first because it is the one the
        page reaches without naming: every bare identifier a bundle reads that this engine does not define
        arrives as a property of it. */
-    if (JS_VALUE_GET_TAG(ctx->global_obj) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(ctx->global_obj) == p)
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ctx->global_obj)) && JS_VALUE_GET_OBJ(ctx->global_obj) == p)
         return snprintf(buf, buf_size, "%%globalThis%%");
     /* The realm's [[GlobalThisValue]] where the host supplied one apart from the global object (HTML §7.2.3's
        WindowProxy): ECMAScript §19.1.1 globalThis answers it, and so do `window` and `self`, so it is the
        object a page holds where it means the global. One per realm, fixed when the document installs it. Its
        own name, not the global object's, because the two are two objects. */
-    if (JS_VALUE_GET_TAG(ctx->global_this) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(ctx->global_this) == p)
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ctx->global_this)) && JS_VALUE_GET_OBJ(ctx->global_this) == p)
         return snprintf(buf, buf_size, "%%GlobalThisValue%%");
     /* A REALM BUILT WITHOUT INTRINSICS (JS_NewContextRaw) HAS NEITHER ARRAY, and it holds no intrinsic to
        name, so the walk is skipped rather than guarded per element. */
@@ -93043,9 +93072,9 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
        together against one allocator so the choice cannot break the identity either way. */
     for (i = 0; i < rt->class_count; i++) {
         if (rt->class_array[i].is_realm_value_slot) continue;
-        if (JS_VALUE_GET_TAG(ctx->class_proto[i]) == JS_TAG_OBJECT &&
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ctx->class_proto[i])) &&
             JS_VALUE_GET_OBJ(ctx->class_proto[i]) == p) { want_proto = true; break; }
-        if (JS_VALUE_GET_TAG(ctx->class_ctor[i]) == JS_TAG_OBJECT &&
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ctx->class_ctor[i])) &&
             JS_VALUE_GET_OBJ(ctx->class_ctor[i]) == p) { want_proto = false; break; }
     }
     if (i >= rt->class_count) return -1;
@@ -93088,7 +93117,7 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
         /* A LOWER SLOT HOLDING AN OBJECT HAS ALREADY TAKEN THIS NAME — and it necessarily holds a DIFFERENT
            object, because the walk above breaks at the first slot holding this one, so reaching here means
            that slot was passed over. */
-        if (JS_VALUE_GET_TAG(other) == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(other))) {
             DCHECK(JS_VALUE_GET_OBJ(other) != p,
                    "the walk that finds the first slot holding this object passed a lower slot that holds it, "
                    "which means it did not break at the first match and the name it is about to compose is "
@@ -93222,7 +93251,7 @@ int JS_CreationName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
     DCHECK(buf != NULL && buf_size > 0,
            "a creation name was asked for with nowhere to write it — the answer is the NAME and not a "
            "boolean, so a caller with no buffer is asking a question it cannot receive the answer to");
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT) return -1;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) return -1;
     p = JS_VALUE_GET_OBJ(v);
     /* AN ORDINARY OBJECT, WHOSE SITE IS WHERE THE PAGE WAS STANDING — asked FIRST because it is the class a
        real bundle makes most of and because the three class questions are disjoint, so the order decides
@@ -93597,13 +93626,13 @@ static const char *js_reaction_ident(JSContext *ctx, JSValueConst promise, JSAsy
     JSValueConst cf = a->func_state.frame.cur_func;
     list_for_each(el, &ctx->loaded_modules) {
         JSModuleDef *m = list_entry(el, JSModuleDef, link);
-        if (JS_VALUE_GET_TAG(m->promise) == JS_TAG_OBJECT &&
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(m->promise)) &&
             JS_VALUE_GET_OBJ(m->promise) == JS_VALUE_GET_OBJ(promise)) {
             mod = JS_AtomGetStr(ctx, mb, sizeof mb, m->module_name);
             break;
         }
     }
-    if (JS_VALUE_GET_TAG(cf) == JS_TAG_OBJECT && js_class_has_bytecode(JS_VALUE_GET_OBJ(cf)->class_id)) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(cf)) && js_class_has_bytecode(JS_VALUE_GET_OBJ(cf)->class_id)) {
         JSFunctionBytecode *b = JS_VALUE_GET_OBJ(cf)->u.func.function_bytecode;
         fn = JS_AtomGetStr(ctx, fb, sizeof fb, b->func_name);
         file = JS_AtomGetStr(ctx, fl, sizeof fl, b->filename);
@@ -93618,7 +93647,7 @@ static void js_reaction_timeline_check(JSContext *ctx, JSValueConst promise, JSV
     char ib[200];
     JSObject *p;
     JSAsyncFunctionData *a;
-    if (!g_time_travel.timeline || JS_VALUE_GET_TAG(handler) != JS_TAG_OBJECT) return;
+    if (!g_time_travel.timeline || !js_tag_is_object_cell(JS_VALUE_GET_TAG(handler))) return;
     p = JS_VALUE_GET_OBJ(handler);
     if (p->class_id != JS_CLASS_ASYNC_FUNCTION_RESOLVE && p->class_id != JS_CLASS_ASYNC_FUNCTION_REJECT) return;
     if (JS_IsFlowShared(handler)) return;
@@ -93745,7 +93774,7 @@ static int callee_entry_site_hash(JSRuntime *rt, JSValueConst fn, uint64_t *out)
     for (;;) {
         JSObject *p;
 
-        if (JS_VALUE_GET_TAG(fn) != JS_TAG_OBJECT)
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(fn)))
             return 0;
         p = JS_VALUE_GET_OBJ(fn);
         if (js_class_has_bytecode(p->class_id) && p->u.func.function_bytecode &&
@@ -94407,7 +94436,7 @@ static JSValue js_promise_resolve_function_call(JSContext *ctx,
    own DFAIL. Returns what the body returns. */
 static JSValue js_promise_settle_native(JSContext *ctx, JSValueConst fn, JSValueConst *pvalue)
 {
-    DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT &&
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(fn)) &&
            (JS_VALUE_GET_OBJ(fn)->class_id == JS_CLASS_PROMISE_RESOLVE_FUNCTION ||
             JS_VALUE_GET_OBJ(fn)->class_id == JS_CLASS_PROMISE_REJECT_FUNCTION),
            "a capability settled as the engine's own holds a resolving function the engine did not make — a "
@@ -94615,7 +94644,7 @@ bool JS_ResolvingFunctionHasReaction(JSContext *ctx, JSValueConst fn)
     JSPromiseData *s;
 
     (void)ctx;
-    DCHECK(JS_VALUE_GET_TAG(fn) == JS_TAG_OBJECT &&
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(fn)) &&
            (JS_VALUE_GET_OBJ(fn)->class_id == JS_CLASS_PROMISE_RESOLVE_FUNCTION ||
             JS_VALUE_GET_OBJ(fn)->class_id == JS_CLASS_PROMISE_REJECT_FUNCTION),
            "a promise's reactions were asked of something that is not one of its resolving functions");
@@ -96468,7 +96497,7 @@ static int step_wrap_run(JSContext *ctx, JSStepHdr *h, JSWrapSeq *w, JSContext *
     switch (w->phase) {
     case WRAP_PH_START:
         JS_FreeValue(ctx, in);
-        if (JS_VALUE_GET_TAG(value) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(value))) {
             *pout = js_dup(value);         /* step 2: a primitive crosses unchanged */
             return 0;
         }
@@ -96722,7 +96751,7 @@ static const JSTrampStepDef js_shadow_realm_ctor_def =
 static JSShadowRealmData *js_shadow_realm_of(JSContext *ctx, JSValueConst v)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)))
         goto fail;
     p = JS_VALUE_GET_OBJ(v);
     if (p->class_id != JS_CLASS_SHADOW_REALM || !p->u.shadow_realm_data)
@@ -98216,6 +98245,7 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
 static bool is_valid_weakref_target(JSValueConst val)
 {
     switch (JS_VALUE_GET_TAG(val)) {
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         break;
     case JS_TAG_SYMBOL: {
@@ -98285,7 +98315,7 @@ static JSValue js_frame_this_binding(JSContext *ctx, JSStackFrame *sf)
     JSFunctionBytecode *b;
     int i;
 
-    if (sf->is_strict_mode || JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
+    if (sf->is_strict_mode || !js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func)))
         return js_dup(sf->this_val);
     p = JS_VALUE_GET_OBJ(sf->cur_func);
     if (!js_class_has_bytecode(p->class_id))
@@ -98440,7 +98470,7 @@ static JSValue js_callsite_getthis(JSContext *ctx, JSValueConst this_val, int ar
     /* 10.2.1.2 step 5's ToObject, deferred from the capture to here — see js_frame_this_binding. A sloppy
        function observes the WRAPPER, so that is what getThis reports; the difference is only that the wrapper
        is built where a throw has somewhere to go. */
-    if (JS_VALUE_GET_TAG(csd->this_val) != JS_TAG_OBJECT &&
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(csd->this_val)) &&
         !JS_IsUndefined(csd->this_val) && !JS_IsNull(csd->this_val))
         return JS_ToObject(ctx, csd->this_val);
     return js_dup(csd->this_val);

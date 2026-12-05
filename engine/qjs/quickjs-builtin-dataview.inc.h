@@ -144,7 +144,7 @@ static bool dataview_is_oob(JSObject *p)
 static JSObject *get_dataview(JSContext *ctx, JSValueConst this_val)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val)))
         goto fail;
     p = JS_VALUE_GET_OBJ(this_val);
     if (p->class_id != JS_CLASS_DATAVIEW) {

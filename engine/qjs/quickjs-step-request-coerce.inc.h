@@ -9,7 +9,7 @@ int step_tobool_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, const char *op
            an Object and nothing else can be. A value that is not one is answered by §7.1.2 itself with no
            request, no round trip through the driver and no fork — which is what makes this a coercion with one
            path rather than a choice between two. */
-        if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT || !js_value_is_concolic(v)) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)) || !js_value_is_concolic(v)) {
             *pres = JS_ToBool(ctx, v);
             DCHECK(*pres == 0 || *pres == 1,
                    "§7.1.2 ToBoolean answered neither true nor false for a value that is not unknown input — "
@@ -116,8 +116,8 @@ int step_tostring_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValue in, 
            builtin's ToString goes through rather than at the sixty call sites that reach it. */
         if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_tostring_run, ctx, h, v, JS_UNDEFINED, &h->str_phase, pout, out_cb, out_argc);
-        if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
-            DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "a coercion is already in flight on this machine's header");
             h->coerce = js_dup(v);
             h->cb_coerce[0] = h->coerce;     /* borrowed view */
@@ -175,7 +175,7 @@ static JSValue *js_step_unknown_operands(JSContext *ctx, const JSStepHdr *h, JSV
     if (!JS_IsUndefined(h->this_val) && !JS_IsUninitialized(h->this_val)) ops[n++] = js_dup(h->this_val);
     for (i = 0; i < h->argc; i++) ops[n++] = js_dup(h->argv[i]);
     for (i = 0; i < n; i++)
-        held |= JS_VALUE_GET_TAG(ops[i]) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(ops[i]) == JS_VALUE_GET_OBJ(unk);
+        held |= js_tag_is_object_cell(JS_VALUE_GET_TAG(ops[i])) && JS_VALUE_GET_OBJ(ops[i]) == JS_VALUE_GET_OBJ(unk);
     if (!held) ops[n++] = js_dup(unk);
     *pn = n;
     return ops;
@@ -243,8 +243,8 @@ static int step_topropkey_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSVa
 {
     if (h->str_phase == STR_PH_START) {
         JS_FreeValue(ctx, in);
-        if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
-            DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "a coercion is already in flight on this machine's header");
             h->coerce = js_dup(v);
             h->cb_coerce[0] = h->coerce;
@@ -350,7 +350,7 @@ static int step_program_run(JSContext *ctx, JSStepHdr *h, JSContext *realm, JSVa
             return -1;
         }
         if (!JS_IsUndefined(check)) {
-            DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "a coercion is already in flight on this machine's header");
             h->coerce = check;                 /* owned across the call */
             h->cb_coerce[0] = JS_UNDEFINED;
@@ -414,7 +414,7 @@ static int step_program_run(JSContext *ctx, JSStepHdr *h, JSContext *realm, JSVa
             return -1;
         }
         DCHECK(tramp_body_is_plain(clo), "a program closure is not a trampolinable bytecode function");
-        DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                "a coercion is already in flight on this machine's header");
         h->coerce = clo;                     /* owned across the call */
         /* The receiver is §9.1.1.4.9 GetThisBinding ( ) of the realm's global environment, its
@@ -466,8 +466,8 @@ static int step_toprim_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, int hin
 {
     if (h->num_phase == NUM_PH_START) {
         JS_FreeValue(ctx, in);
-        if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT) { *pout = js_dup(v); return 0; }
-        DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) { *pout = js_dup(v); return 0; }
+        DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                "a coercion is already in flight on this machine's header");
         h->coerce = js_dup(v);
         h->cb_coerce[0] = h->coerce;
@@ -501,8 +501,8 @@ int step_toint64_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValue in, i
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
         if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_toint64_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
-        if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
-            DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "a coercion is already in flight on this machine's header");
             h->coerce = js_dup(v);
             h->cb_coerce[0] = h->coerce;     /* borrowed view */
@@ -534,8 +534,8 @@ int step_todouble_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValue in, 
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
         if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_todouble_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
-        if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
-            DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "a coercion is already in flight on this machine's header");
             h->coerce = js_dup(v);
             h->cb_coerce[0] = h->coerce;     /* borrowed view */
@@ -651,8 +651,8 @@ static int step_tolength_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSVal
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
         if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_tolength_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
-        if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
-            DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "a coercion is already in flight on this machine's header");
             h->coerce = js_dup(v);
             h->cb_coerce[0] = h->coerce;     /* borrowed view */
@@ -682,8 +682,8 @@ static int step_toint32_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSValu
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
         if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_toint32_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
-        if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
-            DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "a coercion is already in flight on this machine's header");
             h->coerce = js_dup(v);
             h->cb_coerce[0] = h->coerce;
@@ -715,8 +715,8 @@ static int step_toint32sat_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSV
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
         if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_toint32sat_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
-        if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
-            DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "a coercion is already in flight on this machine's header");
             h->coerce = js_dup(v);
             h->cb_coerce[0] = h->coerce;
@@ -743,8 +743,8 @@ static int step_tofloat64_run(JSContext *ctx, JSStepHdr *h, JSValueConst v, JSVa
         /* §7.1.4 steps 7-10 over unknown external input — see step_coerce_unknown. */
         if (unlikely(js_value_is_concolic(v)))
             STEP_COERCE_UNKNOWN(step_tofloat64_run, ctx, h, v, JS_UNDEFINED, &h->num_phase, pres, out_cb, out_argc);
-        if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
-            DCHECK(JS_VALUE_GET_TAG(h->coerce) != JS_TAG_OBJECT,
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
+            DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(h->coerce)),
                    "a coercion is already in flight on this machine's header");
             h->coerce = js_dup(v);
             h->cb_coerce[0] = h->coerce;

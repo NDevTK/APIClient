@@ -33,7 +33,7 @@ static int js_num_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         }
         JS_FreeValue(ctx, slot[0]);
     }
-    if (!s->coerced && s->hdr.argc > 0 && JS_VALUE_GET_TAG(arg) == JS_TAG_OBJECT) {
+    if (!s->coerced && s->hdr.argc > 0 && js_tag_is_object_cell(JS_VALUE_GET_TAG(arg))) {
         s->coerced = 1;
         s->cb[0] = (JSValue)arg;   /* borrowed: hdr.argv holds the reference */
         *out_cb = s->cb; *out_argc = HINT_NUMBER;
@@ -171,7 +171,7 @@ static JSValue js_thisNumberValue(JSContext *ctx, JSValueConst this_val)
     if (JS_IsNumber(this_val))
         return js_dup(this_val);
 
-    if (JS_VALUE_GET_TAG(this_val) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))) {
         JSObject *p = JS_VALUE_GET_OBJ(this_val);
         if (p->class_id == JS_CLASS_NUMBER) {
             if (JS_IsNumber(p->u.object_data))

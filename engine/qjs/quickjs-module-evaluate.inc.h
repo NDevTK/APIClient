@@ -275,7 +275,7 @@ static int js_module_fulfilled_step(JSContext *ctx, void *st, JSValue cb_result,
         } else if (js_module_is_async_evaluated(m)) {
             /* step 12.b. Every bytecode body is async-evaluated, top-level await or not, as
                step_module_evaluate_run decides; only a C init_func module takes step 12.c. */
-            DCHECK(JS_VALUE_GET_TAG(m->func_obj) == JS_TAG_OBJECT,
+            DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(m->func_obj)),
                    "an ancestor reached ExecuteAsyncModule with no body object — js_create_module_function "
                    "builds one for every module of the graph before the link");
             s->body = m;
@@ -692,7 +692,7 @@ static int step_module_evaluate_run(JSContext *ctx, JSModuleEvalOp *op, JSModule
         /* ExecuteModule as a CALL of the module's body with `this` undefined, which selects its code over its
            16.2.1.7.3.1 prologue. Its frame lands on this flow's chain, so a park or a fork inside it holds the
            walk too. */
-        DCHECK(JS_VALUE_GET_TAG(f->m->func_obj) == JS_TAG_OBJECT,
+        DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(f->m->func_obj)),
                "a module reached ExecuteModule with no body object — js_create_module_function builds one for "
                "every module of the graph before the link");
         op->body = f->m;

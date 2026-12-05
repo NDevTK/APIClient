@@ -2217,7 +2217,7 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
     bool ok = true;
 
     for (uint32_t i = 0; i < n; i++)
-        if (JS_VALUE_GET_TAG(anchors[i]) == JS_TAG_OBJECT && !JS_BaselineName(JS_GetRuntime(ctx), anchors[i]) &&
+        if (JS_IsObject(anchors[i]) && !JS_BaselineName(JS_GetRuntime(ctx), anchors[i]) &&
             !park_born_name(anchors[i], &g_park_born))
             park_vals_put(&fresh, JS_DupValue(ctx, anchors[i]));
     for (uint32_t i = 0; i < nc; i++)

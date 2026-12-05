@@ -204,7 +204,7 @@ static JSValue js_btoa(JSContext *ctx, JSValueConst this_val,
             return js_concolic_derive(ctx, argv[0], "btoa", real);
         }
     }
-    DCHECK(argc < 1 || JS_VALUE_GET_TAG(argv[0]) != JS_TAG_OBJECT,
+    DCHECK(argc < 1 || !js_tag_is_object_cell(JS_VALUE_GET_TAG(argv[0])),
            "btoa's body was handed an object — its machine coerces `data` to a primitive before the body runs");
     val = JS_ToString(ctx, argv[0]);
     if (unlikely(JS_IsException(val)))
@@ -278,7 +278,7 @@ static JSValue js_atob(JSContext *ctx, JSValueConst this_val,
             return js_concolic_derive(ctx, argv[0], "atob", real);
         }
     }
-    DCHECK(argc < 1 || JS_VALUE_GET_TAG(argv[0]) != JS_TAG_OBJECT,
+    DCHECK(argc < 1 || !js_tag_is_object_cell(JS_VALUE_GET_TAG(argv[0])),
            "atob's body was handed an object — its machine coerces `data` to a primitive before the body runs");
     val = JS_ToString(ctx, argv[0]);
     if (unlikely(JS_IsException(val)))
@@ -591,7 +591,7 @@ static JSObject *check_uint8array(JSContext *ctx, JSValueConst this_val)
 {
     JSObject *p;
 
-    if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val)))
         goto fail;
     p = JS_VALUE_GET_OBJ(this_val);
     if (p->class_id != JS_CLASS_UINT8_ARRAY)

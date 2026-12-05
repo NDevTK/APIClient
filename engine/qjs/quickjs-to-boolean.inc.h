@@ -1,7 +1,7 @@
 void JS_SetIsHTMLDDA(JSContext *ctx, JSValueConst obj)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return;
     p = JS_VALUE_GET_OBJ(obj);
     p->is_HTMLDDA = true;
@@ -10,7 +10,7 @@ void JS_SetIsHTMLDDA(JSContext *ctx, JSValueConst obj)
 static inline bool JS_IsHTMLDDA(JSContext *ctx, JSValueConst obj)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return false;
     p = JS_VALUE_GET_OBJ(obj);
     return p->is_HTMLDDA;
@@ -18,7 +18,7 @@ static inline bool JS_IsHTMLDDA(JSContext *ctx, JSValueConst obj)
 
 static int JS_ToBoolFree(JSContext *ctx, JSValue val)
 {
-    uint32_t tag = JS_VALUE_GET_TAG(val);
+    int tag = JS_VALUE_GET_TAG(val);
     switch(tag) {
     case JS_TAG_INT:
         return JS_VALUE_GET_INT(val) != 0;
@@ -61,6 +61,7 @@ static int JS_ToBoolFree(JSContext *ctx, JSValue val)
             JS_FreeValue(ctx, val);
             return ret;
         }
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         {
             JSObject *p = JS_VALUE_GET_OBJ(val);

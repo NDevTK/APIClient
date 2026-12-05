@@ -91,7 +91,7 @@ static JSValue js_map_ctor_body(JSContext *ctx, JSValueConst obj_, int argc, JSV
 /* XXX: could normalize strings to speed up comparison */
 static JSValue map_normalize_key(JSContext *ctx, JSValue key)
 {
-    uint32_t tag = JS_VALUE_GET_TAG(key);
+    int tag = JS_VALUE_GET_TAG(key);
     // convert -0.0 to +0.0
     // not a leak; |key| and return value are not heap-allocated
     if (JS_TAG_IS_FLOAT64(tag) && JS_VALUE_GET_FLOAT64(key) == 0.0)
@@ -107,7 +107,7 @@ static JSValueConst map_normalize_key_const(JSContext *ctx, JSValueConst key)
 /* XXX: better hash ? */
 static uint32_t map_hash_key(JSContext *ctx, JSValueConst key)
 {
-    uint32_t tag = JS_VALUE_GET_NORM_TAG(key);
+    int tag = JS_VALUE_GET_NORM_TAG(key);
     uint32_t h;
     double d;
     JSFloat64Union u;
@@ -123,6 +123,7 @@ static uint32_t map_hash_key(JSContext *ctx, JSValueConst key)
     case JS_TAG_STRING_ROPE:
         h = hash_string_rope(key, 0);
         break;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
     case JS_TAG_SYMBOL:
         h = (uintptr_t)JS_VALUE_GET_PTR(key) * 3163;
@@ -203,6 +204,7 @@ static void map_hash_resize(JSContext *ctx, JSMapState *s)
 static JSWeakRefRecord **get_first_weak_ref(JSValueConst key)
 {
         switch (JS_VALUE_GET_TAG(key)) {
+        case JS_TAG_CONCOLIC:
         case JS_TAG_OBJECT:
             {
                 JSObject *p = JS_VALUE_GET_OBJ(key);
@@ -417,7 +419,7 @@ static JSMapState *js_map_cow_state(JSValueConst obj)
     JSObject *p;
     JSMapState *s;
 
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)),
            "a COW delta holds a Set/Map record entry whose collection is not an object");
     p = JS_VALUE_GET_OBJ(obj);
     DCHECK(p->class_id == JS_CLASS_MAP || p->class_id == JS_CLASS_SET ||
@@ -555,7 +557,7 @@ int JS_IsWeakCollection(JSValueConst obj)
     JSObject *p;
     JSMapState *s;
 
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return 0;
     p = JS_VALUE_GET_OBJ(obj);
     if (p->class_id != JS_CLASS_MAP && p->class_id != JS_CLASS_SET &&

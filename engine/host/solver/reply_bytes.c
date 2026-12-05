@@ -56,7 +56,7 @@ int reply_bytes_holds(JSValueConst v)
     const uint8_t *p;
     uint64_t fold;
 
-    if (!g_bucket_n || JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT || JS_IsImmutableArrayBuffer(v) != 1) return 0;
+    if (!g_bucket_n || !JS_IsObject(v) || JS_IsImmutableArrayBuffer(v) != 1) return 0;
     p = JS_GetBufferBytes(v, &n);
     fold = reply_bytes_fold(p ? p : (const uint8_t *)"", n);
     for (const ReplyBytesEntry *e = g_buckets[fold & (g_bucket_n - 1)]; e; e = e->next)

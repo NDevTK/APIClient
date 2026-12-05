@@ -106,7 +106,7 @@ static void js_document_container_grant(JSContext *ctx, JSValueConst v)
         return;
     if (!js_running_code_is_inline_script(ctx->rt))
         return;
-    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(v)),
            "the injection channel was offered membership for something that is not an object — a grant names "
            "the CONTAINER whose extent was just written, and a primitive has no extent to have been chosen");
     p = JS_VALUE_GET_OBJ(v);
@@ -189,7 +189,7 @@ static bool js_publish_document_member(JSContext *ctx, JSObject ***work, int *n,
 
     if (!JS_AtomIsPublishedName(ctx->rt, name))
         return true;
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)))
         return true;
     c = JS_VALUE_GET_OBJ(v);
     /* `window.self`, `window.top` and a page's own `window.app=window` all put the global object inside the

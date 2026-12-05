@@ -45,7 +45,7 @@ static void js_record_write_note(JSContext *ctx, JSValueConst obj, JSAtom prop)
     JSAtom key;
     JSValue latch;
 
-    if (likely(g_concolic.unit_seq == NULL) || JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT ||
+    if (likely(g_concolic.unit_seq == NULL) || !js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) ||
         !js_object_is_document_record(JS_VALUE_GET_OBJ(obj)) || !JS_AtomIsPublishedName(ctx->rt, prop))
         return;
     key = js_record_write_key(ctx);
@@ -70,7 +70,7 @@ int JS_RecordMemberWriteSeq(JSContext *ctx, JSValueConst holder, JSAtom prop, ui
     double d = 0;
 
     DCHECK(seq != NULL, "a member's write latch was asked for with nowhere to put it");
-    if (ctx->rt->record_write_key == JS_ATOM_NULL || JS_VALUE_GET_TAG(holder) != JS_TAG_OBJECT)
+    if (ctx->rt->record_write_key == JS_ATOM_NULL || !js_tag_is_object_cell(JS_VALUE_GET_TAG(holder)))
         return 0;
     latch = JS_GetProperty(ctx, holder, ctx->rt->record_write_key);
     if (!JS_IsObject(latch)) {

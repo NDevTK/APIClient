@@ -14,7 +14,7 @@ static JSObject *js_atomics_get_buf(JSContext *ctx,
     uint64_t idx;
     bool err;
 
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         goto fail;
     p = JS_VALUE_GET_OBJ(obj);
     if (is_waitable)
@@ -73,7 +73,7 @@ static JSObject *js_atomics_validate(JSContext *ctx, JSValueConst obj, int is_wa
     JSArrayBuffer *abuf;
     bool err;
 
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         goto fail;
     p = JS_VALUE_GET_OBJ(obj);
     if (is_waitable)
@@ -197,7 +197,7 @@ static int js_atomics_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
     while (s->i < s->nargp) {
         i = s->i++;
         if (i >= 8 || !((mask >> i) & 1)) continue;
-        if (JS_VALUE_GET_TAG(s->argp[i]) == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[i]))) {
             s->cb[0] = s->argp[i];   /* borrowed: the vector holds the reference */
             *out_cb = s->cb; *out_argc = HINT_NUMBER;
             s->hdr.coercing = 1;

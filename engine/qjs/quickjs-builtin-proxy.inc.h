@@ -206,7 +206,7 @@ static int js_proxy_construct_step(JSContext *ctx, void *st, JSValue cb_result, 
             return 3;   /* CALL: trap(target, argArray, newTarget) */
         }
     }
-    if (s->hdr.stage == PXC_ST_TRAP && JS_VALUE_GET_TAG(cb_result) != JS_TAG_OBJECT) {
+    if (s->hdr.stage == PXC_ST_TRAP && !js_tag_is_object_cell(JS_VALUE_GET_TAG(cb_result))) {
         /* step 10. It applies to the TRAP's value only — the forward arm's Construct answers with an object by
            construction, and running the check there would be asserting something the callee already owes. */
         JS_FreeValue(ctx, cb_result);
@@ -320,7 +320,7 @@ static JSValue js_proxy_getproto_invariant(JSContext *ctx, JSValueConst obj, JSV
 
     if (JS_IsException(ret))
         return ret;
-    if (JS_VALUE_GET_TAG(ret) != JS_TAG_NULL && JS_VALUE_GET_TAG(ret) != JS_TAG_OBJECT)
+    if (JS_VALUE_GET_TAG(ret) != JS_TAG_NULL && !js_tag_is_object_cell(JS_VALUE_GET_TAG(ret)))
         goto fail;
     res = JS_IsExtensible(ctx, s->target);
     if (res < 0) { JS_FreeValue(ctx, ret); return JS_EXCEPTION; }
@@ -1011,8 +1011,8 @@ JSValue JS_NewProxy(JSContext *ctx, JSValueConst target, JSValueConst handler)
     JSProxyData *s;
     JSValue obj;
 
-    if (JS_VALUE_GET_TAG(target) != JS_TAG_OBJECT ||
-        JS_VALUE_GET_TAG(handler) != JS_TAG_OBJECT) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(target)) ||
+        !js_tag_is_object_cell(JS_VALUE_GET_TAG(handler))) {
         return JS_ThrowTypeErrorNotAnObject(ctx);
     }
     obj = JS_NewObjectProtoClass(ctx, JS_NULL, JS_CLASS_PROXY);
@@ -1125,7 +1125,7 @@ int JS_AddIntrinsicProxy(JSContext *ctx)
 
 bool JS_IsProxy(JSValueConst val)
 {
-    if (JS_VALUE_GET_TAG(val) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(val))) {
         JSObject *p = JS_VALUE_GET_OBJ(val);
         return p->class_id == JS_CLASS_PROXY;
     }
@@ -1135,7 +1135,7 @@ bool JS_IsProxy(JSValueConst val)
 static JSValue js_get_proxy_field(JSContext *ctx, JSValueConst proxy,
                                   int offset)
 {
-    if (JS_VALUE_GET_TAG(proxy) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(proxy))) {
         JSObject *p = JS_VALUE_GET_OBJ(proxy);
         if (p->class_id == JS_CLASS_PROXY) {
             JSProxyData *s = JS_GetOpaque(proxy, JS_CLASS_PROXY);

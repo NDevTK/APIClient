@@ -18,7 +18,7 @@ static JSValue js_number_to_bigint(JSContext *ctx, double d)
    NumberToBigInt, anything else through §7.1.15 ToBigInt, whose own ToPrimitive is the identity on it. */
 static JSValue js_bigint_of_primitive(JSContext *ctx, JSValue prim)
 {
-    DCHECK(JS_VALUE_GET_TAG(prim) != JS_TAG_OBJECT,
+    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(prim)),
            "BigInt's steps 3-4 were handed an Object — step 2's ToPrimitive answers a primitive or throws");
     switch (JS_VALUE_GET_NORM_TAG(prim)) {
     case JS_TAG_INT:
@@ -68,7 +68,7 @@ static JSValue js_thisBigIntValue(JSContext *ctx, JSValueConst this_val)
     if (JS_IsBigInt(this_val))
         return js_dup(this_val);
 
-    if (JS_VALUE_GET_TAG(this_val) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))) {
         JSObject *p = JS_VALUE_GET_OBJ(this_val);
         if (p->class_id == JS_CLASS_BIG_INT) {
             if (JS_IsBigInt(p->u.object_data))

@@ -266,6 +266,9 @@ enum {
     JS_TAG_SYMBOL      = -8,
     JS_TAG_STRING      = -7,
     JS_TAG_STRING_ROPE = -6,
+    /* An unknown (concolic) value: its pointer is a JSObject of JS_CLASS_CONCOLIC, so the interpreter's tag
+       dispatch reaches the unknown's own arm instead of an ordinary object's. */
+    JS_TAG_CONCOLIC    = -4,
     JS_TAG_MODULE      = -3, /* used internally */
     JS_TAG_FUNCTION_BYTECODE = -2, /* used internally */
     JS_TAG_OBJECT      = -1,
@@ -1546,9 +1549,12 @@ static inline bool JS_IsSymbol(JSValueConst v)
     return JS_VALUE_GET_TAG(v) == JS_TAG_SYMBOL;
 }
 
+/* Whether `v` is held in a JSObject cell: an object, or an unknown (JS_TAG_CONCOLIC), whose cell is one. */
 static inline bool JS_IsObject(JSValueConst v)
 {
-    return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT;
+    int tag = JS_VALUE_GET_TAG(v);
+
+    return tag == JS_TAG_OBJECT || tag == JS_TAG_CONCOLIC;
 }
 
 static inline bool JS_IsModule(JSValueConst v)

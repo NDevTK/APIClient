@@ -157,7 +157,7 @@ static int js_str_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             return 0;
         }
     }
-    if (!s->coerced && JS_VALUE_GET_TAG(arg) == JS_TAG_OBJECT) {
+    if (!s->coerced && js_tag_is_object_cell(JS_VALUE_GET_TAG(arg))) {
         s->coerced = 1;
         s->cb[0] = (JSValue)arg;   /* borrowed: the header holds the reference */
         *out_cb = s->cb; *out_argc = HINT_STRING;
@@ -231,7 +231,7 @@ static JSValue js_thisStringValue(JSContext *ctx, JSValueConst this_val)
     if (tag_is_string(JS_VALUE_GET_TAG(this_val)))
         return js_dup(this_val);
 
-    if (JS_VALUE_GET_TAG(this_val) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))) {
         JSObject *p = JS_VALUE_GET_OBJ(this_val);
         if (p->class_id == JS_CLASS_STRING) {
             if (JS_VALUE_GET_TAG(p->u.object_data) == JS_TAG_STRING)
@@ -1861,7 +1861,7 @@ static int js_str_concat_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
         if (r < 0) return -1;
         if (r > 0) return 0;              /* every operand was already a String: acc IS the answer */
         s->hdr.stage = SCC_THIS;
-        if (JS_VALUE_GET_TAG(s->hdr.this_val) == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->hdr.this_val))) {
             s->cb[0] = s->hdr.this_val;   /* borrowed: the header holds the reference */
             *out_cb = s->cb; *out_argc = HINT_STRING;
             return 5;
@@ -1881,7 +1881,7 @@ static int js_str_concat_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
  args:
     while (s->k < s->hdr.argc) {
         v = s->hdr.argv[s->k];
-        if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
             s->cb[0] = v;                 /* borrowed: the header holds the reference */
             *out_cb = s->cb; *out_argc = HINT_STRING;
             return 5;                     /* the stage is already SCC_ARG */

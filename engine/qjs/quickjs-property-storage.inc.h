@@ -221,7 +221,7 @@ void JS_DeleteOwnSlot(JSContext *ctx, JSValueConst obj, JSAtom prop)
     JSObject *p;
     int res;
 
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)),
            "a COW delta holds a slot on something that is not an object");
     p = JS_VALUE_GET_OBJ(obj);
     DCHECK(p->class_id != JS_CLASS_PROXY,

@@ -7,7 +7,7 @@ static bool js_present_ask(JSContext *ctx, JSObject *holder, JSAtom prop, JSValu
        already asked one level down, and its address is what absent.c's registry is keyed by. Minting a fresh
        unknown per read would answer `gon.user === gon.user` false, hide that registry's key behind a value it
        never filed, and wrap the concolics this engine mints in a second layer of themselves. */
-    if (JS_VALUE_GET_TAG(held) == JS_TAG_OBJECT)
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(held)))
         return false;
     if (!JS_AtomIsPublishedName(ctx->rt, prop))
         return false;
@@ -67,7 +67,7 @@ static JSValue js_absent_ask(JSContext *ctx, JSValueConst obj, JSAtom prop, JSCo
     JSObject *base;
     bool ask;
 
-    if (likely(g_concolic.absent == NULL) || JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (likely(g_concolic.absent == NULL) || !js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return JS_UNINITIALIZED;
     /* THE KEY RULE, ASKED BEFORE THE BASE AND FOR THE SAME REASON THE HIT ARM ASKS IT: a well-known symbol is
        the ENGINE's protocol and not the server's channel, and it is the key that misses on EVERY object, so

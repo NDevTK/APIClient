@@ -34,7 +34,7 @@ static JSValue js_math_min_max(JSContext *ctx, JSValueConst this_val,
     bool is_max = magic;
     double r, a;
     int i;
-    uint32_t tag;
+    int tag;
 
     if (unlikely(argc == 0)) {
         return js_float64(is_max ? -INFINITY : INFINITY);

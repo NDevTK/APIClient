@@ -11,7 +11,7 @@
    `otherRealm.Iterator.prototype.toArray.call(iter)` with this realm's Array. */
 static inline JSContext *js_callee_realm(JSContext *ctx, JSValueConst func)
 {
-    if (JS_VALUE_GET_TAG(func) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(func))) {
         JSObject *p = JS_VALUE_GET_OBJ(func);
         if (p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.realm)
             return p->u.cfunc.realm;
@@ -465,7 +465,7 @@ int step_ownkeys_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, JSValue in,
            instead of dropping its end in silence. What labelling does NOT do is give the tail back. So the
            ordering stays and its reason changes: the operand is the one fact this crash could not otherwise
            state, and it belongs where only a cut that ate the whole reason could reach it. */
-        DCHECKF(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT,
+        DCHECKF(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)),
                 "[[OwnPropertyKeys]] over a NON-OBJECT operand, tag %d (quickjs.h JS_TAG_*: -7 STRING, 0 INT, "
                 "2 NULL, 3 UNDEFINED, 4 UNINITIALIZED). §10.1.11 is an OBJECT internal method and this "
                 "request's delivery reads the operand as one, so either a coercion owed by the asking "

@@ -753,7 +753,7 @@ JSValue absent_present_hook(JSContext *ctx, JSValueConst holder, JSAtom name, JS
     char *shape = NULL, *src = NULL;
     JSValue r = JS_UNINITIALIZED;
 
-    DCHECK(JS_VALUE_GET_TAG(value) != JS_TAG_OBJECT,
+    DCHECK(!JS_IsObject(value),
            "the engine asked about an OBJECT-valued member of a published record. A record hanging off a "
            "published record is published in its OWN right by the same walk, and its address is this file's "
            "registry key — minting a fresh unknown per read would answer `gon.user === gon.user` false and "

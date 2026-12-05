@@ -15,7 +15,7 @@ static void js_write_reached_page_code(JSContext *ctx, const char *what, JSValue
 {
     char pbuf[ATOM_GET_STR_BUF_SIZE], rbuf[ATOM_GET_STR_BUF_SIZE], hbuf[ATOM_GET_STR_BUF_SIZE];
     char rtag[128], htag[128], frames[2048], why[4096];
-    JSObject *robj = JS_VALUE_GET_TAG(this_obj) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(this_obj) : NULL;
+    JSObject *robj = js_tag_is_object_cell(JS_VALUE_GET_TAG(this_obj)) ? JS_VALUE_GET_OBJ(this_obj) : NULL;
     const char *rcls = "a primitive";
     bool routed = strncmp(file, JS_WRITE_SITE_ROUTED_TAG, sizeof(JS_WRITE_SITE_ROUTED_TAG) - 1) == 0;
 
@@ -201,7 +201,7 @@ static int set_array_length(JSContext *ctx, JSObject *p, JSValue val,
        with an object means a write path was not routed — and the DEFINE path's comment used to claim `val is
        guaranted to be a Uint32`, which `Object.defineProperty([1], "length", {value:{valueOf(){for(;;){}}}})`
        disproved. */
-    DCHECK(JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT,
+    DCHECK(!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)),
            "an Array length write reached set_array_length with an OBJECT value — route it through CONT_ARRAY_LEN");
     /* Note: this call can reallocate the properties of 'p' */
     ret = JS_ToArrayLengthFree(ctx, &len, val, false);
@@ -378,7 +378,7 @@ static JSValue js_allocate_fast_array(JSContext *ctx, int64_t len)
 static void arr_dense_put(JSContext *ctx, JSValueConst arr, int64_t i, JSValue v)
 {
     JSObject *p = JS_VALUE_GET_OBJ(arr);
-    DCHECK(JS_VALUE_GET_TAG(arr) == JS_TAG_OBJECT && p->class_id == JS_CLASS_ARRAY && p->fast_array,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(arr)) && p->class_id == JS_CLASS_ARRAY && p->fast_array,
            "the private result of a change-array-by-copy method left its dense shape");
     DCHECK(i >= 0 && i < p->u.array.count,
            "a change-array-by-copy store landed outside the result it allocated");
@@ -437,7 +437,7 @@ static int JS_SetPropertyInternal2(JSContext *ctx, JSValueConst obj, JSAtom prop
            having one of its own. `Reflect.set({}, "x", 0, undefined)` is false, not a throw.
            The TypeError is PutValue's step 5.a ToObject(BASE), a different operation, and it is reached only
            when the base itself is the nullish value. */
-        if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
             p = NULL;
             p1 = JS_VALUE_GET_OBJ(obj);
             goto prototype_lookup;
@@ -449,6 +449,7 @@ static int JS_SetPropertyInternal2(JSContext *ctx, JSValueConst obj, JSAtom prop
         else
             JS_ThrowTypeErrorAtom(ctx, "cannot set property '%s' of undefined", prop);
         goto fail;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         p = JS_VALUE_GET_OBJ(this_obj);
         p1 = JS_VALUE_GET_OBJ(obj);
@@ -456,7 +457,7 @@ static int JS_SetPropertyInternal2(JSContext *ctx, JSValueConst obj, JSAtom prop
             break;
         goto retry2;
     default:
-        if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
             obj = JS_GetPrototypePrimitive(ctx, obj);
         p = NULL;
         p1 = JS_VALUE_GET_OBJ(obj);
@@ -771,7 +772,7 @@ static int JS_SetPropertyValueAt(JSContext *ctx, JSValueConst this_obj,
        solver/concolic.c's concolic_bound_read holds, and the engine reaches the solver only through
        JSConcolicHooks, whose twenty members carry no domain accessor. Whole-buffer is the sound degradation:
        over-general, never a cap, and it narrows the day that hook exists with no other line here changing. */
-    if (unlikely(JS_VALUE_GET_TAG(this_obj) == JS_TAG_OBJECT && js_value_is_concolic(prop)
+    if (unlikely(js_tag_is_object_cell(JS_VALUE_GET_TAG(this_obj)) && js_value_is_concolic(prop)
                  && is_typed_array(JS_VALUE_GET_OBJ(this_obj)->class_id))) {
         JSObject *tap = JS_VALUE_GET_OBJ(this_obj);
 
@@ -787,7 +788,7 @@ static int JS_SetPropertyValueAt(JSContext *ctx, JSValueConst this_obj,
            SUCCEEDS, and here the store did not happen for a reason the spec has no step for. */
         return true;
     }
-    if (likely(JS_VALUE_GET_TAG(this_obj) == JS_TAG_OBJECT &&
+    if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(this_obj)) &&
                JS_VALUE_GET_TAG(prop) == JS_TAG_INT)) {
         JSObject *p;
         uint32_t idx;

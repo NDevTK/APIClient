@@ -21,7 +21,7 @@ JSContext *JS_GetFunctionRealm(JSContext *ctx, JSValueConst func_obj)
 
     for (;;) {
         JSObject *p;
-        if (JS_VALUE_GET_TAG(cur) != JS_TAG_OBJECT)
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(cur)))
             return ctx;
         p = JS_VALUE_GET_OBJ(cur);
         switch(p->class_id) {
@@ -201,7 +201,7 @@ static JSValue JS_CallConstructorInternal(JSContext *ctx,
     if (js_poll_interrupts(ctx))
         return JS_EXCEPTION;
     flags |= JS_CALL_FLAG_CONSTRUCTOR;
-    if (unlikely(JS_VALUE_GET_TAG(func_obj) != JS_TAG_OBJECT))
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(func_obj))))
         goto not_a_function;
     p = JS_VALUE_GET_OBJ(func_obj);
     if (unlikely(!p->is_constructor))

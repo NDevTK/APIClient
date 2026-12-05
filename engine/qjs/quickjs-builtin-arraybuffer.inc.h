@@ -770,7 +770,7 @@ static JSValue js_array_buffer_isView(JSContext *ctx,
 {
     JSObject *p;
 
-    if (JS_VALUE_GET_TAG(argv[0]) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(argv[0]))) {
         p = JS_VALUE_GET_OBJ(argv[0]);
         return js_bool(is_typed_array(p->class_id) ||
                        p->class_id == JS_CLASS_DATAVIEW);
@@ -945,7 +945,7 @@ int JS_SetImmutableArrayBuffer(JSValueConst obj, bool immutable)
 static JSArrayBuffer *js_get_array_buffer(JSContext *ctx, JSValueConst obj)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         goto fail;
     p = JS_VALUE_GET_OBJ(obj);
     if (p->class_id != JS_CLASS_ARRAY_BUFFER &&
@@ -985,7 +985,7 @@ const uint8_t *JS_GetBufferBytes(JSValueConst obj, uint32_t *plen)
     JSArrayBuffer *abuf;
 
     *plen = 0;
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)),
            "a COW delta holds a buffer's bytes on something that is not an object");
     p = JS_VALUE_GET_OBJ(obj);
     DCHECK(p->class_id == JS_CLASS_ARRAY_BUFFER || p->class_id == JS_CLASS_SHARED_ARRAY_BUFFER,
@@ -1101,7 +1101,7 @@ void *JS_BufferStateSave(JSContext *ctx, JSValueConst obj)
     JSTypedArray *ta;
     int n = 0, i = 0;
 
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)),
            "a COW delta is saving the storage state of something that is not an object");
     p = JS_VALUE_GET_OBJ(obj);
     DCHECK(p->class_id == JS_CLASS_ARRAY_BUFFER || p->class_id == JS_CLASS_SHARED_ARRAY_BUFFER,
@@ -1196,7 +1196,7 @@ void JS_BufferStateRestore(JSContext *ctx, JSValueConst obj, void *blob)
 
     DCHECK(st != NULL, "a buffer's storage state was re-applied before any unapply had recorded one — the "
                        "context switch that parked this flow did not run");
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)),
            "a COW delta is putting a buffer's storage state back on something that is not an object");
     p = JS_VALUE_GET_OBJ(obj);
     DCHECK(p->class_id == JS_CLASS_ARRAY_BUFFER || p->class_id == JS_CLASS_SHARED_ARRAY_BUFFER,

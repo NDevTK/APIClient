@@ -217,7 +217,7 @@ fail:
 static JSRegExp *js_get_regexp(JSContext *ctx, JSValueConst obj,
                                bool throw_error)
 {
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         JSObject *p = JS_VALUE_GET_OBJ(obj);
         if (p->class_id == JS_CLASS_REGEXP) {
             /* the half-built state the finalizer tolerates must never ESCAPE its constructor: every consumer
@@ -694,7 +694,7 @@ static JSValue js_regexp_get_source(JSContext *ctx, JSValueConst this_val)
     StringBuffer b_s, *b = &b_s;
     int i, n, c, c2, bra;
 
-    if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val)))
         return JS_ThrowTypeErrorNotAnObject(ctx);
 
     if (js_same_value(ctx, this_val, ctx->class_proto[JS_CLASS_REGEXP]))
@@ -769,7 +769,7 @@ static JSValue js_regexp_get_flag(JSContext *ctx, JSValueConst this_val, int mas
     JSRegExp *re;
     int flags;
 
-    if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val)))
         return JS_ThrowTypeErrorNotAnObject(ctx);
 
     re = js_get_regexp(ctx, this_val, false);

@@ -246,7 +246,7 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
     JSProperty *pr;
     int mask, res;
 
-    if (JS_VALUE_GET_TAG(this_obj) != JS_TAG_OBJECT) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_obj))) {
         JS_ThrowTypeErrorNotAnObject(ctx);
         return -1;
     }
@@ -535,7 +535,7 @@ static int JS_DefineAutoInitProperty(JSContext *ctx, JSValueConst this_obj,
     JSObject *p;
     JSProperty *pr;
 
-    if (JS_VALUE_GET_TAG(this_obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_obj)))
         return false;
 
     p = JS_VALUE_GET_OBJ(this_obj);

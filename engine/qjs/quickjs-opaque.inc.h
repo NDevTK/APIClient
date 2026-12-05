@@ -1,7 +1,7 @@
 int JS_SetOpaque(JSValueConst obj, void *opaque)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         p = JS_VALUE_GET_OBJ(obj);
         // User code can't set the opaque of internal objects.
         if (p->class_id >= JS_CLASS_INIT_COUNT) {
@@ -17,7 +17,7 @@ int JS_SetOpaque(JSValueConst obj, void *opaque)
 static void JS_SetOpaqueInternal(JSValueConst obj, void *opaque)
 {
     JSObject *p;
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT, "JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT");
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)), "js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))");
     p = JS_VALUE_GET_OBJ(obj);
     DCHECK(p->class_id < JS_CLASS_INIT_COUNT, "p->class_id < JS_CLASS_INIT_COUNT");
     p->u.opaque = opaque;
@@ -27,7 +27,7 @@ static void JS_SetOpaqueInternal(JSValueConst obj, void *opaque)
 void *JS_GetOpaque(JSValueConst obj, JSClassID class_id)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return NULL;
     p = JS_VALUE_GET_OBJ(obj);
     if (p->class_id != class_id)
@@ -47,7 +47,7 @@ void *JS_GetOpaque2(JSContext *ctx, JSValueConst obj, JSClassID class_id)
 void *JS_GetAnyOpaque(JSValueConst obj, JSClassID *class_id)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         *class_id = 0;
         return NULL;
     }

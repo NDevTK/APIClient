@@ -117,10 +117,10 @@ static JSValue JS_GetPropertyValue(JSContext *ctx, JSValueConst this_obj,
 {
     JSAtom atom;
     JSValue ret;
-    uint32_t tag;
+    int tag;
 
     tag = JS_VALUE_GET_TAG(this_obj);
-    if (likely(tag == JS_TAG_OBJECT)) {
+    if (likely(js_tag_is_object_cell(tag))) {
         if (JS_VALUE_GET_TAG(prop) == JS_TAG_INT) {
             JSObject *p = JS_VALUE_GET_OBJ(this_obj);
             uint32_t idx = JS_VALUE_GET_INT(prop);
@@ -175,7 +175,7 @@ JSValue JS_GetPropertyInt64At(JSContext *ctx, JSValueConst obj, int64_t idx,
     JSAtom prop;
     JSValue val;
 
-    if (likely(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT &&
+    if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) &&
                (uint64_t)idx <= INT32_MAX)) {
         /* fast path for array and typed array access */
         JSObject *p = JS_VALUE_GET_OBJ(obj);

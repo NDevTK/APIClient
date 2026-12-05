@@ -102,7 +102,7 @@ static int js_error_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
 errc_after_msg:
     if (s->hdr.stage == ERRC_PH_HASCAUSE) {
         /* InstallErrorCause: only when `options` is an Object, and then a HasProperty before the Get. */
-        if (s->hdr.argc > opts && JS_VALUE_GET_TAG(s->hdr.argv[opts]) == JS_TAG_OBJECT) {
+        if (s->hdr.argc > opts && js_tag_is_object_cell(JS_VALUE_GET_TAG(s->hdr.argv[opts]))) {
             r = step_hasprop_run(ctx, &s->hdr, s->hdr.argv[opts], JS_ATOM_cause, cb_result,
                                  &s->present, out_cb, out_argc);
             cb_result = JS_UNDEFINED;
@@ -341,7 +341,7 @@ static JSValue js_error_tostring_fini(JSContext *ctx, void *st, bool take_result
    throw. Formatting it is this machine's only job, and the result is memoized so the hook runs once. */
 static bool js_error_stack_is_pending(JSValueConst v)
 {
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)))
         return false;
     return JS_VALUE_GET_OBJ(v)->class_id == JS_CLASS_ARRAY;
 }
@@ -405,7 +405,7 @@ static int js_error_get_stack_step(JSContext *ctx, void *st, JSValue cb_result,
         s->result = JS_UNDEFINED;
         s->cb[0] = JS_UNDEFINED; s->cb[1] = JS_UNDEFINED;
         s->cb[2] = JS_UNDEFINED; s->cb[3] = JS_UNDEFINED;
-        if (JS_VALUE_GET_TAG(s->hdr.this_val) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(s->hdr.this_val))) {
             JS_ThrowTypeErrorNotAnObject(ctx);
             return -1;
         }
@@ -581,7 +581,7 @@ static int js_error_capture_step(JSContext *ctx, void *st, JSValue cb_result, JS
         JS_FreeValue(ctx, cb_result);
         s->result = JS_UNDEFINED;
         s->cb[0] = JS_UNDEFINED; s->cb[1] = JS_UNDEFINED;
-        if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
             JS_ThrowTypeErrorNotAnObject(ctx);
             return -1;
         }

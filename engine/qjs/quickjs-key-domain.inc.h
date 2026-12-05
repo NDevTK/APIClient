@@ -81,7 +81,7 @@ static int js_key_domain_walk(JSContext *ctx, JSObject **plink, JSValueConst key
         if (!JS_IsUninitialized(stand)) {
             JSObject *sp = JS_VALUE_GET_OBJ(stand);
 
-            DCHECK(JS_VALUE_GET_TAG(stand) == JS_TAG_OBJECT && sp->class_id != JS_CLASS_PROXY,
+            DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(stand)) && sp->class_id != JS_CLASS_PROXY,
                    "a class's domain answer stands for something that is not an object read from storage");
             if (js_storage_key_in_domain(ctx, sp, key, &visited)) { r = JS_CHAIN_KEYS_STOPPED; break; }
         }

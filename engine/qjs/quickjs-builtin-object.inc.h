@@ -10,6 +10,7 @@ JSValue JS_ToObject(JSContext *ctx, JSValueConst val)
     case JS_TAG_NULL:
     case JS_TAG_UNDEFINED:
         return JS_ThrowTypeError(ctx, "Cannot convert undefined or null to object");
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
     case JS_TAG_EXCEPTION:
         return js_dup(val);
@@ -53,7 +54,7 @@ JSValue JS_ToObject(JSContext *ctx, JSValueConst val)
 
 static JSValue JS_ToObjectFree(JSContext *ctx, JSValue val)
 {
-    if (JS_VALUE_GET_TAG(val) == JS_TAG_OBJECT)
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return val;
     JSValue obj = JS_ToObject(ctx, val);
     JS_FreeValue(ctx, val);
@@ -302,7 +303,7 @@ static int js_obj_defprop_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             s->atom = JS_ATOM_NULL;
             s->cb[0] = JS_UNDEFINED; s->cb[1] = JS_UNDEFINED;
             js_desc_cursor_init(&s->cur);
-            if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
+            if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
                 JS_FreeValue(ctx, cb_result);
                 JS_ThrowTypeErrorNotAnObject(ctx);
                 return -1;
@@ -601,15 +602,15 @@ static int js_setproto_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         /* 28.1.13 STEP 1 IS THE TARGET, step 2 the prototype; 20.1.2.23 tests them the other way round because
            its step 1 is RequireObjectCoercible. Naming the stage after the steps is what showed the two were
            being run in one order for both — the same TypeError either way, so nothing could report it. */
-        if (reflect && JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
+        if (reflect && !js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
             JS_ThrowTypeErrorNotAnObject(ctx);
             return -1;
         }
-        if (JS_VALUE_GET_TAG(proto) != JS_TAG_NULL && JS_VALUE_GET_TAG(proto) != JS_TAG_OBJECT) {
+        if (JS_VALUE_GET_TAG(proto) != JS_TAG_NULL && !js_tag_is_object_cell(JS_VALUE_GET_TAG(proto))) {
             JS_ThrowTypeError(ctx, "not an object or null");
             return -1;
         }
-        if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
             /* 20.1.2.23 steps 1 and 3: a nullish O is RequireObjectCoercible's TypeError, any other primitive is
                returned unchanged with no internal method performed at all. */
             if (JS_VALUE_GET_TAG(obj) == JS_TAG_NULL || JS_VALUE_GET_TAG(obj) == JS_TAG_UNDEFINED) {
@@ -689,7 +690,7 @@ static int js_extop_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
         JSValueConst obj = step_arg(&s->hdr, 0);
         JS_FreeValue(ctx, cb_result);
         s->result = JS_UNDEFINED;   /* FIRST, before anything that can throw */
-        if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
             /* the Reflect forms reject a non-object; Object's answer it without any internal method at all —
                nothing is extensible-in-the-[[IsExtensible]]-sense but a primitive is already non-extensible. */
             if (arg & EXTOP_REFLECT) { JS_ThrowTypeErrorNotAnObject(ctx); return -1; }
@@ -753,7 +754,7 @@ static int js_getproto_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         JSValueConst val = step_arg(&s->hdr, 0);
         JS_FreeValue(ctx, cb_result);
         s->result = JS_UNDEFINED;   /* FIRST, before anything that can throw: the teardown frees what it holds */
-        if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val))) {
             /* Object.getPrototypeOf boxes a primitive (the ES6 concession ES5.1 did not have); Reflect's form
                rejects it. Either way a nullish argument is a TypeError. */
             if (s->hdr.def->arg || JS_VALUE_GET_TAG(val) == JS_TAG_NULL
@@ -826,7 +827,7 @@ static int js_gopd_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
         /* FIRST, before anything that can throw: the teardown frees exactly what the state holds. */
         s->obj = JS_UNDEFINED; s->result = JS_UNDEFINED; s->atom = JS_ATOM_NULL;
         if (s->hdr.arg) {
-            if (JS_VALUE_GET_TAG(step_arg(&s->hdr, 0)) != JS_TAG_OBJECT) {
+            if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(step_arg(&s->hdr, 0)))) {
                 JS_ThrowTypeErrorNotAnObject(ctx); return -1;
             }
             s->obj = js_dup(step_arg(&s->hdr, 0));
@@ -1059,7 +1060,7 @@ static int js_prop_walk_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         s->cb[0] = JS_UNDEFINED; s->cb[1] = JS_UNDEFINED;
         js_desc_cursor_init(&s->dcur);
         s->src_i = target_is_arg0 ? 1 : 0;
-        if (mode == PROPWALK_DEFPROPS && JS_VALUE_GET_TAG(step_arg(&s->hdr, 0)) != JS_TAG_OBJECT) {
+        if (mode == PROPWALK_DEFPROPS && !js_tag_is_object_cell(JS_VALUE_GET_TAG(step_arg(&s->hdr, 0)))) {
             /* 20.1.2.3 step 1, before Properties is even coerced. */
             JS_ThrowTypeError(ctx, "Object.defineProperties called on non-object");
             return -1;
@@ -1104,7 +1105,7 @@ static int js_prop_walk_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                says so itself: "The target passed in here is always a newly created object which is not
                directly accessible in case of an error being thrown." It is the assert that makes the source
                range's start impossible to get wrong again, rather than a comment saying it must not be. */
-            DCHECK(mode != PROPWALK_SPREAD || JS_VALUE_GET_TAG(src) != JS_TAG_OBJECT ||
+            DCHECK(mode != PROPWALK_SPREAD || !js_tag_is_object_cell(JS_VALUE_GET_TAG(src)) ||
                    JS_VALUE_GET_PTR(src) != JS_VALUE_GET_PTR(s->result),
                    "a spread opened its own TARGET as a source — ECMAScript §13.2.5.6's CopyDataProperties "
                    "call reads the "
@@ -1167,7 +1168,7 @@ static int js_prop_walk_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                    nothing. ASSERTED rather than claimed: for_in_is_ordinary is exactly the question, and if the
                    exclusion list ever stopped being ordinary this would be the page's code running from C. */
                 JSValueConst excl = step_arg(&s->hdr, 2);
-                if (JS_VALUE_GET_TAG(excl) == JS_TAG_OBJECT) {
+                if (js_tag_is_object_cell(JS_VALUE_GET_TAG(excl))) {
                     DCHECK(for_in_is_ordinary(ctx, JS_VALUE_GET_OBJ(excl)),
                            "the spread's exclusion list must be the compiler-built object, never the page's");
                     res = JS_GetOwnPropertyInternal(ctx, NULL, JS_VALUE_GET_OBJ(excl), s->atoms[s->i].atom);
@@ -1434,7 +1435,7 @@ static int js_ownkeys_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         s->obj = JS_UNDEFINED; s->keys = JS_UNDEFINED;
         if (s->hdr.arg == OWNKEYS_REFLECT) {
             /* 28.1.10 step 1: Reflect.ownKeys takes an Object, it does not coerce one. */
-            if (JS_VALUE_GET_TAG(arg0) != JS_TAG_OBJECT) { JS_ThrowTypeErrorNotAnObject(ctx); return -1; }
+            if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(arg0))) { JS_ThrowTypeErrorNotAnObject(ctx); return -1; }
             s->obj = js_dup(arg0);
         } else {
             s->obj = JS_ToObject(ctx, arg0);   /* a primitive wrapper; runs no user code */
@@ -1902,7 +1903,7 @@ static JSValue JS_DiagGetData(JSContext *ctx, JSValueConst v, const char *prop)
     JSValue out = JS_UNDEFINED;
 
     if (atom == JS_ATOM_NULL) return JS_UNDEFINED;
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT) { JS_FreeAtom(ctx, atom); return JS_UNDEFINED; }
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) { JS_FreeAtom(ctx, atom); return JS_UNDEFINED; }
     for (p = JS_VALUE_GET_OBJ(v); p != NULL; p = p->shape->proto) {
         JSShapeProperty *prs;
         JSProperty *pr;
@@ -2597,7 +2598,7 @@ static int js_proto_chain_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         return JS_IsException(s->result) ? -1 : 0;
     }
     if (JS_IsNull(s->cur)) { s->result = JS_FALSE; return 0; }         /* step 3.b */
-    if (JS_VALUE_GET_TAG(s->cur) == JS_TAG_OBJECT
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->cur))
         && JS_VALUE_GET_OBJ(s->obj) == JS_VALUE_GET_OBJ(s->cur)) {
         s->result = JS_TRUE;                                          /* step 3.c */
         return 0;

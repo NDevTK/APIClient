@@ -64,7 +64,7 @@ static JSValue js_thisBooleanValue(JSContext *ctx, JSValueConst this_val)
     if (JS_VALUE_GET_TAG(this_val) == JS_TAG_BOOL)
         return js_dup(this_val);
 
-    if (JS_VALUE_GET_TAG(this_val) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))) {
         JSObject *p = JS_VALUE_GET_OBJ(this_val);
         if (p->class_id == JS_CLASS_BOOLEAN) {
             if (JS_VALUE_GET_TAG(p->u.object_data) == JS_TAG_BOOL)

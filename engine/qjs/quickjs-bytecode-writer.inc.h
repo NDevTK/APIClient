@@ -774,7 +774,7 @@ static bool bcw_array_has_own_index(JSContext *ctx, JSValueConst arr, uint32_t i
     JSAtom atom;
     int r;
 
-    DCHECK(JS_VALUE_GET_TAG(arr) == JS_TAG_OBJECT && p->class_id == JS_CLASS_ARRAY,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(arr)) && p->class_id == JS_CLASS_ARRAY,
            "the bytecode writer's element gate was handed something that is not an Array — §2.7.4's Array arm "
            "is reached through JS_WriteObjectTag's class dispatch, which sends every other class elsewhere, and "
            "OrdinaryGetOwnProperty is only the right question because the receiver is an Array exotic object");
@@ -1019,7 +1019,7 @@ static int JS_WriteSet(BCWriterState *s, struct JSMapState *map_state);
    what keeps the C stack flat. No stack guard: the depth is the stack's, not the C stack's. */
 static int bcw_step_value(BCWriterState *s, JSValueConst obj)
 {
-    uint32_t tag;
+    int tag;
 
     tag = JS_VALUE_GET_NORM_TAG(obj);
     switch(tag) {
@@ -1074,6 +1074,7 @@ static int bcw_step_value(BCWriterState *s, JSValueConst obj)
         if (JS_WriteModule(s, obj))
             goto fail;
         break;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
         {
             JSObject *p = JS_VALUE_GET_OBJ(obj);

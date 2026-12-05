@@ -52,7 +52,7 @@ static bool js_slot_held_by(JSValueConst x, JSSlotKind k)
     }
     if (prim)
         return true;
-    return JS_VALUE_GET_TAG(x) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(x)->class_id == js_slot_rows[k].class_id &&
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(x)) && JS_VALUE_GET_OBJ(x)->class_id == js_slot_rows[k].class_id &&
            !js_value_is_concolic(JS_VALUE_GET_OBJ(x)->u.object_data);
 }
 

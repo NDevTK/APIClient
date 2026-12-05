@@ -16,7 +16,7 @@ JSAtom JS_GetScriptOrModuleName(JSContext *ctx, int n_stack_levels)
         if (!sf)
             return JS_ATOM_NULL;
     }
-    if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func)))
         return JS_ATOM_NULL;
     p = JS_VALUE_GET_OBJ(sf->cur_func);
     if (!js_class_has_bytecode(p->class_id))
@@ -34,7 +34,7 @@ JSContext *JS_GetActiveScriptRealm(JSContext *ctx)
     for (sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
         JSObject *p;
 
-        if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func)))
             continue;
         p = JS_VALUE_GET_OBJ(sf->cur_func);
         if (js_class_has_bytecode(p->class_id))
@@ -287,7 +287,7 @@ static int step_module_link_run(JSContext *ctx, JSModuleLinkOp *op, JSModuleDef 
         return 0;
     if (r == MODLINK_PROLOGUE) {
         DCHECK(pm != NULL, "the link walk asked for a prologue and named no module to run it for");
-        DCHECK(JS_VALUE_GET_TAG(pm->func_obj) == JS_TAG_OBJECT,
+        DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(pm->func_obj)),
                "16.2.1.7.3.1: a Source Text Module Record reached its declaration instantiation with no body "
                "object — js_create_module_function builds one for every module of the graph before the link");
         /* `this === true` is what selects the prologue: the compiler emits `OP_push_this; OP_if_false <body>`

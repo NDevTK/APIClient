@@ -10,7 +10,7 @@ static JSAtom JS_ValueToAtomInternalAt(JSContext *ctx, JSValueConst val,
                                        int flags, const char *file, int line)
 {
     JSAtom atom;
-    uint32_t tag;
+    int tag;
     tag = JS_VALUE_GET_TAG(val);
     if (tag == JS_TAG_INT &&
         (uint32_t)JS_VALUE_GET_INT(val) <= JS_ATOM_MAX_INT) {
@@ -77,7 +77,7 @@ static JSAtom js_referenced_name_atom(JSContext *ctx, JSValueConst base,
     int btag = JS_VALUE_GET_TAG(base);
 
     if (likely((ntag == JS_TAG_STRING || ntag == JS_TAG_SYMBOL) &&
-               (btag == JS_TAG_OBJECT || btag == JS_TAG_UNDEFINED))) {
+               (js_tag_is_object_cell(btag) || btag == JS_TAG_UNDEFINED))) {
         if (ntag == JS_TAG_STRING)
             return JS_NewAtomStr(ctx, JS_VALUE_GET_STRING(js_dup(name)));
         return JS_DupAtom(ctx, js_get_atom_index(ctx->rt,
@@ -91,14 +91,14 @@ static JSAtom js_referenced_name_atom(JSContext *ctx, JSValueConst base,
         char bbuf[ATOM_GET_STR_BUF_SIZE], nbuf[ATOM_GET_STR_BUF_SIZE];
         const char *cn;
 
-        if (btag == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(btag)) {
             cn = JS_AtomGetStr(ctx, bbuf, sizeof(bbuf),
                                ctx->rt->class_array[JS_VALUE_GET_OBJ(base)->class_id].class_name);
             snprintf(bdesc, sizeof bdesc, "an object of class `%.40s`", cn ? cn : "(unnamed)");
         } else {
             snprintf(bdesc, sizeof bdesc, "a non-object with tag %d", btag);
         }
-        if (ntag == JS_TAG_OBJECT) {
+        if (js_tag_is_object_cell(ntag)) {
             cn = JS_AtomGetStr(ctx, nbuf, sizeof(nbuf),
                                ctx->rt->class_array[JS_VALUE_GET_OBJ(name)->class_id].class_name);
             snprintf(ndesc, sizeof ndesc, "an object of class `%.40s`", cn ? cn : "(unnamed)");

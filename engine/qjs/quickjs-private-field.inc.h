@@ -16,7 +16,7 @@ static int JS_DefinePrivateField(JSContext *ctx, JSValueConst obj,
     JSProperty *pr;
     JSAtom prop;
 
-    if (unlikely(JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)) {
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))) {
         JS_ThrowTypeErrorNotAnObject(ctx);
         goto fail;
     }
@@ -55,7 +55,7 @@ static JSValue JS_GetPrivateField(JSContext *ctx, JSValueConst obj,
     JSProperty *pr;
     JSAtom prop;
 
-    if (unlikely(JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT))
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))))
         return JS_ThrowTypeErrorNotAnObject(ctx);
     /* safety check */
     if (unlikely(JS_VALUE_GET_TAG(name) != JS_TAG_SYMBOL))
@@ -78,7 +78,7 @@ static int JS_SetPrivateField(JSContext *ctx, JSValueConst obj,
     JSProperty *pr;
     JSAtom prop;
 
-    if (unlikely(JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)) {
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))) {
         JS_ThrowTypeErrorNotAnObject(ctx);
         goto fail;
     }
@@ -110,7 +110,7 @@ static int JS_AddBrand(JSContext *ctx, JSValueConst obj, JSValueConst home_obj)
     JSValue brand;
     JSAtom brand_atom;
 
-    if (unlikely(JS_VALUE_GET_TAG(home_obj) != JS_TAG_OBJECT)) {
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(home_obj)))) {
         JS_ThrowTypeErrorNotAnObject(ctx);
         return -1;
     }
@@ -167,7 +167,7 @@ static int JS_CheckBrand(JSContext *ctx, JSValue obj, JSValue func)
     JSValue brand;
 
     /* get the home object of 'func' */
-    if (unlikely(JS_VALUE_GET_TAG(func) != JS_TAG_OBJECT))
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(func))))
         goto not_obj;
     p1 = JS_VALUE_GET_OBJ(func);
     if (!js_class_has_bytecode(p1->class_id))
@@ -186,7 +186,7 @@ static int JS_CheckBrand(JSContext *ctx, JSValue obj, JSValue func)
         goto not_obj;
 
     /* get the brand array of 'obj' */
-    if (unlikely(JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)) {
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))) {
     not_obj:
         JS_ThrowTypeErrorNotAnObject(ctx);
         return -1;

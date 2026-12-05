@@ -154,7 +154,7 @@ static JSArrayBuffer *js_buffer_source_buffer(JSValueConst obj)
 {
     JSObject *p;
 
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         CHECK_FAIL("a buffer-source predicate was given a primitive — Web IDL §3.2.26 Buffer source types "
                    "brand-tests V before it asks either question of the buffer under it");
     p = JS_VALUE_GET_OBJ(obj);
@@ -442,7 +442,7 @@ JSValue JS_GetArrayBufferView(JSContext *ctx, JSValueConst obj, size_t *pbyte_of
     JSObject *p;
     JSTypedArray *ta;
 
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return JS_ThrowTypeError(ctx, "not an ArrayBufferView");
     p = JS_VALUE_GET_OBJ(obj);
     if (!is_typed_array(p->class_id) && p->class_id != JS_CLASS_DATAVIEW)
@@ -520,7 +520,7 @@ static JSValue js_typed_array_get_toStringTag(JSContext *ctx,
                                               JSValueConst this_val)
 {
     JSObject *p;
-    if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val)))
         return JS_UNDEFINED;
     p = JS_VALUE_GET_OBJ(this_val);
     if (!is_typed_array(p->class_id))
@@ -1621,7 +1621,7 @@ static bool js_ta_set_from_ta_unknown_asks(JSContext *ctx, JSTAIdx *s)
 {
     JSObject *p = get_typed_array(ctx, s->hdr.this_val), *sp;
 
-    if (!p || JS_VALUE_GET_TAG(s->src) != JS_TAG_OBJECT || !is_typed_array(JS_VALUE_GET_OBJ(s->src)->class_id))
+    if (!p || !js_tag_is_object_cell(JS_VALUE_GET_TAG(s->src)) || !is_typed_array(JS_VALUE_GET_OBJ(s->src)->class_id))
         return false;
     sp = JS_VALUE_GET_OBJ(s->src);
     return !JS_IsUninitialized(s->offset_v) ||
@@ -2030,7 +2030,7 @@ static int js_ta_idx_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
                where ToBigInt owes a SyntaxError. The write path already coerces before it range-checks, and an
                out-of-bounds index is not an error there -- which is exactly the spec's shape, so the guard is
                not needed for the store either. */
-            if (JS_VALUE_GET_TAG(s->el) == JS_TAG_OBJECT) {
+            if (js_tag_is_object_cell(JS_VALUE_GET_TAG(s->el))) {
                 s->hdr.stage = TAIDX_VALUE;
                 s->hdr.cb_coerce[0] = s->el;   /* borrowed: the state holds it */
                 *out_cb = s->hdr.cb_coerce; *out_argc = HINT_NUMBER;
@@ -2844,7 +2844,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             s->argp[i] = js_dup(step_arg(&s->hdr, i));
         DCHECK(ta_buffer_ctor_ready(ctx, (JSValueConst *)s->argp, s->hdr.argc > 0 ? s->hdr.argc : 1),
                "the TypedArray view entry was reached with a source the consume walk owns");
-        if (JS_VALUE_GET_TAG(s->argp[0]) != JS_TAG_OBJECT || js_ta_first_arg_count_unknown(ctx, s->argp[0])) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[0])) || js_ta_first_arg_count_unknown(ctx, s->argp[0])) {
             /* step 6.c: ToIndex(firstArgument) THEN AllocateTypedArray. The argument is already primitive, so
                that ToIndex invokes nothing and the plan in the tail performs it, or TAC_COUNT_FORK where it is an
                unknown. */
@@ -2867,7 +2867,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         s->hdr.stage = TAC_OFFSET;
         if (s->is_copy)
             goto have_length;                /* InitializeTypedArrayFromTypedArray coerces nothing */
-        if (JS_VALUE_GET_TAG(s->argp[1]) != JS_TAG_OBJECT)
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[1])))
             goto have_offset;                /* already primitive: its ToIndex invokes nothing */
         r = step_toprim_run(ctx, &s->hdr, s->argp[1], HINT_NUMBER, JS_UNDEFINED, &cb_result, out_cb, out_argc);
         if (r) return r < 0 ? -1 : r;
@@ -2923,7 +2923,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             js_ta_ctor_offset_unknown(ctx, s, false);   /* this arm contradicts the example: the view has none */
         s->hdr.stage = TAC_LENGTH;
     length_prim:
-        if (JS_IsUndefined(s->argp[2]) || JS_VALUE_GET_TAG(s->argp[2]) != JS_TAG_OBJECT)
+        if (JS_IsUndefined(s->argp[2]) || !js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[2])))
             goto have_length;
         r = step_toprim_run(ctx, &s->hdr, s->argp[2], HINT_NUMBER, JS_UNDEFINED, &cb_result, out_cb, out_argc);
         if (r) return r < 0 ? -1 : r;
@@ -3000,7 +3000,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
     /* 23.2.5.1.3 step 5.a ToIndex(length) over unknown input: the view is built at the length's example and the
        unknown becomes its [[ArrayLength]], so its elements stay the buffer's indexed bytes. The plan's range
        check runs on the example. */
-    if (!s->is_copy && JS_VALUE_GET_TAG(s->argp[0]) == JS_TAG_OBJECT && js_value_is_concolic(s->argp[2]) &&
+    if (!s->is_copy && js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[0])) && js_value_is_concolic(s->argp[2]) &&
         JS_IsUninitialized(s->len_unknown)) {
         JSValue ex = js_concolic_operand(ctx, s->argp[2]);
         double d = 0;
@@ -3032,7 +3032,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
     {
         /* Steps 8-9's RangeError over an unknown buffer length or offset: a predicate over them, so both arms run,
            and the in-range arm builds its view even where it reaches past the example bytes. */
-        JSObject *bp = !s->is_copy && JS_VALUE_GET_TAG(s->argp[0]) == JS_TAG_OBJECT
+        JSObject *bp = !s->is_copy && js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[0]))
                        ? JS_VALUE_GET_OBJ(s->argp[0]) : NULL;
         JSArrayBuffer *abuf = bp && bp->class_id == JS_CLASS_ARRAY_BUFFER ? bp->u.array_buffer : NULL;
         bool off_unknown = !JS_IsUninitialized(s->off_unknown);
@@ -3140,7 +3140,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
                           "past the example derive as a read past an unknown length does");
             }
             if (!JS_IsException(s->result) && !JS_IsUninitialized(s->len_unknown) &&
-                JS_VALUE_GET_TAG(s->argp[0]) != JS_TAG_OBJECT) {
+                !js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[0]))) {
                 /* 23.2.5.1.5 AllocateTypedArrayBuffer step 3: the new buffer's byteLength is elementSize ×
                    length, an unknown wherever length is one */
                 JSTypedArray *nta = JS_VALUE_GET_OBJ(s->result)->u.typed_array;
@@ -3270,7 +3270,7 @@ static int js_ta_view_plan(JSContext *ctx, JSTAViewPlan *pl, int argc, JSValueCo
     uint64_t len;
 
     size_log2 = typed_array_size_log2(classid);
-    if (JS_VALUE_GET_TAG(argv[0]) != JS_TAG_OBJECT) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(argv[0]))) {
         if (JS_ToIndex(ctx, &len, argv[0]))
             return -1;
         buffer = js_array_buffer_constructor1(ctx, len << size_log2, NULL);
@@ -3410,7 +3410,7 @@ static JSValue js_typed_array_constructor(JSContext *ctx,
     JSValue obj;
     uint64_t offset = 0;
 
-    if (JS_VALUE_GET_TAG(argv[0]) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(argv[0]))) {
         JSObject *p = JS_VALUE_GET_OBJ(argv[0]);
         if (p->class_id != JS_CLASS_ARRAY_BUFFER && p->class_id != JS_CLASS_SHARED_ARRAY_BUFFER) {
             if (is_typed_array(p->class_id))

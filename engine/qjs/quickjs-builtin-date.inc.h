@@ -39,7 +39,7 @@ static __exception int JS_ThisTimeValue(JSContext *ctx, double *valp,
         JS_ThrowTypeError(ctx, "not a Date object");
         return -1;
     }
-    if (JS_VALUE_GET_TAG(this_val) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))) {
         JSObject *p = JS_VALUE_GET_OBJ(this_val);
         if (p->class_id == JS_CLASS_DATE && JS_IsNumber(p->u.object_data))
             return JS_ToFloat64(ctx, valp, p->u.object_data);
@@ -58,7 +58,7 @@ static __exception int JS_ThisTimeValue(JSContext *ctx, double *valp,
 
 static JSValue JS_SetThisTimeValue(JSContext *ctx, JSValueConst this_val, double v)
 {
-    if (JS_VALUE_GET_TAG(this_val) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(this_val))) {
         JSObject *p = JS_VALUE_GET_OBJ(this_val);
         if (p->class_id == JS_CLASS_DATE) {
             /* forced-exec: [[DateValue]] is the object's own state and this writes it straight through the
@@ -1062,7 +1062,7 @@ static JSValue js_Date_parse(JSContext *ctx, JSValueConst this_val,
             return js_concolic_derive(ctx, argv[0], "Date.parse", real);
         }
     }
-    DCHECK(argc < 1 || JS_VALUE_GET_TAG(argv[0]) != JS_TAG_OBJECT,
+    DCHECK(argc < 1 || !js_tag_is_object_cell(JS_VALUE_GET_TAG(argv[0])),
            "Date.parse's body was handed an object — its machine and the Date constructor's step 4.c.i both "
            "make the argument primitive before the body runs");
     s = JS_ToString(ctx, argv[0]);
@@ -1241,7 +1241,7 @@ JSValue JS_NewDate(JSContext *ctx, double epoch_ms)
 
 bool JS_IsDate(JSValueConst v)
 {
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT)
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)))
         return false;
     return JS_VALUE_GET_OBJ(v)->class_id == JS_CLASS_DATE;
 }

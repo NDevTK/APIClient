@@ -40,11 +40,11 @@ static int JS_SetPrototypeInternal(JSContext *ctx, JSValueConst obj,
             JS_VALUE_GET_TAG(obj) == JS_TAG_UNDEFINED)
             goto not_obj;
     } else {
-        if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
             goto not_obj;
     }
     p = JS_VALUE_GET_OBJ(obj);
-    if (JS_VALUE_GET_TAG(proto_val) != JS_TAG_OBJECT) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(proto_val))) {
         if (JS_VALUE_GET_TAG(proto_val) != JS_TAG_NULL) {
         not_obj:
             JS_ThrowTypeErrorNotAnObject(ctx);
@@ -55,7 +55,7 @@ static int JS_SetPrototypeInternal(JSContext *ctx, JSValueConst obj,
         proto = JS_VALUE_GET_OBJ(proto_val);
     }
 
-    if (throw_flag && JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+    if (throw_flag && !js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)))
         return true;
 
     if (unlikely(p->class_id == JS_CLASS_PROXY))
@@ -182,7 +182,7 @@ void *JS_ObjStateSave(JSContext *ctx, JSValueConst obj)
     JSObject *p;
     JSObjState *st;
 
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT, "an object-state capture on something that is not an object");
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)), "an object-state capture on something that is not an object");
     p = JS_VALUE_GET_OBJ(obj);
     DCHECK(p->class_id != JS_CLASS_PROXY,
            "a COW delta is capturing a Proxy's own state: its prototype and its extensibility are TRAPS, so "
@@ -311,7 +311,7 @@ void *JS_IterStateSave(JSContext *ctx, JSValueConst obj)
     JSObject *p;
     JSIterState *st;
 
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT, "an iteration-state capture on something that is not an object");
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)), "an iteration-state capture on something that is not an object");
     p = JS_VALUE_GET_OBJ(obj);
     /* zeroed, so the release arm of the DFAIL below hands back a COHERENT blob rather than an uninitialised
        union: JS_ATOM_NULL is 0, which is a valid unowned atom, and Restore's own default then does nothing —
@@ -445,6 +445,7 @@ static JSValueConst JS_GetPrototypePrimitive(JSContext *ctx, JSValueConst val)
     case JS_TAG_SYMBOL:
         ret = ctx->class_proto[JS_CLASS_SYMBOL];
         break;
+    case JS_TAG_CONCOLIC:
     case JS_TAG_OBJECT:
     case JS_TAG_NULL:
     case JS_TAG_UNDEFINED:
@@ -466,7 +467,7 @@ JSValue JS_GetPrototypeSlot(JSContext *ctx, JSValueConst obj)
 {
     JSObject *proto;
 
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT, "a prototype slot was asked of a value that is not an object");
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)), "a prototype slot was asked of a value that is not an object");
     proto = JS_VALUE_GET_OBJ(obj)->shape->proto;
     return proto ? js_dup(js_object_value(proto)) : JS_NULL;
 }
@@ -480,7 +481,7 @@ int JS_PrototypeChainHasOwnProperty(JSContext *ctx, JSValueConst obj, JSAtom ato
 {
     JSObject *p;
 
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)),
            "a named property's visibility was asked of a value that is not an object");
     for (p = JS_VALUE_GET_OBJ(obj);;) {
         const JSClassExoticMethods *gp = js_exotic_getproto(ctx->rt, p);
@@ -501,7 +502,7 @@ int JS_PrototypeChainHasOwnProperty(JSContext *ctx, JSValueConst obj, JSAtom ato
 JSValue JS_GetPrototype(JSContext *ctx, JSValueConst obj)
 {
     JSValue val;
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         JSObject *p;
         const JSClassExoticMethods *em;
         p = JS_VALUE_GET_OBJ(obj);

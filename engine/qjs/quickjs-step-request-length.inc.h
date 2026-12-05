@@ -86,7 +86,7 @@ static int step_length_value(JSContext *ctx, JSStepHdr *h, JSValue v, int64_t *p
         h->len_phase = LEN_PH_UNKNOWN;
         return step_length_unknown(ctx, h, plen);
     }
-    if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
         h->coerce = v;             /* owned until the primitive comes back */
         h->cb_coerce[0] = v;       /* borrowed view — the request buffer never owns */
         *out_cb = h->cb_coerce; *out_argc = HINT_NUMBER;

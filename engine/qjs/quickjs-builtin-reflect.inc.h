@@ -59,7 +59,7 @@ static int js_reflect_prop_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
         /* FIRST, before anything that can throw: the teardown frees exactly what the state holds. */
         s->obj = JS_UNDEFINED; s->result = JS_UNDEFINED; s->atom = JS_ATOM_NULL;
-        if (JS_VALUE_GET_TAG(step_arg(&s->hdr, 0)) != JS_TAG_OBJECT) {
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(step_arg(&s->hdr, 0)))) {
             JS_ThrowTypeErrorNotAnObject(ctx); return -1;
         }
         s->obj = js_dup(step_arg(&s->hdr, 0));

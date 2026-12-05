@@ -265,7 +265,7 @@ static JSValue js_ownkeys_append_ordinary(JSContext *ctx, JSValueConst obj, JSVa
 int JS_GetOwnPropertyNames(JSContext *ctx, JSPropertyEnum **ptab,
                            uint32_t *plen, JSValueConst obj, int flags)
 {
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         JS_ThrowTypeErrorNotAnObject(ctx);
         return -1;
     }
@@ -417,7 +417,7 @@ int JS_GetOwnPropertyNoUserCode(JSContext *ctx, JSPropertyDescriptor *desc,
     JSObject *p;
     const JSClassExoticMethods *em;
 
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         JS_ThrowTypeErrorNotAnObject(ctx);
         return -1;
     }
@@ -451,7 +451,7 @@ bool JS_ClassComposesOwnProperty(JSContext *ctx, JSValueConst obj)
     JSObject *p;
     const JSClassExoticMethods *em;
 
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) return false;
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) return false;
     p = JS_VALUE_GET_OBJ(obj);
     if (!p->is_exotic || p->fast_array || p->class_id == JS_CLASS_PROXY) return false;
     em = ctx->rt->class_array[p->class_id].exotic;
@@ -467,7 +467,7 @@ int JS_GetOwnSlotDesc(JSContext *ctx, JSPropertyDescriptor *pd, JSValueConst obj
     pd->value = JS_UNDEFINED;
     pd->getter = JS_UNDEFINED;
     pd->setter = JS_UNDEFINED;
-    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
+    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         JS_ThrowTypeErrorNotAnObject(ctx);
         return -1;
     }
@@ -479,7 +479,7 @@ int JS_GetOwnSlotDesc(JSContext *ctx, JSPropertyDescriptor *pd, JSValueConst obj
         if (em && em->forwarded_object) {
             JSValueConst fwd = em->forwarded_object(ctx, obj, prop);
             if (!JS_IsUninitialized(fwd)) {
-                DCHECK(JS_VALUE_GET_TAG(fwd) == JS_TAG_OBJECT,
+                DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(fwd)),
                        "a stand-in forwarded a slot read to something that is not an object");
                 p = JS_VALUE_GET_OBJ(fwd);
             }
@@ -527,7 +527,7 @@ int JS_GetOwnSlot(JSContext *ctx, JSValue *pval, JSValueConst obj, JSAtom prop)
        Internal Slots gives a Proxy [[ProxyHandler]] and [[ProxyTarget]] only, so a brand check over a page's Proxy
        answers that the slot is absent. A string key keeps the descriptor read's Proxy assert: its callers read
        StructuredDeserialize's output. */
-    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_PROXY &&
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) && JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_PROXY &&
         JS_AtomGetKind(ctx, prop) == JS_ATOM_KIND_PRIVATE)
         return 0;
     has = JS_GetOwnSlotDesc(ctx, &pd, obj, prop);
@@ -603,7 +603,7 @@ void JS_SetOwnSlotDesc(JSContext *ctx, JSValueConst obj, JSAtom prop, JSProperty
     uint32_t idx;
     bool want_getset = (pd->flags & JS_PROP_GETSET) != 0;
 
-    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT,
+    DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)),
            "a COW delta holds a slot on something that is not an object");
     DCHECK((pd->flags & ~(JS_PROP_C_W_E | JS_PROP_GETSET)) == 0,
            "a COW slot restore was handed flags outside the §6.2.6 descriptor: the read twin answers C/W/E and "
@@ -801,7 +801,7 @@ int JS_IsExtensible(JSContext *ctx, JSValueConst obj)
 {
     JSObject *p;
 
-    if (unlikely(JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT))
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))))
         return false;
     p = JS_VALUE_GET_OBJ(obj);
     if (unlikely(p->class_id == JS_CLASS_PROXY)) {
@@ -834,7 +834,7 @@ int JS_PreventExtensions(JSContext *ctx, JSValueConst obj)
 {
     JSObject *p;
 
-    if (unlikely(JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT))
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))))
         return false;
     p = JS_VALUE_GET_OBJ(obj);
     if (unlikely(p->class_id == JS_CLASS_PROXY))
@@ -869,7 +869,7 @@ int JS_HasProperty(JSContext *ctx, JSValueConst obj, JSAtom prop)
     int ret;
     JSValue obj1;
 
-    if (unlikely(JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT))
+    if (unlikely(!js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))))
         return false;
     p = JS_VALUE_GET_OBJ(obj);
     for(;;) {
