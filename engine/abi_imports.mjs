@@ -1,10 +1,11 @@
 /* The import contract between the production ABI module and the native host: the module's import section must
- * be exactly host/engine/src/imports.rs's IMPORTS, every function import with the type stated there, so a link
- * that imports what the host has no entry for (or leaves an entry no import needs) is refused at the link and not
- * found by the first instantiation. The host asserts the same list against its entries and the module at every
- * instantiation (imports.rs's assert_entries and assert_declared).
+ * be exactly its regime's set in host/engine/src/imports.rs (IMPORTS, and DEV_IMPORTS in the dev regime), every
+ * function import with the type stated there, so a link that imports what the host has no entry for (or leaves an
+ * entry no import needs) is refused at the link and not found by the first instantiation. The host asserts its
+ * own regime's set against its entries and the module at every instantiation (imports.rs's assert_entries and
+ * assert_declared).
  *
- *   node engine/abi_imports.mjs <qjs.wasm>   prints the differences and exits 1 on any. */
+ *   node engine/abi_imports.mjs <qjs.wasm> <dev|release>   prints the differences and exits 1 on any. */
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -72,26 +73,36 @@ export function wasmImports(path) {
   return [];
 }
 
-/* imports.rs's IMPORTS under `root`: the string literals of its `pub const IMPORTS: &[&str] = &[ ... ];`. */
-export function hostImports(root = ROOT) {
+/* The string literals of imports.rs's `pub const <name>: &[&str] = &[ ... ];` under `root`. */
+function statedList(root, name) {
   const text = readFileSync(join(root, IMPORTS_RS), "utf8");
-  const m = /\npub const IMPORTS: &\[&str\] = &\[\n([^\]]*)\n\];\n/.exec(text);
-  if (!m) throw new Error("[abi_imports] " + IMPORTS_RS + " has no `pub const IMPORTS: &[&str] = &[ ... ];`");
+  const m = new RegExp("\npub const " + name + ": &\\[&str\\] = &\\[\n([^\\]]*)\n\\];\n").exec(text);
+  if (!m) throw new Error("[abi_imports] " + IMPORTS_RS + " has no `pub const " + name + ": &[&str] = &[ ... ];`");
   const lines = m[1].split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("//"));
   return lines.map((l) => {
     const s = /^"([^"\\]+)",$/.exec(l);
-    if (!s) throw new Error("[abi_imports] " + IMPORTS_RS + "'s IMPORTS has the line " + JSON.stringify(l) + ", not one string");
+    if (!s) throw new Error("[abi_imports] " + IMPORTS_RS + "'s " + name + " has the line " + JSON.stringify(l) + ", not one string");
     return s[1];
   });
 }
 
-/* The differences between the module at `wasm` and imports.rs's IMPORTS under `root`: { extra, missing }, the
-   module's imports the list does not state and the list's lines the module does not import, each spelled as an
-   IMPORTS line. A non-function import is always extra, since the host defines function imports only. */
-export function importDifferences(wasm, root = ROOT) {
-  const stated = hostImports(root);
+/* The imports imports.rs states for `regime` (check.h's "dev" or "release") under `root`: IMPORTS, and in the dev
+   regime DEV_IMPORTS, the imports only a DCHECK or a DFAIL calls. */
+export function hostImports(regime, root = ROOT) {
+  if (regime !== "dev" && regime !== "release")
+    throw new Error("[abi_imports] the regime " + JSON.stringify(regime) + " is neither check.h's \"dev\" nor \"release\"");
+  return [...statedList(root, "IMPORTS"), ...(regime === "dev" ? statedList(root, "DEV_IMPORTS") : [])];
+}
+
+/* The differences between the module at `wasm`, linked in `regime`, and that regime's imports in imports.rs under
+   `root`: { extra, missing }, the module's imports the set does not state and the set's lines the module does not
+   import, each spelled as an IMPORTS line. A non-function import is always extra, since the host defines function
+   imports only. */
+export function importDifferences(wasm, regime, root = ROOT) {
+  const stated = hostImports(regime, root);
   const statedSet = new Set(stated);
-  if (statedSet.size !== stated.length) throw new Error("[abi_imports] " + IMPORTS_RS + "'s IMPORTS states an import twice");
+  if (statedSet.size !== stated.length)
+    throw new Error("[abi_imports] " + IMPORTS_RS + " states an import twice, within or across IMPORTS and DEV_IMPORTS");
   const have = wasmImports(wasm).map((x) => x.module + "." + x.name + " " + (x.kind === 0 ? x.type : "kind-" + x.kind));
   const haveSet = new Set(have);
   const twice = have.filter((x, k) => have.indexOf(x) !== k);
@@ -100,11 +111,14 @@ export function importDifferences(wasm, root = ROOT) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const wasm = process.argv[2];
-  if (!wasm) { console.error("usage: node engine/abi_imports.mjs <qjs.wasm>"); process.exit(2); }
-  const d = importDifferences(wasm);
-  for (const x of d.extra) console.log("imported, not in IMPORTS: " + x);
-  for (const x of d.missing) console.log("in IMPORTS, not imported: " + x);
-  console.log(d.extra.length + d.missing.length ? "DIFFER" : "MATCH (" + hostImports().length + " imports)");
+  const [wasm, regime] = process.argv.slice(2);
+  if (!wasm || (regime !== "dev" && regime !== "release")) {
+    console.error("usage: node engine/abi_imports.mjs <qjs.wasm> <dev|release>");
+    process.exit(2);
+  }
+  const d = importDifferences(wasm, regime);
+  for (const x of d.extra) console.log("imported, not stated for the " + regime + " regime: " + x);
+  for (const x of d.missing) console.log("stated for the " + regime + " regime, not imported: " + x);
+  console.log(d.extra.length + d.missing.length ? "DIFFER" : "MATCH (" + hostImports(regime).length + " imports)");
   process.exit(d.extra.length + d.missing.length ? 1 : 0);
 }

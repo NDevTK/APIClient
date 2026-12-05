@@ -1,7 +1,8 @@
 //! The imports the shipped engine module declares, defined by the host. Each entry is either built (a native
 //! implementation of what emscripten's JS library or an EM_JS site answers in a browser) or unbuilt, whose body
-//! is a `dfail!` naming the import and what to build, with a trap as its release arm. `IMPORTS` states every
-//! entry with its wasm type, and the link and the instance both hold the module to it.
+//! is a `dfail!` naming the import and what to build, with a trap as its release arm. `IMPORTS` and
+//! `DEV_IMPORTS` state every entry with its wasm type, and the link and the instance both hold the module to its
+//! regime's set (`stated`).
 
 use std::collections::BTreeSet;
 
@@ -411,9 +412,10 @@ fn define_or_die(r: Result<&mut Linker<Host>>, m: &str, n: &str) {
     }
 }
 
-/// The production ABI link's imports, each `<module>.<name> <type>` in `instance::spell`'s spelling, and each
-/// defined by `define`. engine/abi_imports.mjs refuses a link whose import section is not exactly this list, and
-/// `assert_entries` and `assert_declared` hold `define` and the module to it at every instantiation.
+/// The production ABI link's imports in both regimes, each `<module>.<name> <type>` in `instance::spell`'s
+/// spelling, and each defined by `define`. engine/abi_imports.mjs refuses a link whose import section is not
+/// exactly its regime's set (`stated`), and `assert_entries` and `assert_declared` hold `define` and the module
+/// to this host's at every instantiation.
 pub const IMPORTS: &[&str] = &[
     "env.__assert_fail (i64,i64,i32,i64)",
     "env.emscripten_get_heap_max i64()",
@@ -424,7 +426,6 @@ pub const IMPORTS: &[&str] = &[
     "env.__asyncjs__spill_js_write i32(i64,i32,i64)",
     "env.__asyncjs__spill_js_read i32(i64,i64,i64,i64,i32)",
     "env.spill_js_drop_import (i64,i64)",
-    "env.qjs_host_turn_stated i32()",
     "env.__asyncjs__qjs_host_turn_wait ()",
     "env._abort_js ()",
     "wasi_snapshot_preview1.clock_time_get i32(i32,i64,i64)",
@@ -435,7 +436,6 @@ pub const IMPORTS: &[&str] = &[
     "wasi_snapshot_preview1.fd_seek i32(i32,i64,i32,i64)",
     "env.exit (i32)",
     "env._tzset_js (i64,i64,i64,i64)",
-    "env.emscripten_return_address i64(i32)",
     "env._gmtime_js i32(i64,i64)",
     "env._localtime_js i32(i64,i64)",
     "wasi_snapshot_preview1.environ_sizes_get i32(i64,i64)",
@@ -443,24 +443,47 @@ pub const IMPORTS: &[&str] = &[
     "env.emscripten_resize_heap i32(i64)",
 ];
 
-/// Panics naming every difference between `have`, a set of `<module>.<name> <type>` lines, and IMPORTS.
-fn assert_stated(have: &BTreeSet<String>, whose: &str) {
-    let stated: BTreeSet<String> = IMPORTS.iter().map(|s| (*s).to_owned()).collect();
+/// The imports only the dev regime's module declares (check.h's APICLIENT_DEV=1, which is this host's
+/// `debug_assertions`): each is called only from a DCHECK or a DFAIL, which the release regime compiles out, so
+/// the release module does not import it and the release host neither defines nor accepts it.
+pub const DEV_IMPORTS: &[&str] = &[
+    // main.c's qjs_set_host_turn: the DCHECK that a host stating a turn supplied the wait.
+    "env.qjs_host_turn_stated i32()",
+    // quickjs.c's JS_CallInternal: the return addresses its below-a-live-frame DCHECK message names.
+    "env.emscripten_return_address i64(i32)",
+];
+
+/// The regime of the module this host instantiates: the build pairs a host with the module of its own regime.
+const DEV_REGIME: bool = cfg!(debug_assertions);
+
+/// This regime's imports: IMPORTS, and DEV_IMPORTS in the dev regime.
+fn stated() -> BTreeSet<String> {
+    let dev: &[&str] = if DEV_REGIME { DEV_IMPORTS } else { &[] };
+    let set: BTreeSet<String> = IMPORTS.iter().chain(dev).map(|s| (*s).to_owned()).collect();
     assert_eq!(
-        stated.len(),
-        IMPORTS.len(),
-        "imports.rs's IMPORTS states an import twice"
+        set.len(),
+        IMPORTS.len() + dev.len(),
+        "imports.rs states an import twice, within or across IMPORTS and DEV_IMPORTS"
     );
+    set
+}
+
+/// Panics naming every difference between `have`, a set of `<module>.<name> <type>` lines, and this regime's
+/// imports.
+fn assert_stated(have: &BTreeSet<String>, whose: &str) {
+    let stated = stated();
+    let regime = if DEV_REGIME { "dev" } else { "release" };
     let extra: Vec<&String> = have.difference(&stated).collect();
     let missing: Vec<&String> = stated.difference(have).collect();
     assert!(
         extra.is_empty() && missing.is_empty(),
-        "{whose} differ from imports.rs's IMPORTS: {extra:?} are not stated there, and {missing:?} are stated \
-         and absent; state an import beside its entry in `define`, built or as an unbuilt dfail!"
+        "{whose} differ from imports.rs's {regime} regime: {extra:?} are not stated there, and {missing:?} are \
+         stated and absent; state an import beside its entry in `define`, built or as an unbuilt dfail!, in \
+         DEV_IMPORTS where only a DCHECK or DFAIL calls it, and run a host with the module of its own regime"
     );
 }
 
-/// Asserts that `define`'s entries in `linker` are exactly IMPORTS, each of its stated type.
+/// Asserts that `define`'s entries in `linker` are exactly this regime's imports, each of its stated type.
 pub(crate) fn assert_entries(linker: &Linker<Host>, store: &mut Store<Host>) {
     let mut have = BTreeSet::new();
     let entries: Vec<(&str, &str, Extern)> = linker.iter(&mut *store).collect();
@@ -475,7 +498,7 @@ pub(crate) fn assert_entries(linker: &Linker<Host>, store: &mut Store<Host>) {
 }
 
 /// Asserts that the module's declared imports, `<module>.<name> <type>` lines in declaration order, are exactly
-/// IMPORTS, each declared once.
+/// this regime's imports, each declared once.
 pub(crate) fn assert_declared(declared: &[String]) {
     let have: BTreeSet<String> = declared.iter().cloned().collect();
     assert_eq!(
@@ -486,7 +509,7 @@ pub(crate) fn assert_declared(declared: &[String]) {
     assert_stated(&have, "the engine module's imports");
 }
 
-/// Defines every entry IMPORTS states.
+/// Defines every entry this regime's imports state.
 pub fn define(l: &mut Linker<Host>) {
     const ENV: &str = "env";
     const WASI: &str = "wasi_snapshot_preview1";
@@ -501,8 +524,8 @@ pub fn define(l: &mut Linker<Host>) {
         "emscripten_get_heap_max",
     );
     // The host-service probes (ram_limit.c's rl_platform_room_stated, spill_js.c's spill_js_stated, main.c's
-    // qjs_host_turn_stated): whether the host states the service. This host states the platform's room and
-    // the disk tier, and not the host's turn yet.
+    // dev-only qjs_host_turn_stated): whether the host states the service. This host states the platform's room
+    // and the disk tier, and not the host's turn yet.
     define_or_die(
         l.func_wrap(ENV, "rl_platform_room_stated", || 1i32),
         ENV,
@@ -539,11 +562,6 @@ pub fn define(l: &mut Linker<Host>) {
         l.func_wrap(ENV, "spill_js_drop_import", spill_drop),
         ENV,
         "spill_js_drop_import",
-    );
-    define_or_die(
-        l.func_wrap(ENV, "qjs_host_turn_stated", || 0i32),
-        ENV,
-        "qjs_host_turn_stated",
     );
     define_or_die(
         l.func_wrap(ENV, "__asyncjs__qjs_host_turn_wait", || {
@@ -595,11 +613,6 @@ pub fn define(l: &mut Linker<Host>) {
         ENV,
         "_tzset_js",
     );
-    define_or_die(
-        l.func_wrap(ENV, "emscripten_return_address", return_address),
-        ENV,
-        "emscripten_return_address",
-    );
     define_or_die(l.func_wrap(ENV, "_gmtime_js", gmtime_js), ENV, "_gmtime_js");
     define_or_die(
         l.func_wrap(ENV, "_localtime_js", |_: i64, _: i64| {
@@ -623,6 +636,18 @@ pub fn define(l: &mut Linker<Host>) {
         ENV,
         "emscripten_resize_heap",
     );
+    if DEV_REGIME {
+        define_or_die(
+            l.func_wrap(ENV, "qjs_host_turn_stated", || 0i32),
+            ENV,
+            "qjs_host_turn_stated",
+        );
+        define_or_die(
+            l.func_wrap(ENV, "emscripten_return_address", return_address),
+            ENV,
+            "emscripten_return_address",
+        );
+    }
 }
 
 #[cfg(test)]
@@ -632,7 +657,8 @@ mod tests {
     use super::super::instance::Host;
     use super::super::instance::tests::NO_STORAGE;
 
-    /// `define`'s entries are IMPORTS, with the types it states, which the link check reads as the host's.
+    /// `define`'s entries are this regime's imports, with the types it states, which the link check reads as the
+    /// host's.
     #[test]
     fn entries_are_the_stated_imports() {
         let engine = Engine::default();

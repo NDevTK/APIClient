@@ -8248,17 +8248,18 @@ function link(what, entryObjs, ldflags, out, hostContract = false) {
     return { label: what + " link", verdict: "DEFECT — imports " + trampolines.length + " invoke_* trampoline(s)",
              code: 1, kind: STAGE_KIND.DEFECT };
   }
-  /* The module the native host instantiates imports exactly what host/engine/src/imports.rs defines. */
+  /* The module the native host instantiates imports exactly what host/engine/src/imports.rs defines for the
+     module's regime. */
   if (hostContract) {
-    const d = importDifferences(out.replace(/\.m?js$/, ".wasm"), ROOT);
+    const d = importDifferences(out.replace(/\.m?js$/, ".wasm"), WASM_REGIME, ROOT);
     if (d.extra.length + d.missing.length) {
-      for (const x of d.extra) console.error("[build] " + what + " link imports " + x + ", which imports.rs's IMPORTS does not state");
-      for (const x of d.missing) console.error("[build] " + what + " link does not import " + x + ", which imports.rs's IMPORTS states");
+      for (const x of d.extra) console.error("[build] " + what + " link imports " + x + ", which imports.rs does not state for the " + WASM_REGIME + " regime");
+      for (const x of d.missing) console.error("[build] " + what + " link does not import " + x + ", which imports.rs states for the " + WASM_REGIME + " regime");
       return { label: what + " link", verdict: "DEFECT — " + d.extra.length + " import(s) the native host does not " +
                                                "define, " + d.missing.length + " entry(ies) it imports nothing for",
                code: 1, kind: STAGE_KIND.DEFECT };
     }
-    console.log("[build] " + what + " link: imports exactly host/engine/src/imports.rs's IMPORTS");
+    console.log("[build] " + what + " link: imports exactly host/engine/src/imports.rs's " + WASM_REGIME + " regime");
   }
   const jci = wasmFunctionLocals(out.replace(/\.m?js$/, ".wasm"), "JS_CallInternal");
   console.log("[build] " + what + " link: JS_CallInternal declares " + jci + " wasm locals (measured "
