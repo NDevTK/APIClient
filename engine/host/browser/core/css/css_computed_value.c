@@ -3132,44 +3132,70 @@ unsigned css_computed_container_type(lxb_dom_element_t *el)
     return bits;
 }
 
-static char *computed_list_style_image(char *spec)
+/* One `<image>` item of `property`'s computed value: css-images-3 §2 "Image Values: the <image> type" — "A computed
+   <image> value is the specified value with any <url>s, <color>s, and <length>s computed". A `<url>` computes to
+   itself (css-values-4 §4.5.1 "Relative URLs": the URL is resolved where the value was specified), so only a
+   gradient owes a derivation. */
+static void computed_image_item(const char *property, const char *item, size_t len)
 {
-    if (css_cv_is(spec, "none")) return spec;
-    switch (css_image_kind(spec, strlen(spec))) {
+    switch (css_image_kind(item, len)) {
     case CSS_IMAGE_URL:
         break;
     case CSS_IMAGE_GRADIENT:
-        DFAILF("`list-style-image: %s`: css-lists-3 §3.3 \"Image Markers: the list-style-image property\"' "
-               "`Computed value:` line is \"the keyword noneor the computed <image>\" (the draft's own bytes: "
-               "its table closes an `<a>` against the next word), and the COMPUTED "
-               "`<image>` of a gradient is not the author's bytes: css-images-3 §2 \"Image Values: the "
-               "<image> type\" says \"A computed <image> value is the specified value with any <url>s, "
-               "<color>s, and <length>s computed\", so this notation's `<color>`s and `<length>`s are owed a "
-               "derivation nothing has made. Returning the specified value would be a specified value under "
-               "the word computed, which is the one answer this component crashes rather than give. BUILD the "
-               "composition: core/css/css_color.h computes a `<color>` and core/css/css_length.h a "
-               "`<length>`, and core/css/css_image.h's `css_image_kind` is what already says this value is "
-               "the gradient arm rather than the url one. The `<url>` arm needs none of it, by "
-               "css-values-4 §4.5.1 \"Relative URLs\"' own last sentence", spec);
+        DFAILF("`%s: %.*s`: a gradient's computed <image> has its <color>s and <length>s computed (css-images-3 "
+               "§2), and nothing derives them. BUILD the composition over core/css/css_color.h's computed colour "
+               "and core/css/css_length.h's absolute length, with css-images-3 §3's gradient grammar",
+               property, (int)len, item);
         break;
     case CSS_IMAGE_NOT_AN_IMAGE:
-        /* A GUARD AND NOT A GAP — the kind is one this codebase enumerates, and §3.3's `Value:` line is the
-           proof: `css_shorthand_validates_longhand` answers TRUE for this property and
-           core/css/css_shorthand.c's `list_style_longhand_value` IS that grammar, so a declaration whose
-           value is neither `none` nor an `<image>` is one CSS Syntax drops and never one the cascade holds.
-           The operand is printed because the whole of the address is WHICH value arrived: the routes that
-           could produce one are a write that bypassed that hook and a cascade step that produced a value
-           without re-asking the grammar, and this crash does not guess between them. */
-        DFAILF("`list-style-image: %s`: a cascaded value reached css-lists-3 §3.3 \"Image Markers: the "
-               "list-style-image property\"' computed-value rule that is outside that section's own `Value:` "
-               "line of `<image> | none` — so it is neither the keyword nor a value css-images-3 §2 \"Image "
-               "Values: the <image> type\"'s `<image> = <url> | <gradient>` admits. "
-               "`css_shorthand_validates_longhand` answers TRUE for this property and this engine's grammar "
-               "for it is core/css/css_shorthand.c's, which admits a non-`none` value only through "
-               "`css_image_is_image` — so the declaration a page wrote was DROPPED and this value did not "
-               "come from one. Find what put it in the cascade; the computed-value rule is not the defect",
-               spec);
+        /* A guard: core/css/css_shorthand.c admits a non-`none` value of these properties only through
+           `css_image_is_image`, so a cascaded value outside the grammar came from a write that bypassed it. */
+        DFAILF("`%s: %.*s`: a cascaded value is neither `none` nor a css-images-3 §2 <image>, which the "
+               "property's grammar admits; find the write that bypassed core/css/css_shorthand.c's validation",
+               property, (int)len, item);
         break;
+    }
+}
+
+/* css-lists-3 §3.3 "Image Markers: the list-style-image property": `Computed value: the keyword none or the
+   computed <image>`. CSSOM §9 puts the property under "Any other property", so this is also its resolved value. */
+static char *computed_list_style_image(char *spec)
+{
+    if (!css_cv_is(spec, "none")) computed_image_item("list-style-image", spec, strlen(spec));
+    return spec;
+}
+
+/* css-backgrounds-3 §2.3 "Image Sources: the background-image property": `Computed value: list, each item either
+   an <image> or the keyword none`. Items are split at top-level commas, outside quotes and parentheses. */
+static char *computed_background_image(char *spec)
+{
+    size_t i = 0, start = 0, depth = 0;
+    char quote = 0;
+
+    for (;; i++) {
+        char c = spec[i];
+
+        if (quote) {
+            if (c == '\\' && spec[i + 1] != '\0') i++;
+            else if (c == quote) quote = 0;
+            else DCHECK(c != '\0', "a background-image value ends inside a string the cascade serialized");
+            continue;
+        }
+        if (c == '"' || c == '\'') quote = c;
+        else if (c == '(') depth++;
+        else if (c == ')' && depth > 0) depth--;
+        else if (c == '\0' || (c == ',' && depth == 0)) {
+            size_t s = start, e = i;
+
+            while (s < e && spec[s] == ' ') s++;
+            while (e > s && spec[e - 1] == ' ') e--;
+            DCHECKF(e > s, "`background-image: %s` holds an empty list item, which <bg-image># does not admit",
+                    spec);
+            if (!(e - s == 4 && strncasecmp(spec + s, "none", 4) == 0))
+                computed_image_item("background-image", spec + s, e - s);
+            if (c == '\0') break;
+            start = i + 1;
+        }
     }
     return spec;
 }
@@ -3217,6 +3243,12 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        resolved value. */
     case CSS_PROPERTY_LIST_STYLE_IMAGE:
         return computed_list_style_image(spec);
+    case CSS_PROPERTY_BACKGROUND_IMAGE:
+        return computed_background_image(spec);
+    /* css-backgrounds-3 §2.7 "Painting Area: the background-clip property": `Computed value: list, each item a
+       keyword as specified`; core/css/css_background_shorthand.c serializes the declared keywords. */
+    case CSS_PROPERTY_BACKGROUND_CLIP:
+        return spec;
     case CSS_PROPERTY_CONTAIN:
         return computed_contain(spec);
     case CSS_PROPERTY_CONTAINER_TYPE:
