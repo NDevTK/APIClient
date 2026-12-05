@@ -7172,6 +7172,10 @@ int cold_resume(JSContext *ctx, const char *recipes)
            "cold entry, so a caller reaching here has confused 'fully explored' with 'paged out'");
     memset(&g_resumed, 0, sizeof g_resumed);
     free(g_unread); g_unread = NULL; g_unread_n = 0;
+    /* The session's context, which the born table's reads go through (park_born_built), is named before the first
+       record is read: a document's born objects precede every flow record, and the first flow is what names it
+       otherwise. */
+    pending_set_ctx(ctx);
     /* The host's record of the residue's writer is this resume's, so it is taken off the setter here. */
     writer_stated = g_residue_writer_stated;
     writer = g_residue_writer;
