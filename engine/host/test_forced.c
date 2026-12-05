@@ -1256,6 +1256,8 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/seqenumrec", "application/json", "{\"usages\":[\"verify\",\"sign\"]}" },
     /* HTML_LOCHASHSET's record: a member the document assigns to `location.hash`. */
     { "https://x.test/api/lochashrec", "application/json", "{\"hash\":\"x y\"}" },
+    /* HTML_LOCHASHBAIL's record: a member the document assigns to `location.hash`. */
+    { "https://x.test/api/lhbrec", "application/json", "{\"hash\":\"h\"}" },
     /* HTML_SHVALUE's record: a route the document pushes, traverses away from and back to. */
     { "https://x.test/api/shvalrec", "application/json", "{\"route\":\"/a\"}" },
     /* HTML_LOCHASHPATH's record: a route the document pushes and a member it assigns to `location.hash`. */
@@ -3051,6 +3053,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/arrlenrec.h"
 #include "fixture/lexskip.h"
 #include "fixture/lochashset.h"
+#include "fixture/lochashbail.h"
 #include "fixture/shvalue.h"
 #include "fixture/navdest.h"
 #include "fixture/lochashpath.h"
@@ -4106,6 +4109,7 @@ TF_DOCS[] = {
     { "arrlenrec", HTML_ARRLENREC },
     { "lexskip", HTML_LEXSKIP },
     { "lochashset", HTML_LOCHASHSET },
+    { "lochashbail", HTML_LOCHASHBAIL },
     { "shvalue", HTML_SHVALUE },
     { "navdest", HTML_NAVDEST },
     { "lochashpath", HTML_LOCHASHPATH },
@@ -33502,6 +33506,21 @@ TF_UNIT void probes_lochashset(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The row of the `lochashbail` document (fixture/lochashbail.h): HTML §7.2.4's hash setter step 8 over a reply's
+   value is a question over the reply, so the observed run navigates as Chrome does with {"hash":"h"} and a
+   world where the computed fragment equals the address's bails out as Chrome does with {"hash":""}. */
+TF_UNIT void probes_lochashbail(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, !!strstr(js, "\"/api/lhbmoved"),
+             "NOT REACHED: there is no /api/lhbmoved record, so `location.hash = u.hash` over Chrome's reply did "
+             "not navigate");
+    fold_row(&tt, &why, !!strstr(js, "\"/api/lhbbail"),
+             "there is no /api/lhbbail record: §7.2.4's step 8 bailout was decided by the reply's example, so no "
+             "world kept the address where the computed fragment equals it");
+    const Probe rows[] = { { "lochashbail", tt, "/api/lhbrec", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The row of the `shvalue` document (fixture/shvalue.h): a pushed route read out of a reply comes back from a
    traversal as the address value, so location.pathname still forks over the reply: the observed run answers
    Chrome's `same`, and a world where the route is not `/a` reaches the other arm. */
@@ -40216,6 +40235,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_arrlenrec);
     PROBES_DOC(probes_lexskip);
     PROBES_DOC(probes_lochashset);
+    PROBES_DOC(probes_lochashbail);
     PROBES_DOC(probes_shvalue);
     PROBES_DOC(probes_navdest);
     PROBES_DOC(probes_lochashpath);
