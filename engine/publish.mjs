@@ -8,8 +8,8 @@
  *     verdict exits with that status and spawns nothing.
  *   - The count is checked: `git ls-remote` gives each destination's current sha, `old..sha` is counted here,
  *     and a disagreement with --expect refuses. Both ends are read by content; no push output is parsed.
- *   - Both refs or neither: a `main` ahead of the session branch has its extra commits undone by the next
- *     merge, so the destinations must stand at one sha before anything is pushed, and a divergence refuses.
+ *   - Both refs or neither: the destinations stand at one sha before the cut is pushed. A ref lagging the
+ *     other by a fast-forward beneath the cut is moved to it first; a divergence refuses.
  *   - Each push is its own spawn carrying nothing else, and the result is verified by content: the remote's
  *     sha is re-read and the tree's file count is printed, because a sha says nothing about a tree.
  *
@@ -115,13 +115,37 @@ for (const d of dests) {
   if (!out) die(2, `${remote}/${d} does not exist. This tool publishes to refs that are already there.`);
   before.set(d, out.split(/\s+/)[0]);
 }
-const distinct = [...new Set(before.values())];
-if (distinct.length > 1)
-  die(1, "REFUSED: the destinations are at DIFFERENT commits, so one count cannot describe both pushes:",
-         ...dests.map((d) => `  ${d} ${before.get(d).slice(0, 7)}`),
-         "They are ONE line of history. A `main` ahead of the session branch is a `main` whose extra commits",
-         "the next merge silently undoes -- 280 commits' worth, once, in this project. Reconcile them first and",
-         "look at WHICH is ahead: `git rev-list --left-right --count` over the two, and read the gap.");
+let distinct = [...new Set(before.values())];
+/* Reconcile: destinations on one line of history, with the leader beneath the cut, are brought to the leader
+   before the cut is pushed. The carried commits are already on the remote, so the step publishes nothing new;
+   it moves the lagging ref by a fast-forward whose count the hook checks. A divergence, or a leader the cut
+   does not contain, is refused: neither has one count. */
+if (distinct.length > 1) {
+  const ff = (a, b) => git(["merge-base", "--is-ancestor", a, b], { allowFail: true }).status === 0;
+  const [x, y] = distinct;
+  const lead = ff(x, y) ? y : ff(y, x) ? x : null;
+  if (distinct.length !== 2 || lead === null || !ff(lead, sha))
+    die(1, "REFUSED: the destinations are at DIFFERENT commits that do not reconcile by a fast-forward under",
+           `the cut ${sha.slice(0, 7)}, so one count cannot describe both pushes:`,
+           ...dests.map((d) => `  ${d} ${before.get(d).slice(0, 7)}`),
+           "A `main` ahead of the session branch is a `main` whose extra commits the next merge silently undoes.",
+           "Read the gap with `git rev-list --left-right --count` over the two before anything else.");
+  for (const d of dests) {
+    const lag = before.get(d);
+    if (lag === lead) continue;
+    const k = Number(git(["rev-list", "--count", `${lag}..${lead}`]).stdout.trim());
+    say(`RECONCILE: ${d} ${lag.slice(0, 7)} is ${k} commit(s) behind ${lead.slice(0, 7)}, already on the remote:`);
+    process.stdout.write(git(["log", "--oneline", `${lag}..${lead}`]).stdout);
+    const r = spawnSync("git", ["push", remote, `${lead}:refs/heads/${d}`],
+                        { encoding: "utf8", env: { ...process.env, APICLIENT_PUBGATE: `${lead}:${k}` } });
+    process.stderr.write(r.stderr || "");
+    const now = git(["ls-remote", remote, `refs/heads/${d}`]).stdout.trim().split(/\s+/)[0];
+    if (r.status !== 0 || now !== lead)
+      die(1, `RECONCILE OF ${d} FAILED (push exit ${r.status}, remote now ${now.slice(0, 7)}). Nothing else pushed.`);
+    before.set(d, lead);
+  }
+  distinct = [lead];
+}
 
 const old = distinct[0];
 if (old === sha) { say(`NOTHING TO PUBLISH: every destination is already at ${sha.slice(0, 7)}.`); process.exit(0); }
