@@ -1984,6 +1984,19 @@ static unsigned url_prefix_decided(UrlPrefixState s, const UrlRecord *page)
 
 static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page);
 
+/* Whether URL input `v`'s units after its page bytes are one whole read of the fragment component and nothing
+   else, or known bytes beginning with "#" after it (concolic_component_reads). A fragment component's value is
+   empty or begins with "#", so a parse whose page bytes end in §4.4's query state leaves that state at the
+   read's first unit or at the end of input, and the query is the page bytes' in every world. */
+static bool url_query_ends_at_fragment(JSContext *ctx, JSValueConst v)
+{
+    const char *srcs[2];
+    char prefixes[2], tail = 0;
+
+    return concolic_is(v) && concolic_component_reads(ctx, v, srcs, prefixes, 2, &tail) == 1 &&
+           prefixes[0] == '#' && (tail == 0 || tail == '#');
+}
+
 /* The members a setter derivation (url_set_unknown) writes and reads, as bits, and the steps it runs: URL §6.1
    URL class's setter steps, and §6.2 URLSearchParams class's update steps for `query=`. `protocol=` can drop a
    default port, so it writes the host and port too; `host=` parses a port when its value carries one. A blob
@@ -2134,6 +2147,8 @@ static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
     st = url_prefix_parse(in, len, have_base ? &b : NULL, page);
     free(in);
     url_record_free(&b);
+    if (st == URL_PREFIX_QUERY && url_query_ends_at_fragment(ctx, ops[0]))
+        return (url_prefix_decided(st, page) | 1u << URL_SEARCH) & base_mask;
     return url_prefix_decided(st, page) & base_mask;
 }
 
