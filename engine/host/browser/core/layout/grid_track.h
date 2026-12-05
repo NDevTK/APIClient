@@ -136,7 +136,8 @@ bool grid_container_inline_sizes_ask(lxb_dom_element_t *container, CssPx *min_co
    "if it spans more than one track in that axis, none of those tracks are flexible". */
 bool grid_item_track_min_is_auto(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical);
 /* css-grid-1 §6.6's content size suggestion for `item`'s width: its min-content size, clamped by a definite
-   `max-width`, as a content-box extent in CSS pixels. `item` must be a grid item of `container` and not a
+   `max-width` and, where every column it spans has a fixed max, by the stretch fit into their sum, as a
+   content-box extent in CSS pixels. `item` must be a grid item of `container` and not a
    scroll container (§6.6's first condition, which is the caller's). A replaced item, whose suggestion is
    §6.6's transferred one, is refused by name. */
 CssPx grid_item_content_size_suggestion_inline(lxb_dom_element_t *container, lxb_dom_element_t *item);

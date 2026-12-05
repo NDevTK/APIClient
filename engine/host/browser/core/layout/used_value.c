@@ -2490,9 +2490,11 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
     } else if (pct) {
         m = css_px_max(css_length_resolve_pct(w, basis), css_px(0.0));
     } else {
-        if (w.kind == CSS_LENGTH_KEYWORD && w.keyword != CSS_KEYWORD_AUTO)
-            DFAILF("%s is a grid item with an intrinsic `%s` keyword, whose css-grid-1 §6.6 specified size "
-                   "suggestion is not built. BUILD css-sizing-3 §3.2's keyword as a definite preferred size",
+        /* css-sizing-3 §3.2's intrinsic keywords are no definite size (§2: "A size that can be determined
+           without performing layout"), so they leave the specified size suggestion undefined, as `auto` does. */
+        if (w.kind == CSS_LENGTH_KEYWORD && w.keyword != CSS_KEYWORD_AUTO && !intrinsic_size_keyword(w.keyword))
+            DFAILF("%s is a grid item with a `%s` keyword outside css-sizing-3 §3.2's `auto` and intrinsic three, "
+                   "whose css-grid-1 §6.6 size suggestion is not built. BUILD the keyword's preferred size first",
                    box_subject(el, buf, sizeof buf), vertical ? "height" : "width");
         {
             ReplacedElement rep = replaced_element_of(el);
