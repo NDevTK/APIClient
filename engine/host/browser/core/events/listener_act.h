@@ -49,10 +49,12 @@ void listener_act_walk_free(ListenerActWalk *w);
    wrapper, or JS_UNDEFINED where `fn`'s act is not typing. */
 JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn);
 
-/* The event target a person's act on `fn`'s registration is dispatched at (DOM §2.9 Dispatching events): the
-   node whose listener list holds `fn`, or for a listener on the Window the document, whose event path ends at the
-   Window. A new reference, JS_UNDEFINED where no list of this realm's document holds `fn`; `*view` is HTML
-   §8.1.8.3 Event firing's step 7 value for it, the document's Window or JS_NULL (a new reference). */
+/* The element a person's pointer act on `fn`'s registration is dispatched at (DOM §2.9 Dispatching events), whose
+   event path reaches the registration: the element whose listener list holds `fn`, the document element for a
+   listener on the Document or the Window, and a shadow root's first element for one on the shadow root. A new
+   reference, JS_UNDEFINED where no list of this realm's document holds `fn` or no element's path reaches the
+   holder; `*view` is HTML §8.1.8.3 Event firing's step 7 value for it, the document's Window or JS_NULL (a new
+   reference). */
 JSValue listener_act_target(JSContext *ctx, JSValueConst fn, JSValue *view);
 
 /* An act's `target` locator for element `n` of this realm's document — `#id` for a unique identifier, otherwise

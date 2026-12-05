@@ -22774,7 +22774,8 @@ TF_UNIT void probes_actsheld(const char *js, Probe *tab, int *n) {
 }
 
 /* The rows of the `actskey` document (fixture/actskey.h): a click on `tkBtn` runs both of its listeners and a
-   click at the document reaches the Window's (the armed controls), and no act is asked through a second click
+   click on the page, located at the document and landing on the document element, reaches the Window's (the
+   armed controls), and no act is asked through a second click
    listener of a target whose click was already asked. */
 TF_UNIT void probes_actskey(const char *js, Probe *tab, int *n) {
     static const char btn[] = "\"kind\":\"click\",\"target\":\"#tkBtn\"";

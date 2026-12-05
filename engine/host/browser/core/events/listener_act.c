@@ -247,9 +247,9 @@ static char *node_act(JSContext *ctx, JSValueConst fn, lxb_dom_node_t *u, lxb_do
     return act;
 }
 
-/* The key a click's ask is recorded under: the click at the node it is dispatched at, located by `loc` (the
-   document for a Window listener, listener_act_target), so every click listener on that target shares it.
-   malloc'd. */
+/* The key a click's ask is recorded under: the click on the listener holder located by `loc` (the document for
+   a Window listener), dispatched at the element listener_act_target answers for that holder, so every click
+   listener on that holder shares it. malloc'd. */
 static char *click_key(const char *loc)
 {
     size_t n = strlen(loc) + 48;
@@ -318,10 +318,33 @@ static char *act_of_read(JSContext *ctx, JSValueConst fn)
     return NULL;
 }
 
+/* The element a person's pointer lands on whose event path (DOM §2.9 Dispatching events) reaches the listener
+   holder `u`: `u` itself for an element, the document element for the Document (and so for the Window, whose
+   path the Document's ends at), as a hit test of the viewport's blank area answers, and for a shadow root its
+   first element in tree order. NULL for a holder no pointer reaches through an element: a Document with no
+   document element, a shadow root with none, a node of another type. */
+static lxb_dom_node_t *act_pointer_element(lxb_dom_node_t *u)
+{
+    lxb_dom_node_t *n;
+
+    if (u->type == LXB_DOM_NODE_TYPE_ELEMENT) return u;
+    if (u->type == LXB_DOM_NODE_TYPE_DOCUMENT)
+        return lxb_dom_interface_node(lxb_dom_document_element(lxb_dom_interface_document(u)));
+    if (!shadow_root_is(u)) return NULL;
+    for (n = u->first_child; n && n->type != LXB_DOM_NODE_TYPE_ELEMENT; ) {
+        if (n->first_child) n = n->first_child;
+        else {
+            while (n != u && !n->next) n = n->parent;
+            n = n == u ? NULL : n->next;
+        }
+    }
+    return n;
+}
+
 static JSValue target_read(JSContext *ctx, JSValueConst fn, JSValue *view)
 {
     lxb_dom_document_t *d = document_associated(ctx);
-    lxb_dom_node_t *u;
+    lxb_dom_node_t *u, *el;
     JSValueConst win;
     char *type;
 
@@ -332,8 +355,9 @@ static JSValue target_read(JSContext *ctx, JSValueConst fn, JSValue *view)
         u = lxb_dom_interface_node(d);
     }
     free(type);
+    if (!(el = act_pointer_element(u))) return JS_UNDEFINED;
     *view = JS_DupValue(ctx, document_window_of(lxb_dom_interface_node(d)));
-    return node_wrap(ctx, u);
+    return node_wrap(ctx, el);
 }
 
 /* A walk of a document's listener registrations in listener_act_of's order (listener_act.h): the realm and its

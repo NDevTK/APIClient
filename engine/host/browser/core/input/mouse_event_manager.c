@@ -21,6 +21,7 @@
 #include "core/agent_state.h"
 #include "core/idl_slots.h"
 #include "core/dom/document.h"
+#include "core/dom/node.h"
 #include "core/events/event_target.h"
 #include "core/events/mouse_event.h"
 #include "core/events/pointer_event.h"
@@ -138,8 +139,10 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
     int r;
     int k;
 
-    DCHECK(JS_IsObject(target) && (JS_IsNull(view) || JS_IsObject(view)),
-           "a person's click was performed at no element, or with a view that is neither a Window nor null");
+    DCHECK(node_of(target) != NULL && node_of(target)->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+               (JS_IsNull(view) || JS_IsObject(view)),
+           "a person's click was performed at no element, or with a view that is neither a Window nor null — a "
+           "pointer lands on an element, and listener_act_target answers one whose path reaches the listener");
     /* Input reaches a navigable's active document only: a listener that navigated or detached the document ends
        the click there, as a browser routes the rest of the press to whatever document is active then. */
     if (!s->started) {

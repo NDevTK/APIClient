@@ -8822,8 +8822,10 @@ static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
     JSValueConst argv[2];
 
     DCHECK(JS_IsObject(target),
-           "a click act's listener is held by no node of the world its call is built in — the act was read from "
-           "that world's registrations");
+           "a click act's listener is held by no node of the world its call is built in, or by a node no "
+           "element's event path reaches (a Document with no document element, a node that is not an element, "
+           "Document or shadow root) — the act was read from that world's registrations, so the walk offered a "
+           "click no person's pointer can perform there, and must not offer one where no element reaches it");
     click = mouse_event_manager_click_new(realm);
     argv[0] = target;
     argv[1] = view;
