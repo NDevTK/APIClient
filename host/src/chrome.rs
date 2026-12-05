@@ -1,13 +1,13 @@
 //! The chrome process: the host's tab strip and toolbar, drawn by an engine instance of their own in
-//! host/sandbox's chrome role from the chrome document (chrome_document.rs) the zone composes from its view
-//! state. The instance is never handed page bytes: its one document is the zone's, at the host's own address,
+//! host/sandbox's chrome role from the chrome document (chrome_document.rs), to which the zone hands its view
+//! state as records. The instance is never handed page bytes: its one document is the zone's, at the host's own address,
 //! and a policy that runs no script and loads nothing beside it. It runs on a zone thread of its own with its own
 //! pump, so no step of the session's delays a chrome frame, and its frames reach the window's thread as checked
 //! pictures, which the zone composites above the page's.
 
 use std::sync::mpsc::Receiver;
 
-use apiclient_engine::abi::{ENGINE_STEP_DONE, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD};
+use apiclient_engine::abi::{ENGINE_STEP_STALLED, ENGINE_STEP_YIELD};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::protocol::{Grade, Picture};
 use apiclient_sandbox::Role;
@@ -35,32 +35,39 @@ pub struct ChromeEngine {
     pub ram_ceiling: Option<u64>,
 }
 
-/// The chrome thread's loop: each state the zone hands over is drawn and its picture handed to `show`; states
-/// handed while one is drawn are skipped for the newest. It ends when the zone drops its end. Named residual.
-/// Not covered: the chrome document replaced in its instance; each state is drawn by a fresh instance seating
-/// its document. Next diff builds the zone's navigation of the chrome's traversable to the new document. How its
-/// absence would show: a state change taking an instance's start-up before its frame.
+/// The chrome thread's loop: the chrome document seated once in an instance that lives as long as the thread,
+/// and each state the zone hands over applied to it as view state and its picture handed to `show`; states
+/// handed while one is drawn are skipped for the newest. It ends when the zone drops its end.
 pub fn run(
     e: ChromeEngine,
     states: Receiver<ChromeState>,
     mut show: impl FnMut(Picture),
 ) -> Result<(), EngineFailure> {
     let pump = Pump::new();
+    let mut chrome: Option<EngineProcess> = None;
     let mut shown: Option<ChromeState> = None;
     while let Ok(mut state) = states.recv() {
         state = states.try_iter().last().unwrap_or(state);
         if shown.as_ref() == Some(&state) {
             continue;
         }
-        show(draw(&pump, &e, &state)?);
+        let p = match &mut chrome {
+            Some(p) => p,
+            None => chrome.insert(seat(&pump, &e)?),
+        };
+        p.qjs_apply_view_state(chrome_document::records(&state).as_bytes())?;
+        rest(p)?;
+        show(picture(p)?);
         shown = Some(state);
     }
-    Ok(())
+    match chrome {
+        Some(p) => p.qjs_teardown(),
+        None => Ok(()),
+    }
 }
 
-/// `state`'s chrome document seated in a new instance of the chrome role, stepped until it rests on the
-/// person's next act, and its picture.
-fn draw(pump: &Pump, e: &ChromeEngine, state: &ChromeState) -> Result<Picture, EngineFailure> {
+/// The chrome document seated in a new instance of the chrome role, at rest on its first act.
+fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
     // Its own disk tier at the default budget: the chrome's document is the zone's and never near it.
     let limits = Limits {
         ram_ceiling: e.ram_ceiling,
@@ -78,22 +85,31 @@ fn draw(pump: &Pump, e: &ChromeEngine, state: &ChromeState) -> Result<Picture, E
     p.qjs_set_observed_world()?;
     p.qjs_adopt_environment(e.environment.as_bytes())?;
     p.qjs_set_presented()?;
-    let html = chrome_document::document(state);
     let facts = top_level_facts(ADDRESS, b"c1", HEADERS, b"N", b"none");
     seat_document(
         &mut p,
-        html.as_bytes(),
+        chrome_document::document().as_bytes(),
         &facts,
         false,
         b"observed,undriven,unpinned",
         None,
         &Begin::fresh(e.digest.as_bytes()),
     )?;
+    rest(&mut p)?;
+    Ok(p)
+}
+
+/// `p` stepped until it rests on the zone's next act, having asked the zone for nothing.
+fn rest(p: &mut EngineProcess) -> Result<(), EngineFailure> {
     loop {
         match p.qjs_step()? {
             ENGINE_STEP_YIELD => continue,
-            ENGINE_STEP_STALLED | ENGINE_STEP_DONE => break,
-            s => return Err(EngineFailure(format!("the chrome's step answered {s}"))),
+            ENGINE_STEP_STALLED => break,
+            s => {
+                return Err(EngineFailure(format!(
+                    "the chrome's step answered {s}, though a window presents it"
+                )));
+            }
         }
     }
     let (pending, requests) = (p.qjs_pending()?, p.qjs_host_requests()?);
@@ -104,7 +120,11 @@ fn draw(pump: &Pump, e: &ChromeEngine, state: &ChromeState) -> Result<Picture, E
             String::from_utf8_lossy(&pending),
             String::from_utf8_lossy(&requests)
         ),
-    )?;
+    )
+}
+
+/// The whole picture of `p`'s one world.
+fn picture(p: &mut EngineProcess) -> Result<Picture, EngineFailure> {
     let picture = p.qjs_paint()?;
     refuse_unless(
         picture.grade != Grade::Forced && picture.framed && picture.complete,
@@ -113,6 +133,5 @@ fn draw(pump: &Pump, e: &ChromeEngine, state: &ChromeState) -> Result<Picture, E
             picture.framed, picture.complete
         ),
     )?;
-    p.qjs_teardown()?;
     Ok(picture)
 }

@@ -1,10 +1,10 @@
-//! The chrome document: the host's tab strip and toolbar as a script-free HTML document, composed by the zone
-//! from the view state it keeps and handed to the chrome process, which lays it out and paints it with the
-//! engine's own layout. Every string in it is text the zone produced or validated, escaped as HTML text, so no
-//! page byte can add markup to the chrome. Its markup and style are engine/host/fixture/uichrome.h's and
-//! uichromeedit.h's, whose rows Chrome for Testing 155.0.8059.84 measured, so the fixtures are this document's
-//! layout oracle. An element the person can act on carries `data-intent`, naming what acting on it asks of the
-//! zone.
+//! The chrome document: the host's tab strip and toolbar as a script-free HTML document the chrome process seats
+//! once, and the view-state records (engine/host/browser/core/frame/view_state.h) that the zone hands it for each
+//! state it keeps. The document is a constant: no string of the state is ever markup, since a record's text
+//! becomes an element's one Text node and its attribute values are the zone's own words. Its markup and style
+//! are engine/host/fixture/uichrome.h's and uichromeedit.h's, whose rows Chrome for Testing 155.0.8059.84
+//! measured, so the fixtures are this document's layout oracle; the omnibox holds its text in two spans around
+//! the caret. An element the person can act on carries `data-intent`, naming what acting on it asks of the zone.
 
 /// The chrome's height in CSS pixels: the strip's 34, the bar's 40 and its 1px bottom border.
 pub const HEIGHT: u32 = 75;
@@ -41,58 +41,62 @@ border-bottom: 1px solid #dadce0; }\
 #omnibox { flex-grow: 1; height: 30px; line-height: 30px; margin-left: 6px; padding: 0 14px; \
 background: #f1f3f4; border-radius: 15px; white-space: nowrap; overflow: hidden; }\
 #omnibox.editing { background: #ffffff; border: 2px solid #1a73e8; line-height: 26px; }\
-#caret { display: inline-block; width: 1px; height: 16px; vertical-align: top; background: #1a73e8; }";
+#caret { display: inline-block; width: 1px; height: 16px; vertical-align: top; background: #1a73e8; }\
+#caret.off { display: none; }";
 
-/// `s` as HTML text content (HTML §13.1.3 Text: no `<` or `&` that starts markup), the escaping Chromium's
-/// own `base::EscapeForHTML` applies to its WebUI strings.
-fn text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// The chrome document for `state`.
-pub fn document(state: &ChromeState) -> String {
-    let off = |enabled: bool| if enabled { "button" } else { "button off" };
-    let omnibox = match &state.editing {
-        None => format!(
-            "<div id=\"omnibox\" data-intent=\"address\">{}</div>",
-            text(&state.address)
-        ),
-        Some((t, caret)) => {
-            assert!(
-                *caret <= t.chars().count(),
-                "the omnibox's caret is at {caret}, past its {} chars",
-                t.chars().count()
-            );
-            let at = t.char_indices().nth(*caret).map_or(t.len(), |(i, _)| i);
-            format!(
-                "<div id=\"omnibox\" class=\"editing\" data-intent=\"address\">{}<span id=\"caret\"></span>{}</div>",
-                text(&t[..at]),
-                text(&t[at..])
-            )
-        }
-    };
+/// The chrome document, whose elements the records of `records` name by ID.
+pub fn document() -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>APIClient</title><style>{STYLE}</style></head>\
-         <body><div id=\"strip\"><div id=\"tab\"><div id=\"spinner\"{}></div><div id=\"tab-title\">{}</div></div>\
-         </div><div id=\"bar\"><div id=\"back\" class=\"{}\" data-intent=\"back\">&#x2190;</div>\
-         <div id=\"forward\" class=\"{}\" data-intent=\"forward\">&#x2192;</div>\
-         <div id=\"reload\" class=\"button\" data-intent=\"reload\">&#x21BB;</div>{omnibox}</div></body></html>",
-        if state.loading { "" } else { " class=\"idle\"" },
-        text(&state.title),
-        off(state.can_back),
-        off(state.can_forward),
+         <body><div id=\"strip\"><div id=\"tab\"><div id=\"spinner\"></div><div id=\"tab-title\"></div></div>\
+         </div><div id=\"bar\"><div id=\"back\" class=\"button\" data-intent=\"back\">&#x2190;</div>\
+         <div id=\"forward\" class=\"button\" data-intent=\"forward\">&#x2192;</div>\
+         <div id=\"reload\" class=\"button\" data-intent=\"reload\">&#x21BB;</div>\
+         <div id=\"omnibox\" data-intent=\"address\"><span id=\"address\"></span><span id=\"caret\"></span>\
+         <span id=\"address-after\"></span></div></div></body></html>"
     )
+}
+
+/// `s` as a record's value: a tab or a line break, which end a record's field, becomes a space, and a NUL, which
+/// the ABI's string cannot carry, U+FFFD, as the HTML parser replaces one in a title (HTML §13.2.5.2 RCDATA state).
+fn field(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\t' | '\n' | '\r' => ' ',
+            '\0' => '\u{FFFD}',
+            c => c,
+        })
+        .collect()
+}
+
+/// The view-state records that make the chrome document show `state`: every bound element's text or class.
+pub fn records(state: &ChromeState) -> String {
+    let button = |enabled: bool| if enabled { "button" } else { "button off" };
+    let (omnibox, before, caret, after) = match &state.editing {
+        None => ("", field(&state.address), "off", String::new()),
+        Some((t, at)) => {
+            assert!(
+                *at <= t.chars().count(),
+                "the omnibox's caret is at {at}, past its {} chars",
+                t.chars().count()
+            );
+            let split = t.char_indices().nth(*at).map_or(t.len(), |(i, _)| i);
+            ("editing", field(&t[..split]), "", field(&t[split..]))
+        }
+    };
+    [
+        ("spinner", "class", if state.loading { "" } else { "idle" }),
+        ("tab-title", "#text", &field(&state.title)),
+        ("back", "class", button(state.can_back)),
+        ("forward", "class", button(state.can_forward)),
+        ("omnibox", "class", omnibox),
+        ("address", "#text", &before),
+        ("caret", "class", caret),
+        ("address-after", "#text", &after),
+    ]
+    .iter()
+    .map(|(id, name, value)| format!("{id}\t{name}\t{value}\n"))
+    .collect()
 }
 
 #[cfg(test)]
@@ -110,31 +114,38 @@ mod tests {
         }
     }
 
-    /// The idle state composes uichrome.h's elements, the spinner's idle class added.
+    /// The document is uichrome.h's elements, with the omnibox's spans, and no script.
     #[test]
-    fn idle_is_the_fixture_body() {
-        let d = document(&idle());
+    fn the_document_is_the_fixtures() {
+        let d = document();
         assert!(d.contains(
-            "<div id=\"strip\"><div id=\"tab\"><div id=\"spinner\" class=\"idle\"></div>\
-             <div id=\"tab-title\">Example Domain</div></div></div>"
+            "<div id=\"strip\"><div id=\"tab\"><div id=\"spinner\"></div><div id=\"tab-title\"></div></div>"
         ));
         assert!(
-            d.contains("<div id=\"back\" class=\"button off\" data-intent=\"back\">&#x2190;</div>")
-        );
-        assert!(
-            d.contains("<div id=\"omnibox\" data-intent=\"address\">https://example.com/</div>")
+            d.contains("<div id=\"reload\" class=\"button\" data-intent=\"reload\">&#x21BB;</div>")
         );
         assert!(!d.contains("<script"));
     }
 
-    /// Page-chosen text cannot add markup: a title is text.
+    /// The idle state names every bound element once, in its own words.
+    #[test]
+    fn the_idle_records() {
+        assert_eq!(
+            records(&idle()),
+            "spinner\tclass\tidle\ntab-title\t#text\tExample Domain\nback\tclass\tbutton off\n\
+             forward\tclass\tbutton off\nomnibox\tclass\t\naddress\t#text\thttps://example.com/\n\
+             caret\tclass\toff\naddress-after\t#text\t\n"
+        );
+    }
+
+    /// A page-chosen title is a record's text, whatever it spells; a field's separators cannot enter it.
     #[test]
     fn a_title_is_text() {
         let mut s = idle();
-        s.title = "<img src=x onerror=alert(1)>&".to_owned();
-        let d = document(&s);
-        assert!(d.contains("&lt;img src=x onerror=alert(1)&gt;&amp;"));
-        assert!(!d.contains("<img"));
+        s.title = "<img src=x onerror=alert(1)>\tx\ny\0".to_owned();
+        assert!(
+            records(&s).contains("tab-title\t#text\t<img src=x onerror=alert(1)> x y\u{FFFD}\n")
+        );
     }
 
     /// The caret splits the edit at a char boundary.
@@ -142,9 +153,7 @@ mod tests {
     fn the_caret_splits_the_edit() {
         let mut s = idle();
         s.editing = Some(("héllo".to_owned(), 2));
-        let d = document(&s);
-        assert!(d.contains(
-            "<div id=\"omnibox\" class=\"editing\" data-intent=\"address\">hé<span id=\"caret\"></span>llo</div>"
-        ));
+        let r = records(&s);
+        assert!(r.contains("omnibox\tclass\tediting\naddress\t#text\thé\ncaret\tclass\t\naddress-after\t#text\tllo\n"));
     }
 }

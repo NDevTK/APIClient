@@ -1331,6 +1331,17 @@ QJS_EXPORT void qjs_person_click(double client_x, double client_y, double screen
     engine_person_click(client_x, client_y, screen_x, screen_y);
 }
 
+/* The zone's view state for the document a window presents (core/frame/view_state.h's records, NUL-terminated):
+   queued for its next task boundary (engine_view_state). Host time, between steps, after qjs_begin; the zone
+   hands it to the chrome's instance, whose document it composed. */
+QJS_EXPORT void qjs_apply_view_state(const char *records)
+{
+    DCHECK(g_begun && g_observed_world, "the zone's view state was handed to an instance that does not run one "
+                                        "presented world, or before its frontier was seeded");
+    CHECK(records != NULL, "qjs_apply_view_state was handed no records");
+    engine_view_state(records, strlen(records));
+}
+
 /* Set-Cookie fields of responses the trusted zone fetched for documents of this agent's origin, as a JSON array
    of [URL, field] pairs, received into the agent's jar (cookie_jar_receive_http_pairs) on the host's time, so
    every timeline reads them. The zone hands an instance its root document's fields after qjs_init and before

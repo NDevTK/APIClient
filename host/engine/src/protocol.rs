@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 18;
+pub const VERSION: u16 = 19;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -177,6 +177,9 @@ pub enum Call {
         screen_x: f64,
         screen_y: f64,
     },
+    /// qjs_apply_view_state: the zone's view state for the presented document, core/frame/view_state.h's
+    /// records; after Begin.
+    ApplyViewState(Vec<u8>),
 }
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
@@ -237,6 +240,7 @@ impl Call {
             | Call::SetPresented
             | Call::SetPopupsAllowed
             | Call::PersonClick { .. }
+            | Call::ApplyViewState(_)
             | Call::RequestPark => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
@@ -391,6 +395,7 @@ const LEVEL1_ACCOUNT: u8 = 43;
 const SET_POPUPS_ALLOWED: u8 = 44;
 const ADOPT_ENVIRONMENT: u8 = 45;
 const PERSON_CLICK: u8 = 46;
+const APPLY_VIEW_STATE: u8 = 47;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -631,6 +636,7 @@ impl Call {
                 }
                 w.frame()
             }
+            Call::ApplyViewState(b) => one(APPLY_VIEW_STATE, b),
             Call::SetAttackerSite(b) => one(SET_ATTACKER_SITE, b),
             Call::SetBinaryDigest(b) => one(SET_BINARY_DIGEST, b),
             Call::ReceiveCookies(b) => one(RECEIVE_COOKIES, b),
@@ -852,6 +858,7 @@ impl Call {
                 screen_x: f64::from_bits(r.u64()?),
                 screen_y: f64::from_bits(r.u64()?),
             },
+            APPLY_VIEW_STATE => Call::ApplyViewState(r.bytes()?),
             SET_ATTACKER_SITE => Call::SetAttackerSite(r.bytes()?),
             SET_BINARY_DIGEST => Call::SetBinaryDigest(r.bytes()?),
             RECEIVE_COOKIES => Call::ReceiveCookies(r.bytes()?),
@@ -1206,6 +1213,7 @@ mod tests {
                 screen_x: 12.5,
                 screen_y: 92.0,
             },
+            Call::ApplyViewState(b"tab-title\t#text\tExample Domain\n".to_vec()),
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

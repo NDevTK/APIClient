@@ -50,6 +50,8 @@ QJS_EXPORT void qjs_set_observed_world(void);
    qjs_set_observed_world and before qjs_begin (main.c). */
 QJS_EXPORT void qjs_set_presented(void);
 QJS_EXPORT void qjs_person_click(double client_x, double client_y, double screen_x, double screen_y);
+/* The zone's view state for the presented document, core/frame/view_state.h's records; between steps (main.c). */
+QJS_EXPORT void qjs_apply_view_state(const char *records);
 /* The profile's popups content setting allows popups, so HTML §7.3.1.7 step 8's popup blocker is off; stated
    before qjs_init (main.c). An instance that states nothing blocks them, as Chrome's default setting does. */
 QJS_EXPORT void qjs_set_popups_allowed(void);

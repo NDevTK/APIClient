@@ -106,6 +106,7 @@ static const IdlArgType ADJ_HTML[2] = { IDL_DOMSTRING, IDL_STRING_UNLESS_IFACE }
 #include "core/dom/slot.h"
 #include "core/dom/document.h"
 #include "core/dom/render_blocking.h"
+#include "core/frame/view_state.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -3397,6 +3398,7 @@ void element_init(JSContext *ctx)
     html_style_element_init(ctx);
     html_element_init(ctx);   /* the HTML half, which builds HTMLElement and the per-tag interfaces on this */
     svg_element_init(ctx);    /* SVG 2's SVGElement, after the HTML half whose mixin installer it calls */
+    view_state_init(ctx);     /* the zone's view state, which writes this group's attributes and text */
     agent_state_ptr("element", &g_element_rt,
                     "the runtime this whole DOM group declared into, and the declaration latch");
     agent_state_atom("element", &g_attrs_key, "the [SameObject] NamedNodeMap cache slot on an element's wrapper");
@@ -3530,6 +3532,7 @@ void element_free(JSRuntime *rt)
                         "never ran and a custom element never upgraded, and the mutation that recorded them "
                         "was not inside a declared member");
     tree_steps_scratch_release();
+    view_state_free();   /* the reverse of element_init, whose last declaration it is */
     /* Pointer Events 4 §4's `partial interface Element`, BEFORE element_view_free because element_init runs
        the two the other way round. Its slot is declared under this row, so the undo below is what resets it
        and this call is the claim that entitles the undo to — see core/events/pointer_capture.c. */

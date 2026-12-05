@@ -7,6 +7,7 @@
 #include "core/clipboard/data_transfer.h"   /* a drop act's drag data store */
 #include "core/events/drag_event.h"        /* a drop act's DragEvent */
 #include "core/input/mouse_event_manager.h"   /* a click act: a person's click at the listener's target */
+#include "core/frame/view_state.h"              /* a presented act: the zone's view state */
 #include "core/file/file_system.h"         /* a drop act's user file */
 #include "core/dom/user_scroll.h"           /* a scroll act's task */
 #include "core/intersection_observer/intersection_observer.h"   /* a scroll act's target */
@@ -1211,13 +1212,18 @@ static int g_presented;
    which of the two the timeline waits for. */
 int engine_held_open(void) { return g_referenced || g_presented; }
 
-/* The person's clicks the zone handed this presented instance (engine_person_click) that no timeline has taken
-   yet, oldest first: input waiting for the user interaction task source's next task, not state of any flow, so
-   it is held here until a timeline takes it into its own frame. A session that does not fork has one timeline
-   per document, so each act is taken once. */
-typedef struct { double client_x, client_y, screen_x, screen_y; } PersonClick;
-static PersonClick *g_person_clicks;
-static int g_person_clicks_n, g_person_clicks_cap;
+/* The acts the zone handed this presented instance that no timeline has taken yet, oldest first: the person's
+   clicks (engine_person_click) and the zone's view state (engine_view_state). Input waiting for its task source's
+   next task, not state of any flow, so it is held here until a timeline takes it into its own frame. A session
+   that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
+   until the act is taken. */
+typedef struct {
+    double client_x, client_y, screen_x, screen_y;   /* a click */
+    char  *records;                                  /* view state; NULL for a click */
+    size_t records_len;
+} PresentedAct;
+static PresentedAct *g_presented_acts;
+static int g_presented_acts_n, g_presented_acts_cap;
 
 /* The browser layer's document-load lifecycle, asked when a flow has run everything the document gave it. */
 static int (*g_docdone_hook)(JSContext *ctx);
@@ -9831,15 +9837,16 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
 
 static JSContext *engine_act_realm(JSContext *ctx);
 
-/* The person's oldest click, taken by `f` at a task boundary as the next task of the user interaction task source
-   (HTML §8.1.7.1 Generic task sources): its call (core/input/mouse_event_manager.h's person click) is installed as
-   the flow's frame. The act is the person's own, so it is no fork and marks nothing: the window shows this world.
-   Answers whether an act was taken. */
+/* The oldest presented act, taken by `f` at a task boundary as its task source's next task (HTML §8.1.7.1 Generic
+   task sources): a person's click on the user interaction task source, its call core/input/mouse_event_manager.h's
+   person click; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
+   call is installed as the flow's frame. The act is the person's or the zone's own, so it is no fork and marks
+   nothing: the window shows this world. Answers whether an act was taken. */
 static bool engine_person_act(JSContext *ctx, Flow *f) {
     JSContext *doc;
-    PersonClick c;
+    PresentedAct c;
 
-    if (g_person_clicks_n == 0) return false;
+    if (g_presented_acts_n == 0) return false;
     DCHECK(g_presented && !g_sess_forking && flow_running() == f && flow_frame(f) == NULL,
            "the person's act was taken in an instance no window presents, in a session that forks, by a flow that "
            "is not running, or with a frame live — it is queued only on a presented instance and taken at a task "
@@ -9847,31 +9854,54 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
     doc = engine_act_realm(ctx);
     DCHECK(doc != NULL, "the person clicked a window whose top-level traversable shows no document of this agent — "
                         "route the person's input to the instance holding the active document");
-    c = g_person_clicks[0];
-    memmove(g_person_clicks, g_person_clicks + 1, (size_t)--g_person_clicks_n * sizeof *g_person_clicks);
-    flow_install_base(f, doc, mouse_event_manager_person_click_flow(doc, c.client_x, c.client_y, c.screen_x,
-                                                                    c.screen_y));
+    c = g_presented_acts[0];
+    memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
+    if (c.records) {
+        flow_install_base(f, doc, view_state_apply_flow(doc, c.records, c.records_len));
+        free(c.records);
+    } else {
+        flow_install_base(f, doc, mouse_event_manager_person_click_flow(doc, c.client_x, c.client_y, c.screen_x,
+                                                                        c.screen_y));
+    }
     return true;
 }
 
-void engine_person_click(double client_x, double client_y, double screen_x, double screen_y) {
+/* `a` queued as the presented instance's newest act, every timeline resting on the person woken. */
+static void engine_presented_act_queue(PresentedAct a) {
     int n = flow_count();
 
-    DCHECK(g_presented && g_sess_live && !g_sess_forking,
-           "the person's click was handed to an instance no window presents, or one whose session ended or forks — "
-           "the zone routes the person's input to the presented instance only");
-    if (g_person_clicks_n == g_person_clicks_cap) {
-        int cap = g_person_clicks_cap ? 2 * g_person_clicks_cap : 4;
-        PersonClick *grown = realloc(g_person_clicks, (size_t)cap * sizeof *grown);
+    if (g_presented_acts_n == g_presented_acts_cap) {
+        int cap = g_presented_acts_cap ? 2 * g_presented_acts_cap : 4;
+        PresentedAct *grown = realloc(g_presented_acts, (size_t)cap * sizeof *grown);
 
-        CHECK(grown != NULL, "engine: OOM queueing the person's click");
-        g_person_clicks = grown;
-        g_person_clicks_cap = cap;
+        CHECK(grown != NULL, "engine: OOM queueing a presented act");
+        g_presented_acts = grown;
+        g_presented_acts_cap = cap;
     }
-    g_person_clicks[g_person_clicks_n++] = (PersonClick){ client_x, client_y, screen_x, screen_y };
+    g_presented_acts[g_presented_acts_n++] = a;
     /* A timeline resting on the person (STEP_UNIT_AWAIT_PERSON) is host-owed and out of the pick; this act is
        the host's answer to it. */
     for (int i = 0; i < n; i++) flow_clear_host_owed(flow_at(i));
+}
+
+void engine_person_click(double client_x, double client_y, double screen_x, double screen_y) {
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's click was handed to an instance no window presents, or one whose session ended or forks — "
+           "the zone routes the person's input to the presented instance only");
+    engine_presented_act_queue((PresentedAct){ client_x, client_y, screen_x, screen_y, NULL, 0 });
+}
+
+void engine_view_state(const char *records, size_t len) {
+    char *own;
+
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the zone's view state was handed to an instance no window presents, or one whose session ended or "
+           "forks — the zone hands view state to the chrome's presented instance only");
+    DCHECK(view_state_records_valid(records, len), "the zone's view state is not a list of records");
+    own = malloc(len ? len : 1);
+    CHECK(own != NULL, "engine: OOM queueing the zone's view state");
+    memcpy(own, records, len);
+    engine_presented_act_queue((PresentedAct){ 0, 0, 0, 0, own, len });
 }
 
 /* The realm whose document the acts target: the active document of the navigable the session's page was loaded in
@@ -15425,6 +15455,11 @@ static int64_t engine_now_ms(void) { return engine_now_us() / 1000; }
    installed over a runtime whose flows are gone. */
 static void engine_session_close(void) {
     pick_ledger_close(g_step_work, g_flows_sold);
+    /* Acts no timeline took before the session ended are dropped with it; a view state owns its records. */
+    for (int i = 0; i < g_presented_acts_n; i++) free(g_presented_acts[i].records);
+    free(g_presented_acts);
+    g_presented_acts = NULL;
+    g_presented_acts_n = g_presented_acts_cap = 0;
     /* The frontier a closed session leaves is a set of snapshots: every flow's decision state in its own blob, its
        COW delta unapplied and its DOM head detached. That holds for every member but the one the scheduler is
        holding, whose state is live in decide.c's globals and applied to the heap and document, so the last act of

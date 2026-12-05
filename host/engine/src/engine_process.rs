@@ -297,6 +297,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             Event::Unit
         }
         Call::AdoptEnvironment(lines) => Event::Bytes(inst.qjs_adopt_environment(&lines)),
+        Call::ApplyViewState(records) => {
+            inst.qjs_apply_view_state(&records);
+            Event::Unit
+        }
         // The engine's answer is held to the shape the zone refuses others by, as main.c's DCHECKs hold it.
         Call::Paint => {
             let p = inst.qjs_paint();

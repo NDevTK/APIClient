@@ -774,6 +774,12 @@ impl EngineProcess {
         })
     }
 
+    /// The zone's view state for the presented document: core/frame/view_state.h's records, which the zone
+    /// composed from the document it seated; between steps, after `qjs_begin`.
+    pub fn qjs_apply_view_state(&mut self, records: &[u8]) -> Result<(), EngineFailure> {
+        self.unit_call(Call::ApplyViewState(records.to_vec()))
+    }
+
     /// The environment the instance runs under, `api call value` lines (engine/host/solver/env_record.h);
     /// stated before `qjs_init`. The zone composed the lines, so a refusal is the engine's failure.
     pub fn qjs_adopt_environment(&mut self, lines: &[u8]) -> Result<(), EngineFailure> {

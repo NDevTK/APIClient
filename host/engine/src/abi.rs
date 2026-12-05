@@ -77,6 +77,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_set_popups_allowed", "()"),
     ("qjs_person_click", "(f64,f64,f64,f64)"),
     ("qjs_adopt_environment", "i64(i64)"),
+    ("qjs_apply_view_state", "(i64)"),
 ];
 
 pub struct ExportTable {
@@ -586,6 +587,13 @@ impl EngineInstance {
     pub fn qjs_person_click(&mut self, client_x: f64, client_y: f64, screen_x: f64, screen_y: f64) {
         let a = [client_x, client_y, screen_x, screen_y].map(|v| Val::F64(v.to_bits()));
         self.call("qjs_person_click", &a, &mut []);
+    }
+
+    /// qjs_apply_view_state: the zone's view state for the presented document, core/frame/view_state.h's records.
+    pub fn qjs_apply_view_state(&mut self, records: &[u8]) {
+        let a = [self.str_arg(records)];
+        self.call("qjs_apply_view_state", &a, &mut []);
+        self.release_args(&a);
     }
 
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; answers the

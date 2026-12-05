@@ -399,6 +399,10 @@ void engine_set_presented(void);
    task boundary, where its timeline runs the hit test and the click (core/input/mouse_event_manager.h). Host time,
    between steps; only for a presented instance (asserted). */
 void engine_person_click(double client_x, double client_y, double screen_x, double screen_y);
+/* The zone's view state `records` (`len` bytes, core/frame/view_state.h's records) for the presented document:
+   queued for its next task boundary, where its timeline applies them. Host time, between steps; only for a
+   presented instance (asserted). The bytes are copied. */
+void engine_view_state(const char *records, size_t len);
 /* Whether a peer's reference or a window's presentation keeps this instance's last timeline from finishing. */
 int  engine_held_open(void);
 struct SourceCutLog;
