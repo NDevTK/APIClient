@@ -21,7 +21,9 @@ const data = join(wpt, 'url', 'resources', 'urltestdata.json');
 if (!existsSync(data)) { console.log('  no WPT checkout at ' + wpt + ' (url/resources/urltestdata.json)'); process.exit(2); }
 
 function lexborBinary() {
-  const archive = lexborNativeArchive(join(ROOT, 'engine'), 'url-rows');
+  let archive;
+  try { archive = lexborNativeArchive(join(ROOT, 'engine'), 'url-rows'); }
+  catch (e) { console.log('  ' + e.message); process.exit(2); }
   const src = join(ROOT, 'testing', 'native', 'lexbor_url_rows.c');
   const bin = join(ROOT, 'engine', '.work', 'url-rows', 'lexbor_url_rows-' +
                    createHash('sha256').update(readFileSync(src)).update(archive).digest('hex').slice(0, 16));

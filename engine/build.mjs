@@ -6426,10 +6426,8 @@ console.log("[rev] the source-derived field contracts were taken at that revisio
    drops the one line of a version string that carries one — THAT CLAUSE READ ``toolchain()` drops'' until the
    identity moved there, and the drop is the same drop at a different address, which is the kind of detail a
    reader checks by opening the file the sentence names.
-   AND THE STORE NOW HOLDS A THIRD KIND OF NAME WHOSE ARGUMENT IS NOT THIS PARAGRAPH'S: the native lexbor
-   archive, `liblexbor_static-<id>.a`, which `engine/lexbor_source.mjs` names and whose id collapses NOTHING —
-   it holds no path this tree owns, so there is nothing for an `unroot` to remove and collapsing a prefix two
-   checkouts do not share would be the false hit this whole scheme may not have. The argument is at that file,
+   The store also holds the corpus runners' lexbor archive, `liblexbor_static-<id>.a`, named by
+   `engine/lexbor_source.mjs` with its own `-I` paths collapsed the same way; the argument is at that file,
    beside the name it is about. NO NON-VACUOUS ASSERT IS AVAILABLE HERE AND THAT IS WORTH SAYING RATHER THAN WRITING
    A VACUOUS ONE: "the unrooted text holds no ROOT" is true of `unroot`'s own output by definition, and the wider
    predicate — "holds no absolute path" — would FIRE ON A CORRECT FLAG, because an out-of-tree toolchain header
@@ -6491,12 +6489,8 @@ console.log("[rev] the source-derived field contracts were taken at that revisio
    HOW ITS ABSENCE WOULD SHOW: a `@WHY` from a native binary names a `file` whose directory prefix is a snapshot
    path OTHER than the one the run's own `act` line names. The observation is the comparison of those two
    strings; it needs no knowledge of which assertion fired, and it is available in any log that holds both. */
-/* THE RESOLUTION IS `engine/obj_store.mjs`'s AND NOT THIS FILE'S, and the move is what closed the native
-   lexbor archive's refusal rather than anything about cmake. `engine/wpt.mjs` is the second consumer of a
-   cached archive and could reach NEITHER this variable nor `toolchain()`'s identity, so that archive stayed a
-   fixed name plus a sidecar in a per-snapshot directory and every frozen build paid its cmake+make — for want
-   of a place to put two helpers. A copy of them beside it would have been the shape `lexbor_source.mjs`'s own
-   header forbids: two programs deciding independently what a cached artifact was built from.
+/* The resolution is `engine/obj_store.mjs`'s and not this file's, because `engine/lexbor_source.mjs` caches
+   an archive too, and two programs deciding independently what a cached artifact was built from drift.
    THE CALLER IS TOLD WHICH STORE IT GOT rather than re-reading the environment, because a second read of one
    variable is a second answer to one question — and here the two answers would be the banner and the
    behaviour. */

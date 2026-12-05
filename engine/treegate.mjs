@@ -24,7 +24,8 @@ const die = (msg) => { console.error('[treegate] ' + msg); process.exit(2); };
 const work = join(ENGINE, '.work', 'treegate-' + process.pid);
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
-const archive = lexborNativeArchive(ENGINE, 'treegate');
+let archive;
+try { archive = lexborNativeArchive(ENGINE, 'treegate'); } catch (e) { die(e.message); }
 const bin = join(work, 'tc');
 try {
   execFileSync('clang', ['-O1', '-g', '-Wall', '-Werror', '-I', join(ENGINE, 'lexbor', 'source'),

@@ -1,15 +1,10 @@
 /* WHERE A NAMED ARTIFACT IS PUBLISHED, AND WHAT THE NAME IS A FACT ABOUT — one answer, for every tool here.
  *
- * WHY IT IS ITS OWN FILE, AND IT IS THE SAME ARGUMENT `engine/lexbor_source.mjs` MAKES FOR ITSELF. That file
- * says one archive-identity answer must be imported by everything that caches an archive, because "a second
- * copy of it is the same shape as the defect it removes: two programs deciding independently whether the same
- * source changed". The two primitives below were `engine/build.mjs`'s alone — the `APICLIENT_OBJ_STORE`
- * resolution and the version-text identity every object in that store is named under — and the second consumer
- * of a cached archive (`engine/wpt.mjs`, through `lexborNativeArchive`) could reach NEITHER. So the native
- * lexbor archive stayed a FIXED NAME plus a SIDECAR in a per-snapshot directory and every frozen build paid its
- * cmake+make, for want of a place to put two helpers rather than for any reason about cmake.
+ * It is its own file because every tool that caches an artifact (engine/build.mjs, engine/lexbor_source.mjs,
+ * the pinned-library builders) must name it by one identity: two programs deciding independently whether the
+ * same input changed drift.
  *
- * NOTHING HERE DERIVES THE LAYOUT, which is `lexbor_source.mjs`'s rule for `srcDir` applied to the store: the
+ * Nothing here derives the layout: the
  * engine directory is taken as an ARGUMENT, because the callers reach it by their own constants and a copy
  * guessed at here would be another place the layout is written down.
  *
@@ -402,8 +397,7 @@ function prune(dir, maxBytes) {
  *
  * A TOOL THAT IS NOT INSTALLED AND A TOOL THAT FAILED ARE DIFFERENT FACTS, and only one of them writes to
  * stderr: a spawn that never started answers `status: null` with an empty `stderr` and puts the reason in
- * `error`. The refusal below reports which, because `lexbor_source.mjs` had already paid for printing the
- * stream alone — a bare failure line and a blank line, on a box with no cmake on it. */
+ * `error`, and the refusal below reports which. */
 export function toolIdentity(name, cc, versionArgv, versionOk, flags, pathIndependent) {
   const v = spawnSync(cc, versionArgv, { encoding: "utf8" });
   /* `InstalledDir` NAMES WHERE THE TOOL IS, WHICH IS NOT WHAT IT IS — clang prints an absolute one and it moves
@@ -420,27 +414,4 @@ export function toolIdentity(name, cc, versionArgv, versionOk, flags, pathIndepe
   }
   return createHash("sha256").update(text + "\0" + pathIndependent(flags.join("\0")))
                              .digest("hex").slice(0, 12);
-}
-
-/* A CMAKE CACHE IS CMAKE'S OWN ANSWER ABOUT WHAT IT PICKED, which is why it is read rather than predicted.
-   `CMAKE_C_COMPILER` is resolved by cmake from `CMAKE_C_COMPILER`, then `$CC`, then a platform candidate list,
-   and re-deriving that order here would be a second copy of a rule this file cannot be right about — and being
-   wrong about it is a FALSE HIT, since an archive gcc emitted would keep the name clang's asks for. MEASURED
-   from a real frozen build's cache: `CMAKE_C_COMPILER:FILEPATH=/usr/bin/cc`, which resolves to
-   `x86_64-linux-gnu-gcc-13` on this box and is NOT the `clang` the native target compiles its own sources with.
-   `CMAKE_HOME_DIRECTORY` IS WHY A CACHE MAY BE REUSED OR MAY NOT: it records WHERE the source was, and cmake
-   REFUSES to reconfigure across a move ("The source … does not match the source … used to generate cache"), so
-   a cache naming another source directory answers about another configuration.
-   THE KEYS ARE `:TYPE=VALUE`, and the type is dropped: the caller asks for a variable and a cache that records
-   it as `FILEPATH` today and something else tomorrow is the same answer. Absent is returned as null, which is a
-   positive answer — "this cache does not record that" — and never an empty string a caller could hash. */
-export function cmakeCacheVars(cacheFile, names) {
-  let text;
-  try { text = readFileSync(cacheFile, "utf8"); } catch { return null; }
-  const out = Object.fromEntries(names.map((n) => [n, null]));
-  for (const line of text.split("\n")) {
-    const m = /^([A-Za-z0-9_]+):[A-Za-z]+=(.*)$/.exec(line.trim());
-    if (m && Object.prototype.hasOwnProperty.call(out, m[1]) && out[m[1]] === null) out[m[1]] = m[2];
-  }
-  return out;
 }
