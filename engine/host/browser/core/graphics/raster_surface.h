@@ -74,6 +74,11 @@ void raster_paint_span(void *user, int y, int x, int len, double coverage);
    own indexing error and are asserted. */
 void raster_surface_get(const RasterSurface *s, int x, int y, uint8_t rgba[4]);
 
+/* `src` composited onto `dst` of the same size with every source alpha scaled by `alpha`, source-over as
+   raster_paint_span composites: the step css-color-4 §3.3 "Transparency: the opacity property" describes, an
+   offscreen rendering blended "into the current composite rendering". */
+void raster_surface_composite(RasterSurface *dst, const RasterSurface *src, double alpha);
+
 /* THE ONE QUANTIZATION — a component in [0, 1] to the byte this surface stores, clamped and rounded half up.
    IT IS EXPORTED SO THERE IS ONE ANSWER AND NOT TWO. A second compositor — core/paint/display_list_raster.c's
    image sink is the first — has to turn the same doubles into the same bytes, and a private copy of

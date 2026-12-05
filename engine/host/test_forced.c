@@ -49717,11 +49717,78 @@ static size_t tf_bitmap_red(const DisplayList *dl)
                    dl->img[i].rgba[k + 3] == 255;
     return red;
 }
-/* css-backgrounds-3 §4 "Rounded Corners" painted: absolutely positioned boxes with `border-radius` appended to
-   the fixture's active document, painted, rasterized at one device pixel per CSS pixel and sampled. Chrome for
-   Testing 155.0.8059.84 gives every sample (headless, 400x300, device scale 1; the same boxes in
-   paint1-chrome/radius.html of the lane scratchpad). A sample Chrome leaves white is asked to equal the same
-   paint without the boxes. Each sample is at least a pixel from a curve, so anti-aliasing does not decide it. */
+/* A paint of the fixture's active document with absolutely positioned, border-box `div`s appended to its body,
+   each `<div style=STYLE>` nested in the box before it when its style starts with `>`; the first box is a white
+   backdrop over 400x300 CSS pixels, so a sample reads the boxes over white as Chrome's screenshot of the same
+   boxes does. Rasterized at one device pixel per CSS pixel into `out`, 400x300; the boxes are removed again. */
+static void tf_paint_boxes(JSContext *ctx, lxb_html_document_t *dom, const char *const *style, size_t n,
+                           RasterSurface *out)
+{
+    lxb_dom_document_t *d = lxb_dom_interface_document(dom);
+    lxb_dom_element_t *root = lxb_dom_document_element(d);
+    lxb_dom_element_t *body = lxb_dom_interface_element(lxb_html_document_body_element(dom));
+    lxb_dom_element_t *box[16], *backdrop;
+    DisplayList dl;
+    DisplayListRasterCount count;
+    BoxPaintCensus census;
+    static const char BACKDROP[] = "position:absolute;left:0;top:0;width:400px;height:300px;background:#ffffff";
+    char css[256];
+    size_t i;
+    bool ok;
+
+    CHECK(root != NULL && body != NULL, "the fixture's active document has no root or no body to paint boxes in");
+    CHECK(n <= COUNTOF(box), "a paint selftest asked for more boxes than tf_paint_boxes holds");
+    backdrop = document_create_element_html(d, "div", 3);
+    lxb_dom_element_set_attribute(backdrop, (const lxb_char_t *)"style", 5, (const lxb_char_t *)BACKDROP,
+                                  strlen(BACKDROP));
+    dom_cow_append_baseline(lxb_dom_interface_node(body), lxb_dom_interface_node(backdrop));
+    for (i = 0; i < n; i++) {
+        bool nested = style[i][0] == '>';
+
+        CHECK(!nested || i > 0, "a paint selftest nested its first box in nothing");
+        snprintf(css, sizeof css, "position:absolute;box-sizing:border-box;%s", style[i] + nested);
+        box[i] = document_create_element_html(d, "div", 3);
+        lxb_dom_element_set_attribute(box[i], (const lxb_char_t *)"style", 5, (const lxb_char_t *)css, strlen(css));
+        dom_cow_append_baseline(lxb_dom_interface_node(nested ? box[i - 1] : body), lxb_dom_interface_node(box[i]));
+    }
+    display_list_init(&dl);
+    ok = tf_box_paint(ctx, root, &dl, &census);
+    for (i = n; i-- > 0;)
+        if (style[i][0] != '>') dom_cow_discard_baseline(lxb_dom_interface_node(box[i]));
+    dom_cow_discard_baseline(lxb_dom_interface_node(backdrop));
+    CHECK(ok, "a paint of the fixture document with boxes appended stopped short");
+    raster_surface_init(out, 400, 300);
+    display_list_raster(&dl, 1.0, out, &count);
+    display_list_free(&dl);
+}
+
+/* One sample of a paint: pixel (x, y) and the colour Chrome for Testing 155.0.8059.84 paints there. */
+typedef struct {
+    int x, y;
+    long rgb;
+    const char *why;
+} TfPaintSample;
+
+/* Each sample within 8 of Chrome's value per channel and opaque, since every box sits over the white backdrop. */
+static void tf_paint_samples(const RasterSurface *s, const TfPaintSample *sample, size_t n, const char *tag)
+{
+    for (size_t i = 0; i < n; i++) {
+        uint8_t got[4], want[4] = { (uint8_t)(sample[i].rgb >> 16), (uint8_t)(sample[i].rgb >> 8),
+                                    (uint8_t)sample[i].rgb, 255 };
+        int k, off = 0;
+
+        raster_surface_get(s, sample[i].x, sample[i].y, got);
+        for (k = 0; k < 4; k++) off |= abs((int)got[k] - (int)want[k]) > 8;
+        printf("@%s {\"x\":%d,\"y\":%d,\"got\":[%u,%u,%u,%u],\"want\":[%u,%u,%u]}\n", tag, sample[i].x, sample[i].y,
+               got[0], got[1], got[2], got[3], want[0], want[1], want[2]);
+        CHECKF(!off, "pixel (%d, %d) is %u,%u,%u,%u where Chrome paints %u,%u,%u: %s", sample[i].x, sample[i].y,
+               got[0], got[1], got[2], got[3], want[0], want[1], want[2], sample[i].why);
+    }
+}
+
+/* css-backgrounds-3 §4 "Rounded Corners" painted. Chrome for Testing 155.0.8059.84 gives every sample (headless,
+   400x300, device scale 1; the same boxes are paint1-chrome/radius.html in the lane scratchpad). Each sample is
+   at least a pixel from a curve, so anti-aliasing does not decide it. */
 TF_UNIT void box_paint_radius_selftest(JSContext *ctx, lxb_html_document_t *dom)
 {
     static const char *const BOX[] = {
@@ -49735,84 +49802,63 @@ TF_UNIT void box_paint_radius_selftest(JSContext *ctx, lxb_html_document_t *dom)
         "left:10px;top:200px;width:100px;height:60px;border:10px solid;"
         "border-color:#ff0000 #00ff00 #0000ff #000000;border-radius:30px",
     };
-    /* x, y, and the colour Chrome paints there (0x000000ff-free RGB), or -1 for the page behind the boxes. */
-    static const struct { int x, y; long rgb; const char *why; } SAMPLE[] = {
-        { 10, 10, -1, "§4.1: a 20px corner leaves the box's own corner pixel unpainted" },
-        { 13, 13, -1, "§4.3: the background is not clipped to a 20px corner's curve" },
+    static const TfPaintSample SAMPLE[] = {
+        { 10, 10, 0xffffff, "§4.1: a 20px corner leaves the box's own corner pixel unpainted" },
+        { 13, 13, 0xffffff, "§4.3: the background is not clipped to a 20px corner's curve" },
         { 18, 18, 0x0000ff, "§4.3: the background inside a 20px curve is not painted" },
         { 60, 40, 0x0000ff, "the background of a rounded box is not painted at its centre" },
-        { 131, 11, -1, "§4.1: a `30px 10px / 20px 40px` corner is not an ellipse of radii 30 and 20" },
+        { 131, 11, 0xffffff, "§4.1: a `30px 10px / 20px 40px` corner is not an ellipse of radii 30 and 20" },
         { 135, 25, 0xff0000, "§4.2: the border does not follow its outer curve" },
         { 155, 22, 0x0000ff, "§4.2: the padding edge's radius is not the outer radius minus the border width" },
         { 222, 20, 0xff0000, "§4.1: the top-right corner's 10px by 40px radii are not applied" },
-        { 255, 15, -1, "§4.1: a 50% radius does not resolve against the border box" },
+        { 255, 15, 0xffffff, "§4.1: a 50% radius does not resolve against the border box" },
         { 265, 25, 0x00ff00, "§4.1: a 50% radius does not make a circle of a square box" },
         { 14, 128, 0x0000ff, "§4.5: radii past their side are not reduced by f = min(Li/Si)" },
-        { 11, 147, -1, "§4.5: the reduced 8px corner is not clipped" },
-        { 131, 111, -1, "§4.1: a 10px corner under a 20px border is not clipped" },
+        { 11, 147, 0xffffff, "§4.5: the reduced 8px corner is not clipped" },
+        { 131, 111, 0xffffff, "§4.1: a 10px corner under a 20px border is not clipped" },
         { 135, 115, 0xff0000, "§4.2: a border thicker than its radius does not fill the corner" },
         { 152, 132, 0x0000ff, "§4.2: a radius under the border width does not leave a square padding corner" },
-        { 12, 203, -1, "§4.1: a four-colour border's corner is not clipped" },
+        { 12, 203, 0xffffff, "§4.1: a four-colour border's corner is not clipped" },
         { 25, 205, 0xff0000, "§4.4: the top side does not own its part of the corner" },
         { 20, 215, 0x000000, "§4.4: the left side does not own its part of the corner" },
         { 60, 205, 0xff0000, "§4.2: a four-colour rounded border's top side is not painted" },
         { 108, 230, 0x00ff00, "§4.2: a four-colour rounded border's right side is not painted" },
         { 60, 255, 0x0000ff, "§4.2: a four-colour rounded border's bottom side is not painted" },
     };
-    lxb_dom_document_t *d = lxb_dom_interface_document(dom);
-    lxb_dom_element_t *root = lxb_dom_document_element(d);
-    lxb_dom_element_t *body = lxb_dom_interface_element(lxb_html_document_body_element(dom));
-    lxb_dom_element_t *box[COUNTOF(BOX)];
-    DisplayList base, dl;
-    RasterSurface sb, sr;
-    DisplayListRasterCount cb, cr;
-    BoxPaintCensus census;
-    size_t i;
-    bool ok;
-    char style[256];
+    RasterSurface s;
 
-    CHECK(root != NULL && body != NULL, "the fixture's active document has no root or no body to paint boxes in");
-    display_list_init(&base);
-    ok = tf_box_paint(ctx, root, &base, &census);
-    for (i = 0; i < COUNTOF(BOX); i++) {
-        snprintf(style, sizeof style, "position:absolute;box-sizing:border-box;%s", BOX[i]);
-        box[i] = document_create_element_html(d, "div", 3);
-        lxb_dom_element_set_attribute(box[i], (const lxb_char_t *)"style", 5, (const lxb_char_t *)style,
-                                      strlen(style));
-        dom_cow_append_baseline(lxb_dom_interface_node(body), lxb_dom_interface_node(box[i]));
-    }
-    display_list_init(&dl);
-    ok &= tf_box_paint(ctx, root, &dl, &census);
-    for (i = 0; i < COUNTOF(BOX); i++) dom_cow_discard_baseline(lxb_dom_interface_node(box[i]));
-    CHECK(ok, "a paint of the fixture document with rounded boxes in it stopped short");
-    raster_surface_init(&sb, 400, 300);
-    raster_surface_init(&sr, 400, 300);
-    display_list_raster(&base, 1.0, &sb, &cb);
-    display_list_raster(&dl, 1.0, &sr, &cr);
-    for (i = 0; i < COUNTOF(SAMPLE); i++) {
-        uint8_t got[4], want[4];
-        int k, off = 0;
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "RADIUS");
+    raster_surface_free(&s);
+}
 
-        raster_surface_get(&sr, SAMPLE[i].x, SAMPLE[i].y, got);
-        if (SAMPLE[i].rgb < 0) {
-            raster_surface_get(&sb, SAMPLE[i].x, SAMPLE[i].y, want);
-        } else {
-            want[0] = (uint8_t)(SAMPLE[i].rgb >> 16);
-            want[1] = (uint8_t)(SAMPLE[i].rgb >> 8);
-            want[2] = (uint8_t)SAMPLE[i].rgb;
-            want[3] = 255;
-        }
-        for (k = 0; k < 4; k++) off |= abs((int)got[k] - (int)want[k]) > 8;
-        printf("@RADIUS {\"x\":%d,\"y\":%d,\"got\":[%u,%u,%u,%u],\"want\":[%u,%u,%u,%u]}\n", SAMPLE[i].x,
-               SAMPLE[i].y, got[0], got[1], got[2], got[3], want[0], want[1], want[2], want[3]);
-        CHECKF(!off, "pixel (%d, %d) of the rounded boxes is %u,%u,%u,%u where Chrome paints %u,%u,%u,%u: %s",
-               SAMPLE[i].x, SAMPLE[i].y, got[0], got[1], got[2], got[3], want[0], want[1], want[2], want[3],
-               SAMPLE[i].why);
-    }
-    raster_surface_free(&sb);
-    raster_surface_free(&sr);
-    display_list_free(&base);
-    display_list_free(&dl);
+/* css-color-4 §3.3 "Transparency: the opacity property" painted: an element and its descendants rendered into
+   an offscreen image blended at the opacity. Chrome for Testing 155.0.8059.84 gives every sample (the same boxes
+   are paint1-chrome/opacity.html in the lane scratchpad). */
+TF_UNIT void box_paint_opacity_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;width:100px;height:60px;background:#0000ff;opacity:.5",
+        ">left:0;top:0;width:50px;height:60px;background:#ff0000",
+        "left:130px;top:10px;width:100px;height:60px;background:#00ff00;opacity:.5",
+        ">left:20px;top:20px;width:60px;height:20px;background:#0000ff;opacity:.5",
+        "left:250px;top:10px;width:100px;height:60px;background:#000000;opacity:0",
+        "left:10px;top:110px;width:100px;height:60px;background:#ff0000;opacity:.6;border-radius:20px",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 30, 40, 0xff7e7e, "§3.3: a child is not blended with its parent's offscreen image as one group" },
+        { 90, 40, 0x7e7eff, "§3.3: an element's own background is not blended at its opacity" },
+        { 140, 15, 0x7eff7e, "§3.3: an opacity of .5 does not blend half the background" },
+        { 160, 40, 0x7ebebf, "§3.3: a nested group is not composited inside its parent's" },
+        { 290, 40, 0xffffff, "§3.3: an opacity of 0 paints something" },
+        { 60, 140, 0xff6666, "§3.3: an opacity of .6 does not leave 40% of the backdrop" },
+        { 12, 112, 0xffffff, "§4.3: a rounded box under opacity is not clipped to its corner" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "OPACITY");
+    raster_surface_free(&s);
 }
 
 TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *dom)
@@ -55821,6 +55867,7 @@ int main(int argc, char **argv) {
     box_paint_text_selftest(ctx, dom);
     box_paint_selftest(ctx, dom);
     box_paint_radius_selftest(ctx, dom);
+    box_paint_opacity_selftest(ctx, dom);
     painted_frame_graph_selftest(ctx, dom);
     /* AND THE SAME ENTRY OVER TWO DOCUMENTS THIS FILE WRITES — the half that reaches
        `display_list_append`. It needs a RECORD on the element's document and no navigable at all; see the

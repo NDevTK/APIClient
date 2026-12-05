@@ -134,6 +134,32 @@ void raster_paint_span(void *user, int y, int x, int len, double coverage)
     }
 }
 
+void raster_surface_composite(RasterSurface *dst, const RasterSurface *src, double alpha)
+{
+    size_t n, i;
+
+    DCHECKF(dst != NULL && src != NULL && dst->width == src->width && dst->height == src->height,
+            "a surface was composited onto one of another size (%dx%d onto %dx%d)", src ? src->width : -1,
+            src ? src->height : -1, dst ? dst->width : -1, dst ? dst->height : -1);
+    DCHECKF(alpha >= 0.0 && alpha <= 1.0, "a surface was composited at alpha %g", alpha);
+    if (dst->px == NULL || src->px == NULL) return;
+    n = (size_t)dst->width * (size_t)dst->height;
+    for (i = 0; i < n; i++) {
+        const uint8_t *p = src->px + i * 4;
+        uint8_t *q = dst->px + i * 4;
+        double as = ((double)p[3] / 255.0) * alpha, ad, keep, ao;
+
+        if (as <= 0.0) continue;
+        ad = (double)q[3] / 255.0;
+        keep = ad * (1.0 - as);
+        ao = as + keep;
+        q[0] = raster_surface_quantize((((double)p[0] / 255.0) * as + ((double)q[0] / 255.0) * keep) / ao);
+        q[1] = raster_surface_quantize((((double)p[1] / 255.0) * as + ((double)q[1] / 255.0) * keep) / ao);
+        q[2] = raster_surface_quantize((((double)p[2] / 255.0) * as + ((double)q[2] / 255.0) * keep) / ao);
+        q[3] = raster_surface_quantize(ao);
+    }
+}
+
 void raster_surface_get(const RasterSurface *s, int x, int y, uint8_t rgba[4])
 {
     DCHECKF(x >= 0 && x < s->width && y >= 0 && y < s->height,

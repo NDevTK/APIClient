@@ -1443,6 +1443,18 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
        formatting context and `bp_step_7_2_1` for the enumeration and for why it is performed here. */
     case PAINT_STEP_LINE_BOXES:
         return bp_offer_done(st, step, before, bp_line_boxes(st, el));
+    /* css-color-4 §3.3 "Transparency: the opacity property": the context's marks go into an offscreen image the
+       rasterizer composites at the computed opacity, which paint_order offered the group for being below 1. */
+    case PAINT_STEP_GROUP_BEGIN:
+    case PAINT_STEP_GROUP_END: {
+        DisplayMark mark;
+
+        memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
+        mark.kind = step == PAINT_STEP_GROUP_BEGIN ? DISPLAY_MARK_GROUP_BEGIN : DISPLAY_MARK_GROUP_END;
+        if (step == PAINT_STEP_GROUP_BEGIN) mark.opacity = css_computed_opacity(el);
+        display_list_append(st->out, &mark);
+        return bp_offer_done(st, step, before, true);
+    }
     case PAINT_STEP_OUTLINES:
         /* A GUARD AND NOT A GAP. `PaintStep` is a closed enum THIS engine writes and paint_order.h states in
            its own outline residual that `PAINT_STEP_OUTLINES` is declared and never offered — so this arm is

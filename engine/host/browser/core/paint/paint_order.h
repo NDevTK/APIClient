@@ -158,7 +158,12 @@ typedef enum {
     PAINT_STEP_INLINE_LINE_BOXES, /* CSS 2.1 §E.2 step 6   — the line boxes an inline stacking context is in */
     PAINT_STEP_REPLACED_CONTENT,  /* CSS 2.1 §E.2 step 7.1 — a block-level replaced element's content, atomically */
     PAINT_STEP_LINE_BOXES,        /* CSS 2.1 §E.2 step 7.2 — the line boxes of a block-level box */
-    PAINT_STEP_OUTLINES           /* CSS 2.1 §E.2 step 10  — see the residual: NOT offered at this revision */
+    PAINT_STEP_OUTLINES,          /* CSS 2.1 §E.2 step 10  — see the residual: NOT offered at this revision */
+    /* A stacking context whose element has an opacity below 1 is offered between these two around its whole
+       sequence: css-color-4 §3.3 "Transparency: the opacity property" renders "the element (including its
+       descendants) ... into an RGBA offscreen image" and blends that into the composite. */
+    PAINT_STEP_GROUP_BEGIN,
+    PAINT_STEP_GROUP_END
 } PaintStep;
 
 /* ONE OFFER is a step and an element. A consumer that meets an operand it cannot compute stops asking for the

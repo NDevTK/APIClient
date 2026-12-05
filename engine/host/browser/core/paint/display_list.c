@@ -33,6 +33,8 @@ static bool dl_kind_is_defined(DisplayMarkKind kind)
     case DISPLAY_MARK_FILL_CANVAS:
     case DISPLAY_MARK_BORDER:
     case DISPLAY_MARK_GLYPH:
+    case DISPLAY_MARK_GROUP_BEGIN:
+    case DISPLAY_MARK_GROUP_END:
     case DISPLAY_MARK_IMAGE:
         return true;
     }
@@ -66,6 +68,8 @@ static bool dl_colors_are_srgb(const DisplayMark *m)
        granted to it. Its ink is the BITMAP's own samples, as core/image/image_decoder.h produces them — so a
        `color` asked of this kind would be a field no builder of it ever writes, which is the reading-unset-memory
        defect the header's own paragraph on `rect` refuses one field over. */
+    case DISPLAY_MARK_GROUP_BEGIN:
+    case DISPLAY_MARK_GROUP_END:
     case DISPLAY_MARK_IMAGE:
         return true;
     }
@@ -87,6 +91,8 @@ static bool dl_alphas_are_in_range(const DisplayMark *m)
         return true;
     /* AND NO ALPHA EITHER, for the same reason one function up: an image's transparency is its samples' own
        fourth channel and is carried in the bitmap rather than on the mark. */
+    case DISPLAY_MARK_GROUP_BEGIN:
+    case DISPLAY_MARK_GROUP_END:
     case DISPLAY_MARK_IMAGE:
         return true;
     }
@@ -206,6 +212,8 @@ static bool dl_kind_has_rect(DisplayMarkKind kind)
     case DISPLAY_MARK_IMAGE:
         return true;
     case DISPLAY_MARK_GLYPH:
+    case DISPLAY_MARK_GROUP_BEGIN:
+    case DISPLAY_MARK_GROUP_END:
         return false;
     }
     return false;
@@ -442,6 +450,11 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "a display mark of kind %d carries corner radii that are negative, non-finite or past §4.5's scaling "
             "for a %g x %g box, or radii on a kind that has no corners. used_value_border_radii_px derives them",
             (int)mark->kind, mark->rect[2].px, mark->rect[3].px);
+    DCHECKF(mark->kind == DISPLAY_MARK_GROUP_BEGIN ? mark->opacity >= 0.0 && mark->opacity < 1.0
+                                                   : mark->opacity == 0.0,
+            "a display mark of kind %d carries opacity %g: a group composites at an opacity in [0, 1), which "
+            "css-color-4 §3.3 clamps to and an opacity of 1 forms no group, and no other kind has one",
+            (int)mark->kind, mark->opacity);
     DCHECK(mark->kind != DISPLAY_MARK_BORDER || dl_border_styles_are_defined(mark),
            "a border mark carries a line style outside CSS 2.1 §8.5.3 \"Border style: 'border-top-style', "
            "'border-right-style', 'border-bottom-style', 'border-left-style', and 'border-style'\"' ten. That "
@@ -574,6 +587,10 @@ CssEnvSet display_list_env(const DisplayList *dl)
            the em is a computed `font-size` css-fonts-4 §2.5 lets a percentage make a function of the root
            element's. So a union that skipped them would report CSS_ENV_NONE for a page of text — the POSITIVE
            statement that this ink is the same ink under every arm, made about ink that re-wraps. */
+        /* A group's opacity is a computed value, a function of the cascade alone. */
+        case DISPLAY_MARK_GROUP_BEGIN:
+        case DISPLAY_MARK_GROUP_END:
+            break;
         case DISPLAY_MARK_GLYPH:
             env |= dl->v[i].glyph.origin_x.env;
             env |= dl->v[i].glyph.origin_y.env;

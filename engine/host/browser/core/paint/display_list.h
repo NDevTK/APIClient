@@ -251,6 +251,10 @@ typedef enum {
                                     point, an em and a PEN POSITION. It carries no rectangle at all. See the
                                     header's own paragraph for why this is one mark per CHARACTER and not one
                                     per run */
+    DISPLAY_MARK_GROUP_BEGIN,    /* the marks up to the matching GROUP_END are painted into an offscreen image
+                                    that is composited at `opacity` (css-color-4 §3.3 "Transparency: the opacity
+                                    property"); groups nest and every one is closed */
+    DISPLAY_MARK_GROUP_END,
     DISPLAY_MARK_IMAGE           /* ONE image, composited into `rect`. CSS 2.1 §E.2 "Painting order" reaches an
                                     image at four separate items and this is the ONE kind all four want — see
                                     the header's own paragraph for why the pixels are the LIST's and the mark
@@ -410,6 +414,8 @@ typedef struct {
        in top-left, top-right, bottom-right, bottom-left order, each horizontal then vertical. All zero is a
        square box. §4.5 "Overlapping Curves" has been applied, so two radii along one side never exceed it. */
     DisplayPx         radii[4][2];
+    /* The GROUP_BEGIN kind's opacity, in [0, 1). */
+    double            opacity;
 } DisplayMark;
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid

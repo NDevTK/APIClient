@@ -329,7 +329,8 @@ static PaintStep po_content_step(lxb_dom_element_t *el)
 
 /* Where one stacking context (or pseudo-context) of the walk stands: the CSS 2.1 §E.2 step it is at. */
 typedef enum {
-    PO_CTX_ROOT = 0,   /* step 1 */
+    PO_CTX_GROUP = 0,  /* PAINT_STEP_GROUP_BEGIN, for a context whose opacity is below 1 */
+    PO_CTX_ROOT,       /* step 1 */
     PO_CTX_STEP_2,
     PO_CTX_NEGATIVE,   /* step 3 */
     PO_CTX_BLOCKS,     /* step 4 */
@@ -361,6 +362,7 @@ typedef struct {
     lxb_dom_element_t *el;        /* the context element, or the table */
     /* a context frame */
     bool               pseudo;
+    bool               group;     /* the context is offered between PAINT_STEP_GROUP_BEGIN and _END */
     PoContextPhase     phase;
     PoList             blocks;    /* step 4's set, read again at step 7; built on entering step 4 */
     PoList             members;   /* the current step's positioned members (3, 8, 9) or floats (5) */
@@ -409,7 +411,10 @@ static void po_push_context(PaintOrderCursor *c, lxb_dom_element_t *ce, bool pse
     memset(&f, 0, sizeof f);
     f.el = ce;
     f.pseudo = pseudo;
-    f.phase = PO_CTX_ROOT;
+    /* A pseudo-context forms no stacking context, so its opacity is 1 (css-color-4 §3.3: "less than 1, it forms
+       a stacking context"). */
+    f.group = !pseudo && css_computed_opacity(ce) < 1.0;
+    f.phase = f.group ? PO_CTX_GROUP : PO_CTX_ROOT;
     po_push_frame(c, &f);
 }
 
@@ -591,6 +596,11 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
             continue;
         }
         switch (f->phase) {
+        case PO_CTX_GROUP:
+            f->phase = PO_CTX_ROOT;
+            *step = PAINT_STEP_GROUP_BEGIN;
+            *el = ce;
+            return true;
         case PO_CTX_ROOT:
             /* Step 1: "If the element is a root element:" — its background "over the entire canvas". A
                pseudo-context is never the root (CSS 2.1 §9.3 makes the root out of flow and nothing's descendant). */
@@ -709,6 +719,12 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
             break;
         case PO_CTX_DONE:
             /* Step 10 is not offered: see paint_order.h's second residual. */
+            if (f->group) {
+                f->group = false;
+                *step = PAINT_STEP_GROUP_END;
+                *el = ce;
+                return true;
+            }
             po_frame_release(f);
             c->n--;
             break;

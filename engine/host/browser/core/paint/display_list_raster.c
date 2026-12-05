@@ -1065,7 +1065,10 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
-    size_t i;
+    /* css-color-4 §3.3's offscreen images, one per open group, innermost last; `target` is where marks go. */
+    RasterSurface *group = NULL, *target = surface;
+    double *group_opacity = NULL;
+    size_t i, depth = 0, cap = 0;
 
     DCHECK(dl != NULL, "a rasterization of no display list");
     DCHECK(surface != NULL, "a display list was rasterized onto no surface");
@@ -1086,8 +1089,30 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
     for (i = 0; i < dl->n; i++) {
         const DisplayMark *m = &dl->v[i];
         double s = device_px_per_css_px;
+        RasterSurface *surface = target;
 
         switch (m->kind) {
+        case DISPLAY_MARK_GROUP_BEGIN:
+            if (depth == cap) {
+                cap = cap ? cap * 2 : 4;
+                group = realloc(group, cap * sizeof *group);
+                group_opacity = realloc(group_opacity, cap * sizeof *group_opacity);
+                CHECK(group != NULL && group_opacity != NULL, "out of memory growing the open paint groups");
+            }
+            raster_surface_init(&group[depth], target->width, target->height);
+            group_opacity[depth] = m->opacity;
+            target = &group[depth++];
+            count->marks++;
+            break;
+        case DISPLAY_MARK_GROUP_END:
+            DCHECKF(depth > 0, "display mark %zu closes a paint group none opened", i);
+            if (depth == 0) { count->marks++; break; }
+            depth--;
+            target = depth > 0 ? &group[depth - 1] : surface;
+            raster_surface_composite(target, &group[depth], group_opacity[depth]);
+            raster_surface_free(&group[depth]);
+            count->marks++;
+            break;
         /* THE RECTANGLE KIND, WHOSE RECTANGLE IS ITS AREA. */
         case DISPLAY_MARK_FILL_RECT:
             dlr_fill_mark(m, s, surface, count);
@@ -1149,6 +1174,10 @@ void display_list_raster(const DisplayList *dl, double device_px_per_css_px, Ras
        this function may assert about ITSELF rather than a claim about its caller. A sixth kind added without
        its `marks++` therefore fires HERE, on the first list that carries one, instead of silently reporting a
        smaller number that no reader can tell from a page with less ink on it. */
+    DCHECKF(depth == 0, "a display list left %zu paint group(s) open", depth);
+    while (depth > 0) raster_surface_free(&group[--depth]);
+    free(group);
+    free(group_opacity);
     DCHECKF(count->marks == dl->n,
             "a display list of %zu mark(s) was rasterized and %zu of them were counted. `marks` is this "
             "rasterizer's count of marks it HAD AN ARM FOR AND PROCESSED, and core/paint/display_list.h "
