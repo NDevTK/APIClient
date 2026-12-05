@@ -1066,6 +1066,278 @@ lxb_css_property_border_left_color_serialize(const void *style,
     return lxb_css_value_color_serialize(style, cb, ctx);
 }
 
+/* Border-radius: css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties". */
+
+static bool
+lxb_css_property_radius_equal(const lxb_css_value_length_percentage_t *a,
+                              const lxb_css_value_length_percentage_t *b)
+{
+    if (a->type != b->type) {
+        return false;
+    }
+
+    switch (a->type) {
+        case LXB_CSS_VALUE__LENGTH:
+        case LXB_CSS_VALUE__NUMBER:
+            return a->u.length.num == b->u.length.num && a->u.length.unit == b->u.length.unit;
+
+        case LXB_CSS_VALUE__PERCENTAGE:
+            return a->u.percentage.num == b->u.percentage.num;
+
+        default:
+            return true;
+    }
+}
+
+/* CSSOM §6.7.2 "Serializing CSS Values": a longhand's vertical radius is omitted when it equals the horizontal,
+   which the grammar would copy it from. */
+static lxb_status_t
+lxb_css_property_radius_corner_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_border_radius_corner_t *c = style;
+
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    status = lxb_css_value_length_percentage_sr(&c->h, cb, ctx);
+    if (status != LXB_STATUS_OK || lxb_css_property_value_is_wide(c->h.type)
+        || lxb_css_property_radius_equal(&c->h, &c->v))
+    {
+        return status;
+    }
+
+    lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+
+    return lxb_css_value_length_percentage_sr(&c->v, cb, ctx);
+}
+
+void *
+lxb_css_property_border_top_left_radius_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_border_top_left_radius_t));
+}
+
+void *
+lxb_css_property_border_top_left_radius_destroy(lxb_css_memory_t *memory,
+                                                void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_border_top_left_radius_serialize(const void *style,
+                                                  lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_radius_corner_serialize(style, cb, ctx);
+}
+
+void *
+lxb_css_property_border_top_right_radius_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_border_top_right_radius_t));
+}
+
+void *
+lxb_css_property_border_top_right_radius_destroy(lxb_css_memory_t *memory,
+                                                 void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_border_top_right_radius_serialize(const void *style,
+                                                   lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_radius_corner_serialize(style, cb, ctx);
+}
+
+void *
+lxb_css_property_border_bottom_right_radius_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_border_bottom_right_radius_t));
+}
+
+void *
+lxb_css_property_border_bottom_right_radius_destroy(lxb_css_memory_t *memory,
+                                                    void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_border_bottom_right_radius_serialize(const void *style,
+                                                      lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_radius_corner_serialize(style, cb, ctx);
+}
+
+void *
+lxb_css_property_border_bottom_left_radius_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_border_bottom_left_radius_t));
+}
+
+void *
+lxb_css_property_border_bottom_left_radius_destroy(lxb_css_memory_t *memory,
+                                                   void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_border_bottom_left_radius_serialize(const void *style,
+                                                     lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_radius_corner_serialize(style, cb, ctx);
+}
+
+void *
+lxb_css_property_border_radius_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_border_radius_t));
+}
+
+void *
+lxb_css_property_border_radius_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+/* One axis of the shorthand, shortest first as css-backgrounds-3 §4.1's omission rule reads it back: the
+   bottom-left is dropped when it equals the top-right, then the bottom-right when it equals the top-left, then
+   the top-right when it equals the top-left. */
+static lxb_status_t
+lxb_css_property_radius_axis_serialize(const lxb_css_value_length_percentage_t r[4],
+                                       lexbor_serialize_cb_f cb, void *ctx)
+{
+    size_t i, n = 4;
+    lxb_status_t status = LXB_STATUS_OK;
+
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    if (lxb_css_property_radius_equal(&r[3], &r[1])) {
+        n = 3;
+
+        if (lxb_css_property_radius_equal(&r[2], &r[0])) {
+            n = 2;
+
+            if (lxb_css_property_radius_equal(&r[1], &r[0])) {
+                n = 1;
+            }
+        }
+    }
+
+    for (i = 0; i < n; i++) {
+        if (i != 0) {
+            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+        }
+
+        status = lxb_css_value_length_percentage_sr(&r[i], cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    return status;
+}
+
+/* The vertical radii and their slash are omitted when they equal the horizontal ones, which "If there is no
+   slash, then the values set the radii in both axes equally" would copy them from. */
+lxb_status_t
+lxb_css_property_border_radius_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx)
+{
+    size_t i;
+    lxb_status_t status;
+    const lxb_css_property_border_radius_t *br = style;
+
+    static const lexbor_str_t str_slash = lexbor_str(" / ");
+
+    if (lxb_css_property_value_is_wide(br->h[0].type)) {
+        return lxb_css_value_serialize(br->h[0].type, cb, ctx);
+    }
+
+    status = lxb_css_property_radius_axis_serialize(br->h, cb, ctx);
+    if (status != LXB_STATUS_OK) {
+        return status;
+    }
+
+    for (i = 0; i < 4; i++) {
+        if (!lxb_css_property_radius_equal(&br->h[i], &br->v[i])) {
+            break;
+        }
+    }
+
+    if (i == 4) {
+        return LXB_STATUS_OK;
+    }
+
+    lexbor_serialize_write(cb, str_slash.data, str_slash.length, ctx, status);
+
+    return lxb_css_property_radius_axis_serialize(br->v, cb, ctx);
+}
+
+void *
+lxb_css_property_border_radius_longhand(lxb_css_memory_t *memory, const void *style,
+                                        size_t index)
+{
+    const lxb_css_property_border_radius_t *br = style;
+    lxb_css_property_border_radius_corner_t *c;
+
+    c = lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_border_radius_corner_t));
+    if (c != NULL) {
+        c->h = br->h[index];
+        c->v = br->v[index];
+    }
+
+    return c;
+}
+
+/* A CSS-wide keyword is the shorthand's whole value, so it composes only when all four corners hold the same
+   one; mixed with radii it has no shorthand spelling. */
+lxb_status_t
+lxb_css_property_border_radius_compose(lxb_css_memory_t *memory,
+                                       const void *const *values, void **out)
+{
+    size_t i;
+    size_t globals = 0;
+    const lxb_css_property_border_radius_corner_t *c;
+    lxb_css_property_border_radius_t *br;
+
+    *out = NULL;
+
+    for (i = 0; i < 4; i++) {
+        c = values[i];
+        globals += lxb_css_property_value_is_wide(c->h.type);
+    }
+
+    if (globals != 0) {
+        for (i = 1; i < 4; i++) {
+            c = values[i];
+            if (c->h.type != ((const lxb_css_property_border_radius_corner_t *) values[0])->h.type) {
+                return LXB_STATUS_OK;
+            }
+        }
+    }
+
+    br = lxb_css_property_border_radius_create(memory);
+    if (br == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    for (i = 0; i < 4; i++) {
+        c = values[i];
+        br->h[i] = c->h;
+        br->v[i] = c->v;
+    }
+
+    *out = br;
+
+    return LXB_STATUS_OK;
+}
+
 void *
 lxb_css_property_background_color_create(lxb_css_memory_t *memory)
 {

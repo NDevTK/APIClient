@@ -5404,3 +5404,199 @@ lsc:
 
     return lxb_css_parser_success(parser);
 }
+
+/* Border-radius. */
+
+/* One `<length-percentage [0,∞]>` of css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties", whose
+   "Negative values are invalid". False without consuming for a token that is no length-percentage. */
+static bool
+lxb_css_property_state_radius(lxb_css_parser_t *parser,
+                              const lxb_css_syntax_token_t *token,
+                              lxb_css_value_length_percentage_t *lp)
+{
+    if (!lxb_css_property_state_length_percentage(parser, token, lp)) {
+        return false;
+    }
+
+    if (lp->type == LXB_CSS_VALUE__PERCENTAGE) {
+        return lp->u.percentage.num >= 0;
+    }
+
+    return lp->u.length.num >= 0;
+}
+
+static bool
+lxb_css_property_state_is_length_percentage(const lxb_css_syntax_token_t *token)
+{
+    return token->type == LXB_CSS_SYNTAX_TOKEN_DIMENSION
+           || token->type == LXB_CSS_SYNTAX_TOKEN_NUMBER
+           || token->type == LXB_CSS_SYNTAX_TOKEN_PERCENTAGE;
+}
+
+/* §4.1's longhand: `<length-percentage [0,∞]>{1,2}`, the horizontal radius then the vertical; "If the second
+   value is omitted it is copied from the first." A CSS-wide keyword is the whole value. */
+static bool
+lxb_css_property_state_radius_corner(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token,
+                                     lxb_css_property_border_radius_corner_t *corner)
+{
+    lxb_css_value_type_t type;
+
+    if (lxb_css_property_state_global(token, &type)) {
+        corner->h.type = type;
+        corner->v.type = type;
+
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    if (!lxb_css_property_state_radius(parser, token, &corner->h)) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    corner->v = corner->h;
+
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN__END) {
+        return lxb_css_parser_success(parser);
+    }
+
+    if (!lxb_css_property_state_radius(parser, token, &corner->v)) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    return lxb_css_parser_success(parser);
+}
+
+bool
+lxb_css_property_state_border_top_left_radius(lxb_css_parser_t *parser,
+                                              const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_radius_corner(parser, token, declar->u.border_top_left_radius);
+}
+
+bool
+lxb_css_property_state_border_top_right_radius(lxb_css_parser_t *parser,
+                                               const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_radius_corner(parser, token, declar->u.border_top_right_radius);
+}
+
+bool
+lxb_css_property_state_border_bottom_right_radius(lxb_css_parser_t *parser,
+                                                  const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_radius_corner(parser, token, declar->u.border_bottom_right_radius);
+}
+
+bool
+lxb_css_property_state_border_bottom_left_radius(lxb_css_parser_t *parser,
+                                                 const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_radius_corner(parser, token, declar->u.border_bottom_left_radius);
+}
+
+/* Up to four radii of one axis of the shorthand, then §4.1's omission rule: "If bottom-left is omitted it is
+   the same as top-right. If bottom-right is omitted it is the same as top-left. If top-right is omitted it is
+   the same as top-left." Answers the first token after them, or NULL when a radius is invalid or none is
+   given; `*memory` is false when the token read failed for lack of memory. */
+static const lxb_css_syntax_token_t *
+lxb_css_property_state_radius_axis(lxb_css_parser_t *parser,
+                                   const lxb_css_syntax_token_t *token,
+                                   lxb_css_value_length_percentage_t r[4], bool *memory)
+{
+    size_t n = 0;
+
+    *memory = true;
+
+    while (n < 4 && lxb_css_property_state_is_length_percentage(token)) {
+        if (!lxb_css_property_state_radius(parser, token, &r[n])) {
+            return NULL;
+        }
+
+        n++;
+
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        if (token == NULL) {
+            *memory = false;
+            return NULL;
+        }
+    }
+
+    if (n == 0) {
+        return NULL;
+    }
+
+    if (n < 2) {
+        r[1] = r[0];
+    }
+
+    if (n < 3) {
+        r[2] = r[0];
+    }
+
+    if (n < 4) {
+        r[3] = r[1];
+    }
+
+    return token;
+}
+
+/* §4.1's shorthand: `<length-percentage [0,∞]>{1,4} [ / <length-percentage [0,∞]>{1,4} ]?`. "If there is no
+   slash, then the values set the radii in both axes equally." A CSS-wide keyword is the whole value. */
+bool
+lxb_css_property_state_border_radius(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token, void *ctx)
+{
+    size_t i;
+    bool memory;
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_border_radius_t *br = declar->u.border_radius;
+
+    if (lxb_css_property_state_global(token, &type)) {
+        for (i = 0; i < 4; i++) {
+            br->h[i].type = type;
+            br->v[i].type = type;
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    token = lxb_css_property_state_radius_axis(parser, token, br->h, &memory);
+    if (token == NULL) {
+        return memory ? lxb_css_parser_failed(parser) : lxb_css_parser_memory_fail(parser);
+    }
+
+    for (i = 0; i < 4; i++) {
+        br->v[i] = br->h[i];
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_DELIM || lxb_css_syntax_token_delim_char(token) != '/') {
+        return lxb_css_parser_success(parser);
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+
+    token = lxb_css_property_state_radius_axis(parser, token, br->v, &memory);
+    if (token == NULL) {
+        return memory ? lxb_css_parser_failed(parser) : lxb_css_parser_memory_fail(parser);
+    }
+
+    return lxb_css_parser_success(parser);
+}

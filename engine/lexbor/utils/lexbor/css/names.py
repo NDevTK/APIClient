@@ -80,6 +80,8 @@ color_values = ["currentcolor", "transparent", "hex"] + color_named + color_syst
 
 length_0 = ".u.length = {.num = 0, .is_float = false}"
 length_percentage_0 = "{.type = LXB_CSS_VALUE__LENGTH, %s}" % (length_0)
+radius_0 = "{.h = %s, .v = %s}" % (length_percentage_0, length_percentage_0)
+radius4_0 = ", ".join([length_percentage_0] * 4)
 length_percentage_auto = "{.type = LXB_CSS_VALUE_AUTO, %s}" % (length_0)
 border_init = "{.style = LXB_CSS_BORDER_NONE, .width = {.type = LXB_CSS_BORDER_MEDIUM}, .color = {.type = LXB_CSS_COLOR_CURRENTCOLOR}}"
 
@@ -145,6 +147,15 @@ styles = {
     "border-right": {"values": border_values, "initial": "&(lxb_css_property_border_right_t) " + border_init},
     "border-bottom": {"values": border_values, "initial": "&(lxb_css_property_border_bottom_t) " + border_init},
     "border-left": {"values": border_values, "initial": "&(lxb_css_property_border_left_t) " + border_init},
+
+    # css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties": four longhands of a horizontal and a
+    # vertical radius each, and the `border-radius` shorthand over them in top-left, top-right, bottom-right,
+    # bottom-left order.
+    "border-top-left-radius": {"values": ["_length", "_percentage"], "initial": "&(lxb_css_property_border_top_left_radius_t) " + radius_0},
+    "border-top-right-radius": {"values": ["_length", "_percentage"], "initial": "&(lxb_css_property_border_top_right_radius_t) " + radius_0},
+    "border-bottom-right-radius": {"values": ["_length", "_percentage"], "initial": "&(lxb_css_property_border_bottom_right_radius_t) " + radius_0},
+    "border-bottom-left-radius": {"values": ["_length", "_percentage"], "initial": "&(lxb_css_property_border_bottom_left_radius_t) " + radius_0},
+    "border-radius": {"values": [], "longhands": ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"], "initial": "&(lxb_css_property_border_radius_t) {.h = {%s}, .v = {%s}}" % (radius4_0, radius4_0)},
 
     "border-top-color": {"values": [], "initial": "&(lxb_css_property_border_top_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
     "border-right-color": {"values": [], "initial": "&(lxb_css_property_border_right_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},

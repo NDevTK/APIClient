@@ -98,6 +98,27 @@ typedef lxb_css_value_color_t lxb_css_property_border_right_color_t;
 typedef lxb_css_value_color_t lxb_css_property_border_bottom_color_t;
 typedef lxb_css_value_color_t lxb_css_property_border_left_color_t;
 
+/* css-backgrounds-3 §4.1 "Curve Radii: the border-radius properties": a corner's horizontal and vertical
+   radius. A CSS-wide keyword is held in `h.type` and `v` copies it. */
+typedef struct {
+    lxb_css_value_length_percentage_t h;
+    lxb_css_value_length_percentage_t v;
+}
+lxb_css_property_border_radius_corner_t;
+
+typedef lxb_css_property_border_radius_corner_t lxb_css_property_border_top_left_radius_t;
+typedef lxb_css_property_border_radius_corner_t lxb_css_property_border_top_right_radius_t;
+typedef lxb_css_property_border_radius_corner_t lxb_css_property_border_bottom_right_radius_t;
+typedef lxb_css_property_border_radius_corner_t lxb_css_property_border_bottom_left_radius_t;
+
+/* The `border-radius` shorthand: the four corners' horizontal and vertical radii, in top-left, top-right,
+   bottom-right, bottom-left order. A CSS-wide keyword is held in every member's `type`. */
+typedef struct {
+    lxb_css_value_length_percentage_t h[4];
+    lxb_css_value_length_percentage_t v[4];
+}
+lxb_css_property_border_radius_t;
+
 typedef lxb_css_value_color_t lxb_css_property_background_color_t;
 
 typedef lxb_css_value_color_t lxb_css_property_color_t;
@@ -828,6 +849,79 @@ lxb_css_property_border_left_color_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_border_left_color_serialize(const void *style,
                                              lexbor_serialize_cb_f cb, void *ctx);
+
+/* Border-top-left-radius. */
+
+LXB_API void *
+lxb_css_property_border_top_left_radius_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_border_top_left_radius_destroy(lxb_css_memory_t *memory,
+                                                void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_border_top_left_radius_serialize(const void *style,
+                                                  lexbor_serialize_cb_f cb, void *ctx);
+
+/* Border-top-right-radius. */
+
+LXB_API void *
+lxb_css_property_border_top_right_radius_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_border_top_right_radius_destroy(lxb_css_memory_t *memory,
+                                                 void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_border_top_right_radius_serialize(const void *style,
+                                                   lexbor_serialize_cb_f cb, void *ctx);
+
+/* Border-bottom-right-radius. */
+
+LXB_API void *
+lxb_css_property_border_bottom_right_radius_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_border_bottom_right_radius_destroy(lxb_css_memory_t *memory,
+                                                    void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_border_bottom_right_radius_serialize(const void *style,
+                                                      lexbor_serialize_cb_f cb, void *ctx);
+
+/* Border-bottom-left-radius. */
+
+LXB_API void *
+lxb_css_property_border_bottom_left_radius_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_border_bottom_left_radius_destroy(lxb_css_memory_t *memory,
+                                                   void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_border_bottom_left_radius_serialize(const void *style,
+                                                     lexbor_serialize_cb_f cb, void *ctx);
+
+/* Border-radius. */
+
+LXB_API void *
+lxb_css_property_border_radius_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_border_radius_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_border_radius_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_border_radius_longhand(lxb_css_memory_t *memory, const void *style,
+                                        size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_border_radius_compose(lxb_css_memory_t *memory,
+                                       const void *const *values, void **out);
 
 /* Background-color. */
 
