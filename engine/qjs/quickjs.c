@@ -4527,9 +4527,6 @@ static int js_concolic_none_add(JSContext *ctx, JSValue *sp, JSConcolicAddOp op)
 static int js_concolic_none_cmp(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op) { return 0; }
 static int js_concolic_none_rel(JSContext *ctx, JSValue *sp, int op) { return 0; }
 static int js_concolic_none_arith(JSContext *ctx, JSValue *sp, int op, int nops) { return 0; }
-static JSValue js_concolic_none_type_of(JSContext *ctx, JSValueConst v) { return JS_UNINITIALIZED; }
-static JSValue js_concolic_none_to_bool(JSContext *ctx, JSValueConst v, int negate) { return JS_UNINITIALIZED; }
-static JSValue js_concolic_none_is_array(JSContext *ctx, JSValueConst v) { return JS_UNINITIALIZED; }
 static JSValue js_concolic_none_key_name(JSContext *ctx, JSValueConst key) { return JS_UNINITIALIZED; }
 static JSValue js_concolic_none_key_value(JSContext *ctx, JSValueConst name) { return JS_UNINITIALIZED; }
 static JSValue js_concolic_none_own_keys_pred(JSContext *ctx, JSValueConst record) { return JS_UNINITIALIZED; }
@@ -28863,9 +28860,9 @@ static int js_typeof_is_concolic(JSContext *ctx, JSValue *sp, JSAtom expected)
 {
     JSValue t, pair[2];
 
-    t = g_concolic.type_of(ctx, sp[-1]);
-    if (JS_IsUninitialized(t))
+    if (!js_value_is_concolic(sp[-1]))
         return 0;
+    t = g_concolic.type_of(ctx, sp[-1]);
     pair[1] = JS_AtomToString(ctx, expected);
     /* An operand whose type set fixes §13.5.3.1's row is answered by the row, a real string (the hook says so),
        and the comparison is then the same fact on every arm: there is nothing for the comparison hook to fork. */
@@ -43315,13 +43312,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    fork. The arm behind the guard is not explored badly, it does not exist — §Solver-half's
                    "where the domain permits both outcomes BOTH arms run" is false of the commonest gate shape
                    a real bundle writes, and nothing crashes to say so. */
-                {
-                    JSValue t = g_concolic.to_bool(ctx, op1, 1);
-                    if (!JS_IsUninitialized(t)) {
-                        JS_FreeValue(ctx, op1);
-                        sp[-1] = t;
-                        BREAK;
-                    }
+                if (js_value_is_concolic(op1)) {
+                    sp[-1] = g_concolic.to_bool(ctx, op1, 1);
+                    JS_FreeValue(ctx, op1);
+                    BREAK;
                 }
                 if ((uint32_t)JS_VALUE_GET_TAG(op1) <= JS_TAG_UNDEFINED) {
                     res = JS_VALUE_GET_INT(op1) != 0;
@@ -45410,13 +45404,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSAtom atom;
 
                 op1 = sp[-1];
-                {
-                    JSValue t = g_concolic.type_of(ctx, op1);
-                    if (!JS_IsUninitialized(t)) {
-                        JS_FreeValue(ctx, op1);
-                        sp[-1] = t;
-                        BREAK;
-                    }
+                if (js_value_is_concolic(op1)) {
+                    sp[-1] = g_concolic.type_of(ctx, op1);
+                    JS_FreeValue(ctx, op1);
+                    BREAK;
                 }
                 atom = js_operator_typeof(ctx, op1);
                 JS_FreeValue(ctx, op1);
@@ -77388,10 +77379,8 @@ static JSValue js_array_isArray(JSContext *ctx, JSValueConst this_val,
     int ret;
 
     /* 23.1.2.2 step 1 over an unknown argument: IsArray is the solver's question (g_concolic.is_array). */
-    {
-        JSValue u = g_concolic.is_array(ctx, argv[0]);
-        if (!JS_IsUninitialized(u)) return u;
-    }
+    if (js_value_is_concolic(argv[0]))
+        return g_concolic.is_array(ctx, argv[0]);
     ret = js_is_array(ctx, argv[0]);
     if (ret < 0)
         return JS_EXCEPTION;
@@ -79416,7 +79405,7 @@ static int js_array_concat_spreadable(JSContext *ctx, JSArrayConcat *s, JSValueC
         if (r) return r;
     } else {
         DCHECK(s->spread_ph == ACAT_SP_ISARRAY, "IsConcatSpreadable resumed at a step it does not have");
-        if (JS_IsUninitialized(s->test))
+        if (JS_IsUninitialized(s->test) && js_value_is_concolic(e))
             s->test = g_concolic.is_array(ctx, e);
         if (!JS_IsUninitialized(s->test)) {
             r = js_array_concat_ask(ctx, s, cb_result, ACAT_ISARRAY_OP, &b);

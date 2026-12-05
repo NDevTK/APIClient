@@ -1164,8 +1164,8 @@ JSValue     concolic_split(JSContext *ctx, JSValueConst s, char sep);
    over one source ONE predicate: `parseInt(gCS(a).width) < 700` decided `parseInt(gCS(b).width) < 300`. */
 int         concolic_rel_hook(JSContext *ctx, JSValue *sp, int op);
 /* JSConcolicHooks.type_of — `typeof` an unknown is an unknown string, so the comparison forks. */
-JSValue     concolic_typeof_hook(JSContext *ctx, JSValueConst v);   /* JS_UNINITIALIZED = not concolic, run the real typeof */
-JSValue     concolic_isarray_hook(JSContext *ctx, JSValueConst v);  /* JS_UNINITIALIZED = not concolic, run IsArray */
+JSValue     concolic_typeof_hook(JSContext *ctx, JSValueConst v);   /* typeof of an unknown `v` */
+JSValue     concolic_isarray_hook(JSContext *ctx, JSValueConst v);  /* IsArray of an unknown `v` */
 /* `key in obj` over an unknown `obj` (JSConcolicHooks.has_property); JS_UNINITIALIZED = `obj` is not concolic */
 JSValue     concolic_has_property_hook(JSContext *ctx, JSValueConst obj, JSValueConst key);
 /* Whether `target` is the unknown `link` or on its chain (JSConcolicHooks.chain_holds); JS_UNINITIALIZED = `link`

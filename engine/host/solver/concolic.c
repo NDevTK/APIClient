@@ -8838,7 +8838,8 @@ JSValue concolic_tobool_hook(JSContext *ctx, JSValueConst v, int negate) {
     Concolic *rc;
     JSValue ex, example = JS_UNDEFINED, r;
 
-    if (!concolic_is(v)) return JS_UNINITIALIZED;
+    DCHECK(concolic_is(v), "concolic_tobool_hook was asked of a value that is not unknown; the engine asks it only on "
+                           "JS_TAG_CONCOLIC");
     /* A String the length facet proves non-empty is true in every world, so no predicate is minted. */
     if (concolic_string_nonempty(v)) return JS_NewBool(ctx, !negate);
     DCHECK(negate == 0 || negate == 1,
@@ -10280,7 +10281,8 @@ JSValue concolic_typeof_hook(JSContext *ctx, JSValueConst v) {
     JSValue r, example = JS_UNDEFINED;
     ConcolicExState st;
 
-    if (!concolic_is(v)) return JS_UNINITIALIZED;
+    DCHECK(concolic_is(v), "concolic_typeof_hook was asked of a value that is not unknown; the engine asks it only on "
+                           "JS_TAG_CONCOLIC");
     /* An operand whose type set fixes §13.5.3.1's row is answered by the row: `typeof !x` is "boolean" in
        every world, so nothing here is unknown and nothing forks over it. */
     {
@@ -10332,7 +10334,8 @@ JSValue concolic_isarray_hook(JSContext *ctx, JSValueConst v) {
     ConcolicExState st;
     unsigned ty;
 
-    if (!concolic_is(v)) return JS_UNINITIALIZED;
+    DCHECK(concolic_is(v), "concolic_isarray_hook was asked of a value that is not unknown; the engine asks it only on "
+                           "JS_TAG_CONCOLIC");
     /* §7.2.2 step 1: an argument that is not an Object is not an Array. Where the operand's type set in this flow
        (its stated types less its type facet) holds no Object, that step answers in every world. */
     ty = cty_of_operand(v);

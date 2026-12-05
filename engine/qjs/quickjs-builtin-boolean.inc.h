@@ -20,12 +20,6 @@ static JSValue js_boolean_ctor_body(JSContext *ctx, JSValueConst obj_, int argc,
     if (js_value_is_concolic(argv[0])) {
         JSValue c;
         if (JS_IsUndefined(obj)) {
-            /* A CHECK AND NOT A DCHECK, AND THE PROMOTION IS THIS LINE'S. The hook set is one struct with one
-               installer, so `is` answering yes while `to_bool` is absent is the engine's own logic being
-               wrong — a DCHECK by category. But this line is the only dereference of that pointer in a
-               RELEASE build, where a DCHECK is compiled out: the choice there is between a named abort and a
-               segfault, and the state it would segfault on is one where every predicate behind this call has
-               already been answered concretely. That is the data-integrity case, so it is fatal in both. */
             return g_concolic.to_bool(ctx, argv[0], 0);   /* step 2: the call form IS the primitive */
         }
         /* RESIDUAL — THE WRAPPER IS DERIVED, NOT BUILT, so `new Boolean(unknown)` is an unknown and not a

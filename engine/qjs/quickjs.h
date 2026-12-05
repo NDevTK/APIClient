@@ -3322,13 +3322,12 @@ typedef struct JSConcolicHooks {
        every body regardless, so a probe ordered early is a probe taken early. */
     int (*global_member_named)(const char *base, const char *member);
     int (*rel)(JSContext *ctx, JSValue *sp, int op);
-    /* `typeof v`. Returns the type STRING to use, or JS_UNINITIALIZED to run the real js_operator_typeof. An
-       unknown value's type is unknown, and the engine must not answer it from the host object's REPRESENTATION
-       (a callable placeholder would say "function" and decide `typeof x === "function"` for the program). */
+    /* `typeof v` over an unknown `v`: the type string, a String where `v`'s type set fixes §13.5.3.1's row and
+       an unknown String otherwise. The engine dispatches here on JS_TAG_CONCOLIC; it never answers from the
+       cell's class (a callable cell would say "function" and decide `typeof x === "function"`). */
     JSValue (*type_of)(JSContext *ctx, JSValueConst v);
-    /* §7.2.2 IsArray ( argument ) over an unknown, for the same reason: the class test answers false for the
-       host object's representation. Returns an unknown boolean derived from `v`, or JS_UNINITIALIZED when `v`
-       is not concolic. */
+    /* §7.2.2 IsArray ( argument ) over an unknown `v`, for the same reason: the class test answers false for
+       the cell. Returns a Boolean, or an unknown Boolean derived from `v`. */
     JSValue (*is_array)(JSContext *ctx, JSValueConst v);
     /* §25.5.2 JSON.parse ( text [ , reviver ] ) over an unknown text with no callable reviver: step 4 returns
        ParseJSON's own value. The host mints it from `text` with `value` (consumed) as its example: a concolic
@@ -3372,7 +3371,7 @@ typedef struct JSConcolicHooks {
     /* §7.1.2 ToBoolean ( arg ) OVER UNKNOWN INPUT, answered by the OPERATOR for the same reason .arith and
        .to_str are: the conversion boundary underneath owes C a real boolean and has only one to give. §7.1.2
        has no ToPrimitive step, so the C answer for an unknown is whatever its REPRESENTATION is — and a
-       concolic is an ordinary JS_TAG_OBJECT, which JS_ToBoolFree answers `true` for. That is not a coarse
+       concolic cell is an object, which JS_ToBoolFree answers `true` for. That is not a coarse
        answer, it is a DECIDED one: it deletes an arm before any OP_if can fork it, and the arm it deletes is
        the one behind every `if (!user.isAdmin) return;` a bundle writes.
        `negate` IS A PARAMETER AND NOT A SECOND HOOK, because §13.5.7 Logical NOT Operator ( ! ) is §7.1.2
@@ -3380,8 +3379,7 @@ typedef struct JSConcolicHooks {
        steps of which one is the coercion and two are the complement, so there is one derivation with a
        polarity and never two derivations. So `!x` and
        `Boolean(x)` reach one implementation and `!!x` composes back to `Boolean(x)`'s own predicate rather
-       than to a third one. Passing 1 asks for the complement.
-       Returns JS_UNINITIALIZED when the operand is not concolic. */
+       than to a third one. Passing 1 asks for the complement. Asked only of an unknown. */
     JSValue (*to_bool)(JSContext *ctx, JSValueConst v, int negate);
     /* `obj[x]` with an UNKNOWN key. Not a coercion of the operand — a lookup that names no particular slot, so
        the read yields a concolic derived from the base and the key's source, or `undefined` where the key's
@@ -3613,7 +3611,7 @@ typedef struct JSConcolicHooks {
 /* ASKED OF ANY VALUE: the engine asks before it knows whether a solver is there, and a host that installs none
    gets the answer that declines (0, JS_UNINITIALIZED), on which the engine computes its own. */
 #define JS_CONCOLIC_ASKED_OF_ANY_VALUE(X) \
-    X(add) X(cmp) X(rel) X(arith) X(type_of) X(to_bool) X(is_array) X(key_name) X(key_value)                    \
+    X(add) X(cmp) X(rel) X(arith) X(key_name) X(key_value)                                                     \
     X(own_keys_pred) X(key_read) X(example_held) X(global_named) X(global_member_named)                         \
     X(mint_ordinal)
 /* Asked of an unknown: called only on a value of JS_CLASS_CONCOLIC. A table carries all of them or none, and one
@@ -3625,7 +3623,7 @@ typedef struct JSConcolicHooks {
     X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
     X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(get_value_base) X(key_owner)          \
-    X(key_environment) X(lang_types) X(chain_holds)
+    X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
 JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);
