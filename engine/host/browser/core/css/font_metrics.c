@@ -8,6 +8,7 @@
 #include "core/css/css_length.h"
 #include "core/css/font_metrics.h"
 #include "core/fonts/glyph_outline.h"
+#include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/installed_font.h"
 #include "core/fonts/open_type_metrics.h"
 
@@ -328,44 +329,22 @@ CssPx font_metrics_descent_px(JSContext *realm, InstalledFont font, CssPx font_s
 
 /* ---- the SHAPE of a glyph, out of the same face -------------------------------------------------------- */
 
-bool font_metrics_has_outlines(InstalledFont font)
-{
-    return installed_font_outlines(font)->reject == NULL;
-}
-
-GlyphOutlineResult font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px,
-                                              double origin_x, double origin_y,
-                                              RasterPath *out, const char **reject)
+void font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px, double origin_x, double origin_y,
+                                RasterPath *out)
 {
     const OpenTypeMetrics *face = installed_font_metrics(font);
-    const GlyphOutlines *g = installed_font_outlines(font);
+    bool drawn;
 
     DCHECKF(glyph < face->num_glyphs,
             "a glyph outline was asked for glyph %u of installed face %s, which has %u; the glyph came from "
             "HarfBuzz shaping this face, which answers only its own glyph ids", (unsigned)glyph,
             installed_font_family(font), (unsigned)face->num_glyphs);
-    if (g->reject != NULL)
-        DFAIL("a glyph OUTLINE was asked of a face that has no TrueType outline tables. Every installed "
-              "face carries 'glyf' — Glyph Data and 'loca' — Index to Location, so reaching this means "
-              "either those bytes changed or a face with CFF outlines arrived — and for that face "
-              "the answer is not an absence to paper over: OpenType \"Organization of an OpenType Font\" "
-              "gives such a face the sfntVersion 'OTTO' and its shapes live in 'CFF ' or 'CFF2', which is a "
-              "DECODER beside core/fonts/glyph_outline.h and not a repair here. A caller that must not crash "
-              "asks `font_metrics_has_outlines` first, exactly as the `ch` unit asks "
-              "`open_type_metrics_covers` before asking for an advance");
-    DCHECK(face->units_per_em >= 16 && face->units_per_em <= 16384,
-           "an installed face's unitsPerEm is outside the range OpenType 'head' — Font Header Table "
-           "fixes for it. It is the DIVISOR that turns a design-unit coordinate into a multiple of the em, so "
-           "a zero here is every glyph of every page becoming infinite at once");
-    /* THE PLACEMENT AND THE SCALE ARE ASSERTED HERE AND REFUSED NOWHERE, which is core/fonts/glyph_outline.h's
-       own split restated: a coordinate that arrived through CSS has already had a non-finite value refused by
-       the length machinery, so a non-finite one reaching this far is this codebase's arithmetic and not a
-       document's. Passing it down would delete segments silently — the path builders drop a non-finite
-       coordinate by contract — and leave a glyph that is subtly the wrong shape rather than a crash. */
-    DCHECK(em_px > 0.0 && em_px == em_px && em_px * 0.5 != em_px,
-           "a glyph outline was asked for at an em size that is not a positive finite number of pixels. A "
-           "used `font-size` is a length CSS has already refused a non-finite value for and css-fonts-4 §2.5 "
-           "\"Font size: the font-size property\" makes it non-negative, so this is arithmetic in this "
-           "codebase between that length and the device pixel ratio");
-    return glyph_outline_append(g, glyph, origin_x, origin_y, em_px / (double)face->units_per_em, out, reject);
+    DCHECKF(em_px > 0.0 && isfinite(em_px),
+            "a glyph outline was asked for at %g device pixels per em; a used `font-size` is a finite "
+            "non-negative length (css-fonts-4 §2.5) and a zero one lays no glyph", em_px);
+    drawn = glyph_outline_append(harfbuzz_shaper_font(font), glyph, origin_x, origin_y,
+                                 em_px / (double)face->units_per_em, out);
+    DCHECKF(drawn,
+            "glyph %u of installed face %s has no outline HarfBuzz draws; every installed face carries "
+            "TrueType or CFF outlines for every glyph", (unsigned)glyph, installed_font_family(font));
 }

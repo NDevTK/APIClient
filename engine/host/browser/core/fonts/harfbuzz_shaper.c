@@ -38,6 +38,13 @@ void harfbuzz_shaper_init(void)
     }
 }
 
+hb_font_t *harfbuzz_shaper_font(InstalledFont face)
+{
+    DCHECK((unsigned)face < (unsigned)INSTALLED_FONT_COUNT && g_fonts[face] != NULL,
+           "a HarfBuzz font was asked for no installed face, or before harfbuzz_shaper_init");
+    return g_fonts[face];
+}
+
 /* Blink's SkiaScalarToHarfBuzzPosition: 16.16 fixed point, clamped to int (base::ClampTo truncates). */
 static int hbs_position(double px)
 {

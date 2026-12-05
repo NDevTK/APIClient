@@ -73,8 +73,8 @@
  *
  * SO WHAT STILL GOES IS 'CFF '/'MATH'/'cvt '/'fpgm'/'prep'/'gasp' — the first because outlines that are not
  * TrueType are a form the sfntVersion pin above refuses outright, and the rest because they are HINTING:
- * instructions that grid-fit a rasterized result at a particular size, which this engine does not do and
- * which core/fonts/glyph_outline.c reads past by name. And 'OS/2'
+ * instructions that grid-fit a rasterized result at a particular size, which this engine does not do (HarfBuzz's
+ * draw API, core/fonts/glyph_outline.h, reads outlines unhinted). And 'OS/2'
  * (sTypoAscender/sTypoDescender, which CSS 2.1 §10.8.1's note recommends for `A` and `D` —
  * core/css/font_metrics.c still PICKS those two numbers, and the day it reads them off a face this list grows
  * a table), 'name'/'FFTM' (identification); 'post' is kept for the underline position (css-text-decor-3 §2).

@@ -15,13 +15,11 @@ typedef struct {
     const unsigned int *len;
     OpenTypeMetrics metrics;
     bool metrics_read;
-    GlyphOutlines outlines;
-    bool outlines_read;
 } InstalledFace;
 
 static InstalledFace g_faces[INSTALLED_FONT_COUNT] = {
 #define INSTALLED_FONT_ROW(id, family, fact, bytes) \
-    { family, bytes, &bytes##_LEN, { 0 }, false, { 0 }, false },
+    { family, bytes, &bytes##_LEN, { 0 }, false },
     INSTALLED_FONT_LIST(INSTALLED_FONT_ROW)
 #undef INSTALLED_FONT_ROW
 };
@@ -51,32 +49,6 @@ static void installed_face_read_metrics(InstalledFace *face)
     face->metrics_read = true;
 }
 
-static void installed_face_read_outlines(InstalledFace *face)
-{
-    const OpenTypeMetrics *m = &face->metrics;
-    const unsigned char *glyf, *loca;
-    size_t glyf_len, loca_len;
-
-    if (open_type_metrics_outline_tables(m, &glyf, &glyf_len, &loca, &loca_len)) {
-        /* A CHECK for the reason the metrics read gives: the directory walk already bounded both spans, so
-           a refusal is this user agent's own data having been edited, not a hostile font. A page's own
-           bytes reach `glyph_outlines_read` directly and are refused there with a reason. */
-        CHECKF(glyph_outlines_read(&face->outlines, glyf, glyf_len, loca, loca_len, m->num_glyphs,
-                                   m->long_loca),
-               "installed font %s declares TrueType outline tables that do not describe its glyphs (%s); "
-               "re-run engine/fontsubset.mjs rather than editing the bytes", face->family,
-               face->outlines.reject ? face->outlines.reject : "no reason given");
-    } else {
-        /* A positive statement in the field `glyph_outlines_read` writes its refusals into, so every
-           reader asks one fact in one place. */
-        face->outlines.reject =
-            "the face carries no 'glyf' — Glyph Data and 'loca' — Index to Location pair at all. That is "
-            "the ordinary shape of a face with CFF outlines and is a capability this engine does not have "
-            "rather than a file that lied";
-    }
-    face->outlines_read = true;
-}
-
 void installed_font_init(void)
 {
     int f;
@@ -84,7 +56,6 @@ void installed_font_init(void)
     if (g_faces[0].metrics_read) return;   /* a later runtime's declare column: the faces are the binary's */
     for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
         installed_face_read_metrics(&g_faces[f]);
-        installed_face_read_outlines(&g_faces[f]);
     }
     harfbuzz_shaper_init();
 }
@@ -95,12 +66,4 @@ const OpenTypeMetrics *installed_font_metrics(InstalledFont f)
 
     DCHECK(face->metrics_read, "an installed face's metrics were read before installed_font_init read them");
     return &face->metrics;
-}
-
-const GlyphOutlines *installed_font_outlines(InstalledFont f)
-{
-    InstalledFace *face = installed_face(f);
-
-    DCHECK(face->outlines_read, "an installed face's outlines were read before installed_font_init read them");
-    return &face->outlines;
 }

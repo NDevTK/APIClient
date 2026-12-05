@@ -148,7 +148,7 @@
 #include <stdint.h>
 
 #include "core/css/css_length.h"
-#include "core/fonts/glyph_outline.h"   /* the SHAPE half of the same face — see the outline entry below */
+#include "core/graphics/raster_path.h"
 #include "core/fonts/installed_font.h"
 #include "quickjs.h"
 
@@ -262,29 +262,12 @@ CssPx font_metrics_normal_line_height_px(JSContext *realm, InstalledFont font, C
    the face. core/layout/line_box.h is that caller. */
 CssPx font_metrics_descent_px(JSContext *realm, InstalledFont font, CssPx font_size);
 
-/* The outline of glyph `glyph` of `font`, placed and scaled: appended to `out` in the destination's own pixels,
- * with `origin` the pen position and its y the baseline. The glyph is the one HarfBuzz shaped the run to
- * (core/layout/line_box.h's glyph carries it with its face), so the glyph drawn is the one measured; .notdef
- * is glyph 0, which css-fonts-4 §5.2 has the user agent draw for a character no face covers.
- *
- * `em_px` is how many of the destination's own pixels one em is, and the caller fixes the unit: a caller
- * rasterizing at `devicePixelRatio` hands the used `font-size` multiplied by it, since core/fonts/glyph_outline.h
- * states its coordinates in device pixels and this entry reads no viewport (core/paint/display_list.h's rule
- * that a component reading an environment fact would read whichever world it stood in). The divisor is the
- * face's `unitsPerEm`, applied here as every metric above applies it.
- *
- * The outcomes are core/fonts/glyph_outline.h's, not collapsed: a composite this decoder does not build is a
- * valid glyph and a malformed one is a file that lied. A face with no 'glyf'/'loca' pair (the shape of a CFF
- * face) crashes rather than answering MALFORMED, naming a CFF decoder as the work. */
-GlyphOutlineResult font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px,
-                                              double origin_x, double origin_y,
-                                              RasterPath *out, const char **reject);
-
-/* DOES `font` CARRY TRUETYPE OUTLINES AT ALL — the one question the entry above crashes on
-   rather than answering, exposed so that a caller can ask it before asking for a shape. It is the same shape
-   `open_type_metrics_covers` has beside the advance measure and exists for the same reason: the entry above
-   answers what a glyph LOOKS LIKE and this answers whether the face can be asked, and a caller that could not
-   tell them apart would read a CFF face as a broken one. */
-bool font_metrics_has_outlines(InstalledFont font);
+/* The outline of glyph `glyph` of `font`, appended to `out` in the destination's own pixels with `origin` the pen
+ * position and its y the baseline (core/fonts/glyph_outline.h draws it). The glyph is the one HarfBuzz shaped the
+ * run to, so the glyph drawn is the one measured; .notdef is glyph 0, which css-fonts-4 §5.2 has the user agent
+ * draw for a character no face covers. `em_px` is how many of the destination's pixels one em is: a caller
+ * rasterizing at `devicePixelRatio` multiplies it in, since this entry reads no viewport. */
+void font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px, double origin_x, double origin_y,
+                                RasterPath *out);
 
 #endif

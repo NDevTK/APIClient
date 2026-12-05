@@ -20,6 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <harfbuzz/hb.h>
 #include <unicode/uscript.h>
 
 #include "core/fonts/installed_font.h"
@@ -50,6 +51,10 @@ typedef struct {
 /* Creates one HarfBuzz face per installed face over its bytes, once per process; installed_font_init calls it
    after reading the faces. */
 void harfbuzz_shaper_init(void);
+
+/* The installed face's immutable HarfBuzz font at its default scale (unitsPerEm), which core/fonts/glyph_outline.h
+   draws from; valid after harfbuzz_shaper_init and never freed. */
+hb_font_t *harfbuzz_shaper_font(InstalledFont face);
 
 /* Shapes `text[start, start + len)` with the rest of `text` as HarfBuzz's pre- and post-context, `len` > 0, every
    element a Unicode scalar value (asserted). Answers the glyph count and stores a newly allocated array at

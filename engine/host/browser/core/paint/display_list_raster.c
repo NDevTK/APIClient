@@ -845,61 +845,16 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
  * through. The three lengths are multiplied by `s` and nothing else is: display_list_raster.h's own rule is
  * that this file applies the ONE transform in the road, and core/css/font_metrics.h states the other side of
  * the same seam — its `em_px` is "how many of the destination's own pixels one em is", so "the ratio arrives
- * multiplied in, or it does not arrive".
- *
- * THE THREE OUTCOMES ARE NOT COLLAPSED AND ONLY ONE OF THEM DRAWS, which is core/fonts/glyph_outline.h's
- * split read at the one place it decides something.
- *   `GLYPH_OUTLINE_OK` FILLS, AND IT IS ALSO WHAT AN EMPTY GLYPH ANSWERS — that outcome is "appended —
- *   possibly nothing, for a glyph that has no outline" in its own header's words, which is a U+0020 in every
- *   face that has one. So a space reaches the fill with an empty path and lays no span, and that is the same
- *   answer as a glyph nobody could draw rather than a different one: the path is what says how much ink there
- *   is, and `count->spans` beside it is what a reader distinguishes them by.
- *   `GLYPH_OUTLINE_UNSUPPORTED` IS A CAPABILITY THIS ENGINE HAS NOT BUILT and aborts naming it, which is
- *   CLAUDE.md's category (2) rather than a broken invariant: the glyph is VALID and the decoder for it is
- *   missing. It is reachable from a document's own text, which is the same forcing function a page's throw on
- *   an absent global is.
- *   THIS ARM USED TO NAME THE COMPOSITE GLYPH AND IS RE-AIMED RATHER THAN DELETED, because the reasoning is
- *   the outcome's and was never that one construct's. A composite is DECODED now — core/fonts/
- *   glyph_outline.h walks the component graph the standard describes — so what is left in the third outcome
- *   is the component placed by POINT ALIGNMENT rather than by an offset vector, which that header carries as
- *   a named residual with the next diff spelled out. The crash message below names THAT, because a crash
- *   that went on naming the composite would send its next reader to build what is already here, which is the
- *   one failure mode CLAUDE.md gives this mechanism.
- *   `GLYPH_OUTLINE_MALFORMED` IS A `DCHECK` AND THE DIFFERENCE IS WHOSE BYTES SAID SO. A glyph mark names an
- *   installed face (core/fonts/installed_font.h), this engine's own committed bytes, whose whole read is
- *   already a `CHECK` there; a page's own `@font-face` bytes do not reach it. So a malformed outline here is a
- *   claim about bytes this repository ships and is an invariant, where the same outcome over a document's font
- *   would be input and could only ever be a refusal. */
+ * multiplied in, or it does not arrive". An empty outline (U+0020's) fills nothing. */
 static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface,
                       DisplayListRasterCount *count)
 {
     RasterPath p;
-    const char *reject = NULL;
-    GlyphOutlineResult r;
 
     raster_path_init(&p);
-    r = font_metrics_glyph_outline(m->glyph.face, m->glyph.glyph, m->glyph.em.px * s,
-                                   m->glyph.origin_x.px * s, m->glyph.origin_y.px * s, &p, &reject);
-    if (r == GLYPH_OUTLINE_UNSUPPORTED)
-        DFAILF("glyph %u is built in a way this engine has no decoder for. core/fonts/"
-               "glyph_outline.h answers that outcome rather than crashing because such a glyph is a VALID "
-               "glyph a good font is entitled to carry, so what is missing is the decoder and not a repair "
-               "here. EXACTLY ONE construct is in that outcome today and the header's residual names it: a "
-               "COMPONENT PLACED BY POINT ALIGNMENT, which OpenType 'glyf' — Glyph Data's \"Composite glyph "
-               "description\" reaches when a component's ARGS_ARE_XY_VALUES flag is CLEAR and its two "
-               "arguments are a point number in the parent and a point number in the child instead of an "
-               "offset vector. BUILD THE POINT LIST it needs: the parent's accumulated points in design "
-               "units, renumbered as each child is incorporated, which the decoder does not retain today "
-               "because it writes segments as it walks",
-               (unsigned)m->glyph.glyph);
-    DCHECKF(r != GLYPH_OUTLINE_MALFORMED,
-            "glyph %u's outline in installed face %s broke a rule: %s. The face is this repository's own "
-            "bytes, whose table directory read is already an always-fatal CHECK in core/fonts/installed_font.c "
-            "— a page's own `@font-face` bytes do not reach it — so this is a claim about bytes this tree "
-            "committed and never about a document's. Re-run engine/fontsubset.mjs rather than editing them",
-            (unsigned)m->glyph.glyph, installed_font_family(m->glyph.face),
-            reject == NULL ? "(no reason given)" : reject);
-    if (r == GLYPH_OUTLINE_OK) dlr_fill(&p, &m->color, surface, count);
+    font_metrics_glyph_outline(m->glyph.face, m->glyph.glyph, m->glyph.em.px * s, m->glyph.origin_x.px * s,
+                               m->glyph.origin_y.px * s, &p);
+    dlr_fill(&p, &m->color, surface, count);
     raster_path_free(&p);
 }
 

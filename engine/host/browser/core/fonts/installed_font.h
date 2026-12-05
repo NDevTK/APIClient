@@ -12,7 +12,6 @@
 
 #include <stdbool.h>
 
-#include "core/fonts/glyph_outline.h"
 #include "core/fonts/open_type_metrics.h"
 
 #define INSTALLED_FONT_LIST(X)                                                              \
@@ -31,7 +30,7 @@ typedef enum {
 /* The face's family name, ASCII (asserted by core/fonts/font_matching.c's caseless match). */
 const char *installed_font_family(InstalledFont f);
 
-/* Reads every face's tables and outlines and makes its HarfBuzz face (core/fonts/harfbuzz_shaper.h), once per
+/* Reads every face's tables and makes its HarfBuzz font (core/fonts/harfbuzz_shaper.h), once per
    process: core/platform.c's declare column calls it before any flow, and a later runtime's finds them read.
    The readers below only read. */
 void installed_font_init(void);
@@ -39,9 +38,5 @@ void installed_font_init(void);
 /* The face's OpenType tables. The bytes are generated from a pinned input, so a face that
    does not parse is a CHECK. */
 const OpenTypeMetrics *installed_font_metrics(InstalledFont f);
-
-/* The face's TrueType outlines. `reject` is non-NULL exactly when the face carries no
-   'glyf'/'loca' pair, which is a capability (CFF) and not a broken face. */
-const GlyphOutlines *installed_font_outlines(InstalledFont f);
 
 #endif
