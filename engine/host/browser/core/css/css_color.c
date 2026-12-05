@@ -1,14 +1,10 @@
 /* CSS COLOR — CSS Color Module Level 4's `<color>`. See css_color.h for why this is its own component.
  *
- * MOST OF THE PARSE IS LEXBOR'S, REACHED THROUGH A DECLARATION. Lexbor's `<color>` production is
- * `lxb_css_property_state_color`, the state function its property registry runs for the `color` property, and
- * the entry point it EXPOSES to that machinery is `lxb_css_declaration_list_parse`. So the input is parsed as
- * the value of a `color:` declaration and the `lxb_css_value_color_t` is read back out of the result. Three
- * facts about that result are then checked, and each rejects a string that is a DECLARATION BLOCK rather than a
- * `<color>`: the list holds exactly ONE declaration (`red;blue` is two), the declaration is not `!important`
- * (that is declaration syntax, not a colour), and nothing but CSS whitespace follows the value lexbor reported
- * consuming (`red;` ends a declaration where a `<color>` would have ended). Without them `input.value = 'red;'`
- * would sanitize to `#ff0000` where a browser gives `#000000`.
+ * Most of the parse is lexbor's: `lxb_css_declaration_value_parse` runs the `color` property's grammar
+ * (`lxb_css_property_state_color`) over the bytes as CSSOM §6.7.1 "Parsing CSS Values" does, and the
+ * `lxb_css_value_color_t` is read out of the declaration it answers. A string that is not one `<color>`
+ * (`red;`, `red !important`, `red blue`) answers none, so `input.value = 'red;'` sanitizes to `#000000` as a
+ * browser's does.
  *
  * THE ONE PRODUCTION LEXBOR DOES NOT HAVE IS §10.1's `color()`, and it is read HERE over lexbor's own
  * TOKENIZER. Lexbor's colour handler answers `case LXB_CSS_VALUE_COLOR: default: return false` for it, so what
@@ -580,27 +576,16 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
 
 /* ---- the lexbor-driven reader --------------------------------------------------------------------------- */
 
-static bool css_is_whitespace(char c)
-{
-    /* CSS Syntax's whitespace: newline (a CR or FF is preprocessed into an LF), tab, space. */
-    return c == '\n' || c == '\r' || c == '\f' || c == '\t' || c == ' ';
-}
-
+/* CSSOM §6.7.1 "Parsing CSS Values" for the `color` property, whose grammar is `<color>`: lexbor's value parse,
+   which answers no declaration where the bytes are not one `<color>` (trailing tokens, `!important` and an
+   empty value included). */
 static bool css_color_parse_lexbor(const char *text, size_t len, CssColor *out)
 {
-    static const char PREFIX[] = "color:";
-    const size_t plen = sizeof PREFIX - 1;
     lxb_css_parser_t *parser;
     lxb_css_memory_t *mem;
-    lxb_css_rule_declaration_list_t *list;
-    char *buf;
+    lxb_css_rule_declaration_t *d;
+    lxb_status_t status;
     bool ok = false;
-
-    buf = lexbor_malloc(plen + len + 1);
-    CHECK(buf != NULL, "css color: OOM building the declaration a <color> is parsed as");
-    memcpy(buf, PREFIX, plen);
-    if (len) memcpy(buf + plen, text, len);
-    buf[plen + len] = 0;
 
     /* A PARSER PER PARSE, and it is not an oversight that no module static holds one. A parser kept across
        calls is state the flow machinery would have to swap, and an arena kept with it accumulates every colour
@@ -613,30 +598,18 @@ static bool css_color_parse_lexbor(const char *text, size_t len, CssColor *out)
     CHECK(lxb_css_memory_init(mem, 64) == LXB_STATUS_OK, "css color: the CSS arena could not initialise");
 
     lxb_css_parser_memory_set(parser, mem);
-    list = lxb_css_declaration_list_parse(parser, (const lxb_char_t *)buf, plen + len);
+    status = lxb_css_declaration_value_parse(parser, LXB_CSS_PROPERTY_COLOR, (const lxb_char_t *)text, len, &d);
     lxb_css_parser_memory_set(parser, NULL);
-
-    if (list != NULL && list->count == 1 && list->first->type == LXB_CSS_RULE_DECLARATION) {
-        lxb_css_rule_declaration_t *d = lxb_css_rule_declaration(list->first);
-        size_t i;
-        bool tail_is_ws = true;
-
-        /* WHAT LEXBOR CONSUMED, checked against what it was given. A declaration ends at a `;` and a `<color>`
-           does not, so a value the parser reported ending before the end of the input had declaration syntax
-           after it and is not a colour. Trailing whitespace is not that — CSS discards it around a value — so
-           the tail is examined rather than merely measured. */
-        for (i = d->offset.value_end; i < plen + len; i++) {
-            if (!css_is_whitespace(buf[i])) { tail_is_ws = false; break; }
-        }
-        /* A FAILED declaration is kept in the list with its type rewritten to lexbor's `__undef`, which is why
-           the type is asked rather than the list being empty-checked. */
-        if (d->type == LXB_CSS_PROPERTY_COLOR && !d->important && tail_is_ws)
-            ok = css_color_to_used((const lxb_css_value_color_t *)d->u.color, out);
+    CHECK(status == LXB_STATUS_OK, "css color: lexbor's value parse failed as a run (memory, stage or arguments), "
+                                  "which is not a value that does not match");
+    if (d != NULL) {
+        DCHECK(d->type == LXB_CSS_PROPERTY_COLOR,
+               "lexbor's value parse for `color` answered a declaration of another property");
+        ok = css_color_to_used((const lxb_css_value_color_t *)d->u.color, out);
     }
 
     lxb_css_memory_destroy(mem, true);
     lxb_css_parser_destroy(parser, true);
-    free(buf);
     return ok;
 }
 
