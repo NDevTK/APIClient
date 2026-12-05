@@ -45130,9 +45130,10 @@ TF_UNIT void css_property_grammar_selftest(void)
         { "<image>", "linear-gradient(in oklab longer hue, red, blue)", false,
           "and it is POLAR-ONLY — `oklab` is rectangular, so the method ends at the space and leaves two "
           "components no arm of §3.1's grammar admits" },
-        { "<image>", "linear-gradient(red)", false,
-          "§3.5.1's `<color-stop-list> = <linear-color-stop> , [ <linear-color-hint>? , <linear-color-stop> ]#?`: "
-          "the literal comma after the first stop has to be followed by something" },
+        { "<image>", "linear-gradient(red)", true,
+          "§3.5.1's `<color-stop-list> = <linear-color-stop> , [ <linear-color-hint>? , <linear-color-stop> ]#?` "
+          "admits one stop: css-values-4 §2.1 \"Component Value Types\" omits a grammar comma when all items following it are "
+          "omitted, and Chrome 155 accepts `linear-gradient(red)`" },
         { "<image>", "notanimage(red, blue)", false,
           "THE NEGATIVE CONTROL FOR THE WHOLE GROUP. Every row above asserts something about a gradient "
           "grammar, and all of them would still pass against a matcher that answered true for any functional "
