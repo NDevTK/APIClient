@@ -411,7 +411,7 @@ struct Window {
 /// `window`: the zone's end of the host's window; None headless.
 fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] (--seed <url> | < document-record) | --sandbox-selftest";
+    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> --ca-bundle <pem> [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
@@ -484,6 +484,11 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
         // The window's thread wakes this loop with each act; a window that has closed takes no waker.
         let _ = w.waker.send(waker);
         session.show_pages(w.show, w.environment, w.acts);
+    }
+    // A test switch: the file holds a recorded run's environment (environment.rs's `recorded`), which a
+    // re-execution of that run on another engine build reads in place of the zone's draw.
+    if let Some(path) = opt("--environment") {
+        session.state_recorded_environment(environment::recorded(Path::new(&path)));
     }
     if args.iter().any(|a| a == "--run-web-tests") {
         assert!(seeded.is_some(), "{USAGE}");

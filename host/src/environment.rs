@@ -5,6 +5,7 @@
 //! display.c's: the clock in whole milliseconds, lengths in whole CSS pixels and the ratio as its shortest
 //! decimal of at most six places.
 
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_window::{Display, Rect};
@@ -19,6 +20,25 @@ pub fn wall_clock(now: SystemTime) -> String {
         .expect("the host's clock reads after 1970")
         .as_millis();
     format!("wall-clock 0 {ms}\n")
+}
+
+/// The recorded environment in the file at `path`: a run's result's `environment` as `api call value` lines, each
+/// ending in a newline. Each line's form is the engine's to judge (env_record.c's env_record_refusal), which
+/// refuses the instance on the first it cannot adopt.
+pub fn recorded(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        panic!(
+            "the recorded environment {} could not be read: {e}",
+            path.display()
+        )
+    });
+    assert!(
+        text.ends_with('\n'),
+        "the recorded environment {} is empty or does not end its last line; a run's result states the wall \
+         clock at least",
+        path.display()
+    );
+    text
 }
 
 /// The lines for `display`, whose page area (the top-level traversable's viewport) is `viewport`, in logical

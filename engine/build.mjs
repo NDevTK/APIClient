@@ -37,7 +37,7 @@ import { skcms } from "./skcms.mjs";
 import { wuffs } from "./wuffs.mjs";
 import { harfbuzz } from "./harfbuzz.mjs";
 import { writeReachTable } from "./reach_table.mjs";
-import { buildNativeHost, runNativeHost, HOST_FIXTURE } from "./native_host.mjs";
+import { buildNativeHost, runNativeHost, environmentLines, HOST_FIXTURE } from "./native_host.mjs";
 
 /* Source-derived facts. Readers below take contracts from engine/host's own sources (a census's row set from
    its declaration, a tuning constant, a census's reserved key) instead of restating them. Every such fact is
@@ -8403,8 +8403,10 @@ const FINDINGS = [];
    fixture document HOST_FIXTURE against the production ABI artifact linked above; it prints the engine's result
    document. A run that exits non-zero or prints no `@RESULT` is a DEFECT of the vehicle's own machinery. The
    same host then runs the same document with the native engine program, in the artifact's regime, as its engine
-   process (`--engine-native`), and the vehicle stage compares the two runs' answers and work
-   (engine/vehicle.mjs's compareAbiRuns). */
+   process (`--engine-native`), re-executing under the environment the first run recorded, since the two builds
+   share only the recipe; and the vehicle stage compares the two runs' answers and work (engine/vehicle.mjs's
+   compareAbiRuns). A first run with no result has recorded no environment, and the two are compared by their
+   crashes alone, which no environment value enters. */
 if (NATIVE_HOST_MODE) {
   const label = "native host (" + WASM_REGIME + ")";
   const out = join(OUT, "apiclient-host");
@@ -8417,7 +8419,7 @@ if (NATIVE_HOST_MODE) {
     let stage;
     if (!linked.ok) stage = { label, verdict: "FAILED — " + linked.why, code: 1, kind: STAGE_KIND.DEFECT };
     else {
-      const r = runNativeHost(out, { wasm: ABI_WASM }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE);
+      const r = runNativeHost(out, { wasm: ABI_WASM }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE, null);
       process.stdout.write(r.stdout || "");
       process.stderr.write(r.stderr || "");
       hostRun = abiReading((r.stdout || "") + (r.stderr || ""), r.status, r.signal, label);
@@ -8433,7 +8435,8 @@ if (NATIVE_HOST_MODE) {
   stages.push(onHost(nat.stage, STAGE_HOST.NATIVE));
   let natRun = null;
   if (nat.bin !== null && hostRun !== null) {
-    const r = runNativeHost(out, { native: nat.bin }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE);
+    const recorded = hostRun.result !== null ? environmentLines(hostRun.result.environment) : null;
+    const r = runNativeHost(out, { native: nat.bin }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE, recorded);
     writeFileSync(join(OUT, "native-host-fixture.native.log"), (r.stdout || "") + (r.stderr || ""));
     natRun = abiReading((r.stdout || "") + (r.stderr || ""), r.status, r.signal, "the host's --engine-native run");
   }

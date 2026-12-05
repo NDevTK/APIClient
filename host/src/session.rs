@@ -450,8 +450,9 @@ pub struct Session {
     /// Web-test mode's report (web_test.rs) and the top-level instance whose console it reads; None in the
     /// product.
     web_test: Option<(web_test::Report, Option<InstanceId>)>,
-    /// The person's environment, `api call value` lines (environment.rs) stated to every instance before
-    /// `qjs_init`: the wall clock, and the window's display where a window shows the session.
+    /// The session's environment, `api call value` lines (environment.rs) stated to every instance before
+    /// `qjs_init`: the zone's wall clock and the window's display where a window shows the session, or the
+    /// environment a recorded run read (`state_recorded_environment`).
     environment: String,
 }
 
@@ -777,6 +778,22 @@ impl Session {
             owed: VecDeque::new(),
         });
         self.environment.push_str(&environment);
+    }
+
+    /// A re-execution of a recorded run: every instance runs under `environment`, the `api call value` lines of
+    /// that run's result's `environment`, in place of the zone's draw, so the run reads the values the recorded
+    /// one read on whatever engine build runs it. Asked before the first document is seated, and only of a
+    /// session no window shows, since a window states the person's own display.
+    pub fn state_recorded_environment(&mut self, environment: String) {
+        assert!(
+            self.instances.is_empty(),
+            "a recorded environment is stated before the first document is seated"
+        );
+        assert!(
+            self.view.is_none(),
+            "a recorded environment was stated to a session a window shows, whose display is the person's"
+        );
+        self.environment = environment;
     }
 
     /// A new engine process of the session's engine, running the person's own world (`observed`) or solving;

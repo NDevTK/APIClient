@@ -9,7 +9,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { curlImpersonate } from "./curl_impersonate.mjs";
@@ -83,20 +83,44 @@ const netProcessBeside = (bin) => join(dirname(bin), "apiclient-net-process");
 /* The system's CA bundle, which the network process reads after it sandboxes itself. */
 export const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
+/* A result document's `environment` (solver/env_record.c's env_record_json: an array of { api, call, value }) as
+   the `api call value` lines the host's `--environment` states. */
+export function environmentLines(environment) {
+  if (!Array.isArray(environment) || environment.length === 0)
+    throw new Error("[native-host] a result's `environment` is not a non-empty array; env_record_json writes one " +
+                    "holding the wall clock the zone states at least");
+  return environment.map((e) => {
+    if (typeof e.api !== "string" || !/^[a-z-]+$/.test(e.api) || !Number.isInteger(e.call) || e.call < 0 ||
+        typeof e.value !== "string" || !/^\S+$/.test(e.value))
+      throw new Error("[native-host] a result's environment entry " + JSON.stringify(e) + " is not an { api, call, " +
+                      "value } a line can state");
+    return e.api + " " + e.call + " " + e.value + "\n";
+  }).join("");
+}
+
 /* One run of the host over the fixture document `html` at `url`. `engine` is `{ wasm }`, the engine module whose
    compiled form the host keeps in the object store `store`, or `{ native }`, the native engine program the host
-   runs as its engine process (`--engine-native`, the development vehicle), in a fresh profile. Answers the
-   run's captured stdout, stderr and termination. */
-export function runNativeHost(bin, engine, url, html, store) {
+   runs as its engine process (`--engine-native`, the development vehicle), in a fresh profile. `environment` is
+   null, for the zone's own draw, or a recorded run's environment lines (environmentLines), which this run
+   re-executes under. Answers the run's captured stdout, stderr and termination. */
+export function runNativeHost(bin, engine, url, html, store, environment) {
   if (!existsSync(CA_BUNDLE)) throw new Error("[native-host] no CA bundle at " + CA_BUNDLE);
   if (("wasm" in engine) === ("native" in engine))
     throw new Error("[native-host] a host run names one engine, a wasm module or a native program");
+  if (environment !== null && typeof environment !== "string")
+    throw new Error("[native-host] a host run's environment is null or a recorded run's lines");
   const rec = documentRecord(url, "native_host", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
   const eng = "wasm" in engine ? ["--engine", engine.wasm, "--store", store.dir] : ["--engine-native", engine.native];
-  const userData = mkdtempSync(join(tmpdir(), "native-host-"));
-  const r = run(bin, [...eng, "--user-data-dir", userData, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE],
-                { input: rec + "\n" });
-  rmSync(userData, { recursive: true, force: true });
+  const dir = mkdtempSync(join(tmpdir(), "native-host-"));
+  const userData = join(dir, "profile");
+  const env = [];
+  if (environment !== null) {
+    writeFileSync(join(dir, "environment"), environment);
+    env.push("--environment", join(dir, "environment"));
+  }
+  const r = run(bin, [...eng, "--user-data-dir", userData, "--net-process", netProcessBeside(bin), "--ca-bundle", CA_BUNDLE,
+                      ...env], { input: rec + "\n" });
+  rmSync(dir, { recursive: true, force: true });
   return r;
 }
 
