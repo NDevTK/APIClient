@@ -26364,6 +26364,9 @@ TF_UNIT void probes_floatreplaced(const char *js, Probe *tab, int *n) {
         { "x", "50x20@225_100", "CSS 2.2 §9.5: `auto` margins do not centre a replaced element in the band" },
         { "v", "350x20@0_250", "CSS 2.2 §9.5: a replaced element too wide for the band does not go below the float" },
         { "w", "350x20@0_350", "CSS 2.1 §10.4: a percentage `max-width` resolves against the band, not the block" },
+        { "p", "50x60@350_400", "CSS 2.2 §9.5: a replaced element is fitted by its top line, not its border box" },
+        { "q", "50x40@100_500", "CSS 2.2 §9.5: a float below a replaced element's border box narrows its band" },
+        { "r", "100x60@0_670", "CSS 2.2 §9.5: a replaced element overlaps a float lower beside it" },
     };
     const char *fr_why = NULL; int fr_tt = !!strstr(js, "\"/api/floatreplaced\"");
     unsigned i;

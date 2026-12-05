@@ -2065,14 +2065,13 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
         free(v);
         return true;
     }
-    /* Named residual. Not covered: a table and a replaced element, whose widths come from the space available to
-       them rather than from the band alone. Next: their width algorithms run over the band. How its absence shows:
-       this refusal firing for a table or a replaced element after a float. */
-    if (table_wrapper_generates(css_computed_display(ce)) || replaced_element_is(ce) ||
+    /* Named residual. Not covered: a table, whose `auto` width is CSS 2.1 §17.5.2's shrink-to-fit over the space
+       available to it. Next: that width algorithm run over the band. How its absence shows: this refusal firing for
+       a table after a float. */
+    if (table_wrapper_generates(css_computed_display(ce)) ||
         !css_computed_keyword_is(ce, "clear", CSS_KEYWORD_NONE)) {
         DFAILF("%s (computed `clear` `%s`) follows a float in its block formatting context and must not overlap it "
-               "(CSS 2.2 §9.5). BUILD its placement beside the floats for a table, a replaced element and a box "
-               "with `clear` set",
+               "(CSS 2.2 §9.5). BUILD its placement beside the floats for a table and a box with `clear` set",
                box_subject(ce, cbuf, sizeof cbuf),
                box_subject_computed(ce, "clear", vbuf, sizeof vbuf));
         free(v);
@@ -2120,9 +2119,13 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     mr = bf_band_margin_px(ce, "margin-right");
     cb_left = float_placement_content_left(el, root);
     cb_right = css_px_add(cb_left, used_value_content_px(el, false));
-    auto_w = css_computed_length_is(ce, "width", CSS_KEYWORD_AUTO);
+    /* A replaced element's used size is CSS 2.1 §10.3.4's and §10.6.2's whatever the band, its percentages
+       resolving against the containing block, so it fits by its whole border box as a definite size does (Chrome
+       for Testing 155.0.8059.84, fixture/floatreplaced.h rows w, p and r). */
+    auto_w = css_computed_length_is(ce, "width", CSS_KEYWORD_AUTO) && !replaced_element_is(ce);
     if (!auto_w) border_w = used_value_border_edge_px(ce, false);
-    h0 = used_value_height_behaves_as_auto(ce) ? css_px(0.0) : used_value_border_edge_px(ce, true);
+    h0 = used_value_height_behaves_as_auto(ce) && !replaced_element_is(ce) ? css_px(0.0)
+                                                                           : used_value_border_edge_px(ce, true);
     for (y = hyp;;) {
         CssPx next = css_px(0.0);
 

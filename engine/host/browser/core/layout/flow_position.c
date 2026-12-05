@@ -125,7 +125,7 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
         bool auto_right = css_computed_length_is(el, "margin-right", CSS_KEYWORD_AUTO);
         double share;
 
-        if (css_computed_length_is(el, "width", CSS_KEYWORD_AUTO)) return avoid.left;
+        if (css_computed_length_is(el, "width", CSS_KEYWORD_AUTO) && !replaced_element_is(el)) return avoid.left;
         if (auto_left && auto_right) share = 0.5;
         else if (auto_left || auto_right) share = auto_left ? 1.0 : 0.0;
         else share = used_value_containing_block_is_rtl(el) ? 1.0 : 0.0;
