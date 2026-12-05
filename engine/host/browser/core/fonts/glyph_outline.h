@@ -27,8 +27,11 @@
    `font` is at its default scale (asserted). The placement is finite and the scale positive (asserted): both are
    this codebase's arithmetic over lengths CSS has already refused non-finite values for. Answers false when the
    face holds no outline HarfBuzz draws for the glyph (a bitmap-only or colour-only glyph); a glyph with an empty
-   outline, such as U+0020's, answers true and appends nothing. */
+   outline, such as U+0020's, answers true and appends nothing. `embolden_px` (non-negative, asserted) thickens
+   the outline by that many device pixels as FreeType's FT_Outline_Embolden does, through HarfBuzz's port of it
+   (hb_font_set_synthetic_bold, not in place: the outline also moves by half the strength right and up); 0 draws
+   it as the face has it. The advances are not the draw's and do not change. */
 bool glyph_outline_append(hb_font_t *font, uint16_t glyph, double origin_x, double origin_y, double scale,
-                          RasterPath *out);
+                          double embolden_px, RasterPath *out);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_FONTS_GLYPH_OUTLINE_H */

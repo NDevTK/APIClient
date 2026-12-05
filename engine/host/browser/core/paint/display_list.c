@@ -576,7 +576,7 @@ static bool dl_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env, bo
         *env = m->glyph.origin_x.env | m->glyph.origin_y.env | m->glyph.em.env;
         raster_path_init(&p);
         font_metrics_glyph_outline(m->glyph.face, m->glyph.glyph, m->glyph.em.px, m->glyph.origin_x.px,
-                                   m->glyph.origin_y.px, &p);
+                                   m->glyph.origin_y.px, m->glyph.synthetic_bold, &p);
         any = raster_path_control_bounds(&p, r);
         raster_path_free(&p);
         return any;

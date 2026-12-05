@@ -238,8 +238,9 @@ CssPx font_metrics_descent_px(JSContext *realm, InstalledFont font, CssPx font_s
  * position and its y the baseline (core/fonts/glyph_outline.h draws it). The glyph is the one HarfBuzz shaped the
  * run to, so the glyph drawn is the one measured; .notdef is glyph 0, which css-fonts-4 §5.2 has the user agent
  * draw for a character no face covers. `em_px` is how many of the destination's pixels one em is: a caller
- * rasterizing at `devicePixelRatio` multiplies it in, since this entry reads no viewport. */
+ * rasterizing at `devicePixelRatio` multiplies it in, since this entry reads no viewport. `synthetic_bold`
+ * emboldens the outline as Chrome's scaler does (core/fonts/font_matching.h). */
 void font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px, double origin_x, double origin_y,
-                                RasterPath *out);
+                                bool synthetic_bold, RasterPath *out);
 
 #endif

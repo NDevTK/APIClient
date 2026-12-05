@@ -30,10 +30,15 @@
  * `font-family` as the standard-font generic rather than the name "Times New Roman", resolved per script here.
  * Absence shows as: Latin text of a `lang="ja"` element with no `font-family` drawn in Liberation Serif where
  * Chrome draws it in Noto Sans CJK JP. */
-/* NAMED RESIDUAL. Not covered: Chrome's synthetic bold, which Blink's FontPlatformData applies to a regular face
- * drawn for a weight of 600 or more by the two fallback steps, or for a family face more than 200 below the
- * weight. Next diff builds: the flag beside the face and the emboldened outline it paints. Absence shows as such
- * characters drawn at regular stroke width where Chrome thickens them (advances are unchanged). */
+/* Chrome's synthetic bold (Blink's FontPlatformData synthetic_bold) applies to a family face whose weight is
+ * more than 200 below the element's (font_cache_skia.cc CreateFontPlatformData), and to the face either fallback
+ * step answers when the weight is 600 or more (font_cache_skia.cc FallbackOnStandardFontStyle,
+ * font_cache_linux.cc). It thickens the outline and leaves every advance as the face's (Chrome 155 draws a
+ * Noto Sans CJK run at weights 400 and 700 at one width). */
+/* NAMED RESIDUAL. Not covered: `font-synthesis-weight: none`, which turns synthetic bold off and which the
+ * cascade does not parse, so every element has its initial `auto`. Next diff builds: the property in
+ * core/css/css_property_id.h and its read here. Absence shows as a run under `font-synthesis-weight: none`
+ * drawn thickened where Chrome draws the regular outline. */
 /* NAMED RESIDUAL. Not covered: `font-style`/`font-width` selection, since no installed family has an italic,
  * oblique or width face. Next diff builds: the italic faces and Chrome's synthetic oblique. Absence shows as
  * italic text drawn upright at its regular face's advances where Chrome's are the italic face's. */
@@ -86,8 +91,9 @@ InstalledFont font_matching_first_available(const FontFallbackList *l);
 
 /* The face §5.2 renders `cp` with: the first face of `l` whose character map contains it, else at a weight of
    600 or more `l`'s standard face if it does, else the installed font fallback, else the first available font,
-   whose .notdef is §5.2's "missing character glyph from a default font". `cp` is a Unicode scalar value
-   (asserted). */
-InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32_t cp);
+   whose .notdef is §5.2's "missing character glyph from a default font". `*synthetic_bold` receives whether
+   Chrome draws it with synthetic bold; NULL for a caller that reads only advances, which it leaves unchanged.
+   `cp` is a Unicode scalar value (asserted). */
+InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold);
 
 #endif

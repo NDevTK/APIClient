@@ -871,7 +871,7 @@ static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface, co
 
     raster_path_init(&p);
     font_metrics_glyph_outline(m->glyph.face, m->glyph.glyph, m->glyph.em.px * s, m->glyph.origin_x.px * s,
-                               m->glyph.origin_y.px * s, &p);
+                               m->glyph.origin_y.px * s, m->glyph.synthetic_bold, &p);
     /* A glyph is the one kind whose visual rect is not its `rect`: display_list.c bounds it by the outline's
        control points, and a group's surface (`surface`, composited into `target`) holds that bound. */
     DCHECKF(target == NULL || !raster_path_control_bounds(&p, b) || dlr_ink_within(b, target, surface),

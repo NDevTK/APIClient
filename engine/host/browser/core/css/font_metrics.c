@@ -300,8 +300,21 @@ CssPx font_metrics_descent_px(JSContext *realm, InstalledFont font, CssPx font_s
 
 /* ---- the SHAPE of a glyph, out of the same face -------------------------------------------------------- */
 
+/* Chrome's synthetic bold strength at `em_px` pixels per em, in pixels: Skia's FreeType scaler sets the face's
+   size to the em in 26.6 truncated (SkScalarToFDot6), and SkScalerContext_FreeType::emboldenIfNeeded passes
+   FT_Outline_Embolden `FT_MulFix(units_per_EM, y_scale) / 24` (SK_OUTLINE_EMBOLDEN_DIVISOR), which Chromium's
+   SkUserConfig.h selects with SK_USE_FREETYPE_EMBOLDEN. FreeType's y_scale is FT_DivFix(size, units_per_EM). */
+static double font_metrics_embolden_px(const OpenTypeMetrics *face, double em_px)
+{
+    int64_t size = (int64_t)(em_px * 64.0), upem = face->units_per_em;
+    int64_t y_scale = ((size << 16) + upem / 2) / upem;   /* FT_DivFix */
+    int64_t em = (upem * y_scale + 0x8000) >> 16;         /* FT_MulFix */
+
+    return (double)(em / 24) / 64.0;
+}
+
 void font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px, double origin_x, double origin_y,
-                                RasterPath *out)
+                                bool synthetic_bold, RasterPath *out)
 {
     const OpenTypeMetrics *face = installed_font_metrics(font);
     bool drawn;
@@ -314,7 +327,8 @@ void font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px
             "a glyph outline was asked for at %g device pixels per em; a used `font-size` is a finite "
             "non-negative length (css-fonts-4 §2.5) and a zero one lays no glyph", em_px);
     drawn = glyph_outline_append(harfbuzz_shaper_font(font), glyph, origin_x, origin_y,
-                                 em_px / (double)face->units_per_em, out);
+                                 em_px / (double)face->units_per_em,
+                                 synthetic_bold ? font_metrics_embolden_px(face, em_px) : 0.0, out);
     DCHECKF(drawn,
             "glyph %u of installed face %s has no outline HarfBuzz draws; every installed face carries "
             "TrueType or CFF outlines for every glyph", (unsigned)glyph, installed_font_family(font));

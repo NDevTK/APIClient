@@ -2629,6 +2629,7 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxGlyph 
                 v[ng].glyph = g->glyph;
                 v[ng].style = shift_of;
                 v[ng].face = text_run_measure_item_face(&f->m, j);
+                v[ng].synthetic_bold = text_run_measure_item_synthetic_bold(&f->m, j);
                 v[ng].origin_x = pen + g->x_offset == 0.0 ? at
                                      : css_px_add(at, css_px((pen + g->x_offset) / 65536.0));
                 v[ng].baseline_y = css_px_sub(baseline, shift);

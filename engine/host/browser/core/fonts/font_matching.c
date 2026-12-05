@@ -273,25 +273,43 @@ InstalledFont font_matching_first_available(const FontFallbackList *l)
     return l->face[0];
 }
 
-InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32_t cp)
+/* `face` answered by the family walk: synthetic bold where its weight is more than 200 below the element's. */
+static InstalledFont fm_family_answer(const FontFallbackList *l, InstalledFont face, bool *synthetic_bold)
+{
+    if (synthetic_bold != NULL) *synthetic_bold = l->weight > 200.0 + (double)installed_font_weight(face);
+    return face;
+}
+
+/* `face` answered by a fallback step: synthetic bold from the bold threshold. */
+static InstalledFont fm_fallback_answer(const FontFallbackList *l, InstalledFont face, bool *synthetic_bold)
+{
+    if (synthetic_bold != NULL) *synthetic_bold = l->weight >= FONT_MATCHING_BOLD_THRESHOLD;
+    return face;
+}
+
+InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold)
 {
     unsigned i;
 
     DCHECK(cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF),
            "css-fonts-4 §5.2 was asked for a face for something that is not a Unicode scalar value");
     for (i = 0; i < l->n; i++)
-        if (open_type_metrics_covers(installed_font_metrics(l->face[i]), cp)) return l->face[i];
+        if (open_type_metrics_covers(installed_font_metrics(l->face[i]), cp))
+            return fm_family_answer(l, l->face[i], synthetic_bold);
     /* Blink's FallbackOnStandardFontStyle: the first family at the normal weight, for a bold one. */
     if (l->weight >= FONT_MATCHING_BOLD_THRESHOLD && l->standard != INSTALLED_FONT_COUNT &&
         open_type_metrics_covers(installed_font_metrics(l->standard), cp))
-        return l->standard;
+        return fm_fallback_answer(l, l->standard, synthetic_bold);
     /* §5.2: "If there are no more font families to be evaluated and no matching face has been found, then the
        user agent performs an installed font fallback procedure to find the best match for the character". The
        Noto Sans CJK face goes first for a CJK language and last otherwise (font_matching.h). */
-    if (l->cjk_language && open_type_metrics_covers(installed_font_metrics(l->cjk), cp)) return l->cjk;
+    if (l->cjk_language && open_type_metrics_covers(installed_font_metrics(l->cjk), cp))
+        return fm_fallback_answer(l, l->cjk, synthetic_bold);
     for (i = 0; i < sizeof(FONT_FALLBACK_ORDER) / sizeof(FONT_FALLBACK_ORDER[0]); i++)
         if (open_type_metrics_covers(installed_font_metrics(FONT_FALLBACK_ORDER[i]), cp))
-            return FONT_FALLBACK_ORDER[i];
-    if (open_type_metrics_covers(installed_font_metrics(l->cjk), cp)) return l->cjk;
-    return font_matching_first_available(l);
+            return fm_fallback_answer(l, FONT_FALLBACK_ORDER[i], synthetic_bold);
+    if (open_type_metrics_covers(installed_font_metrics(l->cjk), cp))
+        return fm_fallback_answer(l, l->cjk, synthetic_bold);
+    /* No face has it: the primary font draws its .notdef. */
+    return fm_family_answer(l, font_matching_first_available(l), synthetic_bold);
 }

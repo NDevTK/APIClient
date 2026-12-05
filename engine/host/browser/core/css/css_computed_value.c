@@ -1121,7 +1121,7 @@ CssPx css_font_ch_px(lxb_dom_element_t *el)
 
     css_font_fallback_list(el, &faces);
     return css_px_scale(css_font_size_px(el), font_metrics_typical_advance_measure_em(
-                                                  font_matching_font_for_character(&faces, 0x0030), 0x0030,
+                                                  font_matching_font_for_character(&faces, 0x0030, NULL), 0x0030,
                                                   css_cv_advance_direction(el, 0x0030)));
 }
 
@@ -1271,7 +1271,7 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
            does not cover "水" — most Latin faces, this user agent's included — is that case; measuring
            .notdef there would report the width of a tofu box as the typical advance of a CJK letter. */
         return css_px_scale(base, font_metrics_typical_advance_measure_em(
-                                      font_matching_font_for_character(&faces, codepoint), codepoint,
+                                      font_matching_font_for_character(&faces, codepoint, NULL), codepoint,
                                       css_cv_advance_direction(on, codepoint)));
     }
     DCHECK(which == CSS_FONT_METRIC_EM || which == CSS_FONT_METRIC_REM,

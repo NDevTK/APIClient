@@ -47336,7 +47336,7 @@ static uint16_t tf_dejavu_glyph(uint32_t cp)
 static void tf_dejavu_outline(uint32_t cp, double em, double x, double y, RasterPath *out)
 {
     raster_path_init(out);
-    font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(cp), em, x, y, out);
+    font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(cp), em, x, y, false, out);
 }
 
 /* Runs `body` once per op of the path `p`, with `i` the op's index in the stream and `w` its width. */
@@ -47395,13 +47395,13 @@ TF_UNIT void face_outline_selftest(void)
        design unit per pixel every coordinate is the design-unit integer, so the relation is an equality. */
     raster_path_init(&acc);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0xE9u), (double)face->units_per_em,
-                               0.0, 0.0, &acc);
+                               0.0, 0.0, false, &acc);
     raster_path_init(&letter);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0x65u), (double)face->units_per_em,
-                               0.0, 0.0, &letter);
+                               0.0, 0.0, false, &letter);
     raster_path_init(&accent);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0xB4u), (double)face->units_per_em,
-                               0.0, 0.0, &accent);
+                               0.0, 0.0, false, &accent);
     CHECKF(acc.n == letter.n + accent.n && memcmp(acc.v, letter.v, letter.n * sizeof *acc.v) == 0,
            "U+00E9 drew %zu values where U+0065 draws %zu and U+00B4 %zu, or its leading values are not "
            "U+0065's; a composite incorporates each component's whole outline", acc.n, letter.n, accent.n);
@@ -47429,7 +47429,7 @@ TF_UNIT void face_outline_selftest(void)
         if (id == 0) continue;
         covered++;
         raster_path_init(&one);
-        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, id, 16.0, 0.0, 0.0, &one);
+        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, id, 16.0, 0.0, 0.0, false, &one);
         if (one.n > 0) inked++;
         raster_path_free(&one);
     }
@@ -49775,9 +49775,9 @@ TF_UNIT void font_matching_language_selftest(void)
         InstalledFont got[3];
 
         font_matching_resolve(family, ROW[i].lang, strlen(ROW[i].lang), 400.0, &l);
-        got[0] = font_matching_font_for_character(&l, 0x9AA8);
-        got[1] = font_matching_font_for_character(&l, 0x3042);
-        got[2] = font_matching_font_for_character(&l, 0xAC00);
+        got[0] = font_matching_font_for_character(&l, 0x9AA8, NULL);
+        got[1] = font_matching_font_for_character(&l, 0x3042, NULL);
+        got[2] = font_matching_font_for_character(&l, 0xAC00, NULL);
         printf("@CJKLANG {\"lang\":\"%s\",\"got\":[\"%s\",\"%s\",\"%s\"]}\n", ROW[i].lang,
                installed_font_family(got[0]), installed_font_family(got[1]), installed_font_family(got[2]));
         CHECKF(got[0] == ROW[i].han && got[1] == ROW[i].kana && got[2] == ROW[i].hangul,
@@ -49794,38 +49794,47 @@ TF_UNIT void font_matching_language_selftest(void)
    (paint6-chrome/weight.html and fallback.html in the lane scratchpad). */
 TF_UNIT void font_matching_weight_selftest(void)
 {
-    static const struct { const char *family; double weight; uint32_t cp; InstalledFont want; } ROW[] = {
-        { "sans-serif", 100, 'H', INSTALLED_FONT_LIBERATION_SANS },
-        { "sans-serif", 500, 'H', INSTALLED_FONT_LIBERATION_SANS },
-        { "sans-serif", 549.75, 'H', INSTALLED_FONT_LIBERATION_SANS },
-        { "sans-serif", 550, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD },
-        { "sans-serif", 700, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD },
-        { "sans-serif", 1000, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD },
-        { "serif", 549, 'H', INSTALLED_FONT_LIBERATION_SERIF },
-        { "serif", 550, 'H', INSTALLED_FONT_LIBERATION_SERIF_BOLD },
-        { "system-ui", 549, 'H', INSTALLED_FONT_DEJAVU_SANS },
-        { "system-ui", 550, 'H', INSTALLED_FONT_DEJAVU_SANS_BOLD },
-        { "\"DejaVu Sans\"", 550, 0x2031, INSTALLED_FONT_DEJAVU_SANS_BOLD },
-        /* Character fallback takes the fallback family's regular face at every weight. */
-        { "\"Liberation Sans\"", 549, 0x2031, INSTALLED_FONT_DEJAVU_SANS },
-        { "\"Liberation Sans\"", 700, 0x2031, INSTALLED_FONT_DEJAVU_SANS },
-        /* At 600 or more, a character the bold face lacks takes the first family's regular face. */
-        { "\"DejaVu Sans\"", 700, 0x1D5A0, INSTALLED_FONT_DEJAVU_SANS },
+    static const struct {
+        const char *family; double weight; uint32_t cp; InstalledFont want; bool synthetic;
+    } ROW[] = {
+        { "sans-serif", 100, 'H', INSTALLED_FONT_LIBERATION_SANS, false },
+        { "sans-serif", 500, 'H', INSTALLED_FONT_LIBERATION_SANS, false },
+        { "sans-serif", 549.75, 'H', INSTALLED_FONT_LIBERATION_SANS, false },
+        { "sans-serif", 550, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD, false },
+        { "sans-serif", 700, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD, false },
+        { "sans-serif", 1000, 'H', INSTALLED_FONT_LIBERATION_SANS_BOLD, false },
+        { "serif", 549, 'H', INSTALLED_FONT_LIBERATION_SERIF, false },
+        { "serif", 550, 'H', INSTALLED_FONT_LIBERATION_SERIF_BOLD, false },
+        { "system-ui", 549, 'H', INSTALLED_FONT_DEJAVU_SANS, false },
+        { "system-ui", 550, 'H', INSTALLED_FONT_DEJAVU_SANS_BOLD, false },
+        { "\"DejaVu Sans\"", 550, 0x2031, INSTALLED_FONT_DEJAVU_SANS_BOLD, false },
+        /* Character fallback takes the fallback family's regular face at every weight, thickened from 600. */
+        { "\"Liberation Sans\"", 549, 0x2031, INSTALLED_FONT_DEJAVU_SANS, false },
+        { "\"Liberation Sans\"", 599, 0x2031, INSTALLED_FONT_DEJAVU_SANS, false },
+        { "\"Liberation Sans\"", 600, 0x2031, INSTALLED_FONT_DEJAVU_SANS, true },
+        { "\"Liberation Sans\"", 700, 0x2031, INSTALLED_FONT_DEJAVU_SANS, true },
+        /* A character the bold face lacks takes the first family's regular face, thickened from 600. */
+        { "\"DejaVu Sans\"", 599, 0x1D5A0, INSTALLED_FONT_DEJAVU_SANS, false },
+        { "\"DejaVu Sans\"", 700, 0x1D5A0, INSTALLED_FONT_DEJAVU_SANS, true },
+        /* A family face is thickened where the weight is more than 200 above its own (paint6-chrome/cjkbold.html). */
+        { "\"Noto Sans CJK JP\"", 600, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP, false },
+        { "\"Noto Sans CJK JP\"", 601, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP, true },
     };
     InstalledFont face;
 
     for (size_t i = 0; i < COUNTOF(ROW); i++) {
         FontFallbackList l;
         InstalledFont got;
+        bool synthetic;
 
         font_matching_resolve(ROW[i].family, NULL, 0, ROW[i].weight, &l);
-        got = font_matching_font_for_character(&l, ROW[i].cp);
-        printf("@FONTWEIGHT {\"family\":%s,\"weight\":%g,\"cp\":\"%04X\",\"got\":\"%s\"}\n",
+        got = font_matching_font_for_character(&l, ROW[i].cp, &synthetic);
+        printf("@FONTWEIGHT {\"family\":%s,\"weight\":%g,\"cp\":\"%04X\",\"got\":\"%s\",\"synthetic\":%s}\n",
                ROW[i].family[0] == '"' ? ROW[i].family : "\"generic\"", ROW[i].weight, (unsigned)ROW[i].cp,
-               installed_font_full_name(got));
-        CHECKF(got == ROW[i].want, "`font: %g %s` draws U+%04X with %s where Chrome 155 draws %s", ROW[i].weight,
-               ROW[i].family, (unsigned)ROW[i].cp, installed_font_full_name(got),
-               installed_font_full_name(ROW[i].want));
+               installed_font_full_name(got), synthetic ? "true" : "false");
+        CHECKF(got == ROW[i].want && synthetic == ROW[i].synthetic,
+               "`font: %g %s` draws U+%04X with %s (synthetic bold %d) where Chrome 155 draws %s (%d)", ROW[i].weight, ROW[i].family, (unsigned)ROW[i].cp, installed_font_full_name(got), synthetic,
+               installed_font_full_name(ROW[i].want), ROW[i].synthetic);
     }
     /* css-fonts-4 §4.3.3.1's `local()` names a face by its full name, caselessly. */
     CHECK(font_matching_installed_face_named("dejavu sans bold", &face) && face == INSTALLED_FONT_DEJAVU_SANS_BOLD,

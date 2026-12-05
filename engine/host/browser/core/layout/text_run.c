@@ -198,6 +198,7 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
     it->style = style;
     it->cp = 0;
     it->face = INSTALLED_FONT_COUNT;
+    it->synthetic_bold = false;
     it->advance = css_px(0.0);
     it->seg = TEXT_RUN_NO_SEG;
     it->level = 0;
@@ -233,7 +234,7 @@ static void tr_append(TextRunMeasure *m, uint32_t cp, const TextRunText *t, uint
     if (m->web_faces != NULL && space != TEXT_RUN_SPACE_COLLAPSIBLE)
         css_font_selector_walk_character(m->web_faces, cp);
     c->cp = cp;
-    c->face = font_matching_font_for_character(&m->faces, cp);
+    c->face = font_matching_font_for_character(&m->faces, cp, &c->synthetic_bold);
     c->wraps = wraps;
     c->space = space;
     c->src = t->src;
@@ -635,11 +636,11 @@ static CssPx tr_tab_advance(lxb_dom_element_t *style, CssPx pos)
            "one");
     if (ts.is_number) {
         FontFallbackList faces;
+        InstalledFont space;
 
         css_font_fallback_list(container, &faces);
-        size = css_px_scale(css_font_advance_measure_px(container, font_matching_font_for_character(&faces, 0x20),
-                                                        0x0020),
-                            ts.number);
+        space = font_matching_font_for_character(&faces, 0x20, NULL);
+        size = css_px_scale(css_font_advance_measure_px(container, space, 0x0020), ts.number);
     } else {
         size = ts.px;
     }
@@ -1308,7 +1309,7 @@ static void tr_bidi_paragraph_step(TextRunMeasure *m)
 
 /* Item `i`'s item run and shape run, given its code point `k`'s script and level. A character continues the
    previous item's item run when that is a character of the same element, script and level, and its shape run
-   when it also has the same face and neither is a tab. */
+   when it also has the same face, drawn alike (Blink's font run is one SimpleFontData), and neither is a tab. */
 static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
 {
     TextRunItem *c = &m->items[i];
@@ -1319,7 +1320,8 @@ static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
     else
         c->seg = m->nsegs++;
     if (c->cp == 0x0009) return;
-    if (p != NULL && p->cp != 0x0009 && p->seg == c->seg && p->face == c->face) {
+    if (p != NULL && p->cp != 0x0009 && p->seg == c->seg && p->face == c->face &&
+        p->synthetic_bold == c->synthetic_bold) {
         c->shape = p->shape;
         m->shapes[c->shape].hi = i + 1;
         return;
@@ -1802,6 +1804,12 @@ InstalledFont text_run_measure_item_face(const TextRunMeasure *m, size_t i)
            "a collected character carries no face. `tr_append` chooses one for every character, so this is a "
            "record reached before it was filled");
     return m->items[i].face;
+}
+
+bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i)
+{
+    (void)text_run_measure_item_face(m, i);   /* the same preconditions */
+    return m->items[i].synthetic_bold;
 }
 
 bool text_run_measure_splits(const TextRunMeasure *m)

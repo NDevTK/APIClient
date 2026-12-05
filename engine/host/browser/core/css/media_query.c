@@ -1367,11 +1367,11 @@ static double mq_unit_px(const char *u, double n, const MqEnv *e, bool *ok)
        then the glyph's advance WIDTH. */
     if (!strcmp(u, "ch") || !strcmp(u, "rch"))
         return n * e->font_size *
-               font_metrics_typical_advance_measure_em(font_matching_font_for_character(&e->faces, 0x0030),
+               font_metrics_typical_advance_measure_em(font_matching_font_for_character(&e->faces, 0x0030, NULL),
                                                        0x0030, FONT_METRICS_ADVANCE_HORIZONTAL);
     if (!strcmp(u, "ic") || !strcmp(u, "ric"))
         return n * e->font_size *
-               font_metrics_typical_advance_measure_em(font_matching_font_for_character(&e->faces, 0x6C34),
+               font_metrics_typical_advance_measure_em(font_matching_font_for_character(&e->faces, 0x6C34, NULL),
                                                        0x6C34, FONT_METRICS_ADVANCE_HORIZONTAL);
     if (!strcmp(u, "cap") || !strcmp(u, "rcap")) return n * e->ascent;
     if (!strcmp(u, "cm")) return n * 96.0 / 2.54;

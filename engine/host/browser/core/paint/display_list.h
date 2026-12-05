@@ -325,6 +325,7 @@ typedef struct {
 typedef struct {
     uint16_t glyph;              /* the glyph id in `face` HarfBuzz shaped the run to */
     InstalledFont face;          /* the face css-fonts-4 §5.2 renders it with */
+    bool synthetic_bold;         /* drawn with Chrome's synthetic bold (core/fonts/font_matching.h) */
     DisplayPx origin_x, origin_y; /* the PEN POSITION; `origin_y` is the BASELINE */
     DisplayPx em;                 /* css-values-4 §6.1.1's em — the used `font-size` this glyph is scaled to */
 } DisplayGlyph;
