@@ -627,7 +627,7 @@ static char *svg_presentation_value(const char *name, const char *value)
    ‘use’. A presentation attribute is one that will "contribute to the author level of the cascade ... and have
    specificity 0", which is this origin.
    Named residual: SVG 2 §6.6's other rows (`x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`, `d` and the rest of its
-   property table but `transform` and the paint properties, mapped below) are not mapped. The next diff maps
+   property table but `transform`, the paint properties and `opacity`, mapped below) are not mapped. The next diff maps
    them through svg_presentation_value once a consumer reads the property. Their absence shows as
    getComputedStyle of an SVG element answering a property's initial value where a browser answers the
    attribute's. */
@@ -660,14 +660,14 @@ static void hint_svg_size(lxb_dom_element_t *el, const char *tag, size_t taglen,
     }
 }
 
-/* SVG 2 §6.6 "Presentation attributes"' rows for the paint properties of §13.4 and §13.5 this engine types, on
-   "Any element in the SVG namespace"; `fill` excepts the animation elements, "which have a different ‘fill’
-   attribute". */
+/* SVG 2 §6.6 "Presentation attributes"' rows for the paint properties of §13.4 and §13.5 this engine types and
+   for `opacity` (css-color-4 §3.3, the group core/paint/svg_paint.c composites), on "Any element in the SVG
+   namespace"; `fill` excepts the animation elements, "which have a different ‘fill’ attribute". */
 static void hint_svg_paint(lxb_dom_element_t *el, const char *tag, size_t taglen, CssHintSink sink, void *ud)
 {
     static const char *const NAMES[] = { "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width",
                                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-                                         "stroke-dasharray", "stroke-dashoffset", "stroke-opacity" };
+                                         "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "opacity" };
     static const char *const ANIMATION[] = { "animate", "animateMotion", "animateTransform", "set", NULL };
     bool animation = false;
 
