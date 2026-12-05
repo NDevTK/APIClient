@@ -999,31 +999,6 @@ void dom_cow_set_prop_taint(JSContext *ctx, lxb_dom_element_t *el, const char *n
     dom_prop_taint_capture(el, name);
     attr_shadow_set(ctx, el, ATTR_SLOT_PROPERTY, NULL, name, opaque);
 }
-/* THE TWO STRUCTURAL CAPTURE PRIMITIVES — record the write BEFORE it happens, and nothing else. They are the
-   whole of what an insert and a removal have to tell the delta, which is why every structural mutation op in
-   this file is one of them plus one lexbor call plus whatever §4.2.3 steps that op owes. They are STATIC: an
-   exported one had no caller outside this file, and a raw capture reached from outside is a write with no
-   mutation beside it — the half of the pair that cannot be checked. */
-static void dom_insert_capture(lxb_dom_node_t *node) {
-    if (!g_dom_capture) return;
-    DomUndo u; memset(&u, 0, sizeof u); u.kind = 1; u.node = node; u.sh_old = u.sh_cur = JS_UNDEFINED;
-    dom_capture_begin();
-    dom_undo_push(u);
-    dom_capture_end();
-}
-/* The removal twin: the node AND THE POSITION IT SAT AT, read off the live tree before the unlink, because
-   `lxb_dom_node_remove` NULLs `parent`, `next` and `prev` and there is no answer to "where was it" afterwards.
-   Three callers pushed this identical block; a fourth would have been the one that forgot the next sibling. */
-static void dom_remove_capture(lxb_dom_node_t *node, int index_apart) {
-    if (!g_dom_capture) return;
-    DomUndo u; memset(&u, 0, sizeof u);
-    dom_capture_begin();   /* the position is read off the live tree and written down by the push */
-    u.kind = 2; u.node = node; u.index_apart = index_apart;
-    u.parent = node->parent; u.next = node->next;
-    u.sh_old = u.sh_cur = JS_UNDEFINED;
-    dom_undo_push(u);
-    dom_capture_end();
-}
 /* §4.9 "get an attribute by name" RESOLVED TO AN IDENTITY: which attribute a qualified name means is a question
    about the element's current attribute list, so it is asked HERE, once, rather than by each caller inventing a
    key that the delta and the taint shadow then have to agree about.
@@ -1349,18 +1324,9 @@ void dom_cow_insert_index_element(lxb_dom_document_t *doc, lxb_dom_element_t *el
 }
 
 void dom_cow_insert_link(lxb_dom_node_t *parent, lxb_dom_node_t *node, lxb_dom_node_t *ref) {
-    DOM_WRITE_OUTSIDE_LAYOUT();
     DCHECK(parent != NULL && node != NULL && node->parent == NULL,
            "an insert's link was asked for no parent, no node, or a node still in a tree");
     DCHECK(ref == NULL || ref->parent == parent, "an insert's link was given a reference child of another parent");
-    g_dom_version++;
-    if (g_dom_capture) {
-        DomUndo u; memset(&u, 0, sizeof u); u.kind = 1; u.node = node; u.index_apart = 1;
-        u.sh_old = u.sh_cur = JS_UNDEFINED;
-        dom_capture_begin();
-        dom_undo_push(u);
-        dom_capture_end();
-    }
     g_dom_index_apart++;
     if (ref) lxb_dom_node_insert_before(ref, node);
     else     lxb_dom_node_insert_child(parent, node);
@@ -1369,10 +1335,7 @@ void dom_cow_insert_link(lxb_dom_node_t *parent, lxb_dom_node_t *node, lxb_dom_n
 }
 
 void dom_cow_remove_detach(lxb_dom_node_t *node) {
-    DOM_WRITE_OUTSIDE_LAYOUT();
     DCHECK(node != NULL && node->parent != NULL, "a removal's unlink was asked for no node or a node with no parent");
-    g_dom_version++;
-    dom_remove_capture(node, 1);
     g_dom_index_apart++;
     lxb_dom_node_remove(node);
     g_dom_index_apart--;
@@ -1402,6 +1365,11 @@ void dom_cow_remove_detach(lxb_dom_node_t *node) {
 static bool dom_is_attached(const lxb_dom_node_t *n) {
     return n->parent && (n->parent->first_child == n || n->prev != NULL);
 }
+
+/* Whether the running flow made `n` after its last fork, so no other flow can reach it: the heap's test of an
+   object's fork generation, over the stamp lexbor gives every node at creation. */
+static bool dom_node_is_flows(const lxb_dom_node_t *n) { return cow_gen_is_running_flows(n->generation); }
+bool dom_cow_node_is_flows(const lxb_dom_node_t *n) { return dom_node_is_flows(n); }
 
 /* The tree `n` belongs to, following only REAL attachment for the reason above. */
 static lxb_dom_node_t *dom_root_of(lxb_dom_node_t *n) {
@@ -1445,13 +1413,13 @@ static bool dom_delta_removed(lxb_dom_node_t *n) {
    establish privacy once and then drift into a tree that stopped being private. */
 static void dom_private_check(lxb_dom_node_t *root) {
     DCHECK(root && !dom_is_attached(root), "a private tree was declared for a node that is in someone's tree");
-    /* The declaration and the creation stamp answer one question: a root no other flow can reach was born after
-       the running flow's last fork. Capture moves into lexbor's mutators on the stamp alone, so a declared root
-       the stamp calls shared is a creation path that stamps nothing or a declaration that is wrong. */
-    DCHECK(!g_dom_capture || cow_gen_is_running_flows(root->generation),
+    /* Lexbor captures a link unless both ends were born after the running flow's last fork, and a private tree's
+       destroyer frees it outside any delta, so a declared root the stamp calls shared would have its links
+       recorded into a delta that outlives the tree. */
+    DCHECK(!g_dom_capture || dom_node_is_flows(root),
            "a private tree was declared for a root born before the running flow's last fork, which the creation "
            "stamp calls shared: find the lexbor create that left lxb_dom_node_t.generation unstamped, or the "
-           "caller that declared a tree another flow holds");
+           "caller that holds a private tree across a fork");
     DCHECK(!dom_delta_removed(root),
            "a private tree was declared for a subtree that a flow REMOVED from the document — another flow's "
            "baseline still holds it and that flow's unapply re-inserts it, so writing it raw is invisible to "
@@ -1572,38 +1540,22 @@ void dom_cow_move_before_private(lxb_dom_node_t *root, lxb_dom_node_t *ref, lxb_
     lxb_dom_node_insert_before(ref, child);
 }
 
-/* THE NODE OWNERSHIP CONTRACT: a node a flow CREATED dies with that flow's delta.
- *
- * dom_buf_free said it outright — "its nodes stay detached, owned by the doc" — and that is the leak underneath
- * everything else. Nothing ever destroyed them, so every node any of thousands of exploration flows ever built
- * stayed alive for the whole run, and the wrapper identity map that names them grew with it until one doubling
- * was a five-second calloc-and-rehash inside a single createElement, with no suspend point in it. The stall was
- * the symptom; this is the cause.
- *
- * WHICH NODES ARE OURS TO DESTROY is the whole question, and the delta already answers it without a per-node
- * generation. A kind-1 entry records an INSERTION, which covers two different things: a node this flow created,
- * and a BASELINE node this flow moved (a move is a kind-2 removal plus a kind-1 insertion). Destroying the
- * second would free tree the baseline still owns. But by the time a delta is discarded it has been unapplied,
- * and unapply is exactly what tells them apart: the moved node was RE-INSERTED where the baseline had it, so it
- * is attached; the created node was detached and nothing put it back. So `attached` is the discriminator, and
- * it is a property the tree already carries rather than bookkeeping that could drift out of step.
- * The DCHECK covers the one way that reasoning could be wrong — a detached node that some other delta holds
- * parked as removed is the baseline's on loan, and freeing it would hand that flow freed memory on resume.
- *
- * DEEP, because a created subtree has ONE entry: its interior was built through dom_cow_insert_private, which
- * captures nothing precisely because nothing shared changed. Deep is safe here for the same reason `attached`
- * is the right test — a baseline node parked under a created one was pulled back out by the reverse-order
- * revert before this runs. */
+/* The node ownership contract: a node a flow created dies with that flow's delta, through its kind-4 entry. A
+ * kind-1 entry cannot say it: it also records a baseline node this flow moved, and one node can be inserted,
+ * removed and inserted again.
+ * Which node an entry destroys is read off the tree once the delta is unapplied. Every link a capture recorded is
+ * undone by then, so a created node still attached was linked under another node born after the same fork, by a
+ * write nothing captured, and the root it hangs under is destroyed deep with it: dom_release_created_owned drops
+ * such a node's claim before anything in the block is destroyed. A created node that is detached is a root of
+ * its own and its entry destroys it deep, interior and all. */
 static void dom_release_created(DomUndo *u)
 {
     if (u->kind != 4 || !u->node)
         return;
-    /* Nothing may still hold it. After a discard the document is back at its baseline, so a node this flow
-       created is detached by construction; one that is not means an insertion was never unapplied, and freeing
-       it would take live tree out of the document under whoever is still reading it. */
+    /* dom_release_created_owned ran first over the block and left only roots. */
     DCHECK(!dom_is_attached(u->node),
-           "a flow's created node was still IN THE TREE when its delta was discarded — an insertion of it was "
-           "never unapplied, so freeing it would remove live tree from the document");
+           "a flow's created node was still in a tree when its entry came to destroy it — the block's owned pass "
+           "hands every attached creation to its root, so this one was attached after that pass");
     /* A kind-2 entry for this node is NOT a reason to keep it, and asserting that it was is a mistake this
        DCHECK caught on its first run: kind-2 records that a REMOVAL was captured, not that the baseline owned
        the node. A flow that creates a node, inserts it and then removes it records all three, and the node is
@@ -1648,9 +1600,47 @@ static void dom_release_created_attr(DomUndo *u)
     u->node = NULL;   /* the entry has spent its claim; nothing may act on it twice */
 }
 
+/* Whether creation entry `u` names a node its own entry owns: an attribute, or a node that is the root of its
+   tree once the delta is unapplied (see the ownership contract above). */
+static bool dom_entry_created_root(const DomUndo *u)
+{
+    if (u->kind == 6) return u->node != NULL;
+    return u->kind == 4 && u->node != NULL && !dom_is_attached(u->node);
+}
+
+/* A created node that hangs under another node is owned by the root of that tree, which is a creation of the same
+   block (a node, or a document) because the link between them was not captured: both were born after one fork.
+   Asked of the node through `node`, so the block's entries and a sold member's creation list share it. */
+static bool dom_created_root_is_owned(const lxb_dom_node_t *root)
+{
+    return dom_claim_holds(root) || (root->type == LXB_DOM_NODE_TYPE_DOCUMENT && root->generation != 0);
+}
+static bool dom_created_node_owned(const lxb_dom_node_t *n)
+{
+    if (!dom_is_attached(n)) return false;
+    DCHECKF(dom_created_root_is_owned(dom_parse_root_of((lxb_dom_node_t *)(uintptr_t)n)),
+            "a flow's created node (type %d) is still linked under a root that no creation of any delta owns — "
+            "the link was left uncaptured because both ends looked born after the running flow's last fork, and "
+            "the root then outlives the delta that is freeing the tree", (int)n->type);
+    return true;
+}
+
+/* The owned pass: every creation that hangs under another hands its claim to that root before any node of the
+   block is destroyed, since the root's deep destroy frees it. */
+static void dom_release_created_owned(DomUndo *e, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (e[i].kind == 4 && e[i].node && dom_created_node_owned(e[i].node)) {
+            dom_claim_forget(e[i].node);
+            e[i].node = NULL;
+        }
+}
+
 static void dom_release_created_all(DomUndo *e, int n)
 {
     int i;
+
+    dom_release_created_owned(e, n);
 
     /* ATTRIBUTES BEFORE NODES, for the same reason nodes come before documents below and one level down: an
        attribute lives in an ELEMENT's attribute list, and lexbor's `lxb_dom_element_interface_destroy` walks
@@ -2162,22 +2152,21 @@ void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len) {
           "dom-cow-oom: DOM §4.10's replace data could not grow the node's storage");
 }
 
-/* lexbor/dom/capture.h: every write of an existing node's data (DOM §4.10's replace data, HTML §13.2.6.1's
-   character merge) is recorded as the node's whole value before the write, and an unapply writes those bytes
-   back over the node. The capture is unconditional under the gate: over-capturing a Text node the running flow
-   built costs one entry that reverts to the same bytes, while under-capturing one the baseline owns leaves a
-   write one flow made visible to every other, and no property of the node tells the two apart. The delta's own
-   restore is a write no flow makes. */
 /* lexbor/dom/capture.h: a node is stamped with the heap's fork generation, the stamp a JS object carries, so
    "created since the running flow's last fork" is one question over both halves of the world. */
 uint32_t lxb_dom_capture_generation(void) { return JS_FlowGen(); }
 
+/* lexbor/dom/capture.h's writes are recorded before lexbor makes them, unless what they change is the running
+   flow's own: a node, or a link between two nodes, born after its last fork, which no other flow can read. A
+   created node linked that way is owned by the root it hangs under (dom_release_created). The delta's own
+   restore is a write no flow makes. Every other structural write advances the tree version, captured or not.
+   The data write is the node's whole value before the write; an unapply writes those bytes back. */
 void lxb_dom_capture_character_data(lxb_dom_character_data_t *cd) {
     DomUndo u;
 
     if (dom_cow_restoring()) return;
     DOM_WRITE_OUTSIDE_LAYOUT();
-    if (!g_dom_capture) return;
+    if (!g_dom_capture || dom_node_is_flows(lxb_dom_interface_node(cd))) return;
     memset(&u, 0, sizeof u);
     /* The length is read before the allocation and the bytes copied after it, so the sale stands between the
        two (see the capture scope's comment). */
@@ -2190,6 +2179,53 @@ void lxb_dom_capture_character_data(lxb_dom_character_data_t *cd) {
     /* A node whose storage was never allocated has a NULL `data` and a zero length; the entry still holds an
        empty baseline, so the unapply arm needs no case for it. */
     if (u.old_len) memcpy(u.old, cd->data.data, u.old_len);
+    dom_undo_push(u);
+    dom_capture_end();
+}
+
+/* A kind-1 entry holds only the node: unapply reads its position, and the link's subtree upkeep is the caller's
+   when it carries the name index per element (dom_cow_name_index_apart). */
+void lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node) {
+    DomUndo u;
+
+    if (dom_cow_restoring()) return;
+    DOM_WRITE_OUTSIDE_LAYOUT();
+    DCHECK(parent != NULL && node != NULL,
+           "lexbor linked a node under no parent, or linked nothing — there is no position beside a tree's root");
+    DCHECKF(!dom_is_attached(node) && node->prev == NULL && node->next == NULL,
+            "lexbor linked a node that is still in a tree (parent %p, prev %p, next %p) — an insert takes a node "
+            "in no tree, and linking one twice gives it two parents and a sibling chain that loops",
+            (void *)node->parent, (void *)node->prev, (void *)node->next);
+    g_dom_version++;
+    if (!g_dom_capture || (dom_node_is_flows(parent) && dom_node_is_flows(node))) return;
+    memset(&u, 0, sizeof u);
+    u.kind = 1; u.node = node; u.index_apart = g_dom_index_apart > 0;
+    u.sh_old = u.sh_cur = JS_UNDEFINED;
+    dom_capture_begin();
+    dom_undo_push(u);
+    dom_capture_end();
+}
+
+/* A kind-2 entry holds the node and the position it sat at, read off the tree before the unlink NULLs it. A node
+   with a parent pointer that no child list holds (lexbor's fragment root) changes no tree when it is removed. */
+void lxb_dom_capture_remove(lxb_dom_node_t *node) {
+    DomUndo u;
+
+    if (dom_cow_restoring()) return;
+    DOM_WRITE_OUTSIDE_LAYOUT();
+    DCHECK(node != NULL, "lexbor unlinked no node");
+    if (!dom_is_attached(node)) {
+        DCHECK(node->prev == NULL && node->next == NULL,
+               "lexbor unlinked a node with siblings and no parent whose child list holds it");
+        return;
+    }
+    g_dom_version++;
+    if (!g_dom_capture || (dom_node_is_flows(node->parent) && dom_node_is_flows(node))) return;
+    memset(&u, 0, sizeof u);
+    dom_capture_begin();   /* the position is read off the live tree and written down by the push */
+    u.kind = 2; u.node = node; u.index_apart = g_dom_index_apart > 0;
+    u.parent = node->parent; u.next = node->next;
+    u.sh_old = u.sh_cur = JS_UNDEFINED;
     dom_undo_push(u);
     dom_capture_end();
 }
@@ -2301,34 +2337,19 @@ static DomParseDecl *cow_tc_decl(lxb_html_tree_t *tree)
     return d;
 }
 
-/* §13.2.6 MADE A NODE — THE OTHER HALF OF A SHARED PARSE'S ISOLATION, and the half a mutation interface cannot
- * express. The three writes below say what to PUT BACK when a flow's delta is unapplied; this says what to
- * DESTROY when that delta is discarded, and without it a `document.write()` into the page's own tree left every
- * element, comment, Text node and DocumentType it built owned by nobody: detached by the undo, freed by no one,
- * and reachable from the wrapper identity map for the rest of the run. That is the leak dom_release_created's
- * own comment traces to a five-second calloc inside one `createElement`.
- *
- * IT IS NOTED AT THE CREATION AND NOT AT THE INSERT, which is the whole reason the hook had to exist rather
- * than being folded into cow_tc_insert_child. §13.2.6.4.7 'The "in body" insertion mode's adoption agency
- * removes a node and inserts it again — several times, for one node — so an ownership record taken at the
- * insert is taken more than once, and two records that each `destroy_deep` it is a double free at discard. A
- * creation happens exactly once.
- *
- * ONLY A SHARED PARSE. §13.4's fragment parse builds a tree no other flow can reach, and §State-isolation's
- * invariant is that flow-private state is never captured — its ownership is answered at dom_cow_take_private,
- * where the node LEAVES the private tree for the real one, and a node that never leaves would carry a creation
- * entry the discard then asserts against.
- *
- * A SHARED PARSE'S SUBTREE IS N ENTRIES AND NOT ONE, unlike the created-subtree case dom_release_created
- * describes: every one of this parse's inserts goes through the capturing chokepoint below, so the unapply
- * detaches every node from every other before any of them is released, and each is childless by the time its
- * own entry destroys it. The interior of a subtree built with dom_cow_insert_private is captured by nothing,
- * which is why that one has a single entry and this one does not.
- * LEXBOR'S OWN FAILURE PATHS DESTROY A NODE IT HAS ALREADY MADE — `create_element_for_token` on a failed
+/* §13.2.6 MADE A NODE — the half of a shared parse's isolation a mutation capture cannot express: the captures
+ * say what to put back when a flow's delta is unapplied, and this says what to destroy when it is discarded.
+ * Noted at the creation and not at an insert, because §13.2.6.4.7's adoption agency inserts one node several
+ * times, and two records that each destroy it are a double free.
+ * A shared parse claims every node it makes. A link between two of them made since the running flow's last fork
+ * is not captured, so at discard a claimed node can still hang under another one, and dom_release_created
+ * leaves it to that root's deep destroy.
+ * A private parse claims nothing: its root owns the tree, and a node gets its own claim where it leaves it
+ * (dom_cow_take_private). That root must be the running flow's own for the whole parse, since a link into it
+ * would otherwise be captured into a delta that outlives the tree its destroyer frees.
+ * Lexbor's own failure paths destroy a node it has already made (`create_element_for_token` on a failed
  * attribute append, `insert_foreign_element` on a failed open-elements push, `create_document_type_from_token`
- * on a failed doctype parse — which would leave an entry naming freed memory. All three are ALLOCATION
- * failures and nothing else, and this engine does not continue past one: the status reaches the parse entry's
- * own CHECK, which aborts, so no delta holding such an entry can ever be discarded. */
+ * on a failed doctype parse); all three are allocation failures, which reach the parse entry's CHECK. */
 static void cow_tc_create(lxb_html_tree_t *tree, lxb_dom_node_t *node)
 {
     DomParseDecl *d = cow_tc_decl(tree);
@@ -2345,8 +2366,14 @@ static void cow_tc_create(lxb_html_tree_t *tree, lxb_dom_node_t *node)
         DFAIL("§13.2.6.1 created a node in a document whose name tables are not the parse's: a template the page "
               "adopted into another document while it was open on the stack of open elements. Build the token's "
               "names interned into that document at creation, and end tags matched against its elements by name");
-    if (d->kind == DOM_PARSE_ROOT_PRIVATE)
+    if (d->kind == DOM_PARSE_ROOT_PRIVATE) {
+        DCHECK(!g_dom_capture || dom_node_is_flows(d->root),
+               "a private §13.2.6 parse made a node after a fork came between it and its declaration: the tree "
+               "is now older than the running flow's last fork, so lexbor captures the links into it while its "
+               "own destroyer still frees it — the opener must hold the parse unforkable from declaration to "
+               "release, as core/html/fragment_parser.c's feed does");
         return;
+    }
     dom_cow_note_created(node);
 }
 
@@ -2361,43 +2388,23 @@ static void cow_tc_element_created(lxb_html_tree_t *tree, lxb_dom_element_t *el)
     event_handler_attribute_parser_created(el);
 }
 
-static void cow_tc_insert_child(lxb_html_tree_t *tree, lxb_dom_node_t *to, lxb_dom_node_t *node)
+/* HTML §13.2.6.1 inserted `node` with DOM's insert (lexbor/html/tree.h), which captured the link itself: a shared
+   parse's Document runs DOM §4.2.3 insert step 7.7 for it. A private tree's owner runs nothing here: its
+   Document gets a realm only after the parse, and §13.4's temporary document's nodes reach a realm's tree only
+   through DOM §4.2.3 insert. */
+void lxb_html_tree_node_inserted(lxb_html_tree_t *tree, lxb_dom_node_t *node)
 {
     DomParseDecl *d = cow_tc_decl(tree);
 
-    DCHECK(to != NULL && node != NULL, "§13.2.6 inserted nothing, or inserted into nothing");
-    /* EVERY §13.2.6 INSERT IS OF A PARENTLESS NODE, and it is asserted rather than assumed: the insertion
-       modes insert elements, comments, Text nodes and the DocumentType they created a statement earlier, and
-       §13.2.6.4.7's adoption agency removes a node in its own step before every append it performs. A node
-       that still has a parent here is one being MOVED with its removal seen by nothing. */
-    DCHECK(node->parent == NULL,
-           "§13.2.6 inserted a node that is still in a tree — that is a move, and the removal half of it "
-           "reached neither the removing steps nor any delta");
+    DCHECK(node != NULL && node->parent != NULL, "§13.2.6 announced an insert of a node that is in no tree");
     /* The parse's own containment question, asked over dom_parse_declares: an insertion point inside a
-       `<template>`'s content fragment is still this parse's tree, and the private-tree family's own walk —
-       which stops at the fragment, because a clone declares it as a root in its own right — would call it
-       another tree. dom_private_check ran ONCE at the declaration and is not re-asked: a Document node is
-       never inserted anywhere and never removed from anywhere, so nothing about the root can have changed. */
-    DCHECK(dom_parse_declares(d, to),
+       `<template>`'s content fragment is still this parse's tree. */
+    DCHECK(dom_parse_declares(d, node->parent),
            "§13.2.6 inserted into a tree its parse never declared — the insertion point climbed out to a root "
            "that is not the Document this parse was opened on, so either the parse walked into somebody else's "
            "document or a `<template>`'s content fragment lost the host that reaches it");
-    if (d->kind == DOM_PARSE_ROOT_PRIVATE) {
-        g_dom_version++;
-        lxb_dom_node_insert_child(to, node);
-        return;
-    }
-    dom_cow_parse_append_shared(to, node);
-    node_parser_insertion_steps(node);
-}
-
-void dom_cow_parse_append_shared(lxb_dom_node_t *parent, lxb_dom_node_t *node)
-{
-    DCHECK(parent != NULL && node != NULL && node->parent == NULL,
-           "a parser appended nothing, into nothing, or a node still in a tree");
-    g_dom_version++;
-    dom_insert_capture(node);
-    lxb_dom_node_insert_child(parent, node);
+    if (d->kind == DOM_PARSE_ROOT_SHARED)
+        node_parser_insertion_steps(node);
 }
 
 void dom_cow_parse_discard(lxb_dom_node_t *node, DomParseRootKind kind)
@@ -2405,67 +2412,12 @@ void dom_cow_parse_discard(lxb_dom_node_t *node, DomParseRootKind kind)
     DOM_WRITE_OUTSIDE_LAYOUT();
     DCHECK(node != NULL && dom_is_attached(node) && node->first_child == NULL,
            "a parse's discard was asked for no node, a node in no tree, or a node that still has children");
-    g_dom_version++;
     if (kind == DOM_PARSE_ROOT_SHARED && g_dom_capture) {
-        dom_remove_capture(node, 0);
         lxb_dom_node_remove(node);
         return;
     }
+    g_dom_version++;
     lxb_dom_node_destroy(node);
-}
-
-static void cow_tc_insert_before(lxb_html_tree_t *tree, lxb_dom_node_t *to, lxb_dom_node_t *node)
-{
-    DomParseDecl *d = cow_tc_decl(tree);
-
-    DCHECK(to != NULL && node != NULL, "§13.2.6 inserted nothing, or inserted before nothing");
-    DCHECK(node->parent == NULL,
-           "§13.2.6 foster-parented a node that is still in a tree — that is a move, and the removal half of "
-           "it reached neither the removing steps nor any delta");
-    /* §13.2.6.1's foster-parented position is "inside last table's parent node, immediately before last
-       table", so the reference node has a parent by construction; without one lexbor links the child to a null
-       parent and the fostered content is reachable from nothing. */
-    DCHECK(to->parent != NULL,
-           "§13.2.6.1's appropriate place for inserting a node gave a BEFORE position at a node with no "
-           "parent — there is no position before a tree's root");
-    DCHECK(dom_parse_declares(d, to),
-           "§13.2.6.1 foster-parented into a tree its parse never declared — the reference node climbed out to "
-           "a root that is not the Document this parse was opened on");
-    g_dom_version++;
-    if (d->kind == DOM_PARSE_ROOT_PRIVATE) {
-        lxb_dom_node_insert_before(to, node);
-        return;
-    }
-    dom_insert_capture(node);
-    lxb_dom_node_insert_before(to, node);
-    node_parser_insertion_steps(node);
-}
-
-static void cow_tc_remove(lxb_html_tree_t *tree, lxb_dom_node_t *node)
-{
-    DomParseDecl *d = cow_tc_decl(tree);
-
-    DCHECK(node != NULL, "§13.2.6 removed nothing");
-    DCHECK(node->parent != NULL,
-           "§13.2.6.4.7's adoption agency removed a node that is in no tree — its own steps guard every "
-           "remove with `if lastNode's parent is non-null`, so reaching here past that guard means the "
-           "algorithm lost track of where the node was");
-    DCHECK(dom_parse_declares(d, node),
-           "§13.2.6.4.7's adoption agency removed a node from a tree its parse never declared — a detach of "
-           "state some other flow's baseline holds must be captured, or that flow's unapply re-inserts memory "
-           "this parse is about to reuse");
-    g_dom_version++;
-    if (d->kind == DOM_PARSE_ROOT_PRIVATE) {
-        /* A BARE UNLINK, and no creation record either way: the node stays this parse's own and the algorithm
-           puts it back a step later. §13.2.6.4.7 says "If lastNode's parent is non-null, then remove lastNode"
-           and "Insert lastNode at the appropriate place for inserting a node" as two separate steps over the
-           tree it is repairing, so this is neither dom_cow_take_private (which declares the node has LEFT for
-           the real tree) nor dom_cow_destroy_private (which frees it). */
-        lxb_dom_node_remove(node);
-        return;
-    }
-    dom_remove_capture(node, 0);
-    lxb_dom_node_remove(node);
 }
 
 /* HTML §13.2.6.4.4's template start tag for a parse whose allow declarative shadow roots is true, which only a
@@ -2488,9 +2440,6 @@ static lxb_dom_node_t *cow_tc_declarative_shadow_root(lxb_html_tree_t *tree, lxb
 static const lxb_html_tree_dom_cb_t g_cow_tc_ops = {
     cow_tc_create,
     cow_tc_element_created,
-    cow_tc_insert_child,
-    cow_tc_insert_before,
-    cow_tc_remove,
     cow_tc_declarative_shadow_root
 };
 
@@ -2506,7 +2455,7 @@ bool dom_cow_owns_tree_construction(void)
     return lxb_html_tree_dom() == &g_cow_tc_ops;
 }
 
-/* DOM §4.2.3 move steps 13 and 19-20: the captures a removal's unlink and an insert's link push, and none of
+/* DOM §4.2.3 move steps 13 and 19-20: a removal's unlink and an insert's link, which lexbor captures, and none of
    remove's or insert's steps (see dom_cow.h).
    THE PAIR IS ASSERTED, in dev, through one file-static: a `_move_out` whose `_move_in` never came is a node
    taken out of the tree with no removing steps run for it, which is a leak of live tree from every walk in the
@@ -2518,7 +2467,6 @@ static lxb_dom_node_t *g_move_in_flight;
 #endif
 
 void dom_cow_move_out(lxb_dom_node_t *node) {
-    DOM_WRITE_OUTSIDE_LAYOUT();
     DCHECK(node != NULL, "§4.2.3's move was asked to take nothing out of a tree — `node` is non-nullable in the "
                          "algorithm's own signature");
     DCHECK(node->parent != NULL,
@@ -2530,13 +2478,10 @@ void dom_cow_move_out(lxb_dom_node_t *node) {
            "one uninterrupted operation, so a nested move is a caller running two algorithms at once");
     g_move_in_flight = node;
 #endif
-    g_dom_version++;
-    dom_remove_capture(node, 0);
     lxb_dom_node_remove(node);
 }
 
 void dom_cow_move_in(lxb_dom_node_t *parent, lxb_dom_node_t *node, lxb_dom_node_t *ref) {
-    DOM_WRITE_OUTSIDE_LAYOUT();
     DCHECK(parent != NULL && node != NULL, "§4.2.3's move was asked to put nothing anywhere");
     DCHECK(node->parent == NULL,
            "§4.2.3 move step 19/20 ran on a node that is still in a tree — step 13's detach is what makes the "
@@ -2551,14 +2496,12 @@ void dom_cow_move_in(lxb_dom_node_t *parent, lxb_dom_node_t *node, lxb_dom_node_
            "over one node, and a mismatch is a removal whose removing steps nobody ran");
     g_move_in_flight = NULL;
 #endif
-    g_dom_version++;
-    dom_insert_capture(node);
     if (ref) lxb_dom_node_insert_before(ref, node);
     else     lxb_dom_node_insert_child(parent, node);
 }
 
-/* The baseline write: see dom_cow.h for the named residual it leaves. The captures are an insert's link's and a
-   removal's unlink's, so a baseline write time-travels like any other write. */
+/* The baseline write: see dom_cow.h for the named residual it leaves. Lexbor captures the link and the unlink,
+   so a baseline write time-travels like any other write. */
 void dom_cow_append_baseline(lxb_dom_node_t *parent, lxb_dom_node_t *child) {
     DCHECKF(layout_job_alive() == 0,
             "a host-time BASELINE write was made while %zu layout jobs are alive — a driven job rests inside a "
@@ -2573,8 +2516,6 @@ void dom_cow_append_baseline(lxb_dom_node_t *parent, lxb_dom_node_t *child) {
            "mutation: it must run core/dom/node_insert.h's machine, which runs §4.2.3's steps and records the "
            "member's own drain, and taking this door instead would silently skip an inserted <script>'s "
            "preparation, an <iframe>'s child navigable and a custom element's upgrade");
-    g_dom_version++;
-    dom_insert_capture(child);
     lxb_dom_node_insert_child(parent, child);
     /* THE SAME ASSERTION THE APPEND CHOKEPOINT MAKES, kept because it is about where LEXBOR put the node and
        not about the hook: a caller that reads back the subtree it just placed is entitled to the same answer
@@ -2595,8 +2536,6 @@ void dom_cow_discard_baseline(lxb_dom_node_t *node) {
            "a BASELINE tree removal was made while a flow held the thread — see dom_cow_append_baseline for "
            "why this entry is host time's and why a flow's removal must run core/dom/node_remove.h's machine, "
            "which runs §4.2.3's removing steps");
-    g_dom_version++;
-    dom_remove_capture(node, 0);
     lxb_dom_node_remove(node);
     lxb_dom_node_destroy_deep(node);
 }
@@ -2828,7 +2767,7 @@ static void dom_entry_serial(const DomUndo *u, DomSerialCensus *out) {
     if (u->ns) out->str_bytes += (long)strlen(u->ns);
     if (u->prefix) out->str_bytes += (long)strlen(u->prefix);
     if (u->kind == 0 || u->kind == 3) out->str_bytes += (long)u->old_len + (long)u->cur_len;
-    if (u->kind == 4 && u->node) {
+    if (dom_entry_created_root(u) && u->kind == 4) {
         const lxb_dom_node_t *root = u->node, *n = root;
         while (n) {
             out->created_nodes++;
@@ -3521,10 +3460,10 @@ static void dx_pass(DomXW *w, const DomUndo *e, int n, const DomSeg *seg)
 {
     uint64_t roots = 0;
 
-    for (int i = 0; i < n && w->x->born; i++) roots += (e[i].kind == 4 || e[i].kind == 6) && e[i].node;
+    for (int i = 0; i < n && w->x->born; i++) roots += dom_entry_created_root(&e[i]);
     if (!w->survey) dx_num(&w->out, roots);
     for (int i = 0; i < n && w->x->born; i++)
-        if ((e[i].kind == 4 || e[i].kind == 6) && e[i].node) dx_tree(w, e[i].node);
+        if (dom_entry_created_root(&e[i])) dx_tree(w, e[i].node);
     if (!w->survey) dx_num(&w->out, (uint64_t)n);
     for (int i = 0; i < n; i++) dx_entry(w, &e[i]);
     if (w->survey || !seg) return;
@@ -3651,6 +3590,8 @@ static lxb_dom_attr_t *dxi_attr_body(DomXIn *in, lxb_dom_document_t *doc)
 }
 /* One created tree, built in the writer's walk order, each described node given through `built`: an attribute
    (led by 0) or a node and what is under it (led by 1), after the name of its node document. */
+/* A rebuilt node is stamped as the baseline's: the record does not say which flow's own it was, and reading as
+   shared only makes the flows standing on it capture their writes to it. */
 static void dxi_tree(DomXIn *in, const DomCowCross *x)
 {
     lxb_dom_node_t **slot = NULL;
@@ -3666,6 +3607,7 @@ static void dxi_tree(DomXIn *in, const DomCowCross *x)
             CHECK(slot != NULL, "dom-cow: OOM building a created tree from its cross-session description"); \
         } \
         slot[n_slot++] = (nd); \
+        (nd)->generation = 0; \
         x->built((nd), x->opaque); \
     } while (0)
 
@@ -4021,7 +3963,13 @@ void dom_cow_made_free(void *made, int n_made, bool destroy)
 {
     DomMade *m = made;
 
+    for (int i = 0; i < n_made && destroy; i++)
+        if (m[i].kind == 4 && dom_created_node_owned(m[i].p)) {
+            dom_claim_forget(m[i].p);
+            m[i].p = NULL;
+        }
     for (int i = 0; i < n_made; i++) {
+        if (m[i].p == NULL) continue;
         DomUndo u = { .kind = m[i].kind, .sh_old = JS_UNDEFINED, .sh_cur = JS_UNDEFINED };
 
         if (!destroy) {

@@ -38,29 +38,15 @@
 #include "solver/dom_cow.h"
 #include "core/timing/thread_work.h"   /* the bytes an HTML parser is fed, for the thread-work census */
 
-/* THE FRAGMENT PARSE, AS A MACHINE — the last drive-to-completion left beside the insertion it feeds.
- * `lxb_html_document_parse_fragment` tokenises and tree-builds the whole markup inside one opcode, so
- * `container.innerHTML = bigMarkup` held the scheduler for the length of the markup. The insertion steps next
- * to it were converted first and this was still the larger half.
+/* The fragment parse, as a machine: lexbor's chunk_begin / chunk_process / chunk_end is a resumable parse, and
+ * the `lexbor_in` machinery behind it lets a token span two chunks, so the parser is fed one byte per step. A
+ * byte is the finest unit lexbor offers and needs no chosen quantum.
  *
- * LEXBOR HAS THE SEAM ALREADY: chunk_begin / chunk_process / chunk_end is exactly a resumable parse, and the
- * `lexbor_in` machinery behind it exists so a token can span two chunks. So the parser is fed ONE BYTE per
- * step. A byte is the finest unit lexbor offers — it will not expose a token boundary — and it needs no chosen
- * quantum, which is the thing a "parse 4096 bytes then yield" would have to invent and defend.
+ * A private parser per parse is what makes yielding legal: two interleaved parses sharing the document's
+ * tokenizer and open-element stack would corrupt both, and chunk_begin takes the parser explicitly.
  *
- * A PRIVATE PARSER PER PARSE, and that is not an optimisation — it is what makes yielding legal at all.
- * `lxb_html_document_parse_fragment` uses the DOCUMENT's parser, and the moment a parse can suspend, a second
- * flow can start its own; two interleaved parses sharing one tokenizer and one open-element stack would
- * corrupt both. chunk_begin takes the parser explicitly and builds its own temporary document, so a parser per
- * parse is independent by construction. The old `in_parse` re-entry DCHECK is gone with it: it asserted that a
- * parse never overlaps, which is now exactly what this machine is built to allow.
- *
- * The parser is a cache over the markup. HTML §8.5.5's fragment parsing algorithm runs to completion inside the
- * one task that called the setter, and §13.4 runs no page code and builds into a tree no other flow reaches, so
- * nothing can tell a parse part-way through from one not started: the parser and its position are a function
- * of `html` alone. A fork sheds them (JSStepVisit's `cache`) and the copy feeds the same markup again from its
- * first byte, one byte per step — the fork is taken at the operator boundary the spec makes atomic. A lexbor
- * parser has no copy operation, which is why re-deriving is the answer and copying is not. */
+ * The parser is a cache over the markup (§13.4 runs no page code), re-derived from its first byte after a cold
+ * park. A fork waits for the feed to end (fragment_parse_unforkable). */
 
 struct FragParseCache {
     lxb_html_parser_t *parser;    /* this parse's own, and the tree its §13.4 temporary document holds */
@@ -151,6 +137,11 @@ const char *fragment_parse_unforkable(const void *st)
     /* §14.4's half answers for itself, since what it owns between two steps is its own. */
     if (why != NULL)
         return why;
+    if (s->pc != NULL)
+        return "a fragment parse is feeding its markup into §13.4's temporary document, which the parse frees "
+               "outside any delta — a fork waits for the feed to end, since after one the tree's links would be "
+               "captured into a delta that outlives it; a clone that reached this answer did not go through "
+               "flow_suspension_clone or flow_agents_fork";
     if (s->frag != NULL)
         return "a fragment parse is between its parse and its fragment, inside HTML §8.5.5's one operation, "
                "and this machine owns the tree the parse produced — a fork waits for FRAG_DONE (the ladder asks "

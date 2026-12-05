@@ -24,6 +24,15 @@ lxb_dom_capture_generation(void);
 LXB_API void
 lxb_dom_capture_character_data(lxb_dom_character_data_t *ch_data);
 
+/* DOM §4.2.3 Mutation algorithms: `node`, in no tree, is about to be linked as a child of `parent`. */
+LXB_API void
+lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node);
+
+/* DOM §4.2.3 Mutation algorithms: `node` is about to be unlinked from its parent, whose child list still holds
+   it. A destroy's unlink (lxb_dom_node_destroy_unlink) is not a removal and calls no member. */
+LXB_API void
+lxb_dom_capture_remove(lxb_dom_node_t *node);
+
 
 #ifdef __cplusplus
 } /* extern "C" */

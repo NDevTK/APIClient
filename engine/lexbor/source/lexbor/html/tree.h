@@ -82,29 +82,18 @@ typedef enum {
 lxb_html_tree_insertion_position_t;
 
 /*
- * HTML 13.2.6 "Tree construction" -- ITS DOM WRITES, AS ONE INTERPOSABLE INTERFACE.
+ * HTML 13.2.6 "Tree construction" -- its DOM writes are DOM 4.2.3 "Mutation algorithms"' append, insert and
+ * remove (13.2.6.4.7's adoption agency, 13.2.6.4.1's DocumentType append and 13.2.6.1's insert at the adjusted
+ * insertion location), made through the public mutators, which record themselves (lexbor/dom/capture.h).
  *
- * Tree construction reached the DOM through the `_wo_events` primitives at eight sites. An embedder that keeps
- * per-flow undo state over this document could see none of them, and neither could the document's own
- * `mutation` table, which those sites opt out of by construction. The character merge of 13.2.6.1 "Creating
- * and inserting nodes" is not a member: it writes a Text node's data, which lexbor/dom/capture.h records.
- *
- * THE `_wo_events` USE IS ALSO A SPEC DEVIATION ON ITS OWN, INDEPENDENTLY OF ANY EMBEDDER. 13.2.6.4.7 'The "in
- * body" insertion mode's adoption agency algorithm says "Append lastNode to node", "If lastNode's parent is
- * non-null, then remove lastNode", "Insert lastNode at adjustedInsertionLocation", "Take all of the child
- * nodes of furthestBlock and append them to the element created in the last step" and "Append that new element
- * to furthestBlock" -- every one of those is DOM 4.2.3 "Mutation algorithms"' append/insert/remove, which runs
- * the insertion and removing steps. 13.2.6.4.1 'The "initial" insertion mode' appends the DocumentType to the
- * Document the same way, and 13.2.6.1's foster-parented insert is an ordinary insert at a position. So the
- * DEFAULT implementation below is the public mutator, and the interface is what an embedder replaces.
- *
- * ONE POINTER, NEVER A CHOICE AT THE WRITE SITE. There is no NULL branch and no per-site test: the pointer
- * starts at lexbor's own table and an embedder swaps it whole. A site that could pick between two
- * implementations is a site that silently keeps the old one for whatever it fails to recognise.
+ * `lxb_html_tree_node_inserted` is the embedder's half of those inserts: 13.2.6.1 inserts with DOM's insert, so
+ * an embedder runs what its document owes an inserted node there. The embedder defines it at link time.
  */
+LXB_API void
+lxb_html_tree_node_inserted(lxb_html_tree_t *tree, lxb_dom_node_t *node);
+
 /*
- * `create` IS NOT ONE OF THE WRITES AND THAT IS WHY IT IS HERE. The four members below are MUTATIONS of a tree
- * that already exists; this one is the moment 13.2.6 MAKES a node, before it is anywhere. An embedder keeping
+ * `create` is the moment 13.2.6 MAKES a node, before it is anywhere. An embedder keeping
  * per-flow undo state needs both halves and they are not interchangeable: the mutation tells it what to put
  * back, and the creation tells it what to DESTROY when the flow that built it is thrown away. Without it a
  * parse into a shared tree leaves every element, comment, Text node and DocumentType it built owned by nobody
@@ -136,11 +125,6 @@ lxb_html_tree_insertion_position_t;
 typedef struct {
     void (*create)(lxb_html_tree_t *tree, lxb_dom_node_t *node);
     void (*element_created)(lxb_html_tree_t *tree, lxb_dom_element_t *element);
-    void (*insert_child)(lxb_html_tree_t *tree, lxb_dom_node_t *to,
-                         lxb_dom_node_t *node);
-    void (*insert_before)(lxb_html_tree_t *tree, lxb_dom_node_t *to,
-                          lxb_dom_node_t *node);
-    void (*remove)(lxb_html_tree_t *tree, lxb_dom_node_t *node);
     lxb_dom_node_t *(*declarative_shadow_root)(lxb_html_tree_t *tree, lxb_dom_node_t *host,
                                                lxb_dom_element_t *template_element);
 }
@@ -423,14 +407,14 @@ lxb_html_tree_insert_node(lxb_html_tree_t *tree, lxb_dom_node_t *to,
                           lxb_dom_node_t *node,
                           lxb_html_tree_insertion_position_t ipos)
 {
-    const lxb_html_tree_dom_cb_t *dom = lxb_html_tree_dom();
-
     if (ipos == LXB_HTML_TREE_INSERTION_POSITION_BEFORE) {
-        dom->insert_before(tree, to, node);
-        return;
+        lxb_dom_node_insert_before(to, node);
+    }
+    else {
+        lxb_dom_node_insert_child(to, node);
     }
 
-    dom->insert_child(tree, to, node);
+    lxb_html_tree_node_inserted(tree, node);
 }
 
 /* TODO: if we not need to save parse errors?! */

@@ -233,6 +233,11 @@ lxb_dom_node_remove_spec(lxb_dom_node_t *node, bool suppress_observers);
 LXB_API void
 lxb_dom_node_remove_wo_events(lxb_dom_node_t *node);
 
+/* The unlink of a node that is being destroyed: lxb_dom_node_remove_wo_events without the capture (see
+   lexbor/dom/capture.h). The tree observer is still told. */
+LXB_API void
+lxb_dom_node_destroy_unlink(lxb_dom_node_t *node);
+
 LXB_API void
 lxb_dom_node_remove(lxb_dom_node_t *node);
 

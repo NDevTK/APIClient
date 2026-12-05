@@ -135,8 +135,8 @@ static lxb_dom_interface_t *dom_node_interface_free(lxb_dom_interface_t *intrfc)
  *
  * THE CHILDREN ARE DETACHED BEFORE THEY ARE QUEUED, because lexbor's template destructor frees the fragment
  * struct a few lines later and a queued node whose `parent` still named it would read freed memory at its own
- * `lxb_dom_node_remove`. It is `_wo_events` and not the removal: §4.2.3's removing steps belong to a DOM
- * operation observed by the page, and this is a teardown of a fragment that is ceasing to exist.
+ * `lxb_dom_node_remove`. It is a destroy's unlink and not the removal: §4.2.3's removing steps belong to a DOM
+ * operation observed by the page, and no flow's delta restores a fragment that is ceasing to exist.
  *
  * AND THE QUEUE HOLDS TWO KINDS OF SECOND TREE NOW, WHICH IS WHY IT IS NOT NAMED FOR THE TEMPLATE ANY MORE.
  * DOM §4.8's SHADOW ROOT is the other one, and it is the same sentence twice over: not a child of its host, so
@@ -271,7 +271,7 @@ static lxb_dom_interface_t *dom_node_interface_destroy(lxb_dom_interface_t *intr
     content = node_template_content(node);
     if (content != NULL) {
         while ((child = content->first_child) != NULL) {
-            lxb_dom_node_remove_wo_events(child);
+            lxb_dom_node_destroy_unlink(child);
             second_tree_queue_push(child);
         }
         /* THE FRAGMENT ITSELF DIES HERE AND NOWHERE ELSE, so its wrapper goes back here. Its CHILDREN are

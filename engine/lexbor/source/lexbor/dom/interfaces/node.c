@@ -16,6 +16,9 @@
 
 typedef struct lxb_dom_node_cb_ctx lxb_dom_node_cb_ctx_t;
 
+static void
+lxb_dom_node_removed(lxb_dom_node_t *node, lxb_dom_node_t *parent);
+
 typedef bool
 (*lxb_dom_node_attr_cmp_f)(lxb_dom_node_cb_ctx_t *ctx, lxb_dom_attr_t *attr);
 
@@ -256,10 +259,15 @@ lxb_dom_node_interface_copy(lxb_dom_node_t *dst,
     return LXB_STATUS_OK;
 }
 
+/* A destroy unlinks without a capture: the node will be in no tree any flow restores, and a delta's own release
+   destroys nodes while the flow that made them is not switched in. */
 lxb_dom_node_t *
 lxb_dom_node_destroy(lxb_dom_node_t *node)
 {
-    lxb_dom_node_remove(node);
+    lxb_dom_node_t *parent = node->parent;
+
+    lxb_dom_node_destroy_unlink(node);
+    lxb_dom_node_removed(node, parent);
     return lxb_dom_document_destroy_interface(node);
 }
 
@@ -396,6 +404,8 @@ lxb_dom_node_observe_inserted(lxb_dom_node_t *node)
 void
 lxb_dom_node_insert_child_wo_events(lxb_dom_node_t *to, lxb_dom_node_t *node)
 {
+    lxb_dom_capture_insert(to, node);
+
     if (to->last_child != NULL) {
         to->last_child->next = node;
     }
@@ -430,6 +440,8 @@ lxb_dom_node_insert_child(lxb_dom_node_t *to, lxb_dom_node_t *node)
 void
 lxb_dom_node_insert_before_wo_events(lxb_dom_node_t *to, lxb_dom_node_t *node)
 {
+    lxb_dom_capture_insert(to->parent, node);
+
     if (to->prev != NULL) {
         to->prev->next = node;
     }
@@ -466,6 +478,8 @@ lxb_dom_node_insert_before(lxb_dom_node_t *to, lxb_dom_node_t *node)
 void
 lxb_dom_node_insert_after_wo_events(lxb_dom_node_t *to, lxb_dom_node_t *node)
 {
+    lxb_dom_capture_insert(to->parent, node);
+
     if (to->next != NULL) {
         to->next->prev = node;
     }
@@ -887,6 +901,13 @@ lxb_dom_node_remove_spec(lxb_dom_node_t *node, bool suppress_observers)
 void
 lxb_dom_node_remove_wo_events(lxb_dom_node_t *node)
 {
+    lxb_dom_capture_remove(node);
+    lxb_dom_node_destroy_unlink(node);
+}
+
+void
+lxb_dom_node_destroy_unlink(lxb_dom_node_t *node)
+{
     if (lxb_dom_tree_observer_current != NULL) {
         lxb_dom_tree_observer_current->removing(node);
     }
@@ -914,19 +935,25 @@ lxb_dom_node_remove_wo_events(lxb_dom_node_t *node)
     node->prev = NULL;
 }
 
-void
-lxb_dom_node_remove(lxb_dom_node_t *node)
+static void
+lxb_dom_node_removed(lxb_dom_node_t *node, lxb_dom_node_t *parent)
 {
-    lxb_dom_node_t *parent = node->parent;
     lxb_dom_document_t *doc = node->owner_document;
-
-    lxb_dom_node_remove_wo_events(node);
 
     if (!(lxb_dom_document_opt(doc) & LXB_DOM_DOCUMENT_OPT_WO_EVENTS)
         && doc->mutation->removed != NULL)
     {
         doc->mutation->removed(node, parent);
     }
+}
+
+void
+lxb_dom_node_remove(lxb_dom_node_t *node)
+{
+    lxb_dom_node_t *parent = node->parent;
+
+    lxb_dom_node_remove_wo_events(node);
+    lxb_dom_node_removed(node, parent);
 }
 
 lxb_status_t

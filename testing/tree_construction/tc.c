@@ -27,6 +27,10 @@ const lxb_tag_data_t *lxb_tag_append(lexbor_hash_t *hash, lxb_tag_id_t tag_id, c
 /* This runner keeps no undo state over the documents it parses, so a write records nothing. */
 void lxb_dom_capture_character_data(lxb_dom_character_data_t *ch_data) { (void)ch_data; }
 uint32_t lxb_dom_capture_generation(void) { return 0; }
+void lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node) { (void)parent; (void)node; }
+void lxb_dom_capture_remove(lxb_dom_node_t *node) { (void)node; }
+/* ...and runs no document's insertion steps for a parsed node. */
+void lxb_html_tree_node_inserted(lxb_html_tree_t *tree, lxb_dom_node_t *node) { (void)tree; (void)node; }
 
 typedef struct {
     char   *p;

@@ -2343,8 +2343,8 @@ static void element_moving_steps(JSContext *ctx, lxb_dom_node_t *n, bool is_subt
  * exists for is exactly what makes an ambient answer wrong, and a per-node one right.
  *
  * Neither load's parse reaches DOM §4.2.3 "Mutation algorithms": §7.5.2's HTML load writes through lexbor's tree
- * construction and §7.5.3's XML load through core/xml/xml_tree.c's DOM_PARSE_ROOT_SHARED arm, both by
- * dom_cow_parse_append_shared, so a load records nothing for a member to drain.
+ * construction and §7.5.3's XML load through core/xml/xml_tree.c's DOM_PARSE_ROOT_SHARED arm, both by lexbor's
+ * own insert, so a load records nothing for a member to drain.
  *
  * NAMED RESIDUAL. WHAT IS NOT COVERED: a load's parse runs none of §4.2.3's per-insert steps, so the work
  * those steps do for the markup's own elements is done by document_parsed's walk family over the

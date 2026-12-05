@@ -41,11 +41,7 @@ LXB_API const lxb_tag_data_t *
 lxb_tag_append(lexbor_hash_t *hash, lxb_tag_id_t tag_id,
                const lxb_char_t *name, size_t length);
 
-/*
- * HTML 13.2.6 "Tree construction"'s DOM writes -- the default table. See lxb_html_tree_dom_cb_t in tree.h for
- * why these are the PUBLIC mutators (DOM 4.2.3 "Mutation algorithms"' append/insert/remove, which the spec
- * steps these sites implement name by those words) rather than the `_wo_events` primitives they used to be.
- */
+/* HTML 13.2.6 "Tree construction"'s embedder table -- lexbor's defaults (see lxb_html_tree_dom_cb_t). */
 /*
  * 13.2.6 MADE a node. lexbor itself has nothing to do with that fact -- a node belongs to the document that
  * created it and is freed with it -- so the default is empty. It is an interface member because an embedder
@@ -65,32 +61,6 @@ lxb_html_tree_dom_default_element_created(lxb_html_tree_t *tree, lxb_dom_element
     (void) element;
 }
 
-static void
-lxb_html_tree_dom_default_insert_child(lxb_html_tree_t *tree, lxb_dom_node_t *to,
-                                       lxb_dom_node_t *node)
-{
-    (void) tree;
-
-    lxb_dom_node_insert_child(to, node);
-}
-
-static void
-lxb_html_tree_dom_default_insert_before(lxb_html_tree_t *tree, lxb_dom_node_t *to,
-                                        lxb_dom_node_t *node)
-{
-    (void) tree;
-
-    lxb_dom_node_insert_before(to, node);
-}
-
-static void
-lxb_html_tree_dom_default_remove(lxb_html_tree_t *tree, lxb_dom_node_t *node)
-{
-    (void) tree;
-
-    lxb_dom_node_remove(node);
-}
-
 /* Lexbor alone cannot attach a shadow root, so every template is inserted as an element. */
 static lxb_dom_node_t *
 lxb_html_tree_dom_default_declarative_shadow_root(lxb_html_tree_t *tree, lxb_dom_node_t *host,
@@ -106,9 +76,6 @@ lxb_html_tree_dom_default_declarative_shadow_root(lxb_html_tree_t *tree, lxb_dom
 static const lxb_html_tree_dom_cb_t lxb_html_tree_dom_default = {
     lxb_html_tree_dom_default_create,
     lxb_html_tree_dom_default_element_created,
-    lxb_html_tree_dom_default_insert_child,
-    lxb_html_tree_dom_default_insert_before,
-    lxb_html_tree_dom_default_remove,
     lxb_html_tree_dom_default_declarative_shadow_root
 };
 
@@ -1495,12 +1462,9 @@ lxb_html_tree_adoption_agency_algorithm(lxb_html_tree_t *tree,
     short outer_loop;
     lxb_html_element_t *element;
     lxb_dom_node_t *node, *marker, **oel_list, **afe_list;
-    /* 13.2.6.4.7 'The "in body" insertion mode's adoption agency algorithm REPARENTS nodes that are already in
-       the tree -- "Append lastNode to node", "remove lastNode", "Take all of the child nodes of furthestBlock
-       and append them", "Append that new element to furthestBlock". Every one of those is DOM 4.2.3's own
-       append/remove, so they go through the table like the rest of tree construction rather than through the
-       `_wo_events` primitives, which ran no insertion or removing steps and were invisible to any embedder. */
-    const lxb_html_tree_dom_cb_t *dom = lxb_html_tree_dom();
+    /* 13.2.6.4.7 'The "in body" insertion mode's adoption agency algorithm reparents nodes already in the tree
+       ("Append lastNode to node", "remove lastNode", "Take all of the child nodes of furthestBlock and append
+       them", "Append that new element to furthestBlock"), each DOM 4.2.3's own append or remove. */
 
     lxb_tag_id_t subject = token->tag_id;
 
@@ -1703,10 +1667,11 @@ lxb_html_tree_adoption_agency_algorithm(lxb_html_tree_t *tree,
             /* State 14.9 -- "Append lastNode to node", DOM 4.2.3's append, whose remove half the standard
                performs implicitly by appending a node that has a parent. */
             if (last->parent != NULL) {
-                dom->remove(tree, last);
+                lxb_dom_node_remove(last);
             }
 
-            dom->insert_child(tree, node, last);
+            lxb_dom_node_insert_child(node, last);
+            lxb_html_tree_node_inserted(tree, last);
 
             /* State 14.10 */
             last = node;
@@ -1714,7 +1679,7 @@ lxb_html_tree_adoption_agency_algorithm(lxb_html_tree_t *tree,
 
         /* "If lastNode's parent is non-null, then remove lastNode" -- DOM 4.2.3's remove. */
         if (last->parent != NULL) {
-            dom->remove(tree, last);
+            lxb_dom_node_remove(last);
         }
 
         /* State 15 */
@@ -1754,15 +1719,17 @@ lxb_html_tree_adoption_agency_algorithm(lxb_html_tree_t *tree,
 
             /* "Take all of the child nodes of furthestBlock and append them to the element created in the
                last step" -- DOM 4.2.3's append, once per child. */
-            dom->remove(tree, node);
-            dom->insert_child(tree, lxb_dom_interface_node(element), node);
+            lxb_dom_node_remove(node);
+            lxb_dom_node_insert_child(lxb_dom_interface_node(element), node);
+            lxb_html_tree_node_inserted(tree, node);
             node = next;
         }
 
         node = lxb_dom_interface_node(element);
 
         /* State 18 -- "Append that new element to furthestBlock". */
-        dom->insert_child(tree, furthest_block, node);
+        lxb_dom_node_insert_child(furthest_block, node);
+        lxb_html_tree_node_inserted(tree, node);
 
         /* State 19 */
         lxb_html_tree_active_formatting_remove(tree, formatting_index);

@@ -53,40 +53,12 @@ uint64_t dom_cow_version(void);
 /* Whether a delta entry is being restored (a context switch's unapply or apply) — tree writes no flow performs. */
 bool dom_cow_restoring(void);
 
-/* The DOM-mutation CHOKEPOINT — capture-then-mutate ATOMICALLY, in ONE call. A browser component mutates the
-   tree ONLY through these, never through raw lxb_dom_* mutators + a separate capture, so a DOM write cannot
-   bypass time-travel capture (the browser engineer's "one place to reason about"). This is the fork-free answer
-   to unbypassable capture: rather than fork Lexbor to hook its internal write primitives, we OWN the mutation
-   API on top of Lexbor and funnel every write through here.
-   THIS IS NOW A CONVENTION, NOT AN ENFORCEMENT, and saying so is the point. The line here used to claim it was
-   "enforced structurally by engine/check_dom_chokepoint.mjs, which fails the build if a browser component names
-   a raw Lexbor mutator at all" — that gate was deleted, and a header that goes on citing a removed check is
-   worse than one that admits the gap, because it is what a reader consults INSTEAD of looking. An audit read
-   every browser component and found no bypass today: the raw insert/remove/destroy mutators appear only in
-   dom_cow.c, and the raw attribute mutators only in attr_list.c, the declared raw layer beneath this one, whose
-   single exported entry is the documented parse boundary. That is a measurement of one moment, not a property
-   of the build — the first component to reach past this file will do so silently.
-   AND THE AUDIT'S SCOPE IS THE ENGINE'S OWN COMPONENTS, WHICH IS NOT EVERY WRITER OF THIS TREE. HTML §13.2.6
-   "Tree construction" runs INSIDE lexbor and writes the document without one call to this file. A grep of
-   `engine/host/browser` cannot see it, which is why it is not a convention there at all: the vendored parser
-   routes those writes through one interposable table, this file implements it, and each parse DECLARES whose
-   tree it is building (see dom_cow_parse_declare below) so a write into the page's own document is captured
-   and a write into a parse's own private tree is not.
-   AND LEXBOR'S OWN MUTATION CALLBACKS DO NOT CLOSE IT — a callback that FIRES is not a write that is CAPTURED,
-   and the shapes differ in a way that matters here rather than pedantically:
-     - `->mutation->inserted` fires AFTER the link, which is FINE for an insert: a kind-1 entry holds only the
-       node and reads its position at unapply time, so a linked node is exactly what it needs. But it is
-       invoked over every SHADOW-INCLUDING DESCENDANT of the inserted subtree, and an entry per descendant is
-       wrong twice — N entries for one write, and an unapply that detaches a descendant whose ancestor has
-       already gone records a position inside a detached tree. The arrivals are root-first pre-order, so the
-       top node is the first of a burst; the callback carries no burst identity to say so, and the only
-       set-free way to tell is to test each arrival's ancestry against the entry just pushed.
-     - `->mutation->removed` fires AFTER `lxb_dom_node_remove_wo_events`, which NULLs `parent`, `next` and
-       `prev`. It is handed `(node, old_parent)` — so the parent survives and THE OLD NEXT SIBLING DOES NOT. A
-       kind-2 entry built from it restores the node as its parent's LAST child instead of at the index the
-       baseline had. That is not a gap to fill, it is the wrong shape: the position has to be read BEFORE the
-       unlink, which is what dom_cow_remove_detach does and what no after-the-fact hook can.
-   Those callbacks are lexbor's own per-tag element steps. They are not the capture. */
+/* Where a write is captured: lexbor's own mutators record the tree's structure and character data before they
+   write it (lexbor/dom/capture.h, defined in dom_cow.c), whoever calls them, §13.2.6 tree construction
+   included; a write is skipped only when what it changes was born after the running flow's last fork, which no
+   other flow reads. Attribute writes are still captured by the attribute entries below, the one convention left:
+   the raw attribute mutators are attr_list.c's. The entries here run DOM §4.2.3's and §4.9's steps around those
+   writes; they no longer decide capture. */
 /* VALUE AND TAINT ARE ONE WRITE, and the identity that keys both is resolved HERE. They were two calls every
    caller made in agreement over a key each computed for itself: a caller that made one and not the other left a
    stale taint on a fresh value or dropped the provenance of a stored source, and `toggleAttribute(name, true)`
@@ -201,8 +173,8 @@ void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len);
  * Keyed on the parse, there is nothing for a suspension to survive. */
 typedef enum {
     /* The root is the running flow's OWN product and no other flow can reach it — §13.4's temporary document,
-       and any Document the declaring operation created. Structural writes push NO entry, which is what keeps a
-       delta O(shared state touched) rather than O(everything the parse built). */
+       and any Document the declaring operation created. It records no creation and runs no insertion steps;
+       its writes push no entry because its nodes were born after the running flow's last fork. */
     DOM_PARSE_ROOT_PRIVATE = 0,
     /* The root is the SHARED baseline every flow reads — the ACTIVE document, whose parse §8.4.3
        `document.write()` step 11 re-enters. Structural writes are captured. */
@@ -210,30 +182,21 @@ typedef enum {
 } DomParseRootKind;
 
 void dom_cow_parse_declare(lxb_html_tree_t *tree, lxb_dom_node_t *root, DomParseRootKind kind);
+/* Whether the running flow made `n` after its last fork, so no other flow can reach it and lexbor's capture
+   skips a write between two such nodes. */
+bool dom_cow_node_is_flows(const lxb_dom_node_t *n);
 /* …and the parse is over. Takes only the tree, and dereferences nothing else: §13.4's temporary document is
    DESTROYED by `lxb_html_parse_fragment_chunk_end`, so by the time a fragment parse can say it has finished,
    the root it declared is already freed memory. */
 void dom_cow_parse_release(lxb_html_tree_t *tree);
 
-/* …AND INSTALL THIS FILE AS THE PARSER'S DOM WRITER. §13.2.6 runs inside lexbor and writes the document
- * without one call to the chokepoint above. The vendored parser makes every one of those writes through a
- * single interposable table (`lxb_html_tree_dom_cb_t`, html/tree.h) instead of through the raw `_wo_events`
- * primitives, and this installs the implementation. The character merge is not a member: it writes a Text
- * node's data, which lexbor captures itself (lexbor/dom/capture.h).
- * The insert and remove members are mutations and `create` is not. `create` is called where §13.2.6 MAKES a node,
- * before it is anywhere, and it is what makes a SHARED parse safe to run inside a flow: the mutation members
- * say what to put back when a delta is unapplied, and only the creation record says what to DESTROY when that
- * delta is discarded. Without it a `document.write()` into the page's own tree left every node it built
- * detached by the undo and freed by nobody. It cannot be folded into `insert_child` — §13.2.6.4.7's adoption
- * agency re-inserts one node several times, and two ownership records that each destroy it is a double free.
- *
- * A shared parse's inserts then run DOM §4.2.3 insert step 7.7 (core/dom/node_insert.h), as HTML §13.2.6.1
- * inserts with DOM's insert. A private parse runs none: its Document gets a realm only after the parse, and
- * §13.4's temporary document's nodes reach a realm's tree only through DOM §4.2.3 insert. */
+/* …and install this file's §13.2.6 embedder table (`lxb_html_tree_dom_cb_t`, html/tree.h): `create` records
+ * what a shared parse made, so a delta that is discarded destroys it, `element_created` runs a shared parse's
+ * attribute change steps, and `declarative_shadow_root` attaches §13.2.6.4.4's shadow root. The writes
+ * themselves are lexbor's mutators, which capture, and lexbor/html/tree.h's lxb_html_tree_node_inserted (defined
+ * here) runs a shared parse's DOM §4.2.3 insert step 7.7, as HTML §13.2.6.1 inserts with DOM's insert. A
+ * private parse runs none: its Document gets a realm only after the parse. */
 void dom_cow_install_tree_construction(void);
-/* A parser's append of a parentless node into a SHARED tree (HTML §13.2.6's table above, and HTML §14.2's XML
-   tree builder): captured for the delta. The caller runs the insertion steps after it. */
-void dom_cow_parse_append_shared(lxb_dom_node_t *parent, lxb_dom_node_t *node);
 /* The inverse, for the partial tree a failed parse leaves (HTML §7.5.3's discard): one childless node the parse
    declared under `kind` appended. A private tree's node, or a shared tree's built with capture off, is freed in
    place; a shared tree's under capture is unlinked, captured, and stays its creation record's. It runs none of
@@ -247,28 +210,17 @@ bool dom_cow_owns_tree_construction(void);
    insert/remove chokepoints, so this captures the taint shadow so it reverts with them. JS_UNDEFINED clears. */
 void dom_cow_set_prop_taint(JSContext *ctx, lxb_dom_element_t *el, const char *name, JSValueConst opaque);
 
-/* FLOW-PRIVATE TREE OPERATIONS — the DOM's half of the invariant the heap COW already keeps: a delta captures
-   only SHARED baseline state, because state the running flow created cannot be observed by another flow and
-   capturing it would make the delta O(everything the flow built) rather than O(shared state it touched).
-   The fragment parse is where this became load-bearing. `el.innerHTML = markup` parses into a fragment and then
-   moves each top-level node into the real tree: the MOVE is a shared write and goes through the chokepoint above,
-   but taking the node out of the fragment first, and destroying the emptied fragment after, are writes to a tree
-   the parse itself just built and nothing else has ever seen. Routing those through the capturing chokepoint
-   would put the fragment's whole internal structure in the delta; calling Lexbor raw is what the check now
-   refuses. So they are chokepoint entries that DECLARE the state is private, and ASSERT it.
-   THE DECLARATION IS A PARAMETER, not a scope. It was a begin/end pair around a global, and that was wrong the
-   moment a MACHINE needed it: a clone of the page's subtree parks in the middle of building the copy, and a
-   scope held in a global is open while another flow runs and opens its own.
-   NO PREDICATE ON THE NODE WOULD DO. An unparented tree is what a detached parse result and a subtree REMOVED
+/* FLOW-PRIVATE TREE OPERATIONS — writes to a tree a parse or a document creation built and nothing else has seen,
+   which its own destroyer frees outside any delta. Lexbor captures none of them because every node in the tree
+   was born after the running flow's last fork; these entries assert that, and that the tree is the declared one.
+   The declaration is a parameter, not a scope: a scope held in a global stands open while another flow runs.
+   No predicate on the node would do. An unparented tree is what a detached parse result and a subtree REMOVED
    from the document both look like, and the second must never be written raw — another flow's baseline still
    holds it. The declared root is checked against every live removal entry, which is what tells them apart.
-   AND THERE IS ONE OWNERSHIP CONVENTION OVER A PRIVATE TREE, WHICH EVERY PARSE THAT FEEDS ONE KEEPS. A parse
-   declared DOM_PARSE_ROOT_PRIVATE records NO creation: the whole tree has ONE owner, which is the private root
-   — a Document the declaring operation made (the delta owns it as a created DOCUMENT) or a fragment the parse
-   destroys — and a node acquires its OWN owner at exactly one seam, dom_cow_take_private, because leaving the
-   private root is the moment that root stops being able to free it. A parse that instead records per created
-   node and is then placed node-by-node claims every placed node TWICE, and the discard's second destroy runs
-   over memory the first one freed. dom_cow_note_created asserts against it rather than leaving it to be kept. */
+   One ownership convention over a private tree: a parse declared DOM_PARSE_ROOT_PRIVATE records no creation,
+   the private root owns the whole tree, and a node acquires its own owner at one seam, dom_cow_take_private,
+   where it leaves that root. A parse that also recorded per created node would claim every placed node twice,
+   and dom_cow_note_created asserts against it. */
 /* OUT of the private root, and the one seam at which a node of a private tree gets its OWN owner — the flow's
    delta, which destroys it on discard. Usually on its way to the real tree (the capturing insert that follows
    is the write another flow could see); also on its way to the flow's own discard, which is HTML §8.5.1 step

@@ -3343,23 +3343,16 @@ static const IdlStepDecl NODE_NORM_STEP = {
     "DOM §4.4 Node.normalize()", NODE_NORM_STEPS
 };
 
-/* §4.4 `clone a node` — A MACHINE, because a deep clone is a walk of the page's subtree and a COPY of it.
-   Lexbor's `lxb_dom_node_clone(n, true)` runs that walk to completion inside one opcode; it is iterative rather
-   than recursive, so it never blew the C stack, and that is exactly the kind of thing that hides how long it
-   holds the scheduler. `document.body.cloneNode(true)` is one opcode for the whole document.
-   §4.4's "clone a single node" IS A PER-INTERFACE SWITCH in the standard itself — an element, a document, a
-   doctype, an attribute and a CharacterData each have their own step — and clone_a_single_node below is that
-   switch. Lexbor owns every arm but the element's and the Attr's: `lxb_dom_document_import_node(doc, n, false)`
-   is the document's own clone_interface, so a Text's data, a doctype's three names and every per-interface
-   field are copied by the code the tree builder uses. What moves here is the WALK, node by node, exactly as
-   §8.4's serialiser did.
+/* §4.4 `clone a node`, as a machine: a deep clone is a walk of the page's subtree, one node per step.
+   §4.4's "clone a single node" is a per-interface switch in the standard itself, and clone_a_single_node below
+   is that switch; lexbor owns every arm but the element's and the Attr's (`lxb_dom_document_import_node(doc, n,
+   false)` is the document's own clone_interface), so what moves here is the walk.
    It is the algorithm and not the member: cloneNode is two steps over it and §5.6's extract and
-   clone-the-contents are six more, so the state, the stage list and the body are all exported (node.h) and the
-   member below is one caller of them. A second copier beside this one is a second answer to `what is a copy
-   of this node`, missing step 3 and step 6.
-   THE COPY IS A PRIVATE TREE. It is built by inserting into itself and it is in no document until the page
-   inserts it, so those inserts are declared private rather than captured — capturing them would put the whole
-   copy in the running flow's delta, when the delta exists to hold shared state the flow touched. */
+   clone-the-contents are six more, so the state, the stage list and the body are exported (node.h).
+   The copy is the flow's own until a fork comes between two of its steps (a custom element constructor can
+   fork), so lexbor captures none of the inserts that build it and its root's creation record owns it all. An
+   insert under a copy node born before such a fork is captured, since both arms hold the copy, and the node it
+   places gets its own creation record because the unapply detaches it from the tree that owned it. */
 /* THE PHASES, FROM THE SAME X-LIST THE CALLERS' LABELS COME FROM. A caller's block holds the six in this order
    and the body is written against the OFFSET into it, so the body names no caller's constants and the order
    cannot drift from the labels — they are one list. */
@@ -3714,7 +3707,8 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
 
         s->cnode = clone_a_single_node(doc, s->src);
         pi_attrs_note_cloned(ctx, s->cnode);   /* §4.4's switch copies target and data and NOT the map */
-        dom_cow_insert_private(s->croot, s->dst, s->cnode);
+        if (!dom_cow_node_is_flows(s->dst)) dom_cow_note_created(s->cnode);
+        lxb_dom_node_insert_child(s->dst, s->cnode);
         clone_custom_element_steps(ctx, doc, s->src, s->cnode);
         hdr->stage = base + NODE_CLONE_PHASE_TEMPLATE;
         return JS_STEP_YIELD;
