@@ -49837,6 +49837,28 @@ TF_UNIT void font_matching_weight_selftest(void)
                "`font: %g %s` draws U+%04X with %s (synthetic bold %d) where Chrome 155 draws %s (%d)", ROW[i].weight, ROW[i].family, (unsigned)ROW[i].cp, installed_font_full_name(got), synthetic,
                installed_font_full_name(ROW[i].want), ROW[i].synthetic);
     }
+    /* Synthetic bold thickens the outline by FreeType's strength, 42/64 px at 16px, keeping the left and bottom
+       edges (FT_Outline_EmboldenXY moves each point outward by half and the whole outline right and up by half). */
+    {
+        RasterPath plain, bold;
+        double a[4], b[4], k = 42.0 / 64.0;
+        uint16_t h = open_type_metrics_glyph_id(installed_font_metrics(INSTALLED_FONT_DEJAVU_SANS), 'H');
+
+        raster_path_init(&plain);
+        raster_path_init(&bold);
+        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, h, 16.0, 0.0, 0.0, false, &plain);
+        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, h, 16.0, 0.0, 0.0, true, &bold);
+        CHECK(raster_path_control_bounds(&plain, a) && raster_path_control_bounds(&bold, b),
+              "DejaVu Sans's H drew no outline");
+        printf("@FONTWEIGHT {\"embolden\":[%.4f,%.4f,%.4f,%.4f]}\n", b[0] - a[0], b[1] - a[1], b[2] - a[2],
+               b[3] - a[3]);
+        CHECKF(fabs(b[0] - a[0]) < 0.01 && fabs(b[3] - a[3]) < 0.01 && fabs(b[2] - a[2] - k) < 0.01 &&
+               fabs(a[1] - b[1] - k) < 0.01, "synthetic bold moved H's bounds by (%g, %g, %g, %g) where FreeType's "
+               "embolden keeps the left and bottom edges and moves the right and top by %g px", b[0] - a[0],
+               b[1] - a[1], b[2] - a[2], b[3] - a[3], k);
+        raster_path_free(&plain);
+        raster_path_free(&bold);
+    }
     /* css-fonts-4 §4.3.3.1's `local()` names a face by its full name, caselessly. */
     CHECK(font_matching_installed_face_named("dejavu sans bold", &face) && face == INSTALLED_FONT_DEJAVU_SANS_BOLD,
           "local(\"dejavu sans bold\") does not name DejaVu Sans Bold");

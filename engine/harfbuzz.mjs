@@ -6,9 +6,10 @@
  * at build time, less its two Rust backends (HAVE_FONTATIONS, HAVE_HARFRUST and hb-harfrust.cc), which this
  * build does not compile; HarfBuzz's own OpenType shaper is the one Chromium runs. It also leaves out HB_NO_DRAW:
  * Chromium draws glyphs with Skia's scaler, which this engine does not carry, so HarfBuzz's draw API
- * (hb_font_draw_glyph over 'glyf', 'CFF ' and 'CFF2') is the engine's one outline reader. HB_NO_OUTLINE, which
- * HB_NO_DRAW implied, stays: hb-outline.cc (synthetic slant and embolden) is not in Chromium's sources list.
- * HAVE_ICU and HB_NO_UCD make
+ * (hb_font_draw_glyph over 'glyf', 'CFF ' and 'CFF2') is the engine's one outline reader. For the same reason it
+ * compiles hb-outline.cc, which Chromium's list leaves out with the draw API, and leaves out HB_NO_OUTLINE: its
+ * synthetic embolden is a port of FreeType's FT_Outline_EmboldenXY, Chrome's synthetic bold on Linux
+ * (core/fonts/glyph_outline.h). HAVE_ICU and HB_NO_UCD make
  * ICU the Unicode data HarfBuzz reads, as in Chromium, so every unit is compiled against the pinned ICU tree
  * (engine/icu.mjs) and the archive links before it. The result is the tree `harfbuzz-<32 hex>`, named by a hash of
  * this file (which holds every pin), the followed version, the ICU tree, the target and its compiler. */
@@ -33,9 +34,9 @@ const GN_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/t
 /* What this build leaves out of Chromium's configuration: the Rust components, and HB_NO_DRAW (see above). */
 const RUST_DEFINES = ["HAVE_FONTATIONS", "HAVE_HARFRUST"];
 const DRAW_DEFINES = ["HB_NO_DRAW"];
-/* What HB_NO_DRAW implied that this build keeps (hb-config.hh), because its source is not compiled. */
-const KEPT_IMPLIED_DEFINES = ["HB_NO_OUTLINE"];
 const RUST_SOURCES = ["src/src/hb-harfrust.cc"];
+/* What this build adds to Chromium's sources: the outline the draw API's synthetic embolden runs on. */
+const OUTLINE_SOURCES = ["src/src/hb-outline.cc"];
 /* Chromium compiles HarfBuzz with no exceptions and no RTTI, optimized for speed. */
 const CXXFLAGS = ["-std=c++20", "-O2", "-fno-exceptions", "-fno-rtti", "-w"];
 
@@ -77,8 +78,8 @@ function chromiumConfig(tag) {
   if (!sources.includes("src/src/hb-draw.cc")) throw new Error("[harfbuzz] BUILD.gn no longer compiles hb-draw.cc");
   if (sources.includes("src/src/hb-outline.cc")) throw new Error("[harfbuzz] BUILD.gn now compiles hb-outline.cc");
   const left = [...RUST_DEFINES, ...DRAW_DEFINES];
-  return { sources: sources.filter((s) => !RUST_SOURCES.includes(s)),
-           defines: [...defines.filter((d) => !left.includes(d)), ...KEPT_IMPLIED_DEFINES] };
+  return { sources: [...sources.filter((s) => !RUST_SOURCES.includes(s)), ...OUTLINE_SOURCES],
+           defines: defines.filter((d) => !left.includes(d)) };
 }
 
 function gitCommit(url, commit, dir) {
