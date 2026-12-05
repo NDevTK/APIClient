@@ -116,9 +116,22 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
 {
     FlowFloatAvoid avoid;
 
-    /* CSS 2.2 §9.5: a box placed beside the floats of its block formatting context starts where they leave room,
-       as its parent's walk recorded. */
-    if (flow_placement_float_avoid_peek(el, &avoid)) return avoid.left;
+    /* CSS 2.2 §9.5: a box placed beside the floats of its block formatting context takes the band they leave
+       it, as its parent's walk recorded. Chrome for Testing 155.0.8059.84 resolves CSS 2.1 §10.3.3 within that
+       band: `auto` margins centre the box or push it to the band's far side, and an over-constrained box in an
+       `rtl` containing block touches the band's right edge (fixture/floatbfc.h rows a, b, c and f). */
+    if (flow_placement_float_avoid_peek(el, &avoid)) {
+        bool auto_left = css_computed_length_is(el, "margin-left", CSS_KEYWORD_AUTO);
+        bool auto_right = css_computed_length_is(el, "margin-right", CSS_KEYWORD_AUTO);
+        double share;
+
+        if (css_computed_length_is(el, "width", CSS_KEYWORD_AUTO)) return avoid.left;
+        if (auto_left && auto_right) share = 0.5;
+        else if (auto_left || auto_right) share = auto_left ? 1.0 : 0.0;
+        else share = used_value_containing_block_is_rtl(el) ? 1.0 : 0.0;
+        return css_px_add(avoid.left, css_px_scale(css_px_sub(avoid.width, used_value_border_edge_px(el, false)),
+                                                   share));
+    }
     if (!used_value_containing_block_is_rtl(el)) return used_value_px(el, "margin-left");
     return css_px_sub(css_px_sub(cb_width, used_value_px(el, "margin-right")),
                       used_value_border_edge_px(el, false));

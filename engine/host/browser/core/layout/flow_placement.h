@@ -173,8 +173,9 @@ void flow_placement_bfc_frame_record(const lxb_dom_element_t *el, CssPx top);
 bool flow_placement_bfc_frame_peek(const lxb_dom_element_t *el, CssPx *top);
 
 /* CSS 2.2 §9.5's placement of a box that must not overlap the context's floats, written by its parent's walk
-   before the box is asked: its border box's left edge in its containing block's content-box frame, and the width
-   its border box takes there when its `width` is `auto`. Absent for a box no float is beside. */
+   before the box is asked: the band its border box takes, between the floats and its non-`auto` horizontal
+   margins, as a left edge in its containing block's content-box frame and a width, which is the border box's
+   when its `width` is `auto`. Absent for a box no float is beside. */
 typedef struct {
     CssPx left, width;
 } FlowFloatAvoid;

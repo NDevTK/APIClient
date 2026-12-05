@@ -1986,6 +1986,13 @@ static CssPx bf_declared_margin_px(lxb_dom_element_t *ce, const char *name)
     return css_length_resolve_pct(len, used_value_containing_block_width(ce));
 }
 
+/* One horizontal margin of `ce` as the band beside the floats is measured: an `auto` one is zero, since CSS 2.1
+   §10.3.3 resolves it within the band (core/layout/flow_position.c), not before. */
+static CssPx bf_band_margin_px(lxb_dom_element_t *ce, const char *name)
+{
+    return css_computed_length_is(ce, name, CSS_KEYWORD_AUTO) ? css_px(0.0) : bf_declared_margin_px(ce, name);
+}
+
 /* Whether child `ce` must not overlap the floats of its parent's block formatting context. CSS 2.2 §9.5: "The
    border box of a table, a block-level replaced element, or an element in the normal flow that establishes a new
    block formatting context (such as an element with overflow other than visible) must not overlap the margin box
@@ -2038,14 +2045,11 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
        them rather than from the band alone. Next: their width algorithms run over the band. How its absence shows:
        this refusal firing for a table or a replaced element after a float. */
     if (table_wrapper_generates(css_computed_display(ce)) || replaced_element_is(ce) ||
-        !css_computed_keyword_is(ce, "clear", CSS_KEYWORD_NONE) ||
-        css_computed_length_is(ce, "margin-left", CSS_KEYWORD_AUTO) ||
-        css_computed_length_is(ce, "margin-right", CSS_KEYWORD_AUTO) || used_value_containing_block_is_rtl(ce) ||
-        held_float) {
+        !css_computed_keyword_is(ce, "clear", CSS_KEYWORD_NONE) || held_float) {
         DFAILF("%s (computed `clear` `%s`) follows a float in its block formatting context and must not overlap it "
                "(CSS 2.2 §9.5). BUILD its placement beside the floats for a table, a replaced element, a box with "
-               "`clear` set or an `auto` horizontal margin, an `rtl` containing block, and a parent whose top margin "
-               "still escapes past a float it holds", box_subject(ce, cbuf, sizeof cbuf),
+               "`clear` set, and a parent whose top margin still escapes past a float it holds",
+               box_subject(ce, cbuf, sizeof cbuf),
                box_subject_computed(ce, "clear", vbuf, sizeof vbuf));
         free(v);
         return true;
@@ -2067,8 +2071,8 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     mt = used_value_px(ce, "margin-top");
     hyp = w->escaping ? bf_frame_top(el, e, bf_run_merge(w->run, bf_run_of(mt)))
                       : css_px_add(css_px_add(*frame_top, w->pos), bf_run_value(bf_run_merge(w->run, bf_run_of(mt))));
-    ml = bf_declared_margin_px(ce, "margin-left");
-    mr = bf_declared_margin_px(ce, "margin-right");
+    ml = bf_band_margin_px(ce, "margin-left");
+    mr = bf_band_margin_px(ce, "margin-right");
     cb_left = float_placement_content_left(el, root);
     cb_right = css_px_add(cb_left, used_value_content_px(el, false));
     auto_w = css_computed_length_is(ce, "width", CSS_KEYWORD_AUTO);
@@ -2118,9 +2122,8 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
     if (!block_flow_context_floats_ask(el, &v, &n)) return false;
     root = block_flow_context_root(el);
     cb_left = float_placement_content_left(el, root);
-    left = css_px_add(cb_left, bf_declared_margin_px(ce, "margin-left"));
-    right = css_px_sub(css_px_add(cb_left, used_value_content_px(el, false)),
-                       bf_declared_margin_px(ce, "margin-right"));
+    left = css_px_add(cb_left, bf_band_margin_px(ce, "margin-left"));
+    right = css_px_sub(css_px_add(cb_left, used_value_content_px(el, false)), bf_band_margin_px(ce, "margin-right"));
     for (i = 0; i < n && block_flow_node_precedes(lxb_dom_interface_node(v[i]), lxb_dom_interface_node(ce)); i++) {
         FlowFloatBox fb;
 

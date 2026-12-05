@@ -1,7 +1,7 @@
 /* The float band document (`floatbfc`): CSS 2.2 §9.5's boxes that must not overlap a preceding float, here
    `overflow: hidden` blocks beside a 100x50 float in a 400px block. A 200px box with both horizontal margins
-   `auto`, with only `margin-left: auto`, a 250px box with both `auto`, a box in an `rtl` block beside a right
-   float, and a 350px box that does not fit beside the float and goes below it. One of test_forced.c's exploring
+   `auto`, with only `margin-left: auto`, a 250px box with both `auto`, a box in a `direction: rtl` block beside
+   a right float, and a 350px box that does not fit beside the float and goes below it. One of test_forced.c's exploring
    documents (its TF_DOCS table). Each row reports a box's border box and its offset in the viewport, WxH@X_Y;
    Chrome for Testing 155.0.8059.84 gives every value expected, none of which reads a font metric. It ends with
    TF_CANVAS_INK, which test_forced.c defines before including it. */
@@ -22,7 +22,7 @@ static const char HTML_FLOATBFC[] =
     "<div class=\"case\"><div class=\"fl\"></div><div id=\"a\" class=\"bfc\" style=\"width: 200px; margin: 0 auto\"></div></div>"
     "<div class=\"case\"><div class=\"fl\"></div><div id=\"b\" class=\"bfc\" style=\"width: 200px; margin-left: auto\"></div></div>"
     "<div class=\"case\"><div class=\"fl\"></div><div id=\"c\" class=\"bfc\" style=\"width: 250px; margin: 0 auto\"></div></div>"
-    "<div class=\"case\" dir=\"rtl\"><div class=\"fr\"></div><div id=\"f\" class=\"bfc\" style=\"width: 100px\"></div></div>"
+    "<div class=\"case\" style=\"direction: rtl\"><div class=\"fr\"></div><div id=\"f\" class=\"bfc\" style=\"width: 100px\"></div></div>"
     "<div class=\"case\"><div class=\"fl\"></div><div id=\"g\" class=\"bfc\" style=\"width: 350px\"></div></div>"
     "<script>"
     "function R(i){var r=document.getElementById(i).getBoundingClientRect();"
