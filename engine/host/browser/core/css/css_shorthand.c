@@ -2646,14 +2646,9 @@ bool css_shorthand_complete_for(const char *longhand)
        them, and it is not here. Recording them would assert a completeness that is false in the direction that
        matters — a `font-variant: small-caps` two lines above a `font-variant-caps` read would be invisible.
 
-       `text-align-all` and `text-align-last` — css-text-4 §7.1's `text-align` is the ONLY shorthand in CSS
-       that sets either, and it is a row of lexbor's registry. §7.1 states the whole of the relation in its own words
-       ("this shorthand property sets the text-align-all and text-align-last properties"), while §7.3 "Default
-       Text Alignment: the text-align-all property" and §7.4 "Last Line Alignment: the text-align-last
-       property" declare each as a standalone longhand with its own `Value:` and `Computed value:` lines. No
-       module states a second container over them: §7.5's `text-justify` selects the METHOD a `justify`
-       alignment uses and is a sibling property, and §7.6's `text-group-align` aligns a block within its
-       container rather than content within a line.
+       `text-align` and `text-align-last` — no shorthand sets either: this engine follows Chrome 155's
+       longhand `text-align` rather than css-text-4 §7.1's shorthand (see the registry row in
+       engine/lexbor/utils/lexbor/css/names.py).
 
        CSS 2.1 §17 Tables' `caption-side`, `table-layout`, `border-collapse` and `border-spacing` — NO
        shorthand in CSS sets any of the four. §17.4.1 Caption position and alignment, §17.5.2 Table width
@@ -2832,7 +2827,7 @@ bool css_shorthand_complete_for(const char *longhand)
         "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
         "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name",
         "baseline-source", "alignment-baseline", "baseline-shift",
-        "text-align-all", "text-align-last",
+        "text-align", "text-align-last",
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",
         "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",
         "font-size-adjust", "font-variation-settings",

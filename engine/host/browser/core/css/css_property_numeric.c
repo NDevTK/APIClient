@@ -231,7 +231,6 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "tab-size",                  S_WHOL,     N_(NUMBER) | N_(LENGTH) },
     { "table-layout",              S_NONE,      0 },
     { "text-align",                S_NONE,      0 },
-    { "text-align-all",            S_NONE,      0 },
     { "text-align-last",           S_NONE,      0 },
     { "text-combine-upright",      S_COMP, N_(INTEGER) },
     { "text-decoration",           S_NONE,      0 },

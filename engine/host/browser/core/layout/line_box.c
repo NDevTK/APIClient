@@ -2380,15 +2380,15 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
     return ready;
 }
 
-/* ---- css-text-4 §7.1's alignment of one line box's content --------------------------------------------------
+/* ---- the alignment of one line box's content ----------------------------------------------------------------
    CSS 2.2 §9.4.2 hands the question over: "when the total width of the inline-level boxes on a line is less
    than the width of the line box containing them, their horizontal distribution within the line box is
-   determined by the 'text-align' property", which css-text-4 §7.1 defines as a shorthand ("see individual
-   properties"), so this reads its longhands, css-text-4 §7.3 "Default Text Alignment: the text-align-all
-   property" and css-text-4 §7.4 "Last Line Alignment: the text-align-last property". Every alignment
+   determined by the 'text-align' property", which this engine models as Chrome's longhand (see its lexbor
+   registry row), beside css-text-4 §7.4 "Last Line Alignment: the text-align-last property". Every alignment
    citation here names css-text-4 explicitly, since the file's other citations are CSS 2.2's.
    css-text-4 §7.4's `auto` is a redirection: "if auto is specified, content on the affected line is aligned
-   per text-align-all unless text-align-all is set to justify, in which case it is start-aligned." */
+   per text-align-all unless text-align-all is set to justify, in which case it is start-aligned", where
+   `text-align` stands in for text-align-all. */
 
 /* Which longhand aligns this line: css-text-4 §7.4's property "describes how the last line of a block or a
    line right before a forced line break is aligned", so the fill's last line and any line holding a forced
@@ -2406,7 +2406,7 @@ static bool lb_line_is_last(const TextRunMeasure *m, TextRunLine line, size_t in
 /* The alignment keyword for one line, resolved through css-text-4 §7.4's redirection; the caller frees it. */
 static char *lb_line_alignment(lxb_dom_element_t *style, bool last)
 {
-    char *all = lb_computed(style, "text-align-all");
+    char *all = lb_computed(style, "text-align");
 
     if (!last) return all;
     {
@@ -2467,9 +2467,13 @@ static CssPx lb_align_offset(lxb_dom_element_t *style, const TextRunMeasure *m, 
        writing-mode"), and both callers run `lb_require_horizontal_tb` before their fill: `line_box_glyphs` on
        the establishing container, `line_box_inline_fragments` on that container and on the box asked about
        (css-writing-modes-4 §7.3 "Orthogonal Flows"' pair). */
-    centered = strcmp(kw, "center") == 0;
-    if (strcmp(kw, "left") == 0) to_left = true;
-    else if (strcmp(kw, "right") == 0) to_left = false;
+    /* Chrome's `-webkit-left`, `-webkit-right` and `-webkit-center` align a line's content as `left`, `right`
+       and `center` do. Named residual: Chrome 155 also places block-level children by them (measured: a 50px
+       block child of a 200px `-webkit-center` block sits at x=75, and at x=0 under `center`); the next diff
+       builds that in core/layout's block placement; until then such a child stays at its start edge. */
+    centered = strcmp(kw, "center") == 0 || strcmp(kw, "-webkit-center") == 0;
+    if (strcmp(kw, "left") == 0 || strcmp(kw, "-webkit-left") == 0) to_left = true;
+    else if (strcmp(kw, "right") == 0 || strcmp(kw, "-webkit-right") == 0) to_left = false;
     /* css-writing-modes-4 §6.2 "Flow-relative Directions": the inline-start side of an `ltr` inline axis is its
        line-left one and of an `rtl` one its line-right, so `start` is the left edge exactly when the direction
        is `ltr` and `end` is its mirror. */
@@ -2477,12 +2481,11 @@ static CssPx lb_align_offset(lxb_dom_element_t *style, const TextRunMeasure *m, 
     else if (strcmp(kw, "end") == 0) to_left = rtl;
     else {
         DCHECK(centered,
-               "css-text-4 §7.3 \"Default Text Alignment: the text-align-all property\" answered a computed "
-               "value outside its own `Value:` line. Its keywords are `start | end | left | right | center | "
-               "justify | match-parent`, §7.3's `Computed value:` line resolves `match-parent` away, and §7.4 "
-               "adds only `auto`, which lb_line_alignment redirects — so a sixth spelling here is a value the "
-               "cascade admitted and this partition has no arm for, and taking it as `center` would silently "
-               "move every line of the document");
+               "`text-align` answered a computed value this partition has no arm for. Its registry row's "
+               "keywords are start, end, left, right, center, justify and five -webkit- ones, whose computed "
+               "value resolves -webkit-auto and -webkit-match-parent away, and css-text-4 §7.4 adds only "
+               "`auto`, which lb_line_alignment redirects; taking an unknown one as `center` would move every "
+               "line of the document");
         to_left = false;
     }
     free(kw);

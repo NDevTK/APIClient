@@ -376,9 +376,7 @@ static const HintKeyword ALIGN_BLOCK_VALUES[] = {
 };
 
 /* The two rule sets, each an element list crossed with a keyword table. `property` is the one HTML §15.3.8
-   writes — `text-align`, which css-text-4 §7.1 "Text Alignment: the text-align shorthand" makes a SHORTHAND of
-   `text-align-all` and `text-align-last`; hint_declaration is what turns that into the longhand the cascade
-   asked for. */
+   writes, `text-align`. */
 static const struct {
     const char *const *tags;
     const HintKeyword *values;

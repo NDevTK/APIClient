@@ -241,10 +241,9 @@ bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run);
    margin edge sits on the baseline (so a text descender shows below an image): its border area is the baseline
    less `margin-bottom`, one used border-edge extent tall (§10.6.2), the pair `lb_atomic_extent` gives §10.8's
    step 1. */
-/* css-text-4 §7.1 "Text Alignment: the text-align shorthand"'s alignment is applied here, so the coordinate is
-   complete. §7.1's `Computed value:` is "see individual properties", so this reads §7.3 "Default Text
-   Alignment: the text-align-all property" and, for the block's last line and a line a forced break ends, §7.4
-   "Last Line Alignment: the text-align-last property". Two callers applying it would be two answers. */
+/* `text-align`'s alignment is applied here, so the coordinate is complete: `text-align`, and for the block's
+   last line and a line a forced break ends, css-text-4 §7.4 "Last Line Alignment: the text-align-last
+   property". Two callers applying it would be two answers. */
 typedef struct {
     CssPx inline_start, inline_end;   /* from the content box's left edge (horizontal-tb, asserted) */
     CssPx block_start, block_end;     /* from the content box's top edge */

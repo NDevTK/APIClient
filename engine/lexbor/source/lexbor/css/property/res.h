@@ -158,9 +158,28 @@ static const uintptr_t lxb_css_property_table_layout_keywords[2] = {
     LXB_CSS_VALUE_FIXED
 };
 
-static const uintptr_t lxb_css_property_text_align_longhands[2] = {
-    LXB_CSS_PROPERTY_TEXT_ALIGN_ALL,
-    LXB_CSS_PROPERTY_TEXT_ALIGN_LAST
+static const uintptr_t lxb_css_property_text_align_keywords[11] = {
+    LXB_CSS_VALUE_START,
+    LXB_CSS_VALUE_END,
+    LXB_CSS_VALUE_LEFT,
+    LXB_CSS_VALUE_RIGHT,
+    LXB_CSS_VALUE_CENTER,
+    LXB_CSS_VALUE_JUSTIFY,
+    LXB_CSS_VALUE__WEBKIT_LEFT,
+    LXB_CSS_VALUE__WEBKIT_RIGHT,
+    LXB_CSS_VALUE__WEBKIT_CENTER,
+    LXB_CSS_VALUE__WEBKIT_MATCH_PARENT,
+    LXB_CSS_VALUE__WEBKIT_AUTO
+};
+
+static const uintptr_t lxb_css_property_text_align_last_keywords[7] = {
+    LXB_CSS_VALUE_AUTO,
+    LXB_CSS_VALUE_START,
+    LXB_CSS_VALUE_END,
+    LXB_CSS_VALUE_LEFT,
+    LXB_CSS_VALUE_RIGHT,
+    LXB_CSS_VALUE_CENTER,
+    LXB_CSS_VALUE_JUSTIFY
 };
 
 static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_ENTRY] = 
@@ -481,16 +500,14 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
      &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}, NULL, 0, NULL, NULL,
      lxb_css_property_table_layout_keywords, 2},
-    {(lxb_char_t *) "text-align", 10, LXB_CSS_PROPERTY_TEXT_ALIGN, lxb_css_property_state_text_align,
-     lxb_css_property_text_align_create, lxb_css_property_text_align_destroy, lxb_css_property_text_align_serialize,
-     &(lxb_css_property_text_align_t) {.type = LXB_CSS_TEXT_ALIGN_START},
-     lxb_css_property_text_align_longhands, 2, lxb_css_property_text_align_longhand, lxb_css_property_text_align_compose, NULL, 0},
-    {(lxb_char_t *) "text-align-all", 14, LXB_CSS_PROPERTY_TEXT_ALIGN_ALL, lxb_css_property_state_text_align_all,
-     lxb_css_property_text_align_all_create, lxb_css_property_text_align_all_destroy, lxb_css_property_text_align_all_serialize,
-     &(lxb_css_property_text_align_all_t) {.type = LXB_CSS_TEXT_ALIGN_ALL_START}, NULL, 0, NULL, NULL, NULL, 0},
-    {(lxb_char_t *) "text-align-last", 15, LXB_CSS_PROPERTY_TEXT_ALIGN_LAST, lxb_css_property_state_text_align_last,
-     lxb_css_property_text_align_last_create, lxb_css_property_text_align_last_destroy, lxb_css_property_text_align_last_serialize,
-     &(lxb_css_property_text_align_last_t) {.type = LXB_CSS_TEXT_ALIGN_LAST_AUTO}, NULL, 0, NULL, NULL, NULL, 0},
+    {(lxb_char_t *) "text-align", 10, LXB_CSS_PROPERTY_TEXT_ALIGN, lxb_css_property_state__keyword,
+     lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
+     &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_START}, NULL, 0, NULL, NULL,
+     lxb_css_property_text_align_keywords, 11},
+    {(lxb_char_t *) "text-align-last", 15, LXB_CSS_PROPERTY_TEXT_ALIGN_LAST, lxb_css_property_state__keyword,
+     lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
+     &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}, NULL, 0, NULL, NULL,
+     lxb_css_property_text_align_last_keywords, 7},
     {(lxb_char_t *) "text-combine-upright", 20, LXB_CSS_PROPERTY_TEXT_COMBINE_UPRIGHT, lxb_css_property_state_text_combine_upright,
      lxb_css_property_text_combine_upright_create, lxb_css_property_text_combine_upright_destroy, lxb_css_property_text_combine_upright_serialize,
      &(lxb_css_property_text_combine_upright_t) {.type = LXB_CSS_TEXT_COMBINE_UPRIGHT_NONE}, NULL, 0, NULL, NULL, NULL, 0},
@@ -635,16 +652,16 @@ static const lexbor_shs_entry_t lxb_css_property_shs[158] =
     {"direction", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_DIRECTION], 9, 0}, 
     {"flex-grow", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FLEX_GROW], 9, 0}, 
     {"font-family", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FONT_FAMILY], 11, 0}, 
-    {"text-align-all", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TEXT_ALIGN_ALL], 14, 0}, 
-    {"font-stretch", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FONT_STRETCH], 12, 79}, 
+    {"font-stretch", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FONT_STRETCH], 12, 72}, 
+    {"justify-self", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_JUSTIFY_SELF], 12, 0}, 
     {"tab-size", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_TAB_SIZE], 8, 0}, 
     {"baseline-source", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BASELINE_SOURCE], 15, 50}, 
     {"border-top-style", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_TOP_STYLE], 16, 0}, 
     {"height", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_HEIGHT], 6, 51}, 
     {"border-right-style", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_RIGHT_STYLE], 18, 0}, 
     {"order", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_ORDER], 5, 53}, 
-    {"justify-self", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_JUSTIFY_SELF], 12, 0}, 
     {"border-top-left-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_TOP_LEFT_RADIUS], 22, 0}, 
+    {NULL, NULL, 0, 0}, 
     {NULL, NULL, 0, 0}, 
     {"flex-direction", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FLEX_DIRECTION], 14, 0}, 
     {NULL, NULL, 0, 0}, 
@@ -706,10 +723,10 @@ static const lexbor_shs_entry_t lxb_css_property_shs[158] =
     {NULL, NULL, 0, 0}, 
     {NULL, NULL, 0, 0}, 
     {"flex-flow", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_FLEX_FLOW], 9, 69}, 
-    {"overflow", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_OVERFLOW], 8, 72}, 
+    {"overflow", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_OVERFLOW], 8, 71}, 
     {NULL, NULL, 0, 0}, 
     {NULL, NULL, 0, 0}, 
-    {"align-self", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_ALIGN_SELF], 10, 80}, 
+    {"align-self", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_ALIGN_SELF], 10, 79}, 
     {"border-top-right-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_TOP_RIGHT_RADIUS], 23, 0}, 
     {NULL, NULL, 0, 0}, 
     {"border-bottom-left-radius", (void *) &lxb_css_property_data[LXB_CSS_PROPERTY_BORDER_BOTTOM_LEFT_RADIUS], 25, 0}, 

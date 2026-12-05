@@ -2728,17 +2728,15 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        of them. */
     { "input", "display", "inline-block" }, { "button", "display", "inline-block" },
     /* HTML §15.3.10 Form controls' type-selector declarations of the properties this engine computes:
-       `input, button { line-height: initial }`, `input, select, textarea { text-align: initial }` (both
-       longhands of css-text-4 §7.1's shorthand), and the `select` and `button` members of its `box-sizing:
+       `input, button { line-height: initial }`, `input, select, textarea { text-align: initial }`, and the
+       `select` and `button` members of its `box-sizing:
        border-box` and `text-align: center` rules. Its `input` rules with attribute selectors are
        `cssd_ua_form_control`'s. The rules over `letter-spacing`, `word-spacing`, `text-transform`,
        `text-indent`, `text-shadow`, `appearance`, `overflow-clip-margin` and `field-sizing` are not here:
        core/css/css_property_id.h computes none of the eight. */
     { "input", "line-height", "initial" },     { "button", "line-height", "initial" },
-    { "input", "text-align-all", "initial" },  { "input", "text-align-last", "initial" },
-    { "select", "text-align-all", "initial" }, { "select", "text-align-last", "initial" },
-    { "textarea", "text-align-all", "initial" }, { "textarea", "text-align-last", "initial" },
-    { "button", "text-align-all", "center" },  { "button", "text-align-last", "auto" },
+    { "input", "text-align", "initial" },      { "select", "text-align", "initial" },
+    { "textarea", "text-align", "initial" },   { "button", "text-align", "center" },
     { "select", "box-sizing", "border-box" },  { "button", "box-sizing", "border-box" },
     { "fieldset", "display", "block" },
     { "details", "display", "block" }, { "summary", "display", "block" },
@@ -2953,8 +2951,7 @@ static unsigned cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *ta
     }
     if (cssd_attr_is_ascii_ci(v, vlen, "reset") || cssd_attr_is_ascii_ci(v, vlen, "button") ||
         cssd_attr_is_ascii_ci(v, vlen, "submit")) {
-        out[n++] = (CssdUaDecl){ "text-align-all", "center", false };
-        out[n++] = (CssdUaDecl){ "text-align-last", "auto", false };
+        out[n++] = (CssdUaDecl){ "text-align", "center", false };
     }
     for (i = 0; i < sizeof SIZED / sizeof SIZED[0]; i++) sized = sized || cssd_attr_is_ascii_ci(v, vlen, SIZED[i]);
     if (quirks) sized = sized || !cssd_attr_is_ascii_ci(v, vlen, "image");

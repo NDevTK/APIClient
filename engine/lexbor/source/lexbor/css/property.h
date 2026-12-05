@@ -153,21 +153,6 @@ typedef struct {
 lxb_css_property_text_transform_t;
 
 typedef struct {
-    lxb_css_text_align_type_t type;
-}
-lxb_css_property_text_align_t;
-
-typedef struct {
-    lxb_css_text_align_all_type_t type;
-}
-lxb_css_property_text_align_all_t;
-
-typedef struct {
-    lxb_css_text_align_last_type_t type;
-}
-lxb_css_property_text_align_last_t;
-
-typedef struct {
     lxb_css_text_justify_type_t type;
 }
 lxb_css_property_text_justify_t;
@@ -1107,53 +1092,6 @@ lxb_css_property_text_transform_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_text_transform_serialize(const void *style,
                                           lexbor_serialize_cb_f cb, void *ctx);
-
-/* Text-align. */
-
-LXB_API void *
-lxb_css_property_text_align_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_text_align_destroy(lxb_css_memory_t *memory,
-                                    void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_text_align_serialize(const void *style,
-                                      lexbor_serialize_cb_f cb, void *ctx);
-
-LXB_API void *
-lxb_css_property_text_align_longhand(lxb_css_memory_t *memory, const void *style,
-                                     size_t index);
-
-LXB_API lxb_status_t
-lxb_css_property_text_align_compose(lxb_css_memory_t *memory,
-                                    const void *const *values, void **out);
-
-/* Text-align-all. */
-
-LXB_API void *
-lxb_css_property_text_align_all_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_text_align_all_destroy(lxb_css_memory_t *memory,
-                                        void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_text_align_all_serialize(const void *style,
-                                          lexbor_serialize_cb_f cb, void *ctx);
-
-/* Text-align-last. */
-
-LXB_API void *
-lxb_css_property_text_align_last_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_text_align_last_destroy(lxb_css_memory_t *memory,
-                                         void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_text_align_last_serialize(const void *style,
-                                           lexbor_serialize_cb_f cb, void *ctx);
 
 /* Text-justify. */
 

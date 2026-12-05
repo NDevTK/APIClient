@@ -100,7 +100,7 @@ static const char *const CSS_INHERITED[] = {
     /* CSS Text 4 and CSS Text Decoration's inherited members (the `text-decoration-*` longhands are NOT
        inherited — §2 propagates a decoration to descendant boxes without inheriting the property) */
     "hyphenate-character", "hyphenate-limit-chars", "hyphens", "letter-spacing", "line-break", "line-height",
-    "overflow-wrap", "tab-size", "text-align", "text-align-all", "text-align-last", "text-autospace",
+    "overflow-wrap", "tab-size", "text-align", "text-align-last", "text-autospace",
     "text-combine-upright", "text-emphasis-color", "text-emphasis-position", "text-emphasis-style",
     "text-indent", "text-justify", "text-rendering", "text-shadow", "text-size-adjust", "text-spacing-trim",
     "text-transform", "text-underline-offset", "text-underline-position", "text-wrap", "text-wrap-mode",

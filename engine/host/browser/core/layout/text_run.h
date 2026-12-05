@@ -431,8 +431,8 @@ bool text_run_measure_splits(const TextRunMeasure *m);
 
 /* Where item `i` begins along line box `line`: the inline distance from the line box's start edge to the item's
  * start, in CSS pixels, with §4.1.2's trimming applied over the whole line as in `TextRunLine.size`. It is a
- * distance, not a coordinate: where the line box's content starts is css-text-4 §7.3 "Default Text Alignment:
- * the text-align-all property"'s, a property of the establishing box this component is not given (CSS 2.2
+ * distance, not a coordinate: where the line box's content starts is `text-align`'s, a property of the
+ * establishing box this component is not given (CSS 2.2
  * §9.4.2: "in general, the left edge of a line box touches the left edge of its containing block and the right
  * edge touches the right edge of its containing block").
  * `i == line.to` is admitted and answers the line's size, so a fragment's two edges are this entry at its two

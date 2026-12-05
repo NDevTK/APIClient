@@ -1660,30 +1660,22 @@ static bool computed_font_size(lxb_dom_element_t *el, char *spec, CssLength *out
     return true;
 }
 
-/* ---- css-text-4 §7.1's `match-parent`, which is the ONLY thing §7.3 and §7.4 compute ----------------------
-   Both longhands state `Computed value: keyword as specified, EXCEPT for match-parent which computes as
-   defined above`, and "above" is §7.1 "Text Alignment: the text-align shorthand": "this value behaves the
-   same as inherit (computes to its parent's computed value) EXCEPT that an inherited value of start or end is
-   interpreted against the parent's direction value and results in a computed value of either left or right.
-   Computes to start when specified on the root element."
-   IT IS NOT `inherit`, AND THE DIFFERENCE IS THE WHOLE OF THE RULE. CSS Cascade §7.3's `inherit` would hand
-   down the parent's `start` unchanged, so a `direction: rtl` parent and its `direction: ltr` child would align
-   their lines the same way; §7.1 resolves the flow-relative keyword AT THE PARENT, against the PARENT'S
-   `direction`, and hands down the physical answer — which is what makes `match-parent` a value worth having
-   and not a spelling of `inherit`. The resolution is therefore performed here, at the computed value, where
-   §7.1 puts it, and never at the point a line box reads the answer: a consumer that saw `match-parent` would
-   have to walk the tree to interpret it, and every consumer would carry its own copy of that walk.
-   AN ELEMENT WITH NO PARENT ELEMENT TAKES THE ROOT ELEMENT'S ANSWER, and the two are one case rather than an
-   approximation of one: §7.1 names the root because the root has no parent computed value to match, and an
-   element whose parent is a DocumentFragment (a `<template>`'s contents, a detached subtree) has none for the
-   same reason. There is no third thing for the value to mean. */
+/* `text-align`'s and css-text-4 §7.4 `text-align-last`'s computed value: the keyword, except two of Chrome
+   155's `text-align` values (measured with getComputedStyle): `-webkit-auto` computes to `start`, and
+   `-webkit-match-parent` to the parent's computed `text-align` with `start` and `end` made physical against
+   the parent's direction, which is css-text-4 §7.1's `match-parent` rule. */
 static char *computed_text_align(lxb_dom_element_t *el, const char *name, char *spec)
 {
     lxb_dom_element_t *parent;
     char *inherited;
     bool start, rtl;
 
-    if (!css_cv_is(spec, "match-parent")) return spec;
+    if (css_cv_is(spec, "-webkit-auto")) {
+        free(spec);
+        return css_cv_strdup("start");
+    }
+    if (!css_cv_is(spec, "-webkit-match-parent")) return spec;
+    DCHECKF(strcmp(name, "text-align") == 0, "`-webkit-match-parent` computed for `%s`, whose grammar lacks it", name);
     free(spec);
     parent = css_parent_element(el);
     if (parent == NULL) return css_cv_strdup("start");
@@ -1691,21 +1683,14 @@ static char *computed_text_align(lxb_dom_element_t *el, const char *name, char *
     inherited = css_computed_style_held(parent, css_property_id_of(name)).text;
     inherited = inherited != NULL ? css_cv_strdup(inherited) : NULL;
     DCHECK(inherited != NULL,
-           "css-text-4 §7.1's `match-parent` found no COMPUTED value on the parent element for the longhand it "
-           "matches. §7.3 and §7.4 both give their property an `Initial:` line, so §7's defaulting always "
-           "answers one node up — a NULL here is that chain having stopped short");
-    /* §7.1's exception is over `start` and `end` ALONE. `left`, `right`, `center`, `justify` and — for §7.4 —
-       `auto` are already physical or already direction-independent, so they are the plain inherit half of the
-       sentence and are taken whole. */
+           "`-webkit-match-parent` found no computed `text-align` on the parent element; the property has an "
+           "initial value, so defaulting always answers one node up");
     if (!css_cv_is(inherited, "start") && !css_cv_is(inherited, "end")) return inherited;
     start = css_cv_is(inherited, "start");
     free(inherited);
-    /* "interpreted against the PARENT's direction value" — the parent's, not this element's, which is what
-       makes the answer a fact about where the parent's own lines begin. */
-    rtl = css_computed_keyword_is(parent, "direction", CSS_KEYWORD_RTL);
     /* css-writing-modes-4 §6.2 "Flow-relative Directions": the inline-start side of an `ltr` inline axis is
-       its line-left one and of an `rtl` one its line-right. `start` is therefore `left` under `ltr` and
-       `right` under `rtl`, and `end` is the mirror. */
+       its line-left one and of an `rtl` one its line-right. */
+    rtl = css_computed_keyword_is(parent, "direction", CSS_KEYWORD_RTL);
     return css_cv_strdup(start == rtl ? "right" : "left");
 }
 
@@ -3052,7 +3037,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
            "css_style_declaration.c's unregistered-initial table, whose own invariant asserts that every row "
            "it carries has a non-empty one and that no row's name is in that registry");
     switch (id) {
-    case CSS_PROPERTY_TEXT_ALIGN_ALL:
+    case CSS_PROPERTY_TEXT_ALIGN:
     case CSS_PROPERTY_TEXT_ALIGN_LAST:
         return computed_text_align(el, name, spec);
     case CSS_PROPERTY_FONT_WEIGHT:

@@ -166,15 +166,6 @@ LXB_API bool
 lxb_css_property_state_text_transform(lxb_css_parser_t *parser,
                                       const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
-lxb_css_property_state_text_align(lxb_css_parser_t *parser,
-                                  const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
-lxb_css_property_state_text_align_all(lxb_css_parser_t *parser,
-                                      const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
-lxb_css_property_state_text_align_last(lxb_css_parser_t *parser,
-                                       const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
 lxb_css_property_state_text_justify(lxb_css_parser_t *parser,
                                     const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool

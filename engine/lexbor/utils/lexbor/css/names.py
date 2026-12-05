@@ -186,9 +186,13 @@ styles = {
     # https://drafts.csswg.org/css-text-3/
 
     "text-transform": {"values": ["none", "capitalize", "uppercase", "lowercase", "full-width", "full-size-kana"], "initial": "&(lxb_css_property_text_transform_t) {.type_case = LXB_CSS_TEXT_TRANSFORM_NONE, .full_width = LXB_CSS_PROPERTY__UNDEF, .full_size_kana = LXB_CSS_PROPERTY__UNDEF}"},
-    "text-align": {"values": ["start", "end", "left", "right", "center", "justify", "match-parent", "justify-all"], "longhands": ["text-align-all", "text-align-last"], "initial": "&(lxb_css_property_text_align_t) {.type = LXB_CSS_TEXT_ALIGN_START}"},
-    "text-align-all": {"values": ["start", "end", "left", "right", "center", "justify", "match-parent"], "initial": "&(lxb_css_property_text_align_all_t) {.type = LXB_CSS_TEXT_ALIGN_ALL_START}"},
-    "text-align-last": {"values": ["auto", "start", "end", "left", "right", "center", "justify", "match-parent"], "initial": "&(lxb_css_property_text_align_last_t) {.type = LXB_CSS_TEXT_ALIGN_LAST_AUTO}"},
+    # css-text-4 §7.1 "Text Alignment: the text-align shorthand" makes text-align a shorthand of text-align-all
+    # and text-align-last, with match-parent and justify-all. Chrome 155 (Chrome for Testing 155.0.8059.84,
+    # measured with CSS.supports and style.textAlign) has no text-align-all, keeps text-align-last as its own
+    # longhand, refuses match-parent and justify-all, and accepts five -webkit- keywords; a page observes all
+    # of it, so text-align is Chrome's longhand.
+    "text-align": {"values": ["start", "end", "left", "right", "center", "justify", "-webkit-left", "-webkit-right", "-webkit-center", "-webkit-match-parent", "-webkit-auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_START}"},
+    "text-align-last": {"values": ["auto", "start", "end", "left", "right", "center", "justify"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "text-justify": {"values": ["auto", "none", "inter-word", "inter-character"], "initial": "&(lxb_css_property_text_justify_t) {.type = LXB_CSS_TEXT_JUSTIFY_AUTO}"},
     "text-indent": {"values": ["_length", "_percentage", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT__UNDEF}}}}"},
     "white-space": {"values": ["normal", "pre", "nowrap", "pre-wrap", "break-spaces", "pre-line"], "initial": "&(lxb_css_property_white_space_t) {.type = LXB_CSS_WHITE_SPACE_NORMAL}"},
