@@ -18,8 +18,13 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const CGROUP = process.env.CENSUS_CGROUP ||
-  '/sys/fs/cgroup/memory/process_api/01a222e4-32ed-71e8-bd8e-bafa50203812/claude-code-bash';
+/* The cgroup v1 memory controller's directory of this process, from /proc/self/cgroup's `memory` line; null where
+   there is none. The path names the container, so it is read, never written down. */
+function ownMemoryCgroup() {
+  const line = readFileSync('/proc/self/cgroup', 'utf8').split('\n').find((l) => l.split(':')[1] === 'memory');
+  return line ? join('/sys/fs/cgroup/memory', line.split(':')[2]) : null;
+}
+const CGROUP = process.env.CENSUS_CGROUP || ownMemoryCgroup();
 const STORE = process.env.APICLIENT_OBJ_STORE || '/tmp/apiclient-frozen/objstore';
 const CA_BUNDLE = '/etc/ssl/certs/ca-certificates.crt';
 const GRACE_S = 300;
