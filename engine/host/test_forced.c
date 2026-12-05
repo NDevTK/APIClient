@@ -3018,6 +3018,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/garender.h"
 #include "fixture/gaevents.h"
 #include "fixture/bodystream.h"
+#include "fixture/witdepth.h"
 #include "fixture/cyclicreplaced.h"
 #include "fixture/paintroot.h"
 #include "fixture/gridnames.h"
@@ -4075,6 +4076,7 @@ TF_DOCS[] = {
     { "garender", HTML_GARENDER },
     { "gaevents", HTML_GAEVENTS },
     { "bodystream", HTML_BODYSTREAM },
+    { "witdepth", HTML_WITDEPTH },
     { "cyclicreplaced", HTML_CYCLICREPLACED },
     { "paintroot", HTML_PAINTROOT },
     { "gridnames", HTML_GRIDNAMES },
@@ -32379,6 +32381,19 @@ TF_UNIT void probes_getanims(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `witdepth` document (fixture/witdepth.h): a path two hundred pins deep reaches its last
+   request. */
+TF_UNIT void probes_witdepth(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/wdepth", "i", "199"),
+             "NOT REACHED: no /api/wdepth record holds the deepest level's index, so the path that pins every "
+             "level's unknown did not reach its last request");
+    const Probe rows[] = {
+        { "witness-depth-last-level", tt, "/api/wdepth", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `bodystream` document (fixture/bodystream.h): the stream of a body that is an unknown. */
 TF_UNIT void probes_bodystream(const char *js, Probe *tab, int *n) {
     const char *rd_why = NULL; int rd_tt = 1;
@@ -40237,6 +40252,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_garender);
     PROBES_DOC(probes_gaevents);
     PROBES_DOC(probes_bodystream);
+    PROBES_DOC(probes_witdepth);
     PROBES_DOC(probes_cyclicreplaced);
     PROBES_DOC(probes_paintroot);
     PROBES_DOC(probes_gridnames);
