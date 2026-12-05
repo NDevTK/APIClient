@@ -305,8 +305,9 @@ static bool gt_gap_has_percentage(lxb_dom_element_t *container, bool vertical)
    "Percentages In gap Properties": in Grid Layout a percentage resolves "against zero for determining intrinsic
    size contributions, but ... against the box's content box when laying out the box's contents". `laying_out`
    is the question's own constraint being the available space; where the container's height is indefinite
-   that content box is its used one, which its auto height sized with a zero gap (Chrome for Testing
-   155.0.8059.84 agrees, fixture/gridgap.h). */
+   that content box is its auto height, §5.2's max-content size, sized with a zero gap and floored by a
+   definite `min-height` (Chrome for Testing 155.0.8059.84 agrees, fixture/gridgap.h); a `max-height` the rows
+   exceed is refused where they are sized. grid_track_question_run asks that size before the run begins. */
 static CssPx gt_used_gap(const GridAxisSizing *g, bool laying_out)
 {
     CssLength gap;
@@ -314,8 +315,14 @@ static CssPx gt_used_gap(const GridAxisSizing *g, bool laying_out)
 
     if (!css_computed_gap(g->container, g->vertical, &gap)) return css_px(0.0);
     if (gap.kind == CSS_LENGTH_ABSOLUTE) return gap.px;
-    if (laying_out)
-        basis = g->constraint == GRID_SIZING_AVAILABLE ? g->avail : used_value_content_px(g->container, g->vertical);
+    if (laying_out && g->constraint == GRID_SIZING_AVAILABLE) {
+        basis = g->avail;
+    } else if (laying_out) {
+        bool asked = grid_container_max_content_block_size_ask(g->container, false, &basis);
+
+        DCHECK(asked, "a grid's percentage row gap was resolved before its max-content height was asked");
+        if (g->min_definite) basis = css_px_max(basis, g->min_avail);
+    }
     return css_px_max(css_length_resolve_pct(gap, basis), css_px(0.0));
 }
 
@@ -1213,11 +1220,13 @@ void grid_track_question_run(LayoutQuestion q, size_t at)
     /* css-grid-1 §8's placement, which the run begins with, reads every item's style, and §11.2's available
        grid space is the container's content box where it is definite (`grid_axis_sizing_begin`), whose width
        can be a shrink-to-fit over this grid's own intrinsic sizes; an indefinite height's percentage gap
-       resolves against the used one (`gt_used_gap`). */
+       resolves against the max-content height (`gt_used_gap`). */
     if ((as_if_empty || box_tree_children_style_ask(q.element)) &&
         (constraint != GRID_SIZING_AVAILABLE ||
-         (vertical && used_value_height_behaves_as_auto(q.element) && !gt_gap_has_percentage(q.element, true)) ||
-         used_value_content_ask(q.element, vertical, &avail))) {
+         (vertical && used_value_height_behaves_as_auto(q.element)
+              ? !gt_gap_has_percentage(q.element, true) ||
+                    grid_container_max_content_block_size_ask(q.element, false, &avail)
+              : used_value_content_ask(q.element, vertical, &avail)))) {
         grid_axis_sizing_begin(&g, q.element, vertical, constraint, as_if_empty);
         /* §11 sizes the columns before the rows, whose items are laid out at their used column widths; they are
            asked inside the row context, where those items' layout reads them. An empty run has no items. */
