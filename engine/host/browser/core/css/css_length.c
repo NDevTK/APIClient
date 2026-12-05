@@ -17,6 +17,8 @@
 #include "core/frame/viewport.h"
 #include "core/realm.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include <lexbor/css/unit.h>
+#include <lexbor/css/unit/const.h>
 #include "solver/reclaim.h"
 
 static char *css_len_strdup(const char *s)
@@ -1011,27 +1013,37 @@ CssPx css_px_div(CssPx a, CssPx b)
 /* CSS Values §6.2's ABSOLUTE UNITS, each as the spec's own definition of it in CSS pixels: "1in = 96px" is the
    anchor and the other five are exact fractions of the inch (1cm = 96/2.54, 1mm = 96/25.4, 1Q = 96/101.6,
    1pt = 96/72, 1pc = 16). Nothing here is a device measurement, which is why §Headless does not reach it. */
-static const struct { const char *unit; double px; } CSS_ABSOLUTE[] = {
-    { "px", 1.0 },
-    { "in", 96.0 },
-    { "cm", 96.0 / 2.54 },
-    { "mm", 96.0 / 25.4 },
-    { "q",  96.0 / 101.6 },
-    { "pt", 96.0 / 72.0 },
-    { "pc", 16.0 },
+static const struct { lxb_css_unit_absolute_t unit; double px; } CSS_ABSOLUTE[] = {
+    { LXB_CSS_UNIT_PX, 1.0 },
+    { LXB_CSS_UNIT_IN, 96.0 },
+    { LXB_CSS_UNIT_CM, 96.0 / 2.54 },
+    { LXB_CSS_UNIT_MM, 96.0 / 25.4 },
+    { LXB_CSS_UNIT_Q,  96.0 / 101.6 },
+    { LXB_CSS_UNIT_PT, 96.0 / 72.0 },
+    { LXB_CSS_UNIT_PC, 16.0 },
 };
+
+#define CSS_LEN_N(set) (sizeof(set) / sizeof((set)[0]))
+
+/* A unit identifier's row in lexbor's unit registry (lexbor/css/unit), which holds every §6 `<length>` unit in
+   its absolute and relative groups and matches ASCII case-insensitively, as CSS compares unit identifiers. The
+   empty span names no unit and is answered here, because the registry's hash reads a key's first and last
+   bytes. */
+static const lxb_css_data_t *css_len_unit_row(const char *unit, size_t unit_len,
+                                              const lxb_css_data_t *(*group)(const lxb_char_t *, size_t))
+{
+    DCHECK(unit != NULL || unit_len == 0,
+           "§6's unit set was asked about through a NULL span with a non-zero length — a dimension token names "
+           "its unit inside the buffer it was tokenized from, so an absent pointer is a caller that lost it");
+    if (unit_len == 0) return NULL;
+    return group((const lxb_char_t *)unit, unit_len);
+}
 
 /* css-values-4 §6.1.1's FONT-RELATIVE units — ALL TWELVE, which its own section TITLE enumerates:
    "Font-relative Lengths: the em, rem, ex, rex, cap, rcap, ch, rch, ic, ric, lh, rlh units". §6.1.1 splits
    them into the LOCAL font-relative lengths, which "refer to the font metrics ... of the element on which they
    are used", and the ROOT font-relative lengths, which refer to the root element's — and every local one has
    an `r`-prefixed root twin, which is what makes the list twelve and not eight.
-   FOUR OF THEM WERE MISSING AND THE COST WAS A WRONG CRASH, not a missing one: `rex`, `rcap`, `rch` and `ric`
-   fell past this table and past css_len_is_viewport into `css_length_parse`'s last DFAIL, which says the unit
-   is "a DIMENSION in a unit CSS Values §6 does not define as a length at all — an angle, a time, a frequency
-   or a resolution". §6.1.1 defines all four as lengths, so that message sent the reader to look for a caller
-   asking the wrong component when what is missing is a font metric. A crash that names the wrong absence is
-   the stale-`DFAIL` failure with the coordinates still correct.
    THE TWELVE SPLIT BY WHERE THEIR MULTIPLIER COMES FROM, AND THE LINE IS THE SPEC'S OWN. §6.1.1 defines
    `em` as "the computed value of the font-size property of the element on which it is used" and `rem` as "the
    computed value of the em unit on the root element" — both are a computed `font-size` and nothing else. Six
@@ -1054,106 +1066,106 @@ static const struct { const char *unit; double px; } CSS_ABSOLUTE[] = {
    against the PARENT's, which core/css/font_size_functions.h's second predicate decides from the property
    exactly as the font-affecting one does. There is no arm left in this file for a font-relative unit to reach
    past the table, which is why there is no list beside it any more. */
-static const struct { const char *unit; CssFontMetric metric; } CSS_FONT_RELATIVE[] = {
-    { "em",  CSS_FONT_METRIC_EM  }, { "rem", CSS_FONT_METRIC_REM },
-    { "ex",  CSS_FONT_METRIC_EX  }, { "rex", CSS_FONT_METRIC_REX },
-    { "ch",  CSS_FONT_METRIC_CH  }, { "rch", CSS_FONT_METRIC_RCH },
-    { "ic",  CSS_FONT_METRIC_IC  }, { "ric", CSS_FONT_METRIC_RIC },
-    { "cap", CSS_FONT_METRIC_CAP }, { "rcap", CSS_FONT_METRIC_RCAP },
-    { "lh",  CSS_FONT_METRIC_LH  }, { "rlh", CSS_FONT_METRIC_RLH },
+static const struct { lxb_css_unit_relative_t unit; CssFontMetric metric; } CSS_FONT_RELATIVE[] = {
+    { LXB_CSS_UNIT_EM,  CSS_FONT_METRIC_EM  }, { LXB_CSS_UNIT_REM,  CSS_FONT_METRIC_REM  },
+    { LXB_CSS_UNIT_EX,  CSS_FONT_METRIC_EX  }, { LXB_CSS_UNIT_REX,  CSS_FONT_METRIC_REX  },
+    { LXB_CSS_UNIT_CH,  CSS_FONT_METRIC_CH  }, { LXB_CSS_UNIT_RCH,  CSS_FONT_METRIC_RCH  },
+    { LXB_CSS_UNIT_IC,  CSS_FONT_METRIC_IC  }, { LXB_CSS_UNIT_RIC,  CSS_FONT_METRIC_RIC  },
+    { LXB_CSS_UNIT_CAP, CSS_FONT_METRIC_CAP }, { LXB_CSS_UNIT_RCAP, CSS_FONT_METRIC_RCAP },
+    { LXB_CSS_UNIT_LH,  CSS_FONT_METRIC_LH  }, { LXB_CSS_UNIT_RLH,  CSS_FONT_METRIC_RLH  },
 };
 
-/* WHICH METRIC A UNIT NAMES, or false for one this file cannot route. It is a lookup and not a test followed
-   by a second lookup, because the two would be one list that can disagree about a spelling. */
-static bool css_len_font_metric_of(const char *unit, CssFontMetric *out)
+/* Which metric a unit names, or false for a unit that is not font-relative. */
+static bool css_len_font_metric_of(uintptr_t unit, CssFontMetric *out)
 {
     unsigned i;
 
-    for (i = 0; i < sizeof(CSS_FONT_RELATIVE) / sizeof(CSS_FONT_RELATIVE[0]); i++)
-        if (strcmp(CSS_FONT_RELATIVE[i].unit, unit) == 0) { *out = CSS_FONT_RELATIVE[i].metric; return true; }
+    for (i = 0; i < CSS_LEN_N(CSS_FONT_RELATIVE); i++)
+        if (CSS_FONT_RELATIVE[i].unit == unit) { *out = CSS_FONT_RELATIVE[i].metric; return true; }
     return false;
 }
 
-/* §6.1.2.2's VIEWPORT-PERCENTAGE units, in their DEFAULT spelling — the `v*` family, which §6.1.2.1 defines
-   against the LARGE viewport size. The `sv*`, `lv*` and `dv*` variants are the same six names with one letter
-   in front, which is the spec's own naming rule and is why they are recognised by it below rather than
-   tabulated a second time. */
-static const char *const CSS_VIEWPORT_RELATIVE[] = {
-    "vw", "vh", "vi", "vb", "vmin", "vmax",
+/* §6.1.2.1 "The Large, Small, and Dynamic Viewport Sizes": the size a viewport-percentage unit is a percentage
+   of. The default `v*` family is the large size: "The large viewport-percentage units (lv*) and default
+   viewport-percentage units (v*) are defined with respect to the large viewport size". */
+typedef enum { CSS_LEN_VP_LARGE, CSS_LEN_VP_SMALL, CSS_LEN_VP_DYNAMIC } CssLenViewportSize;
+
+/* §6.1.2.2 "The Various Viewport-relative Units": the dimension each unit takes 1% of. */
+typedef enum {
+    CSS_LEN_VP_W, CSS_LEN_VP_H, CSS_LEN_VP_I, CSS_LEN_VP_B, CSS_LEN_VP_MIN, CSS_LEN_VP_MAX
+} CssLenViewportAxis;
+
+/* The twenty-four viewport-percentage units: §6.1.2.2 defines each over a `*` standing for all four families,
+   so the size and the axis are independent and each unit is one pair. */
+static const struct { lxb_css_unit_relative_t unit; CssLenViewportSize size; CssLenViewportAxis axis; }
+CSS_VIEWPORT_RELATIVE[] = {
+    { LXB_CSS_UNIT_VW,    CSS_LEN_VP_LARGE,   CSS_LEN_VP_W },
+    { LXB_CSS_UNIT_VH,    CSS_LEN_VP_LARGE,   CSS_LEN_VP_H },
+    { LXB_CSS_UNIT_VI,    CSS_LEN_VP_LARGE,   CSS_LEN_VP_I },
+    { LXB_CSS_UNIT_VB,    CSS_LEN_VP_LARGE,   CSS_LEN_VP_B },
+    { LXB_CSS_UNIT_VMIN,  CSS_LEN_VP_LARGE,   CSS_LEN_VP_MIN },
+    { LXB_CSS_UNIT_VMAX,  CSS_LEN_VP_LARGE,   CSS_LEN_VP_MAX },
+    { LXB_CSS_UNIT_LVW,   CSS_LEN_VP_LARGE,   CSS_LEN_VP_W },
+    { LXB_CSS_UNIT_LVH,   CSS_LEN_VP_LARGE,   CSS_LEN_VP_H },
+    { LXB_CSS_UNIT_LVI,   CSS_LEN_VP_LARGE,   CSS_LEN_VP_I },
+    { LXB_CSS_UNIT_LVB,   CSS_LEN_VP_LARGE,   CSS_LEN_VP_B },
+    { LXB_CSS_UNIT_LVMIN, CSS_LEN_VP_LARGE,   CSS_LEN_VP_MIN },
+    { LXB_CSS_UNIT_LVMAX, CSS_LEN_VP_LARGE,   CSS_LEN_VP_MAX },
+    { LXB_CSS_UNIT_SVW,   CSS_LEN_VP_SMALL,   CSS_LEN_VP_W },
+    { LXB_CSS_UNIT_SVH,   CSS_LEN_VP_SMALL,   CSS_LEN_VP_H },
+    { LXB_CSS_UNIT_SVI,   CSS_LEN_VP_SMALL,   CSS_LEN_VP_I },
+    { LXB_CSS_UNIT_SVB,   CSS_LEN_VP_SMALL,   CSS_LEN_VP_B },
+    { LXB_CSS_UNIT_SVMIN, CSS_LEN_VP_SMALL,   CSS_LEN_VP_MIN },
+    { LXB_CSS_UNIT_SVMAX, CSS_LEN_VP_SMALL,   CSS_LEN_VP_MAX },
+    { LXB_CSS_UNIT_DVW,   CSS_LEN_VP_DYNAMIC, CSS_LEN_VP_W },
+    { LXB_CSS_UNIT_DVH,   CSS_LEN_VP_DYNAMIC, CSS_LEN_VP_H },
+    { LXB_CSS_UNIT_DVI,   CSS_LEN_VP_DYNAMIC, CSS_LEN_VP_I },
+    { LXB_CSS_UNIT_DVB,   CSS_LEN_VP_DYNAMIC, CSS_LEN_VP_B },
+    { LXB_CSS_UNIT_DVMIN, CSS_LEN_VP_DYNAMIC, CSS_LEN_VP_MIN },
+    { LXB_CSS_UNIT_DVMAX, CSS_LEN_VP_DYNAMIC, CSS_LEN_VP_MAX },
 };
 
-static bool css_len_in(const char *const *set, unsigned n, const char *unit)
-{
-    unsigned i;
+/* CSS Conditional 5 §7 Container Relative Lengths: the cqw, cqh, cqi, cqb, cqmin, cqmax units. They are not the
+   viewport units with a prefix: `cqi` and `cqb` are a query container's inline and block sizes, and §7 defines
+   `cqmin` and `cqmax` as "The smaller value of cqi or cqb" and "The larger value of cqi or cqb", never of `cqw`
+   or `cqh`. */
+typedef enum { CSS_LEN_CQ_AXIS, CSS_LEN_CQ_MIN, CSS_LEN_CQ_MAX } CssLenContainerKind;
 
-    for (i = 0; i < n; i++)
-        if (strcmp(set[i], unit) == 0) return true;
-    return false;
-}
-
-#define CSS_LEN_N(set) (sizeof(set) / sizeof((set)[0]))
-
-static bool css_len_is_viewport(const char *unit)
-{
-    return css_len_in(CSS_VIEWPORT_RELATIVE, CSS_LEN_N(CSS_VIEWPORT_RELATIVE), unit);
-}
-
-/* §6.1.2.1's `sv*` / `lv*` / `dv*` — the SMALL, LARGE and DYNAMIC viewport sizes, spelled as the default six
-   names with one letter in front. */
-static bool css_len_is_viewport_variant(const char *unit)
-{
-    if (unit[0] != 's' && unit[0] != 'l' && unit[0] != 'd') return false;
-    return css_len_is_viewport(unit + 1);
-}
-
-/* CSS Conditional 5 §7 Container Relative Lengths: the cqw, cqh, cqi, cqb, cqmin, cqmax units — "Container
-   query length units specify a length relative to the dimensions of a query container." They are a LIST and
-   not the `sv*`/`lv*`/`dv*` prefix test one letter wider, because these six are NOT the viewport names with a
-   prefix: `cqi` and `cqb` are the inline and block sizes of a QUERY CONTAINER, and §7's own table defines
-   `cqmin` and `cqmax` as "The smaller value of cqi or cqb" and "The larger value of cqi or cqb" — never of
-   `cqw` or `cqh`, which is a different pairing from `vmin`/`vmax`'s. Reading them out of one table would be
-   the coincidence of four spellings standing in for a definition. */
-static const char *const CSS_CONTAINER_RELATIVE[] = {
-    "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+static const struct { lxb_css_unit_relative_t unit; CssLenContainerKind kind; CssContainerAxis axis; }
+CSS_CONTAINER_RELATIVE[] = {
+    { LXB_CSS_UNIT_CQW,   CSS_LEN_CQ_AXIS, CSS_CONTAINER_AXIS_WIDTH },
+    { LXB_CSS_UNIT_CQH,   CSS_LEN_CQ_AXIS, CSS_CONTAINER_AXIS_HEIGHT },
+    { LXB_CSS_UNIT_CQI,   CSS_LEN_CQ_AXIS, CSS_CONTAINER_AXIS_INLINE },
+    { LXB_CSS_UNIT_CQB,   CSS_LEN_CQ_AXIS, CSS_CONTAINER_AXIS_BLOCK },
+    { LXB_CSS_UNIT_CQMIN, CSS_LEN_CQ_MIN,  CSS_CONTAINER_AXIS_INLINE },
+    { LXB_CSS_UNIT_CQMAX, CSS_LEN_CQ_MAX,  CSS_CONTAINER_AXIS_INLINE },
 };
 
-static bool css_len_is_container(const char *unit)
-{
-    return css_len_in(CSS_CONTAINER_RELATIVE, CSS_LEN_N(CSS_CONTAINER_RELATIVE), unit);
-}
-
-/* §6.2's SEVEN ABSOLUTE UNITS, ASKED FROM OUTSIDE THE COMPUTED-VALUE CHAIN — see css_length.h for who asks and
-   why it is not `css_length_parse`. The unit is compared ASCII-case-insensitively because a CSS unit identifier
-   is, and the table's own spellings are lowercase; the comparison is written over a length rather than over a
-   NUL, because a tokenizer hands its caller a span and copying it to ask this would be the copy that then has
-   to be freed on every failure path. */
+/* §6.2's seven absolute units, asked from outside the computed-value chain; css_length.h says who asks and why
+   it is not `css_length_parse`. The unit is a span, looked up in lexbor's absolute unit group. */
 bool css_length_absolute_px(const char *unit, size_t unit_len, double n, double *px)
 {
+    const lxb_css_data_t *row = css_len_unit_row(unit, unit_len, lxb_css_unit_absolute_by_name);
     unsigned i;
-    size_t k;
 
-    DCHECK(unit != NULL || unit_len == 0, "an absolute-unit test was handed a NULL span with a non-zero length");
     DCHECK(px != NULL, "an absolute-unit test was handed nowhere to write the length it converts");
+    if (row == NULL) return false;
     for (i = 0; i < CSS_LEN_N(CSS_ABSOLUTE); i++) {
-        const char *u = CSS_ABSOLUTE[i].unit;
-
-        if (strlen(u) != unit_len) continue;
-        for (k = 0; k < unit_len; k++)
-            if (tolower((unsigned char)unit[k]) != u[k]) break;
-        if (k < unit_len) continue;
+        if (CSS_ABSOLUTE[i].unit != row->unique) continue;
         *px = n * CSS_ABSOLUTE[i].px;
         return true;
     }
+    DFAIL("lexbor's absolute unit group holds a unit §6.2's table has no ratio to px for; add its ratio to "
+          "CSS_ABSOLUTE");
     return false;
 }
 
 /* §6.1.2's VIEWPORT-PERCENTAGE LENGTHS, absolutized: "the viewport-percentage lengths are relative to the size
    of the INITIAL CONTAINING BLOCK". `k` is the number divided by 100, because every one of these units is
    defined as 1% of a dimension. */
-static CssPx css_len_viewport(JSContext *realm, const char *unit, double k)
+static CssPx css_len_viewport(JSContext *realm, CssLenViewportSize size, CssLenViewportAxis axis, double k)
 {
     CssPx w, h;
-    const char *axis;
 
     if (realm == NULL || !viewport_exists(realm))
         DFAIL("a VIEWPORT-PERCENTAGE length was absolutized for an element whose document is NOT BEING "
@@ -1167,30 +1179,17 @@ static CssPx css_len_viewport(JSContext *realm, const char *unit, double k)
               "over the predicate that already decides it, core/dom/element_view.h's `element_view_has_box`, "
               "so the resolved value takes §9's computed-value escape before a length is ever absolutized "
               "(core/layout/used_value.c's uv_icb names the same one)");
-    /* §6.1.2.1's THREE SIZES, PICKED BY THE ONE LETTER A VARIANT PUTS IN FRONT — the spec's own naming rule,
-       which is why this strips a prefix rather than tabulating twenty-four spellings a second time. The
-       default family has no prefix and its `v` falls through to the same arm as `lv*`, which is §6.1.2.1
-       defining one size for both: "The large viewport-percentage units (lv*) and default viewport-percentage
-       units (v*) are defined with respect to the large viewport size". So `100vh` and `100lvh` carry the ONE
-       ICB fact and compare EQUAL without forking, which is the standard's identity rather than a collapse —
-       while `sv*` and `dv*` carry facts of their own and a comparison against either forks. */
-    switch (unit[0]) {
-    case 's': w = viewport_small_width(realm);   h = viewport_small_height(realm);   break;
-    case 'd': w = viewport_dynamic_width(realm); h = viewport_dynamic_height(realm); break;
+    /* §6.1.2.1's three sizes. The default family shares the large size's arm, so `100vh` and `100lvh` carry
+       the one ICB fact and compare equal without forking, while `sv*` and `dv*` carry facts of their own and a
+       comparison against either forks. */
+    switch (size) {
+    case CSS_LEN_VP_SMALL:   w = viewport_small_width(realm);   h = viewport_small_height(realm);   break;
+    case CSS_LEN_VP_DYNAMIC: w = viewport_dynamic_width(realm); h = viewport_dynamic_height(realm); break;
+    case CSS_LEN_VP_LARGE:   w = viewport_icb_width(realm);     h = viewport_icb_height(realm);     break;
     default:
-        DCHECK(unit[0] == 'v' || unit[0] == 'l',
-               "a unit reached §6.1.2.1's viewport-size selection whose first letter names none of its four "
-               "families — css_len_is_viewport and css_len_is_viewport_variant are the two predicates that "
-               "admit a unit here and between them they admit only `v`, `s`, `l` and `d`, so a fifth letter "
-               "is a caller that tested neither");
-        w = viewport_icb_width(realm);
-        h = viewport_icb_height(realm);
-        break;
+        DFAIL("a viewport-percentage unit named a size outside §6.1.2.1's three");
+        return css_px(0.0);
     }
-    /* THE AXIS NAME IS THE DEFAULT SPELLING, which is what §6.1.2.2 defines every unit over: it writes each
-       definition once with a `*` standing for all four families, so the axis question and the size question
-       are independent and are asked here as two. */
-    axis = unit[0] == 'v' ? unit : unit + 1;
     /* §6.1.2.1's ONE DIVERGENCE, asserted rather than assumed: "if the value of overflow or scrollbar-gutter on
        the root element in either axis would cause scrollbars to appear … unconditionally … the computed values
        of the viewport-percentage lengths in that axis are reduced in accordance with the initial containing
@@ -1208,19 +1207,18 @@ static CssPx css_len_viewport(JSContext *realm, const char *unit, double k)
            "`overflow` in the axis: where it forces a scroll bar unconditionally the unit follows the reduced "
            "ICB, and otherwise it follows the unreduced viewport, which is then a SECOND environment fact "
            "beside CSS_ENV_ICB_WIDTH and needs its own row in core/frame/viewport.c's seam");
-    if (strcmp(axis, "vw") == 0)   return css_px_scale(w, k);
-    if (strcmp(axis, "vh") == 0)   return css_px_scale(h, k);
+    if (axis == CSS_LEN_VP_W) return css_px_scale(w, k);
+    if (axis == CSS_LEN_VP_H) return css_px_scale(h, k);
     /* §6.1.2.2: "vmin: equal to the smaller of vw and vh", "vmax: … the larger". BOTH axes are operands, so
        both facts reach the result and the answer is a JOINT function of them — which is exactly what a page
        branching on a `100vmin` box is branching on, a relation between the two viewport dimensions, and what a
        domain over either one alone could not say. Which axis is smaller is decided on the modelled viewport
        (media_query.h's layering) and the fact the loser carried survives the decision, because at another
        viewport it is the winner. */
-    if (strcmp(axis, "vmin") == 0) return css_px_min(css_px_scale(w, k), css_px_scale(h, k));
-    if (strcmp(axis, "vmax") == 0) return css_px_max(css_px_scale(w, k), css_px_scale(h, k));
-    DCHECK(strcmp(axis, "vi") == 0 || strcmp(axis, "vb") == 0,
-           "a unit reached the viewport-percentage resolution that is not one of §6.1.2.2's six — this arm and "
-           "CSS_VIEWPORT_RELATIVE are one list and have come apart");
+    if (axis == CSS_LEN_VP_MIN) return css_px_min(css_px_scale(w, k), css_px_scale(h, k));
+    if (axis == CSS_LEN_VP_MAX) return css_px_max(css_px_scale(w, k), css_px_scale(h, k));
+    DCHECKF(axis == CSS_LEN_VP_I || axis == CSS_LEN_VP_B,
+            "a viewport-percentage unit named axis %d, outside §6.1.2.2's six", (int)axis);
     DFAIL("`vi` and `vb` are 1% of the viewport IN THE BOX'S INLINE AND BLOCK AXIS (css-values §6.1.2.2), so "
           "which of the two ICB dimensions they are a percentage of is a fact about the element's WRITING MODE "
           "— css-writing-modes-4 §3.2 \"Block Flow Direction: the writing-mode property\" and §2.1 \"Specifying "
@@ -1245,56 +1243,36 @@ static CssPx css_len_container_axis(JSContext *realm, const CssFontMetrics *font
     CssPx extent;
 
     if (font->container(font->ctx, which, &vertical, &extent)) return css_px_scale(extent, k);
-    return css_len_viewport(realm, vertical ? "svh" : "svw", k);
+    return css_len_viewport(realm, CSS_LEN_VP_SMALL, vertical ? CSS_LEN_VP_H : CSS_LEN_VP_W, k);
 }
 
-static CssPx css_len_container(JSContext *realm, const CssFontMetrics *font, const char *unit, double k)
+static CssPx css_len_container(JSContext *realm, const CssFontMetrics *font, CssLenContainerKind kind,
+                               CssContainerAxis axis, double k)
 {
     DCHECK(font->container != NULL,
            "a container-relative length reached the unit table from a caller that answers no query container, "
            "and every such caller refuses relative units before the parse");
-    if (strcmp(unit, "cqw") == 0) return css_len_container_axis(realm, font, CSS_CONTAINER_AXIS_WIDTH, k);
-    if (strcmp(unit, "cqh") == 0) return css_len_container_axis(realm, font, CSS_CONTAINER_AXIS_HEIGHT, k);
-    if (strcmp(unit, "cqi") == 0) return css_len_container_axis(realm, font, CSS_CONTAINER_AXIS_INLINE, k);
-    if (strcmp(unit, "cqb") == 0) return css_len_container_axis(realm, font, CSS_CONTAINER_AXIS_BLOCK, k);
-    if (strcmp(unit, "cqmin") == 0)
+    if (kind == CSS_LEN_CQ_AXIS) return css_len_container_axis(realm, font, axis, k);
+    if (kind == CSS_LEN_CQ_MIN)
         return css_px_min(css_len_container_axis(realm, font, CSS_CONTAINER_AXIS_INLINE, k),
                           css_len_container_axis(realm, font, CSS_CONTAINER_AXIS_BLOCK, k));
-    DCHECK(strcmp(unit, "cqmax") == 0,
-           "a unit reached CSS Conditional 5 §7's resolution that is not one of its six — this arm and "
-           "CSS_CONTAINER_RELATIVE are one list and have come apart");
+    DCHECKF(kind == CSS_LEN_CQ_MAX, "a container-relative unit named kind %d, outside §7's three", (int)kind);
     return css_px_max(css_len_container_axis(realm, font, CSS_CONTAINER_AXIS_INLINE, k),
                       css_len_container_axis(realm, font, CSS_CONTAINER_AXIS_BLOCK, k));
 }
 
-/* THE DIMENSION'S UNIT, lowercased — CSS Syntax §4 makes a unit ASCII case-insensitive, and lexbor serializes
-   the ident as the author wrote it, so `4PX` and `4px` arrive here as different bytes and are one value. */
-#define CSS_LEN_UNIT_MAX 8
-
-static bool css_len_unit_of(const char *s, char *out)
-{
-    size_t i;
-
-    for (i = 0; s[i] != '\0'; i++) {
-        if (i + 1 >= CSS_LEN_UNIT_MAX) return false;
-        out[i] = (char)tolower((unsigned char)s[i]);
-    }
-    out[i] = '\0';
-    return true;
-}
-
 /* ONE §6 UNIT, ABSOLUTIZED — the whole of the family split css_length.h describes, with each arm naming the
-   component that is missing rather than the one beside it. `unit` is already lowercased and NUL-terminated.
+   component that is missing rather than the one beside it. `unit` is a row id of lexbor's unit registry.
    IT IS A FUNCTION AND NOT THE TAIL OF THE PARSE because css-values-4 §10's math functions reach the same
    table through a different door: a `calc(100vw - 2em)` resolves `100vw` and `2em` through exactly these arms,
    and the alternative is core/css/css_math.c carrying a second copy of the one table this file exists to be. */
-static CssPx css_len_unit_px(JSContext *realm, const CssFontMetrics *font, const char *unit, double num)
+static CssPx css_len_unit_px(JSContext *realm, const CssFontMetrics *font, uintptr_t unit, double num)
 {
     CssFontMetric metric;
     unsigned i;
 
     for (i = 0; i < CSS_LEN_N(CSS_ABSOLUTE); i++)
-        if (strcmp(CSS_ABSOLUTE[i].unit, unit) == 0) return css_px(num * CSS_ABSOLUTE[i].px);
+        if (CSS_ABSOLUTE[i].unit == unit) return css_px(num * CSS_ABSOLUTE[i].px);
     /* §6.1.1's EIGHT RESOLVABLE FONT-RELATIVE UNITS, which are ONE arm because they are one multiplication.
        `em` is "the computed value of the font-size property of the element on which it is used" and `rem` is
        "the computed value of the em unit on the root element"; `ex`, `ch` and `ic` are a metric of the FIRST
@@ -1333,13 +1311,17 @@ static CssPx css_len_unit_px(JSContext *realm, const CssFontMetrics *font, const
        two. A variant is recognised by the prefix test rather than tabulated, which is §6.1.2.1's own naming
        rule; what each family resolves against, and why `lv*` shares the default family's facts while `sv*`
        and `dv*` carry their own, is stated once at that function and at core/css/css_length.h's fact list. */
-    if (css_len_is_viewport(unit) || css_len_is_viewport_variant(unit))
-        return css_len_viewport(realm, unit, num / 100.0);
-    else if (css_len_is_container(unit))
-        return css_len_container(realm, font, unit, num / 100.0);
-    else
-        DFAIL("a unit that is not a length reached the length table; both callers admit the unit first "
-              "(css_length_parse through css_len_unit_known, a math leaf through css_length_is_length_unit)");
+    for (i = 0; i < CSS_LEN_N(CSS_VIEWPORT_RELATIVE); i++)
+        if (CSS_VIEWPORT_RELATIVE[i].unit == unit)
+            return css_len_viewport(realm, CSS_VIEWPORT_RELATIVE[i].size, CSS_VIEWPORT_RELATIVE[i].axis,
+                                    num / 100.0);
+    for (i = 0; i < CSS_LEN_N(CSS_CONTAINER_RELATIVE); i++)
+        if (CSS_CONTAINER_RELATIVE[i].unit == unit)
+            return css_len_container(realm, font, CSS_CONTAINER_RELATIVE[i].kind, CSS_CONTAINER_RELATIVE[i].axis,
+                                     num / 100.0);
+    DFAILF("lexbor unit %u reached the length table and is in none of its families. Both callers admit only "
+           "rows of lexbor's absolute and relative groups, so that registry gained a length unit this table "
+           "has no arm for; add it", (unsigned)unit);
     return css_px(0.0);
 }
 
@@ -1349,18 +1331,14 @@ static CssPx css_len_unit_px(JSContext *realm, const CssFontMetrics *font, const
 CssPx css_length_math_leaf(void *leaves, double n, const char *unit, size_t unit_len)
 {
     CssLengthMathLeaves *c = (CssLengthMathLeaves *)leaves;
-    char lower[CSS_LEN_UNIT_MAX];
-    size_t i;
+    const lxb_css_data_t *row = css_len_unit_row(unit, unit_len, lxb_css_unit_absolute_relative_by_name);
 
-    DCHECK(unit_len > 0 && unit_len < CSS_LEN_UNIT_MAX,
-           "a math function's `<length>` leaf carries a unit longer than any specification defines as a "
-           "`<length>`. `css_math_eval` reaches this callback only for a unit `css_length_is_length_unit` "
-           "has already admitted, and that entry refuses everything from CSS_LEN_UNIT_MAX bytes up, so one "
-           "arriving here is those two tests having come apart");
-    if (unit_len == 0 || unit_len >= CSS_LEN_UNIT_MAX) return css_px(0.0);
-    for (i = 0; i < unit_len; i++) lower[i] = (char)tolower((unsigned char)unit[i]);
-    lower[unit_len] = '\0';
-    return css_len_unit_px(c->realm, c->font, lower, n);
+    DCHECK(row != NULL,
+           "a math function's `<length>` leaf carries a unit outside lexbor's length groups. `css_math_eval` "
+           "types a leaf through lxb_css_math_type_base_by_unit, which answers `<length>` only for a row of "
+           "those groups, so the two lookups have come apart");
+    if (row == NULL) return css_px(0.0);
+    return css_len_unit_px(c->realm, c->font, row->unique, n);
 }
 
 bool css_length_math_number(JSContext *realm, const CssFontMetrics *font, const char *text, double *out)
@@ -1383,13 +1361,11 @@ bool css_length_math_number(JSContext *realm, const CssFontMetrics *font, const 
     return true;
 }
 
-static bool css_len_unit_known(const char *unit);
-
 bool css_length_parse(JSContext *realm, const CssFontMetrics *font, const char *value, CssKeywordSet keywords,
                       CssLength *result)
 {
     CssLength out = { CSS_LENGTH_ABSOLUTE, css_px(0.0), 0.0, CSS_KEYWORD_INVALID };
-    char unit[CSS_LEN_UNIT_MAX];
+    const lxb_css_data_t *unit;
     const char *p = value;
     char *end = NULL;
     double num;
@@ -1481,47 +1457,17 @@ bool css_length_parse(JSContext *realm, const CssFontMetrics *font, const char *
     }
     /* A unit longer than any identifier, or one §6 does not define as a length (an angle, a time, a
        frequency, a resolution, or trailing text), is not a `<length>`. */
-    if (!css_len_unit_of(end, unit) || !css_len_unit_known(unit)) return false;
+    unit = css_len_unit_row(end, strlen(end), lxb_css_unit_absolute_relative_by_name);
+    if (unit == NULL) return false;
     out.kind = CSS_LENGTH_ABSOLUTE;
-    out.px = css_len_unit_px(realm, font, unit, num);
+    out.px = css_len_unit_px(realm, font, unit->unique, num);
     *result = out;
     return true;
 }
 
-/* Is `unit` (already lowercased) a LENGTH unit — CSS Values §6's absolute, font-relative and
-   viewport-percentage families in all four of their spellings, and CSS Conditional 5 §7's six container-
-   relative ones? All of them, because §6's `<length>` production admits every unit a specification defines as
-   one, and the ones this engine cannot absolutize are a missing component rather than a syntax error. */
-static bool css_len_unit_known(const char *unit)
-{
-    unsigned i;
-
-    for (i = 0; i < CSS_LEN_N(CSS_ABSOLUTE); i++)
-        if (strcmp(CSS_ABSOLUTE[i].unit, unit) == 0) return true;
-    {
-        CssFontMetric metric;
-
-        /* All twelve of §6.1.1's font-relative units are rows of the one table now, so this is the whole
-           font-relative family and there is no second list beside it to fall out of step with. */
-        if (css_len_font_metric_of(unit, &metric)) return true;
-    }
-    return css_len_is_viewport(unit) || css_len_is_viewport_variant(unit) || css_len_is_container(unit);
-}
-
 bool css_length_is_length_unit(const char *unit, size_t unit_len)
 {
-    char lower[CSS_LEN_UNIT_MAX];
-    size_t i;
-
-    DCHECK(unit != NULL || unit_len == 0,
-           "§6's unit set was asked about through a NULL span with a non-zero length — a dimension token names "
-           "its unit inside the buffer it was tokenized from, so an absent pointer is a caller that lost it");
-    /* Every unit any specification defines as a `<length>` is at most five bytes (`dvmin`, `cqmax`), so one
-       that does not fit is not one of them and the copy the comparison needs is never made for it. */
-    if (unit_len == 0 || unit_len >= CSS_LEN_UNIT_MAX) return false;
-    for (i = 0; i < unit_len; i++) lower[i] = (char)tolower((unsigned char)unit[i]);
-    lower[unit_len] = '\0';
-    return css_len_unit_known(lower);
+    return css_len_unit_row(unit, unit_len, lxb_css_unit_absolute_relative_by_name) != NULL;
 }
 
 /* §6's production over serialized text, with `want` naming which of the two questions below is being asked —
