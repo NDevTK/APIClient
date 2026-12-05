@@ -80,7 +80,11 @@ color_function = ["rgb", "rgba",
                   # css-color-5 §7 "Reacting to the used color-scheme: the light-dark() Function"
                   "light-dark"]
 
-color_values = ["currentcolor", "transparent", "hex"] + color_named + color_system + color_function
+# CSS Color 4 §10.1's `<predefined-rgb>` and `<xyz-space>`, the colour spaces a color() names.
+color_spaces = ["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020",
+                "xyz", "xyz-d50", "xyz-d65"]
+
+color_values = ["currentcolor", "transparent", "hex"] + color_named + color_system + color_function + color_spaces
 
 length_0 = ".u.length = {.num = 0, .is_float = false}"
 length_percentage_0 = "{.type = LXB_CSS_VALUE__LENGTH, %s}" % (length_0)

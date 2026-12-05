@@ -821,11 +821,61 @@ lxb_css_value_color_copy(lexbor_mraw_t *mraw, lxb_css_value_color_t *dst,
     return status;
 }
 
+/* CSS Color 4 §16.5's `color(<space> c0 c1 c2 [ / alpha ])`, the alpha written only where it is not 1. */
+static lxb_status_t
+lxb_css_value_color_function_sr(const lxb_css_value_color_function_t *fn,
+                                lexbor_serialize_cb_f cb, void *ctx)
+{
+    static const lexbor_str_t str_color = lexbor_str("color(");
+    static const lexbor_str_t str_none = lexbor_str("none");
+
+    lxb_status_t status;
+    lxb_css_value_number_t num;
+
+    lexbor_serialize_write(cb, str_color.data, str_color.length, ctx, status);
+
+    status = lxb_css_value_serialize(fn->space, cb, ctx);
+    if (status != LXB_STATUS_OK) {
+        return status;
+    }
+
+    for (unsigned i = 0; i < 4; i++) {
+        if (i == 3 && !(fn->none & (1u << 3)) && fn->alpha == 1.0) {
+            break;
+        }
+
+        if (i == 3) {
+            lexbor_serialize_write(cb, lxb_str_alpha.data, lxb_str_alpha.length, ctx, status);
+        }
+        else {
+            lexbor_serialize_write(cb, lxb_css_value_str_ws.data, lxb_css_value_str_ws.length, ctx, status);
+        }
+
+        if (fn->none & (1u << i)) {
+            lexbor_serialize_write(cb, str_none.data, str_none.length, ctx, status);
+            continue;
+        }
+
+        num.num = i == 3 ? fn->alpha : fn->c[i];
+        num.is_float = true;
+
+        status = lxb_css_value_number_sr(&num, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
+}
+
 static lxb_status_t
 lxb_css_value_color_leaf_sr(const lxb_css_value_color_t *color,
                             lexbor_serialize_cb_f cb, void *ctx)
 {
     switch (color->type) {
+        case LXB_CSS_VALUE_COLOR:
+            return lxb_css_value_color_function_sr(&color->u.function, cb, ctx);
+
         case LXB_CSS_COLOR_HEX:
             return lxb_css_value_color_hex_sr(&color->u.hex, cb, ctx);
 

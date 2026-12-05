@@ -45863,9 +45863,10 @@ TF_UNIT void css_color_scheme_selftest(void)
     }
 }
 
-/* css-color-5 §7's light-dark() in lexbor's `<color>`: parsed and serialized as Chrome 155.0.8059.84's style.color
-   gives each (css5-chrome/m1-light.txt; `ser` NULL is a value Chrome drops), and resolved by the used colour
-   scheme, at any depth, with `currentcolor` the context's current colour. */
+/* css-color-5 §7's light-dark() and CSS Color 4 §10.1's color() in lexbor's `<color>`: parsed and serialized as
+   Chrome 155.0.8059.84's style.color gives each (css5-chrome/m1-light.txt, css6-chrome/fn-light-pref.txt; `ser`
+   NULL is a value Chrome drops), and resolved by the used colour scheme, at any depth, with `currentcolor` the
+   context's current colour. */
 TF_UNIT void css_light_dark_selftest(void)
 {
     static const struct { const char *v; const char *ser; } ROW[] = {
@@ -45877,6 +45878,21 @@ TF_UNIT void css_light_dark_selftest(void)
         { "light-dark(Canvas, CanvasText)", "light-dark(canvas, canvastext)" },
         { "light-dark(red)", NULL },
         { "light-dark(red, blue, green)", NULL },
+        /* CSS Color 4 §10.1's color(), Chrome 155's specified values (css6-chrome/fn-light-pref.txt). */
+        { "color(display-p3 1 0 0)", "color(display-p3 1 0 0)" },
+        { "color(srgb 50% 0 0)", "color(srgb 0.5 0 0)" },
+        { "color(srgb 0.5 none 0 / 50%)", "color(srgb 0.5 none 0 / 0.5)" },
+        { "COLOR(XYZ 0.1 0.2 0.3)", "color(xyz-d65 0.1 0.2 0.3)" },
+        { "color(xyz-d65 1 1 1 / 2)", "color(xyz-d65 1 1 1)" },
+        { "color(srgb 1 0 0 / none)", "color(srgb 1 0 0 / none)" },
+        { "color(rec2020 -1 2 0.5)", "color(rec2020 -1 2 0.5)" },
+        { "color(srgb 1.50 0.250 0)", "color(srgb 1.5 0.25 0)" },
+        { "color(srgb 1e1 0 0)", "color(srgb 10 0 0)" },
+        { "color(srgb-linear 0 0 0 / -1)", "color(srgb-linear 0 0 0 / 0)" },
+        { "light-dark(color(srgb 1 0 0), red)", "light-dark(color(srgb 1 0 0), red)" },
+        { "color(srgb 1,0,0)", NULL },
+        { "color(srgb 1 0)", NULL },
+        { "color(foo 1 0 0)", NULL },
     };
     static const struct { const char *v; CssColorScheme scheme; unsigned rgb; } USED[] = {
         { "light-dark(rgb(1, 2, 3), rgb(4, 5, 6))", CSS_COLOR_SCHEME_LIGHT, 0x010203 },
@@ -45886,6 +45902,7 @@ TF_UNIT void css_light_dark_selftest(void)
         { "light-dark(Canvas, CanvasText)", CSS_COLOR_SCHEME_DARK, 0xffffff },
         { "Canvas", CSS_COLOR_SCHEME_DARK, 0x121212 },
         { "light-dark(currentcolor, red)", CSS_COLOR_SCHEME_LIGHT, 0x0a0b0c },
+        { "light-dark(red, color(srgb 0 0.5 1))", CSS_COLOR_SCHEME_DARK, 0x0080ff },
     };
     const CssColor current = { CSS_COLOR_SPACE_SRGB, { 10 / 255.0, 11 / 255.0, 12 / 255.0 }, 1.0, 0u };
     size_t i;
@@ -45906,6 +45923,21 @@ TF_UNIT void css_light_dark_selftest(void)
         ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_COLOR);
         CHECKF(strcmp(ser, ROW[i].ser) == 0, "`color: %s` serialized as `%s`, not Chrome 155's `%s`",
                ROW[i].v, ser, ROW[i].ser);
+        free(ser);
+        css_value_parse_end(&vp);
+    }
+    /* SVG 2 §13.2's `<paint>` takes the same `<color>`: Chrome 155 accepts color() in `fill`. */
+    {
+        CssValueParse vp;
+        const lxb_css_rule_declaration_t *d;
+        char *ser;
+
+        css_value_parse_begin(&vp);
+        d = css_value_parse(&vp, LXB_CSS_PROPERTY_FILL, "color(display-p3 1 0 0)", 23);
+        CHECK(d != NULL, "lexbor's <paint> refused `fill: color(display-p3 1 0 0)`, which Chrome 155 accepts");
+        ser = css_value_parse_serialize(&vp, d->u.user, LXB_CSS_PROPERTY_FILL);
+        CHECKF(strcmp(ser, "color(display-p3 1 0 0)") == 0, "`fill: color(display-p3 1 0 0)` serialized as `%s`",
+               ser);
         free(ser);
         css_value_parse_end(&vp);
     }

@@ -200,6 +200,17 @@ lxb_css_value_color_lch_t;
 
 typedef struct lxb_css_value_color lxb_css_value_color_t;
 
+/* CSS Color 4 §10.1's color(): its space (`xyz` held as `xyz-d65`, which it names), three components with a
+   percentage already a hundredth of itself, and the alpha clamped to [0, 1] at parse time (§16.1.2). `none` has
+   bit i set for a missing component i and bit 3 for a missing alpha, whose value is then 0. */
+typedef struct {
+    lxb_css_value_type_t space;
+    double               c[3];
+    double               alpha;
+    unsigned             none;
+}
+lxb_css_value_color_function_t;
+
 /* css-color-5 §7's light-dark(): the colour for a light and for a dark used colour scheme, each in mraw and owned
    by the colour that holds them (lxb_css_value_color_destroy, lxb_css_value_color_copy). */
 typedef struct {
@@ -219,6 +230,7 @@ struct lxb_css_value_color {
         lxb_css_value_color_lab_t        lab;
         lxb_css_value_color_lch_t        lch;
         lxb_css_value_color_light_dark_t light_dark;
+        lxb_css_value_color_function_t   function;
     } u;
 };
 

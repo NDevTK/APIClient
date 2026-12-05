@@ -8,18 +8,10 @@
  * inside any one of them it would be that caller's private idea of what a colour is, and the first thing to go
  * wrong is the two disagreeing about which strings are colours at all.
  *
- * Lexbor owns the grammar except §10.1's color() and Color 5's color-mix() (css_color_mix.h). Lexbor has the real CSS tokenizer
- * and most of the real `<color>` production — hex, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `hwb()`, `lab()`,
- * `lch()`, `oklab()`, `oklch()`, the named colours, the system colours, `transparent` and `currentcolor` —
- * reached through `lxb_css_property_state_color`, the state function its property registry runs for the `color`
- * property. What it does NOT have is §10.1's `color()` function: its own colour handler answers
- * `case LXB_CSS_VALUE_COLOR: default: *status = LXB_STATUS_OK; return false;`, so every `color(...)` string is
- * a parse failure there in either direction. That one production is therefore read HERE, over lexbor's own
- * tokenizer — the missing piece is the grammar rule, not the tokenization, so the escapes, comments, numbers
- * and percentages stay lexbor's. The two readers are DISJOINT by construction and asserted to be: a string
- * whose first token is the `color(` function goes only to this component's reader, everything else goes only to
- * lexbor's, and the reader asserts that lexbor still rejects what it accepted — the day that assert fires,
- * lexbor has grown the production and this component's copy of it is to be deleted.
+ * Lexbor owns the grammar, through `lxb_css_property_state_color` and the one `<color>` handler every colour
+ * property's state calls: hex, the legacy and modern functions, the Lab family, §10.1's color(), css-color-5's
+ * light-dark(), the named and system colours, `transparent` and `currentcolor`. CSS Color 5's color-mix() is the
+ * one production still read here (css_color_mix.h), over lexbor's tokenizer.
  * What is NOT lexbor's either way is the numeric part — the named colours by §6.1's own table, and every
  * conversion between spaces (§7.1's and §8.1's HSL and HWB included) by §11 in its own component
  * (css_color_convert.c), all ported as data and arithmetic.

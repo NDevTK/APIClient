@@ -1119,6 +1119,102 @@ lxb_css_property_state_color_lch(lxb_css_parser_t *parser,
     return true;
 }
 
+/* CSS Color 4 §10.1: `color( <colorspace-params> [ / [ <alpha-value> | none ] ]? )`, each colorspace's three
+   components `<number> | <percentage> | none`, where every space's percent reference range is 0% = 0.0, 100% =
+   1.0 (§10.2 to §10.9). A comma is an error. The alpha is clamped at parse time (§16.1.2). */
+static bool
+lxb_css_property_state_color_function(lxb_css_parser_t *parser,
+                                      lxb_css_value_color_t *color)
+{
+    lxb_css_value_color_function_t *fn = &color->u.function;
+    const lxb_css_syntax_token_t *token;
+    lxb_css_value_number_percentage_t np;
+    double v;
+
+    lxb_css_syntax_parser_consume(parser);
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        return false;
+    }
+
+    fn->space = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                      lxb_css_syntax_token_ident(token)->length);
+    switch (fn->space) {
+        case LXB_CSS_VALUE_SRGB:
+        case LXB_CSS_VALUE_SRGB_LINEAR:
+        case LXB_CSS_VALUE_DISPLAY_P3:
+        case LXB_CSS_VALUE_DISPLAY_P3_LINEAR:
+        case LXB_CSS_VALUE_A98_RGB:
+        case LXB_CSS_VALUE_PROPHOTO_RGB:
+        case LXB_CSS_VALUE_REC2020:
+        case LXB_CSS_VALUE_XYZ_D50:
+        case LXB_CSS_VALUE_XYZ_D65:
+            break;
+
+        /* §10.8: "xyz is an alias for xyz-d65". */
+        case LXB_CSS_VALUE_XYZ:
+            fn->space = LXB_CSS_VALUE_XYZ_D65;
+            break;
+
+        default:
+            return false;
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+    fn->none = 0;
+    fn->alpha = 1.0;
+
+    for (unsigned i = 0; i < 4; i++) {
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+
+        if (i == 3) {
+            if (token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+                break;
+            }
+
+            if (token->type != LXB_CSS_SYNTAX_TOKEN_DELIM
+                || lxb_css_syntax_token_delim(token)->character != '/')
+            {
+                return false;
+            }
+
+            lxb_css_syntax_parser_consume(parser);
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            lxb_css_property_state_check_token(parser, token);
+        }
+
+        if (!lxb_css_property_state_number_percentage_none(parser, token, &np)) {
+            return false;
+        }
+
+        v = np.type == LXB_CSS_VALUE__PERCENTAGE ? np.u.number.num / 100.0
+            : np.type == LXB_CSS_VALUE__NUMBER ? np.u.number.num : 0.0;
+        if (np.type == LXB_CSS_VALUE_NONE) {
+            fn->none |= 1u << i;
+        }
+
+        if (i < 3) {
+            fn->c[i] = v;
+        }
+        else {
+            fn->alpha = v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            lxb_css_property_state_check_token(parser, token);
+        }
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+        return false;
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+
+    return true;
+}
+
 /* One `<color>` that holds no other colour. Returns as lxb_css_property_state_color_handler does. */
 static bool
 lxb_css_property_state_color_leaf(lxb_css_parser_t *parser,
@@ -1166,6 +1262,9 @@ lxb_css_property_state_color_leaf(lxb_css_parser_t *parser,
                     break;
 
                 case LXB_CSS_VALUE_COLOR:
+                    res = lxb_css_property_state_color_function(parser, color);
+                    break;
+
                 default:
                     *status = LXB_STATUS_OK;
                     return false;

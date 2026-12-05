@@ -557,12 +557,23 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, const CssColor *cu
     case LXB_CSS_VALUE_ACCENTCOLOR:      *out = css_system_color(CSS_SYSTEM_COLOR_ACCENTCOLOR, scheme);      return true;
     case LXB_CSS_VALUE_ACCENTCOLORTEXT:  *out = css_system_color(CSS_SYSTEM_COLOR_ACCENTCOLORTEXT, scheme);  return true;
 
-    case LXB_CSS_VALUE_COLOR:
-        DFAIL("lexbor's <color> grammar returned a parsed `color()` function — its own colour handler answers "
-              "`case LXB_CSS_VALUE_COLOR: default: return false` for that token, so this component reads the "
-              "production itself over lexbor's tokenizer. Lexbor has grown the production: delete "
-              "css_color_parse_function and read the value out of this record instead");
-        return false;
+    /* §10.1's color(): a colour in the space it names, its components unclamped (§10.1: out of gamut values
+       "are not invalid, and are retained"), with lexbor's parse-time alpha clamp. */
+    case LXB_CSS_VALUE_COLOR: {
+        const lxb_css_value_color_function_t *fn = &c->u.function;
+        const lxb_css_data_t *space = lxb_css_value_by_id(fn->space);
+        bool known = space != NULL &&
+                     css_color_space_by_name((const char *)space->name, space->length, &out->space);
+        int i;
+
+        DCHECK(known, "lexbor's color() state kept a colour space CSS Color 4 §10.1 does not name");
+        if (!known) return false;
+        out->missing = 0u;
+        for (i = 0; i < 3; i++) css_color_component(out, i, fn->c[i], (fn->none & (1u << i)) != 0);
+        out->a = fn->alpha;
+        if (fn->none & (1u << 3)) out->missing |= CSS_COLOR_MISSING_ALPHA;
+        return true;
+    }
 
     default:
         break;
@@ -619,140 +630,14 @@ static bool css_color_lexbor_accepts(const char *text, size_t len)
     return css_color_parse_lexbor(text, len, NULL, CSS_COLOR_SCHEME_LIGHT, &scratch);
 }
 
-/* ---- §10.1's `color()`, the production lexbor does not have ------------------------------------------------
- *
- * color() = color( <colorspace-params> [ / [ <alpha-value> | none ] ]? )
- * <colorspace-params> = [ <predefined-rgb-params> | <xyz-params> ]
- * <predefined-rgb-params> = <predefined-rgb> [ <number> | <percentage> | none ]{3}
- * <predefined-rgb> = srgb | srgb-linear | display-p3 | display-p3-linear | a98-rgb | prophoto-rgb | rec2020
- * <xyz-params> = <xyz-space> [ <number> | <percentage> | none ]{3}
- * <xyz-space> = xyz | xyz-d50 | xyz-d65
- *
- * Every space in the grammar shares one percent reference range — §10.2 through §10.9 each state "0% = 0.0,
- * 100% = 1.0" for their three components — so a `<percentage>` is one hundredth of itself and nothing here
- * needs to know which space it is reading. Components are NOT clamped: "An out of gamut color has component
- * values less than 0 or 0%, or greater than 1 or 100%. These are not invalid, and are retained." The alpha IS
- * clamped, per §16.1.2's "<alpha-value>s which were specified outside the valid range are clamped at parse
- * time". A comma anywhere is a parse failure and needs no case of its own: "Using commas inside this function
- * is an error", and no step below accepts one. */
-typedef enum {
-    CSS_COLOR_FN_NOT_A_COLOR_FUNCTION,   /* the input does not begin with the `color(` function token */
-    CSS_COLOR_FN_FAILURE,                /* it does, and it is not a valid color() */
-    CSS_COLOR_FN_PARSED
-} CssColorFnResult;
-
-/* The next token, whitespace skipped, still UNCONSUMED — and NULL is never a parse answer. Lexbor's tokenizer
-   returns NULL only where it failed to allocate (its own state functions set no other status), so a NULL here
-   is the allocation floor and not a colour that failed to parse. */
+/* The next token, whitespace skipped, still unconsumed. Lexbor's tokenizer returns NULL only where it failed to
+   allocate, so NULL is the allocation floor and not a parse answer. */
 static const lxb_css_syntax_token_t *css_color_peek(lxb_css_syntax_tokenizer_t *tkz)
 {
     const lxb_css_syntax_token_t *t = lxb_css_syntax_token_wo_ws(tkz);
 
-    CHECK(t != NULL, "css color: OOM tokenizing a color() function");
+    CHECK(t != NULL, "css color: OOM tokenizing a colour");
     return t;
-}
-
-/* A `<number> | <percentage> | none` component of `color()`, or false for anything else. */
-static bool css_color_fn_component(const lxb_css_syntax_token_t *t, double *value, bool *missing)
-{
-    *missing = false;
-    switch (t->type) {
-    case LXB_CSS_SYNTAX_TOKEN_NUMBER:
-        *value = lxb_css_syntax_token_number(t)->num;
-        return true;
-    case LXB_CSS_SYNTAX_TOKEN_PERCENTAGE:
-        *value = lxb_css_syntax_token_percentage(t)->num / 100.0;
-        return true;
-    case LXB_CSS_SYNTAX_TOKEN_IDENT:
-        if (css_ascii_ci_eq((const char *)lxb_css_syntax_token_ident(t)->data,
-                            lxb_css_syntax_token_ident(t)->length, "none")) {
-            *value = 0.0;              /* §4.4: "a missing component behaves as a zero value" */
-            *missing = true;
-            return true;
-        }
-        return false;
-    default:
-        return false;
-    }
-}
-
-static CssColorFnResult css_color_parse_function(const char *text, size_t len, CssColor *out)
-{
-    lxb_css_syntax_tokenizer_t *tkz;
-    const lxb_css_syntax_token_t *t;
-    CssColor c = { CSS_COLOR_SPACE_SRGB, { 0.0, 0.0, 0.0 }, 1.0, 0u, false };
-    CssColorFnResult res = CSS_COLOR_FN_FAILURE;
-    double value;
-    bool missing;
-    int i;
-
-    tkz = lxb_css_syntax_tokenizer_create();
-    CHECK(tkz != NULL, "css color: the CSS tokenizer allocation failed");
-    CHECK(lxb_css_syntax_tokenizer_init(tkz) == LXB_STATUS_OK,
-          "css color: the CSS tokenizer could not initialise");
-    lxb_css_syntax_tokenizer_buffer_set(tkz, (const lxb_char_t *)text, len);
-
-    /* A STRING TOKEN'S TEXT LIVES UNTIL THE NEXT TOKEN IS PRODUCED — lexbor decodes it into the tokenizer's
-       one temporary buffer and copies it into the arena only when the following token arrives — so every
-       comparison below reads the token it was handed BEFORE asking for another. That is the same discipline
-       lexbor's own property state functions keep. */
-    t = css_color_peek(tkz);
-    if (t->type != LXB_CSS_SYNTAX_TOKEN_FUNCTION
-        || !css_ascii_ci_eq((const char *)lxb_css_syntax_token_function(t)->data,
-                            lxb_css_syntax_token_function(t)->length, "color"))
-    {
-        res = CSS_COLOR_FN_NOT_A_COLOR_FUNCTION;
-        goto done;
-    }
-    /* THE SEAM, from this side: the token claimed here is the one lexbor's own colour handler declines by id.
-       If lexbor ever resolves this name to something else, its grammar and this reader are no longer talking
-       about the same production. */
-    DCHECK(lxb_css_value_by_name(lxb_css_syntax_token_function(t)->data,
-                                 lxb_css_syntax_token_function(t)->length) == LXB_CSS_VALUE_COLOR,
-           "lexbor's value registry no longer maps the `color` function name to LXB_CSS_VALUE_COLOR — that is "
-           "the id its <color> handler declines, and this component reads that production on the strength of "
-           "it, so the two are no longer describing the same token");
-    lxb_css_syntax_token_consume(tkz);
-
-    t = css_color_peek(tkz);
-    if (t->type != LXB_CSS_SYNTAX_TOKEN_IDENT) goto done;
-    if (!css_color_space_by_name((const char *)lxb_css_syntax_token_ident(t)->data,
-                                 lxb_css_syntax_token_ident(t)->length, &c.space)) goto done;
-    lxb_css_syntax_token_consume(tkz);
-
-    for (i = 0; i < 3; i++) {
-        t = css_color_peek(tkz);
-        if (!css_color_fn_component(t, &value, &missing)) goto done;
-        c.c[i] = value;
-        if (missing) c.missing |= CSS_COLOR_MISSING_COMPONENT(i);
-        lxb_css_syntax_token_consume(tkz);
-    }
-
-    t = css_color_peek(tkz);
-    if (t->type == LXB_CSS_SYNTAX_TOKEN_DELIM && lxb_css_syntax_token_delim_char(t) == '/') {
-        lxb_css_syntax_token_consume(tkz);
-        t = css_color_peek(tkz);
-        if (!css_color_fn_component(t, &value, &missing)) goto done;
-        c.a = css_clamp01(value);
-        if (missing) c.missing |= CSS_COLOR_MISSING_ALPHA;
-        lxb_css_syntax_token_consume(tkz);
-        t = css_color_peek(tkz);
-    }
-
-    if (t->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) goto done;
-    lxb_css_syntax_token_consume(tkz);
-
-    /* §4.5 parses the WHOLE input as a `<color>`, so anything after the closing parenthesis that is not
-       whitespace makes this not a colour — the same rule the lexbor-driven reader enforces on its own tail. */
-    t = css_color_peek(tkz);
-    if (t->type != LXB_CSS_SYNTAX_TOKEN__EOF) goto done;
-
-    *out = c;
-    res = CSS_COLOR_FN_PARSED;
-
-done:
-    lxb_css_syntax_tokenizer_destroy(tkz);
-    return res;
 }
 
 /* ---- the entry points ------------------------------------------------------------------------------------ */
@@ -785,7 +670,6 @@ bool css_color_parse(const char *text, size_t len, CssColor *out)
 bool css_color_parse_in(const char *text, size_t len, const CssColor *current, CssColorScheme scheme,
                         CssColor *out)
 {
-    CssColorFnResult r;
     CssColorMixResult m;
 
     DCHECK(out != NULL, "css color: a parse was asked for with nowhere to put the result");
@@ -799,14 +683,6 @@ bool css_color_parse_in(const char *text, size_t len, const CssColor *current, C
                "lexbor's <color> grammar has gained CSS Color 5's color-mix(), which css_color_mix.c reads "
                "itself; delete that reader's routing here and read the value out of lexbor's record");
         return m == CSS_COLOR_MIX_PARSED;
-    }
-    r = css_color_parse_function(text, len, out);
-    if (r != CSS_COLOR_FN_NOT_A_COLOR_FUNCTION) {
-        DCHECK(!css_color_lexbor_accepts(text, len),
-               "lexbor's <color> grammar has GAINED the color() production this component reads itself — the "
-               "two now both accept one string and only one of them can own it. Delete css_color_parse_function "
-               "and the routing below, and read the parsed value out of lexbor's record");
-        return r == CSS_COLOR_FN_PARSED;
     }
     return css_color_parse_lexbor(text, len, current, scheme, out);
 }
