@@ -1,5 +1,6 @@
 /* css-flexbox-1 §9.3 "Main Size Determination" and §9.7 "Resolving Flexible Lengths" over a container's flex
    lines. See flex_line.h. */
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,20 +48,13 @@ typedef struct {
     CssPx  min_main;      /* the used min main size, css-flexbox-1 §4.5's where `min-width` is `auto` */
     CssPx  max_main;      /* read only where `has_max` */
     bool   has_max;
-    double grow;
+    double grow;          /* Blink's FlexItem holds both factors as `float`, so each is a float's value */
     double shrink;
-    CssPx  target;        /* §9.7's target main size */
+    CssPx  target;        /* §9.7's target main size, Blink's `flexed_content_size` */
     double violation;     /* §9.7's step 4d adjustment, `clamped size - unclamped size`; its sign is the kind */
+    double fraction;      /* Blink's `free_space_fraction`: this item's share of what is left when it is reached */
     bool   frozen;
 } FlItem;
-
-/* The magnitude of one of §9.7's signed free-space values: "If the magnitude of this value is less than the
-   magnitude of the remaining free space, use this as the remaining free space" compares magnitudes but keeps
-   the selected value's sign, which an `fabs` at the assignment would drop. */
-static double fl_magnitude(double v)
-{
-    return v < 0.0 ? -v : v;
-}
 
 /* css-writing-modes-4 §7.2 "Dimensional Mapping"'s physical names of the four main-axis properties read here,
    for a vertical (`vertical`) or horizontal main axis. css-writing-modes-4 §6.4 "Abstract-to-Physical Mappings"
@@ -383,8 +377,8 @@ static void fl_fill(FlItem *it, CssPx inner_main, FlMainSizes measured, bool ver
                    "not a `<length>`, whose definiteness css-flexbox-1 §9.2's arm B and §4.5's transferred size "
                    "suggestion both ask. BUILD css-flexbox-1 §9.8's definiteness test for the cross axis",
                    box_subject(it->el, nbuf, sizeof nbuf));
-        it->grow = flex_item_flexibility_factor(it->el, "flex-grow");
-        it->shrink = flex_item_flexibility_factor(it->el, "flex-shrink");
+        it->grow = (float)flex_item_flexibility_factor(it->el, "flex-grow");
+        it->shrink = (float)flex_item_flexibility_factor(it->el, "flex-shrink");
     } else {
         /* §4's anonymous item: css-flexbox-1 §7.2.1 "The flex-grow property" and §7.2.2 "The flex-shrink
            property" give `Initial:` values of `0` and `1`. */
@@ -405,7 +399,9 @@ static void fl_fill(FlItem *it, CssPx inner_main, FlMainSizes measured, bool ver
         v = css_px_max(v, measured.min_content);
     it->min_main = v;
     it->hypothetical = fl_clamp_main(it, it->base);
-    it->target = it->base;
+    /* Blink's FlexItem starts `flexed_content_size` at the hypothetical size, which §9.7's step 2 gives every
+       frozen item and fl_flexer_freeze gives every unfrozen one before it is flexed. */
+    it->target = it->hypothetical;
     it->frozen = false;
 }
 
@@ -579,153 +575,172 @@ static bool fl_measures_ask(lxb_dom_element_t *container, bool vertical)
     return true;
 }
 
-/* §9.7's step 3 and its "as for initial free space, above": "Sum the outer sizes of all items on the line,
-   and subtract this from the flex container's inner main size. For frozen items, use their outer target main
-   size; for other items, use their outer flex base size." One function for both, as the section states them. */
-static CssPx fl_free_space(const FlItem *items, size_t n, CssPx inner_main)
+/* Blink's LayoutUnit::FromDoubleRound, the 1/64 px a share is rounded to: within half a unit of `x`. */
+static CssPx fl_layout_unit_round(CssPx x)
 {
-    CssPx used = css_px(0.0);
+    return css_px_atom_enclosed("Blink LayoutUnit::FromDoubleRound: round(x * 64) / 64", x, -1.0 / 128.0,
+                                1.0 / 128.0, round(x.px * 64.0) / 64.0);
+}
+
+/* Blink's LayoutUnit(double) constructor, which truncates toward zero to 1/64 px. */
+static CssPx fl_layout_unit_truncate(CssPx x)
+{
+    return css_px_atom_enclosed("Blink LayoutUnit(double): trunc(x * 64) / 64", x, -1.0 / 64.0, 1.0 / 64.0,
+                                trunc(x.px * 64.0) / 64.0);
+}
+
+/* One line under Blink's LineFlexer (third_party/blink/renderer/core/layout/flex/line_flexer.cc at Chromium
+   155.0.8059.84). `grow` is §9.7's step 1 choice, made once for the line. */
+typedef struct {
+    FlItem *items;
+    size_t  n;
+    CssPx   inner_main;
+    bool    grow;
+    double  total_factor;  /* the unfrozen items' factors, summed afresh by each freeze */
+    CssPx   initial_free;  /* §9.7's step 3 initial free space */
+    CssPx   free;          /* §9.7's step 4b remaining free space */
+} FlLineFlexer;
+
+/* Which items a freeze takes: §9.7's step 2 inflexible items, or one of step 4e's two violation kinds. */
+typedef enum {
+    FL_FREEZE_INFLEXIBLE = 0,
+    FL_FREEZE_MIN_VIOLATIONS,
+    FL_FREEZE_MAX_VIOLATIONS
+} FlFreeze;
+
+static bool fl_should_freeze(const FlItem *it, bool grow, FlFreeze what)
+{
+    switch (what) {
+    case FL_FREEZE_INFLEXIBLE:
+        /* Step 2: "any item that has a flex factor of zero; if using the flex grow factor: any item that has a
+           flex base size greater than its hypothetical main size; if using the flex shrink factor: any item that
+           has a flex base size smaller than its hypothetical main size". */
+        return (grow ? it->grow : it->shrink) == 0.0 ||
+               (grow ? it->base.px > it->hypothetical.px : it->base.px < it->hypothetical.px);
+    case FL_FREEZE_MIN_VIOLATIONS:
+        return it->violation > 0.0;
+    case FL_FREEZE_MAX_VIOLATIONS:
+        return it->violation < 0.0;
+    }
+    DFAIL("a §9.7 freeze was asked for a kind outside FlFreeze, which this file enumerates");
+    return false;
+}
+
+/* LineFlexer::FreezeItems: freezes what `what` names, then sums afresh the unfrozen factors and §9.7's
+   remaining free space (step 3's sum: a frozen item's outer target size, any other's outer flex base size),
+   and writes each unfrozen item's share. A share is the item's factor (grow) or its factor times its inner
+   flex base size (shrink, step 4c's scaled factor) over the running sum up to and including it, so handing
+   shares out from the last item back divides exactly what is left. */
+static void fl_flexer_freeze(FlLineFlexer *f, FlFreeze what)
+{
+    double weighted_total = 0.0;
     size_t i;
 
-    for (i = 0; i < n; i++)
-        used = css_px_add(used, css_px_add(items[i].frozen ? items[i].target : items[i].base,
-                                           items[i].surround));
-    return css_px_sub(inner_main, used);
+    f->total_factor = 0.0;
+    f->free = f->inner_main;
+    for (i = 0; i < f->n; i++) {
+        FlItem *it = &f->items[i];
+        double factor;
+
+        if (!it->frozen && fl_should_freeze(it, f->grow, what)) it->frozen = true;
+        if (it->frozen) {
+            f->free = css_px_sub(f->free, css_px_add(it->target, it->surround));
+            continue;
+        }
+        it->violation = 0.0;
+        it->target = it->hypothetical;
+        factor = f->grow ? it->grow : it->shrink;
+        DCHECK(factor != 0.0, "an unfrozen §9.7 item has a zero factor, which step 2's freeze takes");
+        f->total_factor += factor;
+        if (f->grow) {
+            it->fraction = factor / f->total_factor;
+        } else {
+            weighted_total += factor * it->base.px;
+            it->fraction = (factor * it->base.px) / weighted_total;
+        }
+        f->free = css_px_sub(f->free, css_px_add(it->base, it->surround));
+    }
+}
+
+/* LineFlexer::ResolveFlexibleLengths, one pass of §9.7's step 4; true when step 4e froze items and the loop
+   goes on. Chrome differs from the editors' text in three ways a page can observe, and this follows Chrome
+   (Chrome for Testing 155.0.8059.84; fixture/uichromeedit.h measures the first):
+     - step 4c's shares are handed out from the last item back, each rounded to 1/64 px, and the first
+       unfrozen item takes what is left: a tab's spinner and title shrink to 5.65625px and 226.34375px, where
+       the exact shares are 5.658537px and 226.341463px;
+     - step 4b's less-than-one product is truncated to 1/64 px;
+     - free space whose sign does not match the line's factor is not distributed, and every unfrozen item
+       keeps its hypothetical main size, where step 4c would distribute it. */
+static bool fl_flexer_round(FlLineFlexer *f)
+{
+    double total_violation = 0.0;
+    size_t i, froze = 0;
+
+    if (f->total_factor > 0.0 && f->total_factor < 1.0) {
+        CssPx scaled = fl_layout_unit_truncate(css_px_scale(f->initial_free, f->total_factor));
+
+        if (fabs(scaled.px) < fabs(f->free.px)) f->free = scaled;
+    }
+    if (f->grow ? f->free.px <= 0.0 : f->free.px >= 0.0) return false;
+
+    for (i = f->n; i-- > 0;) {
+        FlItem *it = &f->items[i];
+        CssPx extra, unclamped;
+
+        if (it->frozen) continue;
+        if (it->fraction == 1.0) {
+            extra = f->free;
+        } else if (isfinite(f->free.px * it->fraction)) {
+            extra = fl_layout_unit_round(css_px_scale(f->free, it->fraction));
+        } else {
+            /* A shrinking line whose unfrozen items so far all have a zero flex base size divides zero by
+               zero; Blink gives such an item no share. */
+            extra = css_px(0.0);
+        }
+        f->free = css_px_sub(f->free, extra);
+        /* Step 4d: "Clamp each non-frozen item's target main size by its used min and max main sizes and floor
+           its content-box size at zero." */
+        unclamped = css_px_add(it->base, extra);
+        it->target = fl_clamp_main(it, unclamped);
+        it->violation = it->target.px - unclamped.px;
+        total_violation += it->violation;
+    }
+    /* Step 4e: zero total violation freezes every item, which ends the loop; otherwise the items whose
+       violation has the total's sign freeze, and at least one does, since they make up that sum. */
+    if (total_violation == 0.0) return false;
+    for (i = 0; i < f->n; i++)
+        if (!f->items[i].frozen && (total_violation > 0.0 ? f->items[i].violation > 0.0
+                                                          : f->items[i].violation < 0.0))
+            froze++;
+    DCHECKF(froze > 0, "§9.7's step 4e froze no item under a total violation of %.17g, so the violations summed "
+                       "and the violations tested were different values", total_violation);
+    fl_flexer_freeze(f, total_violation > 0.0 ? FL_FREEZE_MIN_VIOLATIONS : FL_FREEZE_MAX_VIOLATIONS);
+    return true;
 }
 
 /* css-flexbox-1 §9.7 "Resolving Flexible Lengths" over one line, ending "Set each item's used main size to its
-   target main size" (`target` on return).
-   The loop is bounded by the section, not a count: "This freezes at least one item, ensuring that the loop
-   makes progress and eventually terminates" holds because the freeze step's arms are exhaustive over the
-   total violation's sign, and the assert below makes that note falsifiable. An iteration cap would be a bound.
-   The used flex factor is chosen once for the line (step 1: "If the sum is less than the flex container's inner
-   main size, use the flex grow factor for the rest of this algorithm; otherwise, use the flex shrink factor"),
-   so the direction cannot flip mid-line. */
+   target main size" (`target` on return). Each pass that continues freezes at least one item, so the loop
+   ends; an iteration cap would be a bound. */
 static void fl_resolve(FlItem *items, size_t n, CssPx inner_main)
 {
-    CssPx sum_hypothetical = css_px(0.0), initial_free;
-    bool grow;
+    FlLineFlexer f;
+    CssPx sum_hypothetical = css_px(0.0);
     size_t i;
 
-    for (i = 0; i < n; i++)
-        sum_hypothetical = css_px_add(sum_hypothetical,
-                                      css_px_add(items[i].hypothetical, items[i].surround));
-    grow = sum_hypothetical.px < inner_main.px;
-
-    /* Step 2: "Each item in the flex line has a target main size, initially set to its flex base size. Each
-       item is initially unfrozen" (in `fl_fill`), then "Freeze, setting its target main size to its
-       hypothetical main size… any item that has a flex factor of zero; if using the flex grow factor: any
-       item that has a flex base size greater than its hypothetical main size; if using the flex shrink factor:
-       any item that has a flex base size smaller than its hypothetical main size." The zero test is on the
-       used factor, so `flex: 0 1 auto` is inflexible only on a growing line. */
     for (i = 0; i < n; i++) {
-        double factor = grow ? items[i].grow : items[i].shrink;
-        bool inflexible = factor == 0.0 ||
-                          (grow && items[i].base.px > items[i].hypothetical.px) ||
-                          (!grow && items[i].base.px < items[i].hypothetical.px);
-
-        if (inflexible) {
-            items[i].target = items[i].hypothetical;
-            items[i].frozen = true;
-        }
+        DCHECK(!items[i].frozen && items[i].target.px == items[i].hypothetical.px,
+               "a §9.7 item reached its line frozen or away from its hypothetical main size");
+        sum_hypothetical = css_px_add(sum_hypothetical, css_px_add(items[i].hypothetical, items[i].surround));
     }
-
-    /* Step 3, "Calculate initial free space.", computed once and kept: step 4b's less-than-one arm scales
-       the initial free space, not the remaining one. */
-    initial_free = fl_free_space(items, n, inner_main);
-
-    for (;;) {
-        CssPx remaining;
-        double sum_factors = 0.0, denom = 0.0, total_violation = 0.0;
-        size_t unfrozen = 0, froze = 0;
-
-        /* Step 4a: "Check for flexible items. If all the flex items on the line are frozen, exit this loop." */
-        for (i = 0; i < n; i++)
-            if (!items[i].frozen) { unfrozen++; sum_factors += grow ? items[i].grow : items[i].shrink; }
-        if (unfrozen == 0) break;
-
-        /* Step 4b: "Calculate the remaining free space as for initial free space, above. If the sum of the
-           unfrozen flex items' flex factors is less than one, multiply the initial free space by this sum. If
-           the magnitude of this value is less than the magnitude of the remaining free space, use this as the
-           remaining free space." A magnitude comparison keeping the scaled value's sign, not a clamp: WPT's
-           max-width-violation.html expects a `flex: 0.8 0 0` column to take 520px of 800px (640px where an
-           absolutely positioned sibling is not an item). */
-        remaining = fl_free_space(items, n, inner_main);
-        if (sum_factors < 1.0) {
-            CssPx scaled = css_px_scale(initial_free, sum_factors);
-
-            if (fl_magnitude(scaled.px) < fl_magnitude(remaining.px)) remaining = scaled;
-        }
-
-        /* Step 4c: "If the remaining free space is non-zero, distribute it proportional to the flex factors."
-           The denominator is over unfrozen items, and in the shrink arm it is the scaled factor: "multiply its
-           flex shrink factor by its inner flex base size". "Inner" is why `base` is a content box here. */
-        if (remaining.px != 0.0) {
-            for (i = 0; i < n; i++) {
-                if (items[i].frozen) continue;
-                denom += grow ? items[i].grow : (items[i].shrink * items[i].base.px);
-            }
-            if (denom != 0.0) {
-                for (i = 0; i < n; i++) {
-                    double share;
-
-                    if (items[i].frozen) continue;
-                    if (grow) {
-                        share = items[i].grow / denom;
-                        items[i].target = css_px_add(items[i].base, css_px_scale(remaining, share));
-                    } else {
-                        share = (items[i].shrink * items[i].base.px) / denom;
-                        /* "Set the item's target main size to its flex base size minus a fraction of the absolute value
-                           of the remaining free space proportional to the ratio. Note this may result in a negative
-                           inner main size; it will be corrected in the next step." */
-                        items[i].target = css_px_sub(items[i].base,
-                                                     css_px_scale(remaining,
-                                                                  remaining.px < 0.0 ? -share : share));
-                    }
-                }
-            }
-        }
-
-        /* Step 4d: "Fix min/max violations. Clamp each non-frozen item's target main size by its used min and
-           max main sizes and floor its content-box size at zero. If the item's target main size was made
-           smaller by this, it's a max violation. If the item's target main size was made larger by this, it's
-           a min violation." The clamped value is kept: WPT's total-min-max-violation-zero.html has two
-           opposite violations summing to zero, freezing both at "250px and 50px", not 150px each. */
-        for (i = 0; i < n; i++) {
-            CssPx clamped;
-
-            if (items[i].frozen) continue;
-            clamped = fl_clamp_main(&items[i], items[i].target);
-            items[i].violation = clamped.px - items[i].target.px;
-            total_violation += items[i].violation;
-            items[i].target = clamped;
-        }
-
-        /* Step 4e: "Freeze over-flexed items. The total violation is the sum of the adjustments from the
-           previous step ∑(clamped size - unclamped size). If the total violation is: Zero — Freeze all items.
-           Positive — Freeze all the items with min violations. Negative — Freeze all the items with max
-           violations." The per-item adjustment from step 4d is both summed and read for its sign here, so it is
-           carried rather than re-derived. */
-        for (i = 0; i < n; i++) {
-            bool freeze;
-
-            if (items[i].frozen) continue;
-            if (total_violation == 0.0) freeze = true;
-            else if (total_violation > 0.0) freeze = items[i].violation > 0.0;   /* a MIN violation */
-            else freeze = items[i].violation < 0.0;                              /* a MAX violation */
-            if (freeze) { items[i].frozen = true; froze++; }
-        }
-        DCHECK(froze > 0,
-               "css-flexbox-1 §9.7 \"Resolving Flexible Lengths\"' freeze step froze NO item, so this loop "
-               "would run for ever over a line it can never finish. The section's own note is the invariant "
-               "this asserts — \"This freezes at least one item, ensuring that the loop makes progress and "
-               "eventually terminates\" — and it holds because its three arms are exhaustive over the sign of "
-               "the total violation: zero freezes every item, a POSITIVE total is a sum of adjustments of "
-               "which at least one must be positive (a min violation), and a NEGATIVE one the mirror. A pass "
-               "that freezes nothing therefore means the violation this loop measured and the violation this "
-               "step tested for were computed from different values");
-        if (froze == 0) break;
-    }
+    f.items = items;
+    f.n = n;
+    f.inner_main = inner_main;
+    /* Step 1: "If the sum is less than the flex container's inner main size, use the flex grow factor for the
+       rest of this algorithm; otherwise, use the flex shrink factor." */
+    f.grow = sum_hypothetical.px < inner_main.px;
+    fl_flexer_freeze(&f, FL_FREEZE_INFLEXIBLE);
+    f.initial_free = f.free;
+    while (fl_flexer_round(&f)) {}
 }
 
 /* css-display-3 §3 "Display Order: the order property": "Flex and grid containers lay out their contents in
