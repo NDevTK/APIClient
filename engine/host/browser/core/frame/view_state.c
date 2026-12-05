@@ -234,6 +234,7 @@ void view_state_free(void)
 {
     DCHECK(g_view_state_stepid >= 0, "the zone's view state was released in an agent that never declared it");
     g_view_state_stepid = -1;
+    agent_state_reached("element");   /* element.c's release puts this file's slot back */
 }
 
 JSValue *view_state_apply_flow(JSContext *ctx, const char *records, size_t len)
