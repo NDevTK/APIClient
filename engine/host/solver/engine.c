@@ -7948,12 +7948,15 @@ static int flow_reply_success_fork_at(JSContext *ctx, const Flow *f) {
     return -1;
 }
 
+static int flow_mid_task(JSContext *ctx, const Flow *f);
 static void flow_reply_success_fork(JSContext *ctx, Flow *f, int i) {
     JSValue pe;
     int in_program, in_job;
 
     DCHECK(flow_running() == f && f->parked == NULL,
            "a success arm was forked with another flow switched in, or with parked continuations off the runtime");
+    DCHECK(!flow_mid_task(ctx, f), "a reply's success arm was forked inside a task — the fork is taken between tasks "
+                                   "or where its flow waits on a synchronous answer (flow_mid_task)");
     in_program = flow_frame(f) != NULL;
     in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
     flow_success_arm(ctx, f, i, in_program, in_job,
@@ -8071,6 +8074,8 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
         DCHECK(flow_running() == f,
                "a decline fork was taken while another flow was switched in — the arm would clone that flow's delta "
                "and DOM head");
+        DCHECK(!flow_mid_task(ctx, f), "a decline fork was taken inside a task — the fork is taken between tasks or "
+                                       "where its flow waits on a synchronous answer (flow_mid_task)");
         /* A refusal and a reply cannot both be true of one request: `haveValue` says the server answered,
            `declined` that nobody asked it. */
         DCHECK(!pending_get_int(e, PEND_HAVE_VALUE),
