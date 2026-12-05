@@ -26363,6 +26363,9 @@ TF_UNIT void probes_floatbfc(const char *js, Probe *tab, int *n) {
         { "c", "250x20@125_200", "CSS 2.2 §9.5: `auto` margins do not centre a box in the band beside a float" },
         { "f", "100x20@200_300", "CSS 2.2 §9.5: an `rtl` box does not touch the band's right edge" },
         { "g", "350x20@0_450", "CSS 2.2 §9.5: a box too wide for the band does not go below the float" },
+        { "h", "200x20@100_550", "CSS 2.2 §9.5.2: a cleared box is not centred in the width below the float" },
+        { "k", "250x20@0_650", "CSS 2.2 §9.5: a cleared box does not fit beside a float it does not clear" },
+        { "j", "300x20@100_700", "CSS 2.2 §9.5.2: `clear: right` with no right float moved the box" },
     };
     const char *fb_why = NULL; int fb_tt = !!strstr(js, "\"/api/floatbfc\"");
     unsigned i;

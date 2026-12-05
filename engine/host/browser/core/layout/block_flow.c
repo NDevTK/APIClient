@@ -2036,9 +2036,10 @@ bool block_flow_avoids_floats(lxb_dom_element_t *ce)
 /* CSS 2.2 §9.5's placement of child `ce` of `el`'s stack beside or below the floats before it: "If necessary,
    implementations should clear the said element by placing it below any preceding floats, but may place it
    adjacent to such floats if there is sufficient space. They may even make the border box of said element
-   narrower than defined by section 10.3.3." From its hypothetical position down, at each float bottom, its border
-   box takes the band the floats leave between its margins and the containing block's edges; a definite width
-   fits when it is no wider than the band, an `auto` width when the band has room at all. The band is recorded
+   narrower than defined by section 10.3.3." From its hypothetical position, or the bottom of the floats it clears
+   where §9.5.2 gives it clearance, down, at each float bottom, its border box takes the band the floats leave
+   between its margins and the containing block's edges; a definite width fits when it is no wider than the
+   band, an `auto` width when the band has room at all. The band is recorded
    (flow_placement.h) when a float is beside it, and `*moved` is whether the box went down, to `*top` in the
    context root's frame, as clearance moves a box. False ("not yet") when a search or placement was deferred.
    Named residual. Not covered: a box whose height comes from its content is fitted at its top line only, so a
@@ -2051,16 +2052,22 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     lxb_dom_element_t **v, *root;
     FlowFloatBox *boxes;
     CssPx mt, ml, mr, hyp, cb_left, cb_right, y, h0, border_w = css_px(0.0), left, right;
-    bool auto_w, any = false, held_float = false;
+    CssPx clear_bottom = css_px(0.0);
+    bool auto_w, clears, clear_left = false, clear_right = false, any = false, held_float = false;
+    bool any_cleared = false, held_cleared = false, cleared;
     size_t n, i, last = 0;
-    char cbuf[160], pbuf[160], vbuf[64];
+    char cbuf[160], pbuf[160];
 
     *moved = false;
     *band_h = css_px(0.0);
     if (!block_flow_avoids_floats(ce)) return true;
     if (!block_flow_context_floats_ask(el, &v, &n)) return false;
+    clears = block_flow_clear_sides(ce, &clear_left, &clear_right);
     for (; last < n && block_flow_node_precedes(lxb_dom_interface_node(v[last]), lxb_dom_interface_node(ce)); last++)
-        if (w->escaping && block_flow_static_position_containing_block(v[last]) == el) held_float = true;
+        if (w->escaping && block_flow_static_position_containing_block(v[last]) == el) {
+            held_float = true;
+            if (clears && (block_flow_float_is_right(v[last]) ? clear_right : clear_left)) held_cleared = true;
+        }
     if (last == 0) {
         free(v);
         return true;
@@ -2068,12 +2075,9 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     /* Named residual. Not covered: a table, whose `auto` width is CSS 2.1 §17.5.2's shrink-to-fit over the space
        available to it. Next: that width algorithm run over the band. How its absence shows: this refusal firing for
        a table after a float. */
-    if (table_wrapper_generates(css_computed_display(ce)) ||
-        !css_computed_keyword_is(ce, "clear", CSS_KEYWORD_NONE)) {
-        DFAILF("%s (computed `clear` `%s`) follows a float in its block formatting context and must not overlap it "
-               "(CSS 2.2 §9.5). BUILD its placement beside the floats for a table and a box with `clear` set",
-               box_subject(ce, cbuf, sizeof cbuf),
-               box_subject_computed(ce, "clear", vbuf, sizeof vbuf));
+    if (table_wrapper_generates(css_computed_display(ce))) {
+        DFAILF("%s follows a float in its block formatting context and must not overlap it (CSS 2.2 §9.5). BUILD "
+               "its placement beside the floats for a table", box_subject(ce, cbuf, sizeof cbuf));
         free(v);
         return true;
     }
@@ -2081,13 +2085,14 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
        is recorded before the floats are placed. Chrome for Testing 155.0.8059.84 collapses the box's own top
        margin into that run where the box fits beside the floats and not where it goes below them (the lane's
        heldfloat measurement: a 10px margin moves the parent's content edge down by 10px in the first case and
-       leaves it in the second). Where that margin does not lengthen the run, both cases give one edge.
+       leaves it in the second). Where that margin does not lengthen the run, both cases give one edge; nor does
+       it when the box clears a held float, since clearance keeps its margin out of the run (bf_clearance_ask).
        Named residual. Not covered: a margin that lengthens the run. Next: the fit decided over the held floats
        at both edges before either is recorded. Absence shows as the refusal below for such a box. */
     if (held_float && !*has_frame) {
         BfRun with = bf_run_merge(w->run, bf_run_of(used_value_px(ce, "margin-top")));
 
-        if (bf_run_value(with).px != bf_run_value(w->run).px) {
+        if (!held_cleared && bf_run_value(with).px != bf_run_value(w->run).px) {
             DFAILF("%s follows a float its parent %s holds while the parent's top margin escapes, and its own top "
                    "margin lengthens that run. BUILD the fit beside the floats decided at both top content edges "
                    "(CSS 2.2 §9.5)", box_subject(ce, cbuf, sizeof cbuf), box_subject(el, pbuf, sizeof pbuf));
@@ -2104,12 +2109,22 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     }
     boxes = lexbor_malloc(last * sizeof *boxes);
     CHECK(boxes != NULL, "out of memory placing a box beside its context's floats");
-    for (i = 0; i < last; i++)
+    for (i = 0; i < last; i++) {
         if (!float_placement_ask(v[i], &boxes[i])) {
             free(boxes);
             free(v);
             return false;
         }
+        /* CSS 2.2 §9.5.2's clearance as bf_clearance_ask decides it: the bottom outer edge of the floats `ce`
+           clears, which its top border edge goes to when its hypothetical position is above it or `el` holds one
+           of them. The band is then searched from there among the floats it does not clear. */
+        if (clears && (block_flow_float_is_right(v[i]) ? clear_right : clear_left)) {
+            CssPx edge = css_px_add(boxes[i].top, boxes[i].height);
+
+            clear_bottom = any_cleared ? css_px_max(clear_bottom, edge) : edge;
+            any_cleared = true;
+        }
+    }
     free(v);
     root = block_flow_context_root(el);
     mt = used_value_px(ce, "margin-top");
@@ -2126,7 +2141,8 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     if (!auto_w) border_w = used_value_border_edge_px(ce, false);
     h0 = used_value_height_behaves_as_auto(ce) && !replaced_element_is(ce) ? css_px(0.0)
                                                                            : used_value_border_edge_px(ce, true);
-    for (y = hyp;;) {
+    cleared = any_cleared && (held_cleared || hyp.px < clear_bottom.px);
+    for (y = cleared ? clear_bottom : hyp;;) {
         CssPx next = css_px(0.0);
 
         left = css_px_add(cb_left, ml);
@@ -2145,7 +2161,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     }
     *band_h = h0;
     *top = y;
-    if (y.px <= hyp.px) return true;
+    if (!cleared && y.px <= hyp.px) return true;
     if (w->escaping && !*has_frame) {
         *frame_top = bf_frame_top(el, e, w->run);
         flow_placement_bfc_frame_record(el, *frame_top);
@@ -2171,7 +2187,8 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
     root = block_flow_context_root(el);
     cb_left = float_placement_content_left(el, root);
     left = css_px_add(cb_left, bf_band_margin_px(ce, "margin-left"));
-    right = css_px_sub(css_px_add(cb_left, used_value_content_px(el, false)), bf_band_margin_px(ce, "margin-right"));
+    right = css_px_sub(css_px_add(cb_left, used_value_content_px(el, false)),
+                       bf_band_margin_px(ce, "margin-right"));
     for (i = 0; i < n && block_flow_node_precedes(lxb_dom_interface_node(v[i]), lxb_dom_interface_node(ce)); i++) {
         FlowFloatBox fb;
 
